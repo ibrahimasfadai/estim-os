@@ -1,7 +1,7 @@
 // Owner: U1. Vercel Routing Middleware (non-Next project): password gate in front of the whole app.
 // Env: DEMO_PASSWORD, AUTH_SECRET. Missing either -> every request is denied.
 import { next } from '@vercel/functions'
-import { gate } from './src/app/gate'
+import { gate } from './src/app/gate.js'
 
 export const config = {
   // Everything except the brand marks, fonts and favicon (the login page needs them).

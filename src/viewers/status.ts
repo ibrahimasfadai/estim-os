@@ -1,0 +1,25 @@
+/** Page status as shown in Underlag and the thumbnail strip. Derived from the doc's page status and what points at the page. */
+import type { Doc, ProjectBundle } from '../types/bundle'
+import { pageIndex, pageKey } from './pageIndex'
+
+export type PState = 'link' | 'krav' | 'read' | 'image' | 'info' | 'none'
+
+export function pageState(b: ProjectBundle, doc: Doc, p: number): PState {
+  const items = pageIndex(b).get(pageKey(doc.id, p)) ?? []
+  if (items.some((x) => x.kind === 'p')) return 'link'
+  if (items.length) return 'krav'
+  const s = doc.pages[p - 1]?.status ?? 'read'
+  if (s === 'info' || !doc.relevant) return 'info'
+  if (s === 'image') return 'image'
+  if (s === 'none') return 'none'
+  return 'read'
+}
+
+export const PSTATE: Record<PState, { label: string; bar: string; strip: string }> = {
+  link: { label: 'Gav poster', bar: 'rgba(23,22,43,.62)', strip: '#7E9C88' },
+  krav: { label: 'Gav krav', bar: 'rgba(23,22,43,.36)', strip: '#B4CBBC' },
+  read: { label: 'Läst', bar: 'rgba(23,22,43,.18)', strip: 'rgba(23,22,43,.2)' },
+  image: { label: 'Läst ur bilden', bar: '#D6BFA0', strip: '#D6BFA0' },
+  info: { label: 'Inget för el', bar: 'rgba(23,22,43,.08)', strip: 'rgba(23,22,43,.1)' },
+  none: { label: 'Tom sida', bar: 'rgba(23,22,43,.05)', strip: 'rgba(23,22,43,.06)' },
+}

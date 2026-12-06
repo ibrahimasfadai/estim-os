@@ -1,2 +1,127 @@
-// Owner: U1
-export default function ProjectList() { return <div style={{ padding: 28 }}>ProjectList</div> }
+// Owner: U1. Aktiva projekt: hours, status and deadline per project, plus folders in the queue.
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { Trash2, X } from 'lucide-react'
+import { StatusGlyph } from '../ui/StatusGlyph'
+import { useStore } from '../state/store'
+import { useBundles, useSymCounts, totalHours } from '../app/data'
+import { filesWord } from '../app/upload'
+import { fmtDate, fmtH, fmtRel } from '../lib/format'
+import type { ProjectId } from '../types/bundle'
+
+const GRID = 'minmax(220px,2.2fr) minmax(150px,1.3fr) 150px 110px 150px 36px'
+
+export default function ProjectList() {
+  const nav = useNavigate()
+  const added = useStore((s) => s.added)
+  const queued = useStore((s) => s.queued)
+  const proj = useStore((s) => s.proj)
+  const removeProject = useStore((s) => s.removeProject)
+  const unqueue = useStore((s) => s.unqueue)
+  const bundles = useBundles(added)
+  const sym = useSymCounts(added)
+  const [ask, setAsk] = useState<{ id: string; name: string; queued: boolean } | null>(null)
+  const [toast, setToast] = useState('')
+
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4000); return () => clearTimeout(t) }, [toast])
+
+  const confirmDelete = () => {
+    if (!ask) return
+    if (ask.queued) unqueue(ask.id); else removeProject(ask.id as ProjectId)
+    setToast(`${ask.name} är borttaget.`)
+    setAsk(null)
+  }
+
+  const empty = added.length === 0 && queued.length === 0
+  const head = { fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)' } as const
+
+  return (
+    <div style={{ padding: '22px 28px 64px', width: '100%' }}>
+      <div className="card" style={{ overflow: 'hidden' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '12px 22px', borderBottom: '1px solid var(--head)' }}>
+          <span style={head}>Projekt</span><span style={head}>Beställare</span><span style={head}>Status</span>
+          <span style={{ ...head, textAlign: 'right' }}>Timmar</span><span style={head}>Sista dag</span><span />
+        </div>
+        {added.map((id) => {
+          const b = bundles[id]
+          const h = b && sym[id] ? totalHours(b, proj[id], sym[id]) : null
+          const open = () => nav(`/p/${id}/oversikt`)
+          return (
+            <div key={id} data-testid={`list-row-${id}`} className="hov" onClick={open} role="link" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') open() }}
+              style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
+              {b ? <>
+                <span style={{ minWidth: 0 }}>
+                  <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{b.meta.name}</span>
+                  <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{b.meta.kind}{b.meta.place ? ` · ${b.meta.place}` : ''}</span>
+                </span>
+                <span className="ell" style={{ fontSize: 14.5 }}>{b.meta.client}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
+                  <StatusGlyph kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />{b.meta.status}
+                </span>
+                <span className="num" style={{ fontSize: 15, textAlign: 'right' }}>{h != null ? `${fmtH(h)} h` : <Skel w={56} />}</span>
+                <span style={{ minWidth: 0 }}>
+                  <span className="num" style={{ display: 'block', fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
+                  <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, whiteSpace: 'nowrap' }}>{fmtRel(b.meta.deadline)}</span>
+                </span>
+              </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={56} right /><Skel w={80} /></>}
+              <button className="ib" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name, queued: false }) }}
+                style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
+                <Trash2 size={15} strokeWidth={1.6} />
+              </button>
+            </div>
+          )
+        })}
+        {queued.map((q) => {
+          const open = () => nav(`/p/${q.id}/oversikt`)
+          return (
+            <div key={q.id} data-testid={`list-row-${q.id}`} className="hov" onClick={open} role="link" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') open() }}
+              style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
+              <span style={{ minWidth: 0 }}>
+                <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{q.name}</span>
+                <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{filesWord(q.files)} · uppladdat {fmtDate(q.at.slice(0, 10), false)}</span>
+              </span>
+              <span />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)' }}><StatusGlyph kind="ring" />I kö</span>
+              <span /><span />
+              <button className="ib" aria-label={`Ta bort ${q.name}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); setAsk({ id: q.id, name: q.name, queued: true }) }}
+                style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
+                <Trash2 size={15} strokeWidth={1.6} />
+              </button>
+            </div>
+          )
+        })}
+        {empty && (
+          <div style={{ padding: '40px 22px', textAlign: 'center', fontSize: 14.5, color: 'var(--ink-2)' }}>
+            Inga aktiva projekt. <button className="b" onClick={() => nav('/nytt')} style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Starta ett nytt projekt</button>
+          </div>
+        )}
+      </div>
+
+      {ask && (
+        <div onClick={() => setAsk(null)} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(23,22,43,.28)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', animation: 'fadeIn .15s ease both' }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="del-title" onClick={(e) => e.stopPropagation()} style={{ width: 420, background: '#fff', borderRadius: 18, padding: 26, boxShadow: '0 24px 64px rgba(16,24,40,.22)' }}>
+            <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--danger-bg)', color: 'var(--danger)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Trash2 size={17} strokeWidth={1.6} /></span>
+            <h2 id="del-title" style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 500 }}>Ta bort {ask.name}?</h2>
+            <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.55 }}>
+              {ask.queued ? 'Uppladdningen tas bort ur kön.' : 'Projektet tas bort ur listan. Du kan läsa in underlaget igen när du vill.'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 22 }}>
+              <button className="btn" onClick={() => setAsk(null)} autoFocus>Avbryt</button>
+              <button className="b" onClick={confirmDelete} style={{ height: 42, padding: '0 18px', borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 14.5, fontWeight: 500 }}>Ta bort projekt</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div role="status" style={{ position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 60, width: 'min(560px, calc(100% - 32px))', background: 'var(--ink)', color: '#fff', fontSize: 14, lineHeight: 1.5, borderRadius: 14, padding: '12px 14px 12px 18px', display: 'flex', alignItems: 'center', gap: 12, boxShadow: 'var(--sh-toast)', animation: 'fadeIn .2s ease both' }}>
+          <span style={{ flex: 1 }}>{toast}</span>
+          <button className="b" aria-label="Stäng" onClick={() => setToast('')} style={{ color: '#D4D4D8', display: 'flex' }}><X size={15} strokeWidth={1.6} /></button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Skel({ w, right }: { w: number; right?: boolean }) {
+  return <span aria-hidden style={{ display: 'block', width: w, height: 12, borderRadius: 6, background: 'var(--chip)', marginLeft: right ? 'auto' : undefined }} />
+}

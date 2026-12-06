@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import type { GlyphKind } from './level'
-/** Pure-CSS status markers from the prototype (dotC). Not icons. */
+/** Pure-CSS status markers from the reference design (dotC). Not icons. */
 export function StatusGlyph({ kind, size = 9 }: { kind: GlyphKind; size?: number }) {
   const base: CSSProperties = { display: 'inline-block', flex: 'none', width: size, height: size }
   switch (kind) {

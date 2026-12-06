@@ -67,3 +67,18 @@ export function installReset(go: (path: string) => void) {
   window.addEventListener('keydown', onKey)
   return () => window.removeEventListener('keydown', onKey)
 }
+
+// ---- helpers (U2): thin wrappers over patch(), used by Moment, Översikt and Inställningar ----
+const P = (id: ProjectId, fn: (s: ProjState) => void) => useStore.getState().patch(id, fn)
+/** Set or clear part of a post override. Pass undefined to clear that part. */
+export function setOverride(id: ProjectId, nr: string, part: { q?: number | undefined; t?: number | undefined }) {
+  P(id, (s) => {
+    const cur = { ...(s.overrides[nr] ?? {}) }
+    for (const k of ['q', 't'] as const) if (k in part) { const v = part[k]; if (v == null || !Number.isFinite(v)) delete cur[k]; else cur[k] = v }
+    if (cur.q == null && cur.t == null) delete s.overrides[nr]; else s.overrides[nr] = cur
+  })
+}
+export const clearOverride = (id: ProjectId, nr: string) => P(id, (s) => { delete s.overrides[nr] })
+/** Set a setting; undefined restores the bundle default. */
+export const setSetting = (id: ProjectId, key: string, v: number | undefined) => P(id, (s) => { if (v == null || !Number.isFinite(v)) delete s.settings[key]; else s.settings[key] = v })
+export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s.reviewed[k]) delete s.reviewed[k]; else s.reviewed[k] = new Date().toISOString() })

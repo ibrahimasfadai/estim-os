@@ -1,7 +1,7 @@
 import type { RuntimeLvl } from '../types/bundle'
 import { LV } from './level'
 import { StatusGlyph } from './StatusGlyph'
-/** Glyph + muted label, no background (the prototype's pill()). */
+/** Glyph + muted label, no background (the reference design's pill()). */
 export function LevelChip({ lvl, label, title }: { lvl: RuntimeLvl; label?: string; title?: string }) {
   const L = LV[lvl]
   return (

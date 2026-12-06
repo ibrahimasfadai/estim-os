@@ -1,4 +1,4 @@
-/* Ported from the prototype (docs/research/design-spec.md §1), tuned for screen share:
+/* Ported from the reference design (docs/research/design-spec.md §1), tuned for screen share:
    base 15px, body weight 400, muted #4F4E5B. Hero numbers stay at weight 200. */
 :root{
   --font: 'Outfit Variable', Outfit, system-ui, sans-serif;

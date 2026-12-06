@@ -41,3 +41,25 @@ def apply_rules(text: str, rules: list[dict], doc: str | None = None, page: int 
         if r.get('pages') and page not in r['pages']: continue
         text = re.sub(r['match'], r['replace'], text)
     return text
+
+# ---- added by the pipeline agent -------------------------------------------------------------
+import fnmatch, sys
+PY = '/Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-os/.venv/bin/python'
+WORKERS = int(os.environ.get('ESTIM_WORKERS', '5'))
+FONT_REG = '/System/Library/Fonts/Supplemental/Arial.ttf'
+FONT_BOLD = '/System/Library/Fonts/Supplemental/Arial Bold.ttf'
+GEN = lambda pid: REPO / 'src' / 'projects' / pid / 'gen'
+
+def doc_entry(pid: str, doc: str) -> dict:
+    return next(d for d in registry(pid)['docs'] if d['id'] == doc)
+
+def is_pdf(d: dict) -> bool:
+    return d['src'].lower().endswith('.pdf')
+
+def matches_doc(pattern_or_list, doc: str) -> bool:
+    if pattern_or_list is None: return True
+    pats = pattern_or_list if isinstance(pattern_or_list, list) else [pattern_or_list]
+    return any(fnmatch.fnmatch(doc, p) for p in pats)
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)

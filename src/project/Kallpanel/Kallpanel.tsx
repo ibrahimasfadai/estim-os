@@ -1,6 +1,7 @@
 // Owner: U3. The sticky source panel: context card, splitter, source viewer. Bredda / Helskärm / Dölj.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useParams } from 'react-router'
 import { ChevronsLeftRight, ChevronsRightLeft, Maximize2, X } from 'lucide-react'
 import { refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
@@ -8,10 +9,14 @@ import { Splitter, SPLIT_DEFAULT } from '../../viewers/Splitter'
 import { ContextCard, sectionRefs } from './ContextCard'
 import { SourceViewer, type ViewMode } from './SourceViewer'
 import { onRequest, takePending } from './bus'
+import { WIDE_TABS } from '../../app/nav'
 
 export default function Kallpanel() {
   const { b, sel, target, select } = useProject()
+  const { tab } = useParams()
   const panel = useStore((s) => s.ui.panel)
+  // summary tabs use the full width until something with a source is picked
+  const hidden = panel === 'closed' || (!sel && !target && !!tab && WIDE_TABS.has(tab))
   const split = useStore((s) => s.ui.split)
   const setUi = useStore((s) => s.setUi)
   const [full, setFull] = useState(false)
@@ -28,7 +33,7 @@ export default function Kallpanel() {
     const ro = new ResizeObserver(() => setDims({ body: a.clientHeight, content: c.offsetHeight }))
     ro.observe(a); ro.observe(c)
     return () => ro.disconnect()
-  }, [panel])
+  }, [hidden, panel])
 
   // refs opened from outside the provider (search)
   useEffect(() => {
@@ -43,7 +48,7 @@ export default function Kallpanel() {
 
   // the column fills the visible viewport below the header, also before the page scrolls
   useLayoutEffect(() => {
-    if (panel === 'closed') return
+    if (hidden) return
     let raf = 0
     const fit = () => {
       cancelAnimationFrame(raf)
@@ -58,7 +63,7 @@ export default function Kallpanel() {
     window.addEventListener('scroll', fit, { passive: true, capture: true })
     window.addEventListener('resize', fit)
     return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', fit, { capture: true }); window.removeEventListener('resize', fit) }
-  }, [panel])
+  }, [hidden, panel])
 
   useEffect(() => {
     if (!full) return
@@ -68,7 +73,7 @@ export default function Kallpanel() {
   }, [full])
   useEffect(() => { if (!shown) setFull(false) }, [shown])
 
-  if (panel === 'closed') return null
+  if (hidden) return null
   // the viewer takes its share (ui.split), and the room a short context card leaves free
   // drawings get at least two thirds of the column
   const isDrawing = !!shown && b.docs.find((d) => d.id === shown.d)?.view === 'deepzoom'

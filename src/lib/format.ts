@@ -13,10 +13,13 @@ export function fmtH(n: number): string {
   return Number.isInteger(r) ? fmtNum(r) : fmtNum(r, 1)
 }
 /** Unit time: up to two decimals, e.g. 0,55 · 10,28 · 4 */
+/** Norm time per unit: up to 2 decimals, 3 below 0,1 h (cable runs like 0,045 h/m). */
 export function fmtT(n: number): string {
-  const r = Math.round(n * 100) / 100
+  const dp = Math.abs(n) < 0.1 ? 3 : 2
+  const r = Math.round(n * 10 ** dp) / 10 ** dp
   if (Number.isInteger(r)) return fmtNum(r)
-  return fmtNum(r, Math.round(r * 10) / 10 === r ? 1 : 2)
+  for (let d = 1; d < dp; d++) if (Math.round(r * 10 ** d) / 10 ** d === r) return fmtNum(r, d)
+  return fmtNum(r, dp)
 }
 export function fmtRange(lo: number, hi: number): string {
   const s = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtNum(Math.abs(Math.round(v)))

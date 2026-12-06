@@ -5,6 +5,7 @@ import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtRange, fmtT, plural } from '../../lib/format'
+import { fmtH1 } from '../tabs/parts/ov-shared'
 import { refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { NormChip } from '../../ui/NormChip'
@@ -138,7 +139,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
   const lvl = pc?.lvl ?? p.lvl
   const pct = p.unit === '%'
   const formula = pc && pc.q != null
-    ? pct ? `${fmtT(pc.t * 100)} % × ${fmtH(pc.q)} h = ${fmtH(pc.q * pc.t)} h` : `${fmtNum(pc.q, Number.isInteger(pc.q) ? 0 : 1)} ${p.unit} × ${fmtT(pc.t)} h = ${fmtH(pc.q * pc.t)} h`
+    ? pct ? `${fmtT(pc.t * 100)} % × ${fmtH1(pc.q)} h = ${fmtH1(pc.hRaw)} h` : `${fmtNum(pc.q, Number.isInteger(pc.q) ? 0 : 1)} ${p.unit} × ${fmtT(pc.t)} h = ${fmtH1(pc.hRaw)} h`
     : null
   const rel = [
     ...b.questions.filter((q) => q.posts.includes(p.nr)).map((q) => ({ kind: `Fråga ${q.n}`, color: 'var(--A-fg)', text: q.text, go: () => select(`q:${q.id}`) })),
@@ -370,7 +371,7 @@ function PostLinks({ nrs }: { nrs: string[] }) {
           <button key={p.nr} className="b hov" onClick={() => select(`p:${p.nr}`)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: 'calc(100% + 16px)', margin: '0 -8px', padding: '7px 8px', borderRadius: 8 }}>
             <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)', background: 'var(--chip)', borderRadius: 6, padding: '2px 6px', flex: 'none' }}>{p.nr}</span>
             <span className="ell" style={{ flex: 1, fontSize: 13 }}>{p.name}</span>
-            <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', flex: 'none' }}>{pc ? (pc.inTotal ? `${fmtH(pc.h)} h` : 'utanför') : ''}</span>
+            <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', flex: 'none' }}>{pc ? (pc.inTotal ? `${fmtH1(pc.h)} h` : 'utanför') : ''}</span>
           </button>
         )
       })}

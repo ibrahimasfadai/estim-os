@@ -5,7 +5,7 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { isProjectId } from '../projects'
 import { useBundle } from './data'
-import { projectTabs, where } from './nav'
+import { projectTabs, where, WIDE_TABS } from './nav'
 import { useShellUi } from './ui'
 import { useUpload } from './upload'
 
@@ -37,7 +37,8 @@ export default function Header() {
 
   const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
   const panelOn = panel !== 'closed'
-  const showPanelBtn = !!pid && w.kind === 'project' // the Källpanel renders on every project tab
+  // summary tabs show no panel until something is picked, so there is nothing to toggle
+  const showPanelBtn = !!pid && w.kind === 'project' && !(w.tab && WIDE_TABS.has(w.tab) && !new URLSearchParams(loc.search).get('sel'))
 
   return (
     <header style={{ padding: '24px 28px 0' }}>

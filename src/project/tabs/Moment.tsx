@@ -60,8 +60,10 @@ export default function Moment() {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!sel) return
+    const q = selNr ? `[data-testid="post-${CSS.escape(selNr)}"]` : selSec ? `[data-testid="sec-${CSS.escape(selSec)}"]` : null
+    if (!q) return
     const t = setTimeout(() => {
-      const el = root.current?.querySelector<HTMLElement>(selNr ? `[data-testid="post-${CSS.escape(selNr)}"]` : selSec ? `[data-testid="sec-${CSS.escape(selSec)}"]` : '')
+      const el = root.current?.querySelector<HTMLElement>(q)
       if (!el) return
       const r = el.getBoundingClientRect()
       if (r.top < 70 || r.bottom > window.innerHeight - 40) el.scrollIntoView({ block: 'center', behavior: 'smooth' })

@@ -36,6 +36,7 @@ export function refsOf(b: ProjectBundle, sel: string | null): Ref[] {
   const [kind, a, c] = sel.split(':')
   switch (kind) {
     case 'p': { const p = b.posts.find((x) => x.nr === a); return p ? [...(p.qtyRefs ?? []), ...p.refs] : [] }
+    case 's': return b.posts.filter((x) => x.sec === a).flatMap((x) => [...(x.qtyRefs ?? []), ...x.refs])
     case 'q': return b.questions.find((x) => x.id === a)?.refs ?? []
     case 'r': return b.risks.find((x) => x.id === a)?.refs ?? []
     case 't': { const t = b.terms.find((x) => x.id === a); return t ? [t.ref] : [] }

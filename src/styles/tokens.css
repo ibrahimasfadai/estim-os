@@ -1,0 +1,26 @@
+/* Ported from the prototype (docs/research/design-spec.md §1), tuned for screen share:
+   base 15px, body weight 400, muted #4F4E5B. Hero numbers stay at weight 200. */
+:root{
+  --font: 'Outfit Variable', Outfit, system-ui, sans-serif;
+  --ink:#17162B; --ink-2:#4F4E5B; --arrow:#6E6D79; --faint:#B4B4B4;
+  --bg:#FFFFFF; --soft:#F6F5F2; --chip:#F3F2EF; --hover:#EBEAE6; --border:#EBEAE6; --sechead:#FBFAF8;
+  --div:#F0EFEC; --line:#E4E3DF; --ring:#DAD8D3; --row:rgba(0,0,0,.05); --head:rgba(0,0,0,.06);
+  --primary:#1F1C3B; --primary-h:#2E2A52;
+  --danger:#A35F50; --danger-bg:#F8F0ED; --mark:#E2F9BE;
+  /* levels: bg / fg / dot / border */
+  --B-bg:#EEF3EF; --B-fg:#4D7560; --B-dot:#5E8A70; --B-bd:#DDE7E0;
+  --R-bg:#F3F6F0; --R-fg:#5E7352; --R-dot:#B4CBBC; --R-bd:#E1E8DC;
+  --A-bg:#F7F3EC; --A-fg:#86704F; --A-dot:#D6BFA0; --A-bd:#EBDFCC;
+  --S-bg:#F8F0ED; --S-fg:#A35F50; --S-dot:#D39484; --S-bd:#EED9D3;
+  --I-bg:#EEEEF3; --I-fg:#4A4870; --I-dot:#4A4870; --I-bd:#DCDCE6;
+  /* hours segments */
+  --seg-B:#5E8A70; --seg-R:#B4CBBC; --seg-I:#4A4870; --seg-A:#E4D8C6; --seg-S:#D39484;
+  /* overlay boxes */
+  --box:rgba(94,125,87,.09); --box-bd:rgba(94,125,87,.55); --box-f:rgba(94,125,87,.24); --box-fbd:#3F5A38;
+  --box-sp:rgba(214,191,160,.18); --box-spbd:#B89A70;
+  --sh-page:0 1px 2px rgba(16,24,40,.08),0 8px 24px rgba(16,24,40,.10);
+  --sh-pop:0 24px 64px rgba(16,24,40,.28);
+  --sh-toast:0 12px 32px rgba(16,24,40,.28);
+  --r-card:20px; --r-tile:14px; --r-in:12px;
+  --side-w:256px; --side-w-c:76px;
+}

@@ -1,0 +1,69 @@
+/**
+ * App state, persisted in localStorage under "estim:v1". Owner after phase 0: U2.
+ * Other agents use these selectors/actions; they do not add top-level keys without U2.
+ */
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import type { CheckItem, ProjectId } from '../types/bundle'
+
+export interface ProjState {
+  overrides: Record<string, { q?: number; t?: number }>   // per post nr (t = rate for % posts)
+  settings: Record<string, number>                         // setting id -> value
+  reviewed: Record<string, string>                         // section key -> ISO time
+  pageReviewed: Record<string, string>                     // "doc:page" -> ISO time
+  accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
+  sent: Record<string, string>                             // question id -> ISO time sent
+  anbud: Record<string, string>                            // anbud field id -> typed value
+  checklist: Record<string, CheckItem['state']>
+}
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, sent: {}, anbud: {}, checklist: {} })
+
+export interface Queued { id: string; name: string; files: number; pages: number; at: string }
+
+interface Store {
+  added: ProjectId[]                 // projects in the list, newest first
+  queued: Queued[]                   // unknown folders dropped ("I kö")
+  proj: Partial<Record<ProjectId, ProjState>>
+  ui: { sidebarCollapsed: boolean; panel: 'closed' | 'open' | 'wide'; split: number }
+  addProject(id: ProjectId): void
+  removeProject(id: ProjectId): void
+  queue(q: Queued): void
+  unqueue(id: string): void
+  patch(id: ProjectId, fn: (s: ProjState) => void): void
+  setUi(p: Partial<Store['ui']>): void
+  reset(): void
+}
+
+const initial = () => ({
+  added: ['ekorren', 'fageln'] as ProjectId[],
+  queued: [] as Queued[],
+  proj: {} as Store['proj'],
+  ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0.55 },
+})
+
+export const useStore = create<Store>()(persist((set) => ({
+  ...initial(),
+  addProject: (id) => set((s) => ({ added: [id, ...s.added.filter((x) => x !== id)] })),
+  removeProject: (id) => set((s) => ({ added: s.added.filter((x) => x !== id) })),
+  queue: (q) => set((s) => ({ queued: [q, ...s.queued] })),
+  unqueue: (id) => set((s) => ({ queued: s.queued.filter((q) => q.id !== id) })),
+  patch: (id, fn) => set((s) => {
+    const cur: ProjState = structuredClone(s.proj[id] ?? emptyProj())
+    fn(cur)
+    return { proj: { ...s.proj, [id]: cur } }
+  }),
+  setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
+  reset: () => set(initial()),
+}), { name: 'estim:v1', version: 1 }))
+
+export const useProj = (id: ProjectId): ProjState => useStore((s) => s.proj[id]) ?? EMPTY
+const EMPTY = emptyProj()
+
+/** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
+export function installReset(go: (path: string) => void) {
+  const doReset = () => { useStore.getState().reset(); localStorage.removeItem('estim:v1'); go('/') }
+  if (new URLSearchParams(location.search).get('reset') === '1') doReset()
+  const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === '0' || e.code === 'Digit0')) { e.preventDefault(); doReset() } }
+  window.addEventListener('keydown', onKey)
+  return () => window.removeEventListener('keydown', onKey)
+}

@@ -1,0 +1,141 @@
+{
+ "id": "ekorren",
+ "root": "/Users/ibrahimasfadai/estim-os-data/projects/baggen-7-22/tender",
+ "docs": [
+  {
+   "id": "el",
+   "src": "Rambeskrivning el- och telesystem.pdf",
+   "name": "Rambeskrivning el- och telesystem",
+   "short": "El",
+   "group": "EL",
+   "view": "page",
+   "pages": 33,
+   "relevant": true
+  },
+  {
+   "id": "af",
+   "src": "Administrativa Föreskrifter Baggen 2025-10-06 Elise Granqvist.pdf",
+   "name": "Administrativa föreskrifter",
+   "short": "AF",
+   "group": "AF",
+   "view": "page",
+   "pages": 28,
+   "relevant": true
+  },
+  {
+   "id": "bygg",
+   "src": "Rambeskrivning Baggen 250918.pdf",
+   "name": "Rambeskrivning bygg",
+   "short": "Bygg",
+   "group": "Bygg",
+   "view": "page",
+   "pages": 17,
+   "relevant": true
+  },
+  {
+   "id": "arm",
+   "src": "Armaturspecifikation.pdf",
+   "name": "Armaturspecifikation",
+   "short": "Armatur",
+   "group": "EL",
+   "view": "page",
+   "pages": 3,
+   "relevant": true
+  },
+  {
+   "id": "typrum",
+   "src": "Typrumsbeskrivning Hyresgästval 2025-10-06.pdf",
+   "name": "Typrumsbeskrivning hyresgästval",
+   "short": "Typrum",
+   "group": "Bygg",
+   "view": "page",
+   "pages": 5,
+   "relevant": true
+  },
+  {
+   "id": "plan",
+   "src": "Ritningar översikt samt uppställningar/241209 HSARK Baggen 7 22 Översiktsplan typer per plan.pdf",
+   "name": "Översiktsplan typer per plan",
+   "short": "A-plan",
+   "group": "A",
+   "view": "page",
+   "pages": 8,
+   "relevant": true
+  },
+  {
+   "id": "kokbad",
+   "src": "Ritningar översikt samt uppställningar/241209 HSARK Baggen 7 22 Kök Bad.pdf",
+   "name": "Uppställningar kök och bad",
+   "short": "Kök Bad",
+   "group": "A",
+   "view": "page",
+   "pages": 41,
+   "relevant": true
+  },
+  {
+   "id": "kut",
+   "src": "K-Utlåtande håltagningar i bjälklag.pdf",
+   "name": "K-utlåtande håltagningar i bjälklag",
+   "short": "K-utlåtande",
+   "group": "K",
+   "view": "page",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "form",
+   "src": "Anbudsformulär Baggen 250918.pdf",
+   "name": "Anbudsformulär",
+   "short": "Anbudsformulär",
+   "group": "AF",
+   "view": "page",
+   "pages": 2,
+   "relevant": true
+  },
+  {
+   "id": "flytt",
+   "src": "Offerterbjudande Baggen 22 & 7 (1).pdf",
+   "name": "Offert flytt och magasinering",
+   "short": "Flytt",
+   "group": "Övriga",
+   "view": "page",
+   "pages": 2,
+   "relevant": true
+  },
+  {
+   "id": "obj",
+   "src": "Specifikation lägeheter och lokaler..xlsx",
+   "name": "Specifikation lägenheter och lokaler",
+   "short": "Lägenheter",
+   "group": "Övriga",
+   "view": "table",
+   "pages": null,
+   "relevant": true
+  },
+  {
+   "id": "tid",
+   "src": "Tidsplan etapper Avisering.xlsx",
+   "name": "Tidsplan etapper",
+   "short": "Tidsplan",
+   "group": "Övriga",
+   "view": "table",
+   "pages": null,
+   "relevant": true
+  },
+  {
+   "id": "e301",
+   "src": "Original ritningar/E/E-3-01.pdf",
+   "name": "Originalritning E-3-01 källarplan",
+   "short": "E-3-01",
+   "group": "Original",
+   "view": "page",
+   "pages": 1,
+   "relevant": true
+  }
+ ],
+ "unrendered": {
+  "label": "Originalritningar 1979–82",
+  "files": 566,
+  "note": "skannade, utan text"
+ }
+}

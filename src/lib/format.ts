@@ -1,0 +1,40 @@
+// Swedish number and date formatting. Thin no-break space as thousands separator.
+const NB = ' '
+export function fmtNum(n: number, dec = 0): string {
+  const s = Math.abs(n).toFixed(dec)
+  const [i, d] = s.split('.')
+  const int = i.replace(/\B(?=(\d{3})+(?!\d))/g, NB)
+  return (n < 0 ? '−' : '') + int + (d ? ',' + d : '')
+}
+/** Hours: whole hours above 100, one decimal below, trailing ",0" dropped. */
+export function fmtH(n: number): string {
+  if (Math.abs(n) >= 100) return fmtNum(Math.round(n))
+  const r = Math.round(n * 10) / 10
+  return Number.isInteger(r) ? fmtNum(r) : fmtNum(r, 1)
+}
+/** Unit time: up to two decimals, e.g. 0,55 · 10,28 · 4 */
+export function fmtT(n: number): string {
+  const r = Math.round(n * 100) / 100
+  if (Number.isInteger(r)) return fmtNum(r)
+  return fmtNum(r, Math.round(r * 10) / 10 === r ? 1 : 2)
+}
+export function fmtRange(lo: number, hi: number): string {
+  const s = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtNum(Math.abs(Math.round(v)))
+  return lo === hi ? `${s(lo)} h` : `${s(lo)}–${fmtNum(Math.abs(Math.round(hi)))} h`
+}
+const MON = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
+export function fmtDate(iso: string, withYear = true): string {
+  const d = new Date(iso + (iso.length === 10 ? 'T12:00:00' : ''))
+  return `${d.getDate()} ${MON[d.getMonth()]}` + (withYear ? ` ${d.getFullYear()}` : '')
+}
+/** "idag", "imorgon", "om 14 dagar", "för 3 dagar sedan" relative to now. */
+export function fmtRel(iso: string, now = new Date()): string {
+  const a = new Date(iso + (iso.length === 10 ? 'T12:00:00' : ''))
+  const day = (x: Date) => Math.floor(new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime() / 864e5)
+  const diff = day(a) - day(now)
+  if (diff === 0) return 'idag'
+  if (diff === 1) return 'imorgon'
+  if (diff === -1) return 'igår'
+  return diff > 0 ? `om ${diff} dagar` : `för ${-diff} dagar sedan`
+}
+export const plural = (n: number, one: string, many: string) => `${fmtNum(n)} ${n === 1 ? one : many}`

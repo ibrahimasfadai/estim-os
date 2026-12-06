@@ -4,9 +4,6 @@ import { matchPath } from 'react-router'
 import type { ProjectBundle } from '../types/bundle'
 import type { TabKey } from '../project/ProjectShell'
 
-/** Summary tabs: the Källpanel stays out of the way until something with a source is picked. */
-export const WIDE_TABS: ReadonlySet<string> = new Set(['oversikt', 'anbud', 'risker', 'installningar'])
-
 export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
 export function projectTabs(b: ProjectBundle | null): TabDef[] {

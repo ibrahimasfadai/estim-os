@@ -5,7 +5,7 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { isProjectId } from '../projects'
 import { useBundle } from './data'
-import { projectTabs, where, WIDE_TABS } from './nav'
+import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { useUpload } from './upload'
 
@@ -36,9 +36,8 @@ export default function Header() {
   if (w.kind === 'project' && !pid && !q) return null
 
   const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
-  const panelOn = panel !== 'closed'
-  // summary tabs show no panel until something is picked, so there is nothing to toggle
-  const showPanelBtn = !!pid && w.kind === 'project' && !(w.tab && WIDE_TABS.has(w.tab) && !new URLSearchParams(loc.search).get('sel'))
+  // the panel closes with its own ×; the header only offers to bring it back for the current pick
+  const showPanelBtn = !!pid && w.kind === 'project' && panel === 'closed' && !!new URLSearchParams(loc.search).get('sel')
 
   return (
     <header style={{ padding: '24px 28px 0' }}>
@@ -59,8 +58,8 @@ export default function Header() {
             </button>
           )}
           {showPanelBtn && (
-            <button className="btn" data-testid="panel-toggle" aria-pressed={panelOn} onClick={() => setUi({ panel: panelOn ? 'closed' : 'open' })}>
-              <PanelRight size={15} strokeWidth={SW} />{panelOn ? 'Dölj källpanel' : 'Visa källpanel'}
+            <button className="btn" data-testid="panel-toggle" onClick={() => setUi({ panel: 'open' })}>
+              <PanelRight size={15} strokeWidth={SW} />Visa källan
             </button>
           )}
           {w.kind === 'list' && (

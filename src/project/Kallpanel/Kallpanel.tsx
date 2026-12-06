@@ -1,7 +1,6 @@
 // Owner: U3. The sticky source panel: context card, splitter, source viewer. Bredda / Helskärm / Dölj.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useParams } from 'react-router'
 import { ChevronsLeftRight, ChevronsRightLeft, Maximize2, X } from 'lucide-react'
 import { refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
@@ -9,14 +8,12 @@ import { Splitter, SPLIT_DEFAULT } from '../../viewers/Splitter'
 import { ContextCard, sectionRefs } from './ContextCard'
 import { SourceViewer, type ViewMode } from './SourceViewer'
 import { onRequest, takePending } from './bus'
-import { WIDE_TABS } from '../../app/nav'
 
 export default function Kallpanel() {
   const { b, sel, target, select } = useProject()
-  const { tab } = useParams()
   const panel = useStore((s) => s.ui.panel)
-  // summary tabs use the full width until something with a source is picked
-  const hidden = panel === 'closed' || (!sel && !target && !!tab && WIDE_TABS.has(tab))
+  // the panel takes room only once something with a source is picked
+  const hidden = panel === 'closed' || (!sel && !target)
   const split = useStore((s) => s.ui.split)
   const setUi = useStore((s) => s.setUi)
   const [full, setFull] = useState(false)
@@ -84,7 +81,7 @@ export default function Kallpanel() {
 
   return (
     <aside ref={aside} data-testid="kallpanel" aria-label="Källa i underlaget"
-      style={{ flex: wide ? '1 1 62%' : '1 1 480px', maxWidth: wide ? 1040 : 640, minWidth: 0, alignSelf: 'stretch', background: 'rgba(255,255,255,.92)', backdropFilter: 'blur(22px)', WebkitBackdropFilter: 'blur(22px)', borderLeft: '1px solid var(--border)', borderTopLeftRadius: 18, transition: 'flex-basis .2s ease, max-width .2s ease' }}>
+      style={{ flex: wide ? '1 1 62%' : '1 1 480px', maxWidth: wide ? 1040 : 640, minWidth: 0, alignSelf: 'stretch', background: 'rgba(255,255,255,.92)', backdropFilter: 'blur(22px)', WebkitBackdropFilter: 'blur(22px)', borderLeft: '1px solid var(--border)', borderTopLeftRadius: 18, transition: 'flex-basis .2s ease, max-width .2s ease', animation: 'panelIn .22s ease both' }}>
       <div ref={col} style={{ position: 'sticky', top: 0, height: colH ? `${colH}px` : '100vh', display: 'flex', flexDirection: 'column', padding: '18px 18px 0' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flex: 'none' }}>
           <span className="lbl">Källa i underlaget</span>

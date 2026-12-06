@@ -13,6 +13,7 @@ import { BASE_URL, DPR, KOLVEN_FOLDER, OUT, VIEWPORT } from './env'
 const SHOTS = OUT
 const VIDEO = join(OUT, 'video')
 const DOWNLOADS = join(OUT, 'downloads')
+const PACE = Number(process.env.E2E_PACE ?? 0)
 
 // Visible text that must never appear (hard product rules). Real names are checked too.
 const FORBIDDEN: [string, RegExp][] = [
@@ -28,7 +29,7 @@ const FORBIDDEN: [string, RegExp][] = [
 test.describe.configure({ mode: 'serial' })
 
 test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
-  test.setTimeout(12 * 60_000)
+  test.setTimeout(12 * 60_000 + 40 * Number(process.env.E2E_PACE ?? 0))
   for (const d of [SHOTS, VIDEO, DOWNLOADS]) mkdirSync(d, { recursive: true })
   for (const f of readdirSync(SHOTS)) if (/^\d\d-.*\.png$/.test(f)) rmSync(join(SHOTS, f))
   for (const f of readdirSync(DOWNLOADS)) rmSync(join(DOWNLOADS, f))
@@ -62,6 +63,7 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await page.screenshot({ path: file })
     await info.attach(name, { path: file, contentType: 'image/png' })
     await checkScreen(page, name)
+    if (PACE) await page.waitForTimeout(PACE) // E2E_PACE=ms holds each beat, for the backup video
   }
   const tid = (id: string) => visible(page.getByTestId(id))
   const click = async (id: string) => { const l = tid(id); await l.scrollIntoViewIfNeeded(); await l.click() }

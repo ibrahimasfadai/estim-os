@@ -26,7 +26,7 @@ function Col({ n, unit, link, onLink, sub, children }: { n: number; unit: string
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-        <span className="num" style={{ fontSize: 40, fontWeight: 200, letterSpacing: '-0.03em', lineHeight: 1 }}>{fmtNum(n)}<span style={{ fontSize: 15, fontWeight: 300, letterSpacing: 0, marginLeft: 7 }}>{unit}</span></span>
+        <span className="num" style={{ fontSize: 40, fontWeight: 200, letterSpacing: '-0.03em', lineHeight: 1 }}>{fmtNum(n)}<span style={{ fontSize: 15, fontWeight: 300, letterSpacing: 0, marginLeft: unit.startsWith(',') ? 0 : 7 }}>{unit}</span></span>
         {link && <button className="b" onClick={onLink} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 28 }}>{link} <Arrow /></button>}
       </div>
       {sub && <div className="lbl num" style={{ marginTop: 6 }}>{sub}</div>}
@@ -85,7 +85,7 @@ export function ReadCard() {
   return (
     <section aria-label="Underlaget" className="card" style={{ padding: '24px 28px 18px' }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '22px 44px' }}>
-        <Col n={pages.total} unit="sidor" link="Sida för sida" onLink={() => go('underlag')} sub={`Alla ${fmtNum(pages.total)} sidor är lästa.`}>
+        <Col n={pages.total} unit=", alla sidor är inlästa" link="Sida för sida" onLink={() => go('underlag')}>
           <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>
             <Seg n={pages.post} c={PAGE_C.post} /><Seg n={pages.krav} c={PAGE_C.krav} /><Seg n={pages.el} c={PAGE_C.el} /><Seg n={pages.other} c={PAGE_C.other} /><Seg n={pages.image} c={PAGE_C.image} />
           </div>

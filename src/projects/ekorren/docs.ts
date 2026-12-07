@@ -99,10 +99,10 @@ const ARM: PageInfo[] = [
 ]
 
 const TYPRUM: PageInfo[] = [
-  i('Hyresgästens val: bänkskivor i kök. Rör inte el.'),
-  i('Provkarta för väggkulörer. Rör inte el.'),
-  i('Golv: linoleum i kök, standardkulör och tillval. Rör inte el.'),
-  i('Kakel i kök. Rör inte el.'),
+  i('Hyresgästens val: bänkskivor i kök.'),
+  i('Provkarta för väggkulörer.'),
+  i('Golv: linoleum i kök, standardkulör och tillval.'),
+  i('Kakel i kök.'),
   pg('none', 'Sidfot utan innehåll.'),
 ]
 
@@ -147,8 +147,8 @@ export const DOCS: Doc[] = [
   { id: 'plan', name: 'Översiktsplan typer per plan', short: 'A-plan', group: 'A', type: 'A-ritning, typkoder per plan', file: '241209 ARK Ekorren 7 22 Översiktsplan typer per plan.pdf', kind: 'pdf', view: 'page', relevant: true, pages: PLAN },
   { id: 'kokbad', name: 'Uppställningar kök och bad', short: 'Kök Bad', group: 'A', type: 'A-ritning, kök, badrum och WC', file: '241209 ARK Ekorren 7 22 Kök Bad.pdf', kind: 'pdf', view: 'page', relevant: true, pages: kokbadPages() },
   { id: 'kut', name: 'K-utlåtande håltagningar i bjälklag', short: 'K-utlåtande', group: 'K', type: 'Konstruktionsutlåtande', file: 'K-Utlåtande håltagningar i bjälklag.pdf', kind: 'pdf', view: 'page', relevant: true, pages: [r('Bjälklag 180 mm med ingjutna rör. Tre hål per badrumsbjälklag går bra, sidodragningar i nytt undertak våningen under.')] },
-  { id: 'form', name: 'Anbudsformulär', short: 'Anbudsformulär', group: 'AF', type: 'Anbudsformulär', file: 'Anbudsformulär Ekorren 250918.pdf', kind: 'pdf', view: 'page', relevant: true, pages: [r('Anbudssumma, produktionsveckor per etapp, á-prislista med elektriker kr/tim och påslag enligt ABT 06 kap 6 § 9 punkt 8a och 8b.'), i('A-priser för byggarbeten. Rör inte el.')] },
-  { id: 'flytt', name: 'Offert flytt och magasinering', short: 'Flytt', group: 'Övriga', type: 'Offert från flyttfirma', file: 'Offerterbjudande Ekorren 22 & 7 (1).pdf', kind: 'pdf', view: 'page', relevant: false, pages: [i('Flyttfirmans offert på flytt inför stambytet, 74 lägenheter i storleksklasser. Rör inte el.'), i('Magasinering och villkor. Rör inte el.')] },
+  { id: 'form', name: 'Anbudsformulär', short: 'Anbudsformulär', group: 'AF', type: 'Anbudsformulär', file: 'Anbudsformulär Ekorren 250918.pdf', kind: 'pdf', view: 'page', relevant: true, pages: [r('Anbudssumma, produktionsveckor per etapp, á-prislista med elektriker kr/tim och påslag enligt ABT 06 kap 6 § 9 punkt 8a och 8b.'), i('A-priser för byggarbeten.')] },
+  { id: 'flytt', name: 'Offert flytt och magasinering', short: 'Flytt', group: 'Övriga', type: 'Offert från flyttfirma', file: 'Offerterbjudande Ekorren 22 & 7 (1).pdf', kind: 'pdf', view: 'page', relevant: false, pages: [i('Flyttfirmans offert på flytt inför stambytet, 74 lägenheter i storleksklasser.'), i('Magasinering och villkor.')] },
   { id: 'obj', name: 'Specifikation lägenheter och lokaler', short: 'Lägenheter', group: 'Övriga', type: 'Lägenhetsförteckning', file: 'Specifikation lägeheter och lokaler..xlsx', kind: 'xlsx', view: 'table', relevant: true, pages: [r('82 lägenheter och 9 lokaler med nummer, typ, yta, adress och plan.')] },
   { id: 'tid', name: 'Tidsplan etapper', short: 'Tidsplan', group: 'Övriga', type: 'Tidsplan, utflytt och återflytt', file: 'Tidsplan etapper Avisering.xlsx', kind: 'xlsx', view: 'table', relevant: true, pages: [r('Etapp 1–4 med utflytt och återflytt per lägenhet och port.')] },
   { id: 'e301', name: 'Originalritning E-3-01, nedre källarplan', short: 'E-3-01', group: 'Original', type: 'Originalritning el, skannad', file: 'E-3-01.pdf', kind: 'pdf', view: 'page', relevant: true, pages: [pg('image', 'Nedre källarplan, elanläggningar, från uppförandet. Skannad, utan text.')], sheet: { code: 'E-3-01', title: 'Nedre källarplan, elanläggningar', scale: '1:50' } },

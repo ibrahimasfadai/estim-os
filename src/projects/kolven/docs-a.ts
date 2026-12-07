@@ -8,7 +8,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1090 KÄLLARPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan källarplan. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan källarplan. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -18,7 +18,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1091 KÄLLARPLAN DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan källarplan, del 1. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan källarplan, del 1. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -28,7 +28,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1100 BOTTENPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan bottenplan. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan bottenplan. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -38,7 +38,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1101 BOTTENPLAN DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan bottenplan, del 1. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan bottenplan, del 1. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -48,7 +48,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1102 BOTTENPLAN DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan bottenplan, del 2. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan bottenplan, del 2. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -58,7 +58,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1110 ÖVERPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan överplan. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan överplan. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -68,7 +68,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1111 ÖVERPLAN DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan överplan, del 1. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan överplan, del 1. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -78,7 +78,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1112 ÖVERPLAN DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan överplan, del 2. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan överplan, del 2. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -88,7 +88,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-1-1120 TAKPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Översiktsplan takplan. Rumsnamn och rumsnummer, rör inte el."
+"Översiktsplan takplan. Rumsnamn och rumsnummer."
 ]
 },
 {
@@ -98,7 +98,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-2-1001 SEKTIONER A,B,C OCH D.pdf",
 "type": "Ritning",
 "pages": [
-"Sektioner A,B,C och D. Våningshöjder och undertak, rör inte el."
+"Sektioner A,B,C och D. Våningshöjder och undertak."
 ]
 },
 {
@@ -108,7 +108,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-2-1002 SEKTIONER E, F, G OCH H.pdf",
 "type": "Ritning",
 "pages": [
-"Sektioner E, F, G och H. Våningshöjder och undertak, rör inte el."
+"Sektioner E, F, G och H. Våningshöjder och undertak."
 ]
 },
 {
@@ -118,7 +118,7 @@ export const aDocs: ADoc[] = [
 "file": "A-01-3-1001 FASADER F1, F2. F3 OCH F4.pdf",
 "type": "Ritning",
 "pages": [
-"Fasader F1, F2. F3 och F4. Fasader och portar, rör inte el."
+"Fasader F1, F2. F3 och F4. Fasader och portar."
 ]
 },
 {
@@ -128,7 +128,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1090 KÄLLARPLAN BEFINTLIG.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig källarplan. Rum före ombyggnad, rör inte el."
+"Befintlig källarplan. Rum före ombyggnad."
 ]
 },
 {
@@ -138,7 +138,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1091 KÄLLARPLAN BEFINTLIG DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig källarplan, del 1. Rum före ombyggnad, rör inte el."
+"Befintlig källarplan, del 1. Rum före ombyggnad."
 ]
 },
 {
@@ -148,7 +148,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1100 BOTTENPLAN BEFINTLIG.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig bottenplan. Rum före ombyggnad, rör inte el."
+"Befintlig bottenplan. Rum före ombyggnad."
 ]
 },
 {
@@ -158,7 +158,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1101 BOTTENPLAN BEFINTLIG DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig bottenplan, del 1. Rum före ombyggnad, rör inte el."
+"Befintlig bottenplan, del 1. Rum före ombyggnad."
 ]
 },
 {
@@ -168,7 +168,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1102 BOTTENPLAN BEFINTLIG DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig bottenplan, del 2. Rum före ombyggnad, rör inte el."
+"Befintlig bottenplan, del 2. Rum före ombyggnad."
 ]
 },
 {
@@ -178,7 +178,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1110 ÖVERPLAN BEFINTLIG.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig överplan. Rum före ombyggnad, rör inte el."
+"Befintlig överplan. Rum före ombyggnad."
 ]
 },
 {
@@ -188,7 +188,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1111 ÖVERPLAN BEFINTLIG DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig överplan, del 1. Rum före ombyggnad, rör inte el."
+"Befintlig överplan, del 1. Rum före ombyggnad."
 ]
 },
 {
@@ -198,7 +198,7 @@ export const aDocs: ADoc[] = [
 "file": "A-02-1-1112 ÖVERPLAN BEFINTLIG DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Befintlig överplan, del 2. Rum före ombyggnad, rör inte el."
+"Befintlig överplan, del 2. Rum före ombyggnad."
 ]
 },
 {
@@ -298,7 +298,7 @@ export const aDocs: ADoc[] = [
 "file": "A-04-1-1100 BOTTENPLAN RIVNING.pdf",
 "type": "Ritning",
 "pages": [
-"Rivningsplan bottenplan. Väggar och partier som rivs, rör inte el."
+"Rivningsplan bottenplan. Väggar och partier som rivs."
 ]
 },
 {
@@ -308,7 +308,7 @@ export const aDocs: ADoc[] = [
 "file": "A-04-1-1101 BOTTENPLAN RIVNING DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Rivningsplan bottenplan, del 1. Väggar och partier som rivs, rör inte el."
+"Rivningsplan bottenplan, del 1. Väggar och partier som rivs."
 ]
 },
 {
@@ -318,7 +318,7 @@ export const aDocs: ADoc[] = [
 "file": "A-04-1-1102 BOTTENPLAN RIVNING DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Rivningsplan bottenplan, del 2. Väggar och partier som rivs, rör inte el."
+"Rivningsplan bottenplan, del 2. Väggar och partier som rivs."
 ]
 },
 {
@@ -328,7 +328,7 @@ export const aDocs: ADoc[] = [
 "file": "A-04-1-1110 ÖVERPLAN RIVNING.pdf",
 "type": "Ritning",
 "pages": [
-"Rivningsplan överplan. Väggar och partier som rivs, rör inte el."
+"Rivningsplan överplan. Väggar och partier som rivs."
 ]
 },
 {
@@ -338,7 +338,7 @@ export const aDocs: ADoc[] = [
 "file": "A-04-1-1111 ÖVERPLAN RIVNING DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Rivningsplan överplan, del 1. Väggar och partier som rivs, rör inte el."
+"Rivningsplan överplan, del 1. Väggar och partier som rivs."
 ]
 },
 {
@@ -348,7 +348,7 @@ export const aDocs: ADoc[] = [
 "file": "A-04-1-1112 ÖVERPLAN RIVNING DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Rivningsplan överplan, del 2. Väggar och partier som rivs, rör inte el."
+"Rivningsplan överplan, del 2. Väggar och partier som rivs."
 ]
 },
 {
@@ -378,7 +378,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-02-1010 SEKTION A.pdf",
 "type": "Ritning",
 "pages": [
-"Sektion A. Våningshöjder och undertak, rör inte el."
+"Sektion A. Våningshöjder och undertak."
 ]
 },
 {
@@ -388,7 +388,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-02-1020 SEKTION B.pdf",
 "type": "Ritning",
 "pages": [
-"Sektion B. Våningshöjder och undertak, rör inte el."
+"Sektion B. Våningshöjder och undertak."
 ]
 },
 {
@@ -398,7 +398,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-02-1030 SEKTION C.pdf",
 "type": "Ritning",
 "pages": [
-"Sektion C. Våningshöjder och undertak, rör inte el."
+"Sektion C. Våningshöjder och undertak."
 ]
 },
 {
@@ -408,7 +408,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-02-1040 SEKTIONER D, E OCH F.pdf",
 "type": "Ritning",
 "pages": [
-"Sektioner D, E och F. Våningshöjder och undertak, rör inte el."
+"Sektioner D, E och F. Våningshöjder och undertak."
 ]
 },
 {
@@ -418,7 +418,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-02-1050 SEKTIONER G OCH H.pdf",
 "type": "Ritning",
 "pages": [
-"Sektioner G och H. Våningshöjder och undertak, rör inte el."
+"Sektioner G och H. Våningshöjder och undertak."
 ]
 },
 {
@@ -428,7 +428,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-03-1010 FASAD F1 MOT VÄSTER.pdf",
 "type": "Ritning",
 "pages": [
-"Fasad F1 mot väster. Fasader och portar, rör inte el."
+"Fasad F1 mot väster. Fasader och portar."
 ]
 },
 {
@@ -438,7 +438,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-03-1020 FASAD F2 MOT SÖDER OCH F4 MOT NORR.pdf",
 "type": "Ritning",
 "pages": [
-"Fasad F2 mot söder och F4 mot norr. Fasader och portar, rör inte el."
+"Fasad F2 mot söder och F4 mot norr. Fasader och portar."
 ]
 },
 {
@@ -448,7 +448,7 @@ export const aDocs: ADoc[] = [
 "file": "A-40-03-1030 FASAD F3 MOT ÖSTER.pdf",
 "type": "Ritning",
 "pages": [
-"Fasad F3 mot öster. Fasader och portar, rör inte el."
+"Fasad F3 mot öster. Fasader och portar."
 ]
 },
 {
@@ -458,7 +458,7 @@ export const aDocs: ADoc[] = [
 "file": "A-42-4-1001 GLASPARTIER UTVÄNDIG DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Glaspartier utvändig del 1. Typer och mått, rör inte el."
+"Glaspartier utvändig del 1. Typer och mått."
 ]
 },
 {
@@ -468,7 +468,7 @@ export const aDocs: ADoc[] = [
 "file": "A-42-4-1002 GLASPARTIER UTVÄNDIG DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Glaspartier utvändig del 2. Typer och mått, rör inte el."
+"Glaspartier utvändig del 2. Typer och mått."
 ]
 },
 {
@@ -478,7 +478,7 @@ export const aDocs: ADoc[] = [
 "file": "A-42-4-1003 ENTRÉPORTAL.pdf",
 "type": "Ritning",
 "pages": [
-"Entréportal. Glasparti och port, rör inte el."
+"Entréportal. Glasparti och port."
 ]
 },
 {
@@ -488,7 +488,7 @@ export const aDocs: ADoc[] = [
 "file": "A-42-5-1001 STÅLDÖRRAR UTVÄNDIG.pdf",
 "type": "Ritning",
 "pages": [
-"Ståldörrar utvändig. Typer och mått, rör inte el."
+"Ståldörrar utvändig. Typer och mått."
 ]
 },
 {
@@ -498,7 +498,7 @@ export const aDocs: ADoc[] = [
 "file": "A-42-5-1002 PORT UTVÄNDIG.pdf",
 "type": "Ritning",
 "pages": [
-"Port utvändig. Typer och mått, rör inte el."
+"Port utvändig. Typer och mått."
 ]
 },
 {
@@ -508,7 +508,7 @@ export const aDocs: ADoc[] = [
 "file": "A-42-5-1003 METALLFÖNSTER I FASAD.pdf",
 "type": "Ritning",
 "pages": [
-"Metallfönster I fasad. Typer och mått, rör inte el."
+"Metallfönster I fasad. Typer och mått."
 ]
 },
 {
@@ -528,7 +528,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-4-1001 VERKSTAD VÄGGUPPSTÄLLNNINGAR ÖVERSIKT.pdf",
 "type": "Ritning",
 "pages": [
-"Verkstad vägguppställnningar översikt. Väggar och absorbenter i verkstaden, rör inte el."
+"Verkstad vägguppställnningar översikt. Väggar och absorbenter i verkstaden."
 ]
 },
 {
@@ -538,7 +538,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-4-1002 VERKSTAD VÄGGUPPSTÄLLNNINGAR.pdf",
 "type": "Ritning",
 "pages": [
-"Verkstad vägguppställnningar. Väggar och absorbenter i verkstaden, rör inte el."
+"Verkstad vägguppställnningar. Väggar och absorbenter i verkstaden."
 ]
 },
 {
@@ -548,7 +548,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-4-1003 VERKSTAD VÄGGABSORBENTER DEL 1.pdf",
 "type": "Ritning",
 "pages": [
-"Verkstad väggabsorbenter del 1. Väggar och absorbenter i verkstaden, rör inte el."
+"Verkstad väggabsorbenter del 1. Väggar och absorbenter i verkstaden."
 ]
 },
 {
@@ -558,7 +558,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-4-1004 VERKSTAD VÄGGABSORBENTER DEL 2.pdf",
 "type": "Ritning",
 "pages": [
-"Verkstad väggabsorbenter del 2. Väggar och absorbenter i verkstaden, rör inte el."
+"Verkstad väggabsorbenter del 2. Väggar och absorbenter i verkstaden."
 ]
 },
 {
@@ -568,7 +568,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-5-1001 GLASPARTIER TRÄ INVÄNDIG.pdf",
 "type": "Ritning",
 "pages": [
-"Glaspartier trä invändig. Typer och mått, rör inte el."
+"Glaspartier trä invändig. Typer och mått."
 ]
 },
 {
@@ -578,7 +578,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-5-1002 TRÄDÖRRAR INVÄNDIG.pdf",
 "type": "Ritning",
 "pages": [
-"Trädörrar invändig. Typer och mått, rör inte el."
+"Trädörrar invändig. Typer och mått."
 ]
 },
 {
@@ -588,7 +588,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-5-1003 STÅLDÖRRAR INVÄNDIG.pdf",
 "type": "Ritning",
 "pages": [
-"Ståldörrar invändig. Typer och mått, rör inte el."
+"Ståldörrar invändig. Typer och mått."
 ]
 },
 {
@@ -598,7 +598,7 @@ export const aDocs: ADoc[] = [
 "file": "A-43-5-1004 PORT INVÄNDIG.pdf",
 "type": "Ritning",
 "pages": [
-"Port invändig. Typer och mått, rör inte el."
+"Port invändig. Typer och mått."
 ]
 },
 {
@@ -608,7 +608,7 @@ export const aDocs: ADoc[] = [
 "file": "A-46-4-1001 VÅTRUMSUPPSTÄLLNINGAR.pdf",
 "type": "Ritning",
 "pages": [
-"Våtrumsuppställningar. Inredning i WC och dusch, rör inte el."
+"Våtrumsuppställningar. Inredning i WC och dusch."
 ]
 },
 {
@@ -638,7 +638,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-02-1100 MELLANVÄGGSTYPER BOTTEN- OCH KÄLLARPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Mellanväggstyper botten- och källarplan. Väggtyper, rör inte el."
+"Mellanväggstyper botten- och källarplan. Väggtyper."
 ]
 },
 {
@@ -648,7 +648,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-02-1110 MELLANVÄGGSTYPER ÖVERPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Mellanväggstyper överplan. Väggtyper, rör inte el."
+"Mellanväggstyper överplan. Väggtyper."
 ]
 },
 {
@@ -678,7 +678,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-04-1100 GOLVBELÄGGNING BOTTENPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Golvbeläggning bottenplan. Golvbeläggning, rör inte el."
+"Golvbeläggning bottenplan. Golvbeläggning."
 ]
 },
 {
@@ -688,7 +688,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-04-1110 GOLVBELÄGGNING ÖVERPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Golvbeläggning överplan. Golvbeläggning, rör inte el."
+"Golvbeläggning överplan. Golvbeläggning."
 ]
 },
 {
@@ -698,7 +698,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-05-1100 DÖRR- OCH FÖNSTERTYPER BOTTEN- OCH KÄLLARPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Dörr- och fönstertyper botten- och källarplan. Dörr- och fönstertyper, rör inte el."
+"Dörr- och fönstertyper botten- och källarplan. Dörr- och fönstertyper."
 ]
 },
 {
@@ -708,7 +708,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-05-1110 DÖRR- OCH FÖNSTERTYPER ÖVERPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Dörr- och fönstertyper överplan. Dörr- och fönstertyper, rör inte el."
+"Dörr- och fönstertyper överplan. Dörr- och fönstertyper."
 ]
 },
 {
@@ -718,7 +718,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-06-1102 YTSKIKT OCH FÄRGER VÄGGFÄRG BOTTENPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Ytskikt och färger väggfärg bottenplan. Ytskikt och kulörer, rör inte el."
+"Ytskikt och färger väggfärg bottenplan. Ytskikt och kulörer."
 ]
 },
 {
@@ -728,7 +728,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-06-1111 YTSKIKT OCH FÄRGER GOLV ÖVERPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Ytskikt och färger golv överplan. Ytskikt och kulörer, rör inte el."
+"Ytskikt och färger golv överplan. Ytskikt och kulörer."
 ]
 },
 {
@@ -738,7 +738,7 @@ export const aDocs: ADoc[] = [
 "file": "A-48-1-06-1112 YTSKIKT OCH FÄRGER VÄGGFÄRG ÖVERPLAN.pdf",
 "type": "Ritning",
 "pages": [
-"Ytskikt och färger väggfärg överplan. Ytskikt och kulörer, rör inte el."
+"Ytskikt och färger väggfärg överplan. Ytskikt och kulörer."
 ]
 },
 {
@@ -768,7 +768,7 @@ export const aDocs: ADoc[] = [
 "file": "A-99-2-1000 BRANDRITNINGAR 3D SEKTIONER.pdf",
 "type": "Ritning",
 "pages": [
-"Brandritningar 3D-sektioner. Brandceller, rör inte el."
+"Brandritningar 3D-sektioner. Brandceller."
 ]
 },
 {
@@ -778,28 +778,28 @@ export const aDocs: ADoc[] = [
 "file": "A-FM-101 FÄRG-OCH MATERIALBESKRIVNING.pdf",
 "type": "Beskrivning",
 "pages": [
-"Försättsblad, färg- och materialbeskrivning. Rör inte el.",
-"Innehållsförteckning. Rör inte el.",
-"Förklaringar och anvisningar för färgsättningen. Rör inte el.",
+"Försättsblad, färg- och materialbeskrivning.",
+"Innehållsförteckning.",
+"Förklaringar och anvisningar för färgsättningen.",
 "Generellt om befintliga dörrar och fönster.",
-"Klinkerfog, fuktspärr och väggar. Rör inte el.",
-"Stålkonstruktion och speglar. Rör inte el.",
-"Volvo, utvändiga ytor: fasadmaterial. Rör inte el.",
-"Volvo, golvmaterial. Rör inte el.",
-"Volvo, innertak. Rör inte el.",
-"Volvo, ytskikt och färger. Rör inte el.",
-"Nissan, utvändiga ytor. Rör inte el.",
-"Nissan, golvmaterial. Rör inte el.",
-"Nissan, innertak. Rör inte el.",
-"Nissan, ytskikt och färger. Rör inte el.",
-"Allmänna ytor, befintlig fasad. Rör inte el.",
-"Allmänna ytor, nya dörrar och fönster utvändigt. Rör inte el.",
-"Allmänna ytor, golvmaterial. Rör inte el.",
+"Klinkerfog, fuktspärr och väggar.",
+"Stålkonstruktion och speglar.",
+"Volvo, utvändiga ytor: fasadmaterial.",
+"Volvo, golvmaterial.",
+"Volvo, innertak.",
+"Volvo, ytskikt och färger.",
+"Nissan, utvändiga ytor.",
+"Nissan, golvmaterial.",
+"Nissan, innertak.",
+"Nissan, ytskikt och färger.",
+"Allmänna ytor, befintlig fasad.",
+"Allmänna ytor, nya dörrar och fönster utvändigt.",
+"Allmänna ytor, golvmaterial.",
 "Allmänna ytor, innertak. Undertakstyper där armaturer monteras.",
-"Allmänna ytor, befintliga dörrar. Rör inte el.",
-"Allmänna ytor, nya innerdörrar. Rör inte el.",
+"Allmänna ytor, befintliga dörrar.",
+"Allmänna ytor, nya innerdörrar.",
 "Nya dörrar till elcentraler, kulör.",
-"Allmänna ytor, ytskikt och färger. Rör inte el."
+"Allmänna ytor, ytskikt och färger."
 ]
 },
 {
@@ -832,168 +832,168 @@ export const aDocs: ADoc[] = [
 "type": "Rumsbeskrivning",
 "pages": [
 "Försättsblad, rumsbeskrivning.",
-"Allmänna krav på ytskikt. Rör inte el.",
+"Allmänna krav på ytskikt.",
 "Rumsförteckning, rum 001–137B med nettoytor.",
 "Rumsförteckning, rum 138–181 med nettoytor.",
 "Rumsförteckning, rum 182–239 med nettoytor.",
 "Rumsförteckning, rum 240–266 med nettoytor.",
-"Rum 001 Hiss, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 001 Hiss, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 003 UC, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 004 Skyddsrum, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 005 FRD, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 006 Passage, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 007 Trappa A, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 008 Maskinrum, källarplan, befintlig. Ytskikt, rör inte el.",
-"Rum 101A Begagnade bilar, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 101B Nissan, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 101C Leverans Volvo, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 101D Volvo, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 101E Livingroom, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 101F Kontor, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 103A KPH, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 104 Skade besiktning, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 105 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 106 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 108 Tvätt, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 109 Tvätt, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 111 Skadechef, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 114 Trappa B, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 115 Förrum, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 116 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 117 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 118 ST, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 120 DATA.R, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 122 Kontor Hertz, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 123 Aggregat, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 125 Passage, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 126 FRD, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 127 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 128 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 129 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 130 Förrum, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 131 EL, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 132, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 133, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 134 Plåtverkstad, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 135, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 136, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 137, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 137B, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 138, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 139 Lackverkstad, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 140, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 141, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 142, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 143 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 144, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 145, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 145B, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 145C, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 146, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 147 Kont., bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 148 Pausrum, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 149 Leveransverkstad, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 149 Utrymme, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 150 Däckhotell, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 151 Godsmottagning, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 152 Godsmottagning, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 153 Spolarvätska, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 154 Kontor, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 155 Kontor landskap, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 156 Lager chef, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 157 Lager, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 158 Serviceverkstad, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 158B Sluss, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 159 Trappa C, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 160 Kontor verkstadschef, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 161 Kontor säljchef, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 162 EL, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 164 RWC, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 165 WC, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 168 Rekond, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 169 FRD, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 170 RWC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 171 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 172 Möte, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 173 KOM, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 174 FRD, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 175 Kontor, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 176 KOM, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 177 Soprum, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 179 EL, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 180 EL, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 180a EL, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 181 Hiss, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 182 Passage, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 183 Trappa A, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 184 Verkstad, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 185 Däckcenter, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 187 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 188 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 189 Carspect, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 190, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 191, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 192 WC, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 193 FRD, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 193B Förrum, bottenplan, befintlig. Ytskikt, rör inte el.",
-"Rum 194 Plåtverkstad, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 195 BO skade V, bottenplan, ny. Ytskikt, rör inte el.",
-"Rum 201 Matsal, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 202 Disk, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 203 Servering, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 204 KÖK, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 205 EL, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 206 FRD, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 207 FRD, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 208 Passage, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 209 ST, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 210 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 211 Pers., överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 212 Omkl., överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 213 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 214 Passage, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 215 Fläktrum, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 216 Server, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 217 Data, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 219 Mötesrum, överplan, ny. Ytskikt, rör inte el.",
-"Rum 220 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 221 Omkl. herrar, överplan, ny. Ytskikt, rör inte el.",
-"Rum 222 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 223 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 224 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 225 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 226 Omkl. herrar, överplan, ny. Ytskikt, rör inte el.",
-"Rum 227 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 236 Passage, överplan, ny. Ytskikt, rör inte el.",
-"Rum 237 Trappa A, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 238 Hiss, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 239 EL, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 240 Omkl., överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 241, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 242 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 243 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 245 Bastu, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 246 ST, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 247 Omkl. damer, överplan, ny. Ytskikt, rör inte el.",
-"Rum 248 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 249 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 250 Dusch, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 251 Mötesrum, överplan, ny. Ytskikt, rör inte el.",
-"Rum 252 Pentry, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 253 Trappa B, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 254 Kompressor, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 256 Restaurang, överplan, ny. Ytskikt, rör inte el.",
-"Rum 257 WC, överplan, ny. Ytskikt, rör inte el.",
-"Rum 258 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 259 WC, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 260 KPR, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 261 Trappa C, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 262 Entresol, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 263 Oljerum, överplan, befintlig. Ytskikt, rör inte el.",
-"Rum 264 Entresol, överplan, ny. Ytskikt, rör inte el.",
-"Rum 265 Pentry/matsal, överplan, ny. Ytskikt, rör inte el.",
-"Rum 266 Städ, överplan, ny. Ytskikt, rör inte el."
+"Rum 001 Hiss, källarplan, befintlig. Ytskikt.",
+"Rum 001 Hiss, källarplan, befintlig. Ytskikt.",
+"Rum 003 UC, källarplan, befintlig. Ytskikt.",
+"Rum 004 Skyddsrum, källarplan, befintlig. Ytskikt.",
+"Rum 005 FRD, källarplan, befintlig. Ytskikt.",
+"Rum 006 Passage, källarplan, befintlig. Ytskikt.",
+"Rum 007 Trappa A, källarplan, befintlig. Ytskikt.",
+"Rum 008 Maskinrum, källarplan, befintlig. Ytskikt.",
+"Rum 101A Begagnade bilar, bottenplan, ny. Ytskikt.",
+"Rum 101B Nissan, bottenplan, ny. Ytskikt.",
+"Rum 101C Leverans Volvo, bottenplan, ny. Ytskikt.",
+"Rum 101D Volvo, bottenplan, ny. Ytskikt.",
+"Rum 101E Livingroom, bottenplan, ny. Ytskikt.",
+"Rum 101F Kontor, bottenplan, ny. Ytskikt.",
+"Rum 103A KPH, bottenplan, ny. Ytskikt.",
+"Rum 104 Skade besiktning, bottenplan, ny. Ytskikt.",
+"Rum 105 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 106 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 108 Tvätt, bottenplan, befintlig. Ytskikt.",
+"Rum 109 Tvätt, bottenplan, ny. Ytskikt.",
+"Rum 111 Skadechef, bottenplan, ny. Ytskikt.",
+"Rum 114 Trappa B, bottenplan, befintlig. Ytskikt.",
+"Rum 115 Förrum, bottenplan, befintlig. Ytskikt.",
+"Rum 116 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 117 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 118 ST, bottenplan, befintlig. Ytskikt.",
+"Rum 120 DATA.R, bottenplan, befintlig. Ytskikt.",
+"Rum 122 Kontor Hertz, bottenplan, ny. Ytskikt.",
+"Rum 123 Aggregat, bottenplan, ny. Ytskikt.",
+"Rum 125 Passage, bottenplan, befintlig. Ytskikt.",
+"Rum 126 FRD, bottenplan, befintlig. Ytskikt.",
+"Rum 127 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 128 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 129 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 130 Förrum, bottenplan, befintlig. Ytskikt.",
+"Rum 131 EL, bottenplan, befintlig. Ytskikt.",
+"Rum 132, bottenplan, befintlig. Ytskikt.",
+"Rum 133, bottenplan, befintlig. Ytskikt.",
+"Rum 134 Plåtverkstad, bottenplan, ny. Ytskikt.",
+"Rum 135, bottenplan, befintlig. Ytskikt.",
+"Rum 136, bottenplan, ny. Ytskikt.",
+"Rum 137, bottenplan, befintlig. Ytskikt.",
+"Rum 137B, bottenplan, befintlig. Ytskikt.",
+"Rum 138, bottenplan, befintlig. Ytskikt.",
+"Rum 139 Lackverkstad, bottenplan, befintlig. Ytskikt.",
+"Rum 140, bottenplan, befintlig. Ytskikt.",
+"Rum 141, bottenplan, befintlig. Ytskikt.",
+"Rum 142, bottenplan, befintlig. Ytskikt.",
+"Rum 143 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 144, bottenplan, befintlig. Ytskikt.",
+"Rum 145, bottenplan, befintlig. Ytskikt.",
+"Rum 145B, bottenplan, befintlig. Ytskikt.",
+"Rum 145C, bottenplan, befintlig. Ytskikt.",
+"Rum 146, bottenplan, befintlig. Ytskikt.",
+"Rum 147 Kont., bottenplan, befintlig. Ytskikt.",
+"Rum 148 Pausrum, bottenplan, befintlig. Ytskikt.",
+"Rum 149 Leveransverkstad, bottenplan, befintlig. Ytskikt.",
+"Rum 149 Utrymme, bottenplan, befintlig. Ytskikt.",
+"Rum 150 Däckhotell, bottenplan, befintlig. Ytskikt.",
+"Rum 151 Godsmottagning, bottenplan, ny. Ytskikt.",
+"Rum 152 Godsmottagning, bottenplan, ny. Ytskikt.",
+"Rum 153 Spolarvätska, bottenplan, ny. Ytskikt.",
+"Rum 154 Kontor, bottenplan, befintlig. Ytskikt.",
+"Rum 155 Kontor landskap, bottenplan, ny. Ytskikt.",
+"Rum 156 Lager chef, bottenplan, ny. Ytskikt.",
+"Rum 157 Lager, bottenplan, ny. Ytskikt.",
+"Rum 158 Serviceverkstad, bottenplan, ny. Ytskikt.",
+"Rum 158B Sluss, bottenplan, befintlig. Ytskikt.",
+"Rum 159 Trappa C, bottenplan, befintlig. Ytskikt.",
+"Rum 160 Kontor verkstadschef, bottenplan, ny. Ytskikt.",
+"Rum 161 Kontor säljchef, bottenplan, ny. Ytskikt.",
+"Rum 162 EL, bottenplan, befintlig. Ytskikt.",
+"Rum 164 RWC, bottenplan, ny. Ytskikt.",
+"Rum 165 WC, bottenplan, ny. Ytskikt.",
+"Rum 168 Rekond, bottenplan, ny. Ytskikt.",
+"Rum 169 FRD, bottenplan, ny. Ytskikt.",
+"Rum 170 RWC, bottenplan, befintlig. Ytskikt.",
+"Rum 171 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 172 Möte, bottenplan, ny. Ytskikt.",
+"Rum 173 KOM, bottenplan, befintlig. Ytskikt.",
+"Rum 174 FRD, bottenplan, befintlig. Ytskikt.",
+"Rum 175 Kontor, bottenplan, ny. Ytskikt.",
+"Rum 176 KOM, bottenplan, ny. Ytskikt.",
+"Rum 177 Soprum, bottenplan, befintlig. Ytskikt.",
+"Rum 179 EL, bottenplan, befintlig. Ytskikt.",
+"Rum 180 EL, bottenplan, befintlig. Ytskikt.",
+"Rum 180a EL, bottenplan, ny. Ytskikt.",
+"Rum 181 Hiss, bottenplan, befintlig. Ytskikt.",
+"Rum 182 Passage, bottenplan, befintlig. Ytskikt.",
+"Rum 183 Trappa A, bottenplan, befintlig. Ytskikt.",
+"Rum 184 Verkstad, bottenplan, befintlig. Ytskikt.",
+"Rum 185 Däckcenter, bottenplan, befintlig. Ytskikt.",
+"Rum 187 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 188 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 189 Carspect, bottenplan, ny. Ytskikt.",
+"Rum 190, bottenplan, befintlig. Ytskikt.",
+"Rum 191, bottenplan, befintlig. Ytskikt.",
+"Rum 192 WC, bottenplan, befintlig. Ytskikt.",
+"Rum 193 FRD, bottenplan, befintlig. Ytskikt.",
+"Rum 193B Förrum, bottenplan, befintlig. Ytskikt.",
+"Rum 194 Plåtverkstad, bottenplan, ny. Ytskikt.",
+"Rum 195 BO skade V, bottenplan, ny. Ytskikt.",
+"Rum 201 Matsal, överplan, befintlig. Ytskikt.",
+"Rum 202 Disk, överplan, befintlig. Ytskikt.",
+"Rum 203 Servering, överplan, befintlig. Ytskikt.",
+"Rum 204 KÖK, överplan, befintlig. Ytskikt.",
+"Rum 205 EL, överplan, befintlig. Ytskikt.",
+"Rum 206 FRD, överplan, befintlig. Ytskikt.",
+"Rum 207 FRD, överplan, befintlig. Ytskikt.",
+"Rum 208 Passage, överplan, befintlig. Ytskikt.",
+"Rum 209 ST, överplan, befintlig. Ytskikt.",
+"Rum 210 WC, överplan, befintlig. Ytskikt.",
+"Rum 211 Pers., överplan, befintlig. Ytskikt.",
+"Rum 212 Omkl., överplan, befintlig. Ytskikt.",
+"Rum 213 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 214 Passage, överplan, befintlig. Ytskikt.",
+"Rum 215 Fläktrum, överplan, befintlig. Ytskikt.",
+"Rum 216 Server, överplan, befintlig. Ytskikt.",
+"Rum 217 Data, överplan, befintlig. Ytskikt.",
+"Rum 219 Mötesrum, överplan, ny. Ytskikt.",
+"Rum 220 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 221 Omkl. herrar, överplan, ny. Ytskikt.",
+"Rum 222 WC, överplan, befintlig. Ytskikt.",
+"Rum 223 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 224 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 225 WC, överplan, befintlig. Ytskikt.",
+"Rum 226 Omkl. herrar, överplan, ny. Ytskikt.",
+"Rum 227 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 236 Passage, överplan, ny. Ytskikt.",
+"Rum 237 Trappa A, överplan, befintlig. Ytskikt.",
+"Rum 238 Hiss, överplan, befintlig. Ytskikt.",
+"Rum 239 EL, överplan, befintlig. Ytskikt.",
+"Rum 240 Omkl., överplan, befintlig. Ytskikt.",
+"Rum 241, överplan, befintlig. Ytskikt.",
+"Rum 242 WC, överplan, befintlig. Ytskikt.",
+"Rum 243 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 245 Bastu, överplan, befintlig. Ytskikt.",
+"Rum 246 ST, överplan, befintlig. Ytskikt.",
+"Rum 247 Omkl. damer, överplan, ny. Ytskikt.",
+"Rum 248 WC, överplan, befintlig. Ytskikt.",
+"Rum 249 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 250 Dusch, överplan, befintlig. Ytskikt.",
+"Rum 251 Mötesrum, överplan, ny. Ytskikt.",
+"Rum 252 Pentry, överplan, befintlig. Ytskikt.",
+"Rum 253 Trappa B, överplan, befintlig. Ytskikt.",
+"Rum 254 Kompressor, överplan, befintlig. Ytskikt.",
+"Rum 256 Restaurang, överplan, ny. Ytskikt.",
+"Rum 257 WC, överplan, ny. Ytskikt.",
+"Rum 258 WC, överplan, befintlig. Ytskikt.",
+"Rum 259 WC, överplan, befintlig. Ytskikt.",
+"Rum 260 KPR, överplan, befintlig. Ytskikt.",
+"Rum 261 Trappa C, överplan, befintlig. Ytskikt.",
+"Rum 262 Entresol, överplan, befintlig. Ytskikt.",
+"Rum 263 Oljerum, överplan, befintlig. Ytskikt.",
+"Rum 264 Entresol, överplan, ny. Ytskikt.",
+"Rum 265 Pentry/matsal, överplan, ny. Ytskikt.",
+"Rum 266 Städ, överplan, ny. Ytskikt."
 ]
 }
 ]

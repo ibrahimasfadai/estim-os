@@ -11,7 +11,7 @@ export function BeforeCard() {
   const { b, calc, sel } = useProject()
   const go = useGoTab()
   const rows = useMemo(() => b.posts
-    .filter((p) => !p.outside && calc.posts[p.nr]?.inTotal && calc.posts[p.nr]?.lvl === 'A' && calc.posts[p.nr].h > 0)
+    .filter((p) => !p.outside && p.unit !== '%' && calc.posts[p.nr]?.inTotal && calc.posts[p.nr]?.lvl === 'A' && calc.posts[p.nr].h > 0)
     .sort((a, c) => calc.posts[c.nr].h - calc.posts[a.nr].h)
     .slice(0, 4), [b, calc])
   if (!rows.length && !calc.missing.length) return null

@@ -1,11 +1,12 @@
 // Owner: U2. Översikt, first card: pages and krav read, then missing documents and conflicts (Main.dc.html tabOv 356–374).
 import { useMemo } from 'react'
 import { useProject } from '../../context'
+import { isElDoc, pageState } from '../../../viewers/status'
 import type { Flag, Krav, Ref } from '../../../types/bundle'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 
-const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', info: '#E4E3DF', image: '#D39484' }
+const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', el: '#D6BFA0', other: '#E4E3DF', image: '#D39484' }
 const KRAV_C: Record<Krav['status'], string> = { kalkyl: '#5E8A70', fraga: '#D39484', info: '#E4E3DF', ej: '#B4B4B4' }
 const KRAV_L: Record<Krav['status'], string> = { kalkyl: 'kopplade till kalkylen', fraga: 'utan post, kan påverka priset', info: 'utförandekrav utan egen kostnad', ej: 'annan entreprenad' }
 const KRAV_ORDER: Krav['status'][] = ['kalkyl', 'info', 'ej', 'fraga']
@@ -53,21 +54,24 @@ export function ReadCard() {
   const go = useGoTab()
   const toUnderlag = useGoUnderlag()
 
+  // Same page states as Underlag. Unlinked pages are split by the document's discipline only: no judgement per page.
   const pages = useMemo(() => {
-    const key = (r: Ref) => `${r.d}:${r.p}`
-    const known = new Set(b.docs.map((d) => d.id))
-    const postP = new Set<string>()
-    for (const p of b.posts) for (const r of [...p.refs, ...(p.qtyRefs ?? [])]) if (known.has(r.d)) postP.add(key(r))
-    const kravP = new Set<string>()
-    const other: Ref[] = [...b.krav.flatMap((k) => k.refs), ...b.flags.flatMap((f) => f.refs)]
-    for (const r of other) if (known.has(r.d) && !postP.has(key(r))) kravP.add(key(r))
-    let image = 0, docPages = 0
-    for (const d of b.docs) d.pages.forEach((pg, i) => { docPages++; const k = `${d.id}:${i + 1}`; if (!postP.has(k) && !kravP.has(k) && pg.status === 'image') image++ })
+    const n = { post: 0, krav: 0, el: 0, other: 0, image: 0 }
+    let docPages = 0
+    for (const d of b.docs) d.pages.forEach((_, i) => {
+      docPages++
+      const s = pageState(b, d, i + 1)
+      if (s === 'link') n.post++
+      else if (s === 'krav') n.krav++
+      else if (s === 'image') n.image++
+      else if (isElDoc(d) && d.relevant) n.el++
+      else n.other++
+    })
     const filePages = b.files.reduce((a, f) => a + (f.pages || 0), 0)
     const total = Math.max(filePages, docPages)
-    const info = Math.max(0, total - postP.size - kravP.size - image)
+    n.other += total - docPages
     const xl = b.files.filter((f) => /\.xlsx?$/i.test(f.name)).length
-    return { total, post: postP.size, krav: kravP.size, image, info, files: b.files.length, xl }
+    return { total, ...n, files: b.files.length, xl }
   }, [b])
   const reviewed = Object.keys(st.pageReviewed).length
   const kravBy = KRAV_ORDER.map((s) => [s, b.krav.filter((k) => k.status === s).length] as const)
@@ -83,12 +87,13 @@ export function ReadCard() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '22px 44px' }}>
         <Col n={pages.total} unit="sidor" link="Sida för sida" onLink={() => go('underlag')}>
           <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>
-            <Seg n={pages.post} c={PAGE_C.post} /><Seg n={pages.krav} c={PAGE_C.krav} /><Seg n={pages.info} c={PAGE_C.info} /><Seg n={pages.image} c={PAGE_C.image} />
+            <Seg n={pages.post} c={PAGE_C.post} /><Seg n={pages.krav} c={PAGE_C.krav} /><Seg n={pages.el} c={PAGE_C.el} /><Seg n={pages.other} c={PAGE_C.other} /><Seg n={pages.image} c={PAGE_C.image} />
           </div>
           <div style={{ marginTop: 8 }}>
             {pages.post > 0 && <Row n={pages.post} label="gav poster i kalkylen" c={PAGE_C.post} onClick={() => go('underlag')} />}
             {pages.krav > 0 && <Row n={pages.krav} label="med krav och villkor" c={PAGE_C.krav} onClick={() => go('underlag')} />}
-            {pages.info > 0 && <Row n={pages.info} label="lästa, rör inte el" c={PAGE_C.info} onClick={() => go('underlag')} />}
+            {pages.el > 0 && <Row n={pages.el} label="elsidor utan koppling" c={PAGE_C.el} onClick={() => go('underlag')} />}
+            {pages.other > 0 && <Row n={pages.other} label="andra discipliner, inte kopplade" c={PAGE_C.other} onClick={() => go('underlag')} />}
             {pages.image > 0 && <Row n={pages.image} label="skannade, behöver granskas" c={PAGE_C.image} onClick={() => go('underlag')} />}
             {reviewed > 0 && <Row n={reviewed} label="granskade av dig" c="#4A4870" onClick={() => go('underlag')} />}
           </div>

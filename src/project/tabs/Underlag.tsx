@@ -8,7 +8,7 @@ import { useStore } from '../../state/store'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { postsOnDoc } from '../../viewers/pageIndex'
-import { pageState, type PState } from '../../viewers/status'
+import { isElDoc, pageState, type PState } from '../../viewers/status'
 import { orderGroups } from './parts/ul-docs'
 
 type Kind = 'link' | 'krav' | 'info' | 'scan'
@@ -36,6 +36,7 @@ export default function Underlag() {
   }), [b, calc, docs])
 
   const tot = rows.reduce((a, r) => ({ link: a.link + r.c.link, krav: a.krav + r.c.krav, info: a.info + r.c.info, scan: a.scan + r.c.scan }), { link: 0, krav: 0, info: 0, scan: 0 })
+  const elFree = rows.filter((r) => isElDoc(r.d)).reduce((a, r) => a + r.c.info, 0)
   const lists = b.docs.filter((d) => d.view === 'table').length
   const pages = b.docs.filter((d) => d.view !== 'table').reduce((a, d) => a + d.pages.length, 0)
   const linked = b.posts.filter((p) => p.refs.length || p.qtyRefs?.length || p.qFrom).length
@@ -52,7 +53,7 @@ export default function Underlag() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals: [string, number, 'check' | 'half' | 'ring' | 'x'][] = [
-    ['Gav poster', tot.link, 'check'], ['Gav krav', tot.krav, 'half'], ['Rör inte el', tot.info, 'ring'],
+    ['Gav poster', tot.link, 'check'], ['Gav krav', tot.krav, 'half'], ['Elsidor utan koppling', elFree, 'half'], ['Andra discipliner', tot.info - elFree, 'ring'],
     ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
   ]
 
@@ -135,8 +136,9 @@ function DocRow({ d, c, n, h, first, on, onOpen }: { d: Doc; c: Record<Kind, num
   const notes: [('check' | 'half' | 'ring' | 'x'), string][] = []
   if (c.scan) notes.push(['x', c.scan === 1 ? '1 sida skannad, svårläst' : `${c.scan} sidor skannade, svårlästa`])
   if (c.krav && !n) notes.push(['half', c.krav === 1 ? '1 sida gav krav utan post' : `${c.krav} sidor gav krav utan post`])
-  if (c.info && d.pages.length > 1 && (n || c.krav)) notes.push(['ring', c.info === 1 ? '1 sida rör inte el' : `${c.info} sidor rör inte el`])
-  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : ['ring', 'Rör inte el'])
+  const el = isElDoc(d)
+  if (c.info && d.pages.length > 1 && (n || c.krav)) notes.push([el ? 'half' : 'ring', c.info === 1 ? '1 sida inte kopplad' : `${c.info} sidor inte kopplade`])
+  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : [el ? 'half' : 'ring', 'Inte kopplad'])
   return (
     <button className="b hov" data-testid={`ul-doc-${d.id}`} onClick={() => onOpen({ d: d.id, p: first })}
       style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>

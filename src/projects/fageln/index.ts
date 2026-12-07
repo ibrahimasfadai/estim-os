@@ -196,7 +196,7 @@ const docs: ProjectBundle['docs'] = [
     file: 'Produktblad Witty Pro.pdf', kind: 'pdf', view: 'page', relevant: true,
     pages: [
       { status: 'read', summary: 'Tekniska data för XVL122CLM, 22 kW med fast kabel. Materiallistan anger Witty Pro 11 kW med Typ 2-uttag.' },
-      { status: 'info', summary: 'Material: plast. Rör inte el.' },
+      { status: 'info', summary: 'Material: plast.' },
     ],
   },
   {

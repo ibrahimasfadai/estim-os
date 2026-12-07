@@ -257,7 +257,7 @@ function DocCard({ shown }: { shown: Ref | null }) {
       <p style={note}>{d.file}</p>
       {pg?.summary && <p style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.5 }}>{pg.summary}</p>}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12.5, color: 'var(--ink-2)' }}>
-        <span style={{ width: 9, height: 9, borderRadius: 3, background: ps.bar, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }} />{d.relevant ? ps.label : 'Rör inte el'}
+        <span style={{ width: 9, height: 9, borderRadius: 3, background: ps.bar, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }} />{ps.label}
       </div>
     </div>
   )

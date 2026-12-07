@@ -18,8 +18,12 @@ export function pageState(b: ProjectBundle, doc: Doc, p: number): PState {
 export const PSTATE: Record<PState, { label: string; bar: string; strip: string }> = {
   link: { label: 'Gav poster', bar: 'rgba(23,22,43,.62)', strip: '#7E9C88' },
   krav: { label: 'Gav krav', bar: 'rgba(23,22,43,.36)', strip: '#B4CBBC' },
-  read: { label: 'Läst', bar: 'rgba(23,22,43,.18)', strip: 'rgba(23,22,43,.2)' },
+  read: { label: 'Inte kopplad', bar: 'rgba(23,22,43,.18)', strip: 'rgba(23,22,43,.2)' },
   image: { label: 'Läst ur bilden', bar: '#D6BFA0', strip: '#D6BFA0' },
-  info: { label: 'Rör inte el', bar: 'rgba(23,22,43,.08)', strip: 'rgba(23,22,43,.1)' },
+  info: { label: 'Inte kopplad', bar: 'rgba(23,22,43,.08)', strip: 'rgba(23,22,43,.1)' },
   none: { label: 'Tom sida', bar: 'rgba(23,22,43,.05)', strip: 'rgba(23,22,43,.06)' },
 }
+
+/** Documents from the el discipline: an unlinked page here may be something the calc missed. Decided by the document's group only. */
+export const EL_GROUPS = ['EL', 'Original', 'Beskrivning', 'Produktblad']
+export const isElDoc = (d: Doc) => EL_GROUPS.includes(d.group)

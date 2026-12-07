@@ -1,7 +1,7 @@
 // Owner: U2. Översikt, first card: pages and krav read, then missing documents and conflicts (Main.dc.html tabOv 356–374).
 import { useMemo } from 'react'
 import { useProject } from '../../context'
-import { isElDoc, pageState } from '../../../viewers/status'
+import { pageState, toReview } from '../../../viewers/status'
 import type { Flag, Krav, Ref } from '../../../types/bundle'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
@@ -64,7 +64,7 @@ export function ReadCard() {
       if (s === 'link') n.post++
       else if (s === 'krav') n.krav++
       else if (s === 'image') n.image++
-      else if (isElDoc(d) && d.relevant) n.el++
+      else if (toReview(b, d, i + 1, s)) n.el++
       else n.other++
     })
     const filePages = b.files.reduce((a, f) => a + (f.pages || 0), 0)
@@ -85,15 +85,15 @@ export function ReadCard() {
   return (
     <section aria-label="Underlaget" className="card" style={{ padding: '24px 28px 18px' }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '22px 44px' }}>
-        <Col n={pages.total} unit="sidor" link="Sida för sida" onLink={() => go('underlag')}>
+        <Col n={pages.total} unit="sidor" link="Sida för sida" onLink={() => go('underlag')} sub={`Alla ${fmtNum(pages.total)} sidor är lästa.`}>
           <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>
             <Seg n={pages.post} c={PAGE_C.post} /><Seg n={pages.krav} c={PAGE_C.krav} /><Seg n={pages.el} c={PAGE_C.el} /><Seg n={pages.other} c={PAGE_C.other} /><Seg n={pages.image} c={PAGE_C.image} />
           </div>
           <div style={{ marginTop: 8 }}>
             {pages.post > 0 && <Row n={pages.post} label="gav poster i kalkylen" c={PAGE_C.post} onClick={() => go('underlag')} />}
             {pages.krav > 0 && <Row n={pages.krav} label="med krav och villkor" c={PAGE_C.krav} onClick={() => go('underlag')} />}
-            {pages.el > 0 && <Row n={pages.el} label="elsidor utan koppling" c={PAGE_C.el} onClick={() => go('underlag')} />}
-            {pages.other > 0 && <Row n={pages.other} label="andra discipliner, inte kopplade" c={PAGE_C.other} onClick={() => go('underlag')} />}
+            {pages.el > 0 && <Row n={pages.el} label="el-sidor att granska" c={PAGE_C.el} onClick={() => go('underlag')} />}
+            {pages.other > 0 && <Row n={pages.other} label="VVS, bygg och övriga discipliner" c={PAGE_C.other} onClick={() => go('underlag')} />}
             {pages.image > 0 && <Row n={pages.image} label="skannade, behöver granskas" c={PAGE_C.image} onClick={() => go('underlag')} />}
             {reviewed > 0 && <Row n={reviewed} label="granskade av dig" c="#4A4870" onClick={() => go('underlag')} />}
           </div>

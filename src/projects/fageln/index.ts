@@ -6,6 +6,7 @@
  */
 import type { FileEntry, Post, ProjectBundle, Ref } from '../../types/bundle'
 import files from './gen/files.json'
+import elOrd from './gen/el-ord.json'
 
 // ---------- refs (verbatim quotes, after anonymisation) ----------
 const B = (p: number, q: string, label?: string): Ref => ({ d: 'besk', p, q, ...(label ? { label } : {}) })
@@ -210,6 +211,7 @@ const docs: ProjectBundle['docs'] = [
 
 // ---------- the bundle ----------
 const bundle: ProjectBundle = {
+  elOrd,
   meta: {
     id: 'fageln',
     name: 'BRF Fågeln – laddboxar',

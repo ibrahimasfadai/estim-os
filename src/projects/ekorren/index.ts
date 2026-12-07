@@ -1,6 +1,7 @@
 // Kv. Ekorren – stambyte. 82 lägenheter i fyra etapper, kvarboende i övrig byggnad.
 import type { AnbudField, ProjectBundle, Ref, Table } from '../../types/bundle'
 import files from './gen/files.json'
+import elOrd from './gen/el-ord.json'
 import { DOCS } from './docs'
 import { FLATS, LOKALER } from './register'
 import { COUNTS, POSTS, SECTIONS } from './posts'
@@ -120,6 +121,7 @@ const weekFields: AnbudField[] = [
 ]
 
 const bundle: ProjectBundle = {
+  elOrd,
   meta: {
     id: 'ekorren',
     name: 'Kv. Ekorren – stambyte',

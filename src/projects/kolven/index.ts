@@ -3,6 +3,7 @@ import type { FileEntry, ProjectBundle } from '../../types/bundle'
 import { computeCalc } from '../../lib/calc'
 import type { ProjState } from '../../state/store'
 import filesJson from './gen/files.json'
+import elOrd from './gen/el-ord.json'
 import { docs } from './docs'
 import { AREAS, posts, sections } from './posts'
 import { checklist, flags, krav } from './content'
@@ -94,5 +95,5 @@ for (const p of posts) {
 }
 const opt = (nr: string) => { const p = posts.find((x) => x.nr === nr)!; return Math.round((p.q ?? 0) * p.t) }
 
-const bundle: ProjectBundle = { ...base, anbud: anbudSpec(areaHours, opt('A'), opt('B')) }
+const bundle: ProjectBundle = { ...base, elOrd, anbud: anbudSpec(areaHours, opt('A'), opt('B')) }
 export default bundle

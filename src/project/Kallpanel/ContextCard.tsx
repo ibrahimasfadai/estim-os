@@ -13,7 +13,7 @@ import { StatusGlyph } from '../../ui/StatusGlyph'
 import type { GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
 import { itemsOn } from '../../viewers/pageIndex'
-import { PSTATE, pageState } from '../../viewers/status'
+import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
 
 const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Utan post', info: 'Utan egen kostnad', ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
@@ -249,7 +249,9 @@ function DocCard({ shown }: { shown: Ref | null }) {
   const d = shown ? doc(shown.d) : undefined
   if (!shown || !d) return null
   const pg = d.pages[shown.p - 1]
-  const ps = PSTATE[pageState(b, d, shown.p)]
+  const st0 = pageState(b, d, shown.p)
+  const ps = PSTATE[st0]
+  const elW = toReview(b, d, shown.p, st0) && !isElDoc(d) ? elWordsOn(b, d, shown.p) : []
   return (
     <div className="card" style={{ padding: 16 }}>
       <Kind glyph="ring" label={`${d.type}${d.pages.length > 1 ? ` · sida ${shown.p} av ${d.pages.length}` : ''}`} />
@@ -259,6 +261,7 @@ function DocCard({ shown }: { shown: Ref | null }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12.5, color: 'var(--ink-2)' }}>
         <span style={{ width: 9, height: 9, borderRadius: 3, background: ps.bar, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }} />{ps.label}
       </div>
+      {elW.length > 0 && <div data-testid="page-el-ord" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 12.5, color: 'var(--ink)' }}><StatusGlyph kind="half" />El-ord: {elW.join(', ')}</div>}
     </div>
   )
 }

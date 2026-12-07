@@ -77,12 +77,11 @@ export function ReadCard() {
   const saknas = b.flags.filter((f) => f.kind === 'saknas')
   const motstrid = b.flags.filter((f) => f.kind === 'motstrid')
   const names = (fs: Flag[]) => fs.slice(0, 2).map((f) => f.title).join(' · ') + (fs.length > 2 ? ` · +${fs.length - 2}` : '')
-  const fileLine = `${plural(pages.files, 'fil', 'filer')}${pages.xl ? `, varav ${plural(pages.xl, 'Excel-fil', 'Excel-filer')}` : ''}`
 
   return (
     <section aria-label="Underlaget" className="card" style={{ padding: '24px 28px 18px' }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '22px 44px' }}>
-        <Col n={pages.total} unit="sidor" link="Sida för sida" onLink={() => go('underlag')} sub={fileLine}>
+        <Col n={pages.total} unit="sidor" link="Sida för sida" onLink={() => go('underlag')}>
           <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>
             <Seg n={pages.post} c={PAGE_C.post} /><Seg n={pages.krav} c={PAGE_C.krav} /><Seg n={pages.info} c={PAGE_C.info} /><Seg n={pages.image} c={PAGE_C.image} />
           </div>
@@ -96,7 +95,7 @@ export function ReadCard() {
         </Col>
 
         {b.krav.length > 0 ? (
-          <Col n={b.krav.length} unit="krav" link="Krav för krav" onLink={() => go('krav')} sub="i beskrivningarna">
+          <Col n={b.krav.length} unit="krav" link="Krav för krav" onLink={() => go('krav')}>
             <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>{kravBy.map(([s, n]) => <Seg key={s} n={n} c={KRAV_C[s]} />)}</div>
             <div style={{ marginTop: 8 }}>{kravBy.filter(([, n]) => n > 0).map(([s, n]) => <Row key={s} n={n} label={KRAV_L[s]} c={KRAV_C[s]} onClick={() => go('krav')} />)}</div>
           </Col>

@@ -323,7 +323,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
           {swatch(true, single.allSp && !single.acc)}
           <span style={{ minWidth: 0, flex: '1 1 auto' }}>
             <span style={{ display: 'flex', gap: 7, alignItems: 'baseline', minWidth: 0 }}><span className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{hlRows[0].code}</span><span className="ell" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{hlRows[0].label}</span></span>
-            {single.post && single.pc ? postLink(single.post, single.pc) : <LevelChip lvl={single.lvl} label={single.allSp ? (single.acc ? 'Godkänt av dig' : 'Förslag') : 'Räknad'} />}
+            {single.post && single.pc ? postLink(single.post, single.pc) : <LevelChip lvl={single.lvl} label={single.allSp ? (single.acc ? 'Godkänt av dig' : 'Förslag') : 'Räknat ur ritning'} />}
           </span>
           {single.allSp && acceptCtl(hlRows[0].code, single.acc)}
         </div>
@@ -365,7 +365,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
                   {swatch(on, allSp && !acc)}
                   <span style={{ minWidth: 0 }}>
                     <span style={{ display: 'flex', gap: 7, alignItems: 'baseline' }}><span className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{r.code}</span><span className="ell" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{r.label}</span></span>
-                    <span style={{ display: 'block', marginTop: 1 }}><LevelChip lvl={lvl} label={allSp ? (acc ? 'Godkänt av dig' : 'Förslag') : r.sp ? `Räknad · ${r.sp} förslag` : 'Räknad'} /></span>
+                    <span style={{ display: 'block', marginTop: 1 }}><LevelChip lvl={lvl} label={allSp ? (acc ? 'Godkänt av dig' : 'Förslag') : r.sp ? `Räknat · ${r.sp} förslag` : 'Räknat ur ritning'} /></span>
                   </span>
                   <span className="num" style={{ fontSize: 14, fontWeight: 500 }}>{fmtNum(r.n)}</span>
                 </button>
@@ -482,7 +482,7 @@ function HoverTip({ setRef, boxes, legend, accepted }: { setRef: React.MutableRe
   return (
     <div style={{ position: 'absolute', left: h.x + 14, top: h.y + 14, pointerEvents: 'none', background: 'var(--ink)', color: '#fff', borderRadius: 8, padding: '6px 9px', fontSize: 12, lineHeight: 1.35, maxWidth: 240, boxShadow: 'var(--sh-toast)', zIndex: 5 }}>
       <div><span className="mono" style={{ fontWeight: 500 }}>{bx.code}</span>{l?.label ? ` · ${l.label}` : ''}</div>
-      <div style={{ color: '#D4D4D8' }}>{sp ? 'Förslag · granska innan du använder antalet' : 'Räknad ur ritningens text'}</div>
+      <div style={{ color: '#D4D4D8' }}>{sp ? 'Förslag' : 'Räknat ur ritning'}</div>
     </div>
   )
 }

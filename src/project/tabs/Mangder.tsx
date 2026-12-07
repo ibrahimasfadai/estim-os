@@ -1,7 +1,6 @@
 // Owner: U4. Mängdunderlag (reference design tabM 916–983): symbol counts per sheet, room types, sortable tables.
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
-import { MaRooms } from './parts/ma-rooms'
 import { MaSymbols } from './parts/ma-sym'
 import { MaTable } from './parts/ma-table'
 
@@ -18,7 +17,6 @@ export default function Mangder() {
   return (
     <div style={MAIN}>
       <MaSymbols />
-      <MaRooms />
       {tables.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {tables.map((t) => <MaTable key={t.id} t={t} maxRows={t.rows.length > 40 ? 30 : undefined} />)}

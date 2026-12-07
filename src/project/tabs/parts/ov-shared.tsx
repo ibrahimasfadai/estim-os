@@ -47,11 +47,11 @@ export function parseNum(s: string): number | null {
 export const SEG_ORDER: Seg[] = ['B', 'R', 'I', 'A', 'S']
 export const SEG_COLOR: Record<Seg, string> = { B: 'var(--seg-B)', R: 'var(--seg-R)', I: 'var(--seg-I)', A: 'var(--seg-A)', S: 'var(--seg-S)' }
 export const SEG_LABEL: Record<Seg, [string, string]> = {
-  B: ['Bekräftad', 'Står i underlaget'],
-  R: ['Räknad', 'Ur ritning eller tabell'],
-  I: ['Satt av dig', 'Bekräftad eller ändrad av dig'],
-  A: ['Antagen', 'Bedömd, står inte i underlaget'],
-  S: ['Mängd saknas', 'Räknas utanför totalen'],
+  B: ['Står i underlaget', 'Bekräftad'],
+  R: ['Räknat ur ritning', 'Räknad'],
+  I: ['Satt av dig', 'Satt av dig'],
+  A: ['Inte i underlaget', 'Antagen'],
+  S: ['Saknas', 'Mängd saknas'],
 }
 
 /** Flex segment bar (hours hero 10px, moment rows 18px). */
@@ -64,6 +64,9 @@ export function SegBar({ seg, height = 10, gap = 4, radius = 6, width }: { seg: 
   )
 }
 export const Dot = ({ c, size = 9 }: { c: string; size?: number }) => <span aria-hidden style={{ display: 'inline-block', width: size, height: size, borderRadius: '50%', flex: 'none', background: c }} />
+
+/** Card heading, as in the reference design: "Antaganden", "Granska". */
+export const H3 = ({ id, children }: { id?: string; children: ReactNode }) => <h2 id={id} style={{ margin: 0, fontSize: 17, fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{children}</h2>
 
 /** Overview H2: "Vad ska <b>göras</b>". */
 export function H2({ id, pre, strong, post }: { id?: string; pre: string; strong: string; post?: string }) {

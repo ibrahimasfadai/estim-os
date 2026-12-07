@@ -2,15 +2,12 @@
 import { useProject } from '../../context'
 import { setSetting } from '../../../state/store'
 import { fmtH, plural } from '../../../lib/format'
-import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, fmtH1, kpiUnit, useGoTab } from './ov-shared'
+import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, fmtH1, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
   const { b, calc, st } = useProject()
   const go = useGoTab()
-  const nPosts = b.posts.filter((p) => !p.outside).length
-  const nSecs = b.sections.filter((s) => b.posts.some((p) => p.sec === s.k)).length
-  const unit = kpiUnit(b.meta.kpi.label)
   const legend = SEG_ORDER.filter((k) => calc.seg[k] > 0.05)
   const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
   const revN = secKeys.filter((k) => st.reviewed[k]).length
@@ -21,25 +18,8 @@ export function HoursCard() {
 
   return (
     <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 18, flexWrap: 'wrap' }}>
-        <div style={{ minWidth: 0 }}>
-          <div className="lbl">Beräknad arbetstid</div>
-          <div style={{ marginTop: 14 }}>
-            <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
-          </div>
-          <div className="num lbl" style={{ marginTop: 14 }}>
-            {nPosts} poster i {nSecs} moment
-            {unit && b.meta.kpi.count > 0 && <> · {fmtH1(calc.total / b.meta.kpi.count)} h per {unit}</>}
-          </div>
-        </div>
-        <div style={{ textAlign: 'right', minWidth: 180 }}>
-          <div className="lbl">Står i underlaget</div>
-          <div style={{ marginTop: 8 }}><Big n={fmtH(calc.stated)} size={44} unitSize={15} /></div>
-        </div>
-      </div>
-
-      <div className="lbl" style={{ marginTop: 28 }}>Varifrån timmarna kommer</div>
-      <div style={{ marginTop: 10 }}><SegBar seg={calc.seg} /></div>
+      <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
+      <div style={{ marginTop: 30 }}><SegBar seg={calc.seg} /></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(118px,1fr))', gap: 12, marginTop: 16 }}>
         {legend.map((k) => (
           <div key={k} style={{ minWidth: 0 }}>
@@ -88,22 +68,16 @@ export function CrewCard() {
   const span = (m: number) => crewSpan(calc, m)
   const alts = [mont - 2, mont, mont + 2].filter((m) => m >= min && m <= max)
   return (
-    <section aria-labelledby="crewH" className="card soft" style={{ padding: '26px 28px', height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <section aria-label="Bemanning och tidplan" className="card soft" style={{ padding: '26px 28px', height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-        <h2 id="crewH" style={{ margin: 0, fontSize: 17, fontWeight: 400 }}>Bemanning och tidplan</h2>
+        <span data-testid="ov-weeks"><Big n={`≈ ${span(mont).n}`} unit={span(mont).unit} size={88} unitSize={28} ls="-0.04em" /></span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderRadius: 999, background: '#fff', padding: 3, flex: 'none' }}>
           <button className="b" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={{ width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', textAlign: 'center', fontSize: 17 }}>−</button>
           <span className="num" data-testid="ov-mont" style={{ padding: '0 6px', fontSize: 14.5, whiteSpace: 'nowrap' }}>{plural(mont, 'montör', 'montörer')}</span>
           <button className="b" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={{ width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', textAlign: 'center', fontSize: 17 }}>+</button>
         </span>
       </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginTop: 26 }} data-testid="ov-weeks">
-        <span className="num" style={{ fontSize: 72, fontWeight: 200, letterSpacing: '-0.04em', lineHeight: 1 }}>≈ {span(mont).n}</span>
-        <span style={{ fontSize: 20, fontWeight: 300 }}>{span(mont).unit}</span>
-      </div>
-      <div className="num lbl" style={{ marginTop: 8 }}>{fmtH(calc.siteHours)} h på arbetsplatsen</div>
       <div style={{ marginTop: 'auto', paddingTop: 24 }}>
-        <div className="lbl" style={{ marginBottom: 8 }}>Jämför bemanning</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {alts.map((m) => {
             const on = m === mont

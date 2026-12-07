@@ -14,13 +14,13 @@ const openMem = new Map<ProjectId, Set<string>>()
 
 type G = Parameters<typeof StatusGlyph>[0]['kind']
 const LEGEND: [G, string, string][] = [
-  ['check', 'Bekräftad', 'Står i underlaget'],
-  ['check-light', 'Räknad', 'Ur ritning eller tabell'],
-  ['half', 'Antagen', 'Bedömd, står inte i underlaget'],
+  ['check', 'Står i underlaget', ''],
+  ['check-light', 'Räknat ur ritning', ''],
+  ['half', 'Inte i underlaget', ''],
 ]
-const LEG_SM: [G, string, string] = ['x', 'Mängd saknas', 'Fyll i mängden']
-const LEG_SP: [G, string, string] = ['ring', 'Förslag', 'Granska innan du använder det']
-const LEG_I: [G, string, string] = ['ring-dark', 'Satt av dig', 'Ändrad eller godkänd av dig']
+const LEG_SM: [G, string, string] = ['x', 'Saknar mängd', '']
+const LEG_SP: [G, string, string] = ['ring', 'Förslag', '']
+const LEG_I: [G, string, string] = ['ring-dark', 'Satt av dig', '']
 
 function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>['calc'] }) {
   const c = { B: 0, RI: 0, A: 0, S: 0 }
@@ -83,14 +83,10 @@ export default function Moment() {
   const visible = sections.map((s) => ({ ...s, rows: s.ps.filter(match) })).filter((s) => !filtering || s.rows.length)
   const optVisible = options.filter(match)
   const optH = options.reduce((a, p) => a + (calc.posts[p.nr]?.hRaw ?? 0), 0)
-  const nPosts = sections.reduce((a, s) => a + s.ps.length, 0)
 
   return (
     <main ref={root} style={{ padding: '22px 28px 64px', minWidth: 0 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-        <div className="num" style={{ fontSize: 14, color: 'var(--ink-2)' }}>
-          {plural(nPosts, 'post', 'poster')} i {plural(sections.length, 'moment', 'moment')} · <span style={{ color: 'var(--ink)' }}>{fmtH(calc.total)} h</span>
-        </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'flex-end', marginBottom: 14 }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, height: 38, padding: '0 14px', borderRadius: 999, background: 'var(--chip)', color: 'var(--ink-2)' }}>
             <Search size={15} strokeWidth={1.6} />

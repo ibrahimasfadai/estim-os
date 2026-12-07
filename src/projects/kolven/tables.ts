@@ -9,7 +9,7 @@ const SYM_COLS: Table['cols'] = [
   { k: 'status', label: 'Status', w: 110 },
   { k: 'poster', label: 'Poster', w: 110 },
 ]
-const STATUS: Record<string, string> = { R: 'Räknad', SP: 'Förslag', B: 'Bekräftad', A: 'Antagen' }
+const STATUS: Record<string, string> = { R: 'Räknat ur ritning', SP: 'Förslag', B: 'Står i underlaget', A: 'Inte i underlaget' }
 
 function symTable(id: string, doc: string, title: string, note: string, rows: Row[], extraRefs: (code: string) => Ref[] = () => []): Table {
   return {

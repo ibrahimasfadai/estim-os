@@ -137,19 +137,16 @@ export default function Anbud() {
   )
   return (
     <div style={MAIN}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
-        <h2 data-testid="anbud-title" style={{ margin: 0, fontSize: 24, fontWeight: 300, letterSpacing: '-0.01em' }}>{a.title}</h2>
-        <FormExport />
-      </div>
-      {a.sections.length > 3 && (
-        <nav aria-label="Avsnitt" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-          {a.sections.map((s, i) => (
+      {(a.sections.length > 3 || a.exports.includes('xlsx-form')) && (
+        <nav aria-label="Avsnitt" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+          {a.sections.length > 3 && a.sections.map((s, i) => (
             <button key={s.id} type="button" className="b" data-testid={`anbud-nav-${s.id}`}
               onClick={() => document.getElementById(`anb-sec-${s.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 32, padding: '0 12px', borderRadius: 999, background: 'var(--chip)', fontSize: 13.5, color: 'var(--ink)', whiteSpace: 'nowrap' }}>
               <span className="num" style={{ color: 'var(--ink-2)' }}>{i + 1}</span>{s.title}
             </button>
           ))}
+          <span style={{ marginLeft: 'auto' }}><FormExport /></span>
         </nav>
       )}
       <div ref={wrap} style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexDirection: wide ? 'row' : 'column' }}>

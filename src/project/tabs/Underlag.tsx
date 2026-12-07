@@ -1,182 +1,197 @@
-// Owner: U3. Underlag (reference design tabDoc 670–770; design-spec §4 Underlag): what was read, what gave posts,
-// what is missing and what disagrees, in the reference design's order. Every document and page opens in the Källpanel.
+// Owner: U3. Underlag (reference design tabDoc, "Allt underlag"): one card with a file picker, the document table
+// (Dokument · Sidor · Medräknat · Inte medräknat), what is missing and what disagrees, and the totals on the right.
+// Every document and flag opens in the Källpanel.
 import { useEffect, useMemo, useState } from 'react'
 import type { Doc, Flag, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtH, fmtNum, plural } from '../../lib/format'
-import { refLabel, sameRef } from '../../lib/refs'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { postsOnDoc } from '../../viewers/pageIndex'
-import { PSTATE, pageState, type PState } from '../../viewers/status'
-import { DocRow, groupLabel, orderGroups } from './parts/ul-docs'
+import { pageState, type PState } from '../../viewers/status'
+import { orderGroups } from './parts/ul-docs'
+
+type Kind = 'link' | 'krav' | 'info' | 'scan'
+const KIND_OF: Record<PState, Kind> = { link: 'link', krav: 'krav', read: 'info', info: 'info', none: 'info', image: 'scan' }
+const BAR: Record<Kind, string> = { link: 'rgba(23,22,43,.6)', krav: 'rgba(23,22,43,.38)', info: 'rgba(23,22,43,.10)', scan: '#B9705F' }
+const GRID = 'minmax(0,1fr) 120px 150px minmax(150px,.8fr)'
+const ROW_LIMIT = 14
 
 export default function Underlag() {
   const { b, calc, select, target, sel } = useProject()
   const setUi = useStore((s) => s.setUi)
   const ensurePanel = () => { if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
   const openDoc = (ref: Ref) => { select(null, ref); ensurePanel() }
-  const openFlag = (f: Flag, ref?: Ref) => { select(`f:${f.id}`, ref); ensurePanel() }
+  const openFlag = (f: Flag) => { select(`f:${f.id}`, f.refs[0]); ensurePanel() }
 
-  const stats = useMemo(() => {
-    const c: Record<PState, number> = { link: 0, krav: 0, read: 0, image: 0, info: 0, none: 0 }
-    let pages = 0
-    for (const d of b.docs) for (let p = 1; p <= d.pages.length; p++) { c[pageState(b, d, p)]++; pages++ }
-    const linked = b.posts.filter((p) => p.refs.length || p.qtyRefs?.length || p.qFrom).length
-    const lists = b.docs.filter((d) => d.view === 'table').length
-    return { c, pages, linked, lists }
-  }, [b])
+  const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
+  const rows = useMemo(() => docs.map((d) => {
+    const c: Record<Kind, number> = { link: 0, krav: 0, info: 0, scan: 0 }
+    const states = d.pages.map((_, i) => pageState(b, d, i + 1))
+    for (const s of states) c[KIND_OF[s]]++
+    const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
+    const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
+    const first = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
+    return { d, c, n: nrs.length, h, first }
+  }), [b, calc, docs])
 
-  const groups = useMemo(() => orderGroups(b.docs), [b])
-  const motstrid = b.flags.filter((f) => f.kind === 'motstrid')
+  const tot = rows.reduce((a, r) => ({ link: a.link + r.c.link, krav: a.krav + r.c.krav, info: a.info + r.c.info, scan: a.scan + r.c.scan }), { link: 0, krav: 0, info: 0, scan: 0 })
+  const lists = b.docs.filter((d) => d.view === 'table').length
+  const pages = b.docs.filter((d) => d.view !== 'table').reduce((a, d) => a + d.pages.length, 0)
+  const linked = b.posts.filter((p) => p.refs.length || p.qtyRefs?.length || p.qFrom).length
   const saknas = b.flags.filter((f) => f.kind === 'saknas')
-  const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
-  const pagesOf = (d: string) => b.docs.find((x) => x.id === d)?.pages.length ?? 0
-  const affects = (nrs: string[]) => {
-    const ps = nrs.filter((nr) => calc.posts[nr])
-    const h = ps.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
-    return ps.length ? `Påverkar ${plural(ps.length, 'post', 'poster')} · ${fmtH(h)} h` : 'Ingen post kopplad'
-  }
+  const motstrid = b.flags.filter((f) => f.kind === 'motstrid')
 
-  // long flag lists show the first few; the selected flag is always shown and scrolled into view
-  const LIMIT = 5
-  const [open, setOpen] = useState<Record<string, boolean>>(() => {
-    const f = sel?.startsWith('f:') ? b.flags.find((x) => `f:${x.id}` === sel) : undefined
-    return f ? { [f.kind]: true } : {}
-  })
+  const [all, setAll] = useState(rows.length <= ROW_LIMIT + 4)
+  const shown = all ? rows : rows.slice(0, ROW_LIMIT)
+
   useEffect(() => {
     if (!sel?.startsWith('f:')) return
     const t = setTimeout(() => document.querySelector(`[data-testid="flag-${sel.slice(2)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 120)
     return () => clearTimeout(t)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const limit = (list: Flag[], k: string) => (open[k] ? list : list.slice(0, LIMIT))
-  const More = ({ list, k }: { list: Flag[]; k: string }) => list.length > LIMIT
-    ? <button className="b hov" onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))} style={{ display: 'block', width: '100%', padding: '12px 20px', fontSize: 13, color: 'var(--ink-2)' }}>{open[k] ? 'Visa färre' : `Visa alla ${fmtNum(list.length)}`}</button>
-    : null
+
+  const totals: [string, number, 'check' | 'half' | 'ring' | 'x'][] = [
+    ['Gav poster', tot.link, 'check'], ['Gav krav', tot.krav, 'half'], ['Inget för el', tot.info, 'ring'],
+    ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
+  ]
 
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1100 }}>
-        {/* documents */}
-        <section className="card" style={{ overflow: 'hidden' }}>
-          <div style={{ padding: '18px 20px 14px', borderBottom: '1px solid var(--row)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 500, letterSpacing: '-0.01em' }}>Allt underlag</h2>
-              <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(b.files.length, 'fil', 'filer')} · {plural(stats.pages, 'sida', 'sidor')}{stats.lists ? ` + ${plural(stats.lists, 'lista', 'listor')}` : ''} · {fmtNum(stats.linked)} av {fmtNum(b.posts.length)} poster kopplade</span>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 22px', marginTop: 12 }}>
-              {(['link', 'krav', 'read', 'info', 'image'] as PState[]).filter((k) => stats.c[k] > 0).map((k) => (
-                <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
-                  <span style={{ width: 10, height: 10, borderRadius: 3, background: PSTATE[k].bar, flex: 'none', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.05)' }} />
-                  <span className="num" style={{ fontWeight: 500 }}>{fmtNum(stats.c[k])}</span><span style={{ color: 'var(--ink-2)' }}>{PSTATE[k].label}</span>
-                </span>
-              ))}
-            </div>
+      <section className="card" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
+        <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
+            <label style={{ position: 'relative', display: 'flex', alignItems: 'center', maxWidth: 440 }}>
+              <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Fil</span>
+              <select className="in" data-testid="ul-file" value={target?.d ?? '__all'} onChange={(e) => {
+                const r = rows.find((x) => x.d.id === e.target.value)
+                if (r) openDoc({ d: r.d.id, p: r.first }); else select(null)
+              }} style={{ width: '100%', height: 38, paddingRight: 34, fontSize: 14, fontWeight: 500, appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}>
+                <option value="__all">Allt underlag · {plural(b.files.length, 'fil', 'filer')}</option>
+                {rows.map((r) => <option key={r.d.id} value={r.d.id}>{r.d.name}</option>)}
+              </select>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
+            </label>
           </div>
-          {groups.map(([g, docs]) => <Group key={g} g={g} docs={docs} target={target} onOpen={openDoc} postCount={(d) => postCountOf(b, calc, d)} />)}
-          {(b.unrendered ?? []).map((u, i) => (
-            <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 16, padding: '12px 20px', borderTop: '1px solid var(--row)', fontSize: 13.5, color: 'var(--ink-2)' }}>
-              <span style={{ minWidth: 0 }}><span style={{ color: 'var(--ink)' }}>{u.label}</span>{u.note && <span style={{ color: 'var(--ink-2)' }}> · {u.note}</span>}</span>
-              <span className="num" style={{ whiteSpace: 'nowrap' }}>{plural(u.files, 'fil', 'filer')}</span>
+          <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 620 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, padding: '10px 18px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)' }}>
+              <span>Dokument</span><span>Sidor</span><span>Medräknat</span><span>Inte medräknat</span>
             </div>
-          ))}
-        </section>
-        {/* missing */}
-        {saknas.length > 0 && (
-          <section id="ul-saknas" className="card" style={{ overflow: 'hidden', scrollMarginTop: 16 }}>
-            <Head title="Saknas i underlaget" count={saknas.length} />
-            {limit(saknas, 'saknas').map((f) => (
-              <FlagRow key={f.id} f={f} glyph="x" on={sel === `f:${f.id}`} target={target} short={short} pagesOf={pagesOf} aff={affects(f.posts)} onOpen={(r) => openFlag(f, r)} />
+            {shown.map((r) => <DocRow key={r.d.id} {...r} on={target?.d === r.d.id} onOpen={openDoc} />)}
+            {rows.length > ROW_LIMIT && !(rows.length <= ROW_LIMIT + 4) && (
+              <button className="b hov" onClick={() => setAll((x) => !x)} style={{ display: 'block', width: '100%', padding: '12px 18px', fontSize: 13, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)', textAlign: 'left' }}>
+                {all ? 'Visa färre' : `Visa alla ${fmtNum(rows.length)}`}
+              </button>
+            )}
+            {(b.unrendered ?? []).map((u, i) => (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
+                <span style={{ fontSize: 14, lineHeight: 1.4 }}>{u.label}</span>
+                <span className="num" style={{ fontSize: 13 }}>{plural(u.files, 'fil', 'filer')}</span>
+                <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>–</span>
+                <Note glyph="ring" t={u.note} />
+              </div>
             ))}
-            <More list={saknas} k="saknas" />
-          </section>
-        )}
 
-        {/* contradictions */}
-        {motstrid.length > 0 && (
-          <section id="ul-motstrid" className="card" style={{ overflow: 'hidden', scrollMarginTop: 16 }}>
-            <Head title="Uppgifter som går isär" count={motstrid.length} />
-            {limit(motstrid, 'motstrid').map((f) => (
-              <FlagRow key={f.id} f={f} glyph="half" on={sel === `f:${f.id}`} target={target} short={short} pagesOf={pagesOf} aff={affects(f.posts)} onOpen={(r) => openFlag(f, r)} />
+            {saknas.length > 0 && <>
+              <SubHead id="ul-saknas" title="Saknas i underlaget" count={plural(saknas.length, 'handling', 'handlingar')} />
+              {saknas.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={() => openFlag(f)} />)}
+            </>}
+            {motstrid.length > 0 && <>
+              <SubHead id="ul-motstrid" title="Uppgifter som går isär" count={plural(motstrid.length, 'uppgift', 'uppgifter')} />
+              {motstrid.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={() => openFlag(f)} />)}
+            </>}
+          </div></div>
+        </div>
+
+        <aside aria-label="Underlaget" style={{ flex: '1 1 260px', maxWidth: '100%', borderLeft: '1px solid var(--row)', minWidth: 0 }}>
+          <div style={{ padding: 18 }}>
+            <div className="num" style={{ fontSize: 14, fontWeight: 500 }}>{plural(b.files.length, 'fil', 'filer')} · {plural(pages, 'sida', 'sidor')}{lists ? ` + ${plural(lists, 'lista', 'listor')}` : ''}</div>
+            <div style={{ fontSize: 13, color: 'var(--ink-2)', marginTop: 4, lineHeight: 1.45 }}>{fmtNum(linked)} av {fmtNum(b.posts.length)} poster är kopplade till underlaget</div>
+          </div>
+          <div style={{ padding: '0 18px 16px' }}>
+            {totals.filter(([, n]) => n > 0).map(([l, n, g]) => (
+              <div key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', padding: '9px 0', borderTop: '1px solid var(--row)', fontSize: 13.5 }}>
+                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ width: 12, display: 'flex', justifyContent: 'center' }}><StatusGlyph kind={g} /></span>{l}</span>
+                <span className="num">{fmtNum(n)}</span>
+              </div>
             ))}
-            <More list={motstrid} k="motstrid" />
-          </section>
-        )}
-
-      </div>
+          </div>
+        </aside>
+      </section>
     </main>
   )
 }
 
-function postCountOf(b: ReturnType<typeof useProject>['b'], calc: ReturnType<typeof useProject>['calc'], d: Doc) {
-  const nrs = postsOnDoc(b, d.id)
-  const h = nrs.reduce((a, nr) => a + (calc.posts[nr]?.inTotal ? calc.posts[nr].h : 0), 0)
-  return { n: nrs.length, h }
-}
-
-function Head({ title, count, sub }: { title: string; count: number; sub?: string }) {
+function Note({ glyph, t }: { glyph: 'check' | 'half' | 'ring' | 'x'; t: string }) {
   return (
-    <div style={{ padding: '18px 20px 12px', borderBottom: '1px solid var(--row)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 17, fontWeight: 500, letterSpacing: '-0.01em' }}>{title}</h2>
-        <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{fmtNum(count)}</span>
-      </div>
-      {sub && <div style={{ fontSize: 13, color: 'var(--ink-2)', marginTop: 4 }}>{sub}</div>}
-    </div>
+    <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'center', fontSize: 13, lineHeight: 1.4 }}>
+      <span style={{ display: 'flex', justifyContent: 'center' }}><StatusGlyph kind={glyph} /></span><span>{t}</span>
+    </span>
   )
 }
 
-function FlagRow({ f, glyph, on, target, short, pagesOf, aff, onOpen }: { f: Flag; glyph: 'half' | 'x'; on: boolean; target: Ref | null; short: (d: string) => string; pagesOf: (d: string) => number; aff: string; onOpen: (r?: Ref) => void }) {
+function DocRow({ d, c, n, h, first, on, onOpen }: { d: Doc; c: Record<Kind, number>; n: number; h: number; first: number; on: boolean; onOpen: (r: Ref) => void }) {
+  const pagesTxt = d.view === 'table' ? 'Lista' : d.view === 'deepzoom' ? 'Ritning' : plural(d.pages.length, 'sida', 'sidor')
+  const notes: [('check' | 'half' | 'ring' | 'x'), string][] = []
+  if (c.scan) notes.push(['x', c.scan === 1 ? '1 sida skannad, svårläst' : `${c.scan} sidor skannade, svårlästa`])
+  if (c.krav && !n) notes.push(['half', c.krav === 1 ? '1 sida gav krav utan post' : `${c.krav} sidor gav krav utan post`])
+  if (c.info && d.pages.length > 1 && (n || c.krav)) notes.push(['ring', c.info === 1 ? '1 sida inget för el' : `${c.info} sidor inget för el`])
+  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
   return (
-    <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--row)', background: on ? 'rgba(94,125,87,.06)' : undefined, boxShadow: on ? 'inset 3px 0 0 #5E8A70' : undefined }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '4px 20px', alignItems: 'start' }}>
-        <button className="b" data-testid={`flag-${f.id}`} onClick={() => onOpen()} style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 10, alignItems: 'start', minWidth: 0 }}>
-          <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 21 }}><StatusGlyph kind={glyph} /></span>
-          <span style={{ minWidth: 0 }}>
-            <span style={{ display: 'block', fontSize: 14.5, lineHeight: '21px', fontWeight: 500 }}>{f.title}</span>
-            <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.5 }}>{f.desc}</span>
-          </span>
-        </button>
-        <span className="num" style={{ textAlign: 'right', fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap', lineHeight: '21px' }}>
-          {aff}
+    <button className="b hov" data-testid={`ul-doc-${d.id}`} onClick={() => onOpen({ d: d.id, p: first })}
+      style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
+      <span style={{ minWidth: 0 }}>
+        <span className="ell" style={{ display: 'block', fontSize: 14, lineHeight: 1.4 }} title={d.name}>{d.name}</span>
+        <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{d.type}</span>
+      </span>
+      <span>
+        <span className="num" style={{ display: 'block', fontSize: 13 }}>{pagesTxt}</span>
+        <span style={{ display: 'flex', gap: 2, marginTop: 6, height: 4, width: 96 }}>
+          {(['link', 'krav', 'info', 'scan'] as Kind[]).filter((k) => c[k]).map((k) => <span key={k} style={{ flex: c[k], borderRadius: 2, background: BAR[k] }} />)}
         </span>
-      </div>
-      {f.refs.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10, paddingLeft: 22 }}>
-          {f.refs.map((r, i) => {
-            const active = on && sameRef(r, target)
-            return (
-              <button key={i} className="b" onClick={() => onOpen(r)} aria-pressed={active} title={r.q ? `”${r.q}”` : undefined}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 28, padding: '3px 11px', borderRadius: 999, fontSize: 12.5, background: active ? 'var(--ink)' : 'var(--chip)', color: active ? '#fff' : 'var(--ink)' }}>
-                <span className="mono" style={{ fontWeight: 500, flex: 'none' }}>{refLabel(r, short, pagesOf)}</span>
-                {r.q && <span className="ell" style={{ maxWidth: 300, color: active ? '#D4D4D8' : 'var(--ink-2)' }}>”{r.q}”</span>}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      </span>
+      <span className="num" style={{ fontSize: 13, lineHeight: 1.45 }}>
+        <span style={{ display: 'block' }}>{plural(n, 'post', 'poster')}</span>
+        <span style={{ display: 'block', color: 'var(--ink-2)' }}>{n ? `${fmtH(h)} h` : '–'}</span>
+      </span>
+      <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>{notes.map(([g, t]) => <Note key={t} glyph={g} t={t} />)}</span>
+    </button>
+  )
+}
+
+function SubHead({ id, title, count }: { id: string; title: string; count: string }) {
+  return (
+    <div id={id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '22px 18px 10px', borderBottom: '1px solid var(--head)', scrollMarginTop: 16 }}>
+      <span style={{ fontSize: 14, fontWeight: 500 }}>{title}</span>
+      <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{count}</span>
     </div>
   )
 }
 
-function Group({ g, docs, target, onOpen, postCount }: { g: string; docs: Doc[]; target: Ref | null; onOpen: (r: Ref) => void; postCount: (d: Doc) => { n: number; h: number } }) {
-  const allIrrelevant = docs.every((d) => !d.relevant)
-  const many = docs.length > (allIrrelevant ? 6 : 20)
-  const [open, setOpen] = useState(!many)
-  const pages = docs.reduce((a, d) => a + d.pages.length, 0)
-  const shown = open ? docs : docs.slice(0, allIrrelevant ? 3 : 6)
+function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen: () => void }) {
+  const { calc } = useProject()
+  const ps = f.posts.filter((nr) => calc.posts[nr])
+  const h = ps.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
+  const nrs = ps.length > 8 ? ps.slice(0, 8).join(', ') + ' …' : ps.join(', ')
+  const red = f.kind === 'saknas'
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '14px 20px 8px', background: 'var(--sechead)', borderBottom: '1px solid var(--row)' }}>
-        <span style={{ fontSize: 14, fontWeight: 500 }}>{groupLabel(g)}</span>
-        <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{plural(docs.length, 'handling', 'handlingar')} · {plural(pages, 'sida', 'sidor')}{allIrrelevant ? ' · inget för el' : ''}</span>
-      </div>
-      {shown.map((d) => <DocRow key={d.id} d={d} on={target?.d === d.id} onOpen={onOpen} posts={postCount(d)} activePage={target?.d === d.id ? target.p : null} />)}
-      {many && (
-        <button className="b hov" onClick={() => setOpen((x) => !x)} style={{ display: 'block', width: '100%', padding: '11px 20px', fontSize: 13, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)' }}>
-          {open ? 'Visa färre' : `Visa alla ${fmtNum(docs.length)}`}
-        </button>
-      )}
-    </div>
+    <button className="b hov" data-testid={`flag-${f.id}`} onClick={onOpen}
+      style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '6px 24px', alignItems: 'start', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
+      <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 10, alignItems: 'start', minWidth: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 20 }}>
+          <StatusGlyph kind={red ? 'x' : 'half'} />
+        </span>
+        <span style={{ minWidth: 0 }}>
+          <span style={{ display: 'block', fontSize: 14, lineHeight: '20px' }}>{f.title}</span>
+          <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.desc}</span>
+        </span>
+      </span>
+      {ps.length > 0
+        ? <span className="num" style={{ textAlign: 'right', fontSize: 13.5, whiteSpace: 'nowrap' }}>
+            <span style={{ display: 'block', lineHeight: '20px' }}>Påverkar {plural(ps.length, 'post', 'poster')} · {fmtH(h)} h <span style={{ color: 'var(--arrow)' }}>→</span></span>
+            <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>{nrs}</span>
+          </span>
+        : <span style={{ fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>Ingen post kopplad</span>}
+    </button>
   )
 }

@@ -18,7 +18,7 @@ import { PSTATE, pageState } from '../../viewers/status'
 const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Utan post', info: 'Utan egen kostnad', ej: 'Ingår inte' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 const FLAG_KIND: Record<string, [string, GlyphKind]> = { saknas: ['Saknas i underlaget', 'x'], motstrid: ['Går isär', 'half'], notering: ['Notering', 'ring'] }
-const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Antagen', SM: 'Mängd saknas', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
+const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', SM: 'Saknar mängd', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
 
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
 
@@ -128,7 +128,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
           <span style={{ fontWeight: 500 }}>{formula}</span>
         </div>
       )}
-      {!formula && lvl === 'SM' && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>Mängd saknas</div>}
+      {!formula && lvl === 'SM' && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>Saknar mängd</div>}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Kravet</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>

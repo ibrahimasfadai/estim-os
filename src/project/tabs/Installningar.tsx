@@ -30,7 +30,7 @@ export default function Installningar() {
   const rates = b.posts.filter((p) => p.pctOf && p.editableRate)
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
-      <div style={{ maxWidth: 880 }}>
+      <div>
         <div className="card" style={{ padding: '16px 20px', display: 'flex', flexWrap: 'wrap', gap: '8px 24px', alignItems: 'baseline' }}>
           <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>Timmar totalt</span>
           <span className="num" data-testid="in-total" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em' }}>{fmtH(calc.total)} h</span>

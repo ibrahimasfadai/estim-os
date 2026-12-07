@@ -9,7 +9,7 @@ import { isProjectId, loadBundle, loadManifest } from '../projects'
 import { useProj, useStore } from '../state/store'
 import { computeCalc } from '../lib/calc'
 import { fmtH, fmtNum } from '../lib/format'
-import { search, type Cut, type Results } from '../lib/search'
+import { cut, search, type Cut, type Results } from '../lib/search'
 import { loadLines } from '../viewers/data'
 import { LevelChip } from '../ui/LevelChip'
 import { StatusGlyph } from '../ui/StatusGlyph'
@@ -125,7 +125,7 @@ function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }
                 return (
                   <ResRow key={p.nr} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)}>
                     <span className="mono" style={tag}>{p.nr}</span>
-                    <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={h.cut} /></span>
+                    <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={cut(p.name, qt.toLocaleLowerCase('sv'))} /></span>
                     <LevelChip lvl={pc?.lvl ?? p.lvl} />
                     <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)', width: 84, textAlign: 'right' }}>{pc?.inTotal ? `${fmtH(pc.h)} h` : 'utanför'}</span>
                   </ResRow>

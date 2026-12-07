@@ -52,7 +52,7 @@ export default function Underlag() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals: [string, number, 'check' | 'half' | 'ring' | 'x'][] = [
-    ['Gav poster', tot.link, 'check'], ['Gav krav', tot.krav, 'half'], ['Inget för el', tot.info, 'ring'],
+    ['Gav poster', tot.link, 'check'], ['Gav krav', tot.krav, 'half'], ['Rör inte el', tot.info, 'ring'],
     ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
   ]
 
@@ -135,8 +135,8 @@ function DocRow({ d, c, n, h, first, on, onOpen }: { d: Doc; c: Record<Kind, num
   const notes: [('check' | 'half' | 'ring' | 'x'), string][] = []
   if (c.scan) notes.push(['x', c.scan === 1 ? '1 sida skannad, svårläst' : `${c.scan} sidor skannade, svårlästa`])
   if (c.krav && !n) notes.push(['half', c.krav === 1 ? '1 sida gav krav utan post' : `${c.krav} sidor gav krav utan post`])
-  if (c.info && d.pages.length > 1 && (n || c.krav)) notes.push(['ring', c.info === 1 ? '1 sida inget för el' : `${c.info} sidor inget för el`])
-  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
+  if (c.info && d.pages.length > 1 && (n || c.krav)) notes.push(['ring', c.info === 1 ? '1 sida rör inte el' : `${c.info} sidor rör inte el`])
+  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : ['ring', 'Rör inte el'])
   return (
     <button className="b hov" data-testid={`ul-doc-${d.id}`} onClick={() => onOpen({ d: d.id, p: first })}
       style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>

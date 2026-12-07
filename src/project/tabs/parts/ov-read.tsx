@@ -7,7 +7,7 @@ import { Arrow, useGoTab } from './ov-shared'
 
 const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', info: '#E4E3DF', image: '#D39484' }
 const KRAV_C: Record<Krav['status'], string> = { kalkyl: '#5E8A70', fraga: '#D39484', info: '#E4E3DF', ej: '#B4B4B4' }
-const KRAV_L: Record<Krav['status'], string> = { kalkyl: 'kopplade till kalkylen', fraga: 'utan post, kan påverka priset', info: 'utförandekrav utan egen kostnad', ej: 'ingår inte i el' }
+const KRAV_L: Record<Krav['status'], string> = { kalkyl: 'kopplade till kalkylen', fraga: 'utan post, kan påverka priset', info: 'utförandekrav utan egen kostnad', ej: 'annan entreprenad' }
 const KRAV_ORDER: Krav['status'][] = ['kalkyl', 'info', 'ej', 'fraga']
 
 const Seg = ({ n, c }: { n: number; c: string }) => (n > 0 ? <span style={{ display: 'block', height: '100%', borderRadius: 4, background: c, flex: `${n} 1 0` }} /> : null)
@@ -88,7 +88,7 @@ export function ReadCard() {
           <div style={{ marginTop: 8 }}>
             {pages.post > 0 && <Row n={pages.post} label="gav poster i kalkylen" c={PAGE_C.post} onClick={() => go('underlag')} />}
             {pages.krav > 0 && <Row n={pages.krav} label="med krav och villkor" c={PAGE_C.krav} onClick={() => go('underlag')} />}
-            {pages.info > 0 && <Row n={pages.info} label="lästa, inget för el" c={PAGE_C.info} onClick={() => go('underlag')} />}
+            {pages.info > 0 && <Row n={pages.info} label="lästa, rör inte el" c={PAGE_C.info} onClick={() => go('underlag')} />}
             {pages.image > 0 && <Row n={pages.image} label="skannade, behöver granskas" c={PAGE_C.image} onClick={() => go('underlag')} />}
             {reviewed > 0 && <Row n={reviewed} label="granskade av dig" c="#4A4870" onClick={() => go('underlag')} />}
           </div>

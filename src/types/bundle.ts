@@ -79,7 +79,7 @@ export interface Doc {
   file: string             // file name as shown (anonymised)
   kind: 'pdf' | 'xlsx' | 'docx'
   view: 'page' | 'deepzoom' | 'table'
-  relevant: boolean        // false = "inget för el" (still openable)
+  relevant: boolean        // false = "rör inte el" (still openable)
   pages: PageInfo[]        // length must equal the pipeline page count
   sheet?: { code: string; title: string; scale?: string; size?: string }  // drawings
 }

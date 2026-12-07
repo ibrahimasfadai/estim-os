@@ -4,7 +4,7 @@ import { useProject } from '../context'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph, type KravStatus } from './parts/kr-status'
 
-const CHIPS: ['all' | KravStatus, string][] = [['fraga', 'Utan post i kalkylen'], ['kalkyl', 'Kopplade'], ['ej', 'Ingår ej'], ['info', 'Utan kostnad'], ['all', 'Alla']]
+const CHIPS: ['all' | KravStatus, string][] = [['fraga', 'Utan post i kalkylen'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', 'Utan kostnad'], ['all', 'Alla']]
 
 export default function Krav() {
   const { b, sel, select, doc } = useProject()

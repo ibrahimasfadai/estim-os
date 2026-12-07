@@ -15,7 +15,7 @@ import { SafeImg } from '../../viewers/SafeImg'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, pageState } from '../../viewers/status'
 
-const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Utan post', info: 'Utan egen kostnad', ej: 'Ingår inte' }
+const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Utan post', info: 'Utan egen kostnad', ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 const FLAG_KIND: Record<string, [string, GlyphKind]> = { saknas: ['Saknas i underlaget', 'x'], motstrid: ['Går isär', 'half'], notering: ['Notering', 'ring'] }
 const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', SM: 'Saknar mängd', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
@@ -257,7 +257,7 @@ function DocCard({ shown }: { shown: Ref | null }) {
       <p style={note}>{d.file}</p>
       {pg?.summary && <p style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.5 }}>{pg.summary}</p>}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12.5, color: 'var(--ink-2)' }}>
-        <span style={{ width: 9, height: 9, borderRadius: 3, background: ps.bar, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }} />{d.relevant ? ps.label : 'Inget för el'}
+        <span style={{ width: 9, height: 9, borderRadius: 3, background: ps.bar, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }} />{d.relevant ? ps.label : 'Rör inte el'}
       </div>
     </div>
   )

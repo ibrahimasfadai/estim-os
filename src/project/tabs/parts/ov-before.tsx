@@ -30,7 +30,6 @@ export function BeforeCard() {
               <span className="num" style={{ width: 24, height: 24, borderRadius: '50%', boxShadow: 'inset 0 0 0 1px rgba(23,22,43,.18)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: 'var(--ink-2)' }}>{i + 1}</span>
               <span style={{ minWidth: 0 }}>
                 <span style={{ display: 'block', fontSize: 14.5, lineHeight: 1.35 }}><span className="num">{p.nr}</span> {p.name}{c.q != null && p.unit !== '%' ? <span className="num">: {fmtQ(c.q)} {p.unit}</span> : null}</span>
-                {(p.estimate?.basis || p.basis) && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3, lineHeight: 1.45 }}>{p.estimate?.basis || p.basis}</span>}
               </span>
               <span style={{ display: 'block', height: 4, borderRadius: 4, background: 'var(--line)' }}>
                 <span style={{ display: 'block', height: '100%', width: `${Math.max(4, Math.round((c.h / max) * 100))}%`, borderRadius: 4, background: '#D6C3A6' }} />
@@ -65,14 +64,6 @@ export function GrundCard() {
     .sort((a, c) => calc.posts[c.nr].h - calc.posts[a.nr].h)
     .slice(0, 6), [b, calc])
   if (!tiles.length) return null
-  const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
-  const srcOf = (nr: string) => {
-    const p = b.posts.find((x) => x.nr === nr)!
-    if (p.qFrom) return short(p.qFrom.doc)
-    const r = p.qtyRefs?.[0] ?? p.refs[0]
-    if (!r) return LV[calc.posts[nr].lvl].label
-    return r.label ?? short(r.d) + (b.docs.find((x) => x.id === r.d)?.pages.length === 1 ? '' : ' s. ' + r.p)
-  }
   const inTotal = b.posts.filter((p) => !p.outside)
   const by = (['B', 'R', 'A', 'I', 'SM'] as const).map((l) => [l, inTotal.filter((p) => (calc.posts[p.nr]?.lvl ?? p.lvl) === l).length] as const).filter(([, n]) => n > 0)
   const CHIP: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', I: 'Ifyllda av dig', SM: 'Saknar mängd' }
@@ -88,7 +79,6 @@ export function GrundCard() {
                 <span className="ell" style={{ fontSize: 14, minWidth: 0 }}>{p.name}</span>
                 <span className="num" style={{ fontSize: 30, fontWeight: 200, letterSpacing: '-0.02em', lineHeight: 1, flex: 'none' }}>{fmtQ(c.q ?? 0)}</span>
               </span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, fontSize: 12.5, color: 'var(--ink-2)' }}><StatusGlyph kind={LV[c.lvl].glyph} /><span className="ell num">{srcOf(p.nr)}</span></span>
             </button>
           )
         })}

@@ -49,7 +49,6 @@ export default function Header() {
           ) : (
             <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
           )}
-          {pid && b && <Pill text={b.meta.status} kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />}
           {q && <Pill text="I kö" />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>

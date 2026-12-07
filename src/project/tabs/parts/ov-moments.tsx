@@ -19,8 +19,6 @@ export function MomentsCard() {
       </div>
       {secs.map((s) => {
         const ps = b.posts.filter((p) => p.sec === s.k && !p.outside)
-        const big = [...ps].sort((a, c) => (calc.posts[c.nr]?.h ?? 0) - (calc.posts[a.nr]?.h ?? 0))[0]
-        const bigH = big ? calc.posts[big.nr].h : 0
         const revd = !!st.reviewed[s.k]
         return (
           <button key={s.k} className="b" data-testid={`ov-sec-${s.k}`} onClick={() => go('moment', 's:' + s.k)}
@@ -33,7 +31,6 @@ export function MomentsCard() {
             <span style={{ minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 15, lineHeight: 1.35 }}>{s.name}</span>
               <span className="num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }}>{plural(ps.length, 'post', 'poster')}</span>
-              {big && ps.length > 1 && bigH > 0 && <span className="ell num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 1 }}>störst: {big.name}, {fmtH(bigH)} h</span>}
             </span>
             <span style={{ display: 'block', minWidth: 0 }}><SegBar seg={s.seg} height={18} gap={3} radius={5} width={`${Math.max(2, Math.round((s.h / max) * 100))}%`} /></span>
             <span className="num" style={{ textAlign: 'right', fontSize: 24, fontWeight: 200, letterSpacing: '-0.02em' }}>{fmtH(s.h)}<span style={{ fontSize: 11, fontWeight: 300, letterSpacing: 0, verticalAlign: 'top', marginLeft: 2 }}>h</span></span>

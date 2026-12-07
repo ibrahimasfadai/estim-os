@@ -44,10 +44,10 @@ export function RefLink({ r, onClick, stop }: { r: Ref; onClick: () => void; sto
 
 export function CardHead({ title, count, right }: { title: string; count?: ReactNode; right?: ReactNode }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '16px 20px 12px' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '16px 18px 12px' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--ink)' }}>{title}</h2>
-        {count != null && <span className="num" style={{ fontSize: 13.5, color: 'var(--ink-2)' }}>{count}</span>}
+        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>{title}</h2>
+        {count != null && <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{count}</span>}
       </div>
       {right}
     </div>

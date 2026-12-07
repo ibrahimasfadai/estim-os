@@ -39,7 +39,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
     ...(hasPosts ? ['minmax(110px, 1fr)'] : []),
     ...(hasLvl ? ['118px'] : []),
   ].join(' ')
-  const gap = dense ? 8 : 10
+  const gap = dense ? 8 : 12
   const minW = dense ? t.cols.reduce((a, c) => a + DW(c) + gap, 0) + (hasLvl ? 24 : 0) + 32 : t.cols.reduce((a, c) => a + (c.num ? Math.min(c.w ?? 72, 84) : c.w ? Math.round(c.w * 0.6) : 110) + 10, 0) + (hasPosts ? 110 : 0) + (hasLvl ? 118 : 0) + 40
 
   return (
@@ -47,7 +47,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
       <CardHead title={t.title} count={`${fmtNum(t.rows.length)} rader`} />
       <div style={{ overflowX: 'auto' }}>
         <div style={{ minWidth: minW }}>
-          <div style={{ display: 'grid', gridTemplateColumns: grid, gap, padding: dense ? '8px 16px' : '8px 20px', fontSize: dense ? 12.5 : 13, color: 'var(--ink-2)', borderTop: '1px solid var(--head)', borderBottom: '1px solid var(--head)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: grid, gap, padding: dense ? '10px 16px' : '8px 18px', fontSize: 12, color: 'var(--ink-2)', borderTop: '1px solid var(--head)', borderBottom: '1px solid var(--head)' }}>
             {t.cols.map((c) => {
               const on = sort?.k === c.k
               return (
@@ -66,7 +66,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
             const on = sel === key
             return (
               <div key={r.id} data-testid={`ma-row-${t.id}-${r.id}`} {...rowKeys(() => select(key))} className="hov"
-                style={{ display: 'grid', gridTemplateColumns: grid, gap, alignItems: 'center', padding: dense ? '8px 16px' : '10px 20px', borderBottom: '1px solid var(--row)', fontSize: dense ? 13.5 : 14, cursor: 'pointer', ...(on ? SEL_BG : null) }}>
+                style={{ display: 'grid', gridTemplateColumns: grid, gap, alignItems: 'center', padding: dense ? '9px 16px' : '11px 18px', borderBottom: '1px solid var(--row)', fontSize: dense ? 12.5 : 13.5, cursor: 'pointer', ...(on ? SEL_BG : null) }}>
                 {t.cols.map((c) => (
                   <span key={c.k} className={c.num ? 'num' : undefined} title={dense && !c.num ? String(r.cells[c.k] ?? '') : undefined} style={{ textAlign: c.num ? 'right' : 'left', color: 'var(--ink)', minWidth: 0, lineHeight: 1.4, overflowWrap: 'break-word', hyphens: 'auto', ...(dense && !c.num ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : null) }}>
                     {cellText(r.cells[c.k])}
@@ -85,7 +85,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
         </div>
       </div>
       {maxRows && rows.length > maxRows && (
-        <button type="button" className="b" onClick={() => setAll(!all)} style={{ display: 'block', width: '100%', padding: '0 20px', minHeight: 46, fontSize: 13.5, color: 'var(--ink-2)' }}>
+        <button type="button" className="b" onClick={() => setAll(!all)} style={{ display: 'block', width: '100%', padding: '0 18px', minHeight: 46, fontSize: 13.5, color: 'var(--ink-2)' }}>
           {all ? 'Visa färre' : `Visa ${fmtNum(rows.length - maxRows)} till`}
         </button>
       )}

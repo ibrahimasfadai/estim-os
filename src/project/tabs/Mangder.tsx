@@ -3,6 +3,7 @@ import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
 import { MaSymbols } from './parts/ma-sym'
 import { MaTable } from './parts/ma-table'
+import { MaTypes, typeCounts } from './parts/ma-types'
 
 export default function Mangder() {
   const { b, sym } = useProject()
@@ -19,7 +20,13 @@ export default function Mangder() {
       <MaSymbols />
       {tables.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {tables.map((t) => <MaTable key={t.id} t={t} maxRows={t.rows.length > 40 ? 30 : undefined} />)}
+          {tables.map((t) => {
+            const types = typeCounts(t)
+            return [
+              types.length > 1 && <MaTypes key={`${t.id}-types`} counts={types} />,
+              <MaTable key={t.id} t={t} maxRows={t.rows.length > 40 ? 30 : undefined} />,
+            ]
+          })}
         </div>
       )}
       {empty && <div className="card" style={{ padding: '28px 22px', fontSize: 14, color: 'var(--ink-2)' }}>Inga mängder</div>}

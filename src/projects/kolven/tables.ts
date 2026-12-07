@@ -125,7 +125,7 @@ export const tables: Table[] = [
     ['KS 200+KS 400+KS 600', 'Kabelstege KS 200/400/600', 4, ['5.1', '5.2']],
   ]),
   {
-    id: 'etapper', title: 'Etappindelning · 11 etappytor', note: 'Ur utkastet till etappindelning. Perioderna är avlästa ur månadsbladen.',
+    id: 'etapper', title: 'Etappindelning', note: 'Ur utkastet till etappindelning. Perioderna är avlästa ur månadsbladen.',
     cols: [{ k: 'yta', label: 'Etappyta', w: 110 }, { k: 'period', label: 'Period', w: 200 }, { k: 'sidor', label: 'Visas på sida' }, { k: 'poster', label: 'Poster', w: 160 }],
     rows: ([
       ['R1', 'juli', '2'], ['F1', 'augusti–oktober', '3–5'], ['V1', 'augusti–september', '3–4'], ['R2', 'september', '4'], ['F3', 'september', '4'],

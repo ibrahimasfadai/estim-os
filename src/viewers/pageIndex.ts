@@ -1,7 +1,7 @@
-/** Everything in the bundle that points at a page: posts, questions, risks, terms, flags, krav, checks, rows, products. */
+/** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
 import type { ProjectBundle, Ref } from '../types/bundle'
 
-export type ItemKind = 'p' | 'q' | 'r' | 't' | 'f' | 'k' | 'c' | 'row' | 'prod'
+export type ItemKind = 'p' | 'f' | 'k' | 'c' | 'row' | 'prod'
 export interface PageItem { key: string; kind: ItemKind; tag: string; title: string; ref: Ref }
 export type PageIndex = Map<string, PageItem[]>
 
@@ -21,9 +21,6 @@ export function pageIndex(b: ProjectBundle): PageIndex {
     }
   }
   for (const p of b.posts) add(`p:${p.nr}`, 'p', p.nr, p.name, [...(p.qtyRefs ?? []), ...p.refs])
-  for (const q of b.questions) add(`q:${q.id}`, 'q', `F${q.n}`, q.text, q.refs)
-  b.risks.forEach((r, i) => add(`r:${r.id}`, 'r', `R${i + 1}`, r.title, r.refs))
-  for (const t of b.terms) add(`t:${t.id}`, 't', 'AF', t.title, [t.ref])
   for (const f of b.flags) add(`f:${f.id}`, 'f', '!', f.title, f.refs)
   for (const k of b.krav) add(`k:${k.id}`, 'k', 'K', k.text, k.refs)
   for (const c of b.checklist) add(`c:${c.id}`, 'c', '·', c.label, c.refs)
@@ -47,4 +44,4 @@ export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   return [...out]
 }
 
-export const KIND_LABEL: Record<ItemKind, string> = { p: 'Post', q: 'Fråga', r: 'Risk', t: 'Villkor i AF', f: 'Notering', k: 'Krav', c: 'Poster utan ritning', row: 'Rad', prod: 'Produkt' }
+export const KIND_LABEL: Record<ItemKind, string> = { p: 'Post', f: 'Notering', k: 'Krav', c: 'Poster utan ritning', row: 'Rad', prod: 'Produkt' }

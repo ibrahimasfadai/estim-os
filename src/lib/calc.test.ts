@@ -16,7 +16,7 @@ function bundle(posts: Post[], extra: Partial<ProjectBundle> = {}): ProjectBundl
     posts,
     settings: [{ id: 'bem', label: 'Bemanning', items: [{ id: 'mont', label: 'Montörer', value: 4 }, { id: 'bank', label: 'Bänkuttag per kök', value: 3 }] }],
     crew: { mont: 4, hoursPerWeek: 40 },
-    questions: [], risks: [], terms: [], flags: [], krav: [], checklist: [], tables: [], products: [],
+    flags: [], krav: [], checklist: [], tables: [], products: [],
     overview: { scopeIn: [], scopeOut: [], lead: '' },
     reading: { rows: [], steps: [], summary: [] }, fill: [],
     anbud: { title: 'Anbud', docTitle: 'Anbud', recipient: '', sections: [], exports: [] },

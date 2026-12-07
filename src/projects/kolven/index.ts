@@ -5,12 +5,12 @@ import type { ProjState } from '../../state/store'
 import filesJson from './gen/files.json'
 import { docs } from './docs'
 import { AREAS, posts, sections } from './posts'
-import { checklist, flags, krav, questions, risks, terms } from './content'
+import { checklist, flags, krav } from './content'
 import { tables } from './tables'
 import { anbudSpec, fill, readingSpec } from './anbud'
 
 const files = filesJson as FileEntry[]
-const EMPTY: ProjState = { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, sent: {}, anbud: {}, checklist: {} }
+const EMPTY: ProjState = { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} }
 
 const base = {
   meta: {
@@ -20,7 +20,6 @@ const base = {
     kind: 'Ombyggnad i drift',
     place: 'Verkstadsvägen 4, Mälardalen',
     deadline: '2026-12-21',
-    questionsDeadline: '2026-12-07',
     contract: 'Totalentreprenad, riktpris 50/50',
     role: 'Underentreprenör el',
     status: 'Under kalkyl',
@@ -35,9 +34,6 @@ const base = {
     { id: 'bem', label: 'Bemanning', items: [{ id: 'mont', label: 'Montörer', value: 4, unit: 'st', min: 1, max: 12, step: 1, help: 'Veckor = timmar delat med montörer × 40 h' }] },
   ],
   crew: { mont: 4, hoursPerWeek: 40 },
-  questions,
-  risks,
-  terms,
   flags,
   krav,
   checklist: checklist(posts),
@@ -67,9 +63,6 @@ const base = {
   fill,
   copy: {
     statedLabel: 'Står i underlaget eller är räknat ur ritning',
-    questionsDeadline: 'Sista dag för frågor: 7 dec 2026 (AFB.23)',
-    risksSummary: 'Utöver kalkylen: +130 till +1 777 h',
-    termsTitle: 'Villkor i AF',
     checklistTitle: 'Poster utan ritning',
     checklistSub: 'Det som inte syns på ritningen men ska med.',
     riktprisNote: 'Fördelningen per område är antagen: Definition av områden är en bild utan text.',

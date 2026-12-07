@@ -2,7 +2,7 @@
 import { RotateCcw } from 'lucide-react'
 import { useProject } from '../context'
 import type { Setting } from '../../types/bundle'
-import { fmtH, fmtNum } from '../../lib/format'
+import { fmtH } from '../../lib/format'
 import { setOverride, setSetting } from '../../state/store'
 import { NumInput } from './parts/mo-input'
 import { crewSpan, fmtH1, fmtQ } from './parts/ov-shared'
@@ -48,7 +48,7 @@ export default function Installningar() {
                   <div key={s.id} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', alignItems: 'center', padding: '11px 0', borderTop: i ? '1px solid var(--row)' : undefined }}>
                     <span style={{ flex: '1 1 260px', minWidth: 0 }}>
                       <span style={{ display: 'block', fontSize: 14.5 }}>{s.label}</span>
-                      {(s.help || changed) && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{changed ? `Ändrad av dig. Underlaget: ${fmtQ(s.value)}${s.unit ? ' ' + s.unit : ''}.` : s.help}</span>}
+                      {changed && <span className="num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>Ändrad av dig · från början {fmtQ(s.value)}{s.unit ? ' ' + s.unit : ''}</span>}
                     </span>
                     {changed && <button className="b" onClick={() => setSetting(id, s.id, undefined)} aria-label={`Återställ ${s.label}`} title="Återställ" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, color: 'var(--ink)' }}><RotateCcw size={14} strokeWidth={1.6} />Återställ</button>}
                     <Stepper value={v} step={s.step ?? 1} min={s.min} max={s.max} dec={decOf(s)} unit={s.unit} testId={`set-${s.id}`} label={s.label} onSet={(nv) => setSetting(id, s.id, nv === s.value ? undefined : nv)} />

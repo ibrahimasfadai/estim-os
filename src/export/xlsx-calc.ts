@@ -1,5 +1,5 @@
 /**
- * Kalkyl as Excel (exceljs, lazy-loaded). Sheets: Kalkyl, Moment, Frågor och risker. Hours only.
+ * Kalkyl as Excel (exceljs, lazy-loaded). Sheets: Kalkyl, Moment. Hours only.
  */
 import ExcelJS from 'exceljs'
 import type { AnbudDocModel } from './model'
@@ -85,32 +85,6 @@ export async function buildCalcXlsx(m: AnbudDocModel): Promise<Blob> {
   mt.font = { bold: true }
   for (let i = 3; i <= 7; i++) mt.getCell(i).numFmt = HOURS
   mt.eachCell((c) => { c.border = { top: { style: 'thin', color: { argb: INK } } } })
-
-  // Frågor och risker
-  const fr = wb.addWorksheet('Frågor och risker')
-  fr.columns = [{ width: 6 }, { width: 60 }, { width: 50 }, { width: 18 }, { width: 16 }, { width: 30 }]
-  titleRows(fr, `Frågor och risker – ${m.project.name}`, m.project.questionsDeadline ? `Sista dag för frågor ${m.project.questionsDeadline}` : '')
-  styleHeader(fr.addRow(['Nr', 'Fråga', 'Varför', 'Påverkan', 'Poster', 'Källa']))
-  for (const q of m.questions) {
-    const row = fr.addRow([q.n, q.text, q.why, q.impact, q.posts.join(', '), q.src])
-    row.alignment = { wrapText: true, vertical: 'top' }
-  }
-  if (m.risks.length) {
-    fr.addRow([])
-    styleHeader(fr.addRow(['', 'Risk', 'Beskrivning', 'Timmar', 'Hantering', 'Källa']))
-    m.risks.forEach((r, i) => {
-      const row = fr.addRow([i + 1, r.title, r.desc, r.range, r.handling, [r.src, r.posts.length ? `Poster ${r.posts.join(', ')}` : ''].filter(Boolean).join(' · ')])
-      row.alignment = { wrapText: true, vertical: 'top' }
-    })
-  }
-  if (m.terms.length) {
-    fr.addRow([])
-    styleHeader(fr.addRow(['', 'Villkor i AF', 'Citat', 'Källa', 'Hantering', 'Så hanteras det']))
-    m.terms.forEach((t, i) => {
-      const row = fr.addRow([i + 1, t.title, `”${t.quote}”`, t.src, t.handling, t.note])
-      row.alignment = { wrapText: true, vertical: 'top' }
-    })
-  }
 
   const buf = await wb.xlsx.writeBuffer()
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })

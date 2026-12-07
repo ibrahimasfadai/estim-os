@@ -1,12 +1,12 @@
 /**
- * AnbudDocModel: one pure model that feeds every export (PDF, Excel, Word) and the Anbud tab's checks.
- * Hours only. The only kronor in the model are what the estimator typed (st.anbud) and AF terms quoted
- * verbatim (section quotes, Term.quote). model.test.ts guards this.
+ * AnbudDocModel: one pure model that feeds the Excel exports and the Anbud tab's checks.
+ * Hours only. The only kronor in the model are what the estimator typed (st.anbud) and AF text quoted
+ * verbatim (section quotes). model.test.ts guards this.
  */
 import type { AnbudField, AnbudSpec, ProjectBundle, Ref } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
 import type { ProjState } from '../state/store'
-import { fmtDate, fmtH, fmtRange, fmtRel, fmtT } from '../lib/format'
+import { fmtDate, fmtH, fmtT } from '../lib/format'
 import { refLabel } from '../lib/refs'
 import { LV } from '../ui/level'
 
@@ -37,16 +37,13 @@ export interface ModelCalcRow {
   status: string; src: string; norm: string; inTotal: boolean; outside: boolean; option?: string
 }
 export interface ModelMoment { k: string; name: string; h: number; B: number; R: number; A: number; I: number; posts: number }
-export interface ModelQuestion { n: number; text: string; why: string; impact: string; posts: string[]; src: string; sent: boolean }
-export interface ModelRisk { title: string; desc: string; range: string; handling: string; posts: string[]; src: string }
-export interface ModelTerm { title: string; quote: string; src: string; handling: string; note: string }
 
 export interface AnbudDocModel {
   title: string            // "Anbud" | "Offert"
   docTitle: string
   sub: string              // line under the title
   recipient: string
-  project: { name: string; client: string; kind: string; place?: string; contract: string; role: string; deadline: string; questionsDeadline?: string }
+  project: { name: string; client: string; kind: string; place?: string; contract: string; role: string; deadline: string }
   date: string             // export date, "7 dec 2026"
   sections: ModelSection[]
   totalHours: number
@@ -55,13 +52,8 @@ export interface AnbudDocModel {
   mont: number
   calcRows: ModelCalcRow[]
   moments: ModelMoment[]
-  questions: ModelQuestion[]
-  risks: ModelRisk[]
-  terms: ModelTerm[]
-  files: { pdf: string; xlsxForm: string; xlsxCalc: string; docxQuestions: string }
+  files: { xlsxForm: string; xlsxCalc: string }
 }
-
-const HANDLING: Record<string, string> = { kalkyl: 'I kalkylen', forbehall: 'Förbehåll', fraga: 'Fråga' }
 
 /** Swedish thousands formatting for typed input: "1234567" -> "1 234 567" (no-break spaces), "12,5" stays "12,5". */
 export function fmtTyped(raw: string, kind: AnbudField['kind']): string {
@@ -167,19 +159,7 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     k: s.k, name: s.name, h: s.h, B: s.seg.B, R: s.seg.R, A: s.seg.A + s.seg.S, I: s.seg.I, posts: s.posts.length,
   }))
 
-  const postH = (nrs: string[]) => nrs.reduce((t, nr) => t + (calc.posts[nr]?.h ?? 0), 0)
-  const questions: ModelQuestion[] = b.questions.map((q) => ({
-    n: q.n, text: q.text, why: q.why,
-    impact: q.impact ?? (q.posts.length ? `${fmtH(postH(q.posts))} h i berörda poster` : 'Hela anbudet'),
-    posts: q.posts, src: refText(b, q.refs), sent: !!st.sent[q.id],
-  }))
-  const risks: ModelRisk[] = b.risks.map((r) => ({
-    title: r.title, desc: r.desc, range: fmtRange(r.lo, r.hi), handling: HANDLING[r.handling] ?? r.handling, posts: r.posts, src: refText(b, r.refs),
-  }))
-  const terms: ModelTerm[] = b.terms.map((t) => ({ title: t.title, quote: t.quote, src: refText(b, [t.ref]), handling: HANDLING[t.handling] ?? t.handling, note: t.note }))
-
   const base = fileSafe(meta.name)
-  const qd = meta.questionsDeadline
   return {
     title: a.title,
     docTitle: a.docTitle,
@@ -188,7 +168,6 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     project: {
       name: meta.name, client: meta.client, kind: meta.kind, place: meta.place, contract: meta.contract, role: meta.role,
       deadline: fmtDate(meta.deadline),
-      questionsDeadline: qd ? fmtDate(qd) : undefined,
     },
     date: fmtDate(now.toISOString().slice(0, 10)),
     sections,
@@ -196,25 +175,14 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     totalHoursText: `${fmtH(calc.total)} h`,
     weeks: calc.weeks,
     mont: calc.mont,
-    calcRows, moments, questions, risks, terms,
+    calcRows, moments,
     files: {
-      pdf: a.docTitle.includes(meta.name) ? `${fileSafe(a.docTitle)}.pdf` : `${fileSafe(a.docTitle)} – ${base}.pdf`,
       xlsxForm: `Anbudsformulär – ${base}.xlsx`,
       xlsxCalc: `Kalkyl – ${base}.xlsx`,
-      docxQuestions: `Frågor till beställaren – ${base}.docx`,
     },
   }
 }
 
-/** "Sista dag för frågor: idag, 7 dec" / "… 18 dec, om 12 dagar" / "… var 19 nov". */
-export function questionsDeadlineText(iso: string | undefined, now = new Date()): string {
-  if (!iso) return ''
-  const rel = fmtRel(iso, now)
-  if (rel === 'idag' || rel === 'imorgon') return `Sista dag för frågor: ${rel}, ${fmtDate(iso, false)}`
-  if (rel.startsWith('för') || rel === 'igår') return `Sista dag för frågor var ${fmtDate(iso, false)}`
-  return `Sista dag för frågor: ${fmtDate(iso, false)}, ${rel}`
-}
-
-export const EXPORT_LABEL = (kind: ExportKind, title: string): string =>
-  ({ pdf: `${title} (PDF)`, 'xlsx-form': 'Anbudsformulär i beställarens format', 'xlsx-calc': 'Kalkyl (Excel)', 'docx-questions': 'Frågor till beställaren (Word)' })[kind]
+export const EXPORT_LABEL = (kind: ExportKind): string =>
+  ({ 'xlsx-form': 'Anbudsformulär i beställarens format', 'xlsx-calc': 'Kalkyl (Excel)' })[kind]
 

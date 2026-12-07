@@ -13,11 +13,6 @@ export async function runExport(kind: ExportKind, b: ProjectBundle, calc: CalcRe
   const m = anbudModel(b, calc, st)
   try {
     switch (kind) {
-      case 'pdf': {
-        const { buildPdf } = await import('./pdf')
-        download(await buildPdf(m), m.files.pdf)
-        break
-      }
       case 'xlsx-form': {
         const { buildFormXlsx } = await import('./xlsx-form')
         download(await buildFormXlsx(m, b), m.files.xlsxForm)
@@ -26,11 +21,6 @@ export async function runExport(kind: ExportKind, b: ProjectBundle, calc: CalcRe
       case 'xlsx-calc': {
         const { buildCalcXlsx } = await import('./xlsx-calc')
         download(await buildCalcXlsx(m), m.files.xlsxCalc)
-        break
-      }
-      case 'docx-questions': {
-        const { buildQuestionsDocx } = await import('./docx-questions')
-        download(await buildQuestionsDocx(m), m.files.docxQuestions)
         break
       }
     }

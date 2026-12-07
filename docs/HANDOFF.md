@@ -1,4 +1,23 @@
-# Handoff: state on Sun 6 Dec 2026, evening
+# Handoff: state on Mon 7 Dec 2026
+
+## 7 Dec: aligned with the reference design (Main.dc.html)
+Decided with the co-founder: the look and structure follow the reference design, the functionality follows this app.
+- **Removed:** the Frågor and Risker tabs with their data (questions, risks, terms), the PDF and Word exports (along with @react-pdf/renderer and docx), the demo script, and every explanatory subtitle or sentence. Only titles, numbers and short labels remain.
+- **Navigation:** Översikt, Underlag, Kravkontroll, Moment, Mängdunderlag, Anbud, Inställningar. The sidebar has Aktiva projekt and Nytt projekt; Hem is gone.
+- **Översikt, top to bottom:**
+  1. A read card with pages and krav, plus the "saknas" and "går isär" rows.
+  2. Timmar, next to Bemanning.
+  3. Innan du lämnar anbud, next to Grundmängder.
+  4. Vad ska göras.
+  5. Ingår / Ingår inte.
+- **Exportera** in the header opens `src/project/ExportDialog.tsx`, which copies the reference design exactly:
+  - The Excel button downloads the real `xlsx-calc`.
+  - Wikells, Hantverksdata and Bygglet go through Anslut → Skicka; this only changes state and toasts.
+  - The logos are in `public/brand/export/`.
+- Kolven keeps the client's form (`xlsx-form`) as its own button in Anbud.
+- `validate` allows "Wikells Byggberäkningar" in the dialog and ignores the English word "prototype" in library code under dist/.
+
+## Earlier: state on Sun 6 Dec 2026, evening
 
 The demo is Mon 7 Dec, from a 13" laptop at 1440×900. Plan: `docs/PLAN.md`. Presenter script: `docs/demo-script.md`. Research: `docs/research/`.
 

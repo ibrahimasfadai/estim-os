@@ -154,6 +154,7 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 </div>
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
 <button class="btn" onClick="{{openSearch}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"></path></svg>Sök</button>
+<sc-if value="{{isProject}}" hint-placeholder-val="{{false}}"><button class="btn" onClick="{{ex.open}}" aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 14v5h14v-5"></path></svg>Exportera</button></sc-if>
 <sc-if value="{{canPanel}}" hint-placeholder-val="{{false}}">
 <button class="btn" onClick="{{togglePanel}}" aria-pressed="{{showPanel}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h18v14H3zM15 5v14"></path></svg>{{panelBtn}}</button>
 </sc-if>
@@ -352,9 +353,8 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 <div style="display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:16px"><button class="btnp" onClick="{{blind.go}}" disabled="{{blind.cantCmp}}">Jämför</button><button class="b" onClick="{{blind.skip}}" style="font-size:13px;color:#5F5E6B;min-height:32px">Visa estims timmar utan att jämföra</button></div>
 </section>
 </sc-if>
-<section aria-labelledby="covH" class="card" style="padding:24px 28px 18px">
-<h2 id="covH" style="margin:0;font-size:22px;font-weight:300;letter-spacing:-0.01em;color:#17162B">Vad estim har <span style="font-weight:500">läst</span></h2>
-<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 44px;margin-top:16px">
+<section aria-label="Vad estim har läst" class="card" style="padding:24px 28px 18px">
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 44px">
 <div style="min-width:0">
 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><span class="num" style="font-size:40px;font-weight:200;letter-spacing:-0.03em;line-height:1;color:#17162B">{{cov.pages}}<span style="font-size:15px;font-weight:300;letter-spacing:0;margin-left:7px">sidor</span></span><button class="b" onClick="{{cov.go}}" style="font-size:12.5px;color:#5F5E6B;min-height:28px">Sida för sida <span style="color:#6E6D79">→</span></button></div>
 <div style="font-size:12.5px;color:#5F5E6B;margin-top:6px">{{cov.detail}}. Varje sida har en status.</div>
@@ -1304,6 +1304,36 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 
 </div>
 </div>
+<!-- ---------- EXPORTERA ---------- -->
+<sc-if value="{{ex.on}}" hint-placeholder-val="{{false}}">
+<div style="position:fixed;inset:0;z-index:60;display:flex;justify-content:center;align-items:flex-start;padding:9vh 16px 16px">
+<button class="b" onClick="{{ex.close}}" aria-label="Stäng export" style="position:fixed;inset:0;background:rgba(24,24,27,.34);cursor:default"></button>
+<div role="dialog" aria-modal="true" aria-labelledby="ex-h" class="card" style="position:relative;width:min(560px,100%);max-height:82vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(16,24,40,.28)">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:20px 22px 14px">
+<div style="min-width:0"><h2 id="ex-h" style="margin:0;font-size:17px;font-weight:500;color:#17162B;letter-spacing:-0.01em">Exportera projektet</h2><div class="ell" style="font-size:13px;color:#5F5E6B;margin-top:4px">{{ex.sub}}</div></div>
+<button class="ib" onClick="{{ex.close}}" aria-label="Stäng" style="width:32px;height:32px;flex:none;background:transparent"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<div style="overflow-y:auto;padding:0 22px 20px">
+<div class="lbl" style="margin:2px 0 8px">Ladda ner</div>
+<div style="display:flex;align-items:center;gap:14px;padding:14px;border:1px solid #EBEAE6;border-radius:14px">
+<span style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;flex:none"><img src="/_blob/2285e186410600a985d63690e1c91433" alt="" style="display:block;width:34px;height:auto"></span>
+<span style="flex:1;min-width:0"><span style="display:block;font-size:14px;font-weight:500;color:#17162B">Excel <span style="font-weight:400;color:#5F5E6B">.xlsx</span></span></span>
+<button class="btnp" onClick="{{ex.xlsx}}" style="height:36px;padding:0 14px;font-size:13px;flex:none"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"></path></svg>{{ex.xlsxTxt}}</button>
+</div>
+<div class="lbl" style="margin:20px 0 8px">Välj</div>
+<div style="border:1px solid #EBEAE6;border-radius:14px;overflow:hidden">
+<sc-for list="{{ex.apps}}" as="ap" hint-placeholder-count="3">
+<div style="{{ap.rowStyle}}">
+<span style="width:96px;height:40px;display:flex;align-items:center;justify-content:flex-start;flex:none"><img src="{{ap.logo}}" alt="{{ap.name}}" style="{{ap.logoStyle}}"></span>
+<span style="flex:1;min-width:0"><span style="display:block;font-size:14px;font-weight:500;color:#17162B">{{ap.name}}</span><span style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#5F5E6B;margin-top:2px;line-height:1.45"><sc-if value="{{ap.conn}}" hint-placeholder-val="{{false}}"><span style="width:7px;height:7px;border-radius:50%;background:#5E8A70;flex:none"></span></sc-if>{{ap.sub}}</span></span>
+<button class="{{ap.btnClass}}" onClick="{{ap.go}}" style="height:34px;padding:0 14px;font-size:13px;flex:none">{{ap.btn}}</button>
+</div>
+</sc-for>
+</div>
+</div>
+</div>
+</div>
+</sc-if>
 <!-- ---------- SÖK ---------- -->
 <sc-if value="{{sOpen}}" hint-placeholder-val="{{false}}">
 <div style="position:fixed;inset:0;z-index:60;display:flex;justify-content:center;align-items:flex-start;padding:9vh 16px 16px">
@@ -2978,7 +3008,17 @@ class Component extends DCLogic {
       tx, mNote, aCols, aHead, aMin: 'min-width:900px', isEmptyProj: st.screen === 'project' && emptyProj,
       emptyTitle: proj.note ? 'Underlaget är inte komplett' : 'Filerna kunde inte läsas i prototypen',
       emptyText: proj.note || 'Prototypen läser bara de förberedda exemplen, Baggen och Brf Karolinagården. I verktyget läses varje sida i filerna du laddade upp och kalkylen byggs post för post på samma sätt.',
-      openSearch: () => set({ sOpen: true, exp: false }), closeSearch: () => set({ sOpen: false }), setSq: (e) => set({ sq: e.target.value }), sKey: (e) => { if (e.key === 'Escape') set({ sOpen: false }); if (e.key === 'Enter' && sRes.lines.length) sRes.lines[0].go(); },
+      ex: (() => { const conn = st.exConn || {}; const sent = st.exSent || {};
+        const APPS = [['wik', 'Wikells Byggberäkningar', '/_blob/895f4db18b3967f14b7a6ec68ae368cd', 'height:38px;width:38px;object-fit:contain'], ['hvd', 'Hantverksdata', '/_blob/6030c892629fbded6fa379699f93d2b2', 'height:auto;width:92px;object-fit:contain'], ['byg', 'Bygglet', '/_blob/7504af0add57ccdde773c80f086ea379', 'height:auto;width:88px;object-fit:contain']];
+        return { on: !!st.exOpen, open: () => set({ exOpen: true, exp: false, sOpen: false }), close: () => set({ exOpen: false }),
+          sub: (proj.name || 'Projekt') + ' · ' + posts.length + ' poster',
+          xlsxTxt: st.exXl ? 'Nedladdad' : 'Ladda ner', xlsx: () => set({ exXl: true, toast: (proj.name || 'Projektet') + '.xlsx är nedladdad.' }),
+          apps: APPS.map(([k, name, logo, ls], i) => { const c = !!conn[k], sd = !!sent[k];
+            return { name, logo, logoStyle: 'display:block;' + ls, conn: c, sub: sd ? 'Skickad. Öppna projektet i ' + name.split(' ')[0] + '.' : c ? 'Ansluten' : 'Inte ansluten',
+              btn: sd ? 'Skicka igen' : c ? 'Skicka' : 'Anslut', btnClass: c ? 'btnp' : 'btn',
+              rowStyle: 'display:flex;align-items:center;gap:14px;padding:12px 14px;' + (i ? 'border-top:1px solid #EBEAE6' : ''),
+              go: () => { if (!c) set({ exConn: Object.assign({}, conn, { [k]: true }), toast: name + ' är anslutet.' }); else set({ exSent: Object.assign({}, sent, { [k]: true }), toast: 'Kalkylen är skickad till ' + name + '.' }); } }; }) }; })(),
+      openSearch: () => set({ sOpen: true, exp: false, exOpen: false }), closeSearch: () => set({ sOpen: false }), setSq: (e) => set({ sq: e.target.value }), sKey: (e) => { if (e.key === 'Escape') set({ sOpen: false }); if (e.key === 'Enter' && sRes.lines.length) sRes.lines[0].go(); },
       sOpen: st.sOpen, sq: st.sq, sEmpty: sq.length < 2, sHas: sq.length >= 2, sSummary, sSumStyle, sSuggest,
       sPosts: sRes.posts, hasSPosts: sRes.posts.length > 0, sLines: sRes.lines, hasSLines: sRes.lines.length > 0, sLineCount: sRes.nLines + (sRes.nLines === 1 ? ' träff' : ' träffar') + (sRes.nLines > sRes.lines.length ? ', visar ' + sRes.lines.length : ''), sQr: sRes.qr, hasSQr: sRes.qr.length > 0,
       sideMini: !sideFull, hero, kpiCards, kpiGrid: 'display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))', sideFull, toggleSide: () => set({ sideMin: !this.state.sideMin }), sideToggleLabel: sideFull ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn',

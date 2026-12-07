@@ -6,7 +6,7 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useBundles, useSymCounts, totalHours } from '../app/data'
 import { filesWord } from '../app/upload'
-import { fmtDate, fmtH, fmtRel } from '../lib/format'
+import { fmtDate, fmtH } from '../lib/format'
 import type { ProjectId } from '../types/bundle'
 
 const GRID = 'minmax(220px,2.2fr) minmax(150px,1.3fr) 150px 110px 150px 36px'
@@ -39,8 +39,8 @@ export default function ProjectList() {
     <div style={{ padding: '22px 28px 64px', width: '100%' }}>
       <div className="card" style={{ overflow: 'hidden' }}>
         <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '12px 22px', borderBottom: '1px solid var(--head)' }}>
-          <span style={head}>Projekt</span><span style={head}>Beställare</span><span style={head}>Status</span>
-          <span style={{ ...head, textAlign: 'right' }}>Timmar</span><span style={head}>Sista dag</span><span />
+          <span style={head}>Projekt</span><span style={head}>Kund</span><span style={head}>Status</span>
+          <span style={{ ...head, textAlign: 'right' }}>Beräknat</span><span style={head}>Sista anbudsdag</span><span />
         </div>
         {added.map((id) => {
           const b = bundles[id]
@@ -59,12 +59,9 @@ export default function ProjectList() {
                   <StatusGlyph kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />{b.meta.status}
                 </span>
                 <span className="num" style={{ fontSize: 15, textAlign: 'right' }}>{h != null ? `${fmtH(h)} h` : <Skel w={56} />}</span>
-                <span style={{ minWidth: 0 }}>
-                  <span className="num" style={{ display: 'block', fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
-                  <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, whiteSpace: 'nowrap' }}>{fmtRel(b.meta.deadline)}</span>
-                </span>
+                <span className="num" style={{ fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
               </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={56} right /><Skel w={80} /></>}
-              <button className="ib" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name, queued: false }) }}
+              <button className="ib hov-show" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name, queued: false }) }}
                 style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
                 <Trash2 size={15} strokeWidth={1.6} />
               </button>
@@ -83,7 +80,7 @@ export default function ProjectList() {
               <span />
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)' }}><StatusGlyph kind="ring" />I kö</span>
               <span /><span />
-              <button className="ib" aria-label={`Ta bort ${q.name}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); setAsk({ id: q.id, name: q.name, queued: true }) }}
+              <button className="ib hov-show" aria-label={`Ta bort ${q.name}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); setAsk({ id: q.id, name: q.name, queued: true }) }}
                 style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
                 <Trash2 size={15} strokeWidth={1.6} />
               </button>
@@ -102,10 +99,7 @@ export default function ProjectList() {
           <div role="alertdialog" aria-modal="true" aria-labelledby="del-title" onClick={(e) => e.stopPropagation()} style={{ width: 420, background: '#fff', borderRadius: 18, padding: 26, boxShadow: '0 24px 64px rgba(16,24,40,.22)' }}>
             <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--danger-bg)', color: 'var(--danger)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Trash2 size={17} strokeWidth={1.6} /></span>
             <h2 id="del-title" style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 500 }}>Ta bort {ask.name}?</h2>
-            <p style={{ margin: '8px 0 0', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.55 }}>
-              {ask.queued ? 'Uppladdningen tas bort ur kön.' : 'Projektet tas bort ur listan. Du kan läsa in underlaget igen när du vill.'}
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 22 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 20 }}>
               <button className="btn" onClick={() => setAsk(null)} autoFocus>Avbryt</button>
               <button className="b" onClick={confirmDelete} style={{ height: 42, padding: '0 18px', borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 14.5, fontWeight: 500 }}>Ta bort projekt</button>
             </div>

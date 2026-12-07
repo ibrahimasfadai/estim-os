@@ -142,9 +142,6 @@ function refsOnPage(refs: Ref[], d: string, p: number) { return refs.filter((r) 
 function tagOf(sel: string, b: import('../../types/bundle').ProjectBundle) {
   const [k, a] = sel.split(':')
   if (k === 'p') return a
-  if (k === 'q') return `F${b.questions.find((x) => x.id === a)?.n ?? ''}`
-  if (k === 'r') return `R${b.risks.findIndex((x) => x.id === a) + 1}`
-  if (k === 't') return 'AF'
   if (k === 'f') return '!'
   return '·'
 }

@@ -12,11 +12,11 @@ export interface ProjState {
   reviewed: Record<string, string>                         // section key -> ISO time
   pageReviewed: Record<string, string>                     // "doc:page" -> ISO time
   accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
-  sent: Record<string, string>                             // question id -> ISO time sent
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
+  ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
 }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, sent: {}, anbud: {}, checklist: {} })
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} })
 
 export interface Queued { id: string; name: string; files: number; pages: number; at: string }
 

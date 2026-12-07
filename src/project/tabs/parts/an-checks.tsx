@@ -3,12 +3,12 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ChevronRight } from 'lucide-react'
 import { fmtH } from '../../../lib/format'
-import { areaKeyOf, liveHours, questionsDeadlineText } from '../../../export/model'
+import { areaKeyOf, liveHours } from '../../../export/model'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { useProject } from '../../context'
 
 type State = 'ok' | 'warn'
-interface Check { id: string; label: string; sub: string; state: State; go?: () => void }
+interface Check { id: string; label: string; sub?: string; state: State; go?: () => void }
 
 /** "A, B, C och 2 till." */
 const list = (xs: string[], n = 3) => xs.length <= n ? xs.join(', ') + '.' : `${xs.slice(0, n).join(', ')} och ${xs.length - n} till.`
@@ -35,7 +35,7 @@ export function useChecks(): Check[] {
     const empty = prices.filter((f) => !typedIn(f.id))
     out.push(empty.length
       ? { id: 'pris', label: `${prices.length - empty.length} av ${prices.length} prisfält ifyllda`, sub: kvar(empty.map((f) => f.label)), state: 'warn', go: () => focusField(empty[0].id) }
-      : { id: 'pris', label: 'Alla prisfält ifyllda', sub: prices.length === 1 ? `${prices[0].label}.` : `${prices.length} fält med ert pris.`, state: 'ok' })
+      : { id: 'pris', label: 'Alla prisfält ifyllda', state: 'ok' })
   }
 
   // Hours in the form against the calc: area split (Post.area) or the field that carries the whole job.
@@ -44,7 +44,7 @@ export function useChecks(): Check[] {
   if (areaFields.length || totalField) {
     const formH = areaFields.length ? areaFields.reduce((t, f) => t + (liveHours(b, calc, f) ?? 0), 0) : calc.total
     const ok = Math.abs(formH - calc.total) < 1
-    out.push({ id: 'timmar', label: ok ? 'Timmarna stämmer med kalkylen' : 'Timmarna skiljer från kalkylen', sub: `${fmtH(formH)} h i formuläret, ${fmtH(calc.total)} h i kalkylen.`, state: ok ? 'ok' : 'warn', go: goTab('moment') })
+    out.push({ id: 'timmar', label: ok ? 'Timmarna stämmer med kalkylen' : 'Timmarna skiljer sig från kalkylen', sub: ok ? undefined : `${fmtH(formH)} h / ${fmtH(calc.total)} h`, state: ok ? 'ok' : 'warn', go: goTab('moment') })
   }
 
   const texts = fields.filter((f) => f.kind === 'text')
@@ -52,22 +52,17 @@ export function useChecks(): Check[] {
     const empty = texts.filter((f) => !typedIn(f.id))
     out.push(empty.length
       ? { id: 'text', label: `${texts.length - empty.length} av ${texts.length} uppgifter ifyllda`, sub: kvar(empty.map((f) => f.label)), state: 'warn', go: () => focusField(empty[0].id) }
-      : { id: 'text', label: 'Alla uppgifter ifyllda', sub: list(texts.map((f) => f.label)), state: 'ok' })
+      : { id: 'text', label: 'Alla uppgifter ifyllda', state: 'ok' })
   }
 
   const missing = b.posts.filter((p) => { const c = calc.posts[p.nr]; return !p.outside && c && c.lvl === 'SM' && c.q == null })
   out.push(missing.length
-    ? { id: 'mangd', label: `${missing.length} ${missing.length === 1 ? 'post saknar' : 'poster saknar'} mängd`, sub: `Räknas inte in i timmarna: ${list(missing.map((p) => p.nr))}`, state: 'warn', go: goTab('moment') }
-    : { id: 'mangd', label: 'Alla mängder ifyllda', sub: 'Inga poster utan mängd i timmarna.', state: 'ok' })
+    ? { id: 'mangd', label: `${missing.length} ${missing.length === 1 ? 'post saknar' : 'poster saknar'} mängd`, sub: `Poster ${list(missing.map((p) => p.nr))}`, state: 'warn', go: goTab('moment') }
+    : { id: 'mangd', label: 'Alla mängder ifyllda', state: 'ok' })
 
   const sp = b.posts.filter((p) => calc.posts[p.nr]?.lvl === 'SP' && !st.accepted[p.nr])
   if (sp.length) out.push({ id: 'forslag', label: `${sp.length} förslag att granska`, sub: `Poster ${list(sp.map((p) => p.nr), 4)}`, state: 'warn', go: goTab('moment') })
 
-  if (b.questions.length) {
-    const sent = b.questions.filter((q) => st.sent[q.id]).length
-    const dl = questionsDeadlineText(b.meta.questionsDeadline) || b.copy.frDeadline || 'Frågorna till beställaren.'
-    out.push({ id: 'fragor', label: `${sent} av ${b.questions.length} frågor skickade`, sub: dl.endsWith('.') ? dl : dl + '.', state: sent === b.questions.length ? 'ok' : 'warn', go: goTab('fragor') })
-  }
   return out
 }
 
@@ -99,10 +94,10 @@ export function AnChecks({ compact = false }: { compact?: boolean }) {
       {checks.map((c) => {
         const inner = (
           <>
-            <span style={{ width: 16, display: 'flex', justifyContent: 'center', paddingTop: 6, flex: 'none' }}><StatusGlyph kind={c.state === 'ok' ? 'check' : 'half'} /></span>
+            <span style={{ width: 16, display: 'flex', justifyContent: 'center', paddingTop: 5, flex: 'none' }}><StatusGlyph kind={c.state === 'ok' ? 'check' : 'half'} /></span>
             <span style={{ minWidth: 0 }}>
               <span className="num" style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>{c.label}</span>
-              <span className="num" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45, whiteSpace: 'normal' }}>{c.sub}</span>
+              {c.sub && <span className="num" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45, whiteSpace: 'normal' }}>{c.sub}</span>}
             </span>
           </>
         )

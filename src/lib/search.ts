@@ -17,7 +17,7 @@ export function cut(t: string, q: string): Cut {
 
 export type LineLink = 'post' | 'other' | 'none'
 export interface LineHit { d: string; p: number; box: Rect; cut: Cut; link: LineLink }
-export interface QrHit { kind: 'q' | 'r' | 'f'; id: string; tag: string; text: string; cut: Cut }
+export interface QrHit { kind: 'f'; id: string; tag: string; text: string; cut: Cut }
 export interface Results {
   posts: { nr: string; cut: Cut }[]
   lines: LineHit[]
@@ -35,8 +35,6 @@ export function search(b: ProjectBundle, query: string, lines: Record<string, Li
     const hay = [p.nr, p.name, p.note, p.basis, p.ingar, p.norm?.label, p.norm?.code].filter(Boolean).join(' · ')
     if (has(hay, q) && out.posts.length < 6) out.posts.push({ nr: p.nr, cut: cut(has(p.name, q) ? p.name : hay, q) })
   }
-  for (const x of b.questions) { const t = `${x.text} ${x.why}`; if (has(t, q)) out.qr.push({ kind: 'q', id: x.id, tag: `Fråga ${x.n}`, text: x.text, cut: cut(has(x.text, q) ? x.text : t, q) }) }
-  b.risks.forEach((x) => { const t = `${x.title} ${x.desc}`; if (has(t, q)) out.qr.push({ kind: 'r', id: x.id, tag: 'Risk', text: x.title, cut: cut(has(x.title, q) ? x.title : t, q) }) })
   for (const x of b.flags) { const t = `${x.title} ${x.desc}`; if (has(t, q)) out.qr.push({ kind: 'f', id: x.id, tag: x.kind === 'saknas' ? 'Saknas' : x.kind === 'motstrid' ? 'Går isär' : 'Notering', text: x.title, cut: cut(has(x.title, q) ? x.title : t, q) }) }
   out.qr = out.qr.slice(0, 6)
 

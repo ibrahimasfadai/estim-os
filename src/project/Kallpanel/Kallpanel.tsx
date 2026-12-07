@@ -144,9 +144,6 @@ function selTitle(b: import('../../types/bundle').ProjectBundle, sel: string | n
   switch (k) {
     case 'p': { const p = b.posts.find((x) => x.nr === a); return p ? `Post ${p.nr} · ${p.name}` : '' }
     case 's': { const s = b.sections.find((x) => x.k === a); return s ? `Moment ${s.k} · ${s.name}` : '' }
-    case 'q': { const q = b.questions.find((x) => x.id === a); return q ? `Fråga ${q.n} · ${q.text}` : '' }
-    case 'r': return b.risks.find((x) => x.id === a)?.title ?? ''
-    case 't': return b.terms.find((x) => x.id === a)?.title ?? ''
     case 'f': return b.flags.find((x) => x.id === a)?.title ?? ''
     case 'k': return b.krav.find((x) => x.id === a)?.text ?? ''
     case 'c': return b.checklist.find((x) => x.id === a)?.label ?? ''

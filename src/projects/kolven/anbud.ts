@@ -40,7 +40,7 @@ export function anbudSpec(areaHours: Record<string, { h: number; proj: number }>
           { id: 'opt-a', label: 'Optioner i elhandling · A, matning apparatskåp AS01/AS02', kind: 'price', unit: 'kr', hours: optA, help: 'Exkl. arvode', src: { d: 'bsk', p: 5, q: 'strömförsörjning av apparatskåp tillhörande VVS på' } },
           { id: 'opt-b', label: 'Optioner i elhandling · B, hänvisningsarmaturer N1/N2', kind: 'price', unit: 'kr', hours: optB, help: 'Exkl. arvode', src: { d: 'bsk', p: 5, q: 'kostnad för hänvisningsarmaturer redovisas' } },
           { id: 'opt-kyla', label: 'Option: Kylanläggning enl. Rör', kind: 'readonly', value: 'Ingår ej i el' },
-          { id: 'opt-elkyla', label: 'Option: El till kylanläggning enl. el', kind: 'readonly', value: 'Underlag saknas · fråga 5' },
+          { id: 'opt-elkyla', label: 'Option: El till kylanläggning enl. el', kind: 'readonly', value: 'Underlag saknas' },
           { id: 'opt-flakt', label: 'Option: Fläktluftsvärmare försäljning enl. rör', kind: 'readonly', value: 'Ingår ej i el' },
           { id: 'arvode-ue', label: 'Entreprenörsarvode UE enl. AFD.611', kind: 'pct', unit: '%' },
           { id: 'arvode-mat', label: 'Entreprenörsarvode material och varor enl. AFD.611', kind: 'pct', unit: '%' },
@@ -59,7 +59,7 @@ export function anbudSpec(areaHours: Record<string, { h: number; proj: number }>
         id: 'riktpris', title: 'Riktpris', intro: 'Fliken Riktpris, raden El per område. El-projekteringen ingår i El-raden. Timmarna är fördelade ur kalkylen efter rumsnamnen, eftersom Definition av områden är en bild.',
         fields: [
           ...riktpris,
-          { id: 'rp-risk', label: 'Risker och möjligheter', kind: 'price', unit: 'kr', help: 'Se Risker: +130 till +1 777 h utöver kalkylen' },
+          { id: 'rp-risk', label: 'Risker och möjligheter', kind: 'price', unit: 'kr' },
         ],
       },
       {
@@ -68,7 +68,7 @@ export function anbudSpec(areaHours: Record<string, { h: number; proj: number }>
         fields: PER_CENTRAL.map((c) => ({ id: `central-${c.id}`, label: c.label, kind: 'price' as const, unit: 'kr', hours: c.hours, help: c.note })),
       },
     ],
-    exports: ['xlsx-form', 'pdf', 'xlsx-calc', 'docx-questions'],
+    exports: ['xlsx-form', 'xlsx-calc'],
   }
 }
 

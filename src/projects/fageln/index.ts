@@ -231,103 +231,11 @@ const bundle: ProjectBundle = {
   ],
   crew: { mont: 2, hoursPerWeek: 40 },
 
-  questions: [
-    {
-      id: 'q1', n: 1,
-      text: 'Har föreningen isolationsmätt de befintliga kablarna, och finns det protokoll?',
-      why: 'Offerten bygger på att kablarna återanvänds. Utan protokoll vet vi inte hur många stolpar som behöver ny kabel, och 50 m 5G10 räcker bara till ett par.',
-      impact: '+0–24 h', posts: ['3.2', '3.3'], refs: [R.aterbruk, R.m5g10],
-    },
-    {
-      id: 'q2', n: 2,
-      text: 'Vilken huvudsäkring har fastigheten, och hur mycket av servisen är ledig i dag?',
-      why: '14 × 11 kW är 154 kW, ungefär 222 A. LLM 20 fördelar effekten, men hur mycket varje laddbox får beror på huvudsäkringen. Servisdata saknas.',
-      impact: '0–8 h', posts: ['3.4', '3.5'], refs: [R.omfattar, R.mLlm],
-    },
-    {
-      id: 'q3', n: 3,
-      text: 'Vilken diameter har stolparna?',
-      why: 'Polebox 270 är gjord för stolprör Ø 60 mm. Andra mått kräver adapter eller nya stolprör, och nya stolpar ingår inte.',
-      impact: '+0–4 h', posts: ['1.2', '1.3', '1.4'], refs: [R.pRor, R.ingaStolpar],
-    },
-    {
-      id: 'q4', n: 4,
-      text: 'Räcker jordfelsbrytare typ A, eller ska det vara typ B som beskrivningen anger?',
-      why: 'Beskrivningen anger typ B, materiallistan typ A. Typ A räcker bara om laddboxen har inbyggt DC-skydd (6 mA). Produktbladet i underlaget gäller en annan modell, så det går inte att kontrollera.',
-      posts: ['3.1', '2.1'], refs: [R.typB, R.mRcd],
-    },
-    {
-      id: 'q5', n: 5,
-      text: 'Vem gräver om en kabel behöver bytas och inte kan dras i befintligt rör?',
-      why: 'Grävning, schakt och återställning ingår inte i offerten.',
-      posts: ['3.2'], refs: [R.nyKabel],
-    },
-    {
-      id: 'q6', n: 6,
-      text: 'Vem blir laddoperatör, och ska laddningen kopplas till ett betalsystem?',
-      why: 'Lastbalanseringen är förberedd för CPOXEM520. Avtal, abonnemang och betallösning ingår inte.',
-      posts: ['3.4'], refs: [R.mLlm],
-    },
-    {
-      id: 'q7', n: 7,
-      text: 'Ska offerten gälla även om bidraget inte beviljas?',
-      why: 'Föreningen söker bidraget själv och det är inte garanterat. Föreningen kan annars tro att priset förutsätter bidrag.',
-      posts: ['4.5'], refs: [R.stod, R.underlag],
-    },
-    {
-      id: 'q8', n: 8,
-      text: 'När kan elcentralen göras spänningslös för inkopplingen?',
-      why: 'Inkopplingen i den befintliga centralen kräver avbrott för hela eller delar av fastigheten.',
-      posts: ['3.5'], refs: [R.inkoppling],
-    },
-    {
-      id: 'q9', n: 9,
-      text: 'Finns det plats för 14 fyrpoliga personskyddsbrytare, 56 moduler, i den befintliga centralen?',
-      why: 'Ryms de inte behövs en ny laddcentral, +5–8 h. Med en kabel per stolpe kan brytarna i stället sitta i hållarna, men Polebox 270 S har DIN-skena för 4 moduler och för 270 D saknas produktblad.',
-      impact: '+5–8 h', posts: ['3.1', '3.5'], refs: [R.inkoppling, R.mRcd, R.pDin],
-    },
-  ],
-
-  risks: [
-    {
-      id: 'r1', title: 'Befintlig kabel underkänns vid mätningen',
-      desc: 'Kablarna återanvänds bara där isolationsvärdena tillåter, och mätprotokoll saknas. 50 m 5G10 räcker till ett par stolpar. Varje ytterligare stolpe med ny kabel ger mer indragning, och grävning ingår inte.',
-      lo: 0, hi: 24, handling: 'forbehall', posts: ['3.2', '3.3'], refs: [R.aterbruk, R.nyKabel], q: 'q1',
-    },
-    {
-      id: 'r2', title: 'Servisen räcker inte för 154 kW',
-      desc: '14 × 11 kW = 154 kW, ungefär 222 A vid 400 V. LLM 20 begränsar effekten, men huvudsäkringen är okänd. Uppgradering av servis ingår inte.',
-      lo: 0, hi: 8, handling: 'forbehall', posts: ['3.4', '3.5'], refs: [R.omfattar, R.mLlm], q: 'q2',
-    },
-    {
-      id: 'r3', title: 'Ny laddcentral behövs',
-      desc: '14 fyrpoliga personskyddsbrytare tar 56 moduler. Ryms de inte i den befintliga centralen behövs en ny laddcentral: Sektionsdata El · 17.019 Central 12x3p · 10,28 h, minus inkopplingen som redan finns i 3.5.',
-      lo: 5, hi: 8, handling: 'fraga', posts: ['3.1', '3.5'], refs: [R.inkoppling, R.mRcd], q: 'q9',
-    },
-    {
-      id: 'r4', title: 'Hållaren passar inte Witty Pro',
-      desc: 'Polebox 270 listar Hager Witty one, inte Witty Pro. Witty Pro ryms inom hålbilden 270 × 430 mm om måtten på bladet för 22 kW-modellen stämmer, men stolprören måste vara Ø 60 mm.',
-      lo: 0, hi: 4, handling: 'fraga', posts: ['1.2', '1.3', '2.1'], refs: [R.pWittyOne, R.pHalbild, R.wHojd], q: 'q3',
-    },
-    {
-      id: 'r5', title: 'Bidraget beviljas inte',
-      desc: 'Föreningen söker bidraget själv och det är inte garanterat. Inga timmar, men offerten ska säga att priset gäller oavsett beslut.',
-      lo: 0, hi: 0, handling: 'forbehall', posts: ['4.5'], refs: [R.stod], q: 'q7',
-    },
-    {
-      id: 'r6', title: 'Arbete utomhus i december',
-      desc: 'Tjäle, snö och kort dagsljus kan förlänga arbetet vid stolparna och kabelindragningen.',
-      lo: 0, hi: 6, handling: 'forbehall', posts: ['1.1', '1.4', '3.2'], refs: [R.stolpar],
-    },
-  ],
-
-  terms: [],
-
   flags: [
     {
       id: 'f-rcd', kind: 'motstrid', title: 'Jordfelsbrytare typ B eller typ A',
       desc: 'Beskrivningen anger typ B, materiallistan har personskyddsbrytare typ A. Typ A räcker bara om laddboxen har inbyggt DC-skydd (6 mA), och det går inte att kontrollera eftersom produktbladet gäller en annan modell.',
-      refs: [R.typB, R.mRcd, R.wModell], posts: ['3.1', '2.1'], q: 'q4',
+      refs: [R.typB, R.mRcd, R.wModell], posts: ['3.1', '2.1'],
     },
     {
       id: 'f-blad', kind: 'motstrid', title: 'Produktbladet gäller en annan modell',
@@ -337,12 +245,12 @@ const bundle: ProjectBundle = {
     {
       id: 'f-lista', kind: 'motstrid', title: 'Witty Pro saknas i hållarens lista',
       desc: 'Polebox 270 listar Hager Witty one men inte Witty Pro. Hålbilden får vara högst 270 × 430 mm.',
-      refs: [R.pWittyOne, R.pHalbild, R.mWitty], posts: ['1.2', '1.3', '2.1'], q: 'q3',
+      refs: [R.pWittyOne, R.pHalbild, R.mWitty], posts: ['1.2', '1.3', '2.1'],
     },
     {
       id: 'f-last', kind: 'motstrid', title: '154 kW mot okänd huvudsäkring',
       desc: 'Beskrivningen lovar 11 kW per laddbox. 14 × 11 kW är 154 kW, ungefär 222 A. LLM 20 fördelar effekten, så varje laddbox får 11 kW bara om servisen räcker.',
-      refs: [R.omfattar, R.mLlm], posts: ['3.4'], q: 'q2',
+      refs: [R.omfattar, R.mLlm], posts: ['3.4'],
     },
     {
       id: 'f-situation', kind: 'saknas', title: 'Situationsplan över parkeringen',
@@ -352,12 +260,12 @@ const bundle: ProjectBundle = {
     {
       id: 'f-isolation', kind: 'saknas', title: 'Isolationsprotokoll för befintlig kabel',
       desc: 'Kablarna ska återanvändas där isolationsvärdena tillåter, men inga värden finns.',
-      refs: [R.aterbruk], posts: ['3.2', '3.3'], q: 'q1',
+      refs: [R.aterbruk], posts: ['3.2', '3.3'],
     },
     {
       id: 'f-servis', kind: 'saknas', title: 'Servis och huvudsäkring',
       desc: 'Huvudsäkringen och servisens storlek anges inte. Lastbalanseringen ställs in mot dem.',
-      refs: [R.mLlm], posts: ['3.4', '3.5'], q: 'q2',
+      refs: [R.mLlm], posts: ['3.4', '3.5'],
     },
     {
       id: 'f-270d', kind: 'saknas', title: 'Produktblad för Polebox 270 D',
@@ -372,7 +280,7 @@ const bundle: ProjectBundle = {
     {
       id: 'f-bidrag', kind: 'notering', title: 'Bidraget är inte garanterat',
       desc: 'Bidraget från Naturvårdsverket söks av föreningen. Om ansökan avslås betalar föreningen hela beloppet.',
-      refs: [R.stod], posts: ['4.5'], q: 'q7',
+      refs: [R.stod], posts: ['4.5'],
     },
   ],
 
@@ -411,10 +319,10 @@ const bundle: ProjectBundle = {
     { id: 'c6', label: 'Genomgång med föreningen', state: 'med', posts: ['4.4'], refs: [R.genomgang] },
     { id: 'c7', label: 'Underlag till bidragsansökan', state: 'med', posts: ['4.5'], refs: [R.underlag] },
     { id: 'c8', label: 'Avfallshantering', state: 'med', posts: ['5.1'], refs: [R.mAvfall] },
-    { id: 'c9', label: 'Ny laddcentral om brytarna inte ryms', state: 'utanfor', note: 'Risk +5–8 h. Fråga 9.', posts: ['3.5'], refs: [R.inkoppling] },
-    { id: 'c10', label: 'Grävning och återställning av mark', state: 'ingarej', note: 'Fråga 5.', refs: [R.nyKabel] },
-    { id: 'c11', label: 'Uppgradering av servis', state: 'ingarej', note: 'Fråga 2.', refs: [R.mLlm] },
-    { id: 'c12', label: 'Avtal med laddoperatör (CPO)', state: 'ingarej', note: 'Fråga 6.', refs: [R.mLlm] },
+    { id: 'c9', label: 'Ny laddcentral om brytarna inte ryms', state: 'utanfor', note: '+5–8 h', posts: ['3.5'], refs: [R.inkoppling] },
+    { id: 'c10', label: 'Grävning och återställning av mark', state: 'ingarej', refs: [R.nyKabel] },
+    { id: 'c11', label: 'Uppgradering av servis', state: 'ingarej', refs: [R.mLlm] },
+    { id: 'c12', label: 'Avtal med laddoperatör (CPO)', state: 'ingarej', refs: [R.mLlm] },
   ],
 
   tables: [
@@ -593,16 +501,13 @@ const bundle: ProjectBundle = {
         ],
       },
     ],
-    exports: ['pdf', 'xlsx-calc', 'docx-questions'],
+    exports: ['xlsx-calc'],
   },
 
   copy: {
     kravTitle: 'krav i beskrivningen',
-    kravIntro: 'Offertbeskrivningen är uppdelad i krav, punkt för punkt. Varje krav visar om det har en post, en fråga eller bara är information.',
-    frDeadline: 'Ingen sista dag för frågor. Offerten gäller 30 dagar.',
     perUnit: 'laddpunkt',
     perUnitPlural: 'laddpunkter',
-    mangdNote: 'Ingen situationsplan. Placering och avstånd är antagna.',
     anbSub: 'BRF Fågeln · 14 laddpunkter på 8 befintliga stolpar',
     exportPdf: 'Offert (PDF)',
   },

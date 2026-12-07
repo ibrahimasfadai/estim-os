@@ -4,7 +4,7 @@ import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { useStore } from '../../state/store'
-import { fmtDate, fmtH, fmtNum, fmtRange, fmtT, plural } from '../../lib/format'
+import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1 } from '../tabs/parts/ov-shared'
 import { refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
@@ -15,16 +15,15 @@ import { SafeImg } from '../../viewers/SafeImg'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, pageState } from '../../viewers/status'
 
-const HANDLING: Record<string, string> = { kalkyl: 'I kalkylen', forbehall: 'Förbehåll', fraga: 'Fråga' }
-const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Blir en fråga', info: 'Information, ingen egen kostnad', ej: 'Ingår inte' }
+const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Utan post', info: 'Utan egen kostnad', ej: 'Ingår inte' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 const FLAG_KIND: Record<string, [string, GlyphKind]> = { saknas: ['Saknas i underlaget', 'x'], motstrid: ['Går isär', 'half'], notering: ['Notering', 'ring'] }
-const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Antagen · bedömd, står inte i underlaget', SM: 'Mängd saknas i underlaget', SP: 'Förslag · granska innan du använder antalet', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
+const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Antagen', SM: 'Mängd saknas', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
 
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
 
 export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
-  const { b, select, openRef, doc: docOf } = useProject()
+  const { b, openRef, doc: docOf } = useProject()
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
   const chip = (r: Ref, i: number, small = false) => <RefChip key={i} r={r} on={sameRef(r, shown)} label={refLabel(r, short, pages)} onClick={() => openRef(r)} onPulse={onPulse} small={small} />
@@ -34,10 +33,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
     return (
       <div className="card" style={{ padding: 16, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
         <span style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--chip)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><FileText size={16} strokeWidth={1.6} /></span>
-        <span>
-          <span style={{ display: 'block', fontSize: 14.5, fontWeight: 500 }}>Välj en post, fråga eller rad</span>
-          <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3, lineHeight: 1.5 }}>Klicka på en post så visas sidan den bygger på, med raden markerad.</span>
-        </span>
+        <span style={{ display: 'block', fontSize: 14.5, fontWeight: 500, lineHeight: '32px' }}>Välj en post eller rad</span>
       </div>
     )
   }
@@ -46,40 +42,11 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
     switch (kind) {
       case 'p': { const p = b.posts.find((x) => x.nr === a); return p ? <PostCard p={p} chip={chip} /> : null }
       case 's': return <SectionCard k={a} shown={shown} refs={sectionRefs} onPulse={onPulse} />
-      case 'q': {
-        const q = b.questions.find((x) => x.id === a); if (!q) return null
-        return <Card kind={`Fråga ${q.n}`} glyph="half" title={q.text} text={q.why} chips={q.refs.map((r, i) => chip(r, i))}>
-          <Facts rows={[['Påverkar', q.impact ?? 'Hela anbudet'], ...(q.posts.length ? [] : [])]} />
-          <Sent id={q.id} />
-          <PostLinks nrs={q.posts} />
-        </Card>
-      }
-      case 'r': {
-        const r = b.risks.find((x) => x.id === a); if (!r) return null
-        const q = r.q ? b.questions.find((x) => x.id === r.q) : undefined
-        return <Card kind="Risk" glyph="x" title={r.title} text={r.desc} chips={r.refs.map((x, i) => chip(x, i))}>
-          <Facts rows={[['Timmar', <span className="num">{fmtRange(r.lo, r.hi)}</span>], ['Hantering', HANDLING[r.handling]]]} />
-          {q && <Related items={[{ kind: 'Fråga', color: 'var(--A-fg)', text: q.text, go: () => select(`q:${q.id}`) }]} />}
-          <PostLinks nrs={r.posts} />
-        </Card>
-      }
-      case 't': {
-        const t = b.terms.find((x) => x.id === a); if (!t) return null
-        return <Card kind="Villkor i AF" glyph="check" title={t.title} chips={[chip(t.ref, 0)]}>
-          <blockquote style={{ margin: '12px 0 0', padding: '10px 12px', borderRadius: 10, background: 'var(--soft)', fontSize: 13.5, lineHeight: 1.55, color: 'var(--ink)' }}>
-            ”{t.quote}”
-            <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-2)', marginTop: 6 }}>Citat ur {refLabel(t.ref, short)}</span>
-          </blockquote>
-          <Facts rows={[['Hantering', HANDLING[t.handling]], ['Så gör vi', t.note]]} />
-        </Card>
-      }
       case 'f': {
         const f = b.flags.find((x) => x.id === a); if (!f) return null
         const [label, glyph] = FLAG_KIND[f.kind] ?? ['Notering', 'ring']
-        const q = f.q ? b.questions.find((x) => x.id === f.q) : undefined
         return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={f.kind === 'motstrid' ? [] : f.refs.map((r, i) => chip(r, i))}>
           {f.kind === 'motstrid' && f.refs.length > 0 && <Sides refs={f.refs} shown={shown} short={short} pages={pages} onPulse={onPulse} />}
-          {q && <Related items={[{ kind: 'Fråga', color: 'var(--A-fg)', text: q.text, go: () => select(`q:${q.id}`) }]} />}
           <PostLinks nrs={f.posts} />
         </Card>
       }
@@ -142,8 +109,6 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
     ? pct ? `${fmtT(pc.t * 100)} % × ${fmtH1(pc.q)} h = ${fmtH1(pc.hRaw)} h` : `${fmtNum(pc.q, Number.isInteger(pc.q) ? 0 : 1)} ${p.unit} × ${fmtT(pc.t)} h = ${fmtH1(pc.hRaw)} h`
     : null
   const rel = [
-    ...b.questions.filter((q) => q.posts.includes(p.nr)).map((q) => ({ kind: `Fråga ${q.n}`, color: 'var(--A-fg)', text: q.text, go: () => select(`q:${q.id}`) })),
-    ...b.risks.filter((r) => r.posts.includes(p.nr)).map((r) => ({ kind: 'Risk', color: 'var(--danger)', text: r.title, go: () => select(`r:${r.id}`) })),
     ...b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ kind: FLAG_KIND[f.kind]?.[0] ?? 'Notering', color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) })),
   ]
   const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : Q_SRC[lvl] ?? ''
@@ -163,7 +128,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
           <span style={{ fontWeight: 500 }}>{formula}</span>
         </div>
       )}
-      {!formula && lvl === 'SM' && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>Mängd saknas · räknas utanför totalen tills mängden finns</div>}
+      {!formula && lvl === 'SM' && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>Mängd saknas</div>}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Kravet</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
@@ -188,9 +153,9 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
           ) : null}
         </span>
         {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}
-        {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option}, ` : ''}räknas inte in i totalen</span></>}
+        {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}utanför totalen</span></>}
       </div>
-      {rel.length > 0 && <Related items={rel} title="Frågor och risker som rör posten" />}
+      {rel.length > 0 && <Related items={rel} title="Noteringar" />}
     </div>
   )
 }
@@ -217,7 +182,7 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
         <div style={{ display: 'flex', height: 6, borderRadius: 999, overflow: 'hidden', gap: 1, marginTop: 10, background: 'var(--row)' }}>
           {segs.filter(([v]) => v > 0).map(([v, col], i) => <span key={i} style={{ flex: `${v} 1 0`, background: col }} />)}
         </div>
-        <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6 }}>{counts.BR} bekräftade eller räknade, {counts.A} antagna{counts.S ? `, ${counts.S} saknar mängd` : ''}.</div>
+        <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6 }}>{counts.BR} bekräftade eller räknade · {counts.A} antagna{counts.S ? ` · ${counts.S} saknar mängd` : ''}</div>
       </div>
       {refs.length > 0 && (
         <div className="card" style={{ marginTop: 12, overflow: 'hidden' }}>
@@ -350,13 +315,6 @@ function Facts({ rows, wide }: { rows: [string, ReactNode][]; wide?: boolean }) 
   )
 }
 const FactRow = ({ k, v }: { k: string; v: ReactNode }) => <><span style={{ color: 'var(--ink-2)' }}>{k}</span><span style={{ minWidth: 0 }}>{v}</span></>
-
-function Sent({ id }: { id: string }) {
-  const { st } = useProject()
-  const at = st.sent[id]
-  if (!at) return null
-  return <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--ink-2)' }}><Check size={14} strokeWidth={1.6} color="#5E8A70" />Skickad {fmtDate(at.slice(0, 10), false)}</div>
-}
 
 function PostLinks({ nrs }: { nrs: string[] }) {
   const { b, calc, select } = useProject()

@@ -1,9 +1,9 @@
-// Owner: U2. Small shared pieces for Översikt, Moment, Risker and Inställningar.
+// Owner: U2. Small shared pieces for Översikt, Moment and Inställningar.
 import type { CSSProperties, ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useProject } from '../../context'
 import type { Seg } from '../../../types/calc'
-import type { Handling, Ref } from '../../../types/bundle'
+import type { Ref } from '../../../types/bundle'
 import { fmtNum } from '../../../lib/format'
 import { weeksFor } from '../../../lib/calc'
 import type { CalcResult } from '../../../types/calc'
@@ -81,8 +81,6 @@ export function Big({ n, unit = 'h', size, unitSize, ls = '-0.03em', style }: { 
     </span>
   )
 }
-
-export const HANDLING: Record<Handling, string> = { kalkyl: 'I kalkylen', forbehall: 'Förbehåll', fraga: 'Fråga' }
 
 /** Short source label for a ref: "E-BSK s. 13". */
 export function useRefLabel() {

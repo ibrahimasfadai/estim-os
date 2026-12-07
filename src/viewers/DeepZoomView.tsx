@@ -429,7 +429,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
           </div>
         )}
         {open && unreadable && (
-          <div style={{ position: 'absolute', left: 10, bottom: 10, right: 10, pointerEvents: 'none' }}><span style={pill}>Bladet saknar läsbar text. Antalen är inte räknade.</span></div>
+          <div style={{ position: 'absolute', left: 10, bottom: 10, right: 10, pointerEvents: 'none' }}><span style={pill}>Ingen läsbar text</span></div>
         )}
         {legendEl && !side && legendEl}
       </div>

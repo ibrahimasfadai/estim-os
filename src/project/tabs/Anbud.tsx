@@ -9,7 +9,7 @@ import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
 import { AnInput } from './parts/an-input'
-import { ExportMenu } from './parts/an-export'
+import { FormExport } from './parts/an-export'
 import { AnChecks } from './parts/an-checks'
 
 const GRID = (hours: boolean) => `minmax(0,1fr) ${hours ? '86px ' : ''}228px`
@@ -24,6 +24,9 @@ function SrcChip({ r, onClick }: { r: Ref; onClick: () => void }) {
   )
 }
 
+/** Short data lines only ("varav projektering 120 h", "Exkl. arvode"); explanatory sentences are not shown. */
+const isLabel = (t: string) => t.length <= 48 && !/[a-zåäö]\.$/.test(t)
+
 function FieldRow({ f, sec, showHours }: { f: AnbudField; sec: AnbudSection; showHours: boolean }) {
   const { id, b, calc, st, select } = useProject()
   const patch = useStore((s) => s.patch)
@@ -33,7 +36,7 @@ function FieldRow({ f, sec, showHours }: { f: AnbudField; sec: AnbudSection; sho
     <div style={{ display: 'grid', gridTemplateColumns: GRID(showHours), gap: 14, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
       <label htmlFor={f.kind === 'readonly' ? undefined : `anb-${f.id}`} style={{ minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.4 }}>{f.label}</span>
-        {f.help && <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.help}</span>}
+        {f.help && isLabel(f.help) && <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.help}</span>}
       </label>
       {showHours && <span className="num" data-testid={`anbud-hours-${f.id}`} style={{ textAlign: 'right', fontSize: 14, color: h != null ? 'var(--ink-2)' : 'transparent' }}>{h != null ? `${fmtH(h)} h` : ''}</span>}
       {f.kind === 'readonly' ? (
@@ -55,7 +58,6 @@ function Section({ s, nr }: { s: AnbudSection; nr: number }) {
   return (
     <section id={`anb-sec-${s.id}`} data-testid={`anbud-sec-${s.id}`} style={{ marginTop: 34, scrollMarginTop: 24 }}>
       <h2 style={{ margin: '0 0 8px', fontSize: 16.5, fontWeight: 500, color: 'var(--ink)' }}>{nr} · {s.title}</h2>
-      {s.intro && <p style={{ margin: '0 0 8px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.55 }}>{s.intro}</p>}
       {fields.length > 0 && (
         <div style={{ borderTop: '1px solid rgba(0,0,0,.12)' }}>
           {showHours && (
@@ -136,11 +138,8 @@ export default function Anbud() {
   return (
     <div style={MAIN}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
-        <div style={{ minWidth: 0 }}>
-          <h2 data-testid="anbud-title" style={{ margin: 0, fontSize: 24, fontWeight: 300, letterSpacing: '-0.01em' }}>{a.title}</h2>
-          <div style={{ fontSize: 14, color: 'var(--ink-2)', marginTop: 2 }}>Timmarna kommer från kalkylen. Priserna fyller du i.</div>
-        </div>
-        <ExportMenu />
+        <h2 data-testid="anbud-title" style={{ margin: 0, fontSize: 24, fontWeight: 300, letterSpacing: '-0.01em' }}>{a.title}</h2>
+        <FormExport />
       </div>
       {a.sections.length > 3 && (
         <nav aria-label="Avsnitt" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>

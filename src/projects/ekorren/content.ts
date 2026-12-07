@@ -1,124 +1,29 @@
-// Questions, risks, AF terms, flags, requirements and the checklist for Kv. Ekorren.
-import type { CheckItem, Flag, Krav, Product, Question, Ref, Risk, Term } from '../../types/bundle'
+// Flags, requirements and the checklist for Kv. Ekorren.
+import type { CheckItem, Flag, Krav, Product, Ref } from '../../types/bundle'
 import { FLATS } from './register'
 
 const LOKAL_ROWS = ['32003-2001', '32003-2003', '32003-2004', '32002-2001', '32002-2002', '32002-2003', '32002-2004', '32002-2005', '32002-2006']
 const TID: Ref = { d: 'tid', p: 1, label: 'Tidsplan etapper' }
 const f1103 = FLATS.find((f) => f.id === '32003-361103')!
 const EJLGH: Ref = { d: 'plan', p: 2, r: [f1103.rect], label: 'A-plan 1' }
-const E301_NOTE: Ref = { d: 'e301', p: 1, r: [[85.4, 73.9, 13.6, 2.6]], label: 'E-3-01' }
 const TYPRUM = ['2.1', '2.2', '2.3', '2.4', '2.5']
-
-export const QUESTIONS: Question[] = [
-  { id: 'q1', n: 1, text: 'Gäller el i lokalerna bara ny central och huvudledning, eller även ny installation inne i lokalerna?',
-    why: 'AF säger stambyte med återmontering i lokalerna, el-beskrivningen nämner bara centraler. Full installation i lokalerna är en annan omfattning.',
-    impact: '+0–300 h', posts: ['5.1', '5.2'],
-    refs: [{ d: 'af', p: 4, q: 'lokaler utförs stambyte med återmontering.' }, { d: 'el', p: 4, q: '-Nya lägenhetscentraler samt centraler i lokaler' }] },
-  { id: 'q2', n: 2, text: 'Är det 6 eller 9 lokaler?',
-    why: 'AF och el-beskrivningen säger 6. Lägenhetsförteckningen har 9 lokaler, två med samma nummer och en utan nummer. Kalkylen räknar med 9.',
-    impact: '−46 h vid 6 lokaler', posts: ['5.1', '5.2', '7.12'],
-    refs: [{ d: 'af', p: 4, q: 'finns även 6 lokaler i fastigheten.' }, { d: 'el', p: 3, q: 'Det finns även 6 lokaler i fastigheten.' }, { d: 'obj', p: 1, rows: LOKAL_ROWS, label: 'Lägenhetsförteckning, lokaler' }] },
-  { id: 'q3', n: 3, text: 'Kan vi syna befintlig kanalisation i trapphus och lägenheter före anbudet?',
-    why: 'Befintlig kanalisation får nyttjas om den räcker. Det avgör ombyggnadstillägget på typrummen, i dag 15 %.',
-    impact: '+0–330 h', posts: ['2.8'],
-    refs: [{ d: 'el', p: 8, q: 'Befintlig kanalisation får nyttjas om storlek är tillräcklig' }, { d: 'el', p: 7, q: 'Entreprenören ska före anbuds avlämnande besöka arbetsplatsen' }] },
-  { id: 'q4', n: 4, text: 'Handdukstork: Somatherm Haga enligt el-beskrivningen eller Habo Fern 7 enligt badrumsritningarna?',
-    why: 'Beskrivning och ritning anger olika torkar för 87 badrum. Det styr anslutning och materialval.',
-    posts: ['3.2'],
-    refs: [{ d: 'el', p: 27, q: 'Ska vara av typen Somatherm Haga med dold anslutning' }, { d: 'kokbad', p: 26, q: 'Handdukstork, el, Habo Fern 7, krom' }] },
-  { id: 'q5', n: 5, text: 'Brandskyddsbeskrivningen finns inte bland handlingarna. Vilka brandcellsgränser och krav gäller i trapphus och schakt?',
-    why: 'El-beskrivningen hänvisar till brandskyddsbeskrivningen för brandcellsgränser. Det påverkar brandtätning och funktionssäkra ledningar.',
-    impact: '+0–60 h', posts: ['8.3', '7.7', '7.8'],
-    refs: [{ d: 'el', p: 19, q: 'Brandcellsgränser framgår av brandskyddsbeskrivning.' }, { d: 'el', p: 7, q: '- Brandskyddsbeskrivning' }] },
-  { id: 'q6', n: 6, text: 'Ska servisen dimensioneras för fler än 8 laddplatser?',
-    why: 'Garaget har 53 platser men ledningar dras bara till 8. Servisen ska ha plats för elbilsladdning.',
-    impact: '+0–16 h', posts: ['6.7', '7.1'],
-    refs: [{ d: 'el', p: 11, q: 'Ledningsinstallation till 8 platser framtida laddplatser i garage' }, { d: 'el', p: 6, q: 'Ny servisledning skall dimensioneras med plats för elbilsladdning' }] },
-  { id: 'q7', n: 7, text: 'Vilka deltider gäller för lokaler och garage?',
-    why: 'Enligt AFD.44 ska deltider redovisas per etapp, lokal och garage, och etappvitet gäller per deltid. Tidsplanen visar bara etapp 1–4.',
-    posts: [],
-    refs: [{ d: 'af', p: 17, q: 'Ska redovisas per etapp, lokal och garage.' }, TID] },
-  { id: 'q8', n: 8, text: 'Byggstart: gäller AF:s planerade start 1 mars eller tidsplanens utflytt vecka 10 året efter?',
-    why: 'Avgör när etapp 1 börjar och var semestern hamnar. Kalkylen följer tidsplanen: etapp 1 vecka 10–25 2027.',
-    posts: [],
-    refs: [{ d: 'af', p: 17, q: 'Planerad start 1 mars' }, TID] },
-  { id: 'q9', n: 9, text: 'Byts belysningen i källargångar och förråd helt, och finns nedre källarplan för Ekorren 22?',
-    why: 'E-3-01 visar Ekorren 7 och hänvisar till E-3-21 för Ekorren 22, som inte finns bland handlingarna. Antalet armaturer i källaren är antaget.',
-    impact: '−30–40 h', posts: ['6.3', '7.14'],
-    refs: [{ d: 'el', p: 12, q: 'Lägenhetsförråd och källargångar' }, E301_NOTE] },
-  { id: 'q10', n: 10, text: 'Lägenhet 1103 på Ekorrgatan 36: är det en lägenhet?',
-    why: 'Lägenhetsförteckningen har en trea på 92 m², men A-planen för plan 1 markerar läget EJ LGH. Kalkylen räknar med 82 lägenheter, som AF.',
-    impact: '−90 h om den utgår', posts: TYPRUM,
-    refs: [EJLGH, { d: 'obj', p: 1, rows: ['32003-361103'], label: 'Lägenhetsförteckning' }] },
-]
-
-export const RISKS: Risk[] = [
-  { id: 'r1', title: 'Etappvite per lägenhet som inte jämkas', desc: 'El ligger sent i varje etapp. En försenad etapp kostar per lägenhet och vecka. Bemanningen har sex montörer i etapp 2–4 för att hålla fönstret.',
-    lo: 0, hi: 160, handling: 'kalkyl', posts: [], refs: [{ d: 'af', p: 18, q: 'För deltid enligt AFD.44 avseende färdigställande per etapp. Vite per lägenhet med' }] },
-  { id: 'r2', title: 'Befintlig kanalisation räcker inte', desc: 'Ombyggnadstillägget på 15 % förutsätter att befintlig kanalisation kan nyttjas i rum och hall. Måste den bytas blir tillägget högre.',
-    lo: 0, hi: 330, handling: 'forbehall', posts: ['2.8'], q: 'q3', refs: [{ d: 'el', p: 8, q: 'Befintlig kanalisation får nyttjas om storlek är tillräcklig' }] },
-  { id: 'r3', title: 'Lokaler: ny installation inne i lokalerna', desc: 'Om el i lokalerna omfattar mer än central och huvudledning.',
-    lo: 0, hi: 300, handling: 'fraga', posts: ['5.1', '5.2'], q: 'q1', refs: [{ d: 'af', p: 4, q: 'lokaler utförs stambyte med återmontering.' }] },
-  { id: 'r4', title: 'Förskola i drift under hela byggtiden', desc: 'Avbrott och arbeten i förskolan ska aviseras och avgränsas. Räknat i 5.3.',
-    lo: 0, hi: 24, handling: 'kalkyl', posts: ['5.3'], refs: [{ d: 'af', p: 4, q: 'cirka 90 barn, vilken ska kunna bedriva sin verksamhet under byggtiden.' }] },
-  { id: 'r5', title: 'Kvarboende i övriga trapphus', desc: 'I etapp 1 och 2 töms bara halva trapphus. Boende har ström medan huvudledningar och centraler byts. Räknat i 8.2.',
-    lo: 0, hi: 40, handling: 'kalkyl', posts: ['8.2'], refs: [{ d: 'af', p: 10, q: 'Entreprenaden skall bedrivas med kvarboende i övrig byggnad.' }] },
-  { id: 'r6', title: 'Brandskyddsbeskrivning saknas', desc: 'Brandcellsgränser och krav på genomföringar är okända.',
-    lo: 0, hi: 60, handling: 'fraga', posts: ['8.3'], q: 'q5', refs: [{ d: 'el', p: 19, q: 'Brandcellsgränser framgår av brandskyddsbeskrivning.' }] },
-  { id: 'r7', title: 'Antal lokaler', desc: 'Kalkylen räknar 9 lokaler enligt lägenhetsförteckningen. Med 6 lokaler går 46 h bort.',
-    lo: -46, hi: 0, handling: 'fraga', posts: ['5.1', '5.2'], q: 'q2', refs: [{ d: 'el', p: 3, q: 'Det finns även 6 lokaler i fastigheten.' }] },
-  { id: 'r8', title: 'Lägenhet 1103 på Ekorrgatan 36', desc: 'A-planen markerar läget EJ LGH. Utgår lägenheten minskar kalkylen med ungefär en lägenhet.',
-    lo: -90, hi: 0, handling: 'fraga', posts: TYPRUM, q: 'q10', refs: [EJLGH] },
-  { id: 'r9', title: 'Belysning i källare antagen', desc: 'Antalet armaturer i källargångar och förråd är antaget, 60 st inom 30–100.',
-    lo: -30, hi: 40, handling: 'fraga', posts: ['6.3'], q: 'q9', refs: [{ d: 'el', p: 12, q: 'Lägenhetsförråd och källargångar' }] },
-  { id: 'r10', title: 'Håltagning i bjälklag med ingjutna rör', desc: 'Bjälklagen är 180 mm med ingjutna avloppsrör. Sidodragningar görs i nytt undertak våningen under. Räknat i 8.3.',
-    lo: 0, hi: 80, handling: 'kalkyl', posts: ['8.3'], refs: [{ d: 'kut', p: 1, q: 'Befintliga betongplattor är i snitt 180 mm tjocka med ingjutna avloppsrör.' }] },
-  { id: 'r11', title: 'Nätägarens leveranstid för ny servis', desc: 'Servisledningen läggs av nätägaren. Leveranstiden kan styra när fastighetscentralerna kan tas i drift.',
-    lo: 0, hi: 0, handling: 'forbehall', posts: ['7.2'], refs: [{ d: 'el', p: 6, q: 'Ny servisledning skall dimensioneras och beställas av EE från nätägare' }] },
-  { id: 'r12', title: 'Semester i etapp 2', desc: 'Etapp 2 går vecka 26–42 med semester vecka 28–31. Hanterat i bemanningen: sex montörer i etapp 2.',
-    lo: 0, hi: 0, handling: 'kalkyl', posts: [], refs: [TID] },
-]
-
-export const TERMS: Term[] = [
-  { id: 't1', title: 'Etappvite, jämkas ej', quote: 'För deltid enligt AFD.44 avseende färdigställande per etapp. Vite per lägenhet med 3 500 kr för varje påbörjad vecka, detta vite jämkas ej.',
-    ref: { d: 'af', p: 18, q: 'Vite per lägenhet med 3 500 kr för varje påbörjad vecka, detta vite jämkas ej.', label: 'AF s. 18 · AFD.511' }, handling: 'kalkyl',
-    note: 'Veckorna per etapp i anbudet bygger på bemanningen mot varje etapps fönster.' },
-  { id: 't2', title: 'Vite vid försening', quote: 'Vid försening är beställaren berättigad att av entreprenören erhålla vite med ett belopp motsvarande 0,5 procent av kontraktssumman för varje påbörjad vecka varmed färdigställandet av kontraktsarbetena i deras helhet blivit fördröjt.',
-    ref: { d: 'af', p: 18, q: 'motsvarande 0,5 procent av kontraktssumman för varje påbörjad vecka varmed', label: 'AF s. 18 · AFD.511' }, handling: 'forbehall',
-    note: 'Vitet i avtalet med totalentreprenören bör gälla el-delens kontraktssumma.' },
-  { id: 't3', title: 'Vite om arbetsrättsliga villkor inte tillämpas', quote: 'Vite utgår med ett belopp av 25 000 kr i de fall där det vid revision enligt AFD.36 eller på annat sätt framkommer att de särskilda arbetsrättsliga villkoren inte tillämpas.',
-    ref: { d: 'af', p: 18, q: 'Vite utgår med ett belopp av 25 000 kr i de fall där det vid revision enligt AFD.36 eller på', label: 'AF s. 18 · AFD.512' }, handling: 'kalkyl',
-    note: 'Inga timmar. Kollektivavtal och närvaroredovisning för alla på plats.' },
-  { id: 't4', title: 'Fast pris utan indexering', quote: 'Fast pris utan indexering.',
-    ref: { d: 'af', p: 5, q: 'Fast pris utan indexering.', label: 'AF s. 5 · AFA.5' }, handling: 'forbehall',
-    note: 'Etapperna löper till 2028. Löne- och materialökningar under tiden bärs av oss.' },
-  { id: 't5', title: 'Garanti fem år, även material', quote: 'Garantitiden ska vara fem år för entreprenaden, även för material, även om speciellt material eller vara är angivet i handlingarna.',
-    ref: { d: 'af', p: 18, q: 'Garantitiden ska vara fem år för entreprenaden, även för material, även om speciellt material', label: 'AF s. 18 · AFD.471' }, handling: 'kalkyl',
-    note: 'Två servicebesök under garantitiden är med i 9.9. Golvvärmens inbyggda delar ska ha 20 års garanti.' },
-  { id: 't6', title: 'ÄTA måste beställas skriftligt', quote: 'Samtliga ÄTA-arbeten anses beordrade först sedan de beställts skriftligen.',
-    ref: { d: 'af', p: 13, q: 'Samtliga ÄTA-arbeten anses beordrade först sedan de beställts skriftligen.', label: 'AF s. 13 · AFD.23' }, handling: 'kalkyl',
-    note: 'Annat arbete anses ingå i priset. Skriftlig beställning före start.' },
-  { id: 't7', title: 'Originalritningar är informationsritningar', quote: 'Ritningar från fastighetens uppförande är att se som informationsritningar, B ansvarar ej för riktigheten.',
-    ref: { d: 'af', p: 9, q: 'Ritningar från fastighetens uppförande är att se som informationsritningar, B ansvarar ej', label: 'AF s. 9 · AFD.113' }, handling: 'forbehall',
-    note: 'Dragvägar och schakt ur originalritningarna verifieras på plats.' },
-]
 
 export const FLAGS: Flag[] = [
   { id: 'f1', kind: 'saknas', title: 'Brandskyddsbeskrivning saknas',
     desc: 'El-beskrivningen hänvisar till den för brandcellsgränser och under allmänna bestämmelser. Den finns inte bland filerna och AFB.32 listar den inte.',
-    refs: [{ d: 'el', p: 7, q: '- Brandskyddsbeskrivning' }, { d: 'el', p: 19, q: 'Brandcellsgränser framgår av brandskyddsbeskrivning.' }], posts: ['8.3'], q: 'q5' },
+    refs: [{ d: 'el', p: 7, q: '- Brandskyddsbeskrivning' }, { d: 'el', p: 19, q: 'Brandcellsgränser framgår av brandskyddsbeskrivning.' }], posts: ['8.3'] },
   { id: 'f2', kind: 'motstrid', title: 'Handdukstork: Somatherm Haga eller Habo Fern 7',
     desc: 'El-beskrivningen (SBP.183) anger Somatherm Haga med dold anslutning. Badrumsritningarna anger Habo Fern 7 i alla badrumstyper.',
-    refs: [{ d: 'el', p: 27, q: 'Ska vara av typen Somatherm Haga med dold anslutning' }, { d: 'kokbad', p: 26, q: 'Handdukstork, el, Habo Fern 7, krom' }], posts: ['3.2'], q: 'q4' },
+    refs: [{ d: 'el', p: 27, q: 'Ska vara av typen Somatherm Haga med dold anslutning' }, { d: 'kokbad', p: 26, q: 'Handdukstork, el, Habo Fern 7, krom' }], posts: ['3.2'] },
   { id: 'f3', kind: 'motstrid', title: '6 eller 9 lokaler',
     desc: 'AF och el-beskrivningen säger 6 lokaler. Lägenhetsförteckningen har 9.',
-    refs: [{ d: 'el', p: 3, q: 'Det finns även 6 lokaler i fastigheten.' }, { d: 'obj', p: 1, rows: LOKAL_ROWS, label: 'Lägenhetsförteckning, lokaler' }], posts: ['5.1', '5.2', '7.12'], q: 'q2' },
+    refs: [{ d: 'el', p: 3, q: 'Det finns även 6 lokaler i fastigheten.' }, { d: 'obj', p: 1, rows: LOKAL_ROWS, label: 'Lägenhetsförteckning, lokaler' }], posts: ['5.1', '5.2', '7.12'] },
   { id: 'f4', kind: 'motstrid', title: 'Lägenhet 1103 på Ekorrgatan 36',
     desc: 'Lägenhetsförteckningen har lgh 1103, 3 rum och kök på 92 m². A-planen för plan 1 markerar samma läge EJ LGH.',
-    refs: [EJLGH, { d: 'obj', p: 1, rows: ['32003-361103'], label: 'Lägenhetsförteckning' }], posts: TYPRUM, q: 'q10' },
+    refs: [EJLGH, { d: 'obj', p: 1, rows: ['32003-361103'], label: 'Lägenhetsförteckning' }], posts: TYPRUM },
   { id: 'f5', kind: 'motstrid', title: 'Byggstart enligt AF eller tidsplan',
     desc: 'AF anger planerad start 1 mars. Tidsplanen börjar med utflytt vecka 10 året efter. Kalkylen följer tidsplanen.',
-    refs: [{ d: 'af', p: 17, q: 'Planerad start 1 mars' }, TID], posts: [], q: 'q8' },
+    refs: [{ d: 'af', p: 17, q: 'Planerad start 1 mars' }, TID], posts: [] },
   { id: 'f6', kind: 'motstrid', title: 'Ritningar över befintlig el finns',
     desc: 'El-beskrivningen säger att ritningar över befintliga installationer saknas. Underlaget har 85 skannade el-ritningar från uppförandet, bland dem nedre källarplanen E-3-01.',
     refs: [{ d: 'el', p: 4, q: 'Ritningar och handlingar över befintliga installationer saknas.' }, { d: 'e301', p: 1, r: [[10, 5, 67, 86]], label: 'E-3-01' }], posts: ['1.2', '6.3'] },
@@ -130,7 +35,7 @@ export const FLAGS: Flag[] = [
     refs: [{ d: 'obj', p: 1, rows: ['32003-2003', '32003-2004', '32002-2002'], label: 'Lägenhetsförteckning' }], posts: ['5.1'] },
   { id: 'f9', kind: 'notering', title: 'Tidsplanen saknar lokaler och garage',
     desc: 'AF kräver deltider för lokaler och garage (AFD.44). Tidsplanen visar bara etapp 1–4.',
-    refs: [TID, { d: 'af', p: 17, q: 'Ska redovisas per etapp, lokal och garage.' }], posts: [], q: 'q7' },
+    refs: [TID, { d: 'af', p: 17, q: 'Ska redovisas per etapp, lokal och garage.' }], posts: [] },
 ]
 
 const k = (id: string, d: string, p: number, q: string, cat: string, status: Krav['status'], posts?: string[], text?: string): Krav =>

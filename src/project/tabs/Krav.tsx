@@ -37,7 +37,6 @@ export default function Krav() {
           <span className="num" style={{ fontSize: 21, fontWeight: 500 }}>{all.length} {b.copy.kravTitle ?? (oneDoc ? `krav i ${oneDoc.short}` : 'krav i underlaget')}</span>
           <span className="num" style={{ fontSize: 14, color: 'var(--ink-2)' }}>{counts.kalkyl} finns i kalkylen</span>
         </div>
-        {b.copy.kravIntro && <div style={{ marginTop: 8, fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5, maxWidth: 680 }}>{b.copy.kravIntro}</div>}
         {all.length > 0 && (
           <>
             <div style={{ display: 'flex', height: 5, borderRadius: 999, overflow: 'hidden', gap: 2, margin: '16px 0 12px' }}>

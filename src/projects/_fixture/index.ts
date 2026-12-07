@@ -4,7 +4,7 @@ import type { ProjectBundle, ProjectId } from '../../types/bundle'
 export function fixture(id: ProjectId, name: string): ProjectBundle {
   const pages = (n: number) => Array.from({ length: n }, (_, i) => ({ status: (i === 0 ? 'info' : 'read') as 'info' | 'read', summary: `Sida ${i + 1}` }))
   return {
-    meta: { id, name, client: 'Beställare AB', kind: 'Ombyggnad', deadline: '2026-12-21', questionsDeadline: '2026-12-07', contract: 'Totalentreprenad', role: 'Underentreprenör el', status: 'Under kalkyl', kpi: { label: 'sidor', count: 28 }, addedAt: '2026-12-07T09:00:00' },
+    meta: { id, name, client: 'Beställare AB', kind: 'Ombyggnad', deadline: '2026-12-21', contract: 'Totalentreprenad', role: 'Underentreprenör el', status: 'Under kalkyl', kpi: { label: 'sidor', count: 28 }, addedAt: '2026-12-07T09:00:00' },
     files: [{ name: 'E-BSK.pdf', folder: 'EL', pages: 28, doc: 'bsk' }],
     docs: [
       { id: 'bsk', name: 'Rambeskrivning el och tele (E-BSK)', short: 'E-BSK', group: 'EL', type: 'Teknisk beskrivning el', file: 'E-BSK.pdf', kind: 'pdf', view: 'page', relevant: true, pages: pages(28) },
@@ -18,9 +18,6 @@ export function fixture(id: ProjectId, name: string): ProjectBundle {
     ],
     settings: [{ id: 'bem', label: 'Bemanning', items: [{ id: 'mont', label: 'Montörer', value: 4, min: 1, max: 12, step: 1 }] }],
     crew: { mont: 4, hoursPerWeek: 40 },
-    questions: [{ id: 'q1', n: 1, text: 'När kan centralerna göras spänningslösa?', why: 'Avgör provisorier', impact: '+0–45 h', posts: ['2.4'], refs: [{ d: 'bsk', p: 12, q: 'får ej under några omständigheter göras spänningslös' }] }],
-    risks: [{ id: 'r1', title: 'Tanka kräver avbrott i samråd', desc: 'Avbrott bara efter samråd', lo: 0, hi: 45, handling: 'kalkyl', posts: ['2.4'], refs: [{ d: 'bsk', p: 12 }], q: 'q1' }],
-    terms: [],
     flags: [],
     krav: [],
     checklist: [{ id: 'c1', label: 'Tillfällig matning Tanka', state: 'med', posts: ['2.4'] }],
@@ -29,7 +26,7 @@ export function fixture(id: ProjectId, name: string): ProjectBundle {
     overview: { scopeIn: ['Belysning'], scopeOut: ['Bygg'], lead: '' },
     reading: { rows: [{ label: 'E-BSK.pdf', pages: 28 }], steps: ['Hittar projektuppgifter', 'Bygger kalkylen', 'Kopplar posterna'], summary: [] },
     fill: [{ k: 'name', label: 'Projekt', value: name }],
-    anbud: { title: 'Anbud', docTitle: 'Anbud el', recipient: 'Beställare AB', sections: [{ id: 's1', title: 'Pris', fields: [{ id: 'pris', label: 'Anbudssumma', kind: 'price', unit: 'kr' }] }], exports: ['pdf'] },
+    anbud: { title: 'Anbud', docTitle: 'Anbud el', recipient: 'Beställare AB', sections: [{ id: 's1', title: 'Pris', fields: [{ id: 'pris', label: 'Anbudssumma', kind: 'price', unit: 'kr' }] }], exports: ['xlsx-calc'] },
     copy: {},
     search: { suggest: ['Tanka'] },
   }

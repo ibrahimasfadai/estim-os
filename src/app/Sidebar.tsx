@@ -1,7 +1,7 @@
 // Owner: U1. Left navigation: brand, main nav, recent projects and the open project's tabs.
 import type { CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { FilePlus, FileText, House, PanelLeft } from 'lucide-react'
+import { FilePlus, FileText, PanelLeft } from 'lucide-react'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
@@ -29,7 +29,8 @@ export default function Sidebar() {
     padding: full ? '0 12px' : 0, justifyContent: full ? 'flex-start' : 'center',
     background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)', transition: 'background .12s',
   })
-  const newProject = () => { useUpload.getState().setPending(null); nav('/nytt') }
+  const newProject = () => { useUpload.getState().setPending(null); nav('/') }
+  const onNew = w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading'
 
   return (
     <nav aria-label="Huvudmeny" className="tabs" style={{
@@ -47,14 +48,11 @@ export default function Sidebar() {
         </button>
       </div>
 
-      <button className="b" data-testid="nav-home" onClick={() => nav('/')} aria-label="Hem" aria-current={w.kind === 'home' ? 'page' : undefined} style={item(w.kind === 'home')} title={full ? undefined : 'Hem'}>
-        <House size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Hem</span>}
-      </button>
-      <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Projekt" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Projekt'}>
+      <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Aktiva projekt" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Aktiva projekt'}>
         <FileText size={17} strokeWidth={SW} />
-        {full && <><span style={{ flex: 1 }}>Projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + queued.length}</span></>}
+        {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + queued.length}</span></>}
       </button>
-      <button className="b" onClick={newProject} aria-label="Nytt projekt" aria-current={w.kind === 'upload' || w.kind === 'reading' ? 'page' : undefined} style={item(w.kind === 'upload' || w.kind === 'reading')} title={full ? undefined : 'Nytt projekt'}>
+      <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
         <FilePlus size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Nytt projekt</span>}
       </button>
 

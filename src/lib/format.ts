@@ -1,5 +1,5 @@
-// Swedish number and date formatting. Thin no-break space as thousands separator.
-const NB = ' '
+// Swedish number and date formatting. No-break space (U+00A0) as thousands separator, like sv-SE toLocaleString.
+const NB = '\u00a0'
 export function fmtNum(n: number, dec = 0): string {
   const s = Math.abs(n).toFixed(dec)
   const [i, d] = s.split('.')

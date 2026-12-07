@@ -1,6 +1,7 @@
-// Owner: U1. Page header: H1, status pill, Sök, Källpanel toggle; tab bar when the sidebar is collapsed.
+// Owner: U1. Page header: H1, status pill, Sök, Exportera, Källpanel toggle; tab bar when the sidebar is collapsed.
 import { useLocation, useNavigate } from 'react-router'
 import { PanelRight, Plus, Search } from 'lucide-react'
+import { ExportIcon } from '../ui/ExportIcon'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { isProjectId } from '../projects'
@@ -30,12 +31,12 @@ export default function Header() {
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const setSearch = useShellUi((s) => s.setSearch)
+  const setExport = useShellUi((s) => s.setExport)
 
-  if (w.kind === 'home') return null
   const q = w.kind === 'project' && !pid ? queued.find((x) => x.id === w.id) : undefined
   if (w.kind === 'project' && !pid && !q) return null
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
   // the panel closes with its own ×; the header only offers to bring it back for the current pick
   const showPanelBtn = !!pid && w.kind === 'project' && panel === 'closed' && !!new URLSearchParams(loc.search).get('sel')
 
@@ -57,13 +58,18 @@ export default function Header() {
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
+          {pid && w.kind === 'project' && (
+            <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
+              <ExportIcon />Exportera
+            </button>
+          )}
           {showPanelBtn && (
             <button className="btn" data-testid="panel-toggle" onClick={() => setUi({ panel: 'open' })}>
-              <PanelRight size={15} strokeWidth={SW} />Visa källan
+              <PanelRight size={15} strokeWidth={SW} />Visa källpanel
             </button>
           )}
           {w.kind === 'list' && (
-            <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/nytt') }}>
+            <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/') }}>
               <Plus size={15} strokeWidth={2} />Nytt projekt
             </button>
           )}

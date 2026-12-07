@@ -69,9 +69,6 @@ function checkRef(r: Ref, where: string) {
   }
 }
 for (const p of b.posts) { p.refs.forEach((r) => checkRef(r, `post ${p.nr}`)); p.qtyRefs?.forEach((r) => checkRef(r, `post ${p.nr} qty`)) }
-b.questions.forEach((q) => q.refs.forEach((r) => checkRef(r, `fråga ${q.n}`)))
-b.risks.forEach((x) => x.refs.forEach((r) => checkRef(r, `risk ${x.id}`)))
-b.terms.forEach((t) => { checkRef(t.ref, `villkor ${t.id}`); if (t.ref.q !== t.quote) warn.push(`villkor ${t.id}: quote differs from ref.q`) })
 b.flags.forEach((f) => f.refs.forEach((r) => checkRef(r, `flagga ${f.id}`)))
 b.krav.forEach((k) => k.refs.forEach((r) => checkRef(r, `krav ${k.id}`)))
 b.checklist.forEach((c) => c.refs?.forEach((r) => checkRef(r, `checklista ${c.id}`)))
@@ -92,10 +89,8 @@ for (const p of b.posts) {
   if (p.area) { const s = Object.values(p.area).reduce((a, v) => a + v, 0); if (Math.abs(s - 1) > 0.002) errors.push(`post ${p.nr}: area shares sum ${s.toFixed(3)}`) }
 }
 const xref = (list: string[] | undefined, where: string) => list?.forEach((n) => { if (!nrs.has(n)) errors.push(`${where}: unknown post ${n}`) })
-b.questions.forEach((q) => xref(q.posts, `fråga ${q.n}`)); b.risks.forEach((r) => xref(r.posts, `risk ${r.id}`)); b.flags.forEach((f) => xref(f.posts, `flagga ${f.id}`))
+b.flags.forEach((f) => xref(f.posts, `flagga ${f.id}`))
 b.krav.forEach((k) => xref(k.posts, `krav ${k.id}`)); b.checklist.forEach((c) => xref(c.posts, `checklista ${c.id}`)); b.tables.forEach((t) => t.rows.forEach((r) => xref(r.posts, `tabell ${t.id}`)))
-const qids = new Set(b.questions.map((q) => q.id))
-;[...b.risks, ...b.flags].forEach((x) => { if (x.q && !qids.has(x.q)) errors.push(`${x.id}: unknown question ${x.q}`) })
 
 // symbol tables against sym counts
 for (const t of b.tables) for (const row of t.rows) {
@@ -104,7 +99,7 @@ for (const t of b.tables) for (const row of t.rows) {
 }
 
 // ---------- totals
-const EMPTY: ProjState = { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, sent: {}, anbud: {}, checklist: {} }
+const EMPTY: ProjState = { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} }
 const calc = computeCalc(b, EMPTY, symCounts)
 const base = b.posts.filter((p) => !p.outside)
 const count = (cond: boolean, msg: string) => { if (!cond) errors.push(msg) }
@@ -112,8 +107,6 @@ count(b.sections.length === 12, `sections ${b.sections.length}`)
 count(base.length === 80, `base posts ${base.length}`)
 count(Math.abs(calc.total - 4343) <= 2, `total ${calc.total.toFixed(1)} h, expected 4 343 ± 2`)
 count(Math.abs(calc.stated - 1543) <= 15, `B+R ${calc.stated.toFixed(1)} h, expected ≈ 1 543`)
-count(b.questions.length === 12, `questions ${b.questions.length}`)
-count(b.risks.length === 12, `risks ${b.risks.length}`)
 count(b.flags.filter((f) => f.kind === 'saknas').length === 6, 'saknas != 6')
 count(b.flags.filter((f) => f.kind === 'motstrid').length === 11, 'motstrid != 11')
 count(b.posts.filter((p) => p.noDrawing).length === 24, `noDrawing ${b.posts.filter((p) => p.noDrawing).length}`)

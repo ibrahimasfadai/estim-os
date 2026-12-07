@@ -4,7 +4,7 @@ import files from './gen/files.json'
 import { DOCS } from './docs'
 import { FLATS, LOKALER } from './register'
 import { COUNTS, POSTS, SECTIONS } from './posts'
-import { CHECKLIST, FLAGS, KRAV, PRODUCTS, QUESTIONS, RISKS, TERMS } from './content'
+import { CHECKLIST, FLAGS, KRAV, PRODUCTS } from './content'
 import { fmtH, fmtNum } from '../../lib/format'
 
 // ---------------------------------------------------------------- default hours (no estimator changes)
@@ -127,10 +127,9 @@ const bundle: ProjectBundle = {
     kind: 'Stambyte, kvarboende',
     place: 'Stockholm',
     deadline: '2026-12-18',
-    questionsDeadline: '2026-12-11',
     contract: 'Totalentreprenad ABT 06, fast pris',
     role: 'Underentreprenör el',
-    status: 'Frågor skickade',
+    status: 'Under kalkyl',
     kpi: { label: 'lägenheter', count: 82 },
     addedAt: '2026-12-03T10:15:00',
   },
@@ -144,9 +143,6 @@ const bundle: ProjectBundle = {
     { id: 'mangd', label: 'Mängder', items: [{ id: 'lok', label: 'Antal lokaler', value: 9, min: 6, max: 9, step: 1, unit: 'st', help: 'Lägenhetsförteckningen har 9, AF och el-beskrivningen 6' }] },
   ],
   crew: { mont: 6, hoursPerWeek: HPW },
-  questions: QUESTIONS,
-  risks: RISKS,
-  terms: TERMS,
   flags: FLAGS,
   krav: KRAV,
   checklist: CHECKLIST,
@@ -244,14 +240,11 @@ const bundle: ProjectBundle = {
           { id: 'epost', label: 'E-post', kind: 'text' },
         ] },
     ],
-    exports: ['pdf', 'xlsx-calc', 'docx-questions'],
+    exports: ['xlsx-calc'],
   },
   copy: {
     anbSub: 'Stambyte med lägenhetsrenovering · Ekorrgatan 34–38, Stockholm',
-    frDeadline: 'Sista dag för frågor 11 dec 2026 (AFB.35)',
     kravTitle: 'ska-krav i el-beskrivningen',
-    kravIntro: 'Rambeskrivningen för el, stycke för stycke, kopplad till kalkylens poster och frågorna.',
-    mangdNote: '82 lägenheter · rumstyper ur A-ritningarna. Lgh 1103 på Ekorrgatan 36 är markerad EJ LGH på plan 1 och räknas enligt lägenhetsförteckningen.',
     exportPdf: 'Anbud (PDF)',
     projectLine: '82 lägenheter · 4 etapper · kvarboende',
     perFlat: `${fmtH(H.total / COUNTS.lgh)} h per lgh`,

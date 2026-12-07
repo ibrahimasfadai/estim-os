@@ -40,7 +40,6 @@ const mix = (...parts: [Area, number][]): Area => {
 }
 const SERV: Area = { serviceverkstad: 1 }
 const PLAT: Area = { platverkstad: 1 }
-const LAGER: Area = { lager: 1 }
 const PLAN2: Area = { plan2: 1 }
 const FORS: Area = { 'forsaljning-volvo': 0.5, 'forsaljning-nissan': 0.25, 'forsaljning-begagnat': 0.25 }
 /** L1i by zone on E-63F-01-1100: plåtverkstad 315, serviceverkstad and verkstad norr 307, tvätt/rekond 144, lager 59 */
@@ -92,7 +91,7 @@ export const posts: Post[] = [
   ...sec('3', [
     { nr: '3.1', name: 'Frånkoppling, spänningslöst, märkning per etappyta', q: 11, unit: 'st', t: 4, lvl: 'R', basis: '4 h per etappyta.', noDrawing: true,
       refs: [{ d: 'bsk', p: 22, q: 'spänningslös samt märka på eventuella installationer som ska vara kvar' }] },
-    { nr: '3.2', name: 'Demontering befintliga armaturer', q: 196, unit: 'st', t: 0.25, lvl: 'A', basis: 'Antal ur miljöinventeringen, som bara omfattar verkstadsdelen. Vem som demonterar är en fråga.', note: 'Fråga 2',
+    { nr: '3.2', name: 'Demontering befintliga armaturer', q: 196, unit: 'st', t: 0.25, lvl: 'A', basis: 'Antal ur miljöinventeringen, som bara omfattar verkstadsdelen. Vem som demonterar är inte angivet.',
       refs: [{ d: 'bsk', p: 16, q: 'byta ut befintliga armaturer till nya' }, { d: 'bsk', p: 22, q: '(ingår i annan entreprenad)' }], qtyRefs: [{ d: 'miljo', p: 5, q: '196 st' }] },
     { nr: '3.3', name: 'Farligt avfall, 392 lysrör', q: 1, unit: 'st', t: 8, lvl: 'B', basis: 'Sortering och avlämning av 392 lysrör, 8 h.', noDrawing: true,
       refs: [{ d: 'miljo', p: 5, q: '392 st' }, { d: 'af', p: 12, q: 'bortforsling av eget farligt avfall' }] },
@@ -147,7 +146,7 @@ export const posts: Post[] = [
       refs: [sym(F11, ['L1i']), { d: 'bil1', p: 3, q: 'Sky OP' }, { d: 'bsk', p: 16, q: 'I Verkstadsytor ska belysning monteras infällt i undertak.' }] },
     { nr: '6.2', name: 'L2p/s/v Liteline IP65', q: 71, unit: 'st', t: 0.5, lvl: 'R', norm: { code: 'E7215547', label: 'Liteline', h: 0.41 }, add: { h: 0.09, label: 'pendel 4500 ÖFG' }, area: { serviceverkstad: 0.6, platverkstad: 0.2, lager: 0.2 }, qFrom: { doc: F11, codes: ['L2p', 'L2s', 'L2v'] },
       refs: [sym(F11, ['L2p', 'L2s', 'L2v']), { d: 'bil1', p: 3, q: 'Liteline IP65' }] },
-    { nr: '6.3', name: 'L3k/L4k spotlight i skena, utan restaurang', q: 298, unit: 'st', t: 0.2, lvl: 'R', basis: '0,2 h för snäppfäste och riktning. De 8 L3k i restaurangen på plan 11 är inte medräknade (fråga 9).', area: FORS, qFrom: { doc: F11, codes: ['L3k', 'L4k'] },
+    { nr: '6.3', name: 'L3k/L4k spotlight i skena, utan restaurang', q: 298, unit: 'st', t: 0.2, lvl: 'R', basis: '0,2 h för snäppfäste och riktning. De 8 L3k i restaurangen på plan 11 är inte medräknade.', area: FORS, qFrom: { doc: F11, codes: ['L3k', 'L4k'] },
       refs: [sym(F11, ['L3k', 'L4k']), { d: 'bil1', p: 3, q: 'Glamox S90-SPOT WH 3500' }, { d: 'bsk', p: 16, q: 'riktbara spotlights i kontaktskenor' }] },
     { nr: '6.4', name: 'Kontaktskena KS1/KS2 DALI, 44 skenor', q: 260, unit: 'm', t: 0.35, lvl: 'A', basis: '44 skenor på ritningen. Längden står inte i text, uppmätt ca 260 m.', area: FORS,
       refs: [{ d: 'bil1', p: 8, q: 'Kontaktskena DALI.' }], qtyRefs: [sym(F11, ['KS1', 'KS2'])] },

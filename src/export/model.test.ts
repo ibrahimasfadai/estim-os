@@ -1,11 +1,11 @@
 // bun test src/export/model.test.ts
-// Guard: the AnbudDocModel holds no kronor except what the estimator typed and AF terms quoted verbatim.
+// Guard: the AnbudDocModel holds no kronor except what the estimator typed and AF text quoted verbatim.
 // @ts-ignore bun's test runner types are not part of the app's tsconfig
 import { describe, expect, test } from 'bun:test'
 import type { ProjectBundle } from '../types/bundle'
 import { emptyProj, type ProjState } from '../state/store'
 import { computeCalc } from '../lib/calc'
-import { anbudModel, fmtTyped, parseTyped, questionsDeadlineText } from './model'
+import { anbudModel, fmtTyped, parseTyped } from './model'
 import kolven from '../projects/kolven'
 import ekorren from '../projects/ekorren'
 import fageln from '../projects/fageln'
@@ -26,7 +26,6 @@ function strings(v: unknown, path = '$', out: [string, string][] = []): [string,
 /** Paths that may carry kronor: typed field values and verbatim quotes. */
 function allowed(model: ReturnType<typeof anbudModel>, path: string): boolean {
   if (/^\$\.sections\[\d+\]\.quote\.text$/.test(path)) return true
-  if (/^\$\.terms\[\d+\]\.quote$/.test(path)) return true
   const m = path.match(/^\$\.sections\[(\d+)\]\.fields\[(\d+)\]\.value$/)
   if (m) return model.sections[+m[1]].fields[+m[2]].typed
   return false
@@ -94,11 +93,5 @@ describe('typed number formatting', () => {
     expect(parseTyped('1\u00A0234\u202F567')).toBe(1234567)
     expect(parseTyped('12,5')).toBe(12.5)
     expect(Number.isNaN(parseTyped(''))).toBe(true)
-  })
-  test('questions deadline text', () => {
-    const now = new Date('2026-12-07T10:00:00')
-    expect(questionsDeadlineText('2026-12-07', now)).toBe('Sista dag för frågor: idag, 7 dec')
-    expect(questionsDeadlineText('2026-12-18', now)).toBe('Sista dag för frågor: 18 dec, om 11 dagar')
-    expect(questionsDeadlineText('2026-11-19', now)).toBe('Sista dag för frågor var 19 nov')
   })
 })

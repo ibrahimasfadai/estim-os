@@ -33,8 +33,6 @@ async function loadLines(doc: string): Promise<{ lines: LinesFile; from: string 
 const refs: { where: string; r: Ref }[] = []
 const add = (where: string, rs: Ref[] | undefined) => (rs ?? []).forEach((r) => refs.push({ where, r }))
 b.posts.forEach((p) => { add(`post ${p.nr}`, p.refs); add(`post ${p.nr} qty`, p.qtyRefs) })
-b.questions.forEach((q) => add(`fråga ${q.id}`, q.refs))
-b.risks.forEach((r) => add(`risk ${r.id}`, r.refs))
 b.flags.forEach((f) => add(`flagga ${f.id}`, f.refs))
 b.krav.forEach((k) => add(`krav ${k.id}`, k.refs))
 b.checklist.forEach((c) => add(`check ${c.id}`, c.refs))
@@ -61,11 +59,8 @@ for (const { where, r } of refs) {
 
 // ---- ids and links
 const nrs = new Set(b.posts.map((p) => p.nr))
-const qids = new Set(b.questions.map((q) => q.id))
 const linkPosts = (where: string, ps: string[] | undefined) => (ps ?? []).forEach((n) => { if (!nrs.has(n)) errors.push(`${where}: okänd post ${n}`) })
-b.questions.forEach((q) => linkPosts(`fråga ${q.id}`, q.posts))
-b.risks.forEach((r) => { linkPosts(`risk ${r.id}`, r.posts); if (r.q && !qids.has(r.q)) errors.push(`risk ${r.id}: okänd fråga ${r.q}`) })
-b.flags.forEach((f) => { linkPosts(`flagga ${f.id}`, f.posts); if (f.q && !qids.has(f.q)) errors.push(`flagga ${f.id}: okänd fråga ${f.q}`) })
+b.flags.forEach((f) => linkPosts(`flagga ${f.id}`, f.posts))
 b.krav.forEach((k) => linkPosts(`krav ${k.id}`, k.posts))
 b.checklist.forEach((c) => linkPosts(`check ${c.id}`, c.posts))
 b.products.forEach((p) => linkPosts(`produkt ${p.id}`, p.posts))
@@ -77,7 +72,7 @@ b.posts.forEach((p) => {
 b.docs.forEach((d) => { const f = b.files.find((x) => x.doc === d.id); if (!f) errors.push(`doc ${d.id}: saknas i files`); else if (f.pages !== d.pages.length) errors.push(`doc ${d.id}: ${d.pages.length} sidor, files säger ${f.pages}`) })
 
 // ---- totals
-const calc = computeCalc(b, { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, sent: {}, anbud: {}, checklist: {} })
+const calc = computeCalc(b, { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} })
 const total = Math.round(calc.total * 10) / 10
 if (b.posts.length !== 17) errors.push(`${b.posts.length} poster, väntat 17`)
 if (total !== 67.7) errors.push(`totalt ${total} h, väntat 67,7 h`)

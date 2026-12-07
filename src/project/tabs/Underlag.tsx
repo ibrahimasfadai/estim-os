@@ -1,5 +1,5 @@
 // Owner: U3. Underlag (reference design tabDoc 670–770; design-spec §4 Underlag): what was read, what gave posts,
-// what is missing and what disagrees. Every document and page opens in the Källpanel.
+// what is missing and what disagrees, in the reference design's order. Every document and page opens in the Källpanel.
 import { useEffect, useMemo, useState } from 'react'
 import type { Doc, Flag, Ref } from '../../types/bundle'
 import { useProject } from '../context'
@@ -57,43 +57,34 @@ export default function Underlag() {
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1100 }}>
-        {/* summary */}
-        <section className="card" style={{ padding: '22px 26px', display: 'flex', flexWrap: 'wrap', gap: '18px 36px', alignItems: 'center' }}>
-          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span className="num" style={{ fontSize: 44, fontWeight: 200, letterSpacing: '-0.03em', lineHeight: 1 }}>{fmtNum(stats.pages)}</span>
-              <span style={{ fontSize: 15, color: 'var(--ink-2)' }}>sidor lästa</span>
+        {/* documents */}
+        <section className="card" style={{ overflow: 'hidden' }}>
+          <div style={{ padding: '18px 20px 14px', borderBottom: '1px solid var(--row)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 500, letterSpacing: '-0.01em' }}>Allt underlag</h2>
+              <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(b.files.length, 'fil', 'filer')} · {plural(stats.pages, 'sida', 'sidor')}{stats.lists ? ` + ${plural(stats.lists, 'lista', 'listor')}` : ''} · {fmtNum(stats.linked)} av {fmtNum(b.posts.length)} poster kopplade</span>
             </div>
-            <div style={{ fontSize: 13.5, color: 'var(--ink-2)', marginTop: 8, lineHeight: 1.55 }}>
-              {plural(b.files.length, 'fil', 'filer')}{stats.lists ? ` · ${plural(stats.lists, 'Excel-lista', 'Excel-listor')}` : ''}
-              <span style={{ display: 'block' }}>{fmtNum(stats.linked)} av {fmtNum(b.posts.length)} poster har sida i underlaget</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 22px', marginTop: 12 }}>
+              {(['link', 'krav', 'read', 'info', 'image'] as PState[]).filter((k) => stats.c[k] > 0).map((k) => (
+                <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                  <span style={{ width: 10, height: 10, borderRadius: 3, background: PSTATE[k].bar, flex: 'none', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.05)' }} />
+                  <span className="num" style={{ fontWeight: 500 }}>{fmtNum(stats.c[k])}</span><span style={{ color: 'var(--ink-2)' }}>{PSTATE[k].label}</span>
+                </span>
+              ))}
             </div>
           </div>
-          <div style={{ flex: '1 1 300px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 24px' }}>
-            {(['link', 'krav', 'read', 'info', 'image'] as PState[]).filter((k) => k !== 'image' || stats.c.image).map((k) => (
-              <div key={k} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--row)', fontSize: 13.5 }}>
-                <span style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: PSTATE[k].bar, flex: 'none', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.05)' }} /><span className="ell">{PSTATE[k].label}</span></span>
-                <span className="num">{fmtNum(stats.c[k])}</span>
-              </div>
-            ))}
-          </div>
+          {groups.map(([g, docs]) => <Group key={g} g={g} docs={docs} target={target} onOpen={openDoc} postCount={(d) => postCountOf(b, calc, d)} />)}
+          {(b.unrendered ?? []).map((u, i) => (
+            <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 16, padding: '12px 20px', borderTop: '1px solid var(--row)', fontSize: 13.5, color: 'var(--ink-2)' }}>
+              <span style={{ minWidth: 0 }}><span style={{ color: 'var(--ink)' }}>{u.label}</span>{u.note && <span style={{ color: 'var(--ink-2)' }}> · {u.note}</span>}</span>
+              <span className="num" style={{ whiteSpace: 'nowrap' }}>{plural(u.files, 'fil', 'filer')}</span>
+            </div>
+          ))}
         </section>
-
-        {/* contradictions */}
-        {motstrid.length > 0 && (
-          <section className="card" style={{ overflow: 'hidden' }}>
-            <Head title="Uppgifter som går isär" count={motstrid.length} sub="Två handlingar säger olika. Båda sidorna visas, och varje punkt blir en fråga eller ett förbehåll." />
-            {limit(motstrid, 'motstrid').map((f) => (
-              <FlagRow key={f.id} f={f} glyph="half" on={sel === `f:${f.id}`} target={target} short={short} pagesOf={pagesOf} aff={affects(f.posts)} onOpen={(r) => openFlag(f, r)} />
-            ))}
-            <More list={motstrid} k="motstrid" />
-          </section>
-        )}
-
         {/* missing */}
         {saknas.length > 0 && (
-          <section className="card" style={{ overflow: 'hidden' }}>
-            <Head title="Saknas i underlaget" count={saknas.length} sub="Handlingar som underlaget hänvisar till men som inte finns med." />
+          <section id="ul-saknas" className="card" style={{ overflow: 'hidden', scrollMarginTop: 16 }}>
+            <Head title="Saknas i underlaget" count={saknas.length} />
             {limit(saknas, 'saknas').map((f) => (
               <FlagRow key={f.id} f={f} glyph="x" on={sel === `f:${f.id}`} target={target} short={short} pagesOf={pagesOf} aff={affects(f.posts)} onOpen={(r) => openFlag(f, r)} />
             ))}
@@ -101,22 +92,17 @@ export default function Underlag() {
           </section>
         )}
 
-        {/* documents */}
-        <section className="card" style={{ overflow: 'hidden' }}>
-          <Head title="Handlingar" count={b.docs.length} sub="Klicka på en handling eller en sida för att öppna den i källpanelen." />
-          {groups.map(([g, docs]) => <Group key={g} g={g} docs={docs} target={target} onOpen={openDoc} postCount={(d) => postCountOf(b, calc, d)} />)}
-          {(b.unrendered ?? []).map((u, i) => (
-            <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 16, padding: '12px 20px', borderTop: '1px solid var(--row)', fontSize: 13.5, color: 'var(--ink-2)' }}>
-              <span style={{ minWidth: 0 }}><span style={{ color: 'var(--ink)' }}>{u.label}</span><span style={{ display: 'block', fontSize: 12.5, marginTop: 2 }}>{u.note}</span></span>
-              <span className="num" style={{ whiteSpace: 'nowrap' }}>{plural(u.files, 'fil', 'filer')}</span>
-            </div>
-          ))}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', padding: '12px 20px', borderTop: '1px solid var(--row)', fontSize: 12.5, color: 'var(--ink-2)' }}>
-            {(['link', 'krav', 'read', 'info', 'image'] as PState[]).filter((k) => k !== 'image' || stats.c.image).map((k) => (
-              <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span style={{ width: 14, height: 5, borderRadius: 2, background: PSTATE[k].bar }} />{PSTATE[k].label}</span>
+        {/* contradictions */}
+        {motstrid.length > 0 && (
+          <section id="ul-motstrid" className="card" style={{ overflow: 'hidden', scrollMarginTop: 16 }}>
+            <Head title="Uppgifter som går isär" count={motstrid.length} />
+            {limit(motstrid, 'motstrid').map((f) => (
+              <FlagRow key={f.id} f={f} glyph="half" on={sel === `f:${f.id}`} target={target} short={short} pagesOf={pagesOf} aff={affects(f.posts)} onOpen={(r) => openFlag(f, r)} />
             ))}
-          </div>
-        </section>
+            <More list={motstrid} k="motstrid" />
+          </section>
+        )}
+
       </div>
     </main>
   )
@@ -141,8 +127,6 @@ function Head({ title, count, sub }: { title: string; count: number; sub?: strin
 }
 
 function FlagRow({ f, glyph, on, target, short, pagesOf, aff, onOpen }: { f: Flag; glyph: 'half' | 'x'; on: boolean; target: Ref | null; short: (d: string) => string; pagesOf: (d: string) => number; aff: string; onOpen: (r?: Ref) => void }) {
-  const { b } = useProject()
-  const q = f.q ? b.questions.find((x) => x.id === f.q) : undefined
   return (
     <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--row)', background: on ? 'rgba(94,125,87,.06)' : undefined, boxShadow: on ? 'inset 3px 0 0 #5E8A70' : undefined }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '4px 20px', alignItems: 'start' }}>
@@ -155,7 +139,6 @@ function FlagRow({ f, glyph, on, target, short, pagesOf, aff, onOpen }: { f: Fla
         </button>
         <span className="num" style={{ textAlign: 'right', fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap', lineHeight: '21px' }}>
           {aff}
-          {q && <span style={{ display: 'block', fontSize: 12.5 }}>Fråga {q.n}</span>}
         </span>
       </div>
       {f.refs.length > 0 && (

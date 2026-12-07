@@ -64,7 +64,7 @@ export const tables: Table[] = [
     ['L10t', 'Glamox D70 tak', 29, ['6.7']],
     ['L9p', 'Allfive pendel', 18, ['6.7']],
     ['L14s', 'Actor Ceiling, korridor', 15, ['6.9']],
-    ['L3k', 'Spotlight i skena', 8, [], 'R', 'i restaurangen, fråga 9'],
+    ['L3k', 'Spotlight i skena', 8, [], 'R', 'i restaurangen'],
     ['L7t', 'Glamox A20 tak', 7, ['6.7']],
     ['L8v', 'Aqua vägg med sensor', 7, ['6.7']],
     ['N1vN', 'Hänvisning vägg, pil nedåt', 7, ['B']],

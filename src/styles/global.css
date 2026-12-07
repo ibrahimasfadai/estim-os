@@ -20,6 +20,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .in{border:1px solid var(--line);border-radius:var(--r-in);padding:0 12px;height:42px;font-size:15px;background:#fff;color:var(--ink)}
 .hov:hover{background:var(--soft)}
 .hovp:hover{background:var(--hover)}
+.hov .hov-show{opacity:0;transition:opacity .12s}.hov:hover .hov-show,.hov .hov-show:focus-visible{opacity:1}
 .ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lbl{font-size:13.5px;font-weight:400;color:var(--ink-2)}
 .tabs{scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}

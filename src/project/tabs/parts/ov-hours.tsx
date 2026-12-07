@@ -1,7 +1,7 @@
 // Owner: U2. Översikt: hours hero and crew card (Main.dc.html tabOv 389–436).
 import { useProject } from '../../context'
 import { setSetting } from '../../../state/store'
-import { fmtH, fmtNum, plural } from '../../../lib/format'
+import { fmtH, plural } from '../../../lib/format'
 import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, fmtH1, kpiUnit, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
@@ -35,7 +35,6 @@ export function HoursCard() {
         <div style={{ textAlign: 'right', minWidth: 180 }}>
           <div className="lbl">Står i underlaget</div>
           <div style={{ marginTop: 8 }}><Big n={fmtH(calc.stated)} size={44} unitSize={15} /></div>
-          <div className="num lbl" style={{ marginTop: 6, lineHeight: 1.45 }}>av {fmtH(calc.total)} h är bekräftat<br />eller räknat ur ritning</div>
         </div>
       </div>
 
@@ -46,7 +45,6 @@ export function HoursCard() {
           <div key={k} style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13.5, color: 'var(--ink-2)' }}><Dot c={SEG_COLOR[k]} />{SEG_LABEL[k][0]}</div>
             <div style={{ marginTop: 4 }}><Big n={fmtH(calc.seg[k])} size={28} unitSize={12} ls="-0.02em" /></div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{SEG_LABEL[k][1]}</div>
           </div>
         ))}
       </div>
@@ -72,7 +70,7 @@ export function HoursCard() {
           {calc.missing.length > 0 && (
             <button className="b" onClick={() => go('moment', 'p:' + calc.missing[0])} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30 }}>
               <StatusGlyph kind="x" />
-              <span className="num">{plural(calc.missing.length, 'post saknar', 'poster saknar')} mängd och räknas utanför totalen</span><Arrow />
+              <span className="num">{plural(calc.missing.length, 'post saknar', 'poster saknar')} mängd</span><Arrow />
             </button>
           )}
         </div>
@@ -89,15 +87,10 @@ export function CrewCard() {
   const set = (v: number) => setSetting(id, 'mont', Math.max(min, Math.min(max, v)))
   const span = (m: number) => crewSpan(calc, m)
   const alts = [mont - 2, mont, mont + 2].filter((m) => m >= min && m <= max)
-  const off = b.sections.filter((s) => calc.offsite.includes(s.k)).map((s) => s.name.split(/[ ,]/)[0].toLowerCase())
-  const offTxt = off.length ? ` ${off[0][0].toUpperCase() + off[0].slice(1)} är inte inräknad.` : ''
   return (
     <section aria-labelledby="crewH" className="card soft" style={{ padding: '26px 28px', height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-        <div>
-          <h2 id="crewH" style={{ margin: 0, fontSize: 17, fontWeight: 400 }}>Bemanning och tidplan</h2>
-          <div className="lbl" style={{ marginTop: 4, maxWidth: 300, lineHeight: 1.45 }}>{fmtNum(calc.hoursPerWeek)} h per montör och vecka på arbetsplatsen.{offTxt}</div>
-        </div>
+        <h2 id="crewH" style={{ margin: 0, fontSize: 17, fontWeight: 400 }}>Bemanning och tidplan</h2>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderRadius: 999, background: '#fff', padding: 3, flex: 'none' }}>
           <button className="b" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={{ width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', textAlign: 'center', fontSize: 17 }}>−</button>
           <span className="num" data-testid="ov-mont" style={{ padding: '0 6px', fontSize: 14.5, whiteSpace: 'nowrap' }}>{plural(mont, 'montör', 'montörer')}</span>

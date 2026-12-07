@@ -19,7 +19,7 @@ const PACE = Number(process.env.E2E_PACE ?? 0)
 const FORBIDDEN: [string, RegExp][] = [
   ['prototyp', /prototyp/i], ['exempel', /exempel/i], ['demo', /(?<![\p{L}\p{N}_.-])demo(?![\p{L}\p{N}_-])/iu],
   ['kommer snart', /kommer\s+snart/i], ['placeholder', /placeholder/i], ['lorem', /lorem/i], ['TODO', /\bTODO\b/],
-  ['Volt', /(?<!\d\s?)\bvolt\b/i], ['Wikells', /wikells?/i], ['konstruktörsofferten', /offert(?:en)? från (?:el)?konstruktör|konstruktörens offert/i],
+  ['Volt', /(?<!\d\s?)\bvolt\b/i], ['Wikells', /(?<!projektet i )wikells?(?![a-zåäö])(?!\s+Byggberäkningar)/i], ['konstruktörsofferten', /offert(?:en)? från (?:el)?konstruktör|konstruktörens offert/i],
   ['Bilia', /(?<!\p{L})bilia/iu], ['Södertälje', /södertälje/i], ['Släpvagnen', /släpvagnen/i], ['Baggen', /(?<!\p{L})baggen/iu],
   ['Karolinagården', /karolinagården/i], ['Teoge', /teoge/i],
   ['[PLATSHÅLLARE]', /\[(?:[A-ZÅÄÖ]{3,}(?:[ ._/-]?[A-ZÅÄÖ0-9]+)*|Ange[^\]]*)\]/u],
@@ -117,8 +117,6 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await expect(tid('ov-total')).toBeVisible({ timeout: 30_000 })
     await expect.soft(tid('ov-total')).toContainText(/4\s?34[1-5]/) // 4 343 ± 2
     await shot('kolven-oversikt')
-    const checklist = page.getByTestId('ov-checklist')
-    if (await checklist.count()) { await checklist.first().scrollIntoViewIfNeeded(); await shot('kolven-poster-utan-ritning'); await page.mouse.wheel(0, -5000) }
   }, true)
 
   // ---- 1:40 Moment, post 6.1, 1:55 Visa på ritningen
@@ -153,23 +151,6 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await shot('kolven-post-6.1-ritning')
   })
 
-  // ---- 4:00 Risker
-  await beat('kolven-risker', async () => {
-    await click('ptab-risker')
-    await expect(page).toHaveURL(/\/p\/kolven\/risker/)
-    await expect.soft(page.locator('[data-testid^="risk-"]').first()).toBeVisible()
-    await shot('kolven-risker')
-  })
-
-  // ---- 4:40 Frågor, export to Word
-  await beat('kolven-fragor', async () => {
-    await click('ptab-fragor')
-    await expect(page).toHaveURL(/\/p\/kolven\/fragor/)
-    await expect.soft(page.locator('[data-testid^="q-"]').first()).toBeVisible()
-    await shot('kolven-fragor')
-    await exportFile(page, 'docx-questions', /\.docx$/i, shot)
-  })
-
   // ---- 5:35 Anbud: the client's form, type the riktpris per area; 6:25 exports
   await beat('kolven-anbud', async () => {
     await click('ptab-anbud')
@@ -180,7 +161,18 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await shot('kolven-anbud-ifyllt')
   })
   await beat('kolven-export-xlsx-form', () => exportFile(page, 'xlsx-form', /\.xlsx$/i, shot))
-  await beat('kolven-export-pdf', () => exportFile(page, 'pdf', /\.pdf$/i, shot))
+  await beat('kolven-exportera', async () => {
+    await exportFile(page, 'xlsx', /\.xlsx$/i, shot)
+    await expect.soft(tid('export-dialog')).toContainText('Nedladdad')
+    const wik = tid('export-app-wik')
+    await wik.getByRole('button').click()
+    await expect.soft(wik).toContainText('Ansluten')
+    await wik.getByRole('button').click()
+    await expect.soft(wik).toContainText('Skickad')
+    await shot('kolven-exportera')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('export-dialog')).toHaveCount(0)
+  })
 
   // ---- 6:50 Kv. Ekorren: seriefaktor live
   await beat('ekorren-oversikt', async () => {
@@ -203,7 +195,7 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await shot('ekorren-anbud')
   })
 
-  // ---- 11:00 BRF Fågeln: offert PDF
+  // ---- 11:00 BRF Fågeln
   await beat('fageln-oversikt', async () => {
     await click('nav-project-fageln')
     await expect(page).toHaveURL(/\/p\/fageln\//)
@@ -216,7 +208,6 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await expect(page).toHaveURL(/\/p\/fageln\/anbud/)
     await shot('fageln-offert')
     await fillPrices(page, 1)
-    await exportFile(page, 'pdf', /\.pdf$/i, shot)
   })
 
   // ---- 13:10 Aktiva projekt
@@ -309,7 +300,7 @@ async function exportFile(page: Page, kind: string, ext: RegExp, shot: (n: strin
   dl.catch(() => {})
   if (!(await option.filter({ visible: true }).count())) await visible(page.getByTestId('export-btn')).click()
   await visible(option).click()
-  const ladda = page.getByRole('button', { name: /Ladda ner/i }).filter({ visible: true }).first()
+  const ladda = page.locator('button:not([data-testid^="export-"])', { hasText: /Ladda ner/i }).filter({ visible: true }).first()
   const first = await Promise.race([
     dl.then(() => 'download' as const),
     ladda.waitFor({ state: 'visible', timeout: 45_000 }).then(() => 'preview' as const),

@@ -1,6 +1,6 @@
 // Owner: U2. Översikt: "Vad ska göras" section bars linking to Moment (Main.dc.html 488–503).
 import { useProject } from '../../context'
-import { fmtH, fmtNum, plural } from '../../../lib/format'
+import { fmtH, plural } from '../../../lib/format'
 import { Chev, Dot, H2, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, useGoTab } from './ov-shared'
 
 export function MomentsCard() {
@@ -15,7 +15,7 @@ export function MomentsCard() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
         <div>
           <H2 id="momH" pre="Vad ska" strong="göras" />
-          <div className="lbl" style={{ marginTop: 5 }}>Klicka på ett moment för att granska posterna. <span className="num" style={{ color: 'var(--ink)' }}>{revN} av {secs.length}</span> granskade.</div>
+          <div className="lbl num" style={{ marginTop: 5 }}>{revN} av {secs.length} granskade</div>
         </div>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', fontSize: 13, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
           {used.map((k) => <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Dot c={SEG_COLOR[k]} />{SEG_LABEL[k][0]}</span>)}

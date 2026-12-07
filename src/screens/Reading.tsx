@@ -280,7 +280,7 @@ function UnknownRead({ p }: { p: Pending }) {
           <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', marginTop: 18, padding: '18px 18px', borderRadius: 14, background: 'var(--soft)', animation: 'fadeIn .3s ease both' }}>
             <span style={{ width: 30, height: 30, borderRadius: '50%', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff' }}>{spinner(14)}</span>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 15.5, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.4 }}>Underlaget är uppladdat och läses in. Projektet öppnas när kalkylen är klar.</div>
+              <div style={{ fontSize: 15.5, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.4 }}>Läses in</div>
               <div className="num" style={{ fontSize: 13.5, color: 'var(--ink-2)', marginTop: 4 }}>{name} · {filesWord(p.files.length)} · I kö</div>
               <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
                 <button className="btnp" onClick={() => nav('/projekt')}>Till aktiva projekt</button>

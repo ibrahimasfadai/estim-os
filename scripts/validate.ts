@@ -6,12 +6,12 @@
  *  totals   computeCalc totals per project
  *  refs     every Ref: doc exists, page in range, quote resolves, sym codes and presets exist
  *  qfrom    qFrom box count equals post.q
- *  posts    every post has refs/qtyRefs, or lvl 'A' with a basis; links between posts, questions, risks
+ *  posts    every post has refs/qtyRefs, or lvl 'A' with a basis; links between posts, flags, krav
  *  docs     docs[].pages.length equals the manifest; every registry doc is in docs
  *  files    files[] equals the drop folder contents (~/Desktop/estim-demo/<meta.name>/)
  *  words    forbidden words in src, bundle text, lines/tables JSON, dist and drop-folder names
  *  deny     private deny-list regexes (~/estim-demo-private/redact.*.json); matched text is never printed
- *  kronor   kronor outside quoted AF terms; masked docs must carry no kronor in their text layer
+ *  kronor   kronor outside quoted AF text; masked docs must carry no kronor in their text layer
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
@@ -100,6 +100,8 @@ function exempt(label: string, line: string, at: number, len: number, mode: Mode
     // attribute or property name: placeholder=, placeholder:, ::placeholder, "placeholder"
     if (/^\s*[=:?]/.test(after) || /::$/.test(before) || (/["'`]$/.test(before) && /^["'`]/.test(after))) return true
   }
+  // the Exportera dialog names the estimating program as an export target, as in the reference design
+  if (label === 'Wikells' && mode !== 'doc' && /^ Byggberäkningar/.test(line.slice(at + len, at + len + 16))) return true
   if (label === 'Volt' && mode === 'doc' && /\d\s*$/.test(line.slice(Math.max(0, at - 6), at))) return true // "230 volt", the unit
   return false
 }
@@ -265,7 +267,7 @@ function scanDeny(text: string, where: string, opt: { doc?: boolean; scope?: { p
 /* ------------------------------------------------------------------ kronor */
 const KRONOR = /\d[\d\s.,]*\s?(?:kr|kronor|SEK|:-)(?![\p{L}\p{N}_])/iu
 const kronorAllowed = (path: string) =>
-  /^terms\[[^\]]+\]\.(?:quote|ref\.q)$/.test(path) || /^anbud\.sections\[[^\]]+\]\.quote\.(?:text|ref\.q)$/.test(path)
+  /^anbud\.sections\[[^\]]+\]\.quote\.(?:text|ref\.q)$/.test(path)
 
 /* ------------------------------------------------------------------ bundle walk */
 type Visit = (v: unknown, path: string) => void
@@ -425,14 +427,10 @@ async function checkProject(pid: ProjectId) {
     for (const s of p.pctOf?.secs ?? []) if (!secs.has(s)) err('posts', where, `pctOf section "${s}" not in sections`)
   }
   for (const p of b.posts) for (const n of p.pctOf?.posts ?? []) if (!nrs.has(n)) err('posts', `${P} post ${p.nr}`, `pctOf post "${n}" does not exist`)
-  const qids = new Set(b.questions.map((q) => q.id))
-  const linkCheck = (kind: string, id: string, posts: string[] | undefined, q?: string) => {
+  const linkCheck = (kind: string, id: string, posts: string[] | undefined) => {
     for (const n of posts ?? []) if (!nrs.has(n)) err('posts', `${P} ${kind} ${id}`, `links post "${n}" that does not exist`)
-    if (q && !qids.has(q)) err('posts', `${P} ${kind} ${id}`, `links question "${q}" that does not exist`)
   }
-  b.questions.forEach((x) => linkCheck('question', x.id, x.posts))
-  b.risks.forEach((x) => linkCheck('risk', x.id, x.posts, x.q))
-  b.flags.forEach((x) => linkCheck('flag', x.id, x.posts, x.q))
+  b.flags.forEach((x) => linkCheck('flag', x.id, x.posts))
   b.krav.forEach((x) => linkCheck('krav', x.id, x.posts))
   b.checklist.forEach((x) => linkCheck('check', x.id, x.posts))
   b.products.forEach((x) => linkCheck('product', x.id, x.posts))
@@ -440,7 +438,7 @@ async function checkProject(pid: ProjectId) {
 
   /* totals */
   try {
-    const st = { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, sent: {}, anbud: {}, checklist: {} }
+    const st = { overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} }
     const c = computeCalc(b, st, symCounts)
     const e = EXPECT[pid]
     const line = `${P}: total ${c.total.toFixed(1)} h · B+R ${c.stated.toFixed(1)} h · outside ${c.outside.toFixed(1)} h · ${c.weeks} v at ${c.mont} mont · ${b.posts.length} posts in ${b.sections.length} sections`
@@ -555,6 +553,8 @@ function checkSources() {
       const r = relative(dist, f)
       const isDocText = /^b\/[^/]+\/(lines|tables|sym)\//.test(r)
       let raw = readFileSync(f, 'utf8')
+      // library code (exceljs, core-js) uses the English word "prototype" in strings and module names; never shown
+      if (extname(f) === '.js') raw = raw.replace(/(?<![A-Za-z])prototype(?![A-Za-z])/g, 'PROTO')
       if (extname(f) === '.svg') raw = raw.replace(/<(style|script)[\s\S]*?<\/\1>/g, '').replace(/<[^>]*>/g, '\n') // only text nodes are visible; path data is not text
       scanFileText(raw, rel(f), isDocText ? 'doc' : 'code')
       n++

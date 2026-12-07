@@ -1,5 +1,7 @@
 # Estim demo app: plan
 
+> **7 Dec 2026:** the Frågor and Risker tabs, the PDF and Word exports and the demo script (`docs/demo-script.md`) have been removed. The UI follows the reference design `docs/prototype/Main.dc.html`; see HANDOFF.md.
+
 ## Context
 **When and where.** Monday 7 Dec 2026, in front of a large electrical contractor and a potential investor. We share the screen from a 13" laptop at about 1440×900, with the browser full screen.
 

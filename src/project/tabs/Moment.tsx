@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
 import type { Post, ProjectId } from '../../types/bundle'
-import { fmtH, fmtNum, plural } from '../../lib/format'
+import { fmtH, plural } from '../../lib/format'
 import { toggleReviewed } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { PostRow, gridRow } from './parts/mo-row'
@@ -101,17 +101,16 @@ export default function Moment() {
       </div>
 
       <div className="card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', margin: '0 0 12px', padding: '2px 4px' }}>
-        {[...LEGEND, ...(Object.values(calc.posts).some((c) => c.lvl === 'SM') ? [LEG_SM] : []), ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : []), LEG_I].map(([g, l, h]) => (
-          <div key={l} style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, padding: '11px 14px' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 500, whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', width: 12, justifyContent: 'center' }}><StatusGlyph kind={g} /></span>{l}</span>
-            <span style={{ fontSize: 12.5, color: 'var(--ink-2)', paddingLeft: 20 }}>{h}</span>
+        {[...LEGEND, ...(Object.values(calc.posts).some((c) => c.lvl === 'SM') ? [LEG_SM] : []), ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : []), LEG_I].map(([g, l]) => (
+          <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '11px 14px', fontSize: 13.5, fontWeight: 500, whiteSpace: 'nowrap' }}>
+            <span style={{ display: 'inline-flex', width: 12, justifyContent: 'center' }}><StatusGlyph kind={g} /></span>{l}
           </div>
         ))}
       </div>
 
       <div className="card" style={{ overflow: 'hidden' }}>
         <div style={gridRow({ padding: '10px 16px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)', alignItems: 'center' })}>
-          <span>Nr</span><span>Post och källa</span><span style={{ textAlign: 'right' }}>Mängd</span><span style={{ textAlign: 'right' }}>Tid/enh</span><span style={{ textAlign: 'right' }}>Timmar</span><span style={{ paddingLeft: 6 }}>Status</span>
+          <span>Nr</span><span>Post och källa</span><span style={{ textAlign: 'right' }}>Mängd</span><span style={{ textAlign: 'right' }}>Tid/enh</span><span style={{ textAlign: 'right' }}>Timmar</span><span style={{ paddingLeft: 6 }}>Säkerhet</span>
         </div>
 
         {visible.map((s) => {
@@ -168,7 +167,6 @@ export default function Moment() {
             <span />
             <span style={{ gridColumn: 'span 3', minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>Totalt</span>
-              <span className="num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{fmtH(calc.stated)} h bekräftat eller räknat ur ritning</span>
             </span>
             <span className="num" style={{ textAlign: 'right', fontSize: 15, fontWeight: 500 }}>{fmtH(calc.total)} h</span>
             <span />
@@ -182,7 +180,6 @@ export default function Moment() {
             <span style={{ display: 'flex', justifyContent: 'center' }}><StatusGlyph kind="ring" /></span>
             <span style={{ gridColumn: 'span 3', minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>Optioner, utanför totalen</span>
-              <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>Räknas inte in i totalen. Redovisas separat i anbudet.</span>
             </span>
             <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{fmtH1(optH)} h</span>
             <span />

@@ -1,5 +1,5 @@
 // Owner: U1. Project tab navigation (sidebar sub-menu and the collapsed-sidebar tab bar).
-import { Calculator, FilePenLine, FileText, LayoutGrid, MessageCircleQuestion, Ruler, ScanLine, Settings, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Calculator, FilePenLine, FileText, LayoutGrid, Ruler, ScanLine, Settings, type LucideIcon } from 'lucide-react'
 import { matchPath } from 'react-router'
 import type { ProjectBundle } from '../types/bundle'
 import type { TabKey } from '../project/ProjectShell'
@@ -9,12 +9,10 @@ export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 export function projectTabs(b: ProjectBundle | null): TabDef[] {
   return [
     { key: 'oversikt', label: 'Översikt', Icon: LayoutGrid },
-    { key: 'moment', label: 'Vad ska göras', Icon: Calculator },
     { key: 'underlag', label: 'Underlag', Icon: FileText },
     { key: 'krav', label: 'Kravkontroll', Icon: ScanLine },
+    { key: 'moment', label: 'Moment', Icon: Calculator },
     { key: 'mangder', label: 'Mängdunderlag', Icon: Ruler },
-    { key: 'fragor', label: 'Frågor', Icon: MessageCircleQuestion },
-    { key: 'risker', label: 'Risker', Icon: TriangleAlert },
     { key: 'anbud', label: b?.anbud.title || 'Anbud', Icon: FilePenLine },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]

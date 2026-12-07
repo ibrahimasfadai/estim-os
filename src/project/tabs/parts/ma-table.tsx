@@ -45,7 +45,6 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
   return (
     <section className="card" data-testid={`ma-table-${t.id}`} style={{ overflow: 'hidden' }}>
       <CardHead title={t.title} count={`${fmtNum(t.rows.length)} rader`} />
-      {t.note && <div style={{ padding: '0 20px 12px', marginTop: -4, fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.5 }}>{t.note}</div>}
       <div style={{ overflowX: 'auto' }}>
         <div style={{ minWidth: minW }}>
           <div style={{ display: 'grid', gridTemplateColumns: grid, gap, padding: dense ? '8px 16px' : '8px 20px', fontSize: dense ? 12.5 : 13, color: 'var(--ink-2)', borderTop: '1px solid var(--head)', borderBottom: '1px solid var(--head)' }}>

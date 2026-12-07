@@ -91,37 +91,11 @@ export interface FileEntry {
   doc?: string             // doc id when it opens in the app
 }
 
-export interface Question {
-  id: string; n: number
-  text: string             // the question as sent to the client
-  why: string              // why it matters
-  impact?: string          // e.g. "+0–150 h"
-  posts: string[]
-  refs: Ref[]
-}
-
-export type Handling = 'kalkyl' | 'forbehall' | 'fraga'
-export interface Risk {
-  id: string; title: string; desc: string
-  lo: number; hi: number   // hours, relative to the calc (may be negative)
-  handling: Handling
-  posts: string[]; refs: Ref[]; q?: string
-}
-
-/** A contract term quoted from the AF (kronor allowed only here, verbatim). */
-export interface Term {
-  id: string; title: string
-  quote: string            // verbatim
-  ref: Ref
-  handling: Handling
-  note: string             // what we do about it
-}
-
 export type FlagKind = 'saknas' | 'motstrid' | 'notering'
 export interface Flag {
   id: string; kind: FlagKind; title: string; desc: string
   refs: Ref[]              // for 'motstrid' give both sides
-  posts: string[]; q?: string
+  posts: string[]
 }
 
 export interface Krav {
@@ -181,7 +155,7 @@ export interface AnbudSpec {
   docTitle: string         // title on the exported document
   recipient: string        // anonymised client
   sections: AnbudSection[]
-  exports: ('pdf' | 'xlsx-form' | 'xlsx-calc' | 'docx-questions')[]
+  exports: ('xlsx-form' | 'xlsx-calc')[]
 }
 
 export interface Meta {
@@ -191,10 +165,9 @@ export interface Meta {
   kind: string             // "Ombyggnad i drift"
   place?: string
   deadline: string         // ISO date, anbud/offert due
-  questionsDeadline?: string
   contract: string         // "Totalentreprenad, riktpris 50/50"
   role: string             // "Underentreprenör el"
-  status: string           // "Under kalkyl" | "Frågor skickade" | "Klar att skicka"
+  status: string           // "Under kalkyl" | "Klar att skicka"
   kpi: { label: string; count: number }  // e.g. {label:'lägenheter', count:82}
   addedAt: string          // ISO datetime shown as "läst"
 }
@@ -208,9 +181,6 @@ export interface ProjectBundle {
   posts: Post[]
   settings: SettingGroup[]
   crew: { mont: number; hoursPerWeek: number }
-  questions: Question[]
-  risks: Risk[]
-  terms: Term[]
   flags: Flag[]
   krav: Krav[]
   checklist: CheckItem[]

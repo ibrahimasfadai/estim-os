@@ -23,13 +23,13 @@ export default function Home() {
   const greeting = hr < 10 ? 'God morgon' : hr < 17 ? 'God eftermiddag' : 'God kväll'
 
   return (
-    <div style={{ padding: '15vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: 580, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <h1 style={{ margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, fontSize: 30, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
-          <EstimIcon size={34} play={play} />
+    <div style={{ padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+        <h1 style={{ margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
+          <EstimIcon size={30} play={play} />
           <span>{greeting}</span>
         </h1>
-        <div style={{ width: '100%', marginTop: 38 }}>
+        <div style={{ width: '100%', marginTop: 36 }}>
           <DropZone onAccepted={() => nav('/nytt')} />
         </div>
         {(recent.length > 0 || queued.length > 0) && (

@@ -3,22 +3,21 @@ import { useNavigate, useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
+import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
 import { useStore } from '../state/store'
 import { fmtDate } from '../lib/format'
 import { filesWord } from '../app/upload'
 import Oversikt from './tabs/Oversikt'
 import Moment from './tabs/Moment'
-import Risker from './tabs/Risker'
 import Installningar from './tabs/Installningar'
 import Underlag from './tabs/Underlag'
 import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
-import Fragor from './tabs/Fragor'
 import Anbud from './tabs/Anbud'
 import Kallpanel from './Kallpanel/Kallpanel'
 
-export const TABS = { oversikt: Oversikt, moment: Moment, underlag: Underlag, krav: Krav, mangder: Mangder, fragor: Fragor, risker: Risker, anbud: Anbud, installningar: Installningar } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
@@ -26,6 +25,8 @@ export default function ProjectShell() {
   const queued = useStore((s) => s.queued.find((q) => q.id === id))
   const searchOpen = useShellUi((s) => s.searchOpen)
   const setSearch = useShellUi((s) => s.setSearch)
+  const exportOpen = useShellUi((s) => s.exportOpen)
+  const setExport = useShellUi((s) => s.setExport)
   if (queued) return <QueuedCard id={queued.id} name={queued.name} files={queued.files} at={queued.at} />
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!tab || !(tab in TABS)) return <Navigate to={`/p/${id}/oversikt`} replace />
@@ -37,6 +38,7 @@ export default function ProjectShell() {
         <Kallpanel />
       </div>
       <SearchModal open={searchOpen} onClose={() => setSearch(false)} />
+      <ExportDialog open={exportOpen} onClose={() => setExport(false)} />
     </ProjectProvider>
   )
 }
@@ -70,7 +72,6 @@ function QueuedCard({ id, name, files, at }: { id: string; name: string; files: 
           </span>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 17, fontWeight: 500 }}>Underlaget läses in</div>
-            <div style={{ fontSize: 14.5, color: 'var(--ink-2)', lineHeight: 1.6, marginTop: 6 }}>Projektet öppnas när kalkylen är klar.</div>
             <div className="num" style={{ fontSize: 13.5, color: 'var(--ink-2)', marginTop: 12 }}>{name} · {filesWord(files)} · uppladdat {fmtDate(at.slice(0, 10), false)} kl. {time}</div>
             <div style={{ display: 'flex', gap: 8, marginTop: 20 }}>
               <button className="btn" onClick={() => nav('/projekt')}>Till aktiva projekt</button>

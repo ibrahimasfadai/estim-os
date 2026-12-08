@@ -206,7 +206,6 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 <div style="padding:20px 28px 64px;width:100%;display:flex;flex-direction:column;gap:16px;max-width:1320px">
 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:-6px">
 <span style="font-size:13px;color:#5F5E6B">Alla anbud i koncernens bolag, uppdaterat när ett bolag laddar upp eller ändrar.</span>
-<span style="display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;background:#F7F3EC;color:#735E40;font-size:12px">Exempeldata</span>
 </div>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px">
 <sc-for list="{{g.kpis}}" as="gk" hint-placeholder-count="4">
@@ -221,8 +220,7 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><h2 id="gSigH" style="margin:0;font-size:17px;font-weight:400">Signaler</h2><span class="num" style="font-size:12.5px;color:#5F5E6B">{{g.sigCount}}</span></div>
 <div style="margin-top:8px">
 <sc-for list="{{g.alerts}}" as="ga" hint-placeholder-count="3">
-<button class="b hov" onClick="{{ga.go}}" style="display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:14px;align-items:center;width:100%;padding:14px 8px;border-top:1px solid #EBEAE6;border-radius:10px">
-<span style="{{ga.iconStyle}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ga.d}}"></path></svg></span>
+<button class="b hov" onClick="{{ga.go}}" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;width:100%;padding:14px 8px;border-top:1px solid #EBEAE6;border-radius:10px">
 <span style="min-width:0"><span style="display:block;font-size:14.5px;color:#17162B">{{ga.title}}</span><span style="display:block;font-size:12.5px;color:#5F5E6B;margin-top:3px;line-height:1.5">{{ga.sub}}</span></span>
 <span style="{{ga.tagStyle}}">{{ga.tag}}</span>
 </button>
@@ -234,9 +232,6 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 <select class="in" value="{{g.b}}" onChange="{{g.setB}}" style="height:36px;border-radius:999px;padding:0 12px"><sc-for list="{{g.bOpts}}" as="bo" hint-placeholder-count="5"><option value="{{bo.v}}">{{bo.l}}</option></sc-for></select></label>
 <span style="width:1px;height:22px;background:#EBEAE6"></span>
 <div role="group" aria-label="Disciplin" style="display:flex;gap:4px;flex-wrap:wrap"><sc-for list="{{g.dTabs}}" as="dt" hint-placeholder-count="4"><button class="b hovp" onClick="{{dt.go}}" aria-pressed="{{dt.on}}" style="{{dt.style}}">{{dt.label}}</button></sc-for></div>
-<span style="width:1px;height:22px;background:#EBEAE6"></span>
-<div role="group" aria-label="Status" style="display:flex;gap:4px;flex-wrap:wrap"><sc-for list="{{g.sTabs}}" as="stb" hint-placeholder-count="5"><button class="b hovp" onClick="{{stb.go}}" aria-pressed="{{stb.on}}" style="{{stb.style}}">{{stb.label}}<span class="num" style="font-size:12px;color:#5F5E6B;margin-left:6px">{{stb.n}}</span></button></sc-for></div>
-<label style="margin-left:auto;position:relative;display:inline-flex;align-items:center"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Sök projekt</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" stroke-width="1.7" stroke-linecap="round" aria-hidden="true" style="position:absolute;left:12px"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"></path></svg><input class="in" value="{{g.q}}" onChange="{{g.setQ}}" placeholder="Projekt, kund eller bolag" style="height:36px;border-radius:999px;padding:0 14px 0 32px;width:240px;font-size:13px"></label>
 </div>
 <div class="card" style="overflow:hidden"><div style="overflow-x:auto"><div style="min-width:980px">
 <div style="display:grid;grid-template-columns:minmax(190px,2fr) minmax(150px,1.3fr) 64px 104px 96px 84px 104px minmax(150px,1.3fr);gap:16px;align-items:center;padding:12px 22px;font-size:12px;font-weight:500;color:#5F5E6B;border-bottom:1px solid rgba(0,0,0,.06)">
@@ -257,19 +252,6 @@ a{color:#17162B}a:hover{color:#5F5E6B}
 <sc-if value="{{g.none}}" hint-placeholder-val="{{false}}"><div style="padding:36px 22px;text-align:center;font-size:14px;color:#5F5E6B">Inga anbud matchar filtret. <button class="b" onClick="{{g.clear}}" style="color:#17162B;text-decoration:underline;text-underline-offset:3px">Visa alla</button></div></sc-if>
 </div></div></div>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px">
-<section class="card" aria-labelledby="gCapH" style="padding:22px 24px 18px">
-<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><h2 id="gCapH" style="margin:0;font-size:17px;font-weight:400">Beläggning kommande 12 veckor</h2><span style="font-size:12.5px;color:#5F5E6B">Montörer</span></div>
-<div style="margin-top:14px;display:flex;flex-direction:column;gap:14px">
-<sc-for list="{{g.cap}}" as="gc" hint-placeholder-count="5">
-<div style="display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) 44px 30px;gap:12px;align-items:center">
-<span class="ell" style="font-size:13.5px">{{gc.name}}</span>
-<span style="display:block;height:8px;border-radius:999px;background:#F3F2EF;overflow:hidden"><span style="{{gc.bar}}"></span></span>
-<span class="num" style="font-size:13px;text-align:right">{{gc.pct}}</span>
-<span class="num" style="font-size:13px;color:#5F5E6B;text-align:right">{{gc.m}}</span>
-</div>
-</sc-for>
-</div>
-</section>
 <section class="card" aria-labelledby="gValH" style="padding:22px 24px 18px">
 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><h2 id="gValH" style="margin:0;font-size:17px;font-weight:400">Pågående anbudsvärde per bolag</h2><span style="font-size:12.5px;color:#5F5E6B">Mkr</span></div>
 <div style="margin-top:14px;display:flex;flex-direction:column;gap:14px">
@@ -3249,7 +3231,7 @@ class Component extends DCLogic {
         const SG = { krock: ['#F8F0ED', '#A35F50', '#D39484'], sam: ['#EEF3EF', '#4D7560', '#5E8A70'], kap: ['#F7F3EC', '#735E40', '#D6BFA0'], vite: ['#F3F2EF', '#5F5E6B', '#B4B4B4'] };
         const mk = (x) => x.toLocaleString('sv-SE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
         const q = (st.gQ || '').toLowerCase();
-        const pass = (r, skipS) => (st.gB === 'all' || String(r[2]) === st.gB) && (st.gD === 'all' || r[3] === st.gD) && (skipS || st.gS === 'all' || r[4] === st.gS) && (!q || (r[0] + ' ' + r[1] + ' ' + B[r[2]]).toLowerCase().includes(q));
+        const pass = (r, skipS) => (st.gB === 'all' || String(r[2]) === st.gB) && (st.gD === 'all' || r[3] === st.gD) && true;
         const rows = R.filter(r => pass(r)).map(r => { const sg = SG[r[8]];
           return { name: r[0], kund: r[1], bolag: B[r[2]], disc: r[3], status: r[10] === 'bag' && dec ? dec : r[4], val: mk(r[5]) + ' Mkr', h: r[6] ? fmt(r[6]) : '–', date: r[7],
             dot: 'width:7px;height:7px;border-radius:50%;flex:none;background:' + ST[r[4]],
@@ -3263,7 +3245,7 @@ class Component extends DCLogic {
           ['krock', 'Två bolag räknar på Bilhallen Kv. Kolven', 'Nordel Installation och Elkraft Öst har laddat upp samma förfrågningsunderlag. Kalkylerna skiljer 266 h.', 'Krock', 'M12 3l9 16H3zM12 10v4M12 17v.5', 'Kolven'],
           ['sam', 'El och VVS i Kv. Ekorren räknas i två bolag', 'Rörteknik Syd räknar VVS och Västra Kraft El räknar el. Kan lämnas som ett samlat anbud från koncernen.', 'Samordning', 'M8 12h8M5 8a4 4 0 1 0 0 8M19 8a4 4 0 1 1 0 8', 'Ekorren'],
           ['kap', 'Elkraft Öst saknar montörer för Logistikcenter Torsvik', 'Kalkylen kräver 6 montörer v. 6–14. Elkraft Öst är belagt till 97 %, Rörteknik Syd har lediga montörer.', 'Kapacitet', 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'Torsvik']
-        ].map(([k, title, sub, tag, d, qq]) => { const sg = SG[k]; return { title, sub, tag, d, go: () => set({ gQ: qq, gB: 'all', gD: 'all', gS: 'all' }),
+        ].map(([k, title, sub, tag, d, qq]) => { const sg = SG[k]; return { title, sub, tag, d, go: () => set({ gB: 'all', gD: 'all' }),
           iconStyle: 'width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:' + sg[0] + ';color:' + sg[1],
           tagStyle: 'display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:999px;font-size:12px;white-space:nowrap;background:' + sg[0] + ';color:' + sg[1] }; });
         const CAP = [[0, 12, 64], [1, 9, 88], [2, 14, 97], [3, 7, 71], [4, 11, 58]];

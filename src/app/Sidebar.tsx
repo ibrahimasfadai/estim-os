@@ -40,11 +40,11 @@ export default function Sidebar() {
       <div style={{ display: 'flex', flexDirection: full ? 'row' : 'column', alignItems: 'center', gap: full ? 0 : 12, justifyContent: full ? 'space-between' : 'center', padding: '4px 4px 16px', flex: 'none' }}>
         {full ? (
           <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
-            <span style={{ display: 'block', fontSize: 15, fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--ink)', lineHeight: 1.2 }}>Hjo Installation</span>
-            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-2)', marginTop: 1 }}>Koncernkonto · estim</span>
+            <img src="/brand/stadium-el.png" alt="Stadium EL" width={128} height={18} style={{ display: 'block', width: 128, height: 'auto' }} />
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-2)', marginTop: 5 }}>Koncernkonto · estim</span>
           </button>
         ) : (
-          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>HJ</button>
+          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>SE</button>
         )}
         <button className="ib" onClick={() => setUi({ sidebarCollapsed: !collapsed })} aria-label={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'} title={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'}
           style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>

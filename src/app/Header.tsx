@@ -1,7 +1,6 @@
-// Owner: U1. Page header: H1, status pill, Sök, Exportera, Källpanel toggle; tab bar when the sidebar is collapsed.
+// Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
 import { useLocation, useNavigate } from 'react-router'
-import { PanelRight, Plus, Search } from 'lucide-react'
-import { ExportIcon } from '../ui/ExportIcon'
+import { PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { isProjectId } from '../projects'
@@ -59,7 +58,7 @@ export default function Header() {
           )}
           {pid && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
-              <ExportIcon />Exportera
+              <Plug size={15} strokeWidth={SW} />Integration
             </button>
           )}
           {showPanelBtn && (

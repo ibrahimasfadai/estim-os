@@ -85,7 +85,7 @@ export function ReadCard() {
   const names = (fs: Flag[]) => fs.slice(0, 2).map((f) => f.title).join(' · ') + (fs.length > 2 ? ` · +${fs.length - 2}` : '')
   const gaps: { k: string; t: string; sub: string; go: () => void }[] = []
   if (kmot.nDev) gaps.push({ k: 'kmot', t: kmot.title, sub: kmot.rows.filter((r) => !r.ok).slice(0, 2).map((r) => `${r.post}: ${r.msg.toLowerCase()}`).join(' · '), go: () => go('krav') })
-  if (b.kravNotRead?.length) gaps.push({ k: 'krav', t: `Kraven är bara hämtade ${b.kravSrc ?? 'ur en handling'}`, sub: `Inte genomgångna för krav: ${b.kravNotRead.join(', ')}`, go: () => go('krav') })
+  if (b.kravNotRead?.length) gaps.push({ k: 'krav', t: `Leveranskraven är bara hämtade ${b.kravSrc ?? 'ur en handling'}`, sub: `Inte genomgångna för leveranskrav: ${b.kravNotRead.join(', ')}`, go: () => go('krav') })
   if (saknas.length) gaps.push({ k: 'saknas', t: plural(saknas.length, 'handling saknas', 'handlingar saknas') + ' i underlaget', sub: names(saknas), go: () => toUnderlag('ul-saknas') })
   if (motstrid.length) gaps.push({ k: 'motstrid', t: plural(motstrid.length, 'uppgift går', 'uppgifter går') + ' isär mellan dokumenten', sub: names(motstrid), go: () => toUnderlag('ul-motstrid') })
 
@@ -98,7 +98,7 @@ export function ReadCard() {
           </div>
           <div style={{ marginTop: 8 }}>
             {pages.post > 0 && <Row n={pages.post} label="gav poster i kalkylen" c={PAGE_C.post} onClick={() => go('underlag')} />}
-            {pages.krav > 0 && <Row n={pages.krav} label="med krav och villkor" c={PAGE_C.krav} onClick={() => go('underlag')} />}
+            {pages.krav > 0 && <Row n={pages.krav} label="med leveranskrav och villkor" c={PAGE_C.krav} onClick={() => go('underlag')} />}
             {pages.el > 0 && <Row n={pages.el} label="el-sidor att granska" c={PAGE_C.el} onClick={() => go('underlag')} />}
             {pages.other > 0 && <Row n={pages.other} label="VVS, bygg och övriga discipliner" c={PAGE_C.other} onClick={() => go('underlag')} />}
             {pages.image > 0 && <Row n={pages.image} label="skannade, behöver granskas" c={PAGE_C.image} onClick={() => go('underlag')} />}
@@ -107,7 +107,7 @@ export function ReadCard() {
         </Col>
 
         {b.krav.length > 0 ? (
-          <Col n={b.krav.length} unit={b.kravSrc ? `krav ${b.kravSrc}` : 'krav'} link="Krav för krav" onLink={() => go('krav')}>
+          <Col n={b.krav.length} unit="leveranskrav" link="Visa alla" onLink={() => go('krav')}>
             <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>{kravBy.map(([s, n]) => <Seg key={s} n={n} c={KRAV_C[s]} />)}</div>
             <div style={{ marginTop: 8 }}>{kravBy.filter(([, n]) => n > 0).map(([s, n]) => <Row key={s} n={n} label={KRAV_L[s]} c={KRAV_C[s]} onClick={() => go('krav')} />)}</div>
             {kmot.rows.length > 0 && (

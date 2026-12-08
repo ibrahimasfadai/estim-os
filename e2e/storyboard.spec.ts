@@ -100,19 +100,18 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await expect(tid('drop-zone')).toBeVisible()
   })
 
-  // ---- 0:20 Attach the folder "Bilhallen Kv. Kolven" and write the job
-  await beat('underlag-bifogat', async () => {
+  // ---- 0:20 Drop the folder "Bilhallen Kv. Kolven"
+  await beat('underlag-slappt', async () => {
     await dropFolder(page, KOLVEN_FOLDER)
-    await expect(page.locator('[data-testid="drop-zone"]')).toContainText('Bilhallen Kv. Kolven', { timeout: 20_000 })
-    await tid('home-prompt').fill('Räkna el i Bilhallen Kv. Kolven, vi är UE. Vi har 4 montörer från mars.')
-    await shot('underlag-bifogat')
+    await expect(tid('read-start')).toBeVisible({ timeout: 20_000 })
+    await expect.soft(page.locator('body')).toContainText(/102\s+filer/)
+    await shot('underlag-slappt')
   }, true)
 
   // ---- 0:35 Reading animation, 0:50 Stämmer uppgifterna?
   await beat('lasning', async () => {
-    await click('home-send')
+    await click('read-start')
     await expect(tid('reading')).toBeVisible()
-    await expect.soft(tid('prompt-bubble')).toContainText('Bilhallen Kv. Kolven')
     await page.waitForTimeout(4_000)
     await shot('laser-underlaget')
     await expect(tid('confirm-open')).toBeVisible({ timeout: 90_000 })
@@ -203,14 +202,6 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await click('ptab-krav')
     await expect(tid('krav-mot')).toContainText('Stämmer')
     await shot('ekorren-krav-mot-kalkylen')
-  })
-  await beat('ekorren-andra-kalkylen', async () => {
-    await click('ptab-oversikt')
-    await tid('ask-input').fill('räkna med 8 montörer')
-    await tid('ask-input').press('Enter')
-    await expect(tid('ov-mont')).toContainText('8 montörer')
-    await expect.soft(tid('toast')).toContainText('Räknat med 8 montörer')
-    await shot('ekorren-andra-kalkylen')
   })
   await beat('ekorren-seriefaktor', async () => {
     await click('ptab-moment')

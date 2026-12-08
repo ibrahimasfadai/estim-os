@@ -417,7 +417,7 @@ const bundle: ProjectBundle = {
     ],
     steps: [
       'Hittar projektuppgifter',
-      'Läser offertbeskrivningen · 23 krav',
+      'Läser offertbeskrivningen · 23 leveranskrav',
       'Jämför materiallistan med beskrivningen',
       'Kontrollerar produktbladen mot materiallistan',
       'Bygger kalkylen · 17 poster i 5 moment',
@@ -508,7 +508,7 @@ const bundle: ProjectBundle = {
   },
 
   copy: {
-    kravTitle: 'krav i beskrivningen',
+    kravTitle: 'leveranskrav i beskrivningen',
     perUnit: 'laddpunkt',
     perUnitPlural: 'laddpunkter',
     anbSub: 'BRF Fågeln · 14 laddpunkter på 8 befintliga stolpar',

@@ -76,7 +76,7 @@ export function TimeCard() {
   const set = (v: number) => setSetting(id, 'mont', Math.max(min, Math.min(max, v)))
   const span = crewSpan(calc, mont)
   const n = (k: string) => b.flags.filter((f) => f.kind === k).length
-  const rows: [string, number][] = [['Handlingar som saknas', n('saknas')], ['Uppgifter som går isär', n('motstrid')], ['Krav utan post', b.krav.filter((k) => k.status === 'fraga').length]]
+  const rows: [string, number][] = [['Handlingar som saknas', n('saknas')], ['Uppgifter som går isär', n('motstrid')], ['Leveranskrav utan post', b.krav.filter((k) => k.status === 'fraga').length]]
   const ib = { width: 30, height: 30, borderRadius: 999, background: 'var(--chip)', color: 'var(--ink-2)', fontSize: 16, textAlign: 'center' as const }
   return (
     <section aria-label="Tid, underlag och utskick" className="card" style={{ padding: '6px 28px 18px' }}>

@@ -142,7 +142,7 @@ function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }
                     <span style={{ fontSize: 13.5, lineHeight: 1.45, minWidth: 0 }}><Mark c={l.cut} /></span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
                       <span style={{ width: 8, height: 8, borderRadius: '50%', background: l.link === 'post' ? '#5E8A70' : l.link === 'other' ? '#B4CBBC' : '#D6BFA0' }} />
-                      {l.link === 'post' ? 'I kalkylen' : l.link === 'other' ? 'Krav' : 'Ingen koppling'}
+                      {l.link === 'post' ? 'I kalkylen' : l.link === 'other' ? 'Leveranskrav' : 'Ingen koppling'}
                     </span>
                   </ResRow>
                 )

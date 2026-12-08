@@ -70,7 +70,7 @@ export function kravMotKalkyl(b: ProjectBundle, calc: CalcResult): Kmot {
           out.rows.push({
             ok, kind: 'Antal', krav: short(t), kravId: k.id, ref, nr: p.nr, post: sn(p.name),
             exp: `${n} ${base[2]}`, got: `${fq(q)} ${p.unit}${perOther ? ` (räknat per ${KL[perOther]})` : ''}`,
-            msg: ok ? 'Kalkylen täcker kravet' : `Kalkylen har ${fq(n - q)} färre än kravet anger`,
+            msg: ok ? 'Kalkylen täcker leveranskravet' : `Kalkylen har ${fq(n - q)} färre än leveranskravet anger`,
           })
         }
       }
@@ -89,14 +89,14 @@ export function kravMotKalkyl(b: ProjectBundle, calc: CalcResult): Kmot {
         ok: !hits.length, kind: riv ? 'Ska inte rivas' : 'Ingår inte', krav: short(t), kravId: k.id, ref,
         nr: hits[0]?.nr ?? '', post: hits.length ? sn(hits[0].name) : 'Ingen post',
         exp: 'Inget i kalkylen', got: hits.length ? (hits.length === 1 ? '1 post' : `${hits.length} poster`) : 'Inget i kalkylen',
-        msg: hits.length ? 'Kalkylen har med något kravet utesluter' : `Ingen post ${riv ? 'river' : 'tar med'} ${objs.join(', ').toLowerCase()}`,
+        msg: hits.length ? 'Kalkylen har med något leveranskravet utesluter' : `Ingen post ${riv ? 'river' : 'tar med'} ${objs.join(', ').toLowerCase()}`,
       })
     }
   })
   out.rows.sort((a, c) => (a.ok === c.ok ? 0 : a.ok ? 1 : -1))
   out.nOk = out.rows.filter((r) => r.ok).length
   out.nDev = out.rows.length - out.nOk
-  out.title = out.nDev ? `${out.nDev} krav avviker från kalkylen` : `Alla ${out.rows.length} kontroller stämmer`
-  out.sub = `${out.rows.length} krav om antal och omfattning jämförda med kalkylens mängder`
+  out.title = out.nDev ? `${out.nDev} leveranskrav avviker från kalkylen` : `Alla ${out.rows.length} kontroller stämmer`
+  out.sub = `${out.rows.length} leveranskrav om antal och omfattning jämförda med kalkylens mängder`
   return out
 }

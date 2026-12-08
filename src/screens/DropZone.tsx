@@ -27,7 +27,7 @@ export default function DropZone({ onAccepted }: { onAccepted: (p: Pending) => v
   return (
     <label
       data-testid="drop-zone"
-      className="card"
+      className="glass"
       onDragEnter={(e) => { e.preventDefault(); depth.current++; setOver(true) }}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
       onDragLeave={() => { depth.current = Math.max(0, depth.current - 1); if (!depth.current) setOver(false) }}

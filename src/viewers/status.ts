@@ -17,7 +17,7 @@ export function pageState(b: ProjectBundle, doc: Doc, p: number): PState {
 
 export const PSTATE: Record<PState, { label: string; bar: string; strip: string }> = {
   link: { label: 'Gav poster', bar: 'rgba(23,22,43,.62)', strip: '#7E9C88' },
-  krav: { label: 'Gav krav', bar: 'rgba(23,22,43,.36)', strip: '#B4CBBC' },
+  krav: { label: 'Gav leveranskrav', bar: 'rgba(23,22,43,.36)', strip: '#B4CBBC' },
   read: { label: 'Inte kopplad', bar: 'rgba(23,22,43,.18)', strip: 'rgba(23,22,43,.2)' },
   image: { label: 'Läst ur bilden', bar: '#D6BFA0', strip: '#D6BFA0' },
   info: { label: 'Inte kopplad', bar: 'rgba(23,22,43,.08)', strip: 'rgba(23,22,43,.1)' },

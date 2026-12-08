@@ -4,7 +4,6 @@ import { isProjectId } from '../projects'
 import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
-import { AskBar } from './AskBar'
 import { useShellUi } from '../app/ui'
 import { useStore } from '../state/store'
 import { fmtDate } from '../lib/format'
@@ -36,10 +35,9 @@ export default function ProjectShell() {
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>
       <div style={{ display: 'flex', alignItems: 'flex-start', flex: 1, minWidth: 0 }}>
-        <div key={tab} style={{ flex: '999 1 760px', minWidth: 0, paddingBottom: 40, animation: 'fadeIn .18s ease both' }}><T /></div>
+        <div key={tab} style={{ flex: '999 1 760px', minWidth: 0, animation: 'fadeIn .18s ease both' }}><T /></div>
         <Kallpanel />
       </div>
-      <AskBar />
       <SearchModal open={searchOpen} onClose={() => setSearch(false)} />
       <ExportDialog open={exportOpen} onClose={() => setExport(false)} />
     </ProjectProvider>

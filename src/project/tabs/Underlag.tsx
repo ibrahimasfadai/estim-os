@@ -55,7 +55,7 @@ export default function Underlag() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals: [string, number, 'check' | 'half' | 'ring' | 'x'][] = [
-    ['Gav poster', tot.link, 'check'], ['Gav krav', tot.krav, 'half'], ['El-sidor att granska', elFree, 'half'], ['VVS, bygg och övriga discipliner', tot.info - elFree, 'ring'],
+    ['Gav poster', tot.link, 'check'], ['Gav leveranskrav', tot.krav, 'half'], ['El-sidor att granska', elFree, 'half'], ['VVS, bygg och övriga discipliner', tot.info - elFree, 'ring'],
     ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
   ]
 
@@ -137,7 +137,7 @@ function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Reco
   const pagesTxt = d.view === 'table' ? 'Lista' : d.view === 'deepzoom' ? 'Ritning' : plural(d.pages.length, 'sida', 'sidor')
   const notes: [('check' | 'half' | 'ring' | 'x'), string][] = []
   if (c.scan) notes.push(['x', c.scan === 1 ? '1 sida skannad, svårläst' : `${c.scan} sidor skannade, svårlästa`])
-  if (c.krav && !n) notes.push(['half', c.krav === 1 ? '1 sida gav krav utan post' : `${c.krav} sidor gav krav utan post`])
+  if (c.krav && !n) notes.push(['half', c.krav === 1 ? '1 sida gav leveranskrav utan post' : `${c.krav} sidor gav leveranskrav utan post`])
   const el = isElDoc(d)
   if (rev && !el) notes.push(['half', `${rev === 1 ? '1 sida' : `${rev} sidor`} med el-ord: ${words.join(', ')}`])
   const rest = el ? c.info : c.info - rev

@@ -44,4 +44,4 @@ export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   return [...out]
 }
 
-export const KIND_LABEL: Record<ItemKind, string> = { p: 'Post', f: 'Notering', k: 'Krav', c: 'Poster utan ritning', row: 'Rad', prod: 'Produkt' }
+export const KIND_LABEL: Record<ItemKind, string> = { p: 'Post', f: 'Notering', k: 'Leveranskrav', c: 'Poster utan ritning', row: 'Rad', prod: 'Produkt' }

@@ -119,7 +119,7 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
-        {scopeRefs.length > 0 && <><span style={lab}>Kravet</span>{chipRow(scopeRefs)}</>}
+        {scopeRefs.length > 0 && <><span style={lab}>Leveranskravet</span>{chipRow(scopeRefs)}</>}
         {(p.qFrom || qtyRefs.length > 0 || p.formula || p.estimate) && (
           <>
             <span style={lab}>Antalet</span>

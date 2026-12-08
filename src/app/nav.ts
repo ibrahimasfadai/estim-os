@@ -10,7 +10,7 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
   return [
     { key: 'oversikt', label: 'Översikt', Icon: LayoutGrid },
     { key: 'underlag', label: 'Underlag', Icon: FileText },
-    { key: 'krav', label: 'Kravkontroll', Icon: ScanLine },
+    { key: 'krav', label: 'Leveranskrav', Icon: ScanLine },
     { key: 'moment', label: 'Moment', Icon: Calculator },
     { key: 'inkop', label: 'Inköpslista', Icon: ShoppingCart },
     { key: 'mangder', label: 'Mängdunderlag', Icon: Ruler },

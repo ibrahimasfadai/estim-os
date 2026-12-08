@@ -52,7 +52,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       }
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
-        return <Card kind={`Krav · ${k.cat}`} glyph={k.status === 'kalkyl' ? 'check' : k.status === 'fraga' ? 'half' : 'ring'} title={k.text} chips={k.refs.map((r, i) => chip(r, i))}>
+        return <Card kind={`Leveranskrav · ${k.cat}`} glyph={k.status === 'kalkyl' ? 'check' : k.status === 'fraga' ? 'half' : 'ring'} title={k.text} chips={k.refs.map((r, i) => chip(r, i))}>
           <Facts rows={[['Status', KRAV_ST[k.status]]]} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
@@ -144,7 +144,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
         </div>
       )}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
-        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Kravet</span>
+        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Leveranskravet</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
           {p.refs.length ? p.refs.map((r, i) => chip(r, i, true)) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>Ingen sida kopplad</span>}
         </span>

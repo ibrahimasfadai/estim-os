@@ -30,6 +30,12 @@ const BIL1: Record<string, Ref> = {
 }
 const legend = (code: string): Ref[] => { const r = BIL1[code] ?? BIL1[code.replace(/[a-z]$/, 'p')]; return r ? [r] : [] }
 
+const K11_LEGEND: Record<string, Ref> = {
+  US: { d: 'e-63-01-1100', p: 1, q: 'US= 2-VÄGSUTTAG OVAN UNDERTAK FÖR ANSL.' }, TM: { d: 'e-63-01-1100', p: 1, q: 'TM= 1-VÄGSUTTAG FÖR TVÄTTMASKIN 1200 ÖFG' },
+  KM: { d: 'e-63-01-1100', p: 1, q: 'KM= 1-VÄGSUTTAG FÖR KAFFEMASKIN 1600 ÖFG' }, H: { d: 'e-63-01-1100', p: 1, q: '1-VÄGSUTTAG FÖR HÖGTALARE 2200 ÖFG' },
+}
+const kraft10Legend = (code: string): Ref[] => (K11_LEGEND[code] ? [K11_LEGEND[code]] : [])
+
 export const tables: Table[] = [
   symTable('sym-e63f-1100', 'e-63f-01-1100', 'Belysning plan 10 · E-63F-01-1100', 'Räknat ur ritningens text. Teckenförklaringen och rutnätets etiketter är inte med.', [
     ['L1i', 'Sky OP 595×595 infälld, DALI', 825, ['6.1']],
@@ -88,26 +94,25 @@ export const tables: Table[] = [
     ['VPS+VPS x2', 'Verkstadsplats, 9 enkla och 6 dubbla, 21 platser', 15, ['9.3'], 'SP'],
     ['TV', 'Uttag TV', 6, ['9.7']],
     ['DA', 'Dörrautomatik', 5, ['9.9']],
-    ['US', 'Uttagsstav', 5, ['9.7']],
+    ['US', '2-vägsuttag ovan undertak', 5, ['9.7']],
     ['EV', 'Anslutningspunkt för elbilsladdare 11 kW', 4, ['9.1']],
     ['P', 'Portautomatik', 4, ['9.9']],
-    ['TM', 'Pentry', 3, ['9.8']],
-    ['KM', 'Pentry', 3, ['9.8']],
+    ['TM', 'Uttag för tvättmaskin 1200 ÖFG', 2, ['9.8']],
+    ['KM', 'Uttag för kaffemaskin 1600 ÖFG', 2, ['9.8']],
     ['R', 'Ridåvärmare', 2, ['9.10']],
     ['TL', 'Truckladdare', 2, ['9.10']],
     ['EX', 'EX-uttag', 2, ['9.10']],
     ['GB1', '2-vägsuttag i golvbox', 2, ['9.7']],
-    ['H', 'Pentry', 1, ['9.8']],
-  ]),
+    ['H', 'Uttag för högtalare 2200 ÖFG', 1, ['9.8']],
+  ], kraft10Legend),
   symTable('sym-e63-1110', 'e-63-01-1110', 'Kraft plan 11 · E-63-01-1110', 'Räknat ur ritningens text.', [
     ['M', 'Pentry', 8, ['9.8']],
-    ['K', 'Pentry', 4, ['9.8']],
+    ['K', 'Pentry', 2, ['9.8']],
     ['S', 'Uttag', 3, ['9.7']],
     ['DM', 'Diskmaskin', 2, ['9.8']],
     ['T', 'Pentry', 2, ['9.8']],
     ['KM', 'Pentry', 1, ['9.8']],
     ['TV', 'Uttag TV', 1, ['9.7']],
-    ['F', 'Uttag', 1, ['9.7']],
   ]),
   symTable('sym-e61-1100', 'e-61-01-1100', 'Kanalisation plan 10 · E-61-01-1100', 'Räknat ur ritningens text.', [
     ['10', 'Pos 10: 2 st tomrör Ø20 för data till VPS', 39, ['5.7']],
@@ -120,7 +125,7 @@ export const tables: Table[] = [
     ['GB1', 'Golvbox S500 12-fack', 1, ['5.5']],
     ['US', 'Uttagsstav', 5, ['5.8']],
     ['TV', 'Dosa TV', 5, ['5.9']],
-    ['AS 70', 'Armaturskena AS 70 på 5 100 ÖFG', 16, ['5.3']],
+    ['AS 70', 'Armaturskena AS 70, UK 5 000–5 100 ÖFG', 16, ['5.3']],
     ['TS 200', 'Trådstege TS 200, varav 4 vertikala', 8, ['5.1', '5.2']],
     ['KS 200+KS 400+KS 600', 'Kabelstege KS 200/400/600', 4, ['5.1', '5.2']],
   ]),

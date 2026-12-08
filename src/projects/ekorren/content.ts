@@ -104,7 +104,7 @@ export const CHECKLIST: CheckItem[] = [
   { id: 'c2', label: 'Rivning av befintlig el', state: 'med', posts: ['1.2'] },
   { id: 'c3', label: 'Byggström per etapp', state: 'med', posts: ['8.1'], refs: [{ d: 'af', p: 23, q: 'TE svarar för provisoriska installationer av el, telefon, data, mm.' }] },
   { id: 'c4', label: 'Provisorisk matning till kvarboende', state: 'med', posts: ['8.2'] },
-  { id: 'c5', label: 'Håltagning och brandtätning enligt K-utlåtandet', state: 'med', posts: ['8.3'], refs: [{ d: 'kut', p: 1, q: 'Att borra 3 st hål i badrumsbjälklag för golvbrunn, toalett samt handfat är okej' }] },
+  { id: 'c5', label: 'Håltagning och brandtätning av genomföringar', state: 'med', posts: ['8.3'], refs: [{ d: 'el', p: 19, q: 'Genomföring skall brandtätas, tätning skall hålla respektive' }, { d: 'el', p: 8, q: 'All håltagning och all bilning för tillkommande elsystem ingår i' }] },
   { id: 'c6', label: 'Samordning med förskolan', state: 'med', posts: ['5.3'] },
   { id: 'c7', label: 'Kontakter och anmälan till nätägaren', state: 'med', posts: ['7.3'] },
   { id: 'c8', label: 'Bygghandlingar', state: 'med', posts: ['9.1'] },

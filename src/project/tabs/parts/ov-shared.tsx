@@ -76,7 +76,7 @@ export function H2({ id, pre, strong, post }: { id?: string; pre: string; strong
 export const Arrow = () => <span style={{ color: 'var(--arrow)' }}>→</span>
 export const Chev = () => <span aria-hidden style={{ color: 'var(--arrow)', fontSize: 14 }}>›</span>
 
-/** Hero number with a small unit: 4 343 h */
+/** Hero number with a small unit: 4 334 h */
 export function Big({ n, unit = 'h', size, unitSize, ls = '-0.03em', style }: { n: string; unit?: string; size: number; unitSize: number; ls?: string; style?: CSSProperties }) {
   return (
     <span className="num" style={{ fontSize: size, fontWeight: 200, letterSpacing: ls, lineHeight: 1, color: 'var(--ink)', ...style }}>

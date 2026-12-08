@@ -78,7 +78,7 @@ describe('AnbudDocModel kronor guard', () => {
 
   test('the guard itself catches kronor', () => {
     for (const s of ['1 234 kr', '500 000 kronor', '12,5 tkr', '3 Mkr', '100:-', 'kr 400', '144 450 kr']) expect(KRONOR.test(s)).toBe(true)
-    for (const s of ['4 343 h', 'kr/tim', 'Pris inkl. moms', '0,55 h per st', 'Elektriker kr/tim', 'E-BSK s. 13', 's. 13 kräver kostnad', '12 krav i beskrivningen']) expect(KRONOR.test(s)).toBe(false)
+    for (const s of ['4 334 h', 'kr/tim', 'Pris inkl. moms', '0,55 h per st', 'Elektriker kr/tim', 'E-BSK s. 13', 's. 13 kräver kostnad', '12 krav i beskrivningen']) expect(KRONOR.test(s)).toBe(false)
   })
 })
 

@@ -56,7 +56,7 @@ b.checklist.forEach((c) => chk(`check ${c.id}`, c.posts)); b.products.forEach((p
 b.tables.forEach((t) => t.rows.forEach((r) => chk(`table ${t.id}`, r.posts)))
 // every post has a source and a norm or a basis (or a stated time)
 for (const p of b.posts) {
-  if (!p.refs.length) errors.push(`post ${p.nr}: no refs`)
+  if (!p.refs.length && !p.qtyRefs?.length && !(p.lvl === 'A' && p.basis)) errors.push(`post ${p.nr}: no refs`)
   if (!p.norm && !p.basis && !p.pctOf && p.lvl !== 'EXT' && p.nr !== '9.8') errors.push(`post ${p.nr}: no norm or basis`)
 }
 // pages arrays match the pipeline

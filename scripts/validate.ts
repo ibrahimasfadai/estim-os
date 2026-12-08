@@ -291,7 +291,7 @@ const isRef = (v: unknown): v is Ref =>
 
 /* ------------------------------------------------------------------ per project */
 const EXPECT: Record<ProjectId, { total?: number; tol?: number }> = {
-  kolven: { total: 4343, tol: 2 },
+  kolven: { total: 4334, tol: 2 },
   fageln: { total: 67.7, tol: 0.2 },
   ekorren: {},
 }

@@ -124,7 +124,7 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await click('confirm-open')
     await expect(page).toHaveURL(/\/p\/kolven\/oversikt/)
     await expect(tid('ov-total')).toBeVisible({ timeout: 30_000 })
-    await expect.soft(tid('ov-total')).toContainText(/4\s?34[1-5]/) // 4 343 ± 2
+    await expect.soft(tid('ov-total')).toContainText(/4\s?33[2-6]/) // 4 334 ± 2
     await shot('kolven-oversikt')
   }, true)
 

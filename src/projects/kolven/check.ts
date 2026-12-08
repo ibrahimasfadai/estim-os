@@ -105,7 +105,7 @@ const base = b.posts.filter((p) => !p.outside)
 const count = (cond: boolean, msg: string) => { if (!cond) errors.push(msg) }
 count(b.sections.length === 12, `sections ${b.sections.length}`)
 count(base.length === 80, `base posts ${base.length}`)
-count(Math.abs(calc.total - 4343) <= 2, `total ${calc.total.toFixed(1)} h, expected 4 343 ± 2`)
+count(Math.abs(calc.total - 4334) <= 2, `total ${calc.total.toFixed(1)} h, expected 4 334 ± 2`)
 count(Math.abs(calc.stated - 1543) <= 15, `B+R ${calc.stated.toFixed(1)} h, expected ≈ 1 543`)
 count(b.flags.filter((f) => f.kind === 'saknas').length === 6, 'saknas != 6')
 count(b.flags.filter((f) => f.kind === 'motstrid').length === 11, 'motstrid != 11')
@@ -124,7 +124,7 @@ const solved = Object.fromEntries(AREAS.map((a) => [a.id, Math.round(((target[a.
 
 // ---------- forbidden words
 const text = JSON.stringify(b)
-const FORBID = [/prototyp/i, /exempel/i, /\bdemo\b/i, /kommer snart/i, /placeholder/i, /\[[A-ZÅÄÖ .]{3,}\]/, /volt/i, /wikells/i, /konstruktör/i, /TODO/, /\bFör [A-ZÅÄÖ]/, /bilia/i, /södertälje/i, /släpvagnen/i, /baggen/i, /karolinagården/i, /teoge/i, /sömlöst|kraftfull|revolution|låt oss/i, /!/, /\bkr\b\s*\d|\d\s*kr\b|kronor/]
+const FORBID = [/prototyp/i, /exempel/i, /\bdemo\b/i, /kommer snart/i, /placeholder/i, /\[[A-ZÅÄÖ .]{3,}\]/, /volt/i, /wikells/i, /konstruktör/i, /TODO/, /\bFör [A-ZÅÄÖ]/, /bilia/i, /södertälje/i, /släpvagnen/i, /baggen/i, /karolinagården/i, /teoge/i, /sömlöst|kraftfull|revolution|låt oss/i, /!(?!\d)/, /\bkr\b\s*\d|\d\s*kr\b|kronor/]
 for (const re of FORBID) { const m = text.match(re); if (m) { const i = text.indexOf(m[0]); const ctx = text.slice(Math.max(0, i - 60), i + 60); (re.source.includes('kronor') ? warn : errors).push(`forbidden ${re}: …${ctx}…`) } }
 
 // ---------- report

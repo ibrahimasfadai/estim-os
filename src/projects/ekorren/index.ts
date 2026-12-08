@@ -38,7 +38,8 @@ const ETAPPER = [
   const n = FLATS.filter((f) => f.etapp.split('–')[0] === e.id.slice(1)).length
   const h = n * perFlat
   const w = (m: number) => h / (m * HPW)
-  return { ...e, lgh: n, h, w4: w(4), w5: w(5), w6: w(6), weeks: Math.ceil(w(e.crew)) }
+  const ids = FLATS.filter((f) => f.etapp.split('–')[0] === e.id.slice(1)).map((f) => f.id)
+  return { ...e, ids, lgh: n, h, w4: w(4), w5: w(5), w6: w(6), weeks: Math.ceil(w(e.crew)) }
 })
 const lokH = H.sec['5'] ?? 0
 const LOK_WEEKS = Math.ceil(lokH / HPW)
@@ -50,7 +51,7 @@ const planOf = (page: number) => (page === 8 ? 'A-plan vind' : `A-plan ${page - 
 
 const T_LGH: Table = {
   id: 'lgh', title: 'Lägenheter',
-  note: '82 lägenheter ur lägenhetsförteckningen. Typkoden är avläst på arkitektens plan för varje våning. Antal sovrum är antal rum minus vardagsrummet, halvrum räknas som sovrum. Brandvarnare: en per påbörjad 60 m².',
+  note: '82 lägenheter ur lägenhetsförteckningen. Typkoden är avläst på arkitektens plan för varje våning. Antal sovrum är antal rum minus vardagsrummet, halvrum räknas som sovrum. Brandvarnare: en per 60 m², avrundat uppåt per lägenhet.',
   cols: [
     { k: 'adr', label: 'Adress', w: 130 }, { k: 'nr', label: 'Lgh', w: 52 }, { k: 'plan', label: 'Plan', num: true, w: 44 },
     { k: 'typ', label: 'Typ', w: 120 }, { k: 'm2', label: 'm²', num: true, w: 48 }, { k: 'sov', label: 'Sovrum', num: true, w: 58 },
@@ -89,7 +90,7 @@ const T_RUM: Table = {
     { id: 'hall', cells: { what: 'Hall', n: COUNTS.lgh, src: 'En per lägenhet', post: '2.5' }, lvl: 'R', refs: [{ d: 'obj', p: 1, label: 'Lägenhetsförteckning' }], posts: ['2.5'] },
     { id: 'wc', cells: { what: 'Separat WC', n: COUNTS.wc, src: 'WC-typ W1 eller W2 i typkoden', post: '3.3' }, lvl: 'R', refs: planRefs((f) => f.wc > 0), posts: ['3.3'] },
     { id: 'tri', cells: { what: 'Trinettkök', n: COUNTS.tri, src: 'Typkod T1, lägenheter med +U på plan 5 och 6', post: '3.4' }, lvl: 'R', refs: planRefs((f) => f.tri > 0), posts: ['3.4'] },
-    { id: 'bv', cells: { what: 'Brandvarnare', n: COUNTS.bv, src: 'En per påbörjad 60 m² enligt ytorna i förteckningen', post: '4.1' }, lvl: 'R', refs: [{ d: 'el', p: 15, q: 'en brandvarnare per 60m2.' }], posts: ['4.1'] },
+    { id: 'bv', cells: { what: 'Brandvarnare', n: COUNTS.bv, src: 'En per 60 m² enligt el-beskrivningen, avrundat uppåt per lägenhet. Ytor ur lägenhetsförteckningen.', post: '4.1' }, lvl: 'R', refs: [{ d: 'el', p: 15, q: 'en brandvarnare per 60m2.' }, { d: 'obj', p: 1, rows: FLATS.map((f) => f.id), label: 'Lägenhetsförteckning, ytor' }], posts: ['4.1'] },
   ],
 }
 
@@ -106,7 +107,7 @@ const T_ETAPP: Table = {
     ...ETAPPER.map((e) => ({
       id: e.id,
       cells: { etapp: e.label, period: e.period, lgh: e.lgh, h: fmtH(e.h), fonster: `${e.net} av ${e.gross} v, ${e.off}`, w4: d1(e.w4), w5: d1(e.w5), w6: d1(e.w6), anbud: `${e.weeks} v · ${e.crew} mont` },
-      lvl: 'R' as const, refs: [{ d: 'tid', p: 1, label: 'Tidsplan etapper' }],
+      lvl: 'R' as const, refs: [{ d: 'tid', p: 1, label: 'Tidsplan etapper' }, { d: 'obj', p: 1, rows: e.ids, label: 'Lägenhetsförteckning' }],
     })),
     { id: 'lok', cells: { etapp: 'Lokaler', period: 'parallellt', lgh: 0, h: fmtH(lokH), fonster: 'deltid saknas i tidsplanen', w4: '', w5: '', w6: '', anbud: `${LOK_WEEKS} v · 1 mont` }, lvl: 'A' as const,
       refs: [{ d: 'af', p: 17, q: 'Ska redovisas per etapp, lokal och garage.' }], posts: ['5.1', '5.2', '5.3'] },
@@ -126,8 +127,8 @@ const bundle: ProjectBundle = {
   kravSrc: 'ur el-beskrivningen',
   kravNotRead: ['Administrativa föreskrifter', 'Rambeskrivning bygg och VVS'],
   brands: [
-    { match: 'vägguttag|bänkuttag|städuttag', name: 'ELKO eller Schneider', ref: { d: 'el', p: 26 }, eq: { d: 'el', p: 6 } },
-    { match: 'dimmer|strömställ', name: 'ELKO eller Schneider', ref: { d: 'el', p: 25 }, eq: { d: 'el', p: 6 } },
+    { match: 'vägguttag|bänkuttag|städuttag', name: 'ELKO eller Schneider', ref: { d: 'el', p: 26 }, eq: { d: 'el', p: 6, q: 'I beskrivningen angivna fabrikat gäller. Önskas likvärdigt materiel' } },
+    { match: 'dimmer|strömställ', name: 'ELKO eller Schneider', ref: { d: 'el', p: 25 }, eq: { d: 'el', p: 6, q: 'I beskrivningen angivna fabrikat gäller. Önskas likvärdigt materiel' } },
   ],
   brandEq: { d: 'af', p: 7 },
   meta: {
@@ -207,7 +208,7 @@ const bundle: ProjectBundle = {
     { k: 'name', label: 'Projekt', value: 'Kv. Ekorren – stambyte', src: { d: 'af', p: 7, q: 'ANBUD Ekorren 7 & 22' }, srcLabel: 'AF s. 7 · anbudets märkning' },
     { k: 'client', label: 'Beställare', value: 'Fastighetsbolaget', src: { d: 'af', p: 3, q: 'Beställare' }, srcLabel: 'AF s. 3 · AFA.12 Beställare' },
     { k: 'addr', label: 'Adress', value: 'Ekorrgatan 34–38 och Hasselgatan 27, Stockholm', src: { d: 'el', p: 3, q: 'belägna på Ekorrgatan 34–38 och Hasselgatan 27 i Stockholm.' }, srcLabel: 'El s. 3 · orientering' },
-    { k: 'contact', label: 'Frågor under anbudstiden', value: 'Projektledaren, per e-post', src: { d: 'af', p: 3, q: 'Förfrågningar om entreprenaden under anbudstiden ska ställas till:' }, srcLabel: 'AF s. 3 · AFA.121' },
+    { k: 'contact', label: 'Frågor under anbudstiden', value: 'Projektledningen, per e-post', src: { d: 'af', p: 6, q: 'Frågor ska ställas till Projektledningen per mail.' }, srcLabel: 'AF s. 6 · AFB.35' },
     { k: 'deadline', label: 'Sista anbudsdag', value: '18 dec 2026', src: { d: 'af', p: 7, q: 'Anbud ska vara beställaren tillhanda senast' }, srcLabel: 'AF s. 7 · AFB.42' },
     { k: 'questions', label: 'Sista dag för frågor', value: '11 dec 2026', src: { d: 'af', p: 6, q: 'Sista dagen för frågor är' }, srcLabel: 'AF s. 6 · AFB.35' },
     { k: 'contract', label: 'Entreprenadform', value: 'Totalentreprenad ABT 06, fast pris', src: { d: 'af', p: 5, q: 'Fast pris utan indexering.' }, srcLabel: 'AF s. 5 · AFA.4 och AFA.5' },

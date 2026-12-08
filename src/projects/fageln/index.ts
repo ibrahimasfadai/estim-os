@@ -39,7 +39,7 @@ const R = {
   instruktioner: B(1, 'Drifts- och användarinstruktioner för Hager Witty Pro'),
   garanti: B(1, '2 års garanti på arbete samt tillverkarens garanti på material'),
   // offertbeskrivning s. 2
-  kostnad: B(2, 'Kostnadssammanställning:'),
+  kostnad: B(2, 'Arbetskostnad: (ink. moms)'),
   bidrag: B(2, 'Stödet uppgår normalt till 50 % av totalkostnaden för laddinfrastruktur'),
   stod: B(2, 'Projektet kan berättiga till investeringsstöd via Naturvårdsverket'),
   underlag: B(2, 'Projektet kan berättiga till investeringsstöd via Naturvårdsverket.'),
@@ -53,7 +53,7 @@ const R = {
   m5g10: M('ACEFLEX PURE 5G10 KAPAD'),
   mAvfall: M('Avfallshantering'),
   mProjekt: M('Installation av 14 st laddboxar på stolpe'),
-  mForfallo: M('Förfallodatum'),
+  mForfallo: M('11.12.2026'),
   // produktblad Witty Pro
   wModell: W('XVL122CLM'),
   wText: W('Laddbox witty pro. 1x22kW. 6, 5m fast kabel. Kompatibel med LLM.'),
@@ -66,6 +66,7 @@ const R = {
   pHalbild: PB('Passar laddboxar med maximal hålbild 270 mm bred samt 430 mm hög'),
   pGummi: PB('fördelningsplinten i Polebox ansluts sedan laddboxen med gummikabel'),
   pPlint: PB('Polebox har en monterad fördelningsplint för upp till 2 x 5G25'),
+  pRorKabel: PB('är avsedd för matning av elkabel inuti stolpröret'),
   pDin: PB('RCCB/RCBO/MCB/ Överspänningsskydd (4 moduler)'),
 }
 
@@ -100,7 +101,7 @@ const posts: Post[] = [
   {
     nr: '1.4', sec: '1', name: 'Anpassning av stolprör och kabelinföring', q: 8, unit: 'st', t: 0.5, lvl: 'R',
     basis: 'En per stolpe. 2 enkla och 6 dubbla hållare ger 8 stolpar. Tid bedömd: kapning av stolprör, kabelinföring och tätning.',
-    refs: [R.stolpar, R.stolptoppar], qtyRefs: [R.m270S, R.m270D],
+    refs: [R.stolpar, R.pRorKabel], qtyRefs: [R.m270S, R.m270D],
   },
   {
     nr: '2.1', sec: '2', name: 'Laddbox Hager Witty Pro 11 kW, Typ 2-uttag, LLM', q: 14, unit: 'st', t: 1.0, lvl: 'B',
@@ -127,7 +128,7 @@ const posts: Post[] = [
   },
   {
     nr: '3.3', sec: '3', name: 'Isolationsmätning av befintlig kabel', q: 8, unit: 'st', t: 0.4, lvl: 'R',
-    basis: 'En mätning per stolpe. Tid bedömd för mätning och protokoll.',
+    basis: 'Antaget en mätning per stolpe. 2 enkla och 6 dubbla hållare ger 8 stolpar. Tid bedömd för mätning och protokoll.',
     note: 'Kablarna återanvänds bara där isolationsvärdena tillåter. Mätprotokoll saknas.',
     refs: [R.aterbruk, R.kablage], qtyRefs: [R.m270S, R.m270D], noDrawing: true,
   },
@@ -163,10 +164,10 @@ const posts: Post[] = [
     refs: [R.genomgang], noDrawing: true,
   },
   {
-    nr: '4.5', sec: '4', name: 'Underlag till bidragsansökan, Klimatklivet', q: 1, unit: 'post', t: 2, lvl: 'B',
-    basis: 'Tid bedömd: produktdata, egenkontroll och fakturaunderlag som föreningen behöver för ansökan.',
-    note: 'Föreningen söker bidraget själv.',
-    refs: [R.underlag, R.stod], noDrawing: true,
+    nr: '4.5', sec: '4', name: 'Underlag till bidragsansökan, Naturvårdsverket', q: 1, unit: 'post', t: 2, lvl: 'A',
+    basis: 'Ingår inte i beskrivningen. Tid bedömd för produktdata, egenkontroll och fakturaunderlag till ansökan.',
+    note: 'Underlaget anger inte vem som söker bidraget.',
+    refs: [R.underlag], noDrawing: true,
   },
   {
     nr: '5.1', sec: '5', name: 'Avfallshantering', q: 1, unit: 'post', t: 0.5, lvl: 'B',
@@ -258,7 +259,7 @@ const bundle: ProjectBundle = {
     {
       id: 'f-situation', kind: 'saknas', title: 'Situationsplan över parkeringen',
       desc: 'Stolparnas placering, avstånd till elcentralen och kabelvägar finns inte i underlaget. Kabellängder går inte att räkna.',
-      refs: [R.stolpar], posts: ['1.4', '3.2', '3.3'],
+      refs: [R.nyKabel], posts: ['1.4', '3.2', '3.3'],
     },
     {
       id: 'f-isolation', kind: 'saknas', title: 'Isolationsprotokoll för befintlig kabel',
@@ -277,12 +278,12 @@ const bundle: ProjectBundle = {
     },
     {
       id: 'f-moms', kind: 'notering', title: 'Beloppen i beskrivningen är inklusive moms',
-      desc: 'Föreningen betalar moms. Offerten anges därför inklusive moms.',
+      desc: 'Arbets- och materialkostnad anges inklusive moms.',
       refs: [R.kostnad], posts: [],
     },
     {
       id: 'f-bidrag', kind: 'notering', title: 'Bidraget är inte garanterat',
-      desc: 'Bidraget från Naturvårdsverket söks av föreningen. Om ansökan avslås betalar föreningen hela beloppet.',
+      desc: 'Offerten anger att projektet kan ge stöd från Naturvårdsverket, normalt 50 %. Stödet är inte beviljat.',
       refs: [R.stod], posts: ['4.5'],
     },
   ],
@@ -309,7 +310,7 @@ const bundle: ProjectBundle = {
     { id: 'k19', cat: 'Dokumentation', status: 'kalkyl', text: 'Gruppförteckning och märkning av samtliga laddpunkter.', refs: [R.markning], posts: ['4.2'] },
     { id: 'k20', cat: 'Dokumentation', status: 'kalkyl', text: 'Drifts- och användarinstruktioner för Hager Witty Pro.', refs: [R.instruktioner], posts: ['4.3'] },
     { id: 'k21', cat: 'Garanti', status: 'info', text: '2 års garanti på arbete samt tillverkarens garanti på material.', refs: [R.garanti] },
-    { id: 'k22', cat: 'Bidrag', status: 'kalkyl', text: 'Projektet kan ge investeringsstöd från Naturvårdsverket. Underlag till föreningens ansökan.', refs: [R.underlag], posts: ['4.5'] },
+    { id: 'k22', cat: 'Bidrag', status: 'kalkyl', text: 'Projektet kan ge investeringsstöd från Naturvårdsverket, normalt 50 % av totalkostnaden.', refs: [R.bidrag], posts: ['4.5'] },
     { id: 'k23', cat: 'Omfattning', status: 'kalkyl', text: 'Anläggningen levereras färdig, testad och klar för användning.', refs: [R.klar], posts: ['4.1'] },
   ],
 
@@ -323,8 +324,8 @@ const bundle: ProjectBundle = {
     { id: 'c7', label: 'Underlag till bidragsansökan', state: 'med', posts: ['4.5'], refs: [R.underlag] },
     { id: 'c8', label: 'Avfallshantering', state: 'med', posts: ['5.1'], refs: [R.mAvfall] },
     { id: 'c9', label: 'Ny laddcentral om brytarna inte ryms', state: 'utanfor', note: '+5–8 h', posts: ['3.5'], refs: [R.inkoppling] },
-    { id: 'c10', label: 'Grävning och återställning av mark', state: 'ingarej', refs: [R.nyKabel] },
-    { id: 'c11', label: 'Uppgradering av servis', state: 'ingarej', refs: [R.mLlm] },
+    { id: 'c10', label: 'Grävning och återställning av mark', state: 'ingarej', note: 'Nämns inte i beskrivningen. Ny kabeldragning vid behov ingår.', refs: [R.nyKabel] },
+    { id: 'c11', label: 'Uppgradering av servis', state: 'ingarej', note: 'Servis och huvudsäkring nämns inte i underlaget. Inkoppling sker i befintlig elcentral.', refs: [R.inkoppling] },
     { id: 'c12', label: 'Avtal med laddoperatör (CPO)', state: 'ingarej', refs: [R.mLlm] },
   ],
 
@@ -363,8 +364,8 @@ const bundle: ProjectBundle = {
         const dbl = i < 6
         return {
           id: `s${i + 1}`, lvl: 'B' as const,
-          cells: { stolpe: `S${i + 1}`, hallare: dbl ? 'Polebox 270 D, dubbel' : 'Polebox 270 S, enkel', boxar: dbl ? 2 : 1, mvu: dbl ? 2 : 1, kabel: 'Befintlig, mäts före montage' },
-          refs: [dbl ? R.m270D : R.m270S], posts: dbl ? ['1.3', '1.4', '3.3'] : ['1.2', '1.4', '3.3'],
+          cells: { stolpe: `S${i + 1}`, hallare: dbl ? 'Polebox 270 D, dubbel' : 'Polebox 270 S, enkel', boxar: dbl ? 2 : 1, mvu: dbl ? 2 : 1, kabel: 'Befintlig där möjligt, annars ny 5G10' },
+          refs: [dbl ? R.m270D : R.m270S, R.kablage], posts: dbl ? ['1.3', '1.4', '3.3'] : ['1.2', '1.4', '3.3'],
         }
       }),
     },
@@ -436,7 +437,7 @@ const bundle: ProjectBundle = {
     { k: 'name', label: 'Projekt', value: 'BRF Fågeln – laddboxar', src: R.mProjekt, srcLabel: 'Materiallista 198 · Märke' },
     { k: 'client', label: 'Beställare', value: 'BRF Fågeln', srcLabel: 'Mappens namn' },
     { k: 'kind', label: 'Arbete', value: 'Installation av 14 laddboxar på befintliga stolpar', src: R.omfattar, srcLabel: 'Offertbeskrivning s. 1' },
-    { k: 'deadline', label: 'Svar senast', value: '11 dec 2026', src: R.mForfallo, srcLabel: 'Materiallista 198 · Förfallodatum' },
+    { k: 'deadline', label: 'Offerten giltig till', value: '11 dec 2026', src: R.mForfallo, srcLabel: 'Materiallista 198 · Förfallodatum 11.12.2026' },
     { k: 'role', label: 'Er roll', value: 'Direkt mot beställaren', srcLabel: 'Bedömt: offerten ställs direkt till föreningen' },
   ],
 

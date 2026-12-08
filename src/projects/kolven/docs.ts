@@ -173,7 +173,7 @@ export const docs: Doc[] = [
     pages: pg([[R, 'Två flikar: anbudsformulär med optioner, arvoden och organisation, och riktpris per sju områden. Beloppen fylls i av anbudsgivaren.']]) },
   { id: 'bsb', name: 'Brandskyddsbeskrivning', short: 'BSB', group: 'Övriga', type: 'Brandskyddsbeskrivning', file: 'Bilhallen Kolven Brandskyddsbeskrivning FU (1).pdf', kind: 'pdf', view: 'page', relevant: true, pages: bsb },
   { id: 'omr', name: 'Definition av områden', short: 'Områden', group: 'Övriga', type: 'Områdesindelning', file: 'Definition av områden - Bilhallen Kolven (250519).pdf', kind: 'pdf', view: 'page', relevant: true,
-    pages: pg([[IMG, 'Plan med de sju riktprisområdena. Bilden saknar text, områdena är avlästa visuellt.']]) },
+    pages: pg([[IMG, 'Plan med riktprisområdena på bottenplanen. Bilden saknar text, områdena är avlästa visuellt.']]) },
   { id: 'miljo', name: 'Miljö- och materialinventering', short: 'Miljöinventering', group: 'Övriga', type: 'Miljöinventering', file: 'Miljö- Och materialinventering Bilhallen Kolven.pdf', kind: 'pdf', view: 'page', relevant: true, pages: miljo },
   { id: 'etapp', name: 'Utkast etappindelning', short: 'Etappindelning', group: 'Övriga', type: 'Etappindelning', file: 'Utkast etappindelning - Bilhallen Kolven (250519).pdf', kind: 'pdf', view: 'page', relevant: true, pages: etapp },
   ...aDocs.map((a): Doc => ({

@@ -1,4 +1,5 @@
 // Owner: U1. Layout: tab content (main) + Källpanel with splitter. Tabs are fixed file paths.
+import { useEffect } from 'react'
 import { useNavigate, useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import { ProjectProvider } from './context'
@@ -28,6 +29,9 @@ export default function ProjectShell() {
   const setSearch = useShellUi((s) => s.setSearch)
   const exportOpen = useShellUi((s) => s.exportOpen)
   const setExport = useShellUi((s) => s.setExport)
+  const setPeek = useShellUi((s) => s.setPanelPeek)
+  // an empty panel opened from the header belongs to Moment and Mängdunderlag only
+  useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (queued) return <QueuedCard id={queued.id} name={queued.name} files={queued.files} at={queued.at} />
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!tab || !(tab in TABS)) return <Navigate to={`/p/${id}/oversikt`} replace />

@@ -8,6 +8,7 @@ import { toggleReviewed } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { PostRow, gridRow } from './parts/mo-row'
 import { fmtH1, revWhen } from './parts/ov-shared'
+import { MoRooms, roomTable } from './parts/mo-rooms'
 
 // open sections survive tab switches (not reloads)
 const openMem = new Map<ProjectId, Set<string>>()
@@ -20,7 +21,6 @@ const LEGEND: [G, string, string][] = [
 ]
 const LEG_SM: [G, string, string] = ['x', 'Saknar mängd', '']
 const LEG_SP: [G, string, string] = ['ring', 'Förslag', '']
-const LEG_I: [G, string, string] = ['ring-dark', 'Satt av dig', '']
 
 function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>['calc'] }) {
   const c = { B: 0, RI: 0, A: 0, S: 0 }
@@ -36,6 +36,10 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 export default function Moment() {
   const { id, b, calc, st, sel, select } = useProject()
   const [q, setQ] = useState('')
+  const rumT = roomTable(b.tables)
+  const legend = [...LEGEND, LEG_SM, ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : [])]
+  const [view, setView] = useState<'sec' | 'room'>('sec')
+  const byRoom = !!rumT && view === 'room'
   const selNr = sel?.startsWith('p:') ? sel.slice(2) : null
   const selSec = sel?.startsWith('s:') ? sel.slice(2) : null
   const selPost = selNr ? b.posts.find((p) => p.nr === selNr) : undefined
@@ -92,21 +96,36 @@ export default function Moment() {
             <Search size={15} strokeWidth={1.6} />
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök post" aria-label="Sök post" data-testid="mo-search" style={{ border: 0, outline: 0, fontSize: 14, width: 150, background: 'transparent', color: 'var(--ink)' }} />
           </label>
-          <button className="btn" style={{ height: 38 }} onClick={() => setOpen(allOpen ? new Set() : new Set(sections.map((s) => s.k)))}>{allOpen ? 'Fäll ihop alla' : 'Fäll ut alla'}</button>
+          {rumT && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 3, height: 38, boxSizing: 'border-box', borderRadius: 999, background: 'var(--chip)' }}>
+              {([['sec', 'Per moment'], ['room', 'Per rum']] as const).map(([k, l]) => (
+                <button key={k} className="b" data-testid={`mo-view-${k}`} aria-pressed={view === k} onClick={() => setView(k)}
+                  style={{ height: 32, padding: '0 14px', borderRadius: 999, fontSize: 13.5, color: view === k ? 'var(--ink)' : 'var(--ink-2)', background: view === k ? '#fff' : undefined, boxShadow: view === k ? '0 1px 2px rgba(0,0,0,.06)' : undefined }}>{l}</button>
+              ))}
+            </span>
+          )}
+          {!byRoom && <button className="btn" style={{ height: 38 }} onClick={() => setOpen(allOpen ? new Set() : new Set(sections.map((s) => s.k)))}>{allOpen ? 'Fäll ihop alla' : 'Fäll ut alla'}</button>}
         </div>
       </div>
 
-      <div className="card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', margin: '0 0 12px', padding: '2px 4px' }}>
-        {[...LEGEND, ...(Object.values(calc.posts).some((c) => c.lvl === 'SM') ? [LEG_SM] : []), ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : []), LEG_I].map(([g, l]) => (
+      <div className="card" style={{ display: 'grid', gridTemplateColumns: `repeat(${legend.length},minmax(0,1fr)) auto`, margin: '0 0 12px', padding: '2px 4px', alignItems: 'center' }}>
+        {legend.map(([g, l]) => (
           <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '11px 14px', fontSize: 13.5, fontWeight: 500, whiteSpace: 'nowrap' }}>
             <span style={{ display: 'inline-flex', width: 12, justifyContent: 'center' }}><StatusGlyph kind={g} /></span>{l}
           </div>
         ))}
+        <div style={{ padding: '9px 14px', borderLeft: '1px solid var(--head)', fontSize: 12.5, lineHeight: 1.35 }}>
+          <span style={{ display: 'block', fontWeight: 500 }}>Tid per enhet</span>
+          <span style={{ display: 'block', color: 'var(--ink-2)' }}>estims schablon</span>
+        </div>
       </div>
 
+      {byRoom && rumT && <MoRooms t={rumT} />}
+
+      {!byRoom && <>
       <div className="card" style={{ overflow: 'hidden' }}>
         <div style={gridRow({ padding: '10px 16px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)', alignItems: 'center' })}>
-          <span>Nr</span><span>Post och källa</span><span style={{ textAlign: 'right' }}>Mängd</span><span style={{ textAlign: 'right' }}>Tid/enh</span><span style={{ textAlign: 'right' }}>Timmar</span><span style={{ paddingLeft: 6 }}>Säkerhet</span>
+          <span>Nr</span><span>Post och källa</span><span style={{ textAlign: 'right' }}>Mängd</span><span style={{ textAlign: 'right' }}>Timmar</span><span style={{ paddingLeft: 6 }}>Säkerhet</span>
         </div>
 
         {visible.map((s) => {
@@ -122,7 +141,7 @@ export default function Moment() {
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="2" aria-hidden style={{ transition: 'transform .15s', transform: `rotate(${isOpen ? 90 : 0}deg)`, flex: 'none' }}><path d="M9 6l6 6-6 6" /></svg>
                   <span className="mono" style={{ fontSize: 13, fontWeight: 500 }}>{s.k}</span>
                 </span>
-                <span style={{ gridColumn: 'span 3', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <span style={{ gridColumn: 'span 2', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <span className="ell" style={{ fontSize: 14, fontWeight: 500 }}>{s.name}</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', flex: 'none' }}>{filtering ? `${s.rows.length} av ` : ''}{plural(s.ps.length, 'post', 'poster')}</span>
@@ -161,7 +180,7 @@ export default function Moment() {
         {!filtering && (
           <div style={gridRow({ padding: '16px', alignItems: 'center' })} data-testid="mo-total">
             <span />
-            <span style={{ gridColumn: 'span 3', minWidth: 0 }}>
+            <span style={{ gridColumn: 'span 2', minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>Totalt</span>
             </span>
             <span className="num" style={{ textAlign: 'right', fontSize: 15, fontWeight: 500 }}>{fmtH(calc.total)} h</span>
@@ -174,7 +193,7 @@ export default function Moment() {
         <div className="card" style={{ overflow: 'hidden', marginTop: 16 }} data-testid="mo-options">
           <div style={{ ...gridRow({ padding: '14px 16px', alignItems: 'center', borderBottom: '1px solid var(--head)' }), background: 'var(--sechead)' }}>
             <span style={{ display: 'flex', justifyContent: 'center' }}><StatusGlyph kind="ring" /></span>
-            <span style={{ gridColumn: 'span 3', minWidth: 0 }}>
+            <span style={{ gridColumn: 'span 2', minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>Optioner, utanför totalen</span>
             </span>
             <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{fmtH1(optH)} h</span>
@@ -183,6 +202,7 @@ export default function Moment() {
           {optVisible.map((p) => <PostRow key={p.nr} p={p} open={selNr === p.nr} />)}
         </div>
       )}
+      </>}
     </main>
   )
 }

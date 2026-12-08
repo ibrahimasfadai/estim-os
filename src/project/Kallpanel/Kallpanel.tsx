@@ -8,12 +8,15 @@ import { Splitter, SPLIT_DEFAULT } from '../../viewers/Splitter'
 import { ContextCard, sectionRefs } from './ContextCard'
 import { SourceViewer, type ViewMode } from './SourceViewer'
 import { onRequest, takePending } from './bus'
+import { useShellUi } from '../../app/ui'
 
 export default function Kallpanel() {
   const { b, sel, target, select } = useProject()
   const panel = useStore((s) => s.ui.panel)
-  // the panel takes room only once something with a source is picked
-  const hidden = panel === 'closed' || (!sel && !target)
+  const peek = useShellUi((s) => s.panelPeek)
+  const setPeek = useShellUi((s) => s.setPanelPeek)
+  // the panel takes room once something with a source is picked, or when opened from the header
+  const hidden = panel === 'closed' || (!sel && !target && !peek)
   const split = useStore((s) => s.ui.split)
   const setUi = useStore((s) => s.setUi)
   const [full, setFull] = useState(false)
@@ -92,7 +95,7 @@ export default function Kallpanel() {
             {shown && (
               <button className="btn" data-testid="panel-fullscreen" onClick={() => setFull(true)} style={hb}><Maximize2 size={13} strokeWidth={1.6} />Helskärm</button>
             )}
-            <button className="ib" onClick={() => setUi({ panel: 'closed' })} aria-label="Dölj källpanelen" title="Dölj källpanelen" style={{ width: 32, height: 32, background: 'transparent' }}><X size={15} strokeWidth={1.6} /></button>
+            <button className="ib" onClick={() => { setUi({ panel: 'closed' }); setPeek(false) }} aria-label="Dölj källpanelen" title="Dölj källpanelen" style={{ width: 32, height: 32, background: 'transparent' }}><X size={15} strokeWidth={1.6} /></button>
           </span>
         </div>
         <div ref={body} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>

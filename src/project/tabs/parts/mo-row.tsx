@@ -12,7 +12,7 @@ import { LV } from '../../../ui/level'
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 
-export const GRID = '36px minmax(0,1fr) 86px 64px 66px 116px'
+export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
 export const gridRow = (extra: CSSProperties = {}): CSSProperties => ({ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'start', width: '100%', ...extra })
 
 export const fmtRate = (t: number) => { const v = Math.round(t * 1000) / 10; return (v < 0 ? '−' : '') + fmtNum(Math.abs(v), Number.isInteger(v) ? 0 : 1) }
@@ -82,15 +82,12 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
           )}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px' }}>
-          {qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.pctOf ? '' : p.unit}</span>
-        </span>
-        <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', color: 'var(--ink-2)' }}>
           {p.pctOf
             ? (p.editableRate
               ? <NumInput value={Math.round(c.t * 1000) / 10} format={(v) => fmtNum(v, Number.isInteger(v) ? 0 : 1)} width={42} suffix="%" testId={`rate-${p.nr}`} label={`Andel för ${p.nr}`}
                   onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v / 100 })} style={{ height: 28, marginTop: -5 }} />
               : `${fmtRate(c.t)} %`)
-            : p.lvl === 'EXT' ? '–' : `${fmtT(c.t)} h`}
+            : <>{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
         <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} title={L.hint} /></span>

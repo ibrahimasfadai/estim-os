@@ -31,13 +31,19 @@ export default function Header() {
   const setUi = useStore((s) => s.setUi)
   const setSearch = useShellUi((s) => s.setSearch)
   const setExport = useShellUi((s) => s.setExport)
+  const peek = useShellUi((s) => s.panelPeek)
+  const setPeek = useShellUi((s) => s.setPanelPeek)
 
   const q = w.kind === 'project' && !pid ? queued.find((x) => x.id === w.id) : undefined
   if (w.kind === 'project' && !pid && !q) return null
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' ? '' : w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
-  // the panel closes with its own ×; the header only offers to bring it back for the current pick
-  const showPanelBtn = !!pid && w.kind === 'project' && panel === 'closed' && !!new URLSearchParams(loc.search).get('sel')
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
+  const picked = !!new URLSearchParams(loc.search).get('sel')
+  const panelShown = panel !== 'closed' && (picked || peek)
+  // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
+  const panelTab = w.kind === 'project' && (w.tab === 'moment' || w.tab === 'mangder')
+  const showPanelBtn = !!pid && w.kind === 'project' && (panelTab || (panel === 'closed' && picked))
+  const togglePanel = () => { if (panelShown) { setUi({ panel: 'closed' }); setPeek(false) } else { setUi({ panel: 'open' }); setPeek(true) } }
 
   return (
     <header style={{ padding: '24px 28px 0' }}>
@@ -45,10 +51,11 @@ export default function Header() {
         <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, minHeight: 40 }}>
           {title ? (
             <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
-          ) : w.kind === 'home' ? null : (
+          ) : (
             <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
           )}
           {q && <Pill text="I kö" />}
+          {pid && b && <Pill text={b.meta.status} kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
           {pid && (
@@ -62,12 +69,12 @@ export default function Header() {
             </button>
           )}
           {showPanelBtn && (
-            <button className="btn" data-testid="panel-toggle" onClick={() => setUi({ panel: 'open' })}>
-              <PanelRight size={15} strokeWidth={SW} />Visa källpanel
+            <button className="btn" data-testid="panel-toggle" aria-pressed={panelShown} onClick={togglePanel}>
+              <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
             </button>
           )}
           {w.kind === 'list' && (
-            <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/') }}>
+            <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/nytt') }}>
               <Plus size={15} strokeWidth={2} />Nytt projekt
             </button>
           )}

@@ -28,11 +28,11 @@ export default function Upload() {
   const countLine = t ? [filesWord(t.files), t.pages ? pagesWord(t.pages) : '', t.lists ? `${t.lists} ${t.lists === 1 ? 'Excel' : 'Excel-filer'}` : ''].filter(Boolean).join(' · ') : ''
 
   return (
-    <div style={{ padding: '7vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: 600, display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <DropZone onAccepted={() => setMore(false)} />
         {pending && rows.length > 0 && (
-          <section className="card" style={{ padding: '22px 26px 24px', animation: 'fadeIn .25s ease both' }}>
+          <section className="glass" style={{ padding: '22px 26px 24px', animation: 'fadeIn .25s ease both' }}>
             {pending.folder && <div className="ell" style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>{pending.folder}</div>}
             <div className="num" style={{ fontSize: 13.5, color: 'var(--ink-2)', marginTop: pending.folder ? 3 : 0 }}>
               {pending.zip ? `${pending.zip} · ` : ''}{countLine}

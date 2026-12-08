@@ -28,8 +28,8 @@ export default function Sidebar() {
     padding: full ? '0 12px' : 0, justifyContent: full ? 'flex-start' : 'center',
     background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)', transition: 'background .12s',
   })
-  const newProject = () => { useUpload.getState().setPending(null); nav('/') }
-  const onNew = w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading'
+  const newProject = () => { useUpload.getState().setPending(null); nav('/nytt') }
+  const onNew = w.kind === 'upload' || w.kind === 'reading'
 
   return (
     <nav aria-label="Huvudmeny" className="tabs" style={{
@@ -40,8 +40,7 @@ export default function Sidebar() {
       <div style={{ display: 'flex', flexDirection: full ? 'row' : 'column', alignItems: 'center', gap: full ? 0 : 12, justifyContent: full ? 'space-between' : 'center', padding: '4px 4px 16px', flex: 'none' }}>
         {full ? (
           <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
-            <img src="/brand/stadium-el.png" alt="Stadium EL" width={128} height={18} style={{ display: 'block', width: 128, height: 'auto' }} />
-            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-2)', marginTop: 5 }}>Koncernkonto · estim</span>
+            <img src="/brand/stadium-el.png" alt="Stadium EL" width={120} height={17} style={{ display: 'block', width: 120, height: 'auto' }} />
           </button>
         ) : (
           <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>SE</button>

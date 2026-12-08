@@ -7,9 +7,12 @@ import { useStore } from '../state/store'
 import { useBundles, useSymCounts, totalHours } from '../app/data'
 import { filesWord } from '../app/upload'
 import { fmtDate, fmtH } from '../lib/format'
-import type { ProjectId } from '../types/bundle'
+import type { ProjectBundle, ProjectId } from '../types/bundle'
 
-const GRID = 'minmax(220px,2.2fr) minmax(150px,1.3fr) 150px 110px 150px 36px'
+const GRID = 'minmax(220px,2.2fr) minmax(150px,1.3fr) 140px 170px 110px 140px 36px'
+
+/** What is left to complete before the tender: missing documents, conflicts and krav without a post. */
+const openItems = (b: ProjectBundle) => b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => k.status === 'fraga').length
 
 export default function ProjectList() {
   const nav = useNavigate()
@@ -39,7 +42,7 @@ export default function ProjectList() {
     <div style={{ padding: '22px 28px 64px', width: '100%' }}>
       <div className="card" style={{ overflow: 'hidden' }}>
         <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '12px 22px', borderBottom: '1px solid var(--head)' }}>
-          <span style={head}>Projekt</span><span style={head}>Kund</span><span style={head}>Status</span>
+          <span style={head}>Projekt</span><span style={head}>Kund</span><span style={head}>Status</span><span style={head}>Komplettera</span>
           <span style={{ ...head, textAlign: 'right' }}>Beräknat</span><span style={head}>Sista anbudsdag</span><span />
         </div>
         {added.map((id) => {
@@ -58,9 +61,12 @@ export default function ProjectList() {
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
                   <StatusGlyph kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />{b.meta.status}
                 </span>
+                <span className="num" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, whiteSpace: 'nowrap' }}>
+                  {openItems(b) ? <><StatusGlyph kind="x" />{openItems(b)} att komplettera</> : <><StatusGlyph kind="check" />Klart</>}
+                </span>
                 <span className="num" style={{ fontSize: 15, textAlign: 'right' }}>{h != null ? `${fmtH(h)} h` : <Skel w={56} />}</span>
                 <span className="num" style={{ fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
-              </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={56} right /><Skel w={80} /></>}
+              </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={110} /><Skel w={56} right /><Skel w={80} /></>}
               <button className="ib hov-show" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name, queued: false }) }}
                 style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
                 <Trash2 size={15} strokeWidth={1.6} />
@@ -79,7 +85,7 @@ export default function ProjectList() {
               </span>
               <span />
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)' }}><StatusGlyph kind="ring" />I kö</span>
-              <span /><span />
+              <span /><span /><span />
               <button className="ib hov-show" aria-label={`Ta bort ${q.name}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); setAsk({ id: q.id, name: q.name, queued: true }) }}
                 style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
                 <Trash2 size={15} strokeWidth={1.6} />

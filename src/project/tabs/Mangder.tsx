@@ -4,6 +4,8 @@ import { MAIN } from './parts/an-ui'
 import { MaSymbols } from './parts/ma-sym'
 import { MaTable } from './parts/ma-table'
 import { MaTypes, typeCounts } from './parts/ma-types'
+import { MaQty, MaRecon, countFlags } from './parts/ma-qty'
+import { roomTable } from './parts/mo-rooms'
 
 export default function Mangder() {
   const { b, sym } = useProject()
@@ -13,11 +15,20 @@ export default function Mangder() {
     const ds = new Set(t.rows.flatMap((r) => (r.refs ?? []).filter((x) => x.sym).map((x) => x.d)))
     return ds.size === 1 && t.rows.every((r) => r.refs?.some((x) => x.sym)) ? [...ds][0] : null
   }
-  const tables = b.tables.filter((t) => { const d = symDoc(t); return !(d && sym[d]?.boxes.length) })
-  const empty = !hasSym && tables.length === 0
+  // the room table is shown as "Mängder", with the count conflicts under it
+  const rum = roomTable(b.tables)
+  const recon = rum ? countFlags(b.flags) : []
+  const tables = b.tables.filter((t) => t !== rum).filter((t) => { const d = symDoc(t); return !(d && sym[d]?.boxes.length) })
+  const empty = !hasSym && tables.length === 0 && !rum
   return (
     <div style={MAIN}>
       <MaSymbols />
+      {rum && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
+          <MaQty t={rum} />
+          {recon.length > 0 && <MaRecon flags={recon} />}
+        </div>
+      )}
       {tables.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {tables.map((t) => {

@@ -5,7 +5,7 @@ import { fmtH } from '../../lib/format'
 import { setOverride, useStore } from '../../state/store'
 import { toast } from '../../export/download'
 import { NumInput } from './parts/mo-input'
-import { crewSpan, fmtH1, fmtQ } from './parts/ov-shared'
+import { fmtH1, fmtQ } from './parts/ov-shared'
 import { fmtRate } from './parts/mo-row'
 
 function Stepper({ value, step, min, max, onSet, testId, label, unit, dec }: { value: number; step: number; min?: number; max?: number; onSet: (v: number) => void; testId: string; label: string; unit?: string; dec: number }) {
@@ -34,7 +34,6 @@ export default function Installningar() {
         <div className="card" style={{ padding: '16px 20px', display: 'flex', flexWrap: 'wrap', gap: '8px 24px', alignItems: 'baseline' }}>
           <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>Timmar totalt</span>
           <span className="num" data-testid="in-total" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em' }}>{fmtH(calc.total)} h</span>
-          <span className="num" style={{ fontSize: 14, color: 'var(--ink-2)' }}>≈ {crewSpan(calc, calc.mont).n} {crewSpan(calc, calc.mont).unit} med {calc.mont} {calc.mont === 1 ? 'montör' : 'montörer'}</span>
         </div>
 
         <h2 style={{ margin: '24px 2px 8px', fontSize: 15, fontWeight: 500 }}>Prislista</h2>

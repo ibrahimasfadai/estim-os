@@ -3,11 +3,14 @@ import { useMemo, useState } from 'react'
 import { useProject } from '../context'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph, type KravStatus } from './parts/kr-status'
+import { kravMotKalkyl } from './parts/kr-mot'
+import { refLabel } from '../../lib/refs'
 
 const CHIPS: ['all' | KravStatus, string][] = [['fraga', 'Utan post i kalkylen'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', 'Utan kostnad'], ['all', 'Alla']]
 
 export default function Krav() {
-  const { b, sel, select, doc } = useProject()
+  const { b, calc, sel, select, doc } = useProject()
+  const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
   const [flt, setFlt] = useState<'all' | KravStatus>(() => (all.some((k) => k.status === 'fraga') ? 'fraga' : 'all'))
@@ -23,11 +26,52 @@ export default function Krav() {
 
   return (
     <div style={MAIN}>
+      {kmot.rows.length > 0 && (
+        <section aria-labelledby="kmotH" className="card" data-testid="krav-mot" style={{ overflow: 'hidden', marginBottom: 14 }}>
+          <div style={{ padding: '20px 22px 14px' }}>
+            <h2 id="kmotH" style={{ margin: 0, fontSize: 20, fontWeight: 300, letterSpacing: '-0.01em', color: 'var(--ink)' }}>Krav mot <span style={{ fontWeight: 500 }}>kalkylen</span></h2>
+            <div className="num" style={{ fontSize: 13, color: 'var(--ink-2)', marginTop: 5 }}>{kmot.sub} · <span style={{ color: 'var(--ink)' }}>{kmot.title}</span></div>
+          </div>
+          {kmot.rows.map((r, i) => (
+            <div key={i} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.5fr) minmax(170px,1fr) 108px', gap: '10px 20px', alignItems: 'start', padding: '14px 22px', borderTop: '1px solid var(--row)' }}>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 10px', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-2)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--chip)', color: 'var(--ink)' }}>{r.kind}</span>
+                  {r.ref && <button className="b num" onClick={() => select('k:' + r.kravId, r.ref!)} style={{ color: 'var(--ink-2)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{refLabel(r.ref, (d) => doc(d)?.short ?? d)}</button>}
+                </span>
+                <button className="b" onClick={() => select('k:' + r.kravId)} style={{ display: 'block', width: '100%', marginTop: 6, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink)', textAlign: 'left' }}>{r.krav}</button>
+              </span>
+              <span style={{ minWidth: 0, fontSize: 13, lineHeight: 1.5 }}>
+                <button className="b" onClick={() => r.nr && select('p:' + r.nr)} style={{ display: 'flex', gap: 6, alignItems: 'baseline', color: 'var(--ink)', textAlign: 'left' }}>{r.nr && <span className="num" style={{ color: 'var(--ink-2)' }}>{r.nr}</span>}<span>{r.post}</span></button>
+                <span className="num" style={{ display: 'block', color: 'var(--ink-2)', marginTop: 3 }}>Kravet: {r.exp}</span>
+                <span className="num" style={{ display: 'block', color: 'var(--ink-2)' }}>Kalkylen: <span style={{ color: 'var(--ink)' }}>{r.got}</span></span>
+              </span>
+              <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, textAlign: 'right' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, whiteSpace: 'nowrap', color: r.ok ? 'var(--B-fg)' : '#A35F50' }}><span style={{ width: 9, height: 9, borderRadius: '50%', background: r.ok ? '#5E8A70' : '#D39484' }} />{r.ok ? 'Stämmer' : 'Avviker'}</span>
+                <span style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.4 }}>{r.msg}</span>
+              </span>
+            </div>
+          ))}
+          {counts.fraga > 0 && (
+            <button className="b hov" onClick={() => setFlt('fraga')} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '13px 22px', borderTop: '1px solid var(--row)', fontSize: 13, color: 'var(--ink)', textAlign: 'left' }}>
+              <span style={{ width: 16, height: 16, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.4px #D39484', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#A35F50', flex: 'none' }}>!</span>
+              <span className="num">{counts.fraga} krav saknar egen post och kan påverka priset</span>
+              <span style={{ color: 'var(--arrow)', marginLeft: 'auto' }}>Visa →</span>
+            </button>
+          )}
+        </section>
+      )}
       <div className="card" style={{ padding: '18px 20px 20px', marginBottom: 16 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 24px', alignItems: 'baseline' }}>
           <span className="num" style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{all.length} {b.copy.kravTitle ?? (oneDoc ? `krav i ${oneDoc.short}` : 'krav i underlaget')}</span>
           <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{counts.kalkyl} kopplade</span>
         </div>
+        {b.kravNotRead && b.kravNotRead.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13.5, color: 'var(--ink)' }}>
+            <span aria-hidden style={{ display: 'inline-block', width: 9, height: 9, flex: 'none', background: 'linear-gradient(45deg,transparent 41%,#B9705F 41%,#B9705F 59%,transparent 59%),linear-gradient(-45deg,transparent 41%,#B9705F 41%,#B9705F 59%,transparent 59%)' }} />
+            <span>Inte genomgångna för krav: {b.kravNotRead.join(', ')}</span>
+          </div>
+        )}
         {all.length > 0 && (
           <div style={{ height: 4, borderRadius: 999, background: 'rgba(0,0,0,.06)', overflow: 'hidden', marginTop: 16 }}>
             <div style={{ height: '100%', width: `${Math.round((counts.kalkyl / all.length) * 100)}%`, background: 'rgba(23,22,43,.62)', borderRadius: 999 }} />

@@ -95,5 +95,5 @@ for (const p of posts) {
 }
 const opt = (nr: string) => { const p = posts.find((x) => x.nr === nr)!; return Math.round((p.q ?? 0) * p.t) }
 
-const bundle: ProjectBundle = { ...base, elOrd, anbud: anbudSpec(areaHours, opt('A'), opt('B')) }
+const bundle: ProjectBundle = { ...base, elOrd, kravSrc: 'i beskrivningen', anbud: anbudSpec(areaHours, opt('A'), opt('B')) }
 export default bundle

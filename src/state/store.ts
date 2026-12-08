@@ -14,6 +14,7 @@ export interface ProjState {
   accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
+  pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
 }
 export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} })

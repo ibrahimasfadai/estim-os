@@ -12,7 +12,7 @@ export function MomentsCard() {
   return (
     <section aria-labelledby="momH" className="card soft" style={{ padding: '26px 30px 14px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
-        <H3 id="momH">Granska</H3>
+        <H3 id="momH">Moment</H3>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', fontSize: 13, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
           {used.map((k) => <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Dot c={SEG_COLOR[k]} />{SEG_LABEL[k][0]}</span>)}
         </div>

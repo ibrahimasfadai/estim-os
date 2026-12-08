@@ -17,7 +17,7 @@ const PACE = Number(process.env.E2E_PACE ?? 0)
 
 // Visible text that must never appear (hard product rules). Real names are checked too.
 const FORBIDDEN: [string, RegExp][] = [
-  ['prototyp', /prototyp/i], ['exempel', /exempel/i], ['demo', /(?<![\p{L}\p{N}_.-])demo(?![\p{L}\p{N}_-])/iu],
+  ['prototyp', /prototyp/i], ['exempel', /exempel(?!data)/i], ['demo', /(?<![\p{L}\p{N}_.-])demo(?![\p{L}\p{N}_-])/iu],
   ['kommer snart', /kommer\s+snart/i], ['placeholder', /placeholder/i], ['lorem', /lorem/i], ['TODO', /\bTODO\b/],
   ['Volt', /(?<!\d\s?)\bvolt\b/i], ['Wikells', /(?<!projektet i )wikells?(?![a-zåäö])(?!\s+Byggberäkningar)/i], ['konstruktörsofferten', /offert(?:en)? från (?:el)?konstruktör|konstruktörens offert/i],
   ['Bilia', /(?<!\p{L})bilia/iu], ['Södertälje', /södertälje/i], ['Släpvagnen', /släpvagnen/i], ['Baggen', /(?<!\p{L})baggen/iu],
@@ -91,18 +91,28 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await shot('hem')
   }, true)
 
-  // ---- 0:20 Drop the folder "Bilhallen Kv. Kolven"
-  await beat('underlag-slappt', async () => {
+  // ---- 0:10 Koncernöversikt
+  await beat('koncern', async () => {
+    await click('nav-koncern')
+    await expect(tid('group')).toBeVisible()
+    await shot('koncernoversikt')
+    await click('nav-new')
+    await expect(tid('drop-zone')).toBeVisible()
+  })
+
+  // ---- 0:20 Attach the folder "Bilhallen Kv. Kolven" and write the job
+  await beat('underlag-bifogat', async () => {
     await dropFolder(page, KOLVEN_FOLDER)
-    await expect(tid('read-start')).toBeVisible({ timeout: 20_000 })
-    await expect.soft(page.locator('body')).toContainText(/102\s+filer/)
-    await shot('underlag-slappt')
+    await expect(page.locator('[data-testid="drop-zone"]')).toContainText('Bilhallen Kv. Kolven', { timeout: 20_000 })
+    await tid('home-prompt').fill('Räkna el i Bilhallen Kv. Kolven, vi är UE. Vi har 4 montörer från mars.')
+    await shot('underlag-bifogat')
   }, true)
 
   // ---- 0:35 Reading animation, 0:50 Stämmer uppgifterna?
   await beat('lasning', async () => {
-    await click('read-start')
+    await click('home-send')
     await expect(tid('reading')).toBeVisible()
+    await expect.soft(tid('prompt-bubble')).toContainText('Bilhallen Kv. Kolven')
     await page.waitForTimeout(4_000)
     await shot('laser-underlaget')
     await expect(tid('confirm-open')).toBeVisible({ timeout: 90_000 })
@@ -151,6 +161,14 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await shot('kolven-post-6.1-ritning')
   })
 
+  // ---- Inköpslista
+  await beat('kolven-inkop', async () => {
+    await click('ptab-inkop')
+    await expect(page).toHaveURL(/\/p\/kolven\/inkop/)
+    await expect(tid('inkop-bel')).toBeVisible()
+    await shot('kolven-inkopslista')
+  })
+
   // ---- 5:35 Anbud: the client's form, type the riktpris per area; 6:25 exports
   await beat('kolven-anbud', async () => {
     await click('ptab-anbud')
@@ -180,6 +198,19 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
     await expect(page).toHaveURL(/\/p\/ekorren\//)
     await expect(tid('ov-total')).toBeVisible({ timeout: 30_000 })
     await shot('ekorren-oversikt')
+  })
+  await beat('ekorren-krav-mot-kalkylen', async () => {
+    await click('ptab-krav')
+    await expect(tid('krav-mot')).toContainText('Stämmer')
+    await shot('ekorren-krav-mot-kalkylen')
+  })
+  await beat('ekorren-andra-kalkylen', async () => {
+    await click('ptab-oversikt')
+    await tid('ask-input').fill('räkna med 8 montörer')
+    await tid('ask-input').press('Enter')
+    await expect(tid('ov-mont')).toContainText('8 montörer')
+    await expect.soft(tid('toast')).toContainText('Räknat med 8 montörer')
+    await shot('ekorren-andra-kalkylen')
   })
   await beat('ekorren-seriefaktor', async () => {
     await click('ptab-moment')

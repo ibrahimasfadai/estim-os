@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import Shell from './Shell'
 import Home from '../screens/Home'
 import ProjectList from '../screens/ProjectList'
+import Group from '../screens/Group'
 import Upload from '../screens/Upload'
 import Reading from '../screens/Reading'
 import ProjectShell from '../project/ProjectShell'
@@ -13,6 +14,7 @@ export default function App() {
       <Routes>
         <Route element={<Shell />}>
           <Route path="/" element={<Home />} />
+          <Route path="/koncern" element={<Group />} />
           <Route path="/projekt" element={<ProjectList />} />
           <Route path="/nytt" element={<Upload />} />
           <Route path="/nytt/las" element={<Reading />} />

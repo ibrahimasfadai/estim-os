@@ -208,6 +208,7 @@ function KnownRead({ p, id }: { p: Pending; id: ProjectId }) {
 
   return (
     <div data-testid="reading" style={{ padding: '28px 24px 80px', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+      {p.prompt && <Bubble text={p.prompt} />}
       <section className="card" aria-live="polite" style={{ ...cardStyle, padding: '28px 32px 22px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
           <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{b ? head : 'Packar upp'}</h2>
@@ -239,6 +240,15 @@ function KnownRead({ p, id }: { p: Pending; id: ProjectId }) {
   )
 }
 
+/** What the estimator wrote on the start page, as a chat bubble above the reading. */
+function Bubble({ text }: { text: string }) {
+  return (
+    <div style={{ width: '100%', maxWidth: 680, display: 'flex', justifyContent: 'flex-end' }}>
+      <div data-testid="prompt-bubble" style={{ maxWidth: 520, background: '#F3F2EF', borderRadius: '20px 20px 6px 20px', padding: '12px 16px', fontSize: 14, lineHeight: 1.5, color: 'var(--ink)' }}>{text}</div>
+    </div>
+  )
+}
+
 // ---------- an unknown folder ----------
 
 function UnknownRead({ p }: { p: Pending }) {
@@ -266,6 +276,7 @@ function UnknownRead({ p }: { p: Pending }) {
 
   return (
     <div data-testid="reading" style={{ padding: '28px 24px 80px', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+      {p.prompt && <Bubble text={p.prompt} />}
       <section className="card" aria-live="polite" style={{ ...cardStyle, padding: '28px 32px 22px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
           <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{head}</h2>

@@ -122,6 +122,14 @@ const weekFields: AnbudField[] = [
 
 const bundle: ProjectBundle = {
   elOrd,
+  counts: COUNTS,
+  kravSrc: 'ur el-beskrivningen',
+  kravNotRead: ['Administrativa föreskrifter', 'Rambeskrivning bygg och VVS'],
+  brands: [
+    { match: 'vägguttag|bänkuttag|städuttag', name: 'ELKO eller Schneider', ref: { d: 'el', p: 26 }, eq: { d: 'el', p: 6 } },
+    { match: 'dimmer|strömställ', name: 'ELKO eller Schneider', ref: { d: 'el', p: 25 }, eq: { d: 'el', p: 6 } },
+  ],
+  brandEq: { d: 'af', p: 7 },
   meta: {
     id: 'ekorren',
     name: 'Kv. Ekorren – stambyte',

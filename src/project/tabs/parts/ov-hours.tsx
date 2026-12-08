@@ -2,7 +2,7 @@
 import { useProject } from '../../context'
 import { setSetting } from '../../../state/store'
 import { fmtH, plural } from '../../../lib/format'
-import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, fmtH1, useGoTab } from './ov-shared'
+import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
@@ -14,6 +14,10 @@ export function HoursCard() {
   const nextRev = secKeys.find((k) => !st.reviewed[k])
   const opts = calc.options.map((nr) => b.posts.find((p) => p.nr === nr)!).filter(Boolean)
   const optLetters = opts.map((p) => p.option).filter(Boolean) as string[]
+  const nT = b.posts.filter((p) => p.unit !== '%' && !p.outside && p.t > 0 && (calc.posts[p.nr]?.q ?? 0) > 0).length
+  const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
+  const kpi = b.meta.kpi
+  const tLine = `Tider per enhet: estims schablon för ${nT} poster` + (ser ? (ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : ` · ingen serieeffekt${kpi && kpiUnit(kpi.label) === 'lgh' ? ` för ${kpi.count} lika lägenheter` : ''}`) : '')
   const optTxt = optLetters.length ? (optLetters.length === 1 ? `Option ${optLetters[0]}` : `Optioner ${optLetters.slice(0, -1).join(', ')} och ${optLetters[optLetters.length - 1]}`) : plural(opts.length, 'post', 'poster')
 
   return (
@@ -39,6 +43,10 @@ export function HoursCard() {
           : <span style={{ fontSize: 13.5, color: 'var(--B-fg)', whiteSpace: 'nowrap' }}>Alla moment granskade</span>}
       </div>
 
+      <button className="b" data-testid="ov-tline" onClick={() => go('installningar')} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', textAlign: 'left', minHeight: 28 }}>
+        <span className="num">{tLine}</span><span style={{ color: 'var(--ink)', marginLeft: 'auto', whiteSpace: 'nowrap' }}>Justera <Arrow /></span>
+      </button>
+
       {(opts.length > 0 || calc.missing.length > 0) && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 16 }}>
           {opts.length > 0 && (
@@ -59,35 +67,37 @@ export function HoursCard() {
   )
 }
 
-export function CrewCard() {
+/** First card on Översikt: time on site with the crew stepper, and what is missing in the documents. */
+export function TimeCard() {
   const { b, calc, id } = useProject()
   const setting = b.settings.flatMap((g) => g.items).find((x) => x.id === 'mont')
   const min = setting?.min ?? 1, max = setting?.max ?? 40
   const mont = calc.mont
   const set = (v: number) => setSetting(id, 'mont', Math.max(min, Math.min(max, v)))
-  const span = (m: number) => crewSpan(calc, m)
-  const alts = [mont - 2, mont, mont + 2].filter((m) => m >= min && m <= max)
+  const span = crewSpan(calc, mont)
+  const n = (k: string) => b.flags.filter((f) => f.kind === k).length
+  const rows: [string, number][] = [['Handlingar som saknas', n('saknas')], ['Uppgifter som går isär', n('motstrid')], ['Krav utan post', b.krav.filter((k) => k.status === 'fraga').length]]
+  const ib = { width: 30, height: 30, borderRadius: 999, background: 'var(--chip)', color: 'var(--ink-2)', fontSize: 16, textAlign: 'center' as const }
   return (
-    <section aria-label="Bemanning och tidplan" className="card soft" style={{ padding: '26px 28px', height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-        <span data-testid="ov-weeks"><Big n={`≈ ${span(mont).n}`} unit={span(mont).unit} size={88} unitSize={28} ls="-0.04em" /></span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderRadius: 999, background: '#fff', padding: 3, flex: 'none' }}>
-          <button className="b" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={{ width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', textAlign: 'center', fontSize: 17 }}>−</button>
-          <span className="num" data-testid="ov-mont" style={{ padding: '0 6px', fontSize: 14.5, whiteSpace: 'nowrap' }}>{plural(mont, 'montör', 'montörer')}</span>
-          <button className="b" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={{ width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', textAlign: 'center', fontSize: 17 }}>+</button>
-        </span>
-      </div>
-      <div style={{ marginTop: 'auto', paddingTop: 24 }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {alts.map((m) => {
-            const on = m === mont
-            return (
-              <button key={m} className="b" onClick={() => set(m)} aria-pressed={on} style={{ display: 'flex', flexDirection: 'column', gap: 2, borderRadius: 14, padding: '10px 14px', minWidth: 104, background: on ? '#fff' : '#ECEBE7', boxShadow: on ? 'inset 0 0 0 1.5px var(--ink)' : 'none', fontSize: 13, color: 'var(--ink-2)' }}>
-                <span>{plural(m, 'montör', 'montörer')}</span>
-                <span className="num" style={{ fontSize: 22, fontWeight: 200, color: 'var(--ink)' }}>{span(m).n} {span(m).short}</span>
-              </button>
-            )
-          })}
+    <section aria-label="Tid, underlag och utskick" className="card" style={{ padding: '6px 28px 18px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))' }}>
+        <div style={{ padding: '18px 20px 4px 0' }}>
+          <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>Tid på plats</div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 8 }}>
+            <span className="num" data-testid="ov-weeks" style={{ fontSize: 30, fontWeight: 300, letterSpacing: '-0.02em' }}>≈ {span.n}</span>
+            <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>{span.unit}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
+            <button className="b hovp" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={ib}>−</button>
+            <span className="num" data-testid="ov-mont" style={{ fontSize: 13.5 }}>{plural(mont, 'montör', 'montörer')} · {fmtH(calc.total)} h</span>
+            <button className="b hovp" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={ib}>+</button>
+          </div>
+        </div>
+        <div style={{ padding: '18px 20px 4px', borderLeft: '1px solid var(--line)' }}>
+          <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>Underlaget</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10, fontSize: 13.5 }}>
+            {rows.map(([l, v]) => <span key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}><span>{l}</span><span className="num">{v}</span></span>)}
+          </div>
         </div>
       </div>
     </section>

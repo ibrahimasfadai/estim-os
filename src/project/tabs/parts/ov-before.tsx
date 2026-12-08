@@ -19,7 +19,7 @@ export function BeforeCard() {
   const pct = (h: number) => Math.max(1, Math.round((h / Math.max(1, calc.total)) * 100))
   return (
     <section aria-labelledby="befH" className="card" style={{ padding: '26px 30px 14px' }}>
-      <H3 id="befH">Antaganden</H3>
+      <H3 id="befH">Inte i underlaget</H3>
       <div style={{ marginTop: 10 }}>
         {rows.map((p, i) => {
           const c = calc.posts[p.nr]

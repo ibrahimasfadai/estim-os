@@ -4,6 +4,7 @@ import { isProjectId } from '../projects'
 import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
+import { AskBar } from './AskBar'
 import { useShellUi } from '../app/ui'
 import { useStore } from '../state/store'
 import { fmtDate } from '../lib/format'
@@ -14,10 +15,11 @@ import Installningar from './tabs/Installningar'
 import Underlag from './tabs/Underlag'
 import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
+import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
 import Kallpanel from './Kallpanel/Kallpanel'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
@@ -34,9 +36,10 @@ export default function ProjectShell() {
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>
       <div style={{ display: 'flex', alignItems: 'flex-start', flex: 1, minWidth: 0 }}>
-        <div key={tab} style={{ flex: '999 1 760px', minWidth: 0, animation: 'fadeIn .18s ease both' }}><T /></div>
+        <div key={tab} style={{ flex: '999 1 760px', minWidth: 0, paddingBottom: 40, animation: 'fadeIn .18s ease both' }}><T /></div>
         <Kallpanel />
       </div>
+      <AskBar />
       <SearchModal open={searchOpen} onClose={() => setSearch(false)} />
       <ExportDialog open={exportOpen} onClose={() => setExport(false)} />
     </ProjectProvider>

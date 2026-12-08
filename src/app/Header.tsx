@@ -36,7 +36,7 @@ export default function Header() {
   const q = w.kind === 'project' && !pid ? queued.find((x) => x.id === w.id) : undefined
   if (w.kind === 'project' && !pid && !q) return null
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' ? '' : w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
   // the panel closes with its own ×; the header only offers to bring it back for the current pick
   const showPanelBtn = !!pid && w.kind === 'project' && panel === 'closed' && !!new URLSearchParams(loc.search).get('sel')
 
@@ -46,7 +46,7 @@ export default function Header() {
         <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, minHeight: 40 }}>
           {title ? (
             <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
-          ) : (
+          ) : w.kind === 'home' ? null : (
             <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
           )}
           {q && <Pill text="I kö" />}

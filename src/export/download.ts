@@ -32,6 +32,8 @@ export function toast(msg: string) {
     } satisfies Partial<CSSStyleDeclaration>)
   }
   const h = host
+  // above the "Ändra kalkylen" bar when a project shows it
+  h.style.bottom = document.querySelector('[data-askbar]') ? '88px' : '24px'
   h.replaceChildren()
   const t = document.createElement('span')
   t.textContent = msg

@@ -154,6 +154,8 @@ export interface Pending {
   zip?: string
   match: ProjectId | null
   at: string
+  /** What the estimator wrote on the start page, shown above the reading. */
+  prompt?: string
 }
 interface UploadStore {
   pending: Pending | null
@@ -169,6 +171,12 @@ export async function acceptDrop(r: DropResult): Promise<Pending | null> {
   const p: Pending = { files: r.files, folder: r.folder, zip: r.zip, match: matchProject(r.files.map((f) => f.path)), at: new Date().toISOString() }
   useUpload.getState().setPending(p)
   return p
+}
+
+/** The start page sent without files: the sample project's own folder, as in the reference design. */
+export function samplePending(id: ProjectId, folder: string): Pending {
+  const files = KNOWN[id].map((f) => ({ name: f.name, path: f.folder ? `${folder}/${f.folder}/${f.name}` : `${folder}/${f.name}`, size: 0 }))
+  return { files, folder, zip: `${folder}.zip`, match: id, at: new Date().toISOString() }
 }
 
 // ---------- display helpers ----------

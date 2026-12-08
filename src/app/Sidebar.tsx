@@ -1,8 +1,7 @@
 // Owner: U1. Left navigation: brand, main nav, recent projects and the open project's tabs.
 import type { CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { FilePlus, FileText, PanelLeft } from 'lucide-react'
-import { EstimIcon, EstimWordmark } from '../ui/Brand'
+import { Building2, FilePlus, FileText, PanelLeft } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useUpload } from './upload'
@@ -39,15 +38,23 @@ export default function Sidebar() {
       position: 'sticky', top: 0, height: '100vh', overflowY: 'auto', overflowX: 'hidden',
     }}>
       <div style={{ display: 'flex', flexDirection: full ? 'row' : 'column', alignItems: 'center', gap: full ? 0 : 12, justifyContent: full ? 'space-between' : 'center', padding: '4px 4px 16px', flex: 'none' }}>
-        <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ padding: full ? '2px 6px' : 0, display: 'flex', alignItems: 'center' }}>
-          {full ? <EstimWordmark height={23} /> : <EstimIcon size={32} />}
-        </button>
+        {full ? (
+          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
+            <span style={{ display: 'block', fontSize: 15, fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--ink)', lineHeight: 1.2 }}>Hjo Installation</span>
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-2)', marginTop: 1 }}>Koncernkonto · estim</span>
+          </button>
+        ) : (
+          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>HJ</button>
+        )}
         <button className="ib" onClick={() => setUi({ sidebarCollapsed: !collapsed })} aria-label={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'} title={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'}
           style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
           <PanelLeft size={18} strokeWidth={SW} />
         </button>
       </div>
 
+      <button className="b" data-testid="nav-koncern" onClick={() => nav('/koncern')} aria-label="Koncernöversikt" aria-current={w.kind === 'group' ? 'page' : undefined} style={item(w.kind === 'group')} title={full ? undefined : 'Koncernöversikt'}>
+        <Building2 size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Koncernöversikt</span>}
+      </button>
       <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Aktiva projekt" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Aktiva projekt'}>
         <FileText size={17} strokeWidth={SW} />
         {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + queued.length}</span></>}

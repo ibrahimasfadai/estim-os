@@ -1,5 +1,5 @@
 // Owner: U1. Project tab navigation (sidebar sub-menu and the collapsed-sidebar tab bar).
-import { Calculator, FilePenLine, FileText, LayoutGrid, Ruler, ScanLine, Settings, type LucideIcon } from 'lucide-react'
+import { Calculator, ShoppingCart, FilePenLine, FileText, LayoutGrid, Ruler, ScanLine, Settings, type LucideIcon } from 'lucide-react'
 import { matchPath } from 'react-router'
 import type { ProjectBundle } from '../types/bundle'
 import type { TabKey } from '../project/ProjectShell'
@@ -12,6 +12,7 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
     { key: 'underlag', label: 'Underlag', Icon: FileText },
     { key: 'krav', label: 'Kravkontroll', Icon: ScanLine },
     { key: 'moment', label: 'Moment', Icon: Calculator },
+    { key: 'inkop', label: 'Inköpslista', Icon: ShoppingCart },
     { key: 'mangder', label: 'Mängdunderlag', Icon: Ruler },
     { key: 'anbud', label: b?.anbud.title || 'Anbud', Icon: FilePenLine },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
@@ -21,6 +22,7 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
 export type Where =
   | { kind: 'home' }
   | { kind: 'list' }
+  | { kind: 'group' }
   | { kind: 'upload' }
   | { kind: 'reading' }
   | { kind: 'project'; id: string; tab: string }
@@ -30,6 +32,7 @@ export function where(pathname: string): Where {
   if (m?.params.id) return { kind: 'project', id: m.params.id, tab: m.params.tab ?? 'oversikt' }
   const m1 = matchPath('/p/:id', pathname)
   if (m1?.params.id) return { kind: 'project', id: m1.params.id, tab: 'oversikt' }
+  if (pathname.startsWith('/koncern')) return { kind: 'group' }
   if (pathname.startsWith('/projekt')) return { kind: 'list' }
   if (pathname.startsWith('/nytt/las')) return { kind: 'reading' }
   if (pathname.startsWith('/nytt')) return { kind: 'upload' }

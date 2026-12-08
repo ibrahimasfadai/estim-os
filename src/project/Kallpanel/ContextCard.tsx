@@ -5,7 +5,7 @@ import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
-import { fmtH1 } from '../tabs/parts/ov-shared'
+import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
 import { refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { NormChip } from '../../ui/NormChip'
@@ -113,6 +113,14 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
   ]
   const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : Q_SRC[lvl] ?? ''
   const basis = p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
+  // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
+  const goTab = useGoTab()
+  const t = pc?.t ?? p.t
+  const unitW = p.unit === 'lgh' ? 'lägenhet' : p.unit === 'st' ? 'styck' : p.unit
+  const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
+  const serOn = !!ser && ser.covers(p.nr, p.sec)
+  const hasT = !pct && t > 0
+  const tBasis = !serOn ? `Samma tid per ${unitW} oavsett antal.` : ser!.pct > 0 ? `Serieeffekt −${fmtQ(ser!.pct)} % eftersom många lika lägenheter görs samtidigt.` : `Ingen serieeffekt. Samma tid per ${unitW} som vid ett enstaka jobb.`
   return (
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -129,6 +137,12 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
         </div>
       )}
       {!formula && lvl === 'SM' && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>Saknar mängd</div>}
+      {!pct && !(t > 0) && (
+        <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
+          <button className="b hov" onClick={() => goTab('moment', 'p:' + p.nr)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>
+        </div>
+      )}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Kravet</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
@@ -152,6 +166,13 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
             </span>
           ) : null}
         </span>
+        {hasT && <>
+          <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
+          <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
+            <span className="num">{fmtT(t)} h per {unitW} · estims schablon</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis} <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></span>
+          </span>
+        </>}
         {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}
         {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}utanför totalen</span></>}
       </div>

@@ -65,8 +65,8 @@ export function SegBar({ seg, height = 10, gap = 4, radius = 6, width }: { seg: 
 }
 export const Dot = ({ c, size = 9 }: { c: string; size?: number }) => <span aria-hidden style={{ display: 'inline-block', width: size, height: size, borderRadius: '50%', flex: 'none', background: c }} />
 
-/** Card heading, as in the reference design: "Antaganden", "Granska". */
-export const H3 = ({ id, children }: { id?: string; children: ReactNode }) => <h2 id={id} style={{ margin: 0, fontSize: 17, fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{children}</h2>
+/** Card heading, as in the reference design: "Inte i underlaget", "Moment". */
+export const H3 = ({ id, children }: { id?: string; children: ReactNode }) => <h2 id={id} style={{ margin: 0, fontSize: 17, fontWeight: 400, color: 'var(--ink)' }}>{children}</h2>
 
 /** Overview H2: "Vad ska <b>göras</b>". */
 export function H2({ id, pre, strong, post }: { id?: string; pre: string; strong: string; post?: string }) {
@@ -119,4 +119,13 @@ export function crewSpan(calc: CalcResult, m: number): { n: number; unit: string
   if (w < 1.5) { const d = Math.max(1, Math.ceil(w * 5)); return { n: d, unit: d === 1 ? 'arbetsdag' : 'arbetsdagar', short: 'd' } }
   const n = m === calc.mont ? calc.weeks : weeksFor(calc, m)
   return { n, unit: n === 1 ? 'vecka' : 'veckor', short: 'v' }
+}
+
+/** The series factor: a negative % post over the typrum (Ekorren 2.9). pct is the reduction in %, posts the posts it covers. */
+export function serieOf(b: { posts: { nr: string; name: string; unit: string; t: number; pctOf?: { posts?: string[]; secs?: string[] } }[] }, rate?: (nr: string) => number) {
+  const p = b.posts.find((x) => x.unit === '%' && /serie/i.test(x.name) && x.pctOf)
+  if (!p) return null
+  const t = rate ? rate(p.nr) : p.t
+  const covers = (nr: string, sec: string) => !!(p.pctOf!.posts?.includes(nr) || p.pctOf!.secs?.includes(sec))
+  return { nr: p.nr, pct: Math.round(-t * 1000) / 10, covers }
 }

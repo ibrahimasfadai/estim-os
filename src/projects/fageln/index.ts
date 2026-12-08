@@ -212,6 +212,7 @@ const docs: ProjectBundle['docs'] = [
 // ---------- the bundle ----------
 const bundle: ProjectBundle = {
   elOrd,
+  kravSrc: 'i beskrivningen',
   meta: {
     id: 'fageln',
     name: 'BRF Fågeln – laddboxar',

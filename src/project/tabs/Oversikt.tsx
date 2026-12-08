@@ -1,5 +1,5 @@
-// Owner: U2. Översikt in the reference design's order (Main.dc.html tabOv 341–512): underlaget, timmar + bemanning, innan anbud + grundmängder, moment, ingår.
-import { CrewCard, HoursCard } from './parts/ov-hours'
+// Owner: U2. Översikt in the reference design's order (Main.dc.html tabOv 440–620): tid och underlag, underlaget, timmar, inte i underlaget + mängdberäkning, moment, ingår.
+import { HoursCard, TimeCard } from './parts/ov-hours'
 import { ReadCard } from './parts/ov-read'
 import { BeforeCard, GrundCard, ScopeCard } from './parts/ov-before'
 import { MomentsCard } from './parts/ov-moments'
@@ -10,11 +10,9 @@ export default function Oversikt() {
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1200 }}>
+        <TimeCard />
         <ReadCard />
-        <div style={GRID}>
-          <HoursCard />
-          <CrewCard />
-        </div>
+        <HoursCard />
         <div style={GRID}>
           <BeforeCard />
           <GrundCard />

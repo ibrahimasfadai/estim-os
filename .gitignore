@@ -4,6 +4,7 @@ dist
 .env*
 !.env.example
 e2e/out
+e2e-live/out
 test-results
 playwright-report
 pipeline/.cache

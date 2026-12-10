@@ -1,5 +1,19 @@
 # React + TypeScript + Vite
 
+## Pipeline results from the backend
+
+Set `VITE_ESTIM_API` to the address of `serve.py` in estim-pipeline. The app then lists and opens only the
+backend's projects, in place of the three compiled-in ones:
+
+```
+VITE_ESTIM_API=http://127.0.0.1:8787 bun run dev
+```
+
+Each change to overrides, settings, reviewed, pageReviewed, accepted, anbud or checklist goes to
+`POST /api/projects/<id>/changes`. A change the server has not stored waits in localStorage (`estim:sync`) and is
+sent again with the same id. `bun run e2e:live` checks this against a backend it starts on the invented runs in
+`e2e-live/runs`.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

@@ -10,6 +10,7 @@
     "test": "bun test src",
     "validate": "bun scripts/validate.ts",
     "e2e": "playwright test",
+    "e2e:live": "playwright test -c e2e-live",
     "preview": "vite preview --port 4173"
   },
   "dependencies": {

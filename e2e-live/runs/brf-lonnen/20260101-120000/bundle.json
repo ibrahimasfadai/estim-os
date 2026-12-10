@@ -1,0 +1,19 @@
+{
+  "meta": { "id": "brf-lonnen", "name": "Brf Lönnen – Laddplatser", "client": "Brf Lönnen", "kind": "Laddplatser i garage", "deadline": "2027-02-01", "contract": "Totalentreprenad", "role": "Elentreprenör", "status": "Under kalkyl", "kpi": { "label": "laddplatser", "count": 6 }, "addedAt": "2026-12-01T09:00:00+00:00" },
+  "files": [{ "name": "Beskrivning.pdf", "pages": 1, "doc": "D1" }],
+  "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [{ "status": "read", "summary": "Sex laddplatser i garaget." }] }],
+  "sections": [{ "k": "1", "name": "Laddplatser" }],
+  "posts": [
+    { "nr": "1.1", "sec": "1", "name": "Laddbox på vägg", "q": 6, "unit": "st", "t": 1.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
+    { "nr": "1.2", "sec": "1", "name": "Kabel till laddbox", "q": 120, "unit": "m", "t": 0.1, "lvl": "A", "basis": "20 m per plats", "refs": [] }
+  ],
+  "settings": [],
+  "crew": { "mont": 1, "hoursPerWeek": 40 },
+  "flags": [], "krav": [], "checklist": [], "tables": [], "products": [],
+  "overview": { "scopeIn": ["Laddboxar"], "scopeOut": [], "lead": "Sex laddplatser i garage." },
+  "reading": { "rows": [{ "label": "Beskrivning", "pages": 1 }], "steps": ["Läser beskrivningen"], "summary": ["2 poster"] },
+  "fill": [],
+  "anbud": { "title": "Anbud", "docTitle": "Anbud", "recipient": "Brf Lönnen", "sections": [], "exports": [] },
+  "copy": {},
+  "search": { "suggest": [] }
+}

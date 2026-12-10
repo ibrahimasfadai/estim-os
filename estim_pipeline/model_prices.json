@@ -1,0 +1,40 @@
+{
+ "source": "https://ai.google.dev/gemini-api/docs/pricing (read 4 Dec 2026), paid tier, standard; output includes thinking tokens. Same figures as the main branch's estim_engine/gemini.py.",
+ "prices": [
+  {
+   "model": "gemini-3.8-flash",
+   "starts_on": "2026-12-01",
+   "input": 0.75,
+   "cached_input": 0.075,
+   "output": 3.75
+  },
+  {
+   "model": "gemini-3.8-flash",
+   "starts_on": "2027-01-01",
+   "input": 1.5,
+   "cached_input": 0.15,
+   "output": 7.5
+  },
+  {
+   "model": "gemini-4-neon",
+   "starts_on": "2026-12-01",
+   "input": 3.0,
+   "cached_input": 0.15,
+   "output": 15.0
+  },
+  {
+   "model": "gemini-4-hydrogen",
+   "starts_on": "2026-12-01",
+   "input": 1.5,
+   "cached_input": 0.075,
+   "output": 7.5
+  },
+  {
+   "model": "gemini-4-carbon",
+   "starts_on": "2026-12-01",
+   "input": 4.0,
+   "cached_input": 0.2,
+   "output": 20.0
+  }
+ ]
+}

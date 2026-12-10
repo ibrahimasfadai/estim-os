@@ -1,0 +1,276 @@
+"""Intake (code only): a tender folder -> intake.json and the source panel's files under b/.
+
+Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF or DOCX gets its text, its line boxes
+(b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier page is
+marked as a duplicate. Pages larger than A3 are drawings and get a label index: every short text run with a letter
+and a digit, with its position in percent of the page. Code only counts identical strings; what a label means is
+the model's job. DOCX pages come from the renderer vendored from estim-os; when it cannot lay a file out, the text
+is stacked on plain pages and the manifest marks the doc `approx`.
+"""
+import ctypes
+import hashlib
+import io
+import re
+import zipfile
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
+from PIL import Image, ImageDraw, ImageFont
+
+from estim_pipeline import load, save
+
+A3_LONG_SIDE_PT = 1191
+LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
+AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)")
+PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
+FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
+
+
+# ---- the answer-key guard: runs before anything in the folder is read ----
+
+def _members(raw: bytes, prefix: str):
+    """(name, bytes) of every file in a zip, nested zips opened in memory."""
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            data = z.read(info)
+            name = prefix + info.filename
+            yield name, data
+            if name.lower().endswith(".zip"):
+                yield from _members(data, name + "/")
+
+
+def guard(root: Path, manifest: Path) -> None:
+    """Refuse the folder if any file in it, or in a zip in it, is an answer key (MANIFEST role "estimate")."""
+    if not manifest.is_file():
+        raise SystemExit(f"refused: cannot check for answer keys, no manifest at {manifest} (pass --keys)")
+    keys = {f["sha256"]: f"{slug}/{f['path']}" for slug, p in load(manifest)["projects"].items()
+            for f in p.get("files", []) if f.get("role") == "estimate"}
+    hits = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        found = [(str(path.relative_to(root)), raw)]
+        if path.suffix.lower() == ".zip":
+            found += list(_members(raw, str(path.relative_to(root)) + "/"))
+        hits += [f"{name} = answer key {keys[s]}" for name, data in found
+                 if (s := hashlib.sha256(data).hexdigest()) in keys]
+    if hits:
+        raise SystemExit("refused: the tender folder holds an answer key:\n  " + "\n  ".join(hits))
+
+
+# ---- pages ----
+
+def _images(b: Path, doc: str, n: int, img: Image.Image) -> None:
+    """b/pages/<doc>-<n>.webp as rendered, and its thumb."""
+    img = img.convert("RGB")
+    thumb = img.resize((THUMB_PX, max(1, round(img.height * THUMB_PX / img.width))), Image.LANCZOS)
+    for folder, im in (("pages", img), ("thumbs", thumb)):
+        buf = io.BytesIO()
+        im.save(buf, "WEBP", quality=80, method=4)
+        save(b / folder / f"{doc}-{n}.webp", buf.getvalue())
+
+
+class _Frame:
+    """PDF user space -> the displayed page (rotation and crop applied), in centipoints with the origin top left."""
+
+    def __init__(self, page, w: float, h: float):
+        self.page, self.sx, self.sy = page, max(1, round(w * 100)), max(1, round(h * 100))
+        self._x, self._y = ctypes.c_int(), ctypes.c_int()
+
+    def box(self, left, bottom, right, top):
+        pts = []
+        for x, y in ((left, top), (right, bottom)):
+            pdfium_c.FPDF_PageToDevice(self.page.raw, 0, 0, self.sx, self.sy, 0, x, y, self._x, self._y)
+            pts.append((self._x.value, self._y.value))
+        (x0, y0), (x1, y1) = pts
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+    def pct(self, x0, y0, x1, y1):
+        return [round(100 * x0 / self.sx, 3), round(100 * y0 / self.sy, 3),
+                round(100 * (x1 - x0) / self.sx, 3), round(100 * (y1 - y0) / self.sy, 3)]
+
+
+def _pdf_lines(tp, frame: _Frame):
+    """The page's text as line pieces in character order: a piece ends at a line break, a jump back or up, or a gap
+    wider than 1.5 character heights. Joined in order they hold every character of the page text, so a quote of
+    the page text resolves on them."""
+    out, text, box = [], [], None
+
+    def flush():
+        if box and "".join(text).strip():
+            out.append(frame.pct(*box) + ["".join(text)])
+
+    for i in range(tp.count_chars()):
+        ch = chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i) or 32)
+        if ch in "\r\n":
+            flush()
+            text, box = [], None
+            continue
+        if ch.isspace():
+            text.append(ch)
+            continue
+        if ch < " ":             # control characters: the page text (get_text_range) leaves them out
+            continue
+        x0, y0, x1, y1 = frame.box(*tp.get_charbox(i))
+        if box:
+            size = max(y1 - y0, box[3] - box[1], 1)
+            if x0 > box[2] + 1.5 * size or x1 < box[0] or abs((y0 + y1) - (box[1] + box[3])) > size:
+                flush()
+                text, box = [], None
+        text.append(ch)
+        box = (x0, y0, x1, y1) if box is None else (min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1))
+    flush()
+    return out
+
+
+def _labels(tp, frame: _Frame):
+    labels = {}
+    for r in range(tp.count_rects()):
+        rect = tp.get_rect(r)
+        tok = tp.get_text_bounded(*rect).strip()
+        if LABEL.match(tok):
+            x, y, _, _ = frame.pct(*frame.box(*rect))
+            labels.setdefault(tok, []).append([round(x, 1), round(y, 1)])
+    return labels
+
+
+def pdf_pages(path: Path, doc: str, b: Path):
+    pdf = pdfium.PdfDocument(str(path))
+    pages, lines = [], []
+    for i in range(len(pdf)):
+        page = pdf[i]
+        w, h = page.get_size()
+        tp = page.get_textpage()
+        frame = _Frame(page, w, h)
+        entry = {"p": i + 1, "w": round(w), "h": round(h), "text": tp.get_text_range()}
+        drawing = max(w, h) > A3_LONG_SIDE_PT
+        if drawing:
+            entry["drawing"] = True
+            entry["labels"] = _labels(tp, frame)
+        lines.append(_pdf_lines(tp, frame))
+        scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
+        _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
+        pages.append(entry)
+    pdf.close()
+    return pages, lines, False
+
+
+def _stacked(texts, doc: str, b: Path):
+    """Text stacked line by line on A4 pages drawn with a bundled font: the boxes are where this image puts the
+    text, not where Word would."""
+    font, size = ImageFont.truetype(str(FONT), 18), (1241, 1754)
+    lines = [[]]
+    for t in texts:
+        for raw in t.splitlines() or [""]:
+            for k in range(0, max(len(raw), 1), 110):
+                if len(lines[-1]) == 44:
+                    lines.append([])
+                piece = raw[k:k + 110]
+                if piece.strip():
+                    y = 6 + 2 * len(lines[-1])
+                    lines[-1].append([8.0, float(y), round(min(84.0, 0.62 * len(piece)), 3), 1.6, piece])
+                else:
+                    lines[-1].append(None)
+    lines = [[ln for ln in page if ln] for page in lines]
+    for n, page in enumerate(lines, 1):
+        img = Image.new("RGB", size, "white")
+        draw = ImageDraw.Draw(img)
+        for x, y, _, _, t in page:
+            draw.text((x / 100 * size[0], y / 100 * size[1]), t, fill="black", font=font)
+        _images(b, doc, n, img)
+    return lines
+
+
+def docx_pages(path: Path, doc: str, b: Path):
+    from estim_pipeline import docx_render as DR
+    from estim_pipeline.docx_render.document import SourceDocument
+    from estim_pipeline.docx_render.glue import word_pages
+    raw = path.read_bytes()
+    texts = word_pages(str(path))
+    try:
+        r = DR.render(raw, SourceDocument.from_page_texts(doc, path.name, texts, raw))
+        drawn = [(w, h, img) for w, h, img in r.pages]
+        lines, approx = r.lines(), False
+    except Exception:            # the renderer's Fallback or any failure: keep verified text on plain pages
+        lines, approx = _stacked(texts, doc, b), True
+        drawn = [(1241, 1754, None)] * len(lines)
+    pages = []
+    for i, (w, h, img) in enumerate(drawn):
+        if img is not None:
+            _images(b, doc, i + 1, img)
+        pages.append({"p": i + 1, "w": round(w / 12700) if not approx else 595,
+                      "h": round(h / 12700) if not approx else 842,
+                      "text": "\n".join(ln[4] for ln in lines[i])})
+    return pages, lines, approx
+
+
+# ---- the folder ----
+
+def _collect(root: Path, work: Path, out, prefix=""):
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        rel = prefix + str(path.relative_to(root))
+        if path.suffix.lower() == ".zip":
+            dest = work / "unzipped" / hashlib.sha256(rel.encode()).hexdigest()[:12]
+            with zipfile.ZipFile(path) as z:
+                for info in z.infolist():
+                    target = (dest / info.filename).resolve()
+                    if not info.is_dir() and str(target).startswith(str(dest.resolve())):
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(z.read(info))
+            _collect(dest, work, out, rel + "/")
+        else:
+            out.append((rel, path))
+
+
+def intake(root: Path, run: Path, mask: bool) -> dict:
+    b = run / "b"
+    found = []
+    _collect(root, run, found)
+    files, seen_file, seen_page, manifest = [], {}, {}, {}
+    for rel, path in found:
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
+        files.append(f)
+        if sha in seen_file:
+            f["duplicate_of"] = seen_file[sha]
+            f["kind"], f["pages"] = "duplicate", []
+            continue
+        f["id"] = seen_file[sha] = f"D{len(seen_file) + 1}"
+        reader = {".pdf": pdf_pages, ".docx": docx_pages}.get(path.suffix.lower())
+        if reader is None:
+            f["kind"], f["pages"] = "unread", []
+            continue
+        f["kind"] = path.suffix.lower()[1:]
+        f["pages"], lines, approx = reader(path, f["id"], b)
+        save(b / "lines" / f"{f['id']}.json", lines)
+        manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
+                             "lines": True, **({"approx": True} if approx else {})}
+        for pg in f["pages"]:
+            if mask:
+                pg["text"] = AMOUNT.sub("[belopp maskerat]", pg["text"])
+            key = hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest()
+            if len(pg["text"]) > 200 and key in seen_page:
+                pg["duplicate_of"] = seen_page[key]
+            else:
+                seen_page.setdefault(key, f"{f['id']} p{pg['p']}")
+    data = {"root": str(root), "masked": mask, "files": files}
+    save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
+    save(run / "intake.json", data)
+    return data
+
+
+def summary(data: dict) -> str:
+    rows = []
+    for f in data["files"]:
+        pages = f["pages"]
+        rows.append(f"{f.get('id', '--'):4} {f['kind']:9} pages {len(pages):3} drawings "
+                    f"{sum(1 for p in pages if p.get('drawing')):2} dup pages {sum(1 for p in pages if p.get('duplicate_of')):2}"
+                    f" chars {sum(len(p['text']) for p in pages):7}  {f['name']}"
+                    + (f"  (same file as {f['duplicate_of']})" if f.get("duplicate_of") else ""))
+    return "\n".join(rows)

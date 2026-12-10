@@ -1,0 +1,68 @@
+"""resolve_quote is a port of resolveQuote in estim-demo/src/lib/refs.ts. Both run on the same cases, the TypeScript
+one compiled with the demo's tsc and run by node, and must return the same boxes."""
+import json
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from estim_pipeline.check import resolve_quote  # noqa: E402
+
+DEMO = ROOT.parent / "estim-demo"
+PAGE = [[10, 10, 80, 2, "Arbetet omfattar komplett installation av"],
+        [10, 13, 60, 2, "14 st Hager Witty Pro laddboxar (11 kW,"],
+        [10, 16, 70, 2, "3-fas) på befintliga stol-"],
+        [10, 19, 40, 2, "par. Kablage “återanvänds” där"],
+        [10, 22, 50, 2, "det är möjligt – SS 436 40 00"],
+        [10, 25, 30, 2, "Elinstallations­reglerna"],
+        [10, 28, 20, 2, "   "],
+        [10, 31, 45, 2, "L4T/V  L11T L20V"]]
+LINES = [PAGE, [[5, 5, 90, 3, "Sida två: ÅÄÖ åäö 1 234,50 kr"]]]
+FIXED = [(1, "komplett installation"), (1, "KOMPLETT  installation"), (1, "stolpar"), (1, "stol-par"),
+         (1, '"återanvänds"'), (1, "möjligt - SS 436 40 00"), (1, "möjligt — SS"), (1, "Elinstallationsreglerna"),
+         (1, "av 14 st Hager"), (1, "L11T"), (1, "L11T L20V"), (1, "finns inte"), (1, ""), (1, "   "),
+         (0, "Arbetet"), (3, "Arbetet"), (2, "åäö 1 234,50"), (2, "Sida")]
+
+
+def cases():
+    rnd = random.Random(7)
+    joined = "\n".join(line[4] for line in PAGE)
+    out = list(FIXED)
+    for _ in range(400):
+        a = rnd.randrange(len(joined))
+        q = joined[a:a + rnd.randrange(1, 70)]
+        if rnd.random() < 0.3:
+            q = q.upper()
+        if rnd.random() < 0.3:
+            q = q.replace("\n", " ")
+        out.append((1, q))
+    return out
+
+
+def js(cs):
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([str(DEMO / "node_modules/.bin/tsc"), "--outDir", tmp, "--target", "es2022", "--module",
+                        "commonjs", "--skipLibCheck", str(DEMO / "src/lib/refs.ts")], check=True)
+        refs = next(Path(tmp).rglob("refs.js"))
+        script = (f"const {{resolveQuote}} = require({json.dumps(str(refs))});"
+                  "const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
+                  "console.log(JSON.stringify(c.cases.map(([p, q]) => resolveQuote(c.lines, p, q))));")
+        out = subprocess.run(["node", "-e", script], input=json.dumps({"lines": LINES, "cases": cs}),
+                             capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+def test_port_matches_refs_ts():
+    cs = cases()
+    expected = js(cs)
+    got = [resolve_quote(LINES, p, q) for p, q in cs]
+    for (p, q), want, mine in zip(cs, expected, got):
+        assert (want is None) == (mine is None), (p, q, want, mine)
+        if want is not None:
+            assert len(want) == len(mine), (p, q, want, mine)
+            for a, b in zip(want, mine):
+                assert all(abs(x - y) < 1e-9 for x, y in zip(a, b)), (p, q, want, mine)
+    assert sum(r is not None for r in expected) > 300      # most cases resolve, so the comparison has teeth

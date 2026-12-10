@@ -1,0 +1,252 @@
+"""Read (model): every request carries the whole tender; the answer is asked for in bounded pieces, so no answer has
+to fit a whole bundle inside the model's output limit. First the frame (project facts, documents, sections,
+quantity tables, and the outline that names every post), then the posts of each section in parallel, then the review as two parallel requests (flags and
+krav; checklist and products).
+
+Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
+run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
+calls/<nn>-<step>.incomplete.json and stops the run. The shared part of every request (instructions, contract,
+tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not
+offered for Gemini 4 models.
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+from estim_pipeline import load, save
+
+HERE = Path(__file__).resolve().parent
+ENV = HERE.parent / ".env"
+BASE = "https://generativelanguage.googleapis.com/v1beta"
+MAX_OUT = 65536
+
+TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
+varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
+Ta fram kalkylunderlaget för elentreprenören. Svara med ett enda JSON-objekt enligt TypeScript-kontraktet
+(ProjectBundle) längre ned. All text på svenska.
+
+Regler:
+- Endast timmar. Inga priser någonstans.
+- Varje post, flagga och krav som bygger på handlingarna har refs: d = dokument-id, p = sida, q = ordagrant
+  citat kopierat exakt ur den sidans text (inom en rad). Hitta aldrig på ett citat. En post som kommer ur din
+  erfarenhet och inte ur texten har refs [], lvl 'A' och en basis som säger varför den behövs.
+- Varje ref har q. Koden visar bara citat: en ref utan q (bara sym, r eller sida) tas bort. På en ritning,
+  citera texten som står där, till exempel en beteckning eller en rumstext.
+- Mängder: angivna mängder som angivna (lvl 'B'). Räknade ur ritning eller tabell: lvl 'R'. Allt du antar får
+  lvl 'A', estimate {q, lo, hi, basis} och en note om vad platsbesök eller beställaren måste bekräfta.
+- Ritningar: för varje ritningssida finns en etikettlista (etikett: antal, och varje träffs läge i procent av
+  sidan, x från vänster och y uppifrån). Koden har bara räknat identiska textsträngar. Du avgör vilka etiketter
+  som är beteckningar, vilka träffar som hör till en teckenförklaring eller rubrik (de ligger samlade på ett
+  ställe), och om samma rum är ritat på två blad. Redovisa antal per beteckning och blad i tables, med både
+  rått och korrigerat antal när du har justerat, och säg hur du fick fram antalet.
+- Om två källor ger olika uppgift: behåll båda och flagga det (kind 'motstrid') med en ref för varje sida.
+- Timmar per enhet (t): din bästa yrkesmässiga bedömning med basis. Ange ATL- eller Sektionsdata-kod bara
+  om du är säker; hitta inte på koder.
+- Flaggor: det som saknas, går isär eller är en risk, inom ett dokument eller mellan dokument.
+- Material: poster och products ska täcka det installatören måste köpa, med mängd.
+- Dokument markerade 'ej läst' (t.ex. DWG) har du inte sett. Säg det där det påverkar.
+"""
+
+# step -> (the keys its answer may set, the closing instruction)
+# The frame also decides the outline: every post of the calculation as {nr, sec, name}. One request allocates the
+# work, so the section requests that run in parallel cannot both write the same work.
+FRAME = (("meta", "docs", "overview", "sections", "tables", "crew", "fill", "outline"),
+         "Svara nu ENDAST med nycklarna: meta, docs, overview, sections, tables, crew, fill, outline. Sektionerna "
+         "ska tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som "
+         "{nr, sec, name}, numrerade sektion.löpnummer (1.1, 1.2 ...). Varje arbete och varje material står i "
+         "exakt en post, och allmänna poster (etablering, arbetsledning, dokumentation) står en gång. Posternas "
+         "mängder, tider och källor skrivs i nästa steg.")
+POSTS = (("posts",),
+         "Ramen från förra steget finns nedan (RAM). Svara nu ENDAST med {{\"posts\": [...]}} för sektion "
+         "{k}: {name}. Skriv exakt de poster som outline listar för sektionen, med samma nr och name. Lägg inte "
+         "till och ta inte bort poster; övriga sektioner skrivs parallellt av andra efter samma outline.")
+REVIEW = {"review-a": (("flags", "krav"),
+                       "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: flags, krav. "
+                       "Hänvisa till posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
+          "review-b": (("checklist", "products"),
+                       "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: checklist, "
+                       "products. Hänvisa till posterna med deras nr. Flaggor och krav skrivs parallellt av en annan.")}
+
+
+class Stop(Exception):
+    """The run cannot go on; the message says why and what was kept."""
+
+
+def load_key() -> str:
+    if os.environ.get("GEMINI_API_KEY"):
+        return os.environ["GEMINI_API_KEY"]
+    for line in ENV.read_text().splitlines() if ENV.is_file() else []:
+        if line.strip().startswith("GEMINI_API_KEY="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    raise Stop(f"no GEMINI_API_KEY in the environment or {ENV}")
+
+
+def price(model: str) -> dict:
+    today = datetime.now(timezone.utc).date().isoformat()
+    rows = [r for r in load(HERE / "model_prices.json")["prices"] if r["model"] == model and r["starts_on"] <= today]
+    if not rows:
+        raise Stop(f"no price for {model} in model_prices.json")
+    return max(rows, key=lambda r: r["starts_on"])
+
+
+def tender_parts(intake: dict):
+    """The tender as request parts, twice: as sent, and as recorded (each PDF by its sha256 instead of its bytes)."""
+    text, files = [], []
+    for f in intake["files"]:
+        if "id" not in f:
+            continue
+        if f["kind"] == "unread":
+            text.append(f"\n=== {f['id']} | {f['name']} | ej läst (formatet kan inte läsas) ===")
+            continue
+        fresh = [p for p in f["pages"] if not p.get("duplicate_of")]
+        if not fresh:
+            dup = f["pages"][0]["duplicate_of"] if f["pages"] else "?"
+            text.append(f"\n=== {f['id']} | {f['name']} | samma innehåll som {dup}, visas inte igen ===")
+            continue
+        text.append(f"\n=== {f['id']} | {f['name']} | {f['kind']} | {len(f['pages'])} sidor ===")
+        for p in f["pages"]:
+            if p.get("duplicate_of"):
+                text.append(f"\n--- {f['id']} sida {p['p']}: samma innehåll som {p['duplicate_of']} ---")
+                continue
+            text.append(f"\n--- {f['id']} sida {p['p']}" + (" (ritning)" if p.get("drawing") else "") + " ---")
+            text.append(p["text"])
+            if p.get("labels"):
+                text.append(f"\n[etikettlista {f['id']} sida {p['p']}]")
+                for tok, pos in sorted(p["labels"].items()):
+                    text.append(f"{tok}: {len(pos)} st @ " + " ".join(f"{x},{y}" for x, y in pos))
+        if f["kind"] == "pdf":
+            files.append(f)
+    sent = [{"text": "FÖRFRÅGNINGSUNDERLAG\n" + "\n".join(text)}]
+    kept = list(sent)
+    for f in files:
+        raw = Path(f["path"]).read_bytes()
+        marker = {"text": f"[bifogad PDF: {f['id']} | {f['name']}]"}
+        sent += [marker, {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(raw).decode()}}]
+        kept += [marker, {"inline_data": {"mime_type": "application/pdf", "sha256": hashlib.sha256(raw).hexdigest()}}]
+    return sent, kept
+
+
+def post(key: str, model: str, body: dict) -> dict:
+    """One generateContent call; HTTP 429/5xx and network errors are retried three times."""
+    data = json.dumps(body).encode()
+    for attempt in range(4):
+        req = urllib.request.Request(f"{BASE}/models/{model}:generateContent", data=data,
+                                     headers={"x-goog-api-key": key, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="ignore")[:400].replace(key, "***")
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise Stop(f"HTTP {e.code}: {msg}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if attempt == 3:
+                raise Stop(f"network: {str(e).replace(key, '***')}")
+        time.sleep(15 * (attempt + 1))
+
+
+class Reader:
+    def __init__(self, run: Path, intake: dict, model: str, thinking: str, fresh: bool, ledger: Path, budget: float):
+        self.run, self.model, self.thinking, self.fresh = run, model, thinking, fresh
+        self.ledger, self.budget = ledger, budget
+        self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + (HERE / "bundle.ts").read_text()}]
+        self.sent, self.kept = tender_parts(intake)
+        self.key = None
+        self.live = 0
+        self.lock = threading.Lock()
+
+    def _spend(self, step: str, usd: float) -> None:
+        with self.lock:
+            with self.ledger.open("a") as f:
+                f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                    "run": str(self.run), "step": step, "usd": usd}) + "\n")
+
+    def spent(self) -> float:
+        lines = self.ledger.read_text().splitlines() if self.ledger.is_file() else []
+        return sum(json.loads(x)["usd"] for x in lines)
+
+    def ask(self, nn: int, step: str, extra: list, spec) -> dict:
+        keys, label = spec
+        path = self.run / "calls" / f"{nn:02d}-{step}.json"
+        if path.is_file() and not self.fresh:
+            return self._keys(json.loads(load(path)["answer"]), keys)
+        if self.spent() >= self.budget:
+            raise Stop(f"budget reached: {self.spent():.2f} USD of {self.budget:.2f} in {self.ledger}")
+        if self.key is None:
+            self.key = load_key()
+        gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
+               "thinkingConfig": {"thinkingLevel": self.thinking}}
+        tail = extra + [{"text": label}]
+        body = {"contents": [{"role": "user", "parts": self.head + self.sent + tail}], "generationConfig": gen}
+        print(f"{step}: asking {self.model}", flush=True)
+        started, t0 = datetime.now(timezone.utc).isoformat(timespec="seconds"), time.time()
+        with self.lock:
+            self.live += 1
+        out = post(self.key, self.model, body)
+        usage = out.get("usageMetadata") or {}
+        cand = (out.get("candidates") or [{}])[0]
+        text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or [] if not p.get("thought"))
+        prompt, cached = int(usage.get("promptTokenCount") or 0), int(usage.get("cachedContentTokenCount") or 0)
+        output = max(int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0),
+                     int(usage.get("totalTokenCount") or 0) - prompt)
+        pr = price(self.model)
+        usd = round(((prompt - cached) * pr["input"] + cached * pr["cached_input"] + output * pr["output"]) / 1e6, 4)
+        finish = cand.get("finishReason") or f"none ({out.get('promptFeedback')})"
+        record = {"step": step, "model": self.model, "thinking": self.thinking, "started": started,
+                  "seconds": round(time.time() - t0, 1), "finish": finish,
+                  "usage": {"prompt": prompt, "cached": cached, "output": output,
+                            "thoughts": int(usage.get("thoughtsTokenCount") or 0)},
+                  "usd": usd, "answer": text,
+                  "request": {"contents": [{"role": "user", "parts": self.head + self.kept + tail}],
+                              "generationConfig": gen}}
+        self._spend(step, usd)
+        print(f"  {step}: {record['seconds']} s, {finish}, prompt {prompt} (cached {cached}), output {output}, "
+              f"{usd} USD", flush=True)
+        try:
+            answer = json.loads(text) if finish == "STOP" else None
+        except json.JSONDecodeError:
+            answer, record["finish"] = None, "STOP, but the answer is not JSON"
+        if answer is None:
+            bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
+            save(bad, record)
+            raise Stop(f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
+        save(path, record)
+        return self._keys(answer, keys)
+
+    @staticmethod
+    def _keys(answer, keys) -> dict:
+        if keys == ("posts",) and isinstance(answer, list):
+            answer = {"posts": answer}
+        return {k: answer[k] for k in keys if isinstance(answer, dict) and k in answer}
+
+
+def read(reader: Reader) -> dict:
+    """The model's draft: frame, posts per section, review."""
+    draft = reader.ask(1, "frame", [], FRAME)
+    secs = [s for s in draft.get("sections") or [] if isinstance(s, dict)]
+    ram = [{"text": "RAM\n" + json.dumps(draft, ensure_ascii=False)}]
+
+    def posts(i_s):
+        i, s = i_s
+        step = "posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k")))
+        return reader.ask(2 + i, step, ram, (POSTS[0], POSTS[1].format(k=s.get("k"), name=s.get("name"))))
+
+    with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
+        draft["posts"] = [p for a in pool.map(posts, enumerate(secs)) for p in a.get("posts") or []]
+    kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
+    n = 2 + len(secs)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(reader.ask, n + i, step, kalkyl, spec) for i, (step, spec) in enumerate(REVIEW.items())]
+        for j in jobs:
+            draft.update(j.result())
+    draft.pop("outline", None)
+    return draft

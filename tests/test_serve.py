@@ -1,0 +1,122 @@
+"""The server keeps every change in its run's log and folds it into the app's ProjState. Driven over real HTTP against
+a small runs folder in a temp dir."""
+import http.client
+import json
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import serve  # noqa: E402
+from estim_pipeline import save  # noqa: E402
+from estim_pipeline.store import Store  # noqa: E402
+
+OLD, NEW = "20260101-000000", "20260102-000000"
+POSTS = [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 14, "unit": "st", "t": 1.1, "lvl": "B", "refs": []},
+         {"nr": "1.2", "sec": "1", "name": "Kabel", "q": None, "unit": "m", "t": 0.25, "lvl": "SM", "refs": []}]
+EMPTY = {"overrides": {}, "settings": {}, "reviewed": {}, "pageReviewed": {}, "accepted": {}, "anbud": {},
+         "checklist": {}, "notes": {}}
+
+
+def start(root: Path):
+    srv = serve.server(Store(root / "runs", root / "state"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def api(method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
+        conn.request(method, path, None if body is None else json.dumps(body))
+        r = conn.getresponse()
+        data = r.read()
+        conn.close()
+        return r.status, r.headers, data
+    return srv, api
+
+
+@pytest.fixture
+def api(tmp_path):
+    for run in (OLD, NEW, "20260103-000000"):
+        d = tmp_path / "runs" / "demo" / run
+        save(d / "bundle.json", {"meta": {"id": "demo", "name": "Demo", "addedAt": run}, "posts": POSTS})
+        if run == "20260103-000000":
+            continue                                        # no report.json: still running
+        save(d / "report.json", {"posts": 2, "hours": 15.4})
+        save(d / "run.json", {"run_id": run})
+        save(d / "b" / "manifest.json", {"id": "demo", "docs": {}})
+        save(d / "b" / "pages" / "D1-1.webp", b"RIFF....WEBP")
+    save(tmp_path / "runs" / "spend.jsonl", "")
+    srv, api = start(tmp_path)
+    yield api
+    srv.shutdown()
+    srv.server_close()
+
+
+def change(kind, key, value, run=NEW, **kw):
+    return {"id": str(uuid.uuid4()), "run_id": run, "kind": kind, "key": key, "value": value, **kw}
+
+
+def post(api, body):
+    return api("POST", "/api/projects/demo/changes", body)
+
+
+def test_state_folds_the_log_like_the_app_store(api, tmp_path):
+    for c in [change("override", "1.1", {"q": 12}), change("override", "1.1", {"t": 2.5}),
+              change("override", "1.1", {"q": None}), change("override", "1.2", {"q": 3}),
+              change("override", "1.2", None), change("reviewed", "1", "2026-12-10T10:00:00Z"),
+              change("anbud", "f1", "12"), change("anbud", "f1", None), change("note", "1.1", "Kolla", who="E")]:
+        assert post(api, c)[0] == 201
+    state = {**EMPTY, "overrides": {"1.1": {"t": 2.5}}, "reviewed": {"1": "2026-12-10T10:00:00Z"},
+             "notes": {"1.1": "Kolla"}}
+    assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {"run_id": NEW, "state": state}
+    _, restarted = start(tmp_path)
+    assert json.loads(restarted("GET", "/api/projects/demo/state")[2])["state"] == state
+    log = [json.loads(line) for line in api("GET", "/api/changes?slug=demo")[2].splitlines()]
+    assert len(log) == 9 and {c["run_id"] for c in log} == {NEW}
+    assert log[0]["post"] == {"nr": "1.1", "name": "Laddbox", "sec": "1", "lvl": "B", "q": 14, "unit": "st", "t": 1.1}
+    assert log[5]["post"] is None and log[8]["post"]["nr"] == "1.1" and log[8]["who"] == "E"
+
+
+def test_bad_changes_are_refused(api):
+    good = change("override", "1.1", {"q": 12})
+    for bad in [{**good, "kind": "price"}, {k: v for k, v in good.items() if k != "value"}, {**good, "id": "1"},
+                {**good, "key": "9.9"}, {**good, "value": {"q": "12"}}, {**good, "value": {"x": 1}}]:
+        assert post(api, bad)[0] == 400
+    assert api("GET", "/api/changes")[2] == b""
+
+
+def test_a_repeated_id_is_stored_once(api):
+    c = change("override", "1.1", {"q": 12})
+    assert post(api, c)[0] == 201
+    status, _, body = post(api, {**c, "value": {"q": 99}})
+    assert status == 200 and json.loads(body)["value"] == {"q": 12}
+    assert len(api("GET", "/api/changes")[2].splitlines()) == 1
+    assert json.loads(api("GET", "/api/projects/demo/state")[2])["state"]["overrides"] == {"1.1": {"q": 12}}
+
+
+def test_a_change_on_another_run_is_refused_and_changes_stay_with_their_run(api, tmp_path):
+    projects = json.loads(api("GET", "/api/projects")[2])
+    assert [(p["id"], p["run_id"], p["changes"]) for p in projects] == [("demo", NEW, 0)]
+    status, _, body = post(api, change("override", "1.1", {"q": 1}, run=OLD))
+    assert status == 409 and json.loads(body)["run_id"] == NEW
+    on_new = change("override", "1.1", {"q": 12})
+    assert post(api, on_new)[0] == 201
+    serve.main(["pin", "demo", OLD, "--runs", str(tmp_path / "runs"), "--state", str(tmp_path / "state")])
+    assert api("GET", "/api/projects/demo")[1]["X-Run-Id"] == OLD
+    assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {"run_id": OLD, "state": EMPTY}
+    assert post(api, change("override", "1.1", {"q": 1}))[0] == 409
+    assert post(api, on_new)[0] == 200                      # a retry of a stored change still succeeds
+    assert [c["run_id"] for c in map(json.loads, api("GET", "/api/changes")[2].splitlines())] == [NEW]
+
+
+def test_assets_come_from_the_pinned_run_and_nothing_outside_b(api):
+    status, headers, body = api("GET", "/b/demo/pages/D1-1.webp")
+    assert (status, headers["Content-Type"], body) == (200, "image/webp", b"RIFF....WEBP")
+    assert api("GET", "/b/demo/manifest.json")[1]["Content-Type"] == "application/json"
+    for path in ["/b/demo/../run.json", "/b/demo/%2e%2e/run.json", "/b/demo/%2E%2E%2Frun.json",
+                 "/b/demo/pages/..%2f..%2frun.json", "/b/demo/%2fetc%2fpasswd"]:
+        assert api("GET", path)[0] == 403, path
+    assert api("GET", "/b/%2e%2e/demo/b/manifest.json")[0] == 404
+    assert api("GET", "/b/demo/pages/D9-1.webp")[0] == 404

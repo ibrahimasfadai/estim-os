@@ -1,0 +1,172 @@
+"""Estim pipeline, step 2: one pinned run per project and an append-only log of the estimator's changes in SQLite.
+See README.md, Serve."""
+import json
+import math
+import os
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from estim_pipeline import load
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _text(v):
+    return isinstance(v, str)
+
+
+def _part(v):
+    return isinstance(v, dict) and v.keys() <= {"q", "t"} and all(x is None or _num(x) for x in v.values())
+
+
+# kind -> (field of ProjState in estim-demo/src/state/store.ts, test for a value that is not null)
+KINDS = {"override": ("overrides", _part), "settings": ("settings", _num), "reviewed": ("reviewed", _text),
+         "pageReviewed": ("pageReviewed", _text), "accepted": ("accepted", _text), "anbud": ("anbud", _text),
+         "checklist": ("checklist", _text), "note": ("notes", _text)}
+SNAPSHOT = ("nr", "name", "sec", "lvl", "q", "unit", "t")
+COLS = ("id", "slug", "run_id", "at", "kind", "key", "value", "who", "post")
+SELECT = f"SELECT {', '.join(COLS)} FROM changes"
+INSERT = f"INSERT OR IGNORE INTO changes ({', '.join(COLS)}) VALUES ({', '.join('?' * len(COLS))})"
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL, run_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL,
+  value TEXT NOT NULL, who TEXT, post TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pins (slug TEXT PRIMARY KEY, run_id TEXT NOT NULL);
+"""
+
+
+class Invalid(ValueError):
+    pass
+
+
+class Stale(Exception):
+    def __init__(self, pinned: str):
+        super().__init__(f"run {pinned} is pinned")
+        self.pinned = pinned
+
+
+def parse(body) -> dict:
+    """A POST body {id, run_id, kind, key, value, who?} as a change. Raises Invalid."""
+    if not isinstance(body, dict):
+        raise Invalid("expected a JSON object")
+    if missing := [k for k in ("id", "run_id", "kind", "key", "value") if k not in body]:
+        raise Invalid(f"missing {', '.join(missing)}")
+    if body["kind"] not in KINDS:
+        raise Invalid(f"unknown kind {body['kind']!r}, expected one of {', '.join(KINDS)}")
+    try:
+        uuid.UUID(body["id"])
+    except (AttributeError, TypeError, ValueError):
+        raise Invalid("id must be a uuid") from None
+    if not all(isinstance(body[k], str) and body[k] for k in ("run_id", "key")):
+        raise Invalid("run_id and key must be non-empty strings")
+    if not isinstance(body.get("who"), (str, type(None))):
+        raise Invalid("who must be a string")
+    if body["value"] is not None and not KINDS[body["kind"]][1](body["value"]):
+        raise Invalid(f"bad value for {body['kind']}")
+    return {k: body.get(k) for k in ("id", "run_id", "kind", "key", "value", "who")}
+
+
+def fold(changes) -> dict:
+    """ProjState plus notes from changes in log order. A null value clears its key. An override merges like
+    setOverride in store.ts: a field set to null is removed, and an override with no field left is cleared."""
+    state = {field: {} for field, _ in KINDS.values()}
+    for c in changes:
+        d, key, value = state[KINDS[c["kind"]][0]], c["key"], c["value"]
+        if c["kind"] == "override" and value is not None:
+            value = {k: v for k, v in {**d.get(key, {}), **value}.items() if v is not None} or None
+        if value is None:
+            d.pop(key, None)
+        else:
+            d[key] = value
+    return state
+
+
+def _row(t) -> dict:
+    c = dict(zip(COLS, t))
+    c["value"], c["post"] = json.loads(c["value"]), json.loads(c["post"])
+    return c
+
+
+class Store:
+    def __init__(self, runs: Path, state: Path):
+        self.runs, self.db = runs, state / "estim.db"
+        state.mkdir(parents=True, exist_ok=True)
+        with self.tx() as db:
+            db.executescript(SCHEMA)
+
+    @contextmanager
+    def tx(self):
+        """A new connection per call, committed when the block ends without an error. Each request has a thread."""
+        db = sqlite3.connect(self.db, timeout=10)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def finished(self, slug: str) -> list[str]:
+        """Run ids of slug that have bundle.json and report.json, oldest first. A slug must be a folder in runs/."""
+        d = self.runs / slug
+        if slug not in os.listdir(self.runs) or not d.is_dir():
+            return []
+        return sorted(r.name for r in d.iterdir() if (r / "bundle.json").is_file() and (r / "report.json").is_file())
+
+    def pinned(self, slug: str) -> str | None:
+        """The run shown for slug, or None. The first time slug is seen, its latest finished run is pinned."""
+        runs = self.finished(slug)
+        if not runs:
+            return None
+        with self.tx() as db:
+            db.execute("INSERT OR IGNORE INTO pins VALUES (?, ?)", (slug, runs[-1]))
+            return db.execute("SELECT run_id FROM pins WHERE slug = ?", (slug,)).fetchone()[0]
+
+    def pin(self, slug: str, run_id: str) -> str | None:
+        """Show run_id for slug from now on and return the run shown before. Changes stay with their own run."""
+        if run_id not in self.finished(slug):
+            raise Invalid(f"{slug}/{run_id} is not a finished run")
+        old = self.pinned(slug)
+        with self.tx() as db:
+            db.execute("UPDATE pins SET run_id = ? WHERE slug = ?", (run_id, slug))
+        return old
+
+    def projects(self) -> list[dict]:
+        out = []
+        for slug in sorted(os.listdir(self.runs)):
+            if run := self.pinned(slug):
+                d = self.runs / slug / run
+                meta, report = load(d / "bundle.json")["meta"], load(d / "report.json")
+                out.append({"id": slug, "name": meta["name"], "run_id": run, "addedAt": meta["addedAt"], "posts":
+                            report["posts"], "hours": report["hours"], "changes": len(self.changes(slug, run))})
+        return out
+
+    def add(self, slug: str, run: str, body) -> tuple[dict, bool]:
+        """Append one change to the log of slug's pinned run. Returns (change, created). A repeated id returns the
+        stored change, whatever run is pinned now, so a retry is safe. Raises Invalid or Stale."""
+        c = parse(body)
+        with self.tx() as db:
+            if old := db.execute(f"{SELECT} WHERE id = ?", (c["id"],)).fetchone():
+                return _row(old), False
+            if c["run_id"] != run:
+                raise Stale(run)
+            posts = load(self.runs / slug / run / "bundle.json")["posts"]
+            post = next((p for p in posts if p["nr"] == c["key"]), None)
+            if c["kind"] == "override" and post is None:
+                raise Invalid(f"no post {c['key']} in {slug}/{run}")
+            snap = {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
+            at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+            value, snap = json.dumps(c["value"], ensure_ascii=False), json.dumps(snap, ensure_ascii=False)
+            row = (c["id"], slug, run, at, c["kind"], c["key"], value, c["who"], snap)
+            created = db.execute(INSERT, row).rowcount == 1
+            return _row(db.execute(f"{SELECT} WHERE id = ?", (c["id"],)).fetchone()), created
+
+    def changes(self, slug: str | None = None, run_id: str | None = None) -> list[dict]:
+        """Every change in log order, optionally of one project and one run."""
+        with self.tx() as db:
+            rows = db.execute(f"{SELECT} WHERE (? IS NULL OR slug = ?) AND (? IS NULL OR run_id = ?) ORDER BY seq",
+                              (slug, slug, run_id, run_id)).fetchall()
+        return [_row(t) for t in rows]

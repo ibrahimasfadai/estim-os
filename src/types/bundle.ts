@@ -6,7 +6,7 @@
  * Rects are percentages of the page or sheet: [x, y, w, h], origin top-left, 0–100.
  */
 
-export type ProjectId = 'kolven' | 'ekorren' | 'fageln'
+export type ProjectId = string
 
 /** Confidence level of a post or quantity.
  * B = Bekräftad (stated in the documents), R = Räknad (counted from drawings or tables),

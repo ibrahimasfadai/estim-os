@@ -1,10 +1,13 @@
 /**
- * App state, persisted in localStorage under "estim:v1". Owner after phase 0: U2.
+ * App state, persisted in localStorage under "estim:v1", or "estim:live" with the backend (then the backend holds
+ * the synced fields of ProjState, see sync.ts). Owner after phase 0: U2.
  * Other agents use these selectors/actions; they do not add top-level keys without U2.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { CheckItem, ProjectId } from '../types/bundle'
+import { API } from '../projects'
+import { record, type Synced } from './sync'
 
 export interface ProjState {
   overrides: Record<string, { q?: number; t?: number }>   // per post nr (t = rate for % posts)
@@ -31,38 +34,44 @@ interface Store {
   queue(q: Queued): void
   unqueue(id: string): void
   patch(id: ProjectId, fn: (s: ProjState) => void): void
+  /** The synced fields as the backend has them; pl and ex stay as they are here. Sends nothing. */
+  setServer(id: ProjectId, st: Pick<ProjState, Synced>): void
   setUi(p: Partial<Store['ui']>): void
   reset(): void
 }
 
 const initial = () => ({
-  added: ['ekorren', 'fageln'] as ProjectId[],
+  added: (API ? [] : ['ekorren', 'fageln']) as ProjectId[],
   queued: [] as Queued[],
   proj: {} as Store['proj'],
   ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0.55 },
 })
 
-export const useStore = create<Store>()(persist((set) => ({
+const KEY = API ? 'estim:live' : 'estim:v1'
+export const useStore = create<Store>()(persist((set, get) => ({
   ...initial(),
   addProject: (id) => set((s) => ({ added: [id, ...s.added.filter((x) => x !== id)] })),
   removeProject: (id) => set((s) => ({ added: s.added.filter((x) => x !== id) })),
   queue: (q) => set((s) => ({ queued: [q, ...s.queued] })),
   unqueue: (id) => set((s) => ({ queued: s.queued.filter((q) => q.id !== id) })),
-  patch: (id, fn) => set((s) => {
-    const cur: ProjState = structuredClone(s.proj[id] ?? emptyProj())
+  patch: (id, fn) => {
+    const prev = get().proj[id] ?? emptyProj()
+    const cur: ProjState = structuredClone(prev)
     fn(cur)
-    return { proj: { ...s.proj, [id]: cur } }
-  }),
+    set((s) => ({ proj: { ...s.proj, [id]: cur } }))
+    if (API) record(id, prev, cur)
+  },
+  setServer: (id, st) => set((s) => ({ proj: { ...s.proj, [id]: { ...emptyProj(), ...s.proj[id], ...st } } })),
   setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
   reset: () => set(initial()),
-}), { name: 'estim:v1', version: 1 }))
+}), { name: KEY, version: 1 }))
 
 export const useProj = (id: ProjectId): ProjState => useStore((s) => s.proj[id]) ?? EMPTY
 const EMPTY = emptyProj()
 
 /** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
 export function installReset(go: (path: string) => void) {
-  const doReset = () => { useStore.getState().reset(); localStorage.removeItem('estim:v1'); go('/') }
+  const doReset = () => { useStore.getState().reset(); localStorage.removeItem(KEY); go('/') }
   if (new URLSearchParams(location.search).get('reset') === '1') doReset()
   const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === '0' || e.code === 'Digit0')) { e.preventDefault(); doReset() } }
   window.addEventListener('keydown', onKey)

@@ -8,9 +8,10 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useSearchParams } from 'react-router'
 import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import { asset, loadBundle, loadManifest } from '../projects'
+import { API, asset, loadBundle, loadManifest } from '../projects'
 import { computeCalc } from '../lib/calc'
-import { useProj, type ProjState } from '../state/store'
+import { useProj, useStore, type ProjState } from '../state/store'
+import { serverState } from '../state/sync'
 
 export interface ProjectCtx {
   id: ProjectId
@@ -58,8 +59,10 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
   useEffect(() => {
     let live = true
     setB(null); setM(null); setSym({})
-    Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest)]).then(async ([bb, mm]) => {
+    // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
+    Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null]).then(async ([bb, mm, server]) => {
       if (!live) return
+      if (server) useStore.getState().setServer(id, server)
       setB(bb); setM(mm)
       const entries = await Promise.all(Object.entries(mm.docs).filter(([, d]) => d.sym).map(async ([doc]) => {
         try { return [doc, (await (await fetch(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }

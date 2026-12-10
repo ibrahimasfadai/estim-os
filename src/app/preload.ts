@@ -1,9 +1,9 @@
 // Owner: U1. Warm the cache for the first storyboard beats while Home sits idle.
-import { asset, loadBundle, loadManifest } from '../projects'
+import { API, asset, loadBundle, loadManifest } from '../projects'
 
 let started = false
 export function preloadKolven() {
-  if (started) return
+  if (started || API) return
   started = true
   const run = () => {
     loadBundle('kolven').catch(() => {})

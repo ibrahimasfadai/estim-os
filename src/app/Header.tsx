@@ -3,11 +3,12 @@ import { useLocation, useNavigate } from 'react-router'
 import { PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { isProjectId } from '../projects'
+import { API, isProjectId } from '../projects'
 import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { useUpload } from './upload'
+import { SaveStatus } from './SaveStatus'
 
 const SW = 1.6
 
@@ -58,6 +59,7 @@ export default function Header() {
           {pid && b && <Pill text={b.meta.status} kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
+          {API && pid && <SaveStatus />}
           {pid && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök

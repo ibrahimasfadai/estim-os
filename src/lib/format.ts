@@ -28,6 +28,7 @@ export function fmtRange(lo: number, hi: number): string {
 const MON = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
 export function fmtDate(iso: string, withYear = true): string {
   const d = new Date(iso + (iso.length === 10 ? 'T12:00:00' : ''))
+  if (!iso || isNaN(d.getTime())) return '–' // the documents give no date
   return `${d.getDate()} ${MON[d.getMonth()]}` + (withYear ? ` ${d.getFullYear()}` : '')
 }
 /** "idag", "imorgon", "om 14 dagar", "för 3 dagar sedan" relative to now. */

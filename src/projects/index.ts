@@ -5,6 +5,8 @@ import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
  * Set, the app lists and opens only the backend's projects. Unset, the three compiled-in projects.
  */
 export const API: string | null = import.meta.env.VITE_ESTIM_API?.replace(/\/+$/, '') || null
+/** Where a post's time per unit comes from. A pipeline result carries the model's own estimate, not a standard time. */
+export const T_SOURCE = API ? 'preliminär bedömning' : 'estims schablon'
 const B = API ?? ''
 
 /** Lazy-loaded bundles, one chunk per project. Each module default-exports a ProjectBundle. */

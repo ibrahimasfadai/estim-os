@@ -1,4 +1,5 @@
 // Owner: U2. Översikt: hours hero and crew card (Main.dc.html tabOv 389–436).
+import { T_SOURCE } from '../../../projects'
 import { useProject } from '../../context'
 import { setSetting } from '../../../state/store'
 import { fmtH, plural } from '../../../lib/format'
@@ -17,7 +18,7 @@ export function HoursCard() {
   const nT = b.posts.filter((p) => p.unit !== '%' && !p.outside && p.t > 0 && (calc.posts[p.nr]?.q ?? 0) > 0).length
   const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
   const kpi = b.meta.kpi
-  const tLine = `Tider per enhet: estims schablon för ${nT} poster` + (ser ? (ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : ` · ingen serieeffekt${kpi && kpiUnit(kpi.label) === 'lgh' ? ` för ${kpi.count} lika lägenheter` : ''}`) : '')
+  const tLine = `Tider per enhet: ${T_SOURCE} för ${nT} poster` + (ser ? (ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : ` · ingen serieeffekt${kpi && kpiUnit(kpi.label) === 'lgh' ? ` för ${kpi.count} lika lägenheter` : ''}`) : '')
   const optTxt = optLetters.length ? (optLetters.length === 1 ? `Option ${optLetters[0]}` : `Optioner ${optLetters.slice(0, -1).join(', ')} och ${optLetters[optLetters.length - 1]}`) : plural(opts.length, 'post', 'poster')
 
   return (

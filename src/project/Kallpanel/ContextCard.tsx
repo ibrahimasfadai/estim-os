@@ -1,4 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
+import { T_SOURCE } from '../../projects'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -169,7 +170,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
         {hasT && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
-            <span className="num">{fmtT(t)} h per {unitW} · estims schablon</span>
+            <span className="num">{fmtT(t)} h per {unitW} · {T_SOURCE}</span>
             <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis} <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></span>
           </span>
         </>}

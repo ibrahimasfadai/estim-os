@@ -1,4 +1,5 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
+import { T_SOURCE } from '../../projects'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
@@ -116,7 +117,7 @@ export default function Moment() {
         ))}
         <div style={{ padding: '9px 14px', borderLeft: '1px solid var(--head)', fontSize: 12.5, lineHeight: 1.35 }}>
           <span style={{ display: 'block', fontWeight: 500 }}>Tid per enhet</span>
-          <span style={{ display: 'block', color: 'var(--ink-2)' }}>estims schablon</span>
+          <span style={{ display: 'block', color: 'var(--ink-2)' }}>{T_SOURCE}</span>
         </div>
       </div>
 

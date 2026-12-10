@@ -165,6 +165,8 @@ def build(draft, intake, lines, slug, added_at):
     posts = bundle.get("posts") or []
     total, by_lvl, by_sec = hours(posts)
     bundle["meta"] = {**(bundle.get("meta") or {}), "id": slug, "addedAt": added_at}
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(bundle["meta"].get("deadline") or "")):
+        bundle["meta"]["deadline"] = ""   # the contract wants an ISO date; the app shows a dash for none
     bundle["files"] = files
     bundle["docs"] = _docs(intake, bundle.get("docs") or [])
     if unread:

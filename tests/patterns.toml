@@ -1,0 +1,367 @@
+# Every pattern in pipeline/ and app/src, read by tests/test_patterns.py. A pattern is a call to a function of
+# Python's re that takes a pattern, a regex literal or RegExp call in TypeScript, or a list of two or more string
+# literals whose items go to a string search while the code iterates over it. Test files under app/src are not read.
+#
+# format: the pattern reads layout or format, and a wrong match cannot make the screen say something false about a
+#         tender or change a number.
+# debt:   the pattern decides what tender text means today and is to be removed; removed_by names what removes it.
+#
+# Each entry is one file, one reason and the patterns as the code writes them, with runs of spaces and line breaks
+# made one space. patterns = "all" covers every pattern in the file. A new pattern that decides meaning gets no
+# entry: ask the model and check its quote.
+
+[[debt]]
+file = "app/src/app/upload.ts"
+reason = "Calls a PDF a drawing when its file name starts like E-101, and the upload list then says Ritning and shows the drawing icon."
+removed_by = "The kind from intake (page size) or docs[].type once the files are read, and a plain PDF row before that."
+patterns = ['/^[A-Z]{1,2}-\d/']
+
+[[debt]]
+file = "app/src/export/xlsx-form.ts"
+reason = "Fills the client's Excel form by matching field labels and section titles to its rows and columns with words (företag, kontakt, riktpris, plåt, ombud, central ...), and picks this layout when four labels match an area; a wrong match puts a price or a name in the wrong cell."
+removed_by = "Each anbud field carries the cell of the client's form it belongs in, read from the form by the model with its quote, and the export writes by that."
+patterns = [
+  '/plåt/i',
+  '/service/i',
+  '/nybil\s*a\b|nybil-a|volvo/i',
+  '/nybil\s*b\b|nybil-b|nissan/i',
+  '/begagn/i',
+  '/lager/i',
+  '/plan\s*2|plan2/i',
+  '/riktpris|områden?\b/i',
+  '/företag/i',
+  '/org/i',
+  '/kontaktperson|kontakt/i',
+  '/tel|e-post|mejl/i',
+  '/tel/i',
+  '/e-post|epost|mejl/i',
+  '/optioner i elhandling|elhandling/i',
+  '/kylanläggning enl\.? rör|kyla enl\.? rör|kylanläggning(?!.*\bel\b)/i',
+  '/el till kyl/i',
+  '/fläktluft/i',
+  '/arvode.*\bUE\b|\bUE\b/i',
+  '/material/i',
+  '/tillhandah/i',
+  '/träarbetare|snickare/i',
+  '/ombud/i',
+  '/projektchef|arbetschef/i',
+  '/projekteringsledare/i',
+  '/produktionschef|platschef/i',
+  '/installationssamordnare/i',
+  '/bas-?p\b/i',
+  '/bas-?u\b/i',
+  '/övrig/i',
+  '/risker\s*&?\s*(och\s*)?möjligheter/i',
+  '/central/i',
+]
+
+[[debt]]
+file = "app/src/lib/calc.ts"
+reason = "Decides which sections are off-site work from the words off, offsite or projektering in their group or name, which changes the weeks estimate."
+removed_by = "An off-site mark per section in bundle.ts, set by the model with its quote, read by offsiteSections."
+patterns = [
+  '/^(off|offsite|projektering)$/i',
+  '/^projektering/i',
+]
+
+[[debt]]
+file = "app/src/project/tabs/Inkop.tsx"
+reason = "Sorts posts into purchase groups by words in the post name (central, uttag, armatur, kabel ...), drops posts whose name reads as labour (LABOUR), and gives a post a brand when its name matches the regex in brands[].match; a wrong match moves, hides or brands a product."
+removed_by = "Per post in the bundle, the model's purchase group, a labour-only mark and the brand, each with its quote; brands[] names its posts the way products[].posts does."
+patterns = [
+  '/central|mätarplats|mätare/i',
+  '/uttag|dimmer|strömställ|tryckknapp/i',
+  '/armatur|belysning|lampstickpropp|\bL\d\b/i',
+  '/huvudledning|servisledning|kabel|matning|ledningsinstallation|tomrör|ledning/i',
+  '/./',
+  '/syn och protokoll|rivning|demonter|provning|protokoll|projekter|bygghandling|handlingar|beräkning|möte|samordning|anmälan|dimensionering|kvalitetsplan|egenkontroll|märkning|relations|drift- och|utbildning|servicebesök|besiktning|genomgång|etablering|inventering|adressering|programmering|frånkoppling|utsättning|avfall|underlag|funktionstest|isolationsmätning|anpassning|omkoppling|förlängning och flytt|håltagning|byggström|provisoris|tillfällig|flytt av|instruktioner|enlinjeschem|levereras av/i',
+  'x.match',
+]
+
+[[debt]]
+file = "app/src/project/tabs/parts/kr-mot.ts"
+reason = "Reads each krav's text with word lists (samtliga, varje, badrum, kök, golvvärme, ska inte rivas, ingår inte ...) to decide which count it demands and what it excludes, then tells the estimator the calc has too few or includes something excluded."
+removed_by = "Per krav in the bundle, the count it demands, the posts it covers and what it excludes, set by the model with its quote; kr-mot then only compares numbers."
+patterns = [
+  '/badrum/i',
+  '/sovrum/i',
+  '/\bwc\b/i',
+  '/kök/i',
+  '/lägenhet/i',
+  '/golvvärme/i',
+  '/handdukstork/i',
+  '/mätar/i',
+  '/brandvarnare/i',
+  '/termostat/i',
+  '/spegelskåp/i',
+  '/(?<![\p{L}])(samtliga|varje|alla)(?![\p{L}])/iu',
+  '/(skall|ska) (ej|inte) (rivas|demonteras|utföras|ingå)|ingår (ej|inte)/i',
+  '/^(system|anläggning|anläggningar|installation|installationer|följande|delar|befintlig|befintliga)$/i',
+  '/^option/i',
+  '/rivas|demonteras/i',
+  '/riv|demont/i',
+]
+
+[[debt]]
+file = "app/src/project/tabs/parts/ma-table.tsx"
+reason = "Hides the level column or the posts column when a table's column label has the words status, säkerhet, används or post."
+removed_by = "A column kind in bundle.ts (status, posts) that the model sets for each column."
+patterns = [
+  '/status|säkerhet/i',
+  '/används|post/i',
+]
+
+[[debt]]
+file = "app/src/project/tabs/parts/ma-types.tsx"
+reason = "Reads the room count from a Typ cell such as '3,5 rum och kök' and counts flats per room count on the screen."
+removed_by = "A room-count column given by the model as a number with its quote."
+patterns = ['/^(\d+(?:[,.]5)?)\s*rum/']
+
+[[debt]]
+file = "app/src/project/tabs/parts/ov-shared.tsx"
+reason = "Turns a KPI label that starts with lägenhet into the unit lgh in 'h per lgh'."
+removed_by = "The KPI's unit given by the model in the bundle next to its label."
+patterns = ['/^lägenhet/']
+
+[[debt]]
+file = "app/src/project/tabs/parts/ov-shared.tsx"
+reason = "Finds the series-factor post by the word serie in a % post's name and shows its reduction."
+removed_by = "A series-factor mark on the % post, set by the model with its quote."
+patterns = ['/serie/i']
+
+[[debt]]
+file = "app/src/screens/FillForm.tsx"
+reason = "Decides whether the form already asks for the bidder's role by the words rol or roll in a field's key or label; when none matches, the screen adds its own role picker."
+removed_by = "A fixed key for the role field in bundle.ts that the model uses."
+patterns = [
+  '/^rol/i',
+  '/roll/i',
+]
+
+[[format]]
+file = "app/src/app/upload.ts"
+reason = "File names: strips accents and the extension to match a file to the demo's list, and spots hidden system files, a leading slash, .zip and image extensions."
+patterns = [
+  '/[̀-ͯ]/g',
+  '/\.[a-z0-9]+$/',
+  '/[^a-z0-9]/g',
+  '/^(thumbs\.db|desktop\.ini)$/i',
+  '/^\//',
+  '/\.zip$/i',
+  '/^(jpe?g|png|tiff?|heic)$/',
+]
+
+[[format]]
+file = "app/src/export/model.ts"
+reason = "Parses and formats typed numbers (spaces, comma decimals, thousand groups) and makes a file name safe."
+patterns = [
+  '/[\s  ]/g',
+  '/^(-?)(\d*)(,(\d*))?$/',
+  '/^0+(?=\d)/',
+  '/\B(?=(\d{3})+(?!\d))/g',
+  '/[\\/:*?"<>|]+/g',
+  '/\s+/g',
+]
+
+[[format]]
+file = "app/src/export/xlsx-form.ts"
+reason = "Drops the 'El · ' prefix from a field label used as a column heading."
+patterns = ['/^El\s*·\s*/']
+
+[[format]]
+file = "app/src/lib/calc.ts"
+reason = "The formula parser: operator signs, whitespace, numbers, names and q_ variable ids."
+patterns = [
+  '/×/g',
+  '/÷/g',
+  '/−/g',
+  '/\s/',
+  '/^\d+(?:[.,]\d+)?/',
+  '/^[A-Za-z_åäöÅÄÖ][\wåäöÅÄÖ.]*/',
+  '/^q_/',
+  '/_/g',
+]
+
+[[format]]
+file = "app/src/lib/format.ts"
+reason = "Puts thousand separators in a number."
+patterns = ['/\B(?=(\d{3})+(?!\d))/g']
+
+[[format]]
+file = "app/src/lib/refs.ts"
+reason = "Normalises soft hyphens, quote marks, dashes and whitespace so a quote is found on its page, by the same rules as pipeline/check.py."
+patterns = [
+  '/­/g',
+  '''/[“”"'‘’]/g''',
+  '/[–—]/g',
+  '/\s+/g',
+]
+
+[[format]]
+file = "app/src/lib/search.ts"
+reason = "Collapses whitespace in a search query."
+patterns = ['/\s+/g']
+
+[[format]]
+file = "app/src/project/Search.tsx"
+reason = "Reads the project id and the tab from the URL path."
+patterns = [
+  '/^\/p\/([^/]+)/',
+  '/^\/p\/[^/]+\/[^/]+/',
+]
+
+[[format]]
+file = "app/src/project/tabs/Anbud.tsx"
+reason = "Shows a field's help only when it is a short line rather than a sentence ending in a full stop, and uses the number font for a value that starts with a digit or a minus."
+patterns = [
+  '/[a-zåäö]\.$/',
+  '/^[\d−-]/',
+]
+
+[[format]]
+file = "app/src/project/tabs/parts/an-input.tsx"
+reason = "Keeps a typed number to digits, one decimal comma and spaces, and the caret in place."
+patterns = [
+  '/[\d,]/',
+  '/\./g',
+  '/[^\d,\s\u00A0\u202F]/g',
+  '/,/g',
+]
+
+[[format]]
+file = "app/src/project/tabs/parts/kr-mot.ts"
+reason = "Cuts a long text at a word for display, and splits text into words at spaces and punctuation; the words feed the debt above and go with it."
+patterns = [
+  '/\s+\S*$/',
+  '/[.,]/g',
+  '/\s+/',
+]
+
+[[format]]
+file = "app/src/project/tabs/parts/ov-read.tsx"
+reason = "Counts Excel files by their extension."
+patterns = ['/\.xlsx?$/i']
+
+[[format]]
+file = "app/src/project/tabs/parts/ov-shared.tsx"
+reason = "Parses a typed percent or hours value."
+patterns = ['/\s|%|h/g']
+
+[[format]]
+file = "app/src/projects/ekorren/check.ts"
+reason = "A developer check run by hand on the hand-built demo bundle; nothing in the app imports it, so no match here reaches the screen. Its patterns are the forbidden words and kronor amounts it looks for, so the list names the file and does not copy them."
+patterns = "all"
+
+[[format]]
+file = "app/src/projects/ekorren/posts.ts"
+reason = "Hand-built Ekorren demo: takes the flats whose room-type code has a bathroom part (B1, B2 ...) as sources for the towel-rail count."
+patterns = ['/B\d/']
+
+[[format]]
+file = "app/src/projects/fageln/check.ts"
+reason = "A developer check run by hand on the hand-built demo bundle; nothing in the app imports it, so no match here reaches the screen. Its patterns are the forbidden words and kronor amounts it looks for, so the list names the file and does not copy them."
+patterns = "all"
+
+[[format]]
+file = "app/src/projects/index.ts"
+reason = "Drops trailing slashes from the API address."
+patterns = ['/\/+$/']
+
+[[format]]
+file = "app/src/projects/kolven/check.ts"
+reason = "A developer check run by hand on the hand-built demo bundle; nothing in the app imports it, so no match here reaches the screen. Its patterns are the forbidden words and kronor amounts it looks for, so the list names the file and does not copy them."
+patterns = "all"
+
+[[format]]
+file = "app/src/projects/kolven/tables.ts"
+reason = "Hand-built Kolven demo: a legend code with another last letter falls back to its p variant (L2i to L2p)."
+patterns = ['/[a-z]$/']
+
+[[format]]
+file = "app/src/screens/FillForm.tsx"
+reason = "Shows an ISO date as a date."
+patterns = ['/^\d{4}-\d{2}-\d{2}$/']
+
+[[format]]
+file = "app/src/screens/Reading.tsx"
+reason = "Reads labels the app and the pipeline write themselves (A-ritningar · 12 filer, Läser 14 filer ...) and strips .zip and the extension from a name."
+patterns = [
+  '/^([A-ZÅÄÖ]+)-ritningar/',
+  '/(\d+)\s*filer/',
+  '/^(packar upp|läser varje dokument)/i',
+  '/^\d[\d\s\u00a0\u202f]*fil(er)?\b/',
+  '/\.zip$/i',
+  '/\.[^.]+$/',
+]
+
+[[format]]
+file = "app/src/viewers/DeepZoomView.tsx"
+reason = "Shows a numeric symbol code differently from a lettered one."
+patterns = ['/^\d+$/']
+
+[[format]]
+file = "pipeline/check.py"
+reason = "Normalises whitespace, quote marks and dashes so a quote is found on its page, by the same rules as app/src/lib/refs.ts."
+patterns = [
+  'r"[\t\n\v\f\r    -     　﻿]+"',
+  '''r"[“”\"'‘’]"''',
+  'r"[–—]"',
+]
+
+[[format]]
+file = "pipeline/check.py"
+reason = "Keeps the deadline only when it is an ISO date."
+patterns = ['r"\d{4}-\d{2}-\d{2}"']
+
+[[format]]
+file = "pipeline/docx_render/document.py"
+reason = "Vendored renderer: drops control characters, reads number tokens and their thousand separators, and normalises digits and whitespace to compare running header and footer lines."
+patterns = [
+  'r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]"',
+  'r"(?<![\d,.])\d+(?:[ \u00a0]\d{3})*(?:[,.]\d+)?(?![\d])"',
+  'r"[ \u00a0]"',
+  'r"\d+"',
+  'r"\s+"',
+]
+
+[[format]]
+file = "pipeline/docx_render/document.py"
+reason = "Vendored renderer: finds headings by layout (a numbered or coded first token, line length, end punctuation); nothing in this repository reads the headings."
+patterns = [
+  'r"^(\d{1,2}(?:\.\d{1,2}){0,4})\.?\s+(\S.*)$"',
+  'r"^(\S{1,12})\s+(\S.*)$"',
+  '(".", ",", ";", ":")',
+  '(".", ":")',
+  '(",", "-")',
+]
+
+[[format]]
+file = "pipeline/docx_render/document.py"
+reason = "Vendored renderer: splits sentences at list numbers and end punctuation, and matches a token not glued to a letter or digit; nothing in this repository calls split_sentences, token_match or whole_token_spans."
+patterns = [
+  'r"^\d+[.)]\s"',
+  '(".", "!", "?")',
+  '_ALNUM',
+  '_ALNUM + "$"',
+  'pat',
+]
+
+[[format]]
+file = "pipeline/intake.py"
+reason = "Finds short tokens with letters and digits (E-101) on drawing pages and records where they stand."
+patterns = ['r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$"']
+
+[[format]]
+file = "pipeline/intake.py"
+reason = "Masks amounts written as 'N NNN kr' in the text the model reads, only with --mask-amounts in evaluation runs."
+patterns = ['r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)"']
+
+[[format]]
+file = "pipeline/intake.py"
+reason = "Collapses whitespace before hashing a page to find duplicate pages."
+patterns = ['r"\s+"']
+
+[[format]]
+file = "pipeline/read.py"
+reason = "Makes a section key safe as a step file name."
+patterns = ['r"[^\w.-]+"']

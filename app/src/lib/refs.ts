@@ -59,6 +59,24 @@ export const refKey = (r: Ref | null | undefined) =>
 
 export const sameRef = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && refKey(a) === refKey(b)
 
+/** Each source once, in order. */
+export const distinct = (refs: Ref[]) => refs.filter((r, i) => refs.findIndex((x) => sameRef(x, r)) === i)
+
+/** The chip name of each source of one line, by refKey. Sources that would share a name are numbered in order,
+ * "Beskr. s. 5 · 1" and "Beskr. s. 5 · 2", so no two sources of the line have the same name. */
+export function chipNames(refs: Ref[], name: (r: Ref) => string): Map<string, string> {
+  const base = new Map(distinct(refs).map((r) => [refKey(r), name(r)]))
+  const total = new Map<string, number>()
+  for (const n of base.values()) total.set(n, (total.get(n) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  return new Map([...base].map(([k, n]) => {
+    if (total.get(n) === 1) return [k, n]
+    const i = (seen.get(n) ?? 0) + 1
+    seen.set(n, i)
+    return [k, `${n} · ${i}`]
+  }))
+}
+
 /** Union of rects (percent space). */
 export function unionRect(rs: Rect[]): Rect | null {
   if (!rs.length) return null

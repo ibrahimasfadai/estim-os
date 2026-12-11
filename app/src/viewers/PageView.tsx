@@ -1,4 +1,5 @@
-/** Page viewer: webp page with % boxes and hanging tags, zoom, thumbnails, focus auto-scroll and pulse. */
+/** Page viewer: webp page with % boxes and hanging tags, the shown quote as text, zoom, thumbnails, opening zoomed
+ * on the focused boxes, and pulse. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import type { Doc, ProjectBundle, ProjectId, Rect } from '../types/bundle'
@@ -19,6 +20,7 @@ interface Props {
   focusKey: string
   pulse?: boolean
   header: ReactNode
+  quote?: string
   defaultZoom: number
   baseMax?: number
   onPage: (p: number) => void
@@ -27,13 +29,17 @@ interface Props {
 }
 
 const ZMIN = 0.6, ZMAX = 4
+const ZFIT = 3 // the most a highlight is zoomed in to fill the viewer
+const AIR = 12 // px between the highlight and the edge of the viewer
 
-export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, header, defaultZoom, baseMax = 760, onPage, thumbs = true, arOf }: Props) {
+export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, header, quote, defaultZoom, baseMax = 760, onPage, thumbs = true, arOf }: Props) {
   const scroll = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(defaultZoom)
   const [cw, setCw] = useState(0)
   const [pulseKey, setPulseKey] = useState(0)
   const lastPage = useRef(`${doc.id}|${p}`)
+  const jump = useRef(true) // the next scroll is instant: the page changed
+  const fitted = useRef('')
 
   useEffect(() => setZoom(defaultZoom), [doc.id, defaultZoom])
 
@@ -48,26 +54,36 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
 
   const measured = cw > 0
   const boxed = boxes.length > 0 // the boxes come after the page's lines have loaded
-  // auto-scroll to the focused box (or the first box) ~60 ms after render
+  // ~60 ms after render: zoom once per highlight so the focused boxes fill the viewer, then centre them
+  // (with nothing focused, the first box is shown at the zoom it has)
   useEffect(() => {
     const pageId = `${doc.id}|${p}`
-    const samePage = pageId === lastPage.current
+    if (pageId !== lastPage.current) jump.current = true
     lastPage.current = pageId
     const t = setTimeout(() => {
       const c = scroll.current
       if (!c) return
-      const f = (c.querySelector('[data-focus="true"]') ?? c.querySelector('[data-box]')) as HTMLElement | null
-      if (!f) { if (!samePage) c.scrollTo({ top: 0, left: 0 }); return }
-      const cr = c.getBoundingClientRect(), fr = f.getBoundingClientRect()
-      const top = Math.max(0, fr.top - cr.top + c.scrollTop - 90)
-      const right = fr.right - cr.left + c.scrollLeft
-      const boxL = fr.left - cr.left + c.scrollLeft
-      const left = right <= c.clientWidth - 24 ? 0 : Math.max(0, Math.min(boxL - 60, right - c.clientWidth + 24))
-      c.scrollTo({ top, left, behavior: samePage ? 'smooth' : 'auto' })
+      const focused = [...c.querySelectorAll<HTMLElement>('[data-focus="true"]')]
+      const els = focused.length ? focused : [...c.querySelectorAll<HTMLElement>('[data-box]')].slice(0, 1)
+      if (!els.length) { if (jump.current) c.scrollTo({ top: 0, left: 0 }); jump.current = false; return }
+      const rs = els.map((e) => e.getBoundingClientRect())
+      const u = { top: Math.min(...rs.map((r) => r.top)), left: Math.min(...rs.map((r) => r.left)), bottom: Math.max(...rs.map((r) => r.bottom)), right: Math.max(...rs.map((r) => r.right)) }
+      const w = u.right - u.left, h = u.bottom - u.top
+      const fit = `${focusKey}|${defaultZoom}`
+      if (focused.length && fitted.current !== fit && w > 0 && h > 0) {
+        fitted.current = fit
+        const z = clampZ(Math.min(ZFIT, zoom * (c.clientWidth - 54 - 2 * AIR) / w, zoom * (c.clientHeight - 28 - 2 * AIR) / h))
+        if (z !== zoom) { setZoom(z); return } // this runs again at the new zoom and centres
+      }
+      const cr = c.getBoundingClientRect()
+      const top = u.top - cr.top + c.scrollTop - Math.max(AIR, (c.clientHeight - h) / 2)
+      const left = u.left - cr.left + c.scrollLeft - Math.max(AIR + 40, (c.clientWidth - w) / 2) // 40: room for the tag
+      c.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: jump.current ? 'auto' : 'smooth' })
+      jump.current = false
       setPulseKey((k) => k + 1)
     }, 60)
     return () => clearTimeout(t)
-  }, [doc.id, p, focusKey, zoom, measured, boxed])
+  }, [doc.id, p, focusKey, zoom, measured, boxed, defaultZoom])
 
   // pinch / ctrl+wheel zoom
   useEffect(() => {
@@ -88,7 +104,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
   const zl = `${Math.round(zoom * 100)} %`
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
+    <div className="pv" data-testid="source-viewer" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
       <div style={bar}>
         {header}
         <span style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 'none' }}>
@@ -97,14 +113,15 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
           <button className="ib" style={ib} onClick={() => setZoom((z) => clampZ(z * 1.25))} disabled={zoom >= ZMAX - 0.001} aria-label="Zooma in"><Plus size={14} strokeWidth={1.6} /></button>
         </span>
       </div>
-      {thumbs && pages > 1 && <Thumbs id={id} b={b} doc={doc} pages={pages} p={p} onPage={onPage} arOf={arOf} />}
-      <div ref={scroll} className={pulse ? 'kp-pulse' : undefined} style={scrollStyle}>
+      {quote && <div data-testid="source-quote" title={quote} style={quoteS}>”{quote}”</div>}
+      {thumbs && pages > 1 && <div className="pv-thumbs"><Thumbs id={id} b={b} doc={doc} pages={pages} p={p} onPage={onPage} arOf={arOf} /></div>}
+      <div ref={scroll} data-testid="source-page" className={pulse ? 'kp-pulse' : undefined} style={scrollStyle}>
         <div style={{ position: 'relative', margin: '0 auto', background: '#fff', borderRadius: 4, boxShadow: 'var(--sh-page)', width, aspectRatio: `${1 / (ar || 1.414)}` }} aria-label={`${doc.name}, sida ${p}`}>
           <SafeImg key={`${doc.id}-${p}`} src={asset.page(id, doc.id, p)} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />
           {boxes.map((bx, i) => <Box key={i} bx={bx} pulseKey={pulseKey} hoverPulse={!!pulse} />)}
         </div>
       </div>
-      {summary && (
+      {summary && !quote && (
         <div style={{ flex: 'none', padding: '9px 12px', borderTop: '1px solid var(--row)', fontSize: 12.5, color: 'var(--ink-2)' }} className="ell" title={summary}>{summary}</div>
       )}
     </div>
@@ -129,6 +146,7 @@ function Box({ bx, pulseKey, hoverPulse }: { bx: ViewBox; pulseKey: number; hove
 const clampZ = (z: number) => Math.min(ZMAX, Math.max(ZMIN, Math.round(z * 100) / 100))
 const bar: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 10px 8px 12px', borderBottom: '1px solid var(--row)', flex: 'none', minHeight: 50 }
 const ib: React.CSSProperties = { width: 30, height: 30 }
+const quoteS: React.CSSProperties = { flex: 'none', padding: '8px 12px', borderBottom: '1px solid var(--row)', fontSize: 13, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
 const tagS: React.CSSProperties = { position: 'absolute', right: '100%', top: '50%', transform: 'translateY(-50%)', marginRight: 5, font: '500 11px/1 var(--font)', fontVariantNumeric: 'tabular-nums', padding: '3px 5px', borderRadius: 4, whiteSpace: 'nowrap', boxShadow: '0 1px 2px rgba(16,24,40,.15)', pointerEvents: 'none' }
 export const scrollStyle: React.CSSProperties = {
   position: 'relative', overflow: 'auto', flex: '1 1 auto', minHeight: 0,

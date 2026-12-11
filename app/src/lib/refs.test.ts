@@ -1,0 +1,38 @@
+// bun test injects describe/test/expect as globals; declared here so the app tsconfig (no bun types) stays clean.
+declare const test: (name: string, fn: () => void) => void
+declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void }
+import type { Ref } from '../types/bundle'
+import { chipNames, refKey, refLabel } from './refs'
+
+const short = (d: string) => ({ D1: 'Beskr.', D2: 'Plan' })[d] ?? d
+const pages = (d: string) => (d === 'D2' ? 1 : 12)
+const name = (r: Ref) => refLabel(r, short, pages)
+const names = (refs: Ref[]) => { const m = chipNames(refs, name); return refs.map((r) => m.get(refKey(r))) }
+
+test('two different sources of one line never get the same chip name', () => {
+  // the shapes of the real results: several quotes on one page, one model label on several pages, a drawing
+  const refs: Ref[] = [
+    { d: 'D1', p: 5, q: 'Laddboxar monteras på vägg' },
+    { d: 'D1', p: 5, q: 'Kabel dras i befintligt rör' },
+    { d: 'D1', p: 3, q: 'Lastbalansering ska ingå' },
+    { d: 'D1', p: 5, q: 'Laddplatserna skyltas' },
+    { d: 'D1', p: 4, q: 'Belysningen ses över', label: 'D1 s. 1' },
+    { d: 'D1', p: 6, q: 'Jordfelsbrytare typ B', label: 'D1 s. 1' },
+    { d: 'D2', p: 1, q: 'LB1' },
+    { d: 'D2', p: 1, sym: { codes: ['LB1'] } },
+    { d: 'D2', p: 1, q: 'LB1', rows: ['r1'] },
+  ]
+  const got = names(refs)
+  expect(new Set(got).size).toBe(refs.length)
+  expect(got.slice(0, 4)).toEqual(['Beskr. s. 5 · 1', 'Beskr. s. 5 · 2', 'Beskr. s. 3', 'Beskr. s. 5 · 3'])
+  expect(got[4]).toBe('D1 s. 1 · 1')
+})
+
+test('a name nothing else has stays as it is', () => {
+  expect(names([{ d: 'D1', p: 4, q: 'a' }, { d: 'D1', p: 5, q: 'b' }, { d: 'D2', p: 1, q: 'c' }])).toEqual(['Beskr. s. 4', 'Beskr. s. 5', 'Plan'])
+})
+
+test('one source listed twice is one source, with one name', () => {
+  const r: Ref = { d: 'D1', p: 5, q: 'Laddplatserna skyltas' }
+  expect(names([r, { d: 'D1', p: 5, q: 'annat' }, { ...r }])).toEqual(['Beskr. s. 5 · 1', 'Beskr. s. 5 · 2', 'Beskr. s. 5 · 1'])
+})

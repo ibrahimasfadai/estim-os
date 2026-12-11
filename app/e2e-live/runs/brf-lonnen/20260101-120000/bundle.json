@@ -2,14 +2,14 @@
   "meta": { "id": "brf-lonnen", "name": "Brf Lönnen – Laddplatser", "client": "Brf Lönnen", "kind": "Laddplatser i garage", "deadline": "2027-02-01", "contract": "Totalentreprenad", "role": "Elentreprenör", "status": "Klar att skicka", "kpi": { "label": "laddplatser", "count": 6 }, "addedAt": "2026-12-01T09:00:00+00:00" },
   "files": [{ "name": "Beskrivning.pdf", "pages": 2, "doc": "D1" }, { "name": "Plan garage.dwg", "pages": 0 }],
   "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [
-    { "status": "read", "summary": "Sex laddplatser i garaget.", "lines": 6, "used": 4, "by": { "posts": 3, "krav": 4, "flags": 0, "other": 0 } },
+    { "status": "read", "summary": "Sex laddplatser i garaget.", "lines": 6, "used": 4, "by": { "posts": 4, "krav": 4, "flags": 0, "other": 0 } },
     { "status": "none", "summary": "", "lines": 0, "used": 0, "by": { "posts": 0, "krav": 0, "flags": 0, "other": 0 } }] }],
   "unrendered": [{ "label": "DWG", "files": 1, "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen." }],
   "sections": [{ "k": "1", "name": "Laddplatser" }],
   "posts": [
     { "nr": "1.1", "sec": "1", "name": "Laddbox på vägg", "q": 6, "unit": "st", "t": 1.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
     { "nr": "1.2", "sec": "1", "name": "Kabel till laddbox", "q": 120, "unit": "m", "t": 0.1, "lvl": "A", "basis": "20 m per plats", "refs": [] },
-    { "nr": "1.3", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "A", "basis": "En styrenhet för alla platser", "refs": [{ "d": "D1", "p": 1, "q": "Lastbalansering ska ingå för samtliga laddplatser" }] },
+    { "nr": "1.3", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "A", "basis": "En styrenhet för alla platser", "refs": [{ "d": "D1", "p": 1, "q": "Lastbalansering ska ingå för samtliga laddplatser" }, { "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
     { "nr": "1.4", "sec": "1", "name": "Belysning i garaget", "q": null, "unit": "st", "t": 0.5, "lvl": "SM", "refs": [{ "d": "D1", "p": 1, "q": "Belysningen i garaget ska ses över" }] }
   ],
   "settings": [],

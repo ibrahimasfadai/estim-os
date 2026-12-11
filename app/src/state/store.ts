@@ -31,7 +31,7 @@ interface Store {
   added: ProjectId[]                 // projects in the list, newest first
   queued: Queued[]                   // unknown folders dropped ("I kö")
   proj: Partial<Record<ProjectId, ProjState>>
-  ui: { sidebarCollapsed: boolean; panel: 'closed' | 'open' | 'wide'; split: number }
+  ui: { sidebarCollapsed: boolean; panel: 'closed' | 'open' | 'wide'; split: number } // split 0: SPLIT_DEFAULT
   addProject(id: ProjectId): void
   removeProject(id: ProjectId): void
   queue(q: Queued): void
@@ -47,7 +47,7 @@ const initial = () => ({
   added: (API ? [] : ['ekorren', 'fageln']) as ProjectId[],
   queued: [] as Queued[],
   proj: {} as Store['proj'],
-  ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0.55 },
+  ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0 },
 })
 
 const KEY = API ? 'estim:live' : 'estim:v1'
@@ -67,7 +67,12 @@ export const useStore = create<Store>()(persist((set, get) => ({
   setServer: (id, st) => set((s) => ({ proj: { ...s.proj, [id]: { ...emptyProj(), ...s.proj[id], ...st } } })),
   setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
   reset: () => set(initial()),
-}), { name: KEY, version: 1 }))
+}), {
+  name: KEY,
+  version: 2,
+  // version 1 stored the old default split, 0.55, as if it were chosen: start from the default again
+  migrate: (s, v) => (v < 2 ? { ...(s as Store), ui: { ...(s as Store).ui, split: 0 } } : s) as Store,
+}))
 
 export const useProj = (id: ProjectId): ProjState => useStore((s) => s.proj[id]) ?? EMPTY
 const EMPTY = emptyProj()

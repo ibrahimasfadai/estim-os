@@ -50,7 +50,7 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
   const ri2 = ri >= 0 ? ri : refs.findIndex((r) => r.d === shown.d && r.p === shown.p)
   const byRef = ri2 >= 0 && refs.length > 1
   const pageLabel = doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : doc.view === 'deepzoom' || doc.type.toLowerCase().includes('ritning') ? 'Ritning, 1 blad' : 'Sida 1 av 1'
-  const label = byRef ? `Referens ${ri2 + 1} av ${refs.length} · ${pageLabel}` : pageLabel
+  const label = byRef ? `${pageLabel} · Referens ${ri2 + 1} av ${refs.length}` : pageLabel // the page first: a narrow panel cuts the end
   const prev = byRef ? (ri2 > 0 ? () => openRef(refs[ri2 - 1]) : null) : p > 1 ? () => openRef({ d: doc.id, p: p - 1 }) : null
   const next = byRef ? (ri2 < refs.length - 1 ? () => openRef(refs[ri2 + 1]) : null) : p < pages ? () => openRef({ d: doc.id, p: p + 1 }) : null
   const title = doc.sheet ? `${doc.sheet.code} · ${doc.sheet.title}` : doc.name
@@ -102,11 +102,17 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
     const [sk, sa] = (sel ?? '').split(':')
     let covered = false
     for (const it of itemsOn(b, doc.id, p)) {
-      const focus = it.key === sel || (sk === 's' && it.kind === 'p' && b.posts.find((x) => x.nr === it.tag)?.sec === sa)
-      // all refs of the selection on this page (an item may quote several lines on the page)
-      const own = focus && it.key === sel ? refsOnPage(refs, doc.id, p) : [it.ref]
-      if (focus && own.some((r) => sameRef(r, shown))) covered = true
-      for (const r of own) pushRects(out, rectsOf(r), it.tag, focus, it.title, focus ? undefined : () => select(it.key, it.ref))
+      if (it.key === sel) {
+        // every quote of the selection on this page: the shown one is the highlight, a click on another shows it
+        for (const r of refsOnPage(refs, doc.id, p)) {
+          const here = sameRef(r, shown)
+          if (here) covered = true
+          pushRects(out, rectsOf(r), it.tag, here, it.title, here ? undefined : () => openRef(r))
+        }
+        continue
+      }
+      const focus = sk === 's' && it.kind === 'p' && b.posts.find((x) => x.nr === it.tag)?.sec === sa
+      pushRects(out, rectsOf(it.ref), it.tag, focus, it.title, focus ? undefined : () => select(it.key, it.ref))
     }
     if (!covered && shown.d === doc.id && shown.p === p && (shown.q || shown.r)) {
       const tag = shown.label && shown.label.length <= 10 ? shown.label : sel ? tagOf(sel) : 'Träff'
@@ -116,10 +122,10 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
     const foc = out.filter((x) => x.focus).map((x) => x.rect)
     for (const x of out) if (!x.focus && x.tag && foc.some((f) => overlap(f, x.rect) > 0.3)) x.tag = undefined
     return out.sort((a, z) => Number(a.focus) - Number(z.focus)) // focused on top
-  }, [doc.id, lines, p, sel, b, refs, shown, select])
+  }, [doc.id, lines, p, sel, b, refs, shown, select, openRef])
   return (
     <PageView id={id} b={b} doc={doc} p={p} pages={pages} ar={md?.ar?.[p - 1] ?? 1.414} arOf={(n) => md?.ar?.[n - 1] ?? 1.414}
-      boxes={boxes} focusKey={fk} pulse={pulse} header={header} defaultZoom={zoom} baseMax={baseMax}
+      boxes={boxes} focusKey={fk} pulse={pulse} header={header} quote={shown.d === doc.id && shown.p === p ? shown.q : undefined} defaultZoom={zoom} baseMax={baseMax}
       onPage={(n) => openRef({ d: doc.id, p: n })} thumbs={thumbs} />
   )
 }

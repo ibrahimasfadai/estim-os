@@ -1,7 +1,8 @@
 /** Horizontal splitter between the context card and the source viewer. value = viewer share (0.25–0.85). */
 import type { RefObject } from 'react'
 
-export const SPLIT_MIN = 0.25, SPLIT_MAX = 0.85, SPLIT_DEFAULT = 0.55
+// the default leaves the page 300 px of a 1280×720 screen, with the quote above it
+export const SPLIT_MIN = 0.25, SPLIT_MAX = 0.85, SPLIT_DEFAULT = 0.74
 const clamp = (f: number) => Math.round(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, f)) * 1000) / 1000
 
 export function Splitter({ value, onChange, col }: { value: number; onChange: (v: number) => void; col: RefObject<HTMLElement | null> }) {

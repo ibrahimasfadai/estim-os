@@ -3,11 +3,11 @@ import { type KravKey, SET_ASIDE, kravKey, noSourceText, origin, sourceLabel, tS
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
-import { useProject } from '../context'
+import { refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
-import { refLabel, sameRef } from '../../lib/refs'
+import { chipNames, distinct, refKey, refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
@@ -27,7 +27,9 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const { b, openRef, doc: docOf } = useProject()
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
-  const chip = (r: Ref, i: number, small = false) => <RefChip key={i} r={r} on={sameRef(r, shown)} label={refLabel(r, short, pages)} onClick={() => openRef(r)} onPulse={onPulse} small={small} />
+  const names = chipNames(refsOf(b, sel), (r) => refLabel(r, short, pages))
+  const name = (r: Ref) => names.get(refKey(r)) ?? refLabel(r, short, pages)
+  const chips: Chips = (refs, small = false) => distinct(refs).map((r, i) => <RefChip key={i} r={r} on={sameRef(r, shown)} label={name(r)} onClick={() => openRef(r)} onPulse={onPulse} small={small} />)
 
   if (!sel) {
     if (shown) return <DocCard shown={shown} />
@@ -41,32 +43,32 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const [kind, a, c] = sel.split(':')
   const body = (() => {
     switch (kind) {
-      case 'p': { const p = b.posts.find((x) => x.nr === a); return p ? <PostCard p={p} chip={chip} /> : null }
+      case 'p': { const p = b.posts.find((x) => x.nr === a); return p ? <PostCard p={p} chips={chips} /> : null }
       case 's': return <SectionCard k={a} shown={shown} refs={sectionRefs} onPulse={onPulse} />
       case 'f': {
         const f = b.flags.find((x) => x.id === a); if (!f) return null
         const [label, glyph] = FLAG_KIND[f.kind] ?? ['Notering', 'ring']
-        return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={f.kind === 'motstrid' ? [] : f.refs.map((r, i) => chip(r, i))}>
-          {f.kind === 'motstrid' && f.refs.length > 0 && <Sides refs={f.refs} shown={shown} short={short} pages={pages} onPulse={onPulse} />}
+        return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={f.kind === 'motstrid' ? [] : chips(f.refs)}>
+          {f.kind === 'motstrid' && f.refs.length > 0 && <Sides refs={distinct(f.refs)} shown={shown} name={name} onPulse={onPulse} />}
           <PostLinks nrs={f.posts} />
         </Card>
       }
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
         const kk = kravKey(k)
-        return <Card kind={`Leveranskrav · ${k.cat}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={k.refs.map((r, i) => chip(r, i))}>
+        return <Card kind={`Leveranskrav · ${k.cat}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
           <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
       }
       case 'c': {
         const ck = b.checklist.find((x) => x.id === a); if (!ck) return null
-        return <CheckCard id={ck.id} chip={chip} />
+        return <CheckCard id={ck.id} chips={chips} />
       }
       case 'row': {
         const t = b.tables.find((x) => x.id === a); const r = t?.rows.find((x) => x.id === c); if (!t || !r) return null
         const first = t.cols[0]
-        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? r.id)} lvl={r.lvl} chips={(r.refs ?? []).map((x, i) => chip(x, i))}>
+        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? r.id)} lvl={r.lvl} chips={chips(r.refs ?? [])}>
           <Facts rows={t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl) => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])])} wide />
           <PostLinks nrs={r.posts ?? []} />
         </Card>
@@ -74,7 +76,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'sym': return <SymCard doc={a} code={c} />
       case 'prod': {
         const p = b.products.find((x) => x.id === a); if (!p) return null
-        return <Card kind="Produkt" glyph="ring" title={p.name} chips={p.refs.map((r, i) => chip(r, i))}>
+        return <Card kind="Produkt" glyph="ring" title={p.name} chips={chips(p.refs)}>
           <div style={{ display: 'flex', gap: 14, marginTop: 12 }}>
             <span style={{ position: 'relative', width: 84, height: 84, borderRadius: 10, background: 'var(--chip)', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--arrow)', overflow: 'hidden' }}>
               <Package size={26} strokeWidth={1.6} />
@@ -102,7 +104,9 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
 
 /* ---------- kinds ---------- */
 
-function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: boolean) => ReactNode }) {
+type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
+
+function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { calc, b, select, openRef } = useProject()
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
@@ -149,7 +153,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-          {p.refs.length ? p.refs.map((r, i) => chip(r, i, true)) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
+          {p.refs.length ? chips(p.refs, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
         </span>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -165,7 +169,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
               {p.qFrom && !p.qtyRefs?.some((r) => r.sym) && (
                 <button className="b" onClick={() => openRef({ d: p.qFrom!.doc, p: 1, sym: { codes: p.qFrom!.codes } })} style={{ ...chipS(false, true) }}>Visa på ritningen</button>
               )}
-              {(p.qtyRefs ?? []).map((r, i) => chip(r, i + 100, true))}
+              {chips(p.qtyRefs ?? [], true)}
             </span>
           ) : null}
         </span>
@@ -237,11 +241,11 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
   )
 }
 
-function CheckCard({ id, chip }: { id: string; chip: (r: Ref, i: number) => ReactNode }) {
+function CheckCard({ id, chips }: { id: string; chips: Chips }) {
   const { b, st } = useProject()
   const ck = b.checklist.find((x) => x.id === id)!
   const state = st.checklist[id] ?? ck.state
-  return <Card kind="Poster utan ritning" glyph={state === 'med' ? 'check' : state === 'saknas' ? 'x' : 'ring'} title={ck.label} text={ck.note} chips={(ck.refs ?? []).map((r, i) => chip(r, i))}>
+  return <Card kind="Poster utan ritning" glyph={state === 'med' ? 'check' : state === 'saknas' ? 'x' : 'ring'} title={ck.label} text={ck.note} chips={chips(ck.refs ?? [])}>
     <Facts rows={[['Status', CHECK_ST[state]]]} />
     <PostLinks nrs={ck.posts ?? []} />
   </Card>
@@ -379,7 +383,7 @@ function Related({ items, title }: { items: { kind: string; color: string; text:
 }
 
 /** Both sides of a contradiction, each opens its page. */
-function Sides({ refs, shown, short, pages, onPulse }: { refs: Ref[]; shown: Ref | null; short: (d: string) => string; pages: (d: string) => number; onPulse: (on: boolean) => void }) {
+function Sides({ refs, shown, name, onPulse }: { refs: Ref[]; shown: Ref | null; name: (r: Ref) => string; onPulse: (on: boolean) => void }) {
   const { openRef } = useProject()
   return (
     <div style={{ display: 'grid', gridTemplateColumns: refs.length > 1 ? '1fr 1fr' : '1fr', gap: 8, marginTop: 12 }}>
@@ -388,7 +392,7 @@ function Sides({ refs, shown, short, pages, onPulse }: { refs: Ref[]; shown: Ref
         return (
           <button key={i} className="b" onClick={() => openRef(r)} onMouseEnter={() => on && onPulse(true)} onMouseLeave={() => onPulse(false)} aria-pressed={on}
             style={{ display: 'block', padding: '10px 12px', borderRadius: 12, background: on ? 'rgba(94,125,87,.08)' : 'var(--soft)', boxShadow: on ? 'inset 0 0 0 1.5px #5E8A70' : 'none', minWidth: 0 }}>
-            <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: on ? '#3F5A38' : 'var(--ink-2)' }}>{refLabel(r, short, pages)}</span>
+            <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: on ? '#3F5A38' : 'var(--ink-2)' }}>{name(r)}</span>
             {r.q && <span style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, marginTop: 4, lineHeight: 1.45 }}>”{r.q}”</span>}
           </button>
         )

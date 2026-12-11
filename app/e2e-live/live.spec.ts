@@ -152,8 +152,8 @@ test('Underlag lists the unread files, then every page with what it gave', async
   const p1 = page.getByTestId('ul-page-D1-1')
   await expect(p1).toContainText('Sex laddplatser i garaget.')
   await expect(p1).toContainText('4 av 6')
-  await expect(p1).toContainText('7 citat')
-  await expect(p1).toContainText('poster 3 · krav 4')
+  await expect(p1).toContainText('8 citat')
+  await expect(p1).toContainText('poster 4 · krav 4')
   await expect(page.getByTestId('ul-page-D1-2')).toContainText('Ingen text på sidan')
   await expect(page.getByTestId('ul-page-D1-2')).toContainText('Inga citat')
 
@@ -201,6 +201,53 @@ test('every hours total names the post it leaves out', async ({ page }) => {
   await page.goto('/projekt')
   await expect(page.getByTestId('list-row-brf-lonnen')).toContainText('25 h')
   await expect(page.getByTestId('list-row-brf-lonnen')).toContainText(note)
+})
+
+// A line's source on a small laptop screen: the quote as text, chips told apart, the page opened on the quote.
+test.describe('a line\'s source at 1280×720', () => {
+  test.use({ viewport: { width: 1280, height: 720 } })
+  const QUOTES = ['Lastbalansering ska ingå för samtliga laddplatser', '6 st laddboxar monteras på vägg']
+
+  async function open(page: Page) {
+    await page.goto(`${P}/moment`)
+    await page.getByTestId('post-1.3').click()
+    return page.getByTestId('kallpanel')
+  }
+
+  test('the quote is visible text with its document and page, without hovering', async ({ page }) => {
+    const viewer = (await open(page)).getByTestId('source-viewer')
+    await expect(viewer.getByTestId('source-quote')).toBeVisible()
+    await expect(viewer.getByTestId('source-quote')).toHaveText(`”${QUOTES[0]}”`)
+    await expect(viewer.getByText('Beskrivning', { exact: true })).toBeVisible()
+    await expect(viewer.getByText(/^Sida 1 av 2/)).toBeVisible()
+  })
+
+  test('two sources of one line have chips with different names', async ({ page }) => {
+    const panel = await open(page)
+    const chips = panel.getByRole('button', { name: /^Beskr\. s\. 1/ })
+    await expect(chips).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
+    // the open row in Moment names them the same way
+    await expect(page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
+    await chips.nth(1).click()
+    await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByTestId('source-quote')).toHaveText(`”${QUOTES[1]}”`)
+  })
+
+  test('the viewer is at least 300 px tall and the highlight is wholly inside it', async ({ page }) => {
+    const panel = await open(page)
+    const viewer = panel.getByTestId('source-page')
+    for (const i of [0, 1]) {
+      await panel.getByRole('button', { name: /^Beskr\. s\. 1/ }).nth(i).click()
+      await expect(panel.getByRole('button', { name: /^Beskr\. s\. 1/ }).nth(i)).toHaveAttribute('aria-pressed', 'true')
+      expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(300)
+      // the focused box is the shown quote alone, and it lies inside the part of the viewer you can see
+      await expect(viewer.locator('[data-focus="true"]')).toHaveCount(1)
+      await expect.poll(() => viewer.evaluate((v) => {
+        const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
+        return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
+      }), QUOTES[i]).toBe(true)
+    }
+  })
 })
 
 // Last: it stores a change, and every test before it reads the run as it came from the pipeline.

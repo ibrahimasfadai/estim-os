@@ -27,6 +27,9 @@ estimator's changes. The app shows the result and every source.
 `./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements-dev.txt`, installs the app's packages and
 the browser for the app's e2e tests.
 
+A run asks Gemini on Vertex AI as the Google account that `gcloud` is signed in with. Install the Google Cloud CLI
+and run `gcloud auth login` once. The project and the location come from `$ESTIM_DATA/.env` (see Data).
+
 `./dev` starts the API on `$ESTIM_DATA` and the app with `VITE_ESTIM_API` pointing at it, then prints the address
 to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 5173) change the ports.
 
@@ -41,8 +44,8 @@ finished run makes no model request. See `pipeline/README.md` for every flag and
 
 ## Data
 
-Data is not code. Tenders, results, the change log and the key live in `$ESTIM_DATA`, default `~/estim-os-data`,
-never in this repository:
+Data is not code. Tenders, results, the change log and the Vertex AI project live in `$ESTIM_DATA`, default
+`~/estim-os-data`, never in this repository:
 
 | Path in `$ESTIM_DATA` | Written by | Read by |
 | --- | --- | --- |
@@ -52,7 +55,7 @@ never in this repository:
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json`, `<run_id>.asked.json` | `eval/label.py` | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with `GEMINI_API_KEY` | you | `pipeline/read.py`, when the variable is not set in the environment |
+| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `pipeline/read.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db` | `api/serve.py` (`--state`) | `api/serve.py` |
 
@@ -69,7 +72,8 @@ and `eval/typecheck.py` checks bundles against it with the app's `tsc`.
 
 ## Check
 
-Every pull request runs `.github/workflows/check.yml` with no private data and no key. The same commands, locally:
+Every pull request runs `.github/workflows/check.yml` with no private data and no Google login. The same commands,
+locally:
 
 ```
 .venv/bin/ruff check . && .venv/bin/pyright
@@ -78,6 +82,10 @@ cd app && bun run typecheck && bun run lint && bun run test && bun run validate 
 ```
 
 The check also scans every commit of the pull request for secrets.
+
+No regular expression or word list may decide what tender text means. `tests/test_patterns.py` fails on any pattern
+in `pipeline/` or `app/src` that is not in `tests/patterns.toml`, and on any entry there that matches nothing. Each
+entry is format (it reads layout or format) or debt (it decides meaning today and names what removes it).
 
 `main` is protected on GitHub: it changes only through a pull request whose check is green.
 
@@ -96,13 +104,15 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. Only
 `eval/` reads them.
 
-The same tender read twice gives another result, so the table also compares the newest three finished runs of each
-tender: how many requirement passages all of them cite, of those any of them cites, and the lowest and highest posts
-and hours. Passages are compared by their text, as the check step compares them. With one run these rows say `1 run`.
-They are not compared with the baseline.
+For each tender it prints the entries of the list of what the tender asks, how many a post takes, how many the reading
+set aside with a reason, and how many are open: work or material that no post takes and nothing set aside.
 
-For each known miss the scorecard says whether a quote of the result covers its place, the receipt lists it as a
-requirement nothing cites, or neither (silent). For a tender with an answer key, made by hand from the firm's offer,
+The same tender read twice gives another result, so the table also compares the newest three finished runs of each
+tender: how many printed lines the entries of all of them cite, of those the entries of any of them cite, and the
+lowest and highest posts and hours. With one run these rows say `1 run`. They are not compared with the baseline.
+
+For each known miss the scorecard says whether a quote of the result covers its place (cited), only the quote of an
+open entry covers it (open), or neither (silent). For a tender with an answer key, made by hand from the firm's offer,
 it counts the offer's rows that the result has and lacks, and the rows whose count differs from the posts that cover
 them. Counts are compared only when the row and every such post are counted in pieces (`st`); other rows, lengths
 among them, are counted as not comparable. Rows given the same posts agree when their sum equals the posts' sum;

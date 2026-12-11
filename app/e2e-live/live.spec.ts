@@ -154,16 +154,32 @@ test('Underlag lists the unread files, then every page with what it gave', async
   await expect(p1).toContainText('4 av 6')
   await expect(p1).toContainText('7 citat')
   await expect(p1).toContainText('poster 3 · krav 4')
-  await expect(p1).toContainText('Kravtext som inte är kopplad')
   await expect(page.getByTestId('ul-page-D1-2')).toContainText('Ingen text på sidan')
   await expect(page.getByTestId('ul-page-D1-2')).toContainText('Inga citat')
 
-  // the passage nothing cites opens in the Källpanel, its two lines marked
-  await p1.getByTestId('ul-open').click()
+  // the requirements no post takes are listed on the page of their quote, and nothing else is
+  await expect(p1).toContainText('2 leveranskrav utan post')
+  expect(await p1.locator('[data-testid^="ul-open-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-open-K3', 'ul-open-K4'])
+  await expect(page.getByRole('complementary', { name: 'Underlaget' })).toContainText('Leveranskrav utan post2')
+
+  // the open requirement opens in the Källpanel with its quote marked
+  await p1.getByTestId('ul-open-K3').click()
   const panel = page.getByTestId('kallpanel')
-  await expect(panel).toContainText('Teknisk beskrivning el · sida 1 av 2')
-  await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(2)
-  await expect(panel.getByText('Kravtext', { exact: true })).toBeVisible()
+  await expect(panel).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
+  await expect(panel).toContainText('Utan post')
+  await expect(panel).toContainText('Sida 1 av 2')
+  await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(1)
+})
+
+test('a requirement set aside says why, and not that another contractor does it', async ({ page }) => {
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  const k5 = page.getByTestId('krav-K5')
+  await expect(k5).toContainText('Inte i kalkylen')
+  await expect(k5).not.toContainText('Annan entreprenad')
+  await expect(page.getByTestId('krav-why-K5')).toHaveText('Beställaren numrerar platserna själv.')
+  await k5.click()
+  await expect(page.getByTestId('kallpanel')).toContainText('Beställaren numrerar platserna själv.')
 })
 
 test('every hours total names the post it leaves out', async ({ page }) => {

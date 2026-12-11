@@ -86,7 +86,9 @@ LIST = (("krav",),
         "material. Begär underlaget ett eget pris för ett arbete eller ett material, till exempel ett à-pris eller en "
         "option, är raden arbete eller material och inte villkor.")
 # The contract terms get a request of their own, given the list: asked inside the list, they came out on one reading
-# of a tender with an AF and not on the next. Its rows join the list as kind villkor; no post has to take them.
+# of a tender with an AF and not on the next. Its rows join the list as kind villkor; no post has to take them. A term
+# whose amount, time or scope the tender leaves open is a row that says so: on that tender the result named a
+# security without saying its amount was not given, and left out the completion date the contract was to set.
 TERMS = (("villkor",),
          "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Svara nu ENDAST med "
          "{\"villkor\": [...]}: varje avtalsvillkor i underlaget som inte redan står som en egen rad i KRAV. Ett "
@@ -94,7 +96,9 @@ TERMS = (("villkor",),
          "entreprenören pengar eller tid eller lägga en risk på den, också när underlaget riktar det till "
          "entreprenören i allmänhet, totalentreprenören eller underentreprenörer. Gå igenom varje sida av avtalet, "
          "de administrativa föreskrifterna och anbudsformuläret, och varje annat ställe där ett villkor står. Ett "
-         "villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Varje rad är {\"text\": kort vad "
+         "villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Ta också med ett villkor vars belopp, "
+         "tid eller omfattning underlaget inte anger, och säg då i text att det inte är angivet. Varje rad är "
+         "{\"text\": kort vad "
          "villkoret säger, \"cat\": \"villkor\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": hela den mening "
          "där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går över flera rader}]}.")
 # The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates

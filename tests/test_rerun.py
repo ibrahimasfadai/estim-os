@@ -46,7 +46,7 @@ URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-fi
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
 # byte of the body; changing what a request asks changes its hash here.
 WIRE = {"krav": "047dbd4a6f9231cb08d7feeb60b48e716826470921ec9dbafefc4c66aa1f8134",
-        "villkor": "21ba7584df2ba561ea87569b655b4521cffc2ae6bde4758df4b6b3f0148ae98e",
+        "villkor": "a6157f1c2e1fa44753457bdad202a6422350a2c0a2a9750070e8866fdb737d49",
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
         "posts": "11410fffe84d641a26f8b2b4923985321ea40fb30d0b5b37c08d6ab4cbe47dfc",
         "review-a": "5ab3811893685b3d48ebf40e2d06d63a9d20a97e3afe053268a42683bf6163d4",
@@ -177,7 +177,8 @@ def test_a_line_that_asks_its_own_price_is_work_that_a_post_takes(world, monkeyp
 
 def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):
     """After the list, a request of its own, given the numbered list, asks for every contract term that is not yet a row
-    of it, also one the tender addresses to the main contractor, quoted by the whole sentence that states it. Its rows
+    of it, also one the tender addresses to the main contractor, quoted by the whole sentence that states it, and also
+    one whose amount, time or scope the tender leaves open, with a text that says so. Its rows
     join the list after the others as kind villkor, and no post has to take them. Asked inside the list request, the
     terms of a tender whose AF speaks to the main contractor reached the list on one reading and not on the next."""
     first = run.main(world["args"])
@@ -186,6 +187,8 @@ def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):
     assert "varje avtalsvillkor i underlaget som inte redan står som en egen rad i KRAV" in asked
     assert "också när underlaget riktar det till entreprenören i allmänhet, totalentreprenören" in asked
     assert "hela den mening där just det villkoret står" in asked
+    assert ("Ta också med ett villkor vars belopp, tid eller omfattning underlaget inte anger, och säg då i text att "
+            "det inte är angivet.") in asked
     b = json.loads((first / "bundle.json").read_text())
     assert [(k["id"], k["cat"], k["status"], [r["q"] for r in k["refs"]]) for k in b["krav"][4:]] == [
         ("K5", "villkor", "info", ["Garantitiden är fem år."])]

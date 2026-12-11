@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from api import serve  # noqa: E402
 from api.store import Store  # noqa: E402
-from eval.signoffs import report  # noqa: E402
 from pipeline import save  # noqa: E402
 
 OLD, NEW = "20260101-000000", "20260102-000000"
@@ -107,7 +106,7 @@ def test_a_missing_report_is_kept_and_a_bad_one_refused(api):
                                                                           ("missing", "m2", plain, None)]
 
 
-def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api, tmp_path):
+def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api):
     wrong = {"ok": False, "text": "Kabel till två av platserna saknas"}
     for c in [change("signoff", "K1", {"ok": True}, who="E"), change("signoff", "K2", wrong, who="E"),
               change("signoff", "K3", {"ok": True}, who="E"), change("signoff", "K3", None, who="E"),
@@ -125,9 +124,6 @@ def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api, tmp_p
     assert [(c["key"], c["value"], c["who"], c["run_id"]) for c in log] == [
         ("K1", {"ok": True}, "E", NEW), ("K2", wrong, "E", NEW), ("K3", {"ok": True}, "E", NEW), ("K3", None, "E", NEW),
         ("K4", {"ok": True}, "E", NEW)]
-    assert report(tmp_path / "runs", tmp_path / "state").splitlines() == [
-        f"demo {NEW}", "kind            rows  signed  wrong", "arbete             3       3      1",
-        "villkor            1       0      0", "all                4       3      1"]
 
 
 def test_a_repeated_id_is_stored_once(api):

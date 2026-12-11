@@ -117,20 +117,7 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
 
 # ---- coverage: what the result cites on each page ----
 
-_SENTENCE_END = re.compile(r"[.!?]\s*$")
-PASSAGE_LINES = 6
 BY = ("posts", "krav", "flags", "other")      # what quotes a page: these bundle keys, and every other key as other
-
-
-def passages(ls):
-    """[first, last] line indices of each sentence on a page: from the line after the previous sentence end to the
-    next line that ends with . ! or ?, at most PASSAGE_LINES lines."""
-    out, start = [], 0
-    for i, line in enumerate(ls):
-        if _SENTENCE_END.search(line[4]) or i - start + 1 == PASSAGE_LINES or i == len(ls) - 1:
-            out.append([start, i])
-            start = i + 1
-    return out
 
 
 def cited_lines(lines, cited, dup):

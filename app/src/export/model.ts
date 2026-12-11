@@ -9,6 +9,7 @@ import type { ProjState } from '../state/store'
 import { fmtDate, fmtH, fmtT } from '../lib/format'
 import { refLabel } from '../lib/refs'
 import { LV } from '../ui/level'
+import { leftOutNote, noSourceText, origin } from '../lib/truth'
 
 export type ExportKind = AnbudSpec['exports'][number]
 
@@ -146,11 +147,12 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
   const calcRows: ModelCalcRow[] = b.posts.map((p) => {
     const c = calc.posts[p.nr]
     const h = c ? (c.q == null ? 0 : c.q * c.t) : 0
-    const status = p.outside ? (p.option ? `Option ${p.option} · utanför totalen` : 'Utanför totalen') : LV[c?.lvl ?? p.lvl].label
+    const lvl = c?.lvl ?? p.lvl
+    const status = p.outside ? (p.option ? `Option ${p.option} · utanför totalen` : 'Utanför totalen') : (origin(lvl, c ? c.q : p.q) ?? LV[lvl]).label
     return {
       nr: p.nr, sec: p.sec, name: p.name,
       q: c?.q ?? p.q, unit: p.unit, t: c?.t ?? p.t, h: Math.round(h * 100) / 100,
-      status, src: refText(b, [...(p.qtyRefs ?? []), ...p.refs]), norm: normText(p),
+      status, src: refText(b, [...(p.qtyRefs ?? []), ...p.refs]) || (noSourceText(p) ?? ''), norm: normText(p),
       inTotal: !!c?.inTotal, outside: !!p.outside, option: p.option,
     }
   })
@@ -172,7 +174,7 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     date: fmtDate(now.toISOString().slice(0, 10)),
     sections,
     totalHours: calc.total,
-    totalHoursText: `${fmtH(calc.total)} h`,
+    totalHoursText: [`${fmtH(calc.total)} h`, leftOutNote(b, calc)].filter(Boolean).join(' '),
     weeks: calc.weeks,
     mont: calc.mont,
     calcRows, moments,

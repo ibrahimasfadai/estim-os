@@ -8,7 +8,7 @@ import { fmtNum, fmtT } from '../../../lib/format'
 import { setOverride, clearOverride } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
 import { NormChip } from '../../../ui/NormChip'
-import { LV } from '../../../ui/level'
+import { UNKNOWN, noSourceText, origin, sourceLabel, unknownQty } from '../../../lib/truth'
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 
@@ -22,6 +22,7 @@ const qUnit = (q: number, unit: string) => `${fmtQ(q)} ${unit}`
 export function formulaText(p: Post, c: PostCalc): string {
   if (p.lvl === 'EXT') return p.note || 'Ingår inte i timmarna'
   if (p.pctOf) return `${fmtRate(c.t)} % av ${fmtH1(c.q ?? 0)} h = ${fmtH1(c.hRaw)} h`
+  if (unknownQty(c)) return origin(c.lvl, c.q)?.label ?? UNKNOWN
   if (c.q == null) return 'Mängd saknas i underlaget'
   const approx = c.lvl === 'SM' ? '≈ ' : ''
   const tail = c.lvl === 'SM' ? ', utanför totalen' : ''
@@ -52,13 +53,14 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
   const refText = useRefText()
   const c = calc.posts[p.nr]
   if (!c) return null
-  const L = LV[c.lvl]
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const toggle = () => select(open ? 's:' + p.sec : 'p:' + p.nr)
-  const hoursTxt = p.lvl === 'EXT' ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
-  const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
+  const unknown = unknownQty(c)
+  const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
+  const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown ? UNKNOWN : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
   const srcRefs = [...(p.qtyRefs ?? []), ...p.refs].filter((r) => !(p.qFrom && r.sym && r.d === p.qFrom.doc))
   const srcTxt = srcRefs.length ? [...new Set(srcRefs.map(refText))].slice(0, 3).join(' · ') : ''
+  const noSrc = noSourceText(p)
   const stripe = open ? 'inset 3px 0 0 var(--ink)' : `inset 3px 0 0 ${c.lvl === 'I' || c.lvl === 'SC' ? '#4A4870' : c.lvl === 'B' ? '#5E8A70' : c.lvl === 'R' ? '#B4CBBC' : c.lvl === 'SM' ? '#D39484' : c.lvl === 'A' ? '#D6BFA0' : 'transparent'}`
 
   return (
@@ -70,7 +72,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
         <span style={{ minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: 14, lineHeight: '19px' }}>{p.name}</span>
           {!open && <span className="num" style={{ display: 'block', fontSize: 12.5, lineHeight: 1.45, marginTop: 3, color: 'var(--ink)', whiteSpace: 'normal' }}>{formulaText(p, c)}</span>}
-          {(p.qFrom || srcTxt) && (
+          {(p.qFrom || srcTxt || noSrc) && (
             <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, minWidth: 0, flexWrap: 'wrap' }}>
               {p.qFrom && c.q != null && c.qSrc === 'qFrom' && (
                 <span className="num" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 22, padding: '0 8px', borderRadius: 999, background: 'var(--R-bg)', color: 'var(--R-fg)', fontSize: 12 }}>
@@ -78,6 +80,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
                 </span>
               )}
               {srcTxt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--ink-2)', minWidth: 0 }}><FileText size={12} strokeWidth={1.6} style={{ flex: 'none' }} /><span className="ell">{srcTxt}</span></span>}
+              {noSrc && <span data-testid={`nosrc-${p.nr}`} style={{ fontSize: 12, color: 'var(--ink-2)' }}>{noSrc}</span>}
             </span>
           )}
         </span>
@@ -90,7 +93,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
             : <>{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
-        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} title={L.hint} /></span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} /></span>
       </div>
       {open && <PostDetail p={p} c={c} />}
     </div>
@@ -103,6 +106,7 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const draw = drawingRef(p)
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const scopeRefs = p.refs.filter((r) => !r.sym)
+  const noSrc = noSourceText(p)
   const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
   const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }
   const chipRow = (rs: Ref[]) => (
@@ -116,7 +120,8 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
-        {scopeRefs.length > 0 && <><span style={lab}>Leveranskravet</span>{chipRow(scopeRefs)}</>}
+        {scopeRefs.length > 0 && <><span style={lab}>{sourceLabel()}</span>{chipRow(scopeRefs)}</>}
+        {noSrc && <><span style={lab}>Källa</span><span style={{ lineHeight: '24px' }}>{noSrc}</span></>}
         {(p.qFrom || qtyRefs.length > 0 || p.formula || p.estimate) && (
           <>
             <span style={lab}>Antalet</span>

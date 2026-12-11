@@ -10,6 +10,7 @@ export function SaveStatus() {
   const outbox = useSync((s) => s.outbox)
   const failing = useSync((s) => s.failing)
   const who = useSync((s) => s.who)
+  const saved = useSync((s) => s.saved)
   const [name, setName] = useState('')
   const replaced = outbox.filter((x) => x.replaced)
   const waiting = outbox.length - replaced.length
@@ -36,7 +37,7 @@ export function SaveStatus() {
               : <button className="b" onClick={discardReplaced} style={link}>Släng</button>}
           </>
         ) : waiting === 0 ? (
-          <><StatusGlyph kind="check" />Sparat</>
+          saved && <><StatusGlyph kind="check" />Sparat</>
         ) : failing ? (
           <><StatusGlyph kind="x" />Inte sparat, försöker igen ({waiting})</>
         ) : (

@@ -1,7 +1,8 @@
 // Owner: U2. Översikt: "Vad ska göras" section bars linking to Moment (Main.dc.html 488–503).
 import { useProject } from '../../context'
 import { fmtH, plural } from '../../../lib/format'
-import { Chev, Dot, H3, SEG_COLOR, SEG_LABEL, SEG_ORDER, SegBar, useGoTab } from './ov-shared'
+import { sectionUnknown } from '../../../lib/truth'
+import { Chev, Dot, H3, SEG_COLOR, SEG_ORDER, SegBar, segLabel, useGoTab } from './ov-shared'
 
 export function MomentsCard() {
   const { b, calc, st } = useProject()
@@ -14,7 +15,7 @@ export function MomentsCard() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
         <H3 id="momH">Moment</H3>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', fontSize: 13, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
-          {used.map((k) => <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Dot c={SEG_COLOR[k]} />{SEG_LABEL[k][0]}</span>)}
+          {used.map((k) => <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Dot c={SEG_COLOR[k]} />{segLabel(k)}</span>)}
         </div>
       </div>
       {secs.map((s) => {
@@ -33,7 +34,7 @@ export function MomentsCard() {
               <span className="num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }}>{plural(ps.length, 'post', 'poster')}</span>
             </span>
             <span style={{ display: 'block', minWidth: 0 }}><SegBar seg={s.seg} height={18} gap={3} radius={5} width={`${Math.max(2, Math.round((s.h / max) * 100))}%`} /></span>
-            <span className="num" style={{ textAlign: 'right', fontSize: 24, fontWeight: 200, letterSpacing: '-0.02em' }}>{fmtH(s.h)}<span style={{ fontSize: 11, fontWeight: 300, letterSpacing: 0, verticalAlign: 'top', marginLeft: 2 }}>h</span></span>
+            <span className="num" style={{ textAlign: 'right', fontSize: 24, fontWeight: 200, letterSpacing: '-0.02em' }}>{sectionUnknown(ps, calc) ? '–' : <>{fmtH(s.h)}<span style={{ fontSize: 11, fontWeight: 300, letterSpacing: 0, verticalAlign: 'top', marginLeft: 2 }}>h</span></>}</span>
             <Chev />
           </button>
         )

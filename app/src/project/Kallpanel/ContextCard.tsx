@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { T_SOURCE } from '../../projects'
+import { type KravKey, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -16,7 +16,7 @@ import { SafeImg } from '../../viewers/SafeImg'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
 
-const KRAV_ST: Record<string, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Utan post', info: 'Utan egen kostnad', ej: 'Annan entreprenad' }
+const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Utan post', fraga: 'Fråga till beställaren', info: 'Utan egen kostnad', ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 const FLAG_KIND: Record<string, [string, GlyphKind]> = { saknas: ['Saknas i underlaget', 'x'], motstrid: ['Går isär', 'half'], notering: ['Notering', 'ring'] }
 const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', SM: 'Saknar mängd', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
@@ -53,8 +53,9 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       }
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
-        return <Card kind={`Leveranskrav · ${k.cat}`} glyph={k.status === 'kalkyl' ? 'check' : k.status === 'fraga' ? 'half' : 'ring'} title={k.text} chips={k.refs.map((r, i) => chip(r, i))}>
-          <Facts rows={[['Status', KRAV_ST[k.status]]]} />
+        const kk = kravKey(k)
+        return <Card kind={`Leveranskrav · ${k.cat}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={k.refs.map((r, i) => chip(r, i))}>
+          <Facts rows={[['Status', KRAV_ST[kk]]]} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
       }
@@ -106,13 +107,14 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
   const pct = p.unit === '%'
-  const formula = pc && pc.q != null
+  const unknown = !!pc && unknownQty(pc)
+  const formula = pc && pc.q != null && !unknown
     ? pct ? `${fmtT(pc.t * 100)} % × ${fmtH1(pc.q)} h = ${fmtH1(pc.hRaw)} h` : `${fmtNum(pc.q, Number.isInteger(pc.q) ? 0 : 1)} ${p.unit} × ${fmtT(pc.t)} h = ${fmtH1(pc.hRaw)} h`
     : null
   const rel = [
     ...b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ kind: FLAG_KIND[f.kind]?.[0] ?? 'Notering', color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) })),
   ]
-  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : Q_SRC[lvl] ?? ''
+  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q)?.label ?? Q_SRC[lvl] ?? ''
   const basis = p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
   const goTab = useGoTab()
@@ -126,7 +128,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Kind glyph="ring-dark" label={`Post ${p.nr}`} />
-        <LevelChip lvl={lvl} />
+        <LevelChip lvl={lvl} q={pc?.q} />
       </div>
       <h2 style={h2}>{p.name}</h2>
       {p.note && <p style={note}>{p.note}</p>}
@@ -137,7 +139,7 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
           <span style={{ fontWeight: 500 }}>{formula}</span>
         </div>
       )}
-      {!formula && lvl === 'SM' && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>Saknar mängd</div>}
+      {!formula && (lvl === 'SM' || unknown) && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>{origin(lvl, pc?.q)?.label ?? 'Saknar mängd'}</div>}
       {!pct && !(t > 0) && (
         <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
@@ -145,9 +147,9 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
         </div>
       )}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
-        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Leveranskravet</span>
+        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-          {p.refs.length ? p.refs.map((r, i) => chip(r, i, true)) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>Ingen sida kopplad</span>}
+          {p.refs.length ? p.refs.map((r, i) => chip(r, i, true)) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
         </span>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -170,8 +172,8 @@ function PostCard({ p, chip }: { p: Post; chip: (r: Ref, i: number, small?: bool
         {hasT && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
-            <span className="num">{fmtT(t)} h per {unitW} · {T_SOURCE}</span>
-            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis} <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></span>
+            <span className="num">{fmtT(t)} h per {unitW} · {tSource()}</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{tabShown('installningar') && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
           </span>
         </>}
         {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}

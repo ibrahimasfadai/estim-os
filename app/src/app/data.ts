@@ -1,6 +1,7 @@
 // Owner: U1. Bundle loading hooks for the shell, list and reading screens (outside ProjectProvider).
 import { useEffect, useState } from 'react'
 import type { ProjectBundle, ProjectId, SymFile } from '../types/bundle'
+import type { CalcResult } from '../types/calc'
 import { asset, isProjectId, loadBundle, loadManifest } from '../projects'
 import { computeCalc } from '../lib/calc'
 import { emptyProj, type ProjState } from '../state/store'
@@ -69,6 +70,6 @@ export function useSymCounts(ids: ProjectId[]) {
   return m
 }
 
-export function totalHours(b: ProjectBundle, st: ProjState | undefined, sym: Record<string, Record<string, number>> | undefined): number | null {
-  try { return computeCalc(b, st ?? emptyProj(), sym ?? {}).total } catch { return null }
+export function calcOf(b: ProjectBundle, st: ProjState | undefined, sym: Record<string, Record<string, number>> | undefined): CalcResult | null {
+  try { return computeCalc(b, st ?? emptyProj(), sym ?? {}) } catch { return null }
 }

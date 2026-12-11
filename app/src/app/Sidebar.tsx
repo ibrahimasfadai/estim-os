@@ -8,6 +8,8 @@ import { useUpload } from './upload'
 import { useBundles } from './data'
 import { projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
+import { EstimIcon, EstimWordmark } from '../ui/Brand'
+import { SHOW, homePath, screenShown } from '../lib/truth'
 
 const SW = 1.6
 
@@ -39,11 +41,13 @@ export default function Sidebar() {
     }}>
       <div style={{ display: 'flex', flexDirection: full ? 'row' : 'column', alignItems: 'center', gap: full ? 0 : 12, justifyContent: full ? 'space-between' : 'center', padding: '4px 4px 16px', flex: 'none' }}>
         {full ? (
-          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
-            <img src="/brand/stadium-el.png" alt="Stadium EL" width={120} height={17} style={{ display: 'block', width: 120, height: 'auto' }} />
+          <button className="b" onClick={() => nav(homePath())} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
+            {SHOW.firm
+              ? <img src="/brand/stadium-el.png" alt="Stadium EL" width={120} height={17} style={{ display: 'block', width: 120, height: 'auto' }} />
+              : <EstimWordmark height={22} />}
           </button>
         ) : (
-          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>SE</button>
+          <button className="b" onClick={() => nav(homePath())} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>{SHOW.firm ? 'SE' : <EstimIcon size={20} />}</button>
         )}
         <button className="ib" onClick={() => setUi({ sidebarCollapsed: !collapsed })} aria-label={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'} title={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'}
           style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
@@ -51,16 +55,20 @@ export default function Sidebar() {
         </button>
       </div>
 
-      <button className="b" data-testid="nav-koncern" onClick={() => nav('/koncern')} aria-label="Koncernöversikt" aria-current={w.kind === 'group' ? 'page' : undefined} style={item(w.kind === 'group')} title={full ? undefined : 'Koncernöversikt'}>
-        <Building2 size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Koncernöversikt</span>}
-      </button>
+      {screenShown('group') && (
+        <button className="b" data-testid="nav-koncern" onClick={() => nav('/koncern')} aria-label="Koncernöversikt" aria-current={w.kind === 'group' ? 'page' : undefined} style={item(w.kind === 'group')} title={full ? undefined : 'Koncernöversikt'}>
+          <Building2 size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Koncernöversikt</span>}
+        </button>
+      )}
       <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Aktiva projekt" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Aktiva projekt'}>
         <FileText size={17} strokeWidth={SW} />
         {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + queued.length}</span></>}
       </button>
-      <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
-        <FilePlus size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Nytt projekt</span>}
-      </button>
+      {screenShown('upload') && (
+        <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
+          <FilePlus size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Nytt projekt</span>}
+        </button>
+      )}
 
       {full && (added.length > 0 || queued.length > 0) && (
         <>

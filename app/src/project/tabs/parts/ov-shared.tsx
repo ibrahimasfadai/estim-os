@@ -8,6 +8,7 @@ import { fmtNum } from '../../../lib/format'
 import { weeksFor } from '../../../lib/calc'
 import type { CalcResult } from '../../../types/calc'
 import { refLabel } from '../../../lib/refs'
+import { segOrigin } from '../../../lib/truth'
 
 /** Navigate to another project tab, optionally with a selection. Keeps the other query params. */
 export function useGoTab() {
@@ -53,6 +54,8 @@ export const SEG_LABEL: Record<Seg, [string, string]> = {
   A: ['Inte i underlaget', 'Antagen'],
   S: ['Saknas', 'Mängd saknas'],
 }
+/** Legend label of an hours segment. */
+export const segLabel = (k: Seg) => segOrigin(k)?.label ?? SEG_LABEL[k][0]
 
 /** Flex segment bar (hours hero 10px, moment rows 18px). */
 export function SegBar({ seg, height = 10, gap = 4, radius = 6, width }: { seg: Record<Seg, number>; height?: number; gap?: number; radius?: number; width?: string }) {

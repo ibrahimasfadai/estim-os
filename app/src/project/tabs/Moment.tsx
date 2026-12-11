@@ -1,9 +1,9 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
-import { T_SOURCE } from '../../projects'
+import { leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
-import type { Post, ProjectId } from '../../types/bundle'
+import type { Lvl, Post, ProjectId } from '../../types/bundle'
 import { fmtH, plural } from '../../lib/format'
 import { toggleReviewed } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
@@ -15,13 +15,13 @@ import { MoRooms, roomTable } from './parts/mo-rooms'
 const openMem = new Map<ProjectId, Set<string>>()
 
 type G = Parameters<typeof StatusGlyph>[0]['kind']
-const LEGEND: [G, string, string][] = [
-  ['check', 'Står i underlaget', ''],
-  ['check-light', 'Räknat ur ritning', ''],
-  ['half', 'Inte i underlaget', ''],
+const LEGEND: [G, string, Lvl][] = [
+  ['check', 'Står i underlaget', 'B'],
+  ['check-light', 'Räknat ur ritning', 'R'],
+  ['half', 'Inte i underlaget', 'A'],
 ]
-const LEG_SM: [G, string, string] = ['x', 'Saknar mängd', '']
-const LEG_SP: [G, string, string] = ['ring', 'Förslag', '']
+const LEG_SM: [G, string, Lvl] = ['x', 'Saknar mängd', 'SM']
+const LEG_SP: [G, string, Lvl] = ['ring', 'Förslag', 'SP']
 
 function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>['calc'] }) {
   const c = { B: 0, RI: 0, A: 0, S: 0 }
@@ -38,7 +38,8 @@ export default function Moment() {
   const { id, b, calc, st, sel, select } = useProject()
   const [q, setQ] = useState('')
   const rumT = roomTable(b.tables)
-  const legend = [...LEGEND, LEG_SM, ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : [])]
+  const legend = [...LEGEND, LEG_SM, ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : [])].map(([g, l, lvl]) => [g, origin(lvl)?.label ?? l] as const)
+  const leftOut = leftOutNote(b, calc)
   const [view, setView] = useState<'sec' | 'room'>('sec')
   const byRoom = !!rumT && view === 'room'
   const selNr = sel?.startsWith('p:') ? sel.slice(2) : null
@@ -117,7 +118,7 @@ export default function Moment() {
         ))}
         <div style={{ padding: '9px 14px', borderLeft: '1px solid var(--head)', fontSize: 12.5, lineHeight: 1.35 }}>
           <span style={{ display: 'block', fontWeight: 500 }}>Tid per enhet</span>
-          <span style={{ display: 'block', color: 'var(--ink-2)' }}>{T_SOURCE}</span>
+          <span style={{ display: 'block', color: 'var(--ink-2)' }}>{tSource()}</span>
         </div>
       </div>
 
@@ -150,7 +151,7 @@ export default function Moment() {
                     <MiniBar ps={s.ps} calc={calc} />
                   </span>
                 </span>
-                <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{fmtH(sc?.h ?? 0)} h</span>
+                <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{sectionUnknown(s.ps, calc) ? '–' : `${fmtH(sc?.h ?? 0)} h`}</span>
                 <span />
               </button>
               {isOpen && (
@@ -183,6 +184,7 @@ export default function Moment() {
             <span />
             <span style={{ gridColumn: 'span 2', minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>Totalt</span>
+              {leftOut && <span className="num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{leftOut}</span>}
             </span>
             <span className="num" style={{ textAlign: 'right', fontSize: 15, fontWeight: 500 }}>{fmtH(calc.total)} h</span>
             <span />

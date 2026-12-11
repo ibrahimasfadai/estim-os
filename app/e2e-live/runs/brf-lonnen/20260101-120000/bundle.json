@@ -1,17 +1,27 @@
 {
-  "meta": { "id": "brf-lonnen", "name": "Brf Lönnen – Laddplatser", "client": "Brf Lönnen", "kind": "Laddplatser i garage", "deadline": "2027-02-01", "contract": "Totalentreprenad", "role": "Elentreprenör", "status": "Under kalkyl", "kpi": { "label": "laddplatser", "count": 6 }, "addedAt": "2026-12-01T09:00:00+00:00" },
-  "files": [{ "name": "Beskrivning.pdf", "pages": 1, "doc": "D1" }],
-  "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [{ "status": "read", "summary": "Sex laddplatser i garaget." }] }],
+  "meta": { "id": "brf-lonnen", "name": "Brf Lönnen – Laddplatser", "client": "Brf Lönnen", "kind": "Laddplatser i garage", "deadline": "2027-02-01", "contract": "Totalentreprenad", "role": "Elentreprenör", "status": "Klar att skicka", "kpi": { "label": "laddplatser", "count": 6 }, "addedAt": "2026-12-01T09:00:00+00:00" },
+  "files": [{ "name": "Beskrivning.pdf", "pages": 2, "doc": "D1" }, { "name": "Plan garage.dwg", "pages": 0 }],
+  "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [{ "status": "read", "summary": "Sex laddplatser i garaget." }, { "status": "none", "summary": "" }] }],
+  "unrendered": [{ "label": "DWG", "files": 1, "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen." }],
   "sections": [{ "k": "1", "name": "Laddplatser" }],
   "posts": [
     { "nr": "1.1", "sec": "1", "name": "Laddbox på vägg", "q": 6, "unit": "st", "t": 1.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
-    { "nr": "1.2", "sec": "1", "name": "Kabel till laddbox", "q": 120, "unit": "m", "t": 0.1, "lvl": "A", "basis": "20 m per plats", "refs": [] }
+    { "nr": "1.2", "sec": "1", "name": "Kabel till laddbox", "q": 120, "unit": "m", "t": 0.1, "lvl": "A", "basis": "20 m per plats", "refs": [] },
+    { "nr": "1.3", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "A", "basis": "En styrenhet för alla platser", "refs": [{ "d": "D1", "p": 1, "q": "Lastbalansering ska ingå för samtliga laddplatser" }] },
+    { "nr": "1.4", "sec": "1", "name": "Belysning i garaget", "q": null, "unit": "st", "t": 0.5, "lvl": "SM", "refs": [{ "d": "D1", "p": 1, "q": "Belysningen i garaget ska ses över" }] }
   ],
   "settings": [],
   "crew": { "mont": 1, "hoursPerWeek": 40 },
-  "flags": [], "krav": [], "checklist": [], "tables": [], "products": [],
+  "flags": [],
+  "krav": [
+    { "id": "K1", "text": "Sex laddboxar monteras på vägg.", "cat": "Utförande", "status": "kalkyl", "posts": ["1.1"], "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
+    { "id": "K2", "text": "Lastbalansering för samtliga laddplatser.", "cat": "Utförande", "status": "fraga", "posts": ["1.3"], "refs": [{ "d": "D1", "p": 1, "q": "Lastbalansering ska ingå för samtliga laddplatser" }] },
+    { "id": "K3", "text": "Laddplatserna skyltas enligt beställarens anvisning.", "cat": "Utförande", "status": "fraga", "posts": [], "refs": [{ "d": "D1", "p": 1, "q": "Laddplatserna ska skyltas enligt beställarens anvisning" }] },
+    { "id": "K4", "text": "Befintlig belysning i garaget ses över.", "cat": "Utförande", "status": "kalkyl", "refs": [{ "d": "D1", "p": 1, "q": "Belysningen i garaget ska ses över" }] }
+  ],
+  "checklist": [], "tables": [], "products": [],
   "overview": { "scopeIn": ["Laddboxar"], "scopeOut": [], "lead": "Sex laddplatser i garage." },
-  "reading": { "rows": [{ "label": "Beskrivning", "pages": 1 }], "steps": ["Läser beskrivningen"], "summary": ["2 poster"] },
+  "reading": { "rows": [{ "label": "Beskrivning", "pages": 2 }], "steps": ["Läser beskrivningen"], "summary": ["4 poster"] },
   "fill": [],
   "anbud": { "title": "Anbud", "docTitle": "Anbud", "recipient": "Brf Lönnen", "sections": [], "exports": [] },
   "copy": {},

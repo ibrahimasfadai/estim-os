@@ -1,0 +1,158 @@
+/**
+ * What the app may claim. With the backend (VITE_ESTIM_API) the app shows a pipeline result to an estimator, and
+ * nothing on screen may be false or invented. Without it the app shows the three compiled-in projects, every screen
+ * as designed. Screens ask this module; they make no backend-or-not choice of their own.
+ *
+ * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
+ */
+import { API } from '../projects'
+import type { Krav, Meta, Post, ProjectBundle, RuntimeLvl } from '../types/bundle'
+import type { CalcResult, PostCalc, Seg } from '../types/calc'
+import type { GlyphKind } from '../ui/level'
+import { fmtNum, plural } from './format'
+
+export const LIVE = !!API
+
+/* ---------------------------------------------------------------- what exists */
+
+export type Screen = 'home' | 'list' | 'group' | 'upload' | 'reading' | 'project'
+/** With the backend only the project list and the projects exist: there is no group, and nothing is uploaded or
+ * read in the app (the start screen is the drop zone). */
+export const screenShown = (s: Screen, live = LIVE) => !live || s === 'list' || s === 'project'
+/** Where the brand leads and where a route that does not exist redirects. */
+export const homePath = (live = LIVE) => (live ? '/projekt' : '/')
+
+/** Project tabs a pipeline result has nothing true for: prices and suppliers, the client's form, settings. */
+const NO_LIVE_TAB = ['inkop', 'anbud', 'installningar']
+export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.includes(tab)
+
+export function shown(live: boolean) {
+  return {
+    /** The customer's brand in the sidebar; with the backend there is no customer firm, the brand is Estim. */
+    firm: !live,
+    search: !live,
+    /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
+    connectors: !live,
+    saveStatus: live,
+  }
+}
+export const SHOW = shown(LIVE)
+
+/** The header button that opens the Excel download. */
+export const exportLabel = (live = LIVE) => (live ? 'Ladda ner' : 'Integration')
+/** Where a post's time per unit comes from. A pipeline result carries the model's own estimate, not a standard time. */
+export const tSource = (live = LIVE) => (live ? 'preliminär bedömning' : 'estims schablon')
+/** Nothing marks a pipeline result ready to send. */
+export const statusOf = (meta: Pick<Meta, 'status'>, live = LIVE) => (live ? 'Under kalkyl' : meta.status)
+/** The project list's word for a project with nothing open. A count of zero is not a finished calculation. */
+export const noOpenText = (live = LIVE) => (live ? 'Inga öppna punkter' : 'Klart')
+
+/* ---------------------------------------------------------------- post facts */
+
+/** A post has a source when it carries a ref. Code verifies every ref before it reaches the app. */
+export const hasSource = (p: Pick<Post, 'refs' | 'qtyRefs'>) => p.refs.length > 0 || (p.qtyRefs?.length ?? 0) > 0
+/** In place of source chips, with the backend, for a post without a source; null shows the chips. */
+export const noSourceText = (p: Pick<Post, 'refs' | 'qtyRefs'>, live = LIVE) => (live && !hasSource(p) ? 'Ingen källa, egen bedömning' : null)
+
+export interface Origin { label: string; hint: string; glyph: GlyphKind }
+const ORIGIN: Record<'B' | 'R' | 'A' | 'SM', Origin> = {
+  B: { label: 'Mängd angiven', hint: 'Mängden står i underlaget', glyph: 'check' },
+  R: { label: 'Mängd räknad', hint: 'Mängden är räknad ur ritning eller tabell', glyph: 'check-light' },
+  A: { label: 'Mängd antagen', hint: 'Mängden är en bedömning, den står inte i underlaget', glyph: 'half' },
+  SM: { label: 'Mängd okänd', hint: 'Mängden är okänd. Posten räknas inte i totalen.', glyph: 'x' },
+}
+/**
+ * Where a quantity comes from, with the backend. q is the effective quantity; leave it out where there is none
+ * (a table row). undefined keeps the level's own label: I, SC, SP and EXT, and without the backend.
+ */
+export function origin(lvl: RuntimeLvl, q?: number | null, live = LIVE): Origin | undefined {
+  if (!live || lvl === 'EXT') return undefined
+  if (q === null || lvl === 'SM') return ORIGIN.SM
+  return lvl === 'B' || lvl === 'R' || lvl === 'A' ? ORIGIN[lvl] : undefined
+}
+/** Översikt's card of the largest assumed posts. */
+export const assumedTitle = (live = LIVE) => (live ? 'Antagna mängder' : 'Inte i underlaget')
+/** Hours segments by level, as origin labels. */
+export const segOrigin = (k: Seg, live = LIVE) => origin(k === 'S' ? 'SM' : k, undefined, live)
+
+/** With the backend: the quantity is unknown, so the post shows "Okänd" and no hours. Without it: always false. */
+export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')
+export const UNKNOWN = 'Okänd'
+/** With the backend: every post of the moment that could count has an unknown quantity, so the moment shows "–", not "0 h". */
+export function sectionUnknown(ps: Pick<Post, 'nr' | 'outside' | 'lvl'>[], calc: CalcResult, live = LIVE): boolean {
+  const own = ps.filter((p) => !p.outside && p.lvl !== 'EXT')
+  return live && own.length > 0 && own.every((p) => !!calc.posts[p.nr] && unknownQty(calc.posts[p.nr], live))
+}
+/** The label over a post's source chips. Without the backend the design's own word. */
+export const sourceLabel = (live = LIVE) => (live ? 'Källa' : 'Leveranskravet')
+
+/* ---------------------------------------------------------------- requirements */
+
+/**
+ * How a requirement reads, one answer for the Leveranskrav tab, its filter, Översikt and the Källpanel.
+ * With the backend: no linked post is "utan" whatever the model said; a question with linked posts is a question.
+ * Without it every 'fraga' reads "Utan post", as designed.
+ */
+export type KravKey = 'utan' | 'fraga' | 'kalkyl' | 'info' | 'ej'
+export function kravKey(k: Pick<Krav, 'status' | 'posts'>, live = LIVE): KravKey {
+  if (!live) return k.status === 'fraga' ? 'utan' : k.status
+  if (k.status !== 'fraga' && k.status !== 'kalkyl') return k.status
+  if (!k.posts?.length) return 'utan'
+  return k.status
+}
+/** Krav still open before the tender: without a post, or a question to the client. */
+export const kravOpen = (k: Pick<Krav, 'status' | 'posts'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
+
+/* ---------------------------------------------------------------- headline numbers */
+
+export interface ReadFacts { read: number; noText: number; unreadFiles: number; unreadKinds: string }
+/** Pages read and pages without text (status 'none') of the documents, and the files no reader opened. */
+export function readFacts(b: Pick<ProjectBundle, 'docs' | 'unrendered'>): ReadFacts {
+  const pages = b.docs.flatMap((d) => d.pages)
+  const noText = pages.filter((p) => p.status === 'none').length
+  const unread = b.unrendered ?? []
+  return {
+    read: pages.length - noText, noText,
+    unreadFiles: unread.reduce((a, u) => a + u.files, 0),
+    unreadKinds: [...new Set(unread.map((u) => u.label))].join(', '),
+  }
+}
+export interface ReadHeadline { n: number; unit: string; noText: string | null; unread: string | null }
+/** Översikt's reading headline with the backend; null keeps the card's own. */
+export function readHeadline(b: Pick<ProjectBundle, 'docs' | 'unrendered'>, live = LIVE): ReadHeadline | null {
+  if (!live) return null
+  const f = readFacts(b)
+  const m = f.unreadFiles
+  return {
+    n: f.read,
+    unit: f.read === 1 ? 'sida läst' : 'sidor lästa',
+    noText: f.noText ? `${plural(f.noText, 'sida', 'sidor')} utan text` : null,
+    unread: m ? `${plural(m, 'fil inte läst', 'filer inte lästa')}${f.unreadKinds ? ` (${f.unreadKinds})` : ''}` : null,
+  }
+}
+
+/** Posts the hours total leaves out for want of a quantity (not options, not EXT). Without the backend: the SM
+ * posts, as calc.missing has always listed them. */
+export function unknownPosts(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, live = LIVE): string[] {
+  if (!live) return calc.missing
+  return b.posts.filter((p) => !p.outside && p.lvl !== 'EXT' && calc.posts[p.nr] && unknownQty(calc.posts[p.nr], live)).map((p) => p.nr)
+}
+/** "1 post med okänd mängd". */
+export const unknownText = (n: number, live = LIVE) => (live ? `${plural(n, 'post', 'poster')} med okänd mängd` : `${plural(n, 'post saknar', 'poster saknar')} mängd`)
+/** Beside every hours total with the backend: what it leaves out. null when nothing is left out, or without it. */
+export function leftOutNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, live = LIVE): string | null {
+  if (!live) return null
+  const n = unknownPosts(b, calc, live).length
+  return n ? `utan ${unknownText(n, live)}` : null
+}
+/** Share of the total's hours on posts of level A, in whole percent; null without hours. */
+export function assumedPct(calc: CalcResult): number | null {
+  if (!(calc.total > 0)) return null
+  const a = Object.values(calc.posts).reduce((s, c) => s + (c.inTotal && c.lvl === 'A' ? c.h : 0), 0)
+  return Math.round((a / calc.total) * 100)
+}
+/** Beside the hours total with the backend. */
+export function assumedNote(calc: CalcResult, live = LIVE): string | null {
+  const pct = live ? assumedPct(calc) : null
+  return pct == null ? null : `${fmtNum(pct)} % av timmarna bygger på antagna mängder`
+}

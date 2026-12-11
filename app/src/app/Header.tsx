@@ -1,9 +1,10 @@
 // Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
 import { useLocation, useNavigate } from 'react-router'
-import { PanelRight, Plug, Plus, Search } from 'lucide-react'
+import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { API, isProjectId } from '../projects'
+import { isProjectId } from '../projects'
+import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
@@ -37,6 +38,7 @@ export default function Header() {
 
   const q = w.kind === 'project' && !pid ? queued.find((x) => x.id === w.id) : undefined
   if (w.kind === 'project' && !pid && !q) return null
+  if (!screenShown(w.kind)) return null // a route that does not exist, on its way to one that does
 
   const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
@@ -56,18 +58,18 @@ export default function Header() {
             <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
           )}
           {q && <Pill text="I kö" />}
-          {pid && b && <Pill text={b.meta.status} kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />}
+          {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {API && pid && <SaveStatus />}
-          {pid && (
+          {SHOW.saveStatus && pid && <SaveStatus />}
+          {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
           {pid && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
-              <Plug size={15} strokeWidth={SW} />Integration
+              {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
             </button>
           )}
           {showPanelBtn && (
@@ -75,7 +77,7 @@ export default function Header() {
               <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
             </button>
           )}
-          {w.kind === 'list' && (
+          {w.kind === 'list' && screenShown('upload') && (
             <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/nytt') }}>
               <Plus size={15} strokeWidth={2} />Nytt projekt
             </button>

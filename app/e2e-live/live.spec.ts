@@ -1,21 +1,185 @@
-// The standing rule with the backend on: an estimator's edit is stored by the backend, not only in the browser.
-import { test, expect } from '@playwright/test'
+// The standing rules with the backend on: an estimator's edit is stored by the backend, not only in the browser, and
+// nothing on screen is false or invented. The run in runs/brf-lonnen is invented and holds one of each hard case.
+import { test, expect, type Page } from '@playwright/test'
 import { API } from './env'
 
+const P = '/p/brf-lonnen'
+/** What each remaining tab shows once its project has loaded. */
+const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
+  ['oversikt', (p) => p.getByTestId('ov-total')],
+  ['underlag', (p) => p.getByTestId('ul-doc-D1')],
+  ['krav', (p) => p.getByTestId('krav-flt-all')],
+  ['moment', (p) => p.getByTestId('mo-total')],
+  ['mangder', (p) => p.getByText('Inga mängder')],
+]
+const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
+
+async function noFalseText(page: Page, where: string) {
+  const text = await page.locator('body').innerText()
+  for (const s of FALSE) expect(text, `"${s}" on ${where}`).not.toContain(s)
+  await expect(page.locator('img[alt="Stadium EL"]')).toHaveCount(0)
+}
+
+test('what pretends is gone, and its routes lead to a page that exists', async ({ page }) => {
+  for (const path of ['/', '/koncern', '/nytt', '/nytt/las', '/finns-inte']) {
+    await page.goto(path)
+    await expect(page, path).toHaveURL(/\/projekt$/)
+    await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
+  }
+  for (const tab of ['inkop', 'anbud', 'installningar']) {
+    await page.goto(`${P}/${tab}`)
+    await expect(page, tab).toHaveURL(new RegExp(`${P}/oversikt$`))
+    await expect(page.getByTestId('ov-total')).toBeVisible()
+  }
+
+  const menu = page.getByRole('navigation', { name: 'Huvudmeny' })
+  await expect(menu.getByRole('img', { name: 'Estim' })).toBeVisible()
+  for (const t of ['Koncernöversikt', 'Nytt projekt', 'Inköpslista', 'Anbud', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
+  await expect(menu.getByText('Leveranskrav', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sök', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Integration' })).toHaveCount(0)
+  await expect(page.getByText('Justera')).toHaveCount(0)
+  await page.keyboard.press('Control+k')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // the Excel download is all that is left of Integration
+  await page.getByTestId('export-btn').click()
+  const dialog = page.getByRole('dialog', { name: 'Ladda ner' })
+  await expect(dialog.getByText('Integrationer')).toHaveCount(0)
+  await expect(dialog.getByRole('img', { name: 'Symbrio' })).toHaveCount(0)
+  const file = page.waitForEvent('download')
+  await dialog.getByTestId('export-xlsx').click()
+  expect((await file).suggestedFilename()).toMatch(/\.xlsx$/)
+
+  // no way into Inställningar from a post
+  await page.goto(`${P}/moment?sel=p:1.1`)
+  await expect(page.getByTestId('post-tiden')).toBeVisible()
+  await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
+})
+
+test('no tab shows a false claim', async ({ page }) => {
+  await page.goto('/projekt')
+  await expect(page.getByTestId('list-row-brf-lonnen')).toContainText('Under kalkyl')
+  await noFalseText(page, '/projekt')
+  for (const [tab, ready] of TABS) {
+    await page.goto(`${P}/${tab}`)
+    await expect(ready(page)).toBeVisible()
+    await expect(page.getByText('Under kalkyl').first()).toBeVisible()
+    await noFalseText(page, tab)
+  }
+  // every requirement and every post, open in the Källpanel
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  for (const k of ['K1', 'K2', 'K3', 'K4']) {
+    await page.getByTestId(`krav-${k}`).click()
+    await expect(page.getByTestId('kallpanel')).toBeVisible()
+    await noFalseText(page, `krav ${k}`)
+  }
+  await page.goto(`${P}/moment`)
+  for (const nr of ['1.1', '1.2', '1.3', '1.4']) {
+    await page.getByTestId(`post-${nr}`).click()
+    await expect(page.getByTestId('kallpanel')).toContainText(`Post ${nr}`)
+    await noFalseText(page, `post ${nr}`)
+  }
+})
+
+test('each post states where its quantity comes from and whether it has a source', async ({ page }) => {
+  await page.goto(`${P}/moment`)
+  await expect(page.getByTestId('post-1.1')).toContainText('Mängd angiven')
+  await expect(page.getByTestId('post-1.1')).toContainText('Beskr.')
+  await expect(page.getByTestId('post-1.2')).toContainText('Mängd antagen')
+  await expect(page.getByTestId('post-1.2')).toContainText('Ingen källa, egen bedömning')
+  await expect(page.getByTestId('post-1.2').getByTitle('Mängden är en bedömning, den står inte i underlaget')).toBeVisible()
+  await expect(page.getByTestId('post-1.3')).toContainText('Mängd antagen')
+  await expect(page.getByTestId('post-1.3')).toContainText('Beskr.')
+  await expect(page.getByTestId('post-1.3')).not.toContainText('Ingen källa')
+  await expect(page.getByTestId('post-1.4')).toContainText('Mängd okänd')
+  await expect(page.getByTestId('post-1.4')).toContainText('Okänd st')
+  await expect(page.getByTestId('post-1.4')).not.toContainText(' h')
+
+  await page.getByTestId('post-1.2').click()
+  await expect(page.getByTestId('kallpanel')).toContainText('Ingen källa, egen bedömning')
+
+  await page.goto(`${P}/oversikt`)
+  await expect(page.getByRole('heading', { name: 'Antagna mängder' })).toBeVisible()
+})
+
+test('a requirement says "Utan post" only when no post is linked', async ({ page }) => {
+  await page.goto(`${P}/krav`)
+  await expect(page.getByTestId('krav-flt-utan')).toHaveText('Utan post i kalkylen2')
+  await expect(page.getByTestId('krav-flt-fraga')).toHaveText('Fråga till beställaren1')
+  await expect(page.getByTestId('krav-flt-kalkyl')).toHaveText('Kopplade1')
+  await page.getByTestId('krav-flt-all').click()
+  await expect(page.getByTestId('krav-K1')).toContainText('Kopplad')
+  await expect(page.getByTestId('krav-K2')).toContainText('Fråga till beställaren')
+  await expect(page.getByTestId('krav-K2')).toContainText('1.3 Lastbalansering')
+  await expect(page.getByTestId('krav-K3')).toContainText('Utan post')
+  await expect(page.getByTestId('krav-K4')).toContainText('Utan post')
+  for (const row of await page.locator('[data-testid^="krav-K"]').all()) {
+    const t = await row.innerText()
+    expect(t.includes('Utan post') && t.includes('Finns i'), t).toBe(false)
+  }
+  await page.getByTestId('krav-K2').click()
+  await expect(page.getByTestId('kallpanel')).toContainText('Fråga till beställaren')
+  await expect(page.getByTestId('kallpanel')).toContainText('Lastbalansering')
+
+  await page.goto(`${P}/oversikt`)
+  const time = page.getByRole('region', { name: 'Tid, underlag och utskick' })
+  await expect(time.getByText('Leveranskrav utan post').locator('..')).toContainText('2')
+  const read = page.getByRole('region', { name: 'Underlaget' })
+  await expect(read).toContainText('2utan post, kan påverka priset')
+  await expect(read).toContainText('1med fråga till beställaren')
+  await expect(read).toContainText('1kopplade till kalkylen')
+})
+
+test('Översikt counts the pages read and the file that was not read', async ({ page }) => {
+  await page.goto(`${P}/oversikt`)
+  const read = page.getByRole('region', { name: 'Underlaget' })
+  await expect(read).toContainText(/1\s*sida läst/) // the number and its unit are apart by a margin, not a space
+  await expect(read).toContainText('1 sida utan text')
+  await expect(read.getByRole('button', { name: '1 fil inte läst (DWG)' })).toBeVisible()
+  await read.getByRole('button', { name: '1 fil inte läst (DWG)' }).click()
+  await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
+  await expect(page.locator('#ul-unread')).toContainText('DWG')
+})
+
+test('every hours total names the post it leaves out', async ({ page }) => {
+  const note = 'utan 1 post med okänd mängd'
+  await page.goto(`${P}/oversikt`)
+  const hours = page.getByRole('region', { name: 'Timmar' })
+  await expect(hours.getByTestId('ov-total')).toHaveText('25h')
+  await expect(hours).toContainText('64 % av timmarna bygger på antagna mängder')
+  await expect(hours).toContainText(note)
+  const time = page.getByRole('region', { name: 'Tid, underlag och utskick' })
+  await expect(time).toContainText('25 h')
+  await expect(time).toContainText(note)
+  await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
+
+  await page.goto(`${P}/moment`)
+  await expect(page.getByTestId('mo-total')).toContainText('25 h')
+  await expect(page.getByTestId('mo-total')).toContainText(note)
+
+  await page.goto('/projekt')
+  await expect(page.getByTestId('list-row-brf-lonnen')).toContainText('25 h')
+  await expect(page.getByTestId('list-row-brf-lonnen')).toContainText(note)
+})
+
+// Last: it stores a change, and every test before it reads the run as it came from the pipeline.
 test('an edit is in /api/changes and survives cleared browser storage', async ({ browser }) => {
   const first = await browser.newContext()
   const page = await first.newPage()
   await page.goto('/')
   await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
 
-  await page.goto('/p/brf-lonnen/moment')
+  await page.goto(`${P}/moment`)
   await page.locator('#who').fill('Testare')
   await page.locator('#who').press('Enter')
-  await expect(page.getByTestId('mo-total')).toContainText('21 h')
+  await expect(page.getByTestId('mo-total')).toContainText('25 h')
+  await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
-  await expect(page.getByTestId('mo-total')).toContainText('24 h')
+  await expect(page.getByTestId('mo-total')).toContainText('28 h')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
   const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
@@ -28,8 +192,8 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   // a browser with nothing stored: the edit comes from the backend
   const fresh = await browser.newContext()
   const again = await fresh.newPage()
-  await again.goto('/p/brf-lonnen/moment')
-  await expect(again.getByTestId('mo-total')).toContainText('24 h')
+  await again.goto(`${P}/moment`)
+  await expect(again.getByTestId('mo-total')).toContainText('28 h')
   await expect(again.getByTestId('post-1.1')).toContainText('6 st × 2 h = 12 h')
   await fresh.close()
 })

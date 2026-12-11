@@ -3,7 +3,6 @@
 Estim reads Swedish electrical tenders and drafts an estimator's calculation basis with a source for every item.
 
 - `README.md` has the layout and the commands.
-- The plan is GitHub issue #3, "Road to MVP". Work starts from an issue, and a pull request closes it.
 - `pipeline/` and `api/` share only the run folder. The result format is `app/src/types/bundle.ts`.
 
 ## Way of working

@@ -22,5 +22,5 @@ def load(path: Path):
 
 
 def data_dir() -> Path:
-    """$ESTIM_DATA, default ~/estim-os-data: the tenders, runs/, .env with the key and MANIFEST.json."""
+    """$ESTIM_DATA, default ~/estim-os-data: the tenders, runs/, .env with the Vertex AI project and MANIFEST.json."""
     return Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()

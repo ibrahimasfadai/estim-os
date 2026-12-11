@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scorecard import DATA, EVAL, latest, to_ask, to_label
+from scorecard import DATA, EVAL, finished, to_ask, to_label
 
 SCHEMA = {"type": "object", "required": ["rows"], "additionalProperties": False,
           "properties": {"rows": {"type": "array", "items": {
@@ -130,9 +130,10 @@ def main(argv=None):
     ap.add_argument("--answers", type=Path, help="for the tests: a JSON list of what `claude -p` printed, used in "
                                                  "order instead of asking")
     a = ap.parse_args(argv)
-    run = latest(a.runs, a.slug)
-    if run is None:
+    done = finished(a.runs, a.slug)
+    if not done:
         sys.exit(f"Nothing to label: no finished run in {a.runs / a.slug}.")
+    run = done[-1]
     bundle = json.loads((run / "bundle.json").read_text())
     canned = iter(json.loads(a.answers.read_text())) if a.answers else None
 

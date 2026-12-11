@@ -1,10 +1,12 @@
 // Owner: U3. Underlag on a result whose pages code counted (truth.ts hasCoverage): the files that could not be read,
-// then every document page by page with what the page gave, and the estimator's reports of what is missing.
-import { useState } from 'react'
-import type { Doc, PageInfo, ProjectBundle, Ref } from '../../../types/bundle'
+// then every document page by page with what the page gave and the requirements on it that no post takes, and the
+// estimator's reports of what is missing.
+import { useMemo, useState } from 'react'
+import type { Doc, Krav, PageInfo, ProjectBundle, Ref } from '../../../types/bundle'
 import { useProject } from '../../context'
 import { reportMissing, type Missing } from '../../../state/store'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
+import { kravKey } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 const GRID = '52px minmax(0,1fr) 120px 170px'
@@ -17,9 +19,23 @@ const clamp2: React.CSSProperties = { display: '-webkit-box', WebkitLineClamp: 2
 export type At = { d?: string; p?: number }
 export interface DocTotals { d: Doc; n: number; h: number; first: number }
 
-export function Receipt({ b, docs, at, setAt, onOpen }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void }) {
+/** The requirements that no post takes, by the page of their first quote ("D1:3"); a duplicate page's on its original. */
+export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string, Krav[]> {
+  const out = new Map<string, Krav[]>()
+  for (const k of b.krav) {
+    const r = k.refs[0]
+    if (!r || kravKey(k) !== 'utan') continue
+    const o = b.docs.find((d) => d.id === r.d)?.pages[r.p - 1]?.duplicateOf ?? { d: r.d, p: r.p }
+    const at = `${o.d}:${o.p}`
+    out.set(at, [...(out.get(at) ?? []), k])
+  }
+  return out
+}
+
+export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void }) {
   const { id, st, doc } = useProject()
   const reports = Object.entries(st.missing ?? {})
+  const open = useMemo(() => openByPage(b), [b])
   const save = (m: Missing) => { reportMissing(id, m); setAt(null) }
   return (
     <>
@@ -60,7 +76,7 @@ export function Receipt({ b, docs, at, setAt, onOpen }: { b: ProjectBundle; docs
             <span className="num" style={quiet}>{plural(t.d.pages.length, 'sida', 'sidor')} · {plural(t.n, 'post', 'poster')}{t.n ? ` · ${fmtH(t.h)} h` : ''}</span>
           </button>
           {t.d.pages.map((pg, i) => (
-            <Page key={i} d={t.d} p={i + 1} pg={pg} onOpen={onOpen} onReport={() => setAt({ d: t.d.id, p: i + 1 })}
+            <Page key={i} d={t.d} p={i + 1} pg={pg} open={open.get(`${t.d.id}:${i + 1}`) ?? []} onOpen={onOpen} onKrav={onKrav} onReport={() => setAt({ d: t.d.id, p: i + 1 })}
               form={at?.d === t.d.id && at.p === i + 1 ? <MissingForm at={at} onSave={save} onCancel={() => setAt(null)} /> : null} />
           ))}
         </div>
@@ -69,7 +85,7 @@ export function Receipt({ b, docs, at, setAt, onOpen }: { b: ProjectBundle; docs
   )
 }
 
-function Page({ d, p, pg, onOpen, onReport, form }: { d: Doc; p: number; pg: PageInfo; onOpen: (r: Ref) => void; onReport: () => void; form: React.ReactNode }) {
+function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport: () => void; form: React.ReactNode }) {
   const { doc, target } = useProject()
   const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
   const on = target?.d === d.id && target.p === p
@@ -84,7 +100,7 @@ function Page({ d, p, pg, onOpen, onReport, form }: { d: Doc; p: number; pg: Pag
       </div>
     )
   }
-  const lines = pg.lines ?? 0, used = pg.used ?? 0, open = pg.open ?? []
+  const lines = pg.lines ?? 0, used = pg.used ?? 0
   const by = BY.filter(([k]) => pg.by?.[k])
   const quotes = by.reduce((a, [k]) => a + (pg.by?.[k] ?? 0), 0)
   return (
@@ -96,12 +112,11 @@ function Page({ d, p, pg, onOpen, onReport, form }: { d: Doc; p: number; pg: Pag
             {pg.summary || (lines ? '–' : 'Ingen text på sidan')}
           </button>
           {open.length > 0 && <span style={{ display: 'block', marginTop: 8 }}>
-            <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 2 }}>{open.length === 1 ? 'Kravtext som inte är kopplad' : `${fmtNum(open.length)} kravtexter som inte är kopplade`}</span>
-            {open.map((o) => (
-              <button key={o.l.join('-')} className="b" data-testid="ul-open" onClick={() => onOpen({ d: d.id, p, q: o.text, label: 'Kravtext' })}
-                style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'baseline', width: '100%', padding: '3px 0', fontSize: 13, lineHeight: 1.45 }}>
-                <StatusGlyph kind="half" /><span style={clamp2}>”{o.text}”</span>
-                {o.also ? <span style={{ gridColumn: 2, fontSize: 12.5, color: 'var(--ink-2)' }}>Samma text på {plural(o.also, 'annan sida', 'andra sidor')}</span> : null}
+            <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 2 }}>{open.length === 1 ? 'Leveranskrav utan post' : `${fmtNum(open.length)} leveranskrav utan post`}</span>
+            {open.map((k) => (
+              <button key={k.id} className="b" data-testid={`ul-open-${k.id}`} onClick={() => onKrav(k)}
+                style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'baseline', width: '100%', padding: '3px 0', fontSize: 13, lineHeight: 1.45, textAlign: 'left' }}>
+                <StatusGlyph kind="half" /><span style={clamp2}>{k.text}</span>
               </button>
             ))}
           </span>}

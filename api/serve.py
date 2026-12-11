@@ -68,6 +68,9 @@ class Handler(BaseHTTPRequestHandler):
             case "GET", ["api", "projects", slug]:
                 if run := self.pinned(slug):
                     self.send(200, (store.runs / slug / run / "bundle.json").read_bytes(), headers=[("X-Run-Id", run)])
+            case "GET", ["api", "projects", slug, "labels"]:
+                if run := self.pinned(slug):
+                    self.reply(200, labels(store.runs / slug / run / "intake.json"))
             case "GET", ["api", "projects", slug, "state"]:
                 if run := self.pinned(slug):
                     self.reply(200, {"run_id": run, "state": fold(store.changes(slug, run))})
@@ -106,6 +109,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
 
     do_POST = do_GET
+
+
+def labels(intake: Path) -> dict:
+    """The label index intake stored for each drawing page, {doc: {page: {label: [[x, y], ...]}}}. A drawing page whose
+    text is drawn as curves has no label."""
+    out = {}
+    for f in json.loads(intake.read_text())["files"]:
+        for pg in f["pages"]:
+            if pg.get("drawing"):
+                out.setdefault(f["id"], {})[str(pg["p"])] = pg.get("labels") or {}
+    return out
 
 
 def server(store: Store, host="127.0.0.1", port=0) -> Server:

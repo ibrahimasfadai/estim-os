@@ -10,13 +10,15 @@ and imports no pipeline code.
 
 `serve.py` gives the app one pinned run per project and keeps the estimator's changes. The first time it sees a
 project, it pins the latest finished run, the one with `bundle.json` and `report.json`. `pin` shows another finished
-run from then on. The server sends the stored files as they are and computes nothing.
+run from then on. The server sends the stored files as they are and computes nothing; the label index is the one
+answer it picks out of a stored file.
 
 | Request | Answer |
 | --- | --- |
 | `GET /api/projects` | one entry per project with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes` |
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
+| `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's `intake.json` holds for each drawing page, `{}` for a page whose text is drawn as curves |
 | `GET /api/projects/<slug>/state` | `{run_id, state}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`. |
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, who?}`. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |

@@ -7,9 +7,9 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Sequence, Tuple
 
-from estim_pipeline.docx_render.walk import Atom, Fallback
-from estim_pipeline.docx_render.document import SourceDocument
-from estim_pipeline.docx_render.glue import _pct
+from pipeline.docx_render.walk import Atom, Fallback
+from pipeline.docx_render.document import SourceDocument
+from pipeline.docx_render.glue import _pct
 
 
 def compose(doc: SourceDocument, traces: List[Tuple[str, List[int]]]) -> List[int]:

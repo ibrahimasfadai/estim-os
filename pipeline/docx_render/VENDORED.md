@@ -4,5 +4,5 @@ Vendored from estim-os at commit eb31468a182070304633b29d64620332e820feaa (2026-
 - `estim_os/text/document.py` as `document.py`, unchanged.
 - `glue.py`: `_pct` (estim_os/v2/bundle.py) and `word_pages` (estim_os/estimate/run.py), verbatim.
 
-Import lines were rewritten from `estim_os.*` to `estim_pipeline.docx_render.*`. Nothing else differs, so a newer
+Import lines were rewritten from `estim_os.*` to `pipeline.docx_render.*`. Nothing else differs, so a newer
 estim-os renderer can be re-copied the same way.

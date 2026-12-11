@@ -4,7 +4,7 @@ Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF or DO
 (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier page is
 marked as a duplicate. Pages larger than A3 are drawings and get a label index: every short text run with a letter
 and a digit, with its position in percent of the page. Code only counts identical strings; what a label means is
-the model's job. DOCX pages come from the renderer vendored from estim-os; when it cannot lay a file out, the text
+the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md); when it cannot lay a file out, the text
 is stacked on plain pages and the manifest marks the doc `approx`.
 """
 import ctypes
@@ -18,7 +18,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 from PIL import Image, ImageDraw, ImageFont
 
-from estim_pipeline import load, save
+from pipeline import load, save
 
 A3_LONG_SIDE_PT = 1191
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
@@ -186,9 +186,9 @@ def _stacked(texts, doc: str, b: Path):
 
 
 def docx_pages(path: Path, doc: str, b: Path):
-    from estim_pipeline import docx_render as DR
-    from estim_pipeline.docx_render.document import SourceDocument
-    from estim_pipeline.docx_render.glue import word_pages
+    from pipeline import docx_render as DR
+    from pipeline.docx_render.document import SourceDocument
+    from pipeline.docx_render.glue import word_pages
     raw = path.read_bytes()
     texts = word_pages(str(path))
     try:

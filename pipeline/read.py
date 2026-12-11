@@ -22,10 +22,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from estim_pipeline import load, save
+from pipeline import load, save
 
 HERE = Path(__file__).resolve().parent
 ENV = HERE.parent / ".env"
+CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 MAX_OUT = 65536
 
@@ -158,7 +159,7 @@ class Reader:
     def __init__(self, run: Path, intake: dict, model: str, thinking: str, fresh: bool, ledger: Path, budget: float):
         self.run, self.model, self.thinking, self.fresh = run, model, thinking, fresh
         self.ledger, self.budget = ledger, budget
-        self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + (HERE / "bundle.ts").read_text()}]
+        self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
         self.sent, self.kept = tender_parts(intake)
         self.key = None
         self.live = 0

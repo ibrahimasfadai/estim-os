@@ -1,6 +1,6 @@
 """Check (code only): the model's answers + intake -> bundle.json and report.json.
 
-Every ref is resolved with resolve_quote, a port of resolveQuote in estim-demo/src/lib/refs.ts, against the
+Every ref is resolved with resolve_quote, a port of resolveQuote in app/src/lib/refs.ts, against the
 LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A quote found on another page
 of the same doc moves there; a ref that resolves nowhere is removed and listed in the report, and its item stays.
 Code computes the hours and fills the fields that need no model. Nothing here fails a run on content.

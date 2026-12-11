@@ -1,4 +1,4 @@
-"""Estim pipeline, step 2: one pinned run per project and an append-only log of the estimator's changes in SQLite.
+"""The API's store: one pinned run per project and an append-only log of the estimator's changes in SQLite.
 See README.md, Serve."""
 import json
 import math
@@ -8,8 +8,6 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-
-from estim_pipeline import load
 
 
 def _num(v):
@@ -24,7 +22,7 @@ def _part(v):
     return isinstance(v, dict) and v.keys() <= {"q", "t"} and all(x is None or _num(x) for x in v.values())
 
 
-# kind -> (field of ProjState in estim-demo/src/state/store.ts, test for a value that is not null)
+# kind -> (field of ProjState in app/src/state/store.ts, test for a value that is not null)
 KINDS = {"override": ("overrides", _part), "settings": ("settings", _num), "reviewed": ("reviewed", _text),
          "pageReviewed": ("pageReviewed", _text), "accepted": ("accepted", _text), "anbud": ("anbud", _text),
          "checklist": ("checklist", _text), "note": ("notes", _text)}
@@ -84,6 +82,10 @@ def fold(changes) -> dict:
         else:
             d[key] = value
     return state
+
+
+def load(path: Path):
+    return json.loads(path.read_text())
 
 
 def _row(t) -> dict:

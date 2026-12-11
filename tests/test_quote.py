@@ -1,5 +1,5 @@
-"""resolve_quote is a port of resolveQuote in estim-demo/src/lib/refs.ts. Both run on the same cases, the TypeScript
-one compiled with the demo's tsc and run by node, and must return the same boxes."""
+"""resolve_quote is a port of resolveQuote in app/src/lib/refs.ts. Both run on the same cases, the TypeScript
+one compiled with the app's tsc and run by node, and must return the same boxes."""
 import json
 import random
 import subprocess
@@ -9,9 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from estim_pipeline.check import resolve_quote  # noqa: E402
+from pipeline.check import resolve_quote  # noqa: E402
 
-DEMO = ROOT.parent / "estim-demo"
+APP = ROOT / "app"
 PAGE = [[10, 10, 80, 2, "Arbetet omfattar komplett installation av"],
         [10, 13, 60, 2, "14 st Hager Witty Pro laddboxar (11 kW,"],
         [10, 16, 70, 2, "3-fas) på befintliga stol-"],
@@ -44,8 +44,8 @@ def cases():
 
 def js(cs):
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run([str(DEMO / "node_modules/.bin/tsc"), "--outDir", tmp, "--target", "es2022", "--module",
-                        "commonjs", "--skipLibCheck", str(DEMO / "src/lib/refs.ts")], check=True)
+        subprocess.run([str(APP / "node_modules/.bin/tsc"), "--outDir", tmp, "--target", "es2022", "--module",
+                        "commonjs", "--skipLibCheck", str(APP / "src/lib/refs.ts")], check=True)
         refs = next(Path(tmp).rglob("refs.js"))
         script = (f"const {{resolveQuote}} = require({json.dumps(str(refs))});"
                   "const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));"

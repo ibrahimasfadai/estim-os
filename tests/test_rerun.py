@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import run  # noqa: E402
-from estim_pipeline import read  # noqa: E402
+from pipeline import run  # noqa: E402
+from pipeline import read  # noqa: E402
 
 TENDER = Path.home() / "estim-os-data" / "projects" / "brf-karolinagarden" / "tender"
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",

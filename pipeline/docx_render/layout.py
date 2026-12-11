@@ -10,10 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from estim_pipeline.docx_render import styles as S
-from estim_pipeline.docx_render.fonts import Face, Fonts
-from estim_pipeline.docx_render.ooxml import A, ST, W, WP
-from estim_pipeline.docx_render.walk import SOFT_HYPHEN, Atom, Fallback, Para, Section, Table
+from pipeline.docx_render import styles as S
+from pipeline.docx_render.fonts import Face, Fonts
+from pipeline.docx_render.ooxml import A, ST, W, WP
+from pipeline.docx_render.walk import SOFT_HYPHEN, Atom, Fallback, Para, Section, Table
 
 RGB = Tuple[int, int, int]
 CHAR, SPACE, TAB, NEWLINE, BREAK, SOFT, ZERO, PICTURE = range(8)

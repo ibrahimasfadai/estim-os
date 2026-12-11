@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from lxml import etree
 
-from estim_pipeline.docx_render.ooxml import A, ST, W
+from pipeline.docx_render.ooxml import A, ST, W
 
 TWIP = 635                       # EMU per twip
 HALF_POINT = 6350                # EMU per half-point

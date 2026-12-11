@@ -19,14 +19,14 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from lxml import etree
 from PIL import Image, features
 
-from estim_pipeline.docx_render import fonts as FT
-from estim_pipeline.docx_render.draw import draw
-from estim_pipeline.docx_render.layout import Glyph, Layout, Page
-from estim_pipeline.docx_render.offsets import OffsetMap, compose
-from estim_pipeline.docx_render.ooxml import EP
-from estim_pipeline.docx_render.styles import Styles
-from estim_pipeline.docx_render.walk import Atom, Fallback, Walker, assign, clean, gate, trace
-from estim_pipeline.docx_render.document import SourceDocument
+from pipeline.docx_render import fonts as FT
+from pipeline.docx_render.draw import draw
+from pipeline.docx_render.layout import Glyph, Layout, Page
+from pipeline.docx_render.offsets import OffsetMap, compose
+from pipeline.docx_render.ooxml import EP
+from pipeline.docx_render.styles import Styles
+from pipeline.docx_render.walk import Atom, Fallback, Walker, assign, clean, gate, trace
+from pipeline.docx_render.document import SourceDocument
 
 CODE_VERSION = "1"        # raise with any change to what the renderer draws, boxes or maps
 RENDERER_VERSION = hashlib.sha256("|".join([

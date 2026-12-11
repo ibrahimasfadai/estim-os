@@ -1,7 +1,7 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 
 /**
- * The backend that serves pipeline results (estim-pipeline serve.py), from VITE_ESTIM_API, e.g. http://127.0.0.1:8787.
+ * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API, e.g. http://127.0.0.1:8787.
  * Set, the app lists and opens only the backend's projects. Unset, the three compiled-in projects.
  */
 export const API: string | null = import.meta.env.VITE_ESTIM_API?.replace(/\/+$/, '') || null

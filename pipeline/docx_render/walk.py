@@ -17,9 +17,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from docx.table import Table as DocxTable
 
-from estim_pipeline.docx_render.glue import word_pages
-from estim_pipeline.docx_render.document import NUMBER, clean_page_text
-from estim_pipeline.docx_render.ooxml import ST, W, X
+from pipeline.docx_render.glue import word_pages
+from pipeline.docx_render.document import NUMBER, clean_page_text
+from pipeline.docx_render.ooxml import ST, W, X
 
 TEXT_TAGS = (W.BR, W.CR, W.NO_BREAK_HYPHEN, W.PTAB, W.T, W.TAB)     # the elements X.R_TEXT selects
 INLINE = (W.HYPERLINK, W.INS, W.MOVE_TO, W.SMART_TAG, W.FLD_SIMPLE, W.CUSTOM_XML, W.DIR, W.BDO)

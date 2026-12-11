@@ -9,7 +9,7 @@ from typing import Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
-from estim_pipeline.docx_render.layout import Fill, Glyph, Page, Picture, Rule
+from pipeline.docx_render.layout import Fill, Glyph, Page, Picture, Rule
 
 PX = 1400
 WHITE = (255, 255, 255)

@@ -9,8 +9,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import run  # noqa: E402
-from estim_pipeline.intake import guard  # noqa: E402
+from pipeline import run  # noqa: E402
+from pipeline.intake import guard  # noqa: E402
 
 DATA = Path.home() / "estim-os-data"
 PROJECT = DATA / "projects" / "brf-karolinagarden"

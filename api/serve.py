@@ -1,7 +1,7 @@
 """Serve each project's pinned run to the app and keep the estimator's changes (see README.md, Serve).
 
-Run: .venv/bin/python -I serve.py [--runs runs] [--state state] [--port 8787] [--host 127.0.0.1]
-     .venv/bin/python -I serve.py pin <slug> <run_id>
+Run: .venv/bin/python -I api/serve.py [--runs runs] [--state state] [--port 8787] [--host 127.0.0.1]
+     .venv/bin/python -I api/serve.py pin <slug> <run_id>
 """
 import argparse
 import json
@@ -12,10 +12,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
-from estim_pipeline.store import Invalid, Stale, Store, fold  # noqa: E402
+from api.store import Invalid, Stale, Store, fold  # noqa: E402
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
@@ -109,8 +109,8 @@ def server(store: Store, host="127.0.0.1", port=0) -> ThreadingHTTPServer:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id>: show that run for the project from now on")
-    ap.add_argument("--runs", type=Path, default=HERE / "runs")
-    ap.add_argument("--state", type=Path, default=HERE / "state", help="holds estim.db, the log of changes")
+    ap.add_argument("--runs", type=Path, default=ROOT / "runs")
+    ap.add_argument("--state", type=Path, default=ROOT / "state", help="holds estim.db, the log of changes")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
     a = ap.parse_intermixed_args(argv)

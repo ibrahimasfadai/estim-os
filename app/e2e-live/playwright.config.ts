@@ -6,14 +6,14 @@ import { fileURLToPath } from 'node:url'
 import { API, API_PORT, APP, APP_PORT } from './env'
 
 /**
- * The app against a real backend (estim-pipeline serve.py) on the invented runs in e2e-live/runs.
- *   bun run e2e:live      (ESTIM_PIPELINE: the estim-pipeline folder, default ../estim-pipeline beside this repo)
+ * The app against a real backend (api/serve.py at the repository root) on the invented runs in e2e-live/runs.
+ *   bun run e2e:live
  * Starts its own backend on a new scratch state dir, builds the app with VITE_ESTIM_API into out/dist and serves it,
  * and stops both servers at the end.
  */
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
-const pipe = process.env.ESTIM_PIPELINE ?? join(root, '..', 'estim-pipeline')
+const repo = join(root, '..')
 // made once by the runner; its workers load this file again and inherit the path
 const state = (process.env.ESTIM_LIVE_STATE ??= mkdtempSync(join(tmpdir(), 'estim-live-')))
 const dist = join(here, 'out', 'dist')
@@ -29,7 +29,7 @@ export default defineConfig({
   use: { baseURL: APP, viewport: { width: 1440, height: 900 }, locale: 'sv-SE', browserName: 'chromium' },
   webServer: [
     {
-      command: `${q(join(pipe, '.venv/bin/python'))} -I ${q(join(pipe, 'serve.py'))} --runs ${q(join(here, 'runs'))} --state ${q(state)} --port ${API_PORT}`,
+      command: `${q(join(repo, '.venv/bin/python'))} -I ${q(join(repo, 'api/serve.py'))} --runs ${q(join(here, 'runs'))} --state ${q(state)} --port ${API_PORT}`,
       url: `${API}/api/projects`,
       reuseExistingServer: false,
       timeout: 30_000,

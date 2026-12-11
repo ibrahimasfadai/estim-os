@@ -2,7 +2,7 @@
 
 ## Pipeline results from the backend
 
-Set `VITE_ESTIM_API` to the address of `serve.py` in estim-pipeline. The app then lists and opens only the
+Set `VITE_ESTIM_API` to the address of `api/serve.py` at the repository root. The app then lists and opens only the
 backend's projects, in place of the three compiled-in ones:
 
 ```

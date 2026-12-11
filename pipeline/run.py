@@ -1,6 +1,6 @@
 """One tender, end to end: answer-key guard, intake, read, check -> runs/<slug>/<run_id>/ (see README.md).
 
-Run: .venv/bin/python -I run.py <tender dir> <slug> [--run-id ID] [--fresh] [--mask-amounts]
+Run: .venv/bin/python -I pipeline/run.py <tender dir> <slug> [--run-id ID] [--fresh] [--mask-amounts]
 Without --run-id a new run starts. With it, the run continues where it stopped: intake and every step whose call
 record exists are reused, so rerunning a finished run makes no model request and writes the same bundle.json.
 """
@@ -11,13 +11,13 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
-from estim_pipeline import load, save  # noqa: E402
-from estim_pipeline.check import build  # noqa: E402
-from estim_pipeline.intake import guard, intake, summary  # noqa: E402
-from estim_pipeline.read import Reader, Stop, read  # noqa: E402
+from pipeline import load, save  # noqa: E402
+from pipeline.check import build  # noqa: E402
+from pipeline.intake import guard, intake, summary  # noqa: E402
+from pipeline.read import Reader, Stop, read  # noqa: E402
 
 
 def now() -> str:
@@ -38,7 +38,7 @@ def main(argv=None) -> Path:
     ap.add_argument("--thinking", default="high")
     ap.add_argument("--keys", type=Path, default=Path.home() / "estim-os-data" / "MANIFEST.json",
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
-    ap.add_argument("--runs", type=Path, default=HERE / "runs")
+    ap.add_argument("--runs", type=Path, default=ROOT / "runs")
     ap.add_argument("--budget-usd", type=float, default=float("inf"),
                     help="optional cap: no new request once the ledger <runs>/spend.jsonl holds this much")
     a = ap.parse_args(argv)

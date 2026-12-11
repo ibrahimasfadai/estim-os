@@ -7,18 +7,18 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { API, runOf } from '../projects'
 import type { ProjectId } from '../types/bundle'
-import type { Missing, ProjState } from './store'
+import type { Missing, ProjState, Signoff } from './store'
 
 /** ProjState field -> change kind in the backend's log. Other fields (pl, ex) stay in this browser. */
 export const KINDS = {
   overrides: 'override', settings: 'settings', reviewed: 'reviewed', pageReviewed: 'pageReviewed',
-  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist', missing: 'missing',
+  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist', missing: 'missing', signoff: 'signoff',
 } as const
 export type Synced = keyof typeof KINDS
 export const SYNCED = Object.keys(KINDS) as Synced[]
 
 type Part = { q?: number | null; t?: number | null }
-export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | Missing | null }
+export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | Missing | Signoff | null }
 export interface Change extends Edit { id: string; run_id: string; who: string | null }
 /** replaced: the server pinned another run before this change arrived (409). Kept until the estimator discards it. */
 export interface Pending { slug: ProjectId; change: Change; replaced?: boolean }

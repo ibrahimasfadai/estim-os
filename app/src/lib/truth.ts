@@ -9,6 +9,7 @@ import { API } from '../projects'
 import type { FlagKind, Krav, Meta, Post, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
+import type { Signoff } from '../state/store'
 import { fmtNum, plural } from './format'
 
 export const LIVE = !!API
@@ -89,21 +90,60 @@ export const sourceLabel = (live = LIVE) => (live ? 'Källa' : 'Leveranskravet')
 /* ---------------------------------------------------------------- requirements */
 
 /**
+ * The kinds the reading gives a row of the requirement list (pipeline/read.py LIST). A line of the calculation must
+ * take a row of work or material; the other kinds are judged by themselves. A kind not in the table, as in a result
+ * made before the kinds, counts as one a line must take, so a row without a line is never hidden.
+ */
+export const KRAV_KIND: Record<string, { label: string; line: boolean }> = {
+  arbete: { label: 'Arbete', line: true },
+  material: { label: 'Material', line: true },
+  villkor: { label: 'Villkor', line: false },
+  annans: { label: 'Annans åtagande', line: false },
+  produktdata: { label: 'Produktdata', line: false },
+  ritningsnot: { label: 'Ritningsnot', line: false },
+}
+const kindOf = (k: Pick<Krav, 'cat'>) => (Object.hasOwn(KRAV_KIND, k.cat) ? KRAV_KIND[k.cat] : undefined)
+/** A line of the calculation must take this row: it is work or material. */
+export const needsLine = (k: Pick<Krav, 'cat'>) => kindOf(k)?.line ?? true
+/** The row's kind as the screen names it. */
+export const kindLabel = (k: Pick<Krav, 'cat'>) => kindOf(k)?.label ?? k.cat
+
+/**
  * How a requirement reads, one answer for the Leveranskrav tab, its filter, Översikt and the Källpanel.
- * With the backend: no linked post is "utan" whatever the model said; a question with linked posts is a question.
+ * With the backend: a row of work or material without a linked post is "utan" whatever the model said; a question
+ * with linked posts is a question. A row of another kind is never "utan": no post has to take it.
  * Without it every 'fraga' reads "Utan post", as designed.
  */
 export type KravKey = 'utan' | 'fraga' | 'kalkyl' | 'info' | 'ej'
-export function kravKey(k: Pick<Krav, 'status' | 'posts'>, live = LIVE): KravKey {
+export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE): KravKey {
   if (!live) return k.status === 'fraga' ? 'utan' : k.status
   if (k.status !== 'fraga' && k.status !== 'kalkyl') return k.status
-  if (!k.posts?.length) return 'utan'
-  return k.status
+  if (k.posts?.length) return k.status
+  if (needsLine(k)) return 'utan'
+  return k.status === 'fraga' ? 'fraga' : 'info'
 }
+/** What 'info' reads with the backend: the check step gives it to a row without a post of a kind that no post has to
+ * take, which says nothing of what it costs. null keeps the design's "Utan kostnad". */
+export const infoLabel = (live = LIVE) => (live ? 'Bedöms för sig' : null)
 /** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
 export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */
-export const kravOpen = (k: Pick<Krav, 'status' | 'posts'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
+export const kravOpen = (k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
+
+/**
+ * Beside the count of the requirement list, until a later change removes it on purpose: what the list does not
+ * promise. Measured on the one tender audited for it, 23 of 67 contract terms were on the list.
+ */
+export const KRAV_LIST_NOTE = 'Listan har det som läsningen hittade i underlaget. Avtalsvillkor som försäkring, betalning, säkerhet, viten och garantier saknas ofta i listan ännu.'
+
+/** The estimator's sign-offs, counted over the rows on the list: never a share of the tender. */
+export interface SignCount { rows: number; signed: number; wrong: number }
+export function signCount(krav: Pick<Krav, 'id'>[], signoff: Record<string, Signoff> = {}): SignCount {
+  const s = krav.map((k) => signoff[k.id]).filter((v) => v != null)
+  return { rows: krav.length, signed: s.length, wrong: s.filter((v) => !v.ok).length }
+}
+/** "Signerade 3 av 12 rader · 1 stämmer inte". */
+export const signText = (c: SignCount) => `Signerade ${fmtNum(c.signed)} av ${plural(c.rows, 'rad', 'rader')}${c.wrong ? ` · ${fmtNum(c.wrong)} stämmer inte` : ''}`
 
 /* ---------------------------------------------------------------- Anbud */
 

@@ -6,8 +6,8 @@ import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, noSourceText, origin, readFacts, readHeadline,
-  noOpenText, screenShown, sectionUnknown, segOrigin, shown, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
+  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, origin, readFacts, readHeadline,
+  noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
@@ -100,6 +100,25 @@ describe('requirements', () => {
     expect(kravOpen(krav('kalkyl'), true)).toBe(true)
     expect(kravOpen(krav('kalkyl', ['1']), true)).toBe(false)
     expect(kravOpen(krav('info'), true)).toBe(false)
+  })
+  test('a condition or another kind no post has to take never lacks a line, whatever its status', () => {
+    for (const cat of ['villkor', 'annans', 'produktdata', 'ritningsnot']) {
+      for (const status of ['kalkyl', 'fraga', 'info', 'ej'] as const) {
+        const k = { ...krav(status, []), cat }
+        expect(needsLine(k)).toBe(false)
+        expect(kravKey(k, true) === 'utan').toBe(false)
+        expect(kravOpen(k, true) && status !== 'fraga').toBe(false)
+      }
+    }
+    // work, material and a kind the table does not know must still be taken by a post
+    for (const cat of ['arbete', 'material', 'Utförande']) expect(kravKey({ ...krav('kalkyl'), cat }, true)).toBe('utan')
+  })
+  test('the sign-off count is of the rows on the list', () => {
+    const rows = [{ id: 'K1' }, { id: 'K2' }, { id: 'K3' }]
+    const c = signCount(rows, { K1: { ok: true }, K2: { ok: false, text: 'Kabel saknas' }, K9: { ok: true } })
+    expect(c).toEqual({ rows: 3, signed: 2, wrong: 1 })
+    expect(signText(c)).toBe('Signerade 2 av 3 rader · 1 stämmer inte')
+    expect(signText(signCount(rows))).toBe('Signerade 0 av 3 rader')
   })
 })
 

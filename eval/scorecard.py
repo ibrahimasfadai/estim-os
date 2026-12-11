@@ -1,11 +1,12 @@
 """One table over the latest finished run of each job in $ESTIM_DATA/eval/jobs.json. Besides what the run reports, it
 measures the result against two files in $ESTIM_DATA/eval/ that only eval/ reads:
 
-misses.json, the known misses: [{"id", "slug", "where": [{"file", "p", "q"}], ...}], each place a file of the tender,
-a 1-based page and a quote from one printed line. A place is cited when a checked quote of the result covers that
-line, listed when the line is in a requirement passage that the receipt lists as cited nowhere (passages compared by
-their text, as the check step compares them), and silent otherwise. A miss is cited when one of its places is, silent
-when all are, and listed otherwise. A miss without a place is counted apart.
+misses.json, the known misses: [{"id", "slug", "kind", "where": [{"file", "p", "q"}], ...}], each place a file of the
+tender, a 1-based page and a quote from one printed line. A place is cited when a checked quote of the result covers
+that line, listed when the line is in a requirement passage that the receipt lists as cited nowhere (passages compared
+by their text, as the check step compares them), and silent otherwise. A miss is cited when one of its places is,
+silent when all are, and listed otherwise. A miss without a place is counted apart. It also counts the misses of each
+kind.
 
 keys/<slug>.json, the answer key made from the firm's offer: {"rows": [{"id", "what", "count"?, "unit"?, "group"?,
 "overhead"?, ...}]}. A row with "overhead": true is the firm's general cost, such as its total labour, travel or fixing
@@ -20,13 +21,18 @@ equals the sum of the posts or the quantity of every one of them. A row that doe
 off". Rows of different groups (alternatives the offer prices) are never added together, and the group with the fewest
 missing rows is the one scored.
 
+A post with quotes under refs builds on the tender; one without is the model's own addition, by the reading's rule.
+eval/label.py asks two trials of a fresh Claude session whether the quoted text asks for each post with quotes and
+writes labels/<slug>/<run id>.asked.json with the sha256 of what it sent. A post is asked when both trials say yes and
+not asked when both say no.
+
 From the check step's coverage in report.json it prints the requirement passages and how many no checked quote
 touches; those two rows are not compared with the baseline.
 
 --check compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
-dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts off". It exits 1 when
-a job has no finished run, has a key and an unlabelled or stale run, a count has no baseline or is above it, or the
-baseline holds a count that this run did not produce.
+dropped", "posts not asked", "known misses silent", and for a job with a key "offer rows missing" and "offer counts
+off". It exits 1 when a job has no finished run, has posts with quotes or a key and no labels for them as they are now,
+a count has no baseline or is above it, or the baseline holds a count that this run did not produce.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -44,7 +50,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import cited_lines, quote_span, requirement_passages, same_text, verify_refs  # noqa: E402
+from pipeline.check import cited_lines, passages, quote_span, requirement_passages, same_text, verify_refs  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
@@ -57,10 +63,14 @@ def latest(runs: Path, slug: str):
     return done[-1] if done else None
 
 
+def page_lines(run: Path, bundle: dict) -> dict:
+    """{doc id: the run's LinesFile of the doc}."""
+    return {d["id"]: json.loads((run / "b" / "lines" / f"{d['id']}.json").read_text()) for d in bundle["docs"]}
+
+
 def known_misses(run: Path, bundle: dict, misses: list) -> list:
     """The state of each miss on the run: cited, listed, silent or no place."""
-    docs = bundle["docs"]
-    lines = {d["id"]: json.loads((run / "b" / "lines" / f"{d['id']}.json").read_text()) for d in docs}
+    docs, lines = bundle["docs"], page_lines(run, bundle)
     cited = []   # the result's quotes, found again as the check step found them
     for kind, value in bundle.items():
         verify_refs(value, lines, {"verified": 0, "moved": 0}, [], cited, kind)
@@ -105,6 +115,23 @@ def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
     return rows, posts, hashlib.sha256(json.dumps([rows, posts], ensure_ascii=False).encode()).hexdigest()
 
 
+def to_ask(run: Path, bundle: dict) -> tuple[list, str]:
+    """What eval/label.py sends to ask whether the tender asks for each post, every post with quotes under refs, each
+    quote with the passages of its page that its lines are in, and the sha256 of it that it keeps in the answers file.
+    qtyRefs are not sent: they say where a quantity comes from, not that the work is asked for."""
+    lines = page_lines(run, bundle)
+
+    def passage(ref) -> str:
+        page, span = lines[ref["d"]][ref["p"] - 1], quote_span(lines[ref["d"]], ref["p"], ref["q"]) or {}
+        return " ".join(line[4] for a, b in passages(page) if not span.keys().isdisjoint(range(a, b + 1))
+                        for line in page[a:b + 1])
+
+    posts = [{"nr": p["nr"], "name": p["name"], **({"ingar": p["ingar"]} if p.get("ingar") else {}),
+              "quotes": [{"q": r["q"], "passage": passage(r)} for r in p["refs"]]}
+             for p in bundle["posts"] if p.get("refs")]
+    return posts, hashlib.sha256(json.dumps(posts, ensure_ascii=False).encode()).hexdigest()
+
+
 def offer_rows(key: dict, trials: list, posts: list) -> dict:
     """Per group of the key's rows (None when it has none), in key order: the counts named in OFFER."""
     named = [{r["id"]: sorted(r["posts"]) for r in t} for t in trials]
@@ -134,9 +161,9 @@ def offer_rows(key: dict, trials: list, posts: list) -> dict:
 
 
 def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> bool:
-    """Print a line per failure and per count below its baseline. False when a job has no finished run, has a key and
-    an unlabelled or stale run, a count has no baseline or is above it, or the baseline holds a count this run did not
-    produce."""
+    """Print a line per failure and per count below its baseline. False when a job has no finished run, its run has no
+    labels for what label.py sends now (unlabelled: {slug: [(run id, what)]}), a count has no baseline or is above it,
+    or the baseline holds a count this run did not produce."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
@@ -148,11 +175,10 @@ def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> 
                               *job["args"], *runs])
             print(f"FAIL {slug}: no finished run in {a.runs / slug}. Run the tender, then check again: {cmd}")
             continue
-        if slug in unlabelled:
+        for run, what in unlabelled.get(slug, []):
             ok = False
             cmd = shlex.join([".venv/bin/python", "-I", "eval/label.py", slug, *runs])
-            print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
-                  f"Label it, then check again: {cmd}")
+            print(f"FAIL {slug}: run {run} has no labels for {what} as they are now. Label it, then check again: {cmd}")
         for name in baseline.get(slug, {}):
             if name not in counts[slug]:
                 ok = False
@@ -209,11 +235,30 @@ def main(argv=None):
         put("requirement passages", j, str(cov.get("passages", "not counted")))
         put("passages nothing cites", j, str(cov.get("passages_open", "not counted")))
         counts[slug] = {"quotes dropped": q["dropped"]}
+        sent, sha = to_ask(run, bundle)
+        put("posts with sources", j, str(len(sent)))
+        path = EVAL / "labels" / slug / f"{run.name}.asked.json"
+        answers = json.loads(path.read_text()) if path.is_file() else {}
+        if sent and answers.get("sent_sha256") != sha:
+            put("posts asked", j, "not labelled")
+            unlabelled.setdefault(slug, []).append((run.name, "the posts and their quotes"))
+        else:
+            says = [{x["nr"]: x["asked"] for x in t} for t in answers.get("trials", [])]
+            votes = [[s[p["nr"]] for s in says] for p in sent]
+            asked, not_asked = sum(all(v) for v in votes), sum(not any(v) for v in votes)
+            put("posts asked", j, str(asked))
+            put("posts not asked", j, str(not_asked))
+            put("posts trials disagree", j, str(len(votes) - asked - not_asked))
+            counts[slug]["posts not asked"] = not_asked
+        put("posts without sources", j, str(len(bundle["posts"]) - len(sent)))
         if misses is not None and cov:
-            states = known_misses(run, bundle, [m for m in misses if m["slug"] == slug])
+            mine = [m for m in misses if m["slug"] == slug]
+            states = known_misses(run, bundle, mine)
             put("known misses", j, str(len(states)))
             for s in ("cited", "listed", "silent", "no place"):
                 put(f"known misses {s}", j, str(states.count(s)))
+            for kind in sorted({m["kind"] for m in misses}):
+                put(f"known misses: {kind}", j, str(sum(m["kind"] == kind for m in mine)))
             counts[slug]["known misses silent"] = states.count("silent")
         if not (EVAL / "keys" / f"{slug}.json").is_file():
             continue
@@ -223,7 +268,7 @@ def main(argv=None):
         labels = json.loads(path.read_text()) if path.is_file() else {}
         if labels.get("sent_sha256") != sha:
             put("offer rows", j, f"{len(sent)}, not labelled")
-            unlabelled[slug] = run.name
+            unlabelled.setdefault(slug, []).append((run.name, "the offer rows and posts"))
             continue
         groups = offer_rows(key, labels["trials"], bundle["posts"])
         group, best = min(groups.items(), key=lambda g: g[1]["offer rows missing"])

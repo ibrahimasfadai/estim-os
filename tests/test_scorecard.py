@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eval.scorecard import to_label  # noqa: E402
+from eval.scorecard import to_ask, to_label  # noqa: E402
 from pipeline.check import build  # noqa: E402
 
 NAME = "Beskrivning Ålgården.pdf"
@@ -27,6 +27,7 @@ LINES = [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(page)] for page in PA
 INTAKE = {"files": [{"id": "D1", "name": NAME, "sha256": "a", "kind": "pdf",
                      "pages": [{"p": n, "text": "\n".join(page)} for n, page in enumerate(PAGES, 1)]}]}
 REPORT = {"wall_seconds": 600, "usd": 1.25, "requests": 4, "tokens": {"prompt": 1000, "cached": 400, "output": 50}}
+BASE = {"quotes dropped": 2, "posts not asked": 0}     # the run's counts when both trials say post 1.1 is asked
 KEY = {"slug": "brf-test", "rows": [{"id": "r1", "what": "Laddbox", "count": 6, "unit": "st", "p": 1},
                                     {"id": "r2", "what": "Lastbalansering", "count": 2, "unit": "st", "p": 1},
                                     {"id": "r3", "what": "Skyltning", "count": 1, "unit": "st", "p": 1},
@@ -34,15 +35,17 @@ KEY = {"slug": "brf-test", "rows": [{"id": "r1", "what": "Laddbox", "count": 6, 
 
 
 def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1) -> Path:
-    """A finished run of the invented tender. Post 1.1, 6 st, cites page 1 line 1. The requirement passage on page 1
-    line 2 is printed again on page 2 and cited nowhere, so the receipt lists it once, on page 1. Page 1 line 3 has no
-    requirement word. Post 1.2, q in unit, has two quotes the check step drops."""
+    """A finished run of the invented tender. Post 1.1, 6 st, cites page 1 line 1 and takes its quantity from page 2
+    line 0. The requirement passage on page 1 line 2 is printed again on page 2 and cited nowhere, so the receipt lists
+    it once, on page 1. Page 1 line 3 has no requirement word. Post 1.2, q in unit, has two quotes the check step drops,
+    so it has only the one for its quantity, on page 1 line 0."""
     missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
     draft = {"sections": [{"k": "1", "name": "Laddning"}],
              "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 2.5, "lvl": "B",
-                        "refs": [{"d": "D1", "p": 1, "q": "ska montera sex laddboxar"}]},
+                        "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": 1, "q": "ska montera sex laddboxar"}],
+                        "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
-                        "refs": missing}]}
+                        "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
     bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00")
     run = runs / "brf-test" / run_id
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
@@ -53,12 +56,19 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1) -> Path:
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              unit="st", q=1):
+              asked=(True, True), unit="st", q=1):
+    """asked: each trial's answer on post 1.1, the run's one post with quotes, or the answers file as it is, or None for
+    no file."""
     run = make_run(tmp / "test runs", unit=unit, q=q)
+    bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
-        labels = {"sent_sha256": to_label(key, json.loads((run / "bundle.json").read_text()))[2], "trials": labels}
+        labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
+    if isinstance(asked, tuple):
+        asked = {"sent_sha256": to_ask(run, bundle)[1],
+                 "trials": [[{"nr": "1.1", "asked": a, "reason": "test"}] for a in asked]}
     for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "keys" / "brf-test.json", key),
-                        (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels)):
+                        (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels),
+                        (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.asked.json", asked)):
         if value is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(value))
@@ -79,7 +89,7 @@ def cell(out, label: str) -> str:
 
 
 def test_equal_to_baseline_passes(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2}}, "--check")
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check")
     assert out.returncode == 0, out.stdout + out.stderr
     assert "FAIL" not in out.stdout
 
@@ -88,7 +98,7 @@ def test_the_newest_finished_run_is_the_one_scored(tmp_path):
     old = make_run(tmp_path / "test runs", "20250101-000000")
     report = json.loads((old / "report.json").read_text())
     (old / "report.json").write_text(json.dumps({**report, "quotes": {**report["quotes"], "dropped": 9}}))
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2}}, "--check")
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check")
     assert out.returncode == 0, out.stdout + out.stderr
 
 
@@ -99,7 +109,7 @@ def test_worse_count_fails_and_names_the_job_and_the_number(tmp_path):
 
 
 def test_better_count_passes_and_says_to_lower_the_baseline(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 3}}, "--check")
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "quotes dropped": 3}}, "--check")
     assert out.returncode == 0, out.stdout + out.stderr
     assert "brf-test: quotes dropped 2, baseline 3. Better than the baseline: lower it to 2" in out.stdout
 
@@ -111,7 +121,7 @@ def test_job_without_baseline_fails(tmp_path):
 
 
 def test_job_without_finished_run_fails(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2}, "kv-test": {"quotes dropped": 0}}, "--check",
+    out = scorecard(tmp_path, {"brf-test": BASE, "kv-test": {"quotes dropped": 0}}, "--check",
                     jobs=("brf-test", "kv-test"))
     assert out.returncode == 1
     assert "FAIL kv-test: no finished run" in out.stdout
@@ -137,7 +147,7 @@ def test_missing_jobs_file_says_where_and_what_without_a_traceback(tmp_path):
 
 
 def test_baseline_count_this_run_did_not_produce_fails(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "offer rows missing": 0}}, "--check")
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 0}}, "--check")
     assert out.returncode == 1
     assert "FAIL brf-test: offer rows missing is in the baseline but this run did not produce it." in out.stdout
 
@@ -159,7 +169,7 @@ def miss(*where, id="m1"):
     pytest.param([(1, "Lastbalansering ingår"), (1, "ska montera sex")], "cited", id="listed and cited places"),
 ])
 def test_a_known_miss_is_cited_listed_or_silent(tmp_path, where, state):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "known misses silent": int(state == "silent")}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": int(state == "silent")}},
                     "--check", misses=[miss(*where), {**miss(id="other"), "slug": "kv-test"}])
     assert out.returncode == 0, out.stdout + out.stderr
     assert {s: cell(out, f"known misses {s}") for s in ("cited", "listed", "silent", "no place")} == {
@@ -168,18 +178,57 @@ def test_a_known_miss_is_cited_listed_or_silent(tmp_path, where, state):
 
 
 def test_a_known_miss_without_a_place_is_counted_apart(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "known misses silent": 1}}, "--check",
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": 1}}, "--check",
                     misses=[miss(), miss((1, "Skyltning sker"), id="m2")])
     assert out.returncode == 0, out.stdout + out.stderr
     assert (cell(out, "known misses"), cell(out, "known misses no place"), cell(out, "known misses silent")) == (
         "2", "1", "1")
 
 
+def test_the_known_misses_are_counted_per_kind(tmp_path):
+    misses = [miss(), miss(id="m2"), {**miss(id="m3"), "kind": "count error", "slug": "kv-test"}]
+    out = scorecard(tmp_path, {}, misses=misses)
+    assert (cell(out, "known misses: small obligation"), cell(out, "known misses: count error")) == ("2", "0")
+
+
 def test_a_silent_known_miss_more_than_the_baseline_fails(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "known misses silent": 0}}, "--check",
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": 0}}, "--check",
                     misses=[miss((1, "Skyltning sker"))])
     assert out.returncode == 1
     assert "FAIL brf-test: known misses silent 1, baseline 0." in out.stdout
+
+
+# ---- does the tender ask for the posts ----
+
+@pytest.mark.parametrize(("asked", "counts"), [
+    pytest.param((True, True), ["1", "0", "0"], id="both trials say asked"),
+    pytest.param((False, False), ["0", "1", "0"], id="both say not asked"),
+    pytest.param((True, False), ["0", "0", "1"], id="the trials disagree"),
+])
+def test_posts_count_what_both_trials_say_and_a_post_without_quotes_is_the_models_own(tmp_path, asked, counts):
+    out = scorecard(tmp_path, {}, asked=asked)
+    assert [cell(out, f"posts {k}") for k in ("with sources", "asked", "not asked", "trials disagree",
+                                              "without sources")] == ["1", *counts, "1"]
+
+
+def test_a_post_not_asked_more_than_the_baseline_fails(tmp_path):
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", asked=(False, False))
+    assert out.returncode == 1
+    assert "FAIL brf-test: posts not asked 1, baseline 0." in out.stdout
+
+
+@pytest.mark.parametrize("asked", [
+    pytest.param(None, id="no answers"),
+    pytest.param({"sent_sha256": "made for other posts", "trials": []}, id="answers for other posts"),
+])
+def test_posts_with_quotes_and_no_answers_for_them_fail_with_the_command(tmp_path, asked):
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", asked=asked)
+    assert out.returncode == 1
+    assert cell(out, "posts asked") == "not labelled"
+    line = next(x for x in out.stdout.splitlines()
+                if x.startswith("FAIL brf-test: run 20260101-000000 has no labels for the posts and their quotes"))
+    assert shlex.split(line.split("check again: ")[1]) == [".venv/bin/python", "-I", "eval/label.py", "brf-test",
+                                                           "--runs", str(tmp_path / "test runs")]
 
 
 # ---- the firm's offer, row by row ----
@@ -190,7 +239,7 @@ def trial(**posts):
 
 def test_offer_rows_count_what_both_trials_say(tmp_path):
     labels = [trial(r1=["1.1"], r2=["1.2"], r3=[], r4=["1.1"]), trial(r1=["1.1"], r2=["1.2"], r3=[], r4=[])]
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "offer rows missing": 1, "offer counts off": 1}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 1, "offer counts off": 1}},
                     "--check", key=KEY, labels=labels)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [cell(out, f"offer {k}") for k in ("rows", "rows matched", "rows missing", "rows trials disagree")] == [
@@ -199,7 +248,7 @@ def test_offer_rows_count_what_both_trials_say(tmp_path):
 
 def test_a_count_that_differs_from_its_single_post_fails(tmp_path):
     labels = [trial(r1=["1.1"], r2=["1.2"], r3=[], r4=[])] * 2      # r1: 6 and 6; r2: 2, but post 1.2 says 1
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "offer rows missing": 2, "offer counts off": 0}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 2, "offer counts off": 0}},
                     "--check", key=KEY, labels=labels)
     assert out.returncode == 1
     assert cell(out, "offer counts off") == "1"
@@ -251,7 +300,7 @@ def test_groups_are_never_added_together(tmp_path):
                     {"id": "r3", "what": "Skyltning", "count": 1, "group": "A"},
                     {"id": "r4", "what": "Kabelstege", "count": 40, "group": "B"},
                     {"id": "r5", "what": "Grävning", "count": 1, "group": "B"}]}
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2, "offer rows missing": 1, "offer counts off": 1}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 1, "offer counts off": 1}},
                     "--check", key=key, labels=[trial(r1=["1.1"], r2=["1.1"], r3=[], r4=[], r5=[])] * 2)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [cell(out, k) for k in ("offer rows", "offer rows missing", "offer counts off")] == [
@@ -261,7 +310,7 @@ def test_groups_are_never_added_together(tmp_path):
 
 
 def test_a_key_whose_run_is_not_labelled_fails_with_the_command(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2}}, "--check", key=KEY)
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", key=KEY)
     assert out.returncode == 1
     assert cell(out, "offer rows") == "4, not labelled"
     line = next(x for x in out.stdout.splitlines() if x.startswith("FAIL brf-test: run 20260101-000000 has no labels"))

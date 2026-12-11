@@ -50,7 +50,7 @@ never in this repository:
 | `projects/<slug>/estimate/` (the firm's offer) | you | no code: the answer key in `eval/keys/` is made from it |
 | `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
-| `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
+| `eval/labels/<slug>/<run_id>.json`, `<run_id>.asked.json` | `eval/label.py` | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with `GEMINI_API_KEY` | you | `pipeline/read.py`, when the variable is not set in the environment |
 | `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
@@ -107,6 +107,12 @@ a result: they are counted apart and left out of the rest. Matching rows with po
 `eval/label.py` asks a fresh Claude Code session twice and stores both answers for the run, with a hash of the rows
 and posts it sent; the scorecard counts a row as lacking only when both say so.
 
+A post with quotes builds on the tender, and one without is the model's own addition. Whether the quotes ask for the
+work, or only mention something near it, also takes judgement: `eval/label.py` sends each post with quotes, every quote
+with the sentence it sits in, and asks the same way. The scorecard counts the posts both trials call asked, not asked
+(compared with the baseline), and the ones they disagree on. `eval/label.py <slug>` asks each question whose stored
+answers are missing or made for other rows or posts, so one run of it brings a job up to date.
+
 With `--check` it exits non-zero when a count is worse than in the baseline, when a test tender has no finished run,
-or when a tender with a key has an unlabelled run or labels made for other rows or posts; the failing line gives the
-command to run. It needs the private data, so it runs on your machine and not in the check on the pull request.
+or when a run has no labels, or labels made for other rows or posts; the failing line gives the command to run. It
+needs the private data, so it runs on your machine and not in the check on the pull request.

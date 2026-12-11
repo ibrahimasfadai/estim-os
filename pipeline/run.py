@@ -33,8 +33,8 @@ def main(argv=None) -> Path:
     ap.add_argument("--fresh", action="store_true", help="redo intake and ask every step again (old records are "
                     "moved to calls-<time>/)")
     ap.add_argument("--mask-amounts", action="store_true",
-                    help="evaluation only, for brf-karolinagarden: its input document carries the firm's own "
-                         "prices, so amounts in kronor are masked in the text the model reads")
+                    help="evaluation only, for a tender whose input document carries the firm's own prices: "
+                         "amounts in kronor are masked in the text the model reads")
     ap.add_argument("--model", default="gemini-4-neon")
     ap.add_argument("--thinking", default="high")
     ap.add_argument("--keys", type=Path, default=data / "MANIFEST.json",

@@ -75,9 +75,6 @@ export interface PageInfo {
   lines?: number           // printed lines on the page: the entries of its lines file
   used?: number            // lines that at least one checked quote covers
   by?: { posts: number; krav: number; flags: number; other: number }  // checked quotes on the page, by what quotes them
-  /** Requirement passages (a sentence with ska, skall, ingår ...) that no quote touches on any page that prints them;
-   * l: first and last line, 0-based. A text on several pages is listed on the first; also: how many other pages print it. */
-  open?: { l: [first: number, last: number]; text: string; also?: number }[]
   duplicateOf?: { d: string; p: number }  // same text as that earlier page, which counts for both
 }
 
@@ -113,6 +110,7 @@ export interface Krav {
   id: string; text: string; cat: string
   status: 'kalkyl' | 'fraga' | 'info' | 'ej'
   refs: Ref[]; posts?: string[]
+  why?: string             // set aside: why no post of the calculation takes it
 }
 
 export interface CheckItem {

@@ -259,7 +259,7 @@ function SymCard({ doc, code }: { doc: string; code: string }) {
   const posts = b.posts.filter((p) => p.qFrom?.doc === doc && p.qFrom.codes.includes(code)).map((p) => p.nr)
   const d = b.docs.find((x) => x.id === doc)
   return <Card kind="Beteckning på ritningen" glyph={sp ? 'ring' : 'check-light'} title={`${code}${l?.label ? ` · ${l.label}` : ''}`} text={d?.sheet ? `${d.sheet.code} · ${d.sheet.title}` : d?.name}>
-    <Facts rows={[['Antal', <span className="num">{fmtNum(n)} st</span>], ['Status', sp === n && sp > 0 ? (acc ? 'Godkänt av dig' : 'Förslag · granska innan du använder antalet') : sp ? `Räknad · ${sp} förslag` : 'Räknad ur ritningens text']]} />
+    <Facts rows={[['Antal', <span key="antal" className="num">{fmtNum(n)} st</span>], ['Status', sp === n && sp > 0 ? (acc ? 'Godkänt av dig' : 'Förslag · granska innan du använder antalet') : sp ? `Räknad · ${sp} förslag` : 'Räknad ur ritningens text']]} />
     {sp > 0 && (acc
       ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--ink-2)' }}><Check size={14} strokeWidth={1.6} color="#5E8A70" />Godkänt av dig {fmtDate(acc.slice(0, 10), false)}<button className="b" onClick={() => patch(id, (s) => { delete s.accepted[`${doc}:${code}`] })} style={{ marginLeft: 'auto', fontWeight: 500, fontSize: 13 }}>Ångra</button></div>
       : <button className="btnp" onClick={() => patch(id, (s) => { s.accepted[`${doc}:${code}`] = new Date().toISOString() })} style={{ height: 34, fontSize: 13, marginTop: 12 }}>Godkänn antalet</button>)}

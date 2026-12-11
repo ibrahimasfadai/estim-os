@@ -109,7 +109,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
       for (const r of own) pushRects(out, rectsOf(r), it.tag, focus, it.title, focus ? undefined : () => select(it.key, it.ref))
     }
     if (!covered && shown.d === doc.id && shown.p === p && (shown.q || shown.r)) {
-      const tag = shown.label && shown.label.length <= 10 ? shown.label : sel ? tagOf(sel, b) : 'Träff'
+      const tag = shown.label && shown.label.length <= 10 ? shown.label : sel ? tagOf(sel) : 'Träff'
       pushRects(out, rectsOf(shown), tag, true, 'Markerad rad')
     }
     // a tag hidden under the focused box says nothing: drop it
@@ -139,7 +139,7 @@ function overlap(a: Rect, b: Rect) {
 
 function refsOnPage(refs: Ref[], d: string, p: number) { return refs.filter((r) => r.d === d && r.p === p) }
 
-function tagOf(sel: string, b: import('../../types/bundle').ProjectBundle) {
+function tagOf(sel: string) {
   const [k, a] = sel.split(':')
   if (k === 'p') return a
   if (k === 'f') return '!'

@@ -2,7 +2,7 @@
  * Validator for the three project bundles and everything that ships. Run: bun run validate
  * Exits 1 when any error is found. Warnings are printed but do not fail the run.
  *
- * Checks (see docs/PLAN.md, "scripts/validate.ts checks"):
+ * Checks:
  *  totals   computeCalc totals per project
  *  refs     every Ref: doc exists, page in range, quote resolves, sym codes and presets exist
  *  qfrom    qFrom box count equals post.q
@@ -74,7 +74,7 @@ const NAMES: { label: string; re: RegExp }[] = [
   ...['Bilia', 'Södertälje', 'Släpvagnen', 'Baggen', 'Karolinagården', 'Teoge'].map((n) => ({ label: n, re: prefix(n.toLowerCase()) })),
 ]
 // Bracket placeholders like [NAMN], [PRIS], [DATUM], [Ange …]
-const BRACKET = { label: '[PLATSHÅLLARE]', re: /\[(?:[A-ZÅÄÖ]{3,}(?:[ ._\/-]?[A-ZÅÄÖ0-9]+)*|Ange[^\]]*)\]/gu }
+const BRACKET = { label: '[PLATSHÅLLARE]', re: /\[(?:[A-ZÅÄÖ]{3,}(?:[ ._/-]?[A-ZÅÄÖ0-9]+)*|Ange[^\]]*)\]/gu }
 
 type Mode = 'code' | 'text' | 'doc' | 'name'
 /** Allowed technical uses that are never shown as text. */

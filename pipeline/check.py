@@ -135,13 +135,21 @@ def passages(ls):
     return out
 
 
-def coverage(docs, lines, cited, dup):
-    """Write on each page of docs what code counts there, and return the run's totals. cited holds (kind, doc, page,
-    quote) of every checked quote; dup maps a duplicate page (doc, page) to its original, where its quotes count.
-    A requirement passage is a sentence with a requirement word. Passages are compared across the run by their text,
-    whitespace collapsed and case ignored: a text with a cited line in it on any page is open on none, and an open text
-    is listed once, on the first page that prints it, with also: how many other pages print it. The totals count each
-    text once."""
+def requirement_passages(ls):
+    """{"l": [first, last], "text": its lines joined} of each passage on a page that has a requirement word."""
+    req = [{"l": [a, b], "text": " ".join(line[4] for line in ls[a:b + 1])} for a, b in passages(ls)]
+    return [x for x in req if _REQUIREMENT.search(x["text"])]
+
+
+def same_text(text: str) -> str:
+    """A passage's text as passages are compared across pages: whitespace collapsed, case ignored."""
+    return " ".join(text.split()).lower()
+
+
+def cited_lines(lines, cited, dup):
+    """The lines the checked quotes cover, {(doc, page): {line index}}, and the quotes on each page by what quotes them,
+    {(doc, page): {BY: count}}. cited holds (kind, doc, page, quote) of every checked quote; dup maps a duplicate page
+    (doc, page) to its original, where its quotes count."""
     used, by = {}, {}
     for kind, d, p, q in cited:
         d, p = dup.get((d, p), (d, p))
@@ -151,6 +159,15 @@ def coverage(docs, lines, cited, dup):
         used.setdefault((d, p), set()).update(span)
         counts = by.setdefault((d, p), dict.fromkeys(BY, 0))
         counts[kind if kind in counts else "other"] += 1
+    return used, by
+
+
+def coverage(docs, lines, cited, dup):
+    """Write on each page of docs what code counts there, and return the run's totals. cited and dup as in
+    cited_lines. A requirement passage is a sentence with a requirement word. Passages are compared across the run by
+    same_text: a text with a cited line in it on any page is open on none, and an open text is listed once, on the
+    first page that prints it, with also: how many other pages print it. The totals count each text once."""
+    used, by = cited_lines(lines, cited, dup)
     total = dict.fromkeys(("pages", "lines", "lines_used", "passages", "passages_open"), 0)
     texts = {}   # passage text -> [((doc, page), page, passage, a cited line is in it)], in document order
     for doc in docs:
@@ -160,11 +177,9 @@ def coverage(docs, lines, cited, dup):
                 page["duplicateOf"] = {"d": dup[key][0], "p": dup[key][1]}
                 continue
             ls, u = lines[doc["id"]][n - 1], used.get(key, set())
-            req = [{"l": [a, b], "text": " ".join(line[4] for line in ls[a:b + 1])} for a, b in passages(ls)]
-            req = [x for x in req if _REQUIREMENT.search(x["text"])]
             page.update(lines=len(ls), used=len(u), by=by.get(key, dict.fromkeys(BY, 0)), open=[])
-            for x in req:
-                texts.setdefault(" ".join(x["text"].split()).lower(), []).append(
+            for x in requirement_passages(ls):
+                texts.setdefault(same_text(x["text"]), []).append(
                     (key, page, x, not u.isdisjoint(range(x["l"][0], x["l"][1] + 1))))
             total["pages"] += 1
             total["lines"] += len(ls)

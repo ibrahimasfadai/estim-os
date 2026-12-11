@@ -1,16 +1,16 @@
 """Rerunning a finished run makes no model request and writes a byte-identical bundle.json. Gemini is replaced by
-canned answers, so the test spends nothing."""
+canned answers, so the test spends nothing. The tender is invented: a DOCX and a PDF product sheet. ESTIM_DATA points
+at a scratch folder without a manifest, so the run also shows the defaults: runs/ and .env come from there."""
 import json
-import shutil
 import sys
 from pathlib import Path
 
+from docx import Document
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline import run  # noqa: E402
-from pipeline import read  # noqa: E402
+from pipeline import read, run  # noqa: E402
 
-TENDER = Path.home() / "estim-os-data" / "projects" / "brf-karolinagarden" / "tender"
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",
         "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"}, {"d": "D1", "p": 1, "q": "står inte där"}]}
 ANSWERS = {"nycklarna: meta": {"meta": {"name": "Test"}, "docs": [], "sections": [{"k": "1", "name": "Laddboxar"}],
@@ -20,8 +20,25 @@ ANSWERS = {"nycklarna: meta": {"meta": {"name": "Test"}, "docs": [], "sections":
            "nycklarna: checklist": {"checklist": [], "products": []}}
 
 
+def pdf(lines) -> bytes:
+    """A one-page PDF with a text layer in Helvetica."""
+    content = "BT /F1 11 Tf 72 770 Td 14 TL " + " ".join(f"({t}) '" for t in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"]
+    out, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{a:010d} 00000 n \n".encode() for a in at)
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
 def fake(calls):
     def post(key, model, body):
+        assert key == "from-env-file"
         label = body["contents"][0]["parts"][-1]["text"]
         calls.append(label)
         answer = next(v for k, v in ANSWERS.items() if k in label)
@@ -30,14 +47,25 @@ def fake(calls):
     return post
 
 
-def test_rerun_makes_no_request(tmp_path, monkeypatch):
+def test_rerun_makes_no_request(tmp_path, monkeypatch, capsys):
     calls = []
-    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / ".env").write_text("GEMINI_API_KEY=from-env-file\n")
+    monkeypatch.setenv("ESTIM_DATA", str(data))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(read, "post", fake(calls))
     tender = tmp_path / "tender"
-    shutil.copytree(TENDER, tender)
-    args = [str(tender), "brf-karolinagarden", "--runs", str(tmp_path / "runs"), "--mask-amounts"]
+    tender.mkdir()
+    doc = Document()
+    doc.add_paragraph("Arbetet omfattar komplett installation av 14 st Hager Witty Pro laddboxar (11 kW, 3-fas) "
+                      "till ett pris av 12 500 kr per plats.")
+    doc.save(tender / "Beskrivning.docx")
+    (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
+    args = [str(tender), "brf-test", "--mask-amounts"]
     first = run.main(args)
+    assert first.parent == data / "runs" / "brf-test"
+    assert "guard: nothing to check" in capsys.readouterr().out
     assert len(calls) == 4                                  # frame, one section, two review requests
     bundle = (first / "bundle.json").read_bytes()
     assert [r["q"] for r in json.loads(bundle)["posts"][0]["refs"]] == ["14 st Hager Witty Pro laddboxar"]

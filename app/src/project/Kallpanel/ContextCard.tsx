@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FLAG_KIND, type KravKey, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
+import { FLAG_KIND, type KravKey, SET_ASIDE, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -56,7 +56,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
         const kk = kravKey(k)
         return <Card kind={`Leveranskrav · ${k.cat}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
-          <Facts rows={[['Status', KRAV_ST[kk]]]} />
+          <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
       }

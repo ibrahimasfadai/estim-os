@@ -100,6 +100,8 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts'>, live = LIVE): KravKey
   if (!k.posts?.length) return 'utan'
   return k.status
 }
+/** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
+export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */
 export const kravOpen = (k: Pick<Krav, 'status' | 'posts'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
 

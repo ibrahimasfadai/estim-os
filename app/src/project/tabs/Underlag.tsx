@@ -2,14 +2,14 @@
 // (Dokument · Sidor · Medräknat · Inte medräknat), what is missing and what disagrees, and the totals on the right.
 // Every document and flag opens in the Källpanel.
 import { useEffect, useMemo, useState } from 'react'
-import type { Doc, Flag, Ref } from '../../types/bundle'
+import type { Doc, Flag, Krav, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { postsOnDoc } from '../../viewers/pageIndex'
 import { elWordsOn, isElDoc, pageState, toReview, type PState } from '../../viewers/status'
-import { hasCoverage } from '../../lib/truth'
+import { hasCoverage, kravKey } from '../../lib/truth'
 import { orderGroups } from './parts/ul-docs'
 import { Receipt, SubHead, type At } from './parts/ul-pages'
 
@@ -25,6 +25,7 @@ export default function Underlag() {
   const ensurePanel = () => { if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
   const openDoc = (ref: Ref) => { select(null, ref); ensurePanel() }
   const openFlag = (f: Flag) => { select(`f:${f.id}`, f.refs[0]); ensurePanel() }
+  const openKrav = (k: Krav) => { select(`k:${k.id}`, k.refs[0]); ensurePanel() }
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
   const rows = useMemo(() => docs.map((d) => {
@@ -51,7 +52,7 @@ export default function Underlag() {
   const shown = all ? rows : rows.slice(0, ROW_LIMIT)
   const receipt = hasCoverage(b)
   const [at, setAt] = useState<At | null>(null)
-  const open = b.docs.reduce((a, d) => a + d.pages.reduce((x, p) => x + (p.open?.length ?? 0), 0), 0)
+  const open = b.krav.filter((k) => kravKey(k) === 'utan').length
 
   useEffect(() => {
     if (!sel?.startsWith('f:')) return
@@ -62,7 +63,7 @@ export default function Underlag() {
   const totals: [string, number, 'check' | 'half' | 'ring' | 'x'][] = [
     ['Gav poster', tot.link, 'check'], ['Gav leveranskrav', tot.krav, 'half'], ['El-sidor att granska', elFree, 'half'], ['VVS, bygg och övriga discipliner', tot.info - elFree, 'ring'],
     ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
-    ['Kravtext som inte är kopplad', open, 'half'],
+    ['Leveranskrav utan post', open, 'half'],
   ]
 
   return (
@@ -84,7 +85,7 @@ export default function Underlag() {
             {receipt && <button className="btn" data-testid="missing-open" onClick={() => setAt({})} style={{ height: 38, fontSize: 14 }}>Något saknas</button>}
           </div>
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 620 }}>
-            {receipt ? <Receipt b={b} docs={rows} at={at} setAt={setAt} onOpen={openDoc} /> : <>
+            {receipt ? <Receipt b={b} docs={rows} at={at} setAt={setAt} onOpen={openDoc} onKrav={openKrav} /> : <>
             <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, padding: '10px 18px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)' }}>
               <span>Dokument</span><span>Sidor</span><span>Medräknat</span><span>Inte medräknat</span>
             </div>

@@ -6,6 +6,9 @@ A post counts for a designation when its unit is "st", it is not outside the tot
 (L1, L4, ...; L4T and L4V both count for the offer's L4T/V) anywhere, and the name says "armatur" or starts with
 the designation. A post that names two designations is compared with the sum of their offer rows.
 
+From the check step's coverage in report.json it prints the requirement passages (sentences with a requirement word,
+each text once) and how many of them no checked quote touches. Those two rows are not compared with the baseline.
+
 --check then compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
 dropped", and for a job with an offer "luminaires off", the sum of how far each count is from the offer. It exits 1
 when a job has no finished run, its offer has no such row, a count has no baseline or is above it, or the baseline
@@ -132,6 +135,9 @@ def main(argv=None):
                              ("quotes verified", q["verified"] + q["moved"]), ("quotes dropped", q["dropped"]),
                              ("posts", r["posts"]), ("hours", f"{r['hours']:.0f}")):
             put(label, j, str(value))
+        cov = r.get("coverage") or {}
+        put("requirement passages", j, str(cov.get("passages", "not counted")))
+        put("passages nothing cites", j, str(cov.get("passages_open", "not counted")))
         counts[job["slug"]] = {"quotes dropped": q["dropped"]}
         key = offer_luminaires(DATA / job["offer"]) if job.get("offer") else {}
         if job.get("offer") and not key:

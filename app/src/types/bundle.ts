@@ -68,7 +68,18 @@ export interface Post {
 export interface Section { k: string; name: string; scope?: string; group?: string }
 
 export type PageStatus = 'read' | 'info' | 'image' | 'none'
-export interface PageInfo { status: PageStatus; summary: string }
+/** The optional fields are counted by code (pipeline/check.py), never written by the model. A result made before
+ * they existed has none of them. */
+export interface PageInfo {
+  status: PageStatus; summary: string
+  lines?: number           // printed lines on the page: the entries of its lines file
+  used?: number            // lines that at least one checked quote covers
+  by?: { posts: number; krav: number; flags: number; other: number }  // checked quotes on the page, by what quotes them
+  /** Requirement passages (a sentence with ska, skall, ingår ...) that no quote touches on any page that prints them;
+   * l: first and last line, 0-based. A text on several pages is listed on the first; also: how many other pages print it. */
+  open?: { l: [first: number, last: number]; text: string; also?: number }[]
+  duplicateOf?: { d: string; p: number }  // same text as that earlier page, which counts for both
+}
 
 export interface Doc {
   id: string

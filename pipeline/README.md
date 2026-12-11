@@ -39,7 +39,13 @@ its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` set
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
    against this run's `b/lines/`. A quote found on another page of the same doc moves there. A ref that resolves
    nowhere is removed and listed in `report.json`. Its item stays. Hours are `q * t`, and a `%` post takes its rate
-   of the hours before it. Nothing here fails a run.
+   of the hours before it. Then each page of `docs` gets its coverage: its line count, the lines a checked quote
+   covers, the checked quotes by kind, and the requirement passages no quote touches. A passage is a sentence of up to
+   6 printed lines, ended by a line that ends with `.`, `!` or `?`, that holds a word of `REQUIREMENT_WORDS`.
+   Passages are compared across the run by their text, whitespace collapsed and case ignored. A text that a quote
+   touches on any page is open on none. An open text is listed once, on the first page that prints it, with `also`,
+   the number of other pages that print it, and the totals count each text once. A duplicate page names its original
+   and counts nothing; its quotes count on the original. Nothing here fails a run.
 
 ## Run folder
 
@@ -52,7 +58,7 @@ its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` set
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, and `coverage`: pages, lines, lines used, requirement passages and the open ones |
 
 ## Context caching
 

@@ -405,6 +405,14 @@ test.describe('Inköpslista', () => {
       }
     }
     await expect(page.getByTestId('inkop-P2')).toContainText('Mängd antagen')
+    // a code shows only where a quote of the product prints it, in the row and on the page
+    await expect(page.getByTestId('inkop-P1')).toContainText('Home 11 · Volta')
+    await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
+    for (const [id, tag] of [['P1', 'Home 11'], ['P3', '·']]) {
+      const name = products.find((p) => p.id === id)?.name
+      await page.getByTestId(`inkop-${id}`).getByRole('button').first().click()
+      await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][title="${name}"]`), `${id} tag on the page`).toHaveText(tag)
+    }
     await expect(page.getByTestId('inkop-P4')).toContainText('Ingen källa, egen bedömning')
     await expect(page.getByTestId('inkop-P5')).toContainText('Option, utanför totalen')
     await expect(page.getByTestId('inkop-P1')).not.toContainText('Option')

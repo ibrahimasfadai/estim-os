@@ -8,7 +8,7 @@ import { refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
-import { chipNames, distinct, refKey, refLabel, sameRef } from '../../lib/refs'
+import { chipNames, distinct, quoted, refKey, refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
@@ -83,7 +83,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
               {p.img && <SafeImg src={p.img} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />}
             </span>
             <span style={{ minWidth: 0 }}>
-              <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, background: 'var(--chip)', color: 'var(--ink-2)', borderRadius: 5, padding: '2px 6px' }}>{p.code}</span>
+              {quoted(p.code, p.refs) && <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, background: 'var(--chip)', color: 'var(--ink-2)', borderRadius: 5, padding: '2px 6px' }}>{p.code}</span>}
               {p.maker && <span style={{ display: 'block', fontSize: 13, marginTop: 6 }}>{p.maker}</span>}
               {p.data && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3, lineHeight: 1.45 }}>{p.data}</span>}
             </span>

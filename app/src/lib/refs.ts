@@ -49,6 +49,9 @@ export function resolveQuote(lines: LinesFile, page: number, quote: string): Rec
   return null
 }
 
+/** A quote of refs prints text, by the matching of resolveQuote. */
+export const quoted = (text: string, refs: Ref[]) => !!norm(text) && refs.some((r) => !!r.q && norm(r.q).includes(norm(text)))
+
 /** Chip text: the ref's own label, else "E-BSK s. 13". Pass pages to drop "s. 1" on single-page docs (drawings). */
 export const refLabel = (r: Ref, short: (doc: string) => string, pages?: (doc: string) => number) =>
   r.label ?? (pages && pages(r.d) === 1 ? short(r.d) : `${short(r.d)} s. ${r.p}`)

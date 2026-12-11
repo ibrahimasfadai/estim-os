@@ -1,8 +1,8 @@
 /** Inköpslista: one row per product of the result, each the article the electrician buys, with its E-nummer, count
  * and sources. The rows, counts and E-nummer are the reading's; an E-nummer is shown only where a checked quote prints
- * it (pipeline/check.py). */
+ * it (pipeline/check.py), and a code only where a quote of the product prints it. */
 import type { Product, Ref } from '../../types/bundle'
-import { chipNames, distinct, refKey, refLabel } from '../../lib/refs'
+import { chipNames, distinct, quoted, refKey, refLabel } from '../../lib/refs'
 import { fmtNum, plural } from '../../lib/format'
 import { UNKNOWN, noSourceText, optionOnly, origin } from '../../lib/truth'
 import { useStore } from '../../state/store'
@@ -27,7 +27,7 @@ function Row({ p }: { p: Product }) {
       <span className="num" data-testid="inkop-enr" style={{ color: p.enr ? 'var(--ink)' : 'var(--ink-2)' }}>{p.enr ?? '–'}</span>
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', color: 'var(--ink)', lineHeight: 1.4 }}>{p.name}</span>
-        <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>{[p.code, p.maker].filter(Boolean).join(' · ')}</span>
+        <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>{[quoted(p.code, p.refs) && p.code, p.maker].filter(Boolean).join(' · ')}</span>
         {optionOnly(p, b.posts) && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>Option, utanför totalen</span>}
       </span>
       <span style={{ textAlign: 'right' }}>

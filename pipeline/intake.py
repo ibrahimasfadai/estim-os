@@ -23,6 +23,7 @@ from pipeline import load, save
 A3_LONG_SIDE_PT = 1191
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
 AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)")
+MASK = "[belopp maskerat]"
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
 COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
@@ -263,7 +264,7 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                              "lines": True, **({"approx": True} if approx else {})}
         for pg in f["pages"]:
             if mask:
-                pg["text"] = AMOUNT.sub("[belopp maskerat]", pg["text"])
+                pg["text"] = AMOUNT.sub(MASK, pg["text"])
             key = hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest()
             page, earlier = (f["id"], pg["p"]), seen_page.setdefault(key, [])
             orig = next((o for o in earlier if _looks_same(b, page, o)), None) if len(pg["text"]) > 200 else None

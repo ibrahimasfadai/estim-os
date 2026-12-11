@@ -35,7 +35,9 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    guard says in one line that it had nothing to check, and the run goes on.
 2. Intake (`intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer, rotation
    applied. DOCX pages come from the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails
-   on a file, the text is stacked on plain pages and the manifest marks the doc `"approx": true`.
+   on a file, the text is stacked on plain pages and the manifest marks the doc `"approx": true`. A page is marked
+   `duplicate_of` an earlier page when its text is the same and the two look the same drawn small: two drawings
+   that share only their legend are two pages.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed

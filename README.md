@@ -83,6 +83,10 @@ cd app && bun run typecheck && bun run lint && bun run test && bun run validate 
 
 The check also scans every commit of the pull request for secrets.
 
+No regular expression or word list may decide what tender text means. `tests/test_patterns.py` fails on any pattern
+in `pipeline/` or `app/src` that is not in `tests/patterns.toml`, and on any entry there that matches nothing. Each
+entry is format (it reads layout or format) or debt (it decides meaning today and names what removes it).
+
 `main` is protected on GitHub: it changes only through a pull request whose check is green.
 
 The Python tests build their own invented tenders. `e2e:live` starts its own API on the invented runs in

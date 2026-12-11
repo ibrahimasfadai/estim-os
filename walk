@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Walks every real result in $ESTIM_DATA/runs (default ~/estim-os-data/runs) in a browser, or one: ./walk <slug>.
+# Checks the rules in app/e2e-live/walk.spec.ts, prints one line per project and exits non-zero on any finding.
+# Screenshots and page text go to $ESTIM_DATA/reviews/<today>/walk/. The backend gets a scratch copy of the change
+# log, so the walk shows the pinned runs and the estimator's changes and never writes to the real log.
+set -euo pipefail
+cd "$(dirname "$0")"
+data=${ESTIM_DATA:-$HOME/estim-os-data}
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+if [ -f "$data/state/estim.db" ]; then cp "$data/state/estim.db" "$state/"; fi
+export WALK_RUNS="$data/runs" WALK_OUT="$data/reviews/$(date +%F)/walk" WALK_ONLY="${1:-}" ESTIM_LIVE_STATE="$state"
+cd app
+bunx playwright test -c e2e-live

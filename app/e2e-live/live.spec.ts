@@ -1,86 +1,20 @@
-// The standing rules with the backend on: an estimator's edit is stored by the backend, not only in the browser, and
-// nothing on screen is false or invented. The run in runs/brf-lonnen is invented and holds one of each hard case.
-import { test, expect, type Page } from '@playwright/test'
+// What the invented run in runs/brf-lonnen must show, one of each hard case, and that an estimator's edit is stored by
+// the backend, not only in the browser. The rules for any result are in walk.spec.ts.
+import { test, expect } from '@playwright/test'
 import { API } from './env'
 
 const P = '/p/brf-lonnen'
-/** What each remaining tab shows once its project has loaded. */
-const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
-  ['oversikt', (p) => p.getByTestId('ov-total')],
-  ['underlag', (p) => p.getByTestId('ul-doc-D1')],
-  ['krav', (p) => p.getByTestId('krav-flt-all')],
-  ['moment', (p) => p.getByTestId('mo-total')],
-  ['mangder', (p) => p.getByText('Inga mängder')],
-]
-const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
 
-async function noFalseText(page: Page, where: string) {
-  const text = await page.locator('body').innerText()
-  for (const s of FALSE) expect(text, `"${s}" on ${where}`).not.toContain(s)
-  await expect(page.locator('img[alt="Stadium EL"]')).toHaveCount(0)
-}
-
-test('what pretends is gone, and its routes lead to a page that exists', async ({ page }) => {
-  for (const path of ['/', '/koncern', '/nytt', '/nytt/las', '/finns-inte']) {
-    await page.goto(path)
-    await expect(page, path).toHaveURL(/\/projekt$/)
-    await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
-  }
-  for (const tab of ['inkop', 'anbud', 'installningar']) {
-    await page.goto(`${P}/${tab}`)
-    await expect(page, tab).toHaveURL(new RegExp(`${P}/oversikt$`))
-    await expect(page.getByTestId('ov-total')).toBeVisible()
-  }
-
+test('the brand is Estim, the tabs are there and the Excel download is all that is left of Integration', async ({ page }) => {
+  await page.goto(`${P}/oversikt`)
   const menu = page.getByRole('navigation', { name: 'Huvudmeny' })
   await expect(menu.getByRole('img', { name: 'Estim' })).toBeVisible()
-  for (const t of ['Koncernöversikt', 'Nytt projekt', 'Inköpslista', 'Anbud', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
   await expect(menu.getByText('Leveranskrav', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Sök', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Integration' })).toHaveCount(0)
-  await expect(page.getByText('Justera')).toHaveCount(0)
-  await page.keyboard.press('Control+k')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-
-  // the Excel download is all that is left of Integration
   await page.getByTestId('export-btn').click()
   const dialog = page.getByRole('dialog', { name: 'Ladda ner' })
-  await expect(dialog.getByText('Integrationer')).toHaveCount(0)
-  await expect(dialog.getByRole('img', { name: 'Symbrio' })).toHaveCount(0)
   const file = page.waitForEvent('download')
   await dialog.getByTestId('export-xlsx').click()
   expect((await file).suggestedFilename()).toMatch(/\.xlsx$/)
-
-  // no way into Inställningar from a post
-  await page.goto(`${P}/moment?sel=p:1.1`)
-  await expect(page.getByTestId('post-tiden')).toBeVisible()
-  await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
-})
-
-test('no tab shows a false claim', async ({ page }) => {
-  await page.goto('/projekt')
-  await expect(page.getByTestId('list-row-brf-lonnen')).toContainText('Under kalkyl')
-  await noFalseText(page, '/projekt')
-  for (const [tab, ready] of TABS) {
-    await page.goto(`${P}/${tab}`)
-    await expect(ready(page)).toBeVisible()
-    await expect(page.getByText('Under kalkyl').first()).toBeVisible()
-    await noFalseText(page, tab)
-  }
-  // every requirement and every post, open in the Källpanel
-  await page.goto(`${P}/krav`)
-  await page.getByTestId('krav-flt-all').click()
-  for (const k of ['K1', 'K2', 'K3', 'K4']) {
-    await page.getByTestId(`krav-${k}`).click()
-    await expect(page.getByTestId('kallpanel')).toBeVisible()
-    await noFalseText(page, `krav ${k}`)
-  }
-  await page.goto(`${P}/moment`)
-  for (const nr of ['1.1', '1.2', '1.3', '1.4']) {
-    await page.getByTestId(`post-${nr}`).click()
-    await expect(page.getByTestId('kallpanel')).toContainText(`Post ${nr}`)
-    await noFalseText(page, `post ${nr}`)
-  }
 })
 
 test('each post states where its quantity comes from and whether it has a source', async ({ page }) => {
@@ -115,10 +49,6 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(page.getByTestId('krav-K2')).toContainText('1.3 Lastbalansering')
   await expect(page.getByTestId('krav-K3')).toContainText('Utan post')
   await expect(page.getByTestId('krav-K4')).toContainText('Utan post')
-  for (const row of await page.locator('[data-testid^="krav-K"]').all()) {
-    const t = await row.innerText()
-    expect(t.includes('Utan post') && t.includes('Finns i'), t).toBe(false)
-  }
   await page.getByTestId('krav-K2').click()
   await expect(page.getByTestId('kallpanel')).toContainText('Fråga till beställaren')
   await expect(page.getByTestId('kallpanel')).toContainText('Lastbalansering')

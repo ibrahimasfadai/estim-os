@@ -21,8 +21,8 @@ plan with its latest comment that starts with "Handover", then the issue of the 
 - Every part points at a measured error it fixed. Remove a part that cannot.
 - Measure against reality: firm offers, blind audits, estimator corrections. When stuck, run an experiment.
 - Finish the easiest real job end to end before designing for the hardest.
-- Done means a user can see it. The check on the pull request passes, and the session has looked at real results in a
-  real browser. After every package, run the scorecard on the test tenders.
+- Done means a user can see it. The check on the pull request passes, and `./walk` passes on the real results and the
+  session has looked at its screenshots. After every package, run the scorecard on the test tenders.
 - A lesson becomes a check. When something goes wrong, the fix carries the test or the rule in code that would have
   caught it.
 - Delete what is superseded. Do not archive it.

@@ -13,7 +13,7 @@ estimator's changes. The app shows the result and every source.
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `typecheck.py`, `jobs.json` |
 | `tests/` | the Python tests |
-| `setup`, `dev` | the commands below |
+| `setup`, `dev`, `walk` | the commands below |
 | `.github/workflows/check.yml` | the check on every pull request |
 
 ## Commands
@@ -21,6 +21,7 @@ estimator's changes. The app shows the result and every source.
 ```
 ./setup                                                   # once, and after a dependency changes
 ./dev                                                     # the API on your data and the app, until Ctrl-C
+./walk [slug]                                             # every real result in a browser, pass or fail per project
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
 
@@ -74,7 +75,9 @@ cd app && bun run typecheck && bun run test && bun run validate && bun run e2e:l
 ```
 
 The Python tests build their own invented tenders. `e2e:live` starts its own API on the invented runs in
-`app/e2e-live/runs`.
+`app/e2e-live/runs`. Its `walk.spec.ts` holds the rules for any result: nothing false, nothing hidden shows, nothing
+fails to load, on every tab, requirement and post. `./walk` runs the same spec on `$ESTIM_DATA/runs` with a scratch
+copy of the change log, and saves a screenshot and the text of each tab to `$ESTIM_DATA/reviews/<today>/walk/`.
 
 ## Evaluate
 

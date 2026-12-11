@@ -15,15 +15,18 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['anbud', (p) => p.getByTestId('anbud-fragor')],
 ]
 const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
+/** On every screen: that a row without a post costs nothing. Most such rows are contract terms, which can cost money. */
+const NO_COST = ['utan kostnad', 'utan egen kostnad', 'ingen kostnad']
 
 /** On Leveranskrav: texts that would say the list is complete or covered, or that the tender holds only these rows.
  * The list holds what the reading found, and about one contract term in ten is not on it. */
-const COMPLETE = ['Inget saknas', 'Allt är med', 'Allt täcks', 'Alla leveranskrav', 'Alla rader', 'kontroller stämmer', '0 saknas', 'Komplett', 'Klart', 'leveranskrav i underlaget', 'Utan kostnad']
+const COMPLETE = ['Inget saknas', 'Allt är med', 'Allt täcks', 'Alla leveranskrav', 'Alla rader', 'kontroller stämmer', '0 saknas', 'Komplett', 'Klart', 'leveranskrav i underlaget']
 const NOTE = 'Listan har det som läsningen hittade i underlaget. Av avtalsvillkoren saknas ungefär vart tionde i listan.'
 
 async function noFalseText(page: Page, where: string) {
   const text = await page.locator('body').innerText()
   for (const s of FALSE) expect(text, `"${s}" on ${where}`).not.toContain(s)
+  for (const s of NO_COST) expect(text.toLowerCase(), `"${s}" on ${where}`).not.toContain(s)
   await expect(page.locator('img[alt="Stadium EL"]')).toHaveCount(0)
   if (!page.url().includes('/krav')) return
   for (const s of COMPLETE) expect(text, `"${s}" on ${where}`).not.toContain(s)
@@ -221,7 +224,11 @@ test('a condition sits apart from work and material and never reads as lacking a
   await k6.click()
   await expect(page.getByTestId('krav-detail-K6')).toContainText('Ingen post tar raden. Raden bedöms för sig.')
   await expect(page.getByTestId('kallpanel')).toContainText('Leveranskrav · Villkor')
+  await expect(page.getByTestId('kallpanel')).toContainText('Bedöms för sig')
   await expect(page.getByTestId('kallpanel')).not.toContainText('Utan post')
+
+  await page.goto(`${P}/oversikt`)
+  await expect(page.getByRole('region', { name: 'Underlaget' })).toContainText('1bedöms för sig')
 })
 
 test('an open row shows each post that takes it, with its hours, and keeps the list', async ({ page }) => {

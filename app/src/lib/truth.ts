@@ -124,9 +124,9 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE):
   if (k.posts?.length) return k.status
   return needsLine(k) ? 'utan' : 'info'
 }
-/** What 'info' reads with the backend: the check step gives it to a row without a post of a kind that no post has to
- * take, which says nothing of what it costs. null keeps the design's "Utan kostnad". */
-export const infoLabel = (live = LIVE) => (live ? 'Bedöms för sig' : null)
+/** What 'info' reads on every screen. The check step gives it to a row without a post of a kind that no post has to
+ * take, most of them contract terms: insurance, penalties, payment, time. It says nothing of what such a row costs. */
+export const INFO_LABEL = 'Bedöms för sig'
 /** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
 export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */

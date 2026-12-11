@@ -1,13 +1,7 @@
-import type { KravKey } from '../../../lib/truth'
+import { INFO_LABEL, type KravKey } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
-export const KR_ST: Record<KravKey, { label: string; hint: string; bar: string }> = {
-  kalkyl: { label: 'Kopplad', hint: 'har en post i kalkylen', bar: 'rgba(23,22,43,.72)' },
-  utan: { label: 'Utan post', hint: 'blir en fråga till beställaren', bar: '#D6BFA0' },
-  fraga: { label: 'Fråga till beställaren', hint: 'har poster i kalkylen men är en fråga till beställaren', bar: '#D6BFA0' },
-  ej: { label: 'Annan entreprenad', hint: 'annan entreprenad', bar: 'rgba(23,22,43,.34)' },
-  info: { label: 'Utan kostnad', hint: 'information, ingen kostnad', bar: 'rgba(23,22,43,.10)' },
-}
+export const KR_ST: Record<KravKey, string> = { kalkyl: 'Kopplad', utan: 'Utan post', fraga: 'Fråga till beställaren', ej: 'Annan entreprenad', info: INFO_LABEL }
 
 export function KravGlyph({ s }: { s: KravKey }) {
   switch (s) {

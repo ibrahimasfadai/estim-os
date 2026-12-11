@@ -10,6 +10,7 @@ import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/
 import type { CalcResult } from '../types/calc'
 import { API, asset, loadBundle, loadManifest } from '../projects'
 import { computeCalc } from '../lib/calc'
+import { distinct } from '../lib/refs'
 import { useProj, useStore, type ProjState } from '../state/store'
 import { serverState } from '../state/sync'
 
@@ -31,8 +32,12 @@ export interface ProjectCtx {
 const Ctx = createContext<ProjectCtx | null>(null)
 export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
 
-/** Refs attached to a selection key, in display order. */
+/** The sources of a selection key, each once, in display order. */
 export function refsOf(b: ProjectBundle, sel: string | null): Ref[] {
+  return distinct(allRefsOf(b, sel))
+}
+
+function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
   if (!sel) return []
   const [kind, a, c] = sel.split(':')
   switch (kind) {

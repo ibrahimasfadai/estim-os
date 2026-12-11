@@ -1,7 +1,8 @@
 // Owner: U2. Moment: one post row and its expanded detail (Main.dc.html tabKalk 622–633, Källpanel post card 1146–1190).
 import type { CSSProperties } from 'react'
 import { FileText, ScanSearch, RotateCcw } from 'lucide-react'
-import { useProject } from '../../context'
+import { refsOf, useProject } from '../../context'
+import { chipNames, distinct, refKey } from '../../../lib/refs'
 import type { Post, Ref } from '../../../types/bundle'
 import type { PostCalc } from '../../../types/calc'
 import { fmtNum, fmtT } from '../../../lib/format'
@@ -109,9 +110,10 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const noSrc = noSourceText(p)
   const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
   const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }
+  const names = chipNames(refsOf(b, 'p:' + p.nr), refText) // the same names as in the Källpanel
   const chipRow = (rs: Ref[]) => (
     <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-      {rs.map((r, i) => <MiniChip key={i} onClick={() => select('p:' + p.nr, r)} title={r.q}>{refText(r)}</MiniChip>)}
+      {distinct(rs).map((r, i) => <MiniChip key={i} onClick={() => select('p:' + p.nr, r)} title={r.q}>{names.get(refKey(r)) ?? refText(r)}</MiniChip>)}
     </span>
   )
   return (

@@ -54,7 +54,8 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
    against this run's `b/lines/`, the entries' quotes as every other. A quote found on another page of the same doc
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
-   and is kept as printed. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays. Hours are
+   and is kept as printed. A quote of a word broken over two lines of a PDF, which the page text writes with U+FFFE
+   for the hyphen, is kept with the word joined. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays. Hours are
    `q * t`, and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its line
    count, the lines a checked quote covers, and the checked quotes by kind. A duplicate page names its original and
    counts nothing; its quotes count on the original. Last, the entries are joined with the posts by id: an entry that

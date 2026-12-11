@@ -3,7 +3,8 @@ to fit a whole bundle inside the model's output limit. First the list of what th
 any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
 frame (project facts, documents, sections, quantity tables, and the outline that names every post and the entries of
 the list it takes), then the posts of each section in parallel, then the review as two parallel requests (flags;
-checklist and products). Code numbers the entries K1, K2 ... in the order answered.
+checklist and products) and beside them the fields of the tender form. Code numbers the entries K1, K2 ... in the order
+answered.
 
 Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
 run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
@@ -109,6 +110,31 @@ POSTS = (("posts",),
          "{{\"posts\": [...]}} för sektion {k}: {name}. Skriv exakt de poster som outline listar för sektionen, med "
          "samma nr, name och krav, och låt varje post täcka det som raderna den tar kräver. Lägg inte till och ta inte "
          "bort poster; övriga sektioner skrivs parallellt av andra efter samma outline.")
+# The tender form gets a request of its own, given the tender alone: the requirement list holds what the tender puts on
+# the electrical contractor, and a form's fields (a price, a name, a signature) are not obligations. Code checks the
+# quote of each field's label and of each answer, and fills a field only with an answer whose quote checked.
+FORM = (("form",),
+        "Svara nu ENDAST med {\"form\": [...]}: fälten i anbudsformuläret. Ett anbudsformulär är en blankett i "
+        "underlaget som anbudsgivaren ska fylla i och lämna med anbudet, till exempel ett anbudsformulär, en "
+        "prisbilaga eller en à-prislista med tomma rutor. Har underlaget ingen sådan blankett, svara {\"form\": []}. "
+        "Ett fält är en ruta eller rad där anbudsgivaren ska skriva något: ett belopp, ett antal, en uppgift, ett Ja "
+        "eller en underskrift. Står flera ledtexter i samma ruta, till exempel namn, adress och telefon, är varje "
+        "ledtext ett eget fält. Ta med varje fält i blanketten i den ordning det står, också fält för andra yrken än "
+        "el. Text som bara förklarar eller ställer ett villkor, utan en ruta att fylla i, är inget fält.\n"
+        "Varje fält är {\"section\": rubriken i blanketten som fältet står under, \"label\": fältets ledtext som "
+        "den står, \"kind\": slag, \"unit\": enheten som blanketten skriver vid fältet (till exempel kr, kr/tim, %) "
+        "eller \"\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": fältets ledtext kopierad exakt ur den "
+        "sidans text}], \"answer\": null eller {\"value\": svaret, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
+        "\"q\": ordagrant citat där underlaget anger svaret}]}}. Står samma ledtext flera gånger på sidan, citera "
+        "också raden närmast före, så att citatet bara står en gång på sidan, och kopiera då varje tecken mellan "
+        "raderna, också | mellan rutorna. kind är ett av:\n"
+        "price: ett belopp eller ett pris i kronor.\n"
+        "pct: en procentsats.\n"
+        "number: ett antal, till exempel veckor.\n"
+        "text: allt annat, till exempel en uppgift i ord, ett namn, ett datum, ett Ja eller en underskrift.\n"
+        "answer sätts bara när underlaget självt anger det som ska stå i fältet, med ett citat där det står. Ett "
+        "pris, en procentsats, anbudsgivarens egna uppgifter, ett intygande och en underskrift fyller anbudsgivaren "
+        "i själv: då är answer null.")
 REVIEW = {"review-a": (("flags",),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nyckeln: flags. Hänvisa till "
                        "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
@@ -316,7 +342,7 @@ class Reader:
 
 def read(reader: Reader) -> dict:
     """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section,
-    review."""
+    review and the tender form's fields."""
     def listed():
         """The list numbered K1, K2 ... in the order answered, as a request part."""
         for n, k in enumerate(krav, 1):
@@ -337,9 +363,10 @@ def read(reader: Reader) -> dict:
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         draft["posts"] = [p for a in pool.map(posts, enumerate(secs)) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
+    last = [(step, kalkyl, spec) for step, spec in REVIEW.items()] + [("form", [], FORM)]
     n = 4 + len(secs)
-    with ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(reader.ask, n + i, step, kalkyl, spec) for i, (step, spec) in enumerate(REVIEW.items())]
+    with ThreadPoolExecutor(len(last)) as pool:
+        jobs = [pool.submit(reader.ask, n + i, step, extra, spec) for i, (step, extra, spec) in enumerate(last)]
         for j in jobs:
             draft.update(j.result())
     return draft

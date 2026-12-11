@@ -32,6 +32,9 @@ export interface ProjectCtx {
 const Ctx = createContext<ProjectCtx | null>(null)
 export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
 
+/** A field of the tender form by id. */
+export const anbudField = (b: ProjectBundle, id: string) => b.anbud.sections.flatMap((s) => s.fields ?? []).find((f) => f.id === id)
+
 /** The sources of a selection key, each once, in display order. */
 export function refsOf(b: ProjectBundle, sel: string | null): Ref[] {
   return distinct(allRefsOf(b, sel))
@@ -47,6 +50,7 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
     case 'k': return b.krav.find((x) => x.id === a)?.refs ?? []
     case 'c': return b.checklist.find((x) => x.id === a)?.refs ?? []
     case 'prod': return b.products.find((x) => x.id === a)?.refs ?? []
+    case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.valueSrc].filter((r): r is Ref => !!r) : [] }
     case 'row': return b.tables.find((t) => t.id === a)?.rows.find((r) => r.id === c)?.refs ?? []
     case 'sym': return [{ d: a, p: 1, sym: { codes: [c] } }]
     default: return []

@@ -6,7 +6,7 @@
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
 import { API } from '../projects'
-import type { FlagKind, Krav, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
+import type { AnbudField, FlagKind, Krav, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
 import type { Signoff } from '../state/store'
@@ -35,6 +35,8 @@ export function shown(live: boolean) {
     /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
     connectors: !live,
     saveStatus: live,
+    /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
+    formHead: !live,
   }
 }
 export const SHOW = shown(LIVE)
@@ -169,6 +171,16 @@ export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE
   for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs })
   return out
 }
+
+/**
+ * Who fills a field of the tender form, with the backend. The pipeline fills a field (kind readonly, its value and
+ * valueSrc) only with an answer whose quote it checked, and never a price or a percentage; every other field is the
+ * estimator's.
+ * Without the backend the form is as designed and says nothing about who fills it.
+ */
+export type FieldFill = 'tender' | 'you'
+export const FIELD_FILL: Record<FieldFill, string> = { tender: 'Ifyllt ur underlaget', you: 'Du fyller i' }
+export const fieldFill = (f: Pick<AnbudField, 'kind'>, live = LIVE): FieldFill | null => (live ? (f.kind === 'readonly' ? 'tender' : 'you') : null)
 
 /* ---------------------------------------------------------------- Inköpslista */
 

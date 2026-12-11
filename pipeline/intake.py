@@ -8,7 +8,8 @@ strings; what a label means is the model's job. DOCX pages come from the vendore
 when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the doc `approx`.
 A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
-(tessdata/VENDORED.md); its text and lines are that reading, and the page is marked `ocr`.
+(tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
+added after them, to the lines and to the page text, and the page is marked `ocr`.
 """
 import ctypes
 import hashlib
@@ -158,6 +159,13 @@ def _ocr_lines(page):
     return out
 
 
+def _under(line, printed) -> float:
+    """How much of the line's box, in square percent, lies under the boxes of the printed lines."""
+    x, y, w, h, _ = line
+    return sum(max(0, min(x + w, a + c) - max(x, a)) * max(0, min(y + h, b + d) - max(y, b))
+               for a, b, c, d, _ in printed)
+
+
 def _labels(tp, frame: _Frame):
     labels = {}
     for r in range(tp.count_rects()):
@@ -182,12 +190,14 @@ def pdf_pages(path: Path, doc: str, b: Path):
         if drawing:
             entry["drawing"] = True
             entry["labels"] = _labels(tp, frame)
-        chars = len("".join(entry["text"].split()))
+        chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
         if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
-            lines.append(_pdf_lines(tp, frame))
+            lines.append(printed)
         else:
-            lines.append(_ocr_lines(page))
-            entry["text"], entry["ocr"] = "\n".join(ln[4] for ln in lines[-1]), True
+            read = [ln for ln in _ocr_lines(page) if 2 * _under(ln, printed) < ln[2] * ln[3]]
+            lines.append(printed + read)
+            head = [entry["text"]] if chars else []
+            entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in read]), True
         scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
         _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
         pages.append(entry)

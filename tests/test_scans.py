@@ -1,7 +1,8 @@
 """A page that is a picture, a scan, prints no text. Intake reads it with Tesseract, so its lines carry boxes on the
 words and a quote from it is checked and boxed like any other. A quote that is not on the page is still dropped.
-A page that draws its text as vector outlines and prints only a short title is read the same way. Both pages are
-drawn from invented text."""
+A page that draws its text as vector outlines and prints only a short title is read the same way, and its title
+stays as printed: it holds a §, which the Swedish model cannot write, and the reading of it is not added again. Both
+pages are drawn from invented text."""
 import ctypes
 import json
 import sys
@@ -94,9 +95,12 @@ def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_p
 def test_a_page_of_text_drawn_as_outlines_under_a_printed_title_is_read_from_its_picture(tmp_path):
     tender = tmp_path / "tender"
     tender.mkdir()
-    outlines(tender / "Dörrkort plan 2.pdf", "Dörrkort plan 2, utgåva 3")
+    title = "Dörrkort 2, se § 4.3 i beskrivningen"
+    outlines(tender / "Dörrkort plan 2.pdf", title)
     data = intake(tender, tmp_path / "run", False)
     page = data["files"][0]["pages"][0]
     lines = json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())
     assert page["ocr"] is True
-    assert [_norm(ln[4]) for ln in lines[0]] == [_norm("Dörrkort plan 2, utgåva 3")] + [_norm(t) for t in TEXT]
+    texts = [ln[4] for ln in lines[0]]
+    assert _norm("".join(texts)) == _norm(page["text"]) == _norm(title + "".join(TEXT))
+    assert [_norm(t) for t in texts[-len(TEXT):]] == [_norm(t) for t in TEXT]

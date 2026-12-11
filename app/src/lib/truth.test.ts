@@ -107,7 +107,7 @@ describe('requirements', () => {
         const k = { ...krav(status, []), cat }
         expect(needsLine(k)).toBe(false)
         expect(kravKey(k, true) === 'utan').toBe(false)
-        expect(kravOpen(k, true) && status !== 'fraga').toBe(false)
+        expect(kravOpen(k, true)).toBe(false)
       }
     }
     // work, material and a kind the table does not know must still be taken by a post

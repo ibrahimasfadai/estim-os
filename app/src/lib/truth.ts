@@ -111,7 +111,8 @@ export const kindLabel = (k: Pick<Krav, 'cat'>) => kindOf(k)?.label ?? k.cat
 /**
  * How a requirement reads, one answer for the Leveranskrav tab, its filter, Översikt and the Källpanel.
  * With the backend: a row of work or material without a linked post is "utan" whatever the model said; a question
- * with linked posts is a question. A row of another kind is never "utan": no post has to take it.
+ * with linked posts is a question. A row of another kind is never "utan": no post has to take it. The check step
+ * (pipeline/check.py take) gives such a row 'kalkyl' only with a post and never 'fraga'.
  * Without it every 'fraga' reads "Utan post", as designed.
  */
 export type KravKey = 'utan' | 'fraga' | 'kalkyl' | 'info' | 'ej'
@@ -119,8 +120,7 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE):
   if (!live) return k.status === 'fraga' ? 'utan' : k.status
   if (k.status !== 'fraga' && k.status !== 'kalkyl') return k.status
   if (k.posts?.length) return k.status
-  if (needsLine(k)) return 'utan'
-  return k.status === 'fraga' ? 'fraga' : 'info'
+  return needsLine(k) ? 'utan' : 'info'
 }
 /** What 'info' reads with the backend: the check step gives it to a row without a post of a kind that no post has to
  * take, which says nothing of what it costs. null keeps the design's "Utan kostnad". */

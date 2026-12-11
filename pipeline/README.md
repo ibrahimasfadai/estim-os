@@ -55,14 +55,14 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    against this run's `b/lines/`, the entries' quotes as every other. A quote found on another page of the same doc
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
    and is kept as printed. A quote of a word broken over two lines of a PDF, which the page text writes with U+FFFE
-   for the hyphen, is kept with the word joined. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays. Hours are
-   `q * t`, and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its line
-   count, the lines a checked quote covers, and the checked quotes by kind. A duplicate page names its original and
-   counts nothing; its quotes count on the original. Last, the entries are joined with the posts by id: an entry that
-   the outline row of a post names is taken (`kalkyl`, with those posts), one that no post takes and the frame set aside
-   keeps the reason as `why` (`ej`), one of work or material with neither is open (`fraga`, no posts), another party's
-   is `ej` and the rest `info`. A product keeps its E-nummer (`enr`) only when its digits stand in a checked quote of
-   the product; `report.json` lists the ones dropped. Nothing here fails a run.
+   for the hyphen, is kept with the word joined. A ref that resolves nowhere is removed and listed in `report.json`.
+   Its item stays. Hours are `q * t`, and a `%` post takes its rate of the hours before it. Then each page of `docs`
+   gets its coverage: its line count, the lines a checked quote covers, and the checked quotes by kind. A duplicate page
+   names its original and counts nothing; its quotes count on the original. Last, the entries are joined with the posts
+   by id: an entry that the outline row of a post names is taken (`kalkyl`, with those posts), one that no post takes
+   and the frame set aside keeps the reason as `why` (`ej`), one of work or material with neither is open (`fraga`, no
+   posts), another party's is `ej` and the rest `info`. A product keeps its E-nummer (`enr`) only when its digits stand
+   in a checked quote of the product; `report.json` lists the ones dropped. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |

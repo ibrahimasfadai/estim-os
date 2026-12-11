@@ -47,3 +47,5 @@ See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rule
 
 What the app may claim on a pipeline result (which screens exist, every label, every headline number) is decided in
 `src/lib/truth.ts`. Screens ask it. Add a new rule there with a test beside it, not in a screen.
+
+The deployed sales demo lives in another repository, `Estim-se/estim-demo`. Nothing here deploys to it or changes it.

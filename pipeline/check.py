@@ -7,8 +7,8 @@ A quote of text masked by --mask-amounts matches with each marker read as the am
 kept as printed.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
 cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
-is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason.
-Nothing here fails a run on content.
+is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
+product keeps its E-nummer only when a checked quote of it prints the digits. Nothing here fails a run on content.
 """
 import re
 
@@ -224,6 +224,27 @@ def take(krav, posts, outline, aside):
     return counts
 
 
+# ---- the purchase list ----
+
+def digits(s) -> str:
+    return "".join(c for c in str(s) if c.isdigit())
+
+
+def printed_enr(products):
+    """Keep a product's E-nummer only when its digits stand in a checked quote of its refs, and return how many were
+    kept and which were dropped. Run it after the refs are checked."""
+    kept, dropped = 0, []
+    for p in products:
+        if not isinstance(p, dict) or "enr" not in p:
+            continue
+        n = digits(p["enr"])
+        if n and any(n in digits(r.get("q")) for r in p.get("refs") or []):
+            kept += 1
+        else:
+            dropped.append({"item": p.get("id"), "enr": p.pop("enr")})
+    return {"kept": kept, "dropped": dropped}
+
+
 # ---- hours ----
 
 def hours(posts):
@@ -301,6 +322,7 @@ def build(draft, intake, lines, slug, added_at):
                                  "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}]
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
+    enr = printed_enr(bundle["products"])
     bundle.setdefault("crew", {"mont": 2, "hoursPerWeek": 40})
     bundle.setdefault("overview", {"scopeIn": [], "scopeOut": [], "lead": ""})
     readable = [f for f in intake["files"] if f["kind"] in ("pdf", "docx")]
@@ -320,5 +342,5 @@ def build(draft, intake, lines, slug, added_at):
               "hours_by_lvl": {str(k): round(v, 1) for k, v in by_lvl.items()},
               "hours_by_section": {str(k): round(v, 1) for k, v in by_sec.items()},
               **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered,
-              "requirements": asked}
+              "requirements": asked, "enr": enr}
     return bundle, report

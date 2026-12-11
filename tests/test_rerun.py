@@ -49,7 +49,7 @@ WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba84
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
         "posts": "11410fffe84d641a26f8b2b4923985321ea40fb30d0b5b37c08d6ab4cbe47dfc",
         "review-a": "5ab3811893685b3d48ebf40e2d06d63a9d20a97e3afe053268a42683bf6163d4",
-        "review-b": "ccb27bbc8ef2c99cadb6fedb2a430c66ae6ffe75d08e762ad23921a393633d56"}
+        "review-b": "ee453da43b040b031a13cd6844b54bb591c0ff084b23bcc5cf5dff430838d69a"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
         '"status": "RESOURCE_EXHAUSTED"}}')

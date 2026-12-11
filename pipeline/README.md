@@ -60,7 +60,8 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    counts nothing; its quotes count on the original. Last, the entries are joined with the posts by id: an entry that
    the outline row of a post names is taken (`kalkyl`, with those posts), one that no post takes and the frame set aside
    keeps the reason as `why` (`ej`), one of work or material with neither is open (`fraga`, no posts), another party's
-   is `ej` and the rest `info`. Nothing here fails a run.
+   is `ej` and the rest `info`. A product keeps its E-nummer (`enr`) only when its digits stand in a checked quote of
+   the product; `report.json` lists the ones dropped. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -72,7 +73,7 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used) and `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind) and `enr` (E-nummer kept, and those dropped) |
 
 ## Context caching
 

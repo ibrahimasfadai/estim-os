@@ -2,7 +2,7 @@
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void }
 import type { Ref } from '../types/bundle'
-import { chipNames, refKey, refLabel } from './refs'
+import { chipNames, quoted, refKey, refLabel } from './refs'
 
 const short = (d: string) => ({ D1: 'Beskr.', D2: 'Plan' })[d] ?? d
 const pages = (d: string) => (d === 'D2' ? 1 : 12)
@@ -35,4 +35,13 @@ test('a name nothing else has stays as it is', () => {
 test('one source listed twice is one source, with one name', () => {
   const r: Ref = { d: 'D1', p: 5, q: 'Laddplatserna skyltas' }
   expect(names([r, { d: 'D1', p: 5, q: 'annat' }, { ...r }])).toEqual(['Beskr. s. 5 · 1', 'Beskr. s. 5 · 2', 'Beskr. s. 5 · 1'])
+})
+
+test('a text is quoted when a quote of the refs prints it, as resolveQuote matches', () => {
+  const refs: Ref[] = [{ d: 'D1', p: 1, q: 'Laddboxhållare Polebox 270 S' }, { d: 'D1', p: 1, sym: { codes: ['L1'] } }]
+  expect(quoted('Polebox 270 S', refs)).toBe(true)
+  expect(quoted('POLEBOX  270 s', refs)).toBe(true)
+  expect(quoted('POLEBOX-270S', refs)).toBe(false)
+  expect(quoted('L1', refs)).toBe(false)
+  expect(quoted('', refs)).toBe(false)
 })

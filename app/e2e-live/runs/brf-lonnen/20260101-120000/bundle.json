@@ -2,15 +2,18 @@
   "meta": { "id": "brf-lonnen", "name": "Brf Lönnen – Laddplatser", "client": "Brf Lönnen", "kind": "Laddplatser i garage", "deadline": "2027-02-01", "contract": "Totalentreprenad", "role": "Elentreprenör", "status": "Klar att skicka", "kpi": { "label": "laddplatser", "count": 6 }, "addedAt": "2026-12-01T09:00:00+00:00" },
   "files": [{ "name": "Beskrivning.pdf", "pages": 2, "doc": "D1" }, { "name": "Plan garage.dwg", "pages": 0 }],
   "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [
-    { "status": "read", "summary": "Sex laddplatser i garaget.", "lines": 10, "used": 8, "by": { "posts": 4, "krav": 4, "flags": 4, "other": 0 } },
+    { "status": "read", "summary": "Sex laddplatser i garaget.", "lines": 14, "used": 13, "by": { "posts": 7, "krav": 4, "flags": 4, "other": 5 } },
     { "status": "none", "summary": "", "lines": 0, "used": 0, "by": { "posts": 0, "krav": 0, "flags": 0, "other": 0 } }] }],
   "unrendered": [{ "label": "DWG", "files": 1, "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen." }],
   "sections": [{ "k": "1", "name": "Laddplatser" }],
   "posts": [
-    { "nr": "1.1", "sec": "1", "name": "Laddbox på vägg", "q": 6, "unit": "st", "t": 1.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
+    { "nr": "1.1", "sec": "1", "name": "Laddbox med fast kabel, på vägg", "q": 6, "unit": "st", "t": 1.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
     { "nr": "1.2", "sec": "1", "name": "Kabel till laddbox", "q": 120, "unit": "m", "t": 0.1, "lvl": "A", "basis": "20 m per plats", "refs": [] },
     { "nr": "1.3", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "A", "basis": "En styrenhet för alla platser", "refs": [{ "d": "D1", "p": 1, "q": "Lastbalansering ska ingå för samtliga laddplatser" }, { "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
-    { "nr": "1.4", "sec": "1", "name": "Belysning i garaget", "q": null, "unit": "st", "t": 0.5, "lvl": "SM", "refs": [{ "d": "D1", "p": 1, "q": "Belysningen i garaget ska ses över" }] }
+    { "nr": "1.4", "sec": "1", "name": "Belysning i garaget", "q": null, "unit": "st", "t": 0.5, "lvl": "SM", "refs": [{ "d": "D1", "p": 1, "q": "Belysningen i garaget ska ses över" }] },
+    { "nr": "1.5", "sec": "1", "name": "Håltagning och montage av vägghållare", "q": 6, "unit": "st", "t": 0.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "Vägghållare Volta VH 2, E-nr 18 422 11, monteras på pelare" }] },
+    { "nr": "1.6", "sec": "1", "name": "Driftsättning och konfigurering", "q": 1, "unit": "st", "t": 2, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "Driftsättning och konfigurering ingår" }] },
+    { "nr": "1.7", "sec": "1", "name": "Option: en sjunde laddbox", "q": 1, "unit": "st", "t": 1.5, "lvl": "B", "outside": true, "option": "A", "refs": [{ "d": "D1", "p": 1, "q": "Option: en sjunde laddbox prissätts separat" }] }
   ],
   "settings": [],
   "crew": { "mont": 1, "hoursPerWeek": 40 },
@@ -27,9 +30,16 @@
     { "id": "K5", "text": "Laddplatserna numreras.", "cat": "arbete", "status": "ej", "posts": [], "refs": [], "why": "Beställaren numrerar platserna själv." },
     { "id": "K6", "text": "Arbetet utförs i ett garage i drift.", "cat": "villkor", "status": "info", "posts": [], "refs": [] }
   ],
-  "checklist": [], "tables": [], "products": [],
+  "checklist": [], "tables": [],
+  "products": [
+    { "id": "P1", "code": "Home 11", "name": "Laddbox Volta Home 11 kW med fast kabel", "maker": "Volta", "enr": "18 422 07", "q": 6, "unit": "st", "lvl": "B", "posts": ["1.1"], "refs": [{ "d": "D1", "p": 1, "q": "Laddbox Volta Home 11 kW med fast kabel, E-nr 18 422 07" }, { "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
+    { "id": "P2", "code": "VH 2", "name": "Vägghållare Volta VH 2", "maker": "Volta", "enr": "18 422 11", "q": 6, "unit": "st", "lvl": "A", "posts": ["1.5"], "refs": [{ "d": "D1", "p": 1, "q": "Vägghållare Volta VH 2, E-nr 18 422 11" }] },
+    { "id": "P3", "code": "JFB typ B", "name": "Jordfelsbrytare typ B", "q": 6, "unit": "st", "lvl": "A", "posts": ["1.1"], "refs": [{ "d": "D1", "p": 1, "q": "kompletteras med jordfelsbrytare typ B" }] },
+    { "id": "P4", "code": "", "name": "Kabel till laddbox", "q": 120, "unit": "m", "lvl": "SM", "posts": ["1.2"], "refs": [] },
+    { "id": "P5", "code": "Home 11", "name": "Laddbox Volta Home 11 kW, option", "maker": "Volta", "q": 1, "unit": "st", "lvl": "B", "posts": ["1.7"], "refs": [{ "d": "D1", "p": 1, "q": "Option: en sjunde laddbox prissätts separat" }] }
+  ],
   "overview": { "scopeIn": ["Laddboxar"], "scopeOut": [], "lead": "Sex laddplatser i garage." },
-  "reading": { "rows": [{ "label": "Beskrivning", "pages": 2 }], "steps": ["Läser beskrivningen"], "summary": ["4 poster"] },
+  "reading": { "rows": [{ "label": "Beskrivning", "pages": 2 }], "steps": ["Läser beskrivningen"], "summary": ["7 poster"] },
   "fill": [],
   "anbud": { "title": "Anbud", "docTitle": "Anbud", "recipient": "Brf Lönnen", "sections": [], "exports": [] },
   "copy": {},

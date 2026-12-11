@@ -6,7 +6,7 @@ import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, origin, readFacts, readHeadline,
+  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -32,9 +32,10 @@ describe('what exists', () => {
     expect(homePath(true)).toBe('/projekt')
     expect(homePath(false)).toBe('/')
   })
-  test('with the backend Inköpslista and Inställningar are gone, and Anbud shows', () => {
-    for (const t of ['inkop', 'installningar']) { expect(tabShown(t, true)).toBe(false); expect(tabShown(t, false)).toBe(true) }
-    for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'mangder', 'anbud']) expect(tabShown(t, true)).toBe(true)
+  test('with the backend Inställningar is gone, and Inköpslista and Anbud show', () => {
+    expect(tabShown('installningar', true)).toBe(false)
+    expect(tabShown('installningar', false)).toBe(true)
+    for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud']) expect(tabShown(t, true)).toBe(true)
   })
   test('with the backend no firm brand, search or connectors; the save status shows', () => {
     expect(shown(true)).toEqual({ firm: false, search: false, connectors: false, saveStatus: true })
@@ -214,5 +215,15 @@ describe('words that would claim too much', () => {
   test('the row over a post\'s source chips is called a source with the backend', () => {
     expect(sourceLabel(true)).toBe('Källa')
     expect(sourceLabel(false)).toBe('Leveranskravet')
+  })
+})
+
+describe('Inköpslista', () => {
+  test('a product is an option only when every post it names is outside the total', () => {
+    const posts = [post({ nr: '1' }), post({ nr: '2', outside: true }), post({ nr: '3', outside: true })]
+    expect(optionOnly({ posts: ['2', '3'] }, posts)).toBe(true)
+    expect(optionOnly({ posts: ['1', '2'] }, posts)).toBe(false)
+    expect(optionOnly({ posts: [] }, posts)).toBe(false)
+    expect(optionOnly({ posts: ['9'] }, posts)).toBe(false)
   })
 })

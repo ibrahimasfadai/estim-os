@@ -1,5 +1,6 @@
 // Flags, requirements and the checklist for Kv. Ekorren.
 import type { CheckItem, Flag, Krav, Product, Ref } from '../../types/bundle'
+import { COUNTS } from './posts'
 import { FLATS } from './register'
 
 const LOKAL_ROWS = ['32003-2001', '32003-2003', '32003-2004', '32002-2001', '32002-2002', '32002-2003', '32002-2004', '32002-2005', '32002-2006']
@@ -127,10 +128,9 @@ export const CHECKLIST: CheckItem[] = [
 ]
 
 export const PRODUCTS: Product[] = [
-  { id: 'L1', code: 'L1', name: 'IFÖ Electric Opus 200/135', maker: 'IFÖ Electric', data: 'E27 · 2700K · 9 W LED. Dikt tak i kök.', refs: [{ d: 'arm', p: 2, q: 'Monteras dikt tak i kök' }], posts: ['2.1'] },
-  { id: 'L2', code: 'L2', name: 'Hide a lite LED Extend G2', maker: 'Hide a lite', data: '3000K · 3,5–9 W LED. Under överskåp, dimbart drivdon, extern strömställare.', refs: [{ d: 'arm', p: 2, q: 'Monteras under överskåp, anpassas till skåpets längd' }], posts: ['3.1'] },
-  { id: 'L3', code: 'L3', name: 'Anslutning spegelskåp', data: 'Badrumsskåpet levereras av bygg, el ansluter.', refs: [{ d: 'arm', p: 2, q: 'Anslutning spegelskåp' }], posts: ['2.2'] },
-  { id: 'L4', code: 'L4', name: 'Ecolux Orbis LED', maker: 'Ecolux', data: '3000K · 25,8 W LED. Trapphus, inbyggd närvarosensor.', refs: [{ d: 'arm', p: 3, q: 'Styrs via inbyggd närvarosensor' }], posts: ['6.1'] },
-  { id: 'L5', code: 'L5', name: 'IFÖ Electric Opus 200/135', maker: 'IFÖ Electric', data: 'E27 · 2700K · 9 W LED. Dikt tak i badrum.', refs: [{ d: 'arm', p: 3, q: 'Monteras dikt tak i badrum' }], posts: ['2.2', '3.3'] },
-  { id: 'L6', code: 'L6', name: 'Ecolux Denso Klar', maker: 'Ecolux', data: '4000K · 13–51 W LED. Källare, förråd och teknikrum.', refs: [{ d: 'arm', p: 3, q: 'Monteras i källare, förråd, teknikrum etc' }], posts: ['6.3', '6.6'] },
+  { id: 'L1', code: 'L1', name: 'IFÖ Electric Opus 200/135', maker: 'IFÖ Electric', q: COUNTS.kok, unit: 'st', lvl: 'R', data: 'E27 · 2700K · 9 W LED. Dikt tak i kök.', refs: [{ d: 'arm', p: 2, q: 'Monteras dikt tak i kök' }], posts: ['2.1'] },
+  { id: 'L2', code: 'L2', name: 'Hide a lite LED Extend G2', maker: 'Hide a lite', q: COUNTS.kok, unit: 'st', lvl: 'R', data: '3000K · 3,5–9 W LED. Under överskåp, dimbart drivdon, extern strömställare.', refs: [{ d: 'arm', p: 2, q: 'Monteras under överskåp, anpassas till skåpets längd' }], posts: ['3.1'] },
+  { id: 'L4', code: 'L4', name: 'Ecolux Orbis LED', maker: 'Ecolux', q: 35, unit: 'st', lvl: 'A', data: '3000K · 25,8 W LED. Trapphus, inbyggd närvarosensor.', refs: [{ d: 'arm', p: 3, q: 'Styrs via inbyggd närvarosensor' }], posts: ['6.1'] },
+  { id: 'L5', code: 'L5', name: 'IFÖ Electric Opus 200/135', maker: 'IFÖ Electric', q: COUNTS.bad + COUNTS.wc, unit: 'st', lvl: 'R', data: 'E27 · 2700K · 9 W LED. Dikt tak i badrum.', refs: [{ d: 'arm', p: 3, q: 'Monteras dikt tak i badrum' }], posts: ['2.2', '3.3'] },
+  { id: 'L6', code: 'L6', name: 'Ecolux Denso Klar', maker: 'Ecolux', q: 81, unit: 'st', lvl: 'A', data: '4000K · 13–51 W LED. Källare, förråd och teknikrum.', refs: [{ d: 'arm', p: 3, q: 'Monteras i källare, förråd, teknikrum etc' }], posts: ['6.3', '6.6'] },
 ]

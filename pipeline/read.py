@@ -114,7 +114,10 @@ REVIEW = {"review-a": (("flags",),
                        "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
           "review-b": (("checklist", "products"),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: checklist, "
-                       "products. Hänvisa till posterna med deras nr. Flaggor skrivs parallellt av en annan.")}
+                       "products. Hänvisa till posterna med deras nr. Flaggor skrivs parallellt av en annan. products "
+                       "är inköpslistan: en produkt per artikel som elentreprenören köper, med antal. Trycker "
+                       "handlingarna ett E-nummer för artikeln står det i enr, och raden som trycker det citeras i "
+                       "refs.")}
 
 
 class Stop(Exception):

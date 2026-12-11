@@ -6,7 +6,7 @@
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
 import { API } from '../projects'
-import type { FlagKind, Krav, Meta, Post, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
+import type { FlagKind, Krav, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
 import type { Signoff } from '../state/store'
@@ -23,8 +23,8 @@ export const screenShown = (s: Screen, live = LIVE) => !live || s === 'list' || 
 /** Where the brand leads and where a route that does not exist redirects. */
 export const homePath = (live = LIVE) => (live ? '/projekt' : '/')
 
-/** Project tabs a pipeline result has nothing true for: prices and suppliers, settings. */
-const NO_LIVE_TAB = ['inkop', 'installningar']
+/** Project tabs a pipeline result has nothing true for: settings. */
+const NO_LIVE_TAB = ['installningar']
 export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.includes(tab)
 
 export function shown(live: boolean) {
@@ -169,6 +169,12 @@ export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE
   for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs })
   return out
 }
+
+/* ---------------------------------------------------------------- Inköpslista */
+
+/** A product that only options take: every post it names is outside the total. */
+export const optionOnly = (p: Pick<Product, 'posts'>, posts: Pick<Post, 'nr' | 'outside'>[]) =>
+  p.posts.length > 0 && p.posts.every((nr) => posts.find((x) => x.nr === nr)?.outside === true)
 
 /* ---------------------------------------------------------------- the reading receipt */
 

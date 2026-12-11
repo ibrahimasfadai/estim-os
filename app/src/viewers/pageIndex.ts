@@ -1,4 +1,5 @@
 /** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
+import { quoted } from '../lib/refs'
 import type { ProjectBundle, Ref } from '../types/bundle'
 
 export type ItemKind = 'p' | 'f' | 'k' | 'c' | 'row' | 'prod'
@@ -25,7 +26,7 @@ export function pageIndex(b: ProjectBundle): PageIndex {
   for (const k of b.krav) add(`k:${k.id}`, 'k', 'K', k.text, k.refs)
   for (const c of b.checklist) add(`c:${c.id}`, 'c', '·', c.label, c.refs)
   for (const t of b.tables) for (const r of t.rows) add(`row:${t.id}:${r.id}`, 'row', '#', String(Object.values(r.cells)[0] ?? r.id), r.refs)
-  for (const p of b.products) add(`prod:${p.id}`, 'prod', p.code, p.name, p.refs)
+  for (const p of b.products) add(`prod:${p.id}`, 'prod', quoted(p.code, p.refs) ? p.code : '·', p.name, p.refs)
   idx.set(b, m)
   return m
 }

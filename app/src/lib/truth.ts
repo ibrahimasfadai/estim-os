@@ -35,6 +35,8 @@ export function shown(live: boolean) {
     /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
     connectors: !live,
     saveStatus: live,
+    /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
+    formHead: !live,
   }
 }
 export const SHOW = shown(LIVE)

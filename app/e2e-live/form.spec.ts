@@ -37,4 +37,7 @@ test('each field of the form is filled with its source or marked as the estimato
     await expect(page.getByTestId('kallpanel')).toContainText(f.label)
   }
   await expect(page.getByTestId('anbud-doc').getByText('Befattning')).toHaveCount(0)
+  // the form's page claims nothing the form does not print: no date of today, no project facts as its head
+  const doc = await page.getByTestId('anbud-doc').innerText()
+  for (const s of ['Sista anbudsdag', 'Entreprenad', 'Till']) expect(doc, s).not.toContain(s)
 })

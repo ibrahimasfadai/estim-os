@@ -5,7 +5,7 @@ import type { AnbudField, AnbudSection, Ref } from '../../types/bundle'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH } from '../../lib/format'
 import { refLabel } from '../../lib/refs'
-import { FIELD_FILL, anbudLists, fieldFill } from '../../lib/truth'
+import { FIELD_FILL, SHOW, anbudLists, fieldFill } from '../../lib/truth'
 import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
@@ -144,15 +144,17 @@ function Form() {
         <article aria-label={a.title} data-testid="anbud-doc" style={{ maxWidth: 780, margin: '0 auto', background: '#fff', borderRadius: 6, boxShadow: '0 1px 2px rgba(16,24,40,.08),0 14px 36px rgba(16,24,40,.10)', padding: '44px 48px 48px', fontSize: 14.5, lineHeight: 1.6, color: '#27272A' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, paddingBottom: 20, borderBottom: '1px solid var(--head)' }}>
             <div style={{ fontSize: 12.5, letterSpacing: '.04em', color: 'var(--ink-2)' }}>{a.title.toUpperCase()} · {m.name.toUpperCase()}</div>
-            <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtDate(new Date().toISOString().slice(0, 10))}</div>
+            {SHOW.formHead && <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtDate(new Date().toISOString().slice(0, 10))}</div>}
           </div>
           <h1 style={{ margin: '24px 0 4px', fontSize: 27, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink)', lineHeight: 1.2 }}>{a.docTitle}</h1>
-          {sub && <div style={{ fontSize: 14.5, color: 'var(--ink-2)' }}>{sub}</div>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '12px 28px', marginTop: 20, fontSize: 14 }}>
-            {meta.filter(([, v]) => v).map(([l, v]) => (
-              <div key={l}><div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{l}</div><div style={{ color: 'var(--ink)', fontWeight: 500, marginTop: 1 }}>{v}</div></div>
-            ))}
-          </div>
+          {SHOW.formHead && sub && <div style={{ fontSize: 14.5, color: 'var(--ink-2)' }}>{sub}</div>}
+          {SHOW.formHead && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '12px 28px', marginTop: 20, fontSize: 14 }}>
+              {meta.filter(([, v]) => v).map(([l, v]) => (
+                <div key={l}><div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{l}</div><div style={{ color: 'var(--ink)', fontWeight: 500, marginTop: 1 }}>{v}</div></div>
+              ))}
+            </div>
+          )}
           {a.sections.map((s, i) => <Section key={s.id} s={s} nr={i + 1} />)}
         </article>
       </div>

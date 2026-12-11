@@ -62,7 +62,7 @@ def bundle_luminaires(posts) -> dict:
 
 def latest(runs: Path, slug: str):
     done = sorted(d for d in (runs / slug).glob("*") if (d / "report.json").is_file()) if (runs / slug).is_dir() else []
-    return done[-1] if done else None
+    return done[0] if done else None
 
 
 def check(jobs: list, counts: dict, a: argparse.Namespace) -> bool:

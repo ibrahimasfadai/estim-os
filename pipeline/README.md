@@ -23,6 +23,8 @@ Gemini is reached through Vertex AI in the project `GOOGLE_CLOUD_PROJECT` and th
 each from the environment or from `$ESTIM_DATA/.env` (never in git). The location `eu` keeps the tender in the EU.
 Each request carries a token from `gcloud auth print-access-token`; the run keeps it and fetches a new one after 45
 minutes or on HTTP 401. Without `gcloud`, or signed out, the run stops and says to run `gcloud auth login`.
+A request that meets HTTP 429, a 5xx or a network error is tried again for about 18 minutes, each wait the delay
+Google's answer names or a doubling wait from 15 s to 300 s, before the run stops.
 
 Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
 

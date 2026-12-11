@@ -143,6 +143,45 @@ test('Översikt counts the pages read and the file that was not read', async ({ 
   await expect(page.locator('#ul-unread')).toContainText('DWG')
 })
 
+test('Underlag lists the unread files, then every page with what it gave', async ({ page }) => {
+  await page.goto(`${P}/underlag`)
+  const order = page.locator('[data-testid="ul-unread-row"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
+  await expect(order.first()).toBeVisible()
+  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-row', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
+  await expect(page.getByTestId('ul-unread-row')).toContainText('DWG')
+  const p1 = page.getByTestId('ul-page-D1-1')
+  await expect(p1).toContainText('Sex laddplatser i garaget.')
+  await expect(p1).toContainText('4 av 6')
+  await expect(p1).toContainText('7 citat')
+  await expect(p1).toContainText('poster 3 · krav 4')
+  await expect(page.getByTestId('ul-page-D1-2')).toContainText('Ingen text på sidan')
+  await expect(page.getByTestId('ul-page-D1-2')).toContainText('Inga citat')
+
+  // the requirements no post takes are listed on the page of their quote, and nothing else is
+  await expect(p1).toContainText('2 leveranskrav utan post')
+  expect(await p1.locator('[data-testid^="ul-open-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-open-K3', 'ul-open-K4'])
+  await expect(page.getByRole('complementary', { name: 'Underlaget' })).toContainText('Leveranskrav utan post2')
+
+  // the open requirement opens in the Källpanel with its quote marked
+  await p1.getByTestId('ul-open-K3').click()
+  const panel = page.getByTestId('kallpanel')
+  await expect(panel).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
+  await expect(panel).toContainText('Utan post')
+  await expect(panel).toContainText('Sida 1 av 2')
+  await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(1)
+})
+
+test('a requirement set aside says why, and not that another contractor does it', async ({ page }) => {
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  const k5 = page.getByTestId('krav-K5')
+  await expect(k5).toContainText('Inte i kalkylen')
+  await expect(k5).not.toContainText('Annan entreprenad')
+  await expect(page.getByTestId('krav-why-K5')).toHaveText('Beställaren numrerar platserna själv.')
+  await k5.click()
+  await expect(page.getByTestId('kallpanel')).toContainText('Beställaren numrerar platserna själv.')
+})
+
 test('every hours total names the post it leaves out', async ({ page }) => {
   const note = 'utan 1 post med okänd mängd'
   await page.goto(`${P}/oversikt`)
@@ -196,4 +235,29 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(again.getByTestId('mo-total')).toContainText('28 h')
   await expect(again.getByTestId('post-1.1')).toContainText('6 st × 2 h = 12 h')
   await fresh.close()
+})
+
+// After the edit test, which expects the log to hold its one change.
+test('"Något saknas" saves a report, from the tab or from a page, and it is listed after a reload', async ({ page }) => {
+  await page.goto(`${P}/underlag`)
+  await page.getByTestId('missing-open').click()
+  await page.getByLabel('Vad saknas?').fill('Ritning över elcentralen saknas')
+  await page.getByRole('button', { name: 'Spara' }).click()
+  await page.getByTestId('ul-page-D1-1').hover()
+  await page.getByTestId('ul-report-D1-1').click()
+  await page.getByLabel('Vad saknas på Beskr. s. 1?').fill('Kabelvägar till laddplatserna')
+  await page.getByRole('button', { name: 'Spara' }).click()
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+
+  const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  expect(log.filter((c) => c.kind === 'missing').map((c) => c.value)).toEqual([
+    { text: 'Ritning över elcentralen saknas' }, { text: 'Kabelvägar till laddplatserna', d: 'D1', p: 1 }])
+
+  await page.reload()
+  const reports = page.getByTestId('missing-report')
+  await expect(reports).toHaveCount(2)
+  await expect(reports.nth(0)).toContainText('Ritning över elcentralen saknas')
+  await expect(reports.nth(0)).toContainText('Hela underlaget')
+  await expect(reports.nth(1)).toContainText('Kabelvägar till laddplatserna')
+  await expect(reports.nth(1)).toContainText('Beskr. s. 1')
 })

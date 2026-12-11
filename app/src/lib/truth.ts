@@ -100,8 +100,20 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts'>, live = LIVE): KravKey
   if (!k.posts?.length) return 'utan'
   return k.status
 }
+/** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
+export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */
 export const kravOpen = (k: Pick<Krav, 'status' | 'posts'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
+
+/* ---------------------------------------------------------------- the reading receipt */
+
+/**
+ * Underlag lists page by page what each page gave only on a result where code counted every page: each carries its
+ * line count or names the page it duplicates. A result made before shows the document table and claims nothing
+ * about coverage.
+ */
+export const hasCoverage = (b: Pick<ProjectBundle, 'docs'>) =>
+  b.docs.length > 0 && b.docs.every((d) => d.pages.every((p) => p.lines != null || p.duplicateOf != null))
 
 /* ---------------------------------------------------------------- headline numbers */
 

@@ -1,5 +1,6 @@
-"""A run end to end on an invented tender: a DOCX and a PDF product sheet. Vertex AI and gcloud are faked at their
-edges, so the tests spend nothing: urlopen answers with canned JSON, and gcloud is a script on PATH that prints a new
+"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the
+tender asks first and builds the calculation from it. Vertex AI and gcloud are faked at their edges, so the tests
+spend nothing: urlopen answers with canned JSON, and gcloud is a script on PATH that prints a new
 token each time it is called. ESTIM_DATA points at a scratch folder without a manifest, so the runs also show the
 defaults: runs/ and .env come from there."""
 import email.message
@@ -21,20 +22,31 @@ from pipeline import read, run  # noqa: E402
 
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",
         "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"},
-                 {"d": "D1", "p": 1, "q": "står inte där"}]}
-ANSWERS = {"frame": ("nycklarna: meta", {"meta": {"name": "Test"}, "docs": [], "sections": [{"k": "1", "name":
-                                         "Laddboxar"}], "tables": [], "fill": []}),
+                 {"d": "D1", "p": 1, "q": "står inte där"}],
+        "krav": ["K1"]}
+KRAV = [{"text": "Installera 14 laddboxar", "cat": "arbete",
+         "refs": [{"d": "D1", "p": 1, "q": "komplett installation av 14 st"}]},
+        {"text": "Installera lastbalansering", "cat": "arbete",
+         "refs": [{"d": "D1", "p": 1, "q": "ska även installera lastbalansering"}]},
+        {"text": "Skylta laddplatserna", "cat": "arbete", "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}]},
+        {"text": "Laddboxen är 11 kW", "cat": "produktdata", "refs": [{"d": "D2", "p": 1, "q": "Laddbox 11 kW"}]}]
+ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
+           "frame": ("nycklarna: meta", {"meta": {"name": "Test"}, "docs": [], "sections": [{"k": "1", "name":
+                     "Laddboxar"}], "tables": [], "fill": [],
+                     "outline": [{"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "krav": ["K1"]}],
+                     "aside": [{"id": "K3", "why": "Beställaren skyltar."}]}),
            "posts": ('{"posts": [...]}', {"posts": [POST]}),
-           "review-a": ("nycklarna: flags", {"flags": [], "krav": []}),
+           "review-a": ("nyckeln: flags", {"flags": []}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []})}
 URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-file/locations/eu/publishers/google/"
        "models/gemini-4-neon:generateContent")
-# sha256 of each request's bytes on the wire, as main built them for this tender and CONTRACT_TS when the door was
-# the Gemini API. Moving the door must not change one byte of the body.
-WIRE = {"frame": "7d26dd34d8926402bfa9603648f9c14382dd2f4f47a9bffd16de961a92cae37a",
-        "posts": "58ec43c003192b394aa13f0f3890174e0471e6aa75638b77c09fe14a154b35d5",
-        "review-a": "cb3c42c2bed1aec605db2e9e6b8a26255f1425f19688bb5d77e1662806783981",
-        "review-b": "ae09bacc045a512ceb8f18e741c95055c30dfb8189e9cbaea39211d8fa090a79"}
+# sha256 of each request's bytes on the wire, as this branch built them for this tender and CONTRACT_TS before the
+# door moved, when it was the Gemini API. Moving the door must not change one byte of the body.
+WIRE = {"krav": "53cd7923b7d61774443a0c3d6056641d0b32bd5c4b9f2d7eb330a5b1cd0b36ee",
+        "frame": "c1206bc4170508d21e360d36743a823d4b41fa43788b160b2fcdabccc87cf5c3",
+        "posts": "a29bbe4b951caf6f9589c8de49623e94bf9671b3ef446546748b80b9cd9ca808",
+        "review-a": "d23c8cf14f8f26c48a2589e5886b2233466bcb2675504f50d4cfdcf2ac5f3a40",
+        "review-b": "4e68ca186a43d5de9b975b70eaf7fbf5105993bc8fd8723a1a3ce32d2a788836"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
         '"status": "RESOURCE_EXHAUSTED"}}')
@@ -68,8 +80,9 @@ def http_error(code: int, body: str) -> urllib.error.HTTPError:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The invented tender, $ESTIM_DATA with .env, a fake gcloud alone on PATH, and a fake Vertex AI. `sent` lists
-    each request as (step, token, sha256 of the wire bytes). `fail` takes a request's number (1, 2 ...) and gives
-    the HTTPError it gets instead of an answer, or None. A wait is recorded in `slept` instead of slept."""
+    each request as (step, token, sha256 of the wire bytes); `texts` keeps the parts of each step's request after
+    the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
+    or None. A wait is recorded in `slept` instead of slept."""
     data, bin_, tender = tmp_path / "data", tmp_path / "bin", tmp_path / "tender"
     for d in (data, bin_, tender):
         d.mkdir()
@@ -82,16 +95,18 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(bin_))
     doc = Document()
     doc.add_paragraph("Arbetet omfattar komplett installation av 14 st Hager Witty Pro laddboxar (11 kW, 3-fas) "
-                      "till ett pris av 12 500 kr per plats.")
+                      "till ett pris av 12 500 kr per plats. Entreprenören ska även installera lastbalansering. "
+                      "Laddplatserna skyltas.")
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
     w: dict[str, Any] = {"data": data, "gcloud": bin_ / "gcloud", "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "slept": [], "fail": lambda n: None}
+                         "sent": [], "texts": {}, "slept": [], "fail": lambda n: None}
 
     def urlopen(req, timeout):
         assert req.full_url == URL
-        label = json.loads(req.data)["contents"][0]["parts"][-1]["text"]
-        step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in label)
+        parts = json.loads(req.data)["contents"][0]["parts"]
+        step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in parts[-1]["text"])
+        w["texts"][step] = [p.get("text") for p in parts[-2:]]
         token = (req.get_header("Authorization") or "").removeprefix("Bearer ")
         w["sent"].append((step, token, hashlib.sha256(req.data).hexdigest()))
         if error := w["fail"](len(w["sent"])):
@@ -110,30 +125,43 @@ def leaks(data: Path) -> list:
     return [p for p in data.rglob("*") if p.is_file() and b"ya29.fake" in p.read_bytes()]
 
 
-def test_rerun_makes_no_request(world, capsys):
-    """Rerunning a finished run makes no model request and writes a byte-identical bundle.json."""
+def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
+    """The list is asked first and the frame is asked with it, numbered. An entry no post takes is open, one a post
+    takes is not, one the frame set aside keeps its reason. Rerunning a finished run makes no model request and writes
+    a byte-identical bundle.json."""
     first = run.main(world["args"])
     assert first.parent == world["data"] / "runs" / "brf-test"
     assert "guard: nothing to check" in capsys.readouterr().out
-    assert len(world["sent"]) == 4                          # frame, one section, two review requests
+    assert [step for step, _, _ in world["sent"][:2]] == ["krav", "frame"]
+    assert len(world["sent"]) == 5                          # the list, the frame, one section, two review requests
+    listed = world["texts"]["frame"][0]
+    assert listed.startswith("KRAV\n") and [k["id"] for k in json.loads(listed[5:])] == ["K1", "K2", "K3", "K4"]
     bundle = (first / "bundle.json").read_bytes()
-    assert [r["q"] for r in json.loads(bundle)["posts"][0]["refs"]] == ["14 st Hager Witty Pro laddboxar"]
+    b = json.loads(bundle)
+    assert [r["q"] for r in b["posts"][0]["refs"]] == ["14 st Hager Witty Pro laddboxar"]
+    assert "krav" not in b["posts"][0]
+    assert [(k["id"], k["status"], k["posts"], k.get("why")) for k in b["krav"]] == [
+        ("K1", "kalkyl", ["1.1"], None), ("K2", "fraga", [], None), ("K3", "ej", [], "Beställaren skyltar."),
+        ("K4", "info", [], None)]
+    report = json.loads((first / "report.json").read_text())
+    assert {k: report["requirements"][k] for k in ("entries", "taken", "set_aside", "open")} == {
+        "entries": 4, "taken": 1, "set_aside": 1, "open": 1}
     assert {json.loads(p.read_text())["version"] for p in (first / "calls").glob("*.json")} == {"gemini-4-neon"}
     second = run.main([*world["args"], "--run-id", first.name])
-    assert second == first and len(world["sent"]) == 4
+    assert second == first and len(world["sent"]) == 5
     assert (second / "bundle.json").read_bytes() == bundle
 
 
-def test_body_is_mains_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
-    """The body on the wire is byte for byte the one main built. One token serves the run; a 401 fetches a new one.
-    No token lands in a file of the run, the ledger or the output."""
+def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
+    """The body on the wire is byte for byte the one this branch built before the door moved. One token serves the
+    run; a 401 fetches a new one. No token lands in a file of the run, the ledger or the output."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
     monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
     world["fail"] = lambda n: http_error(401, '{"error": {"code": 401}}') if n == 1 else None
     run.main(world["args"])
     sent = world["sent"]
-    assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one main built"
-    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 4
+    assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
+    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 5
     out = capsys.readouterr()
     assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
 

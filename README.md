@@ -11,7 +11,7 @@ estimator's changes. The app shows the result and every source.
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `typecheck.py` |
+| `eval/` | `scorecard.py`, `label.py`, `typecheck.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `.github/workflows/check.yml` | the check on every pull request |
@@ -50,8 +50,10 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | Path in `$ESTIM_DATA` | Written by | Read by |
 | --- | --- | --- |
 | `projects/<slug>/tender/` | you | `pipeline/run.py` |
-| `projects/<slug>/estimate/` (answer keys) | you | `eval/scorecard.py` only |
-| `eval/jobs.json`, `eval/baseline.json` | you | `eval/scorecard.py` |
+| `projects/<slug>/estimate/` (the firm's offer) | you | no code: the answer key in `eval/keys/` is made from it |
+| `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json` | you | `eval/scorecard.py` |
+| `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
+| `eval/labels/<slug>/<run_id>.json`, `<run_id>.asked.json` | `eval/label.py` | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `pipeline/read.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
@@ -94,13 +96,38 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 
 ```
 .venv/bin/python -I eval/scorecard.py --check
+.venv/bin/python -I eval/label.py <slug>
 .venv/bin/python -I eval/typecheck.py ~/estim-os-data/runs/<slug>/<run_id>/bundle.json
 ```
 
-`eval/scorecard.py` prints one table over the latest run of each test tender. The list of test tenders and the
-baseline are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. For a tender with an offer it
-compares the luminaire counts per designation with the firm's offer, which it parses when it runs. Only the
-scorecard reads an answer key.
+`eval/scorecard.py` prints one table over the latest run of each test tender. The test tenders, the baseline, the
+known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. Only
+`eval/` reads them.
 
-With `--check` it exits non-zero when a count is worse than in the baseline, or when a test tender has no finished
-run. It needs the private data, so it runs on your machine and not in the check on the pull request.
+For each tender it prints the entries of the list of what the tender asks, how many a post takes, how many the reading
+set aside with a reason, and how many are open: work or material that no post takes and nothing set aside.
+
+The same tender read twice gives another result, so the table also compares the newest three finished runs of each
+tender: how many printed lines the entries of all of them cite, of those the entries of any of them cite, and the
+lowest and highest posts and hours. With one run these rows say `1 run`. They are not compared with the baseline.
+
+For each known miss the scorecard says whether a quote of the result covers its place (cited), only the quote of an
+open entry covers it (open), or neither (silent). For a tender with an answer key, made by hand from the firm's offer,
+it counts the offer's rows that the result has and lacks, and the rows whose count differs from the posts that cover
+them. Counts are compared only when the row and every such post are counted in pieces (`st`); other rows, lengths
+among them, are counted as not comparable. Rows given the same posts agree when their sum equals the posts' sum;
+otherwise each row agrees when its count equals that sum or the quantity of every one of the posts. Rows the key
+marks `"overhead": true`, the firm's general cost such as its total labour, travel or fixing material, have no post in
+a result: they are counted apart and left out of the rest. Matching rows with posts takes judgement, so
+`eval/label.py` asks a fresh Claude Code session twice and stores both answers for the run, with a hash of the rows
+and posts it sent; the scorecard counts a row as lacking only when both say so.
+
+A post with quotes builds on the tender, and one without is the model's own addition. Whether the quotes ask for the
+work, or only mention something near it, also takes judgement: `eval/label.py` sends each post with quotes, every quote
+with the sentence it sits in, and asks the same way. The scorecard counts the posts both trials call asked, not asked
+(compared with the baseline), and the ones they disagree on. `eval/label.py <slug>` asks each question whose stored
+answers are missing or made for other rows or posts, so one run of it brings a job up to date.
+
+With `--check` it exits non-zero when a count is worse than in the baseline, when a test tender has no finished run,
+or when a run has no labels, or labels made for other rows or posts; the failing line gives the command to run. It
+needs the private data, so it runs on your machine and not in the check on the pull request.

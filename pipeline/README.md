@@ -37,16 +37,24 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    applied. DOCX pages come from the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails
    on a file, the text is stacked on plain pages and the manifest marks the doc `"approx": true`.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
-   whole tender, in that order and byte for byte the same. The frame request also writes the outline, the list of
-   every post as `{nr, sec, name}`, so the parallel section requests cannot both write the same work. The requests
-   are the frame, then the posts of each section in parallel, then two review requests in parallel. An answer that
-   ends with a finish reason other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and
-   stops the run.
+   whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
+   (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
+   list (`arbete`, `material`, `villkor`, `annans`, `produktdata`, `ritningsnot`). Code numbers the entries K1, K2 ...
+   The frame request, given the list, writes the outline, the list of every post as `{nr, sec, name, krav}` where
+   `krav` names the entries the post takes, so the parallel section requests cannot both write the same work. It also
+   writes `aside`, `{id, why}` for each entry of work or material that no post takes. Then the posts of each section in
+   parallel, each post as the outline names it, then two review requests in parallel (flags; checklist and products).
+   An answer that ends with a finish reason other than `STOP`, or is not JSON, is kept in
+   `calls/<nn>-<step>.incomplete.json` and stops the run.
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
-   against this run's `b/lines/`. A quote found on another page of the same doc moves there. A ref that resolves
-   nowhere is removed and listed in `report.json`. Its item stays. Hours are `q * t`, and a `%` post takes its rate
-   of the hours before it. Nothing here fails a run.
-
+   against this run's `b/lines/`, the entries' quotes as every other. A quote found on another page of the same doc
+   moves there. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays. Hours are `q * t`,
+   and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its line count,
+   the lines a checked quote covers, and the checked quotes by kind. A duplicate page names its original and counts
+   nothing; its quotes count on the original. Last, the entries are joined with the posts by id: an entry that the
+   outline row of a post names is taken (`kalkyl`, with those posts), one that no post takes and the frame set aside
+   keeps the reason as `why` (`ej`), one of work or material with neither is open (`fraga`, no posts), another
+   party's is `ej` and the rest `info`. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -58,7 +66,7 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used) and `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind) |
 
 ## Context caching
 

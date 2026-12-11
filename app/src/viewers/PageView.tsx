@@ -47,6 +47,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
   }, [])
 
   const measured = cw > 0
+  const boxed = boxes.length > 0 // the boxes come after the page's lines have loaded
   // auto-scroll to the focused box (or the first box) ~60 ms after render
   useEffect(() => {
     const pageId = `${doc.id}|${p}`
@@ -66,7 +67,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
       setPulseKey((k) => k + 1)
     }, 60)
     return () => clearTimeout(t)
-  }, [doc.id, p, focusKey, zoom, measured])
+  }, [doc.id, p, focusKey, zoom, measured, boxed])
 
   // pinch / ctrl+wheel zoom
   useEffect(() => {

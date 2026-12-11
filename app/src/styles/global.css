@@ -1,0 +1,34 @@
+@import '@fontsource-variable/outfit';
+@import './tokens.css';
+html,body,#root{height:100%}
+body{margin:0;background:var(--bg);font-family:var(--font);font-size:15px;font-weight:400;color:var(--ink);-webkit-font-smoothing:antialiased;line-height:1.45}
+*{box-sizing:border-box}
+a{color:var(--ink)}a:hover{color:var(--ink-2)}
+button,input,select,textarea{font:inherit;color:inherit}
+.num,.mono{font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1}
+.num{white-space:nowrap}
+.b{border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.b:focus-visible,.btn:focus-visible,.btnp:focus-visible,.ib:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.card{background:#fff;border:1px solid var(--border);border-radius:var(--r-card)}
+.glass{position:relative;background:#fff;border:1px solid var(--border);border-radius:20px}
+.soft{background:var(--soft);border-color:var(--soft)}
+.btn{display:inline-flex;align-items:center;gap:8px;border:0;background:var(--chip);border-radius:999px;padding:0 18px;height:42px;font-size:14.5px;font-weight:400;cursor:pointer;color:var(--ink);white-space:nowrap}
+.btn:hover{background:var(--hover)}.btn:disabled{opacity:.4;cursor:default}
+.btnp{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:var(--primary);color:#fff;border-radius:999px;padding:0 20px;height:42px;font-size:14.5px;font-weight:400;cursor:pointer;white-space:nowrap}
+.btnp:hover{background:var(--primary-h)}.btnp:disabled{opacity:.4;cursor:default}
+.ib{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border:0;background:var(--chip);border-radius:999px;cursor:pointer;color:var(--ink);padding:0}
+.ib:hover{background:var(--hover)}.ib:disabled{opacity:.4;cursor:default}
+.in{border:1px solid var(--line);border-radius:var(--r-in);padding:0 12px;height:42px;font-size:15px;background:#fff;color:var(--ink)}
+.hov:hover{background:var(--soft)}
+.hovp:hover{background:var(--hover)}
+.hov .hov-show{opacity:0;transition:opacity .12s}.hov:hover .hov-show,.hov .hov-show:focus-visible{opacity:1}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lbl{font-size:13.5px;font-weight:400;color:var(--ink-2)}
+.tabs{scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
+mark{background:var(--mark);color:inherit;border-radius:2px}
+@keyframes spin{to{transform:rotate(360deg)}}.spin{animation:spin .8s linear infinite}
+@keyframes pnavIn{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+@keyframes kpPulse{0%,100%{box-shadow:0 0 0 0 rgba(94,125,87,.55)}50%{box-shadow:0 0 0 6px rgba(94,125,87,0)}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes panelIn{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}

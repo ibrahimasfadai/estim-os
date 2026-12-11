@@ -1,0 +1,46 @@
+# React + TypeScript + Vite
+
+## Pipeline results from the backend
+
+Set `VITE_ESTIM_API` to the address of `serve.py` in estim-pipeline. The app then lists and opens only the
+backend's projects, in place of the three compiled-in ones:
+
+```
+VITE_ESTIM_API=http://127.0.0.1:8787 bun run dev
+```
+
+Each change to overrides, settings, reviewed, pageReviewed, accepted, anbud or checklist goes to
+`POST /api/projects/<id>/changes`. A change the server has not stored waits in localStorage (`estim:sync`) and is
+sent again with the same id. `bun run e2e:live` checks this against a backend it starts on the invented runs in
+`e2e-live/runs`.
+
+This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+
+Currently, two official plugins are available:
+
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+
+## React Compiler
+
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+
+## Expanding the Oxlint configuration
+
+If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+
+```json
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+  }
+}
+```
+
+See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.

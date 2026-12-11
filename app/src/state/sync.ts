@@ -1,0 +1,118 @@
+/**
+ * With the backend (VITE_ESTIM_API), every estimator change goes to POST /api/projects/<id>/changes, one change per key
+ * (estim-pipeline README, Serve). A change waits in the outbox, kept in localStorage, until the server has stored it.
+ * The server keys changes by id, so a retry with the same id stores nothing twice.
+ */
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { API, runOf } from '../projects'
+import type { ProjectId } from '../types/bundle'
+import type { ProjState } from './store'
+
+/** ProjState field -> change kind in the backend's log. Other fields (pl, ex) stay in this browser. */
+export const KINDS = {
+  overrides: 'override', settings: 'settings', reviewed: 'reviewed', pageReviewed: 'pageReviewed',
+  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist',
+} as const
+export type Synced = keyof typeof KINDS
+export const SYNCED = Object.keys(KINDS) as Synced[]
+
+type Part = { q?: number | null; t?: number | null }
+export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | null }
+export interface Change extends Edit { id: string; run_id: string; who: string | null }
+/** replaced: the server pinned another run before this change arrived (409). Kept until the estimator discards it. */
+export interface Pending { slug: ProjectId; change: Change; replaced?: boolean }
+
+/** One edit per key that differs between two states. A removed key is null. */
+export function diff(prev: ProjState, next: ProjState): Edit[] {
+  const out: Edit[] = []
+  for (const f of SYNCED) {
+    const a = prev[f] as Record<string, Edit['value']>, b = next[f] as Record<string, Edit['value']>
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const value = f === 'overrides' ? overrideEdit(prev.overrides[key], next.overrides[key]) : a[key] === b[key] ? undefined : b[key] ?? null
+      if (value !== undefined) out.push({ kind: KINDS[f], key, value })
+    }
+  }
+  return out
+}
+/** undefined: unchanged. null: the override is gone. Else only the fields that changed, a removed field as null. */
+function overrideEdit(x: ProjState['overrides'][string] | undefined, y: ProjState['overrides'][string] | undefined): Part | null | undefined {
+  if (!y) return x ? null : undefined
+  const part: Part = {}
+  for (const k of ['q', 't'] as const) if (x?.[k] !== y[k]) part[k] = y[k] ?? null
+  return Object.keys(part).length ? part : undefined
+}
+
+interface Sync {
+  outbox: Pending[]
+  /** The last send failed; the outbox is retried on a timer. */
+  failing: boolean
+  /** Sent as who. null until asked; '' when left empty. */
+  who: string | null
+}
+export const useSync = create<Sync>()(persist((): Sync => ({ outbox: [], failing: false, who: null }), {
+  name: 'estim:sync', version: 1, partialize: (s) => ({ outbox: s.outbox, who: s.who }),
+}))
+
+/** Queue the edits between two states of a project and send them. */
+export function record(slug: ProjectId, prev: ProjState, next: ProjState) {
+  const edits = diff(prev, next)
+  if (!edits.length) return
+  const run = runOf(slug)
+  if (!run) throw new Error(`no run for ${slug}: a project is edited before its bundle came from the backend`)
+  const who = useSync.getState().who || null
+  const add = edits.map((e): Pending => ({ slug, change: { id: crypto.randomUUID(), run_id: run, who, ...e } }))
+  useSync.setState((s) => ({ outbox: [...s.outbox, ...add] }))
+  void flush()
+}
+
+let sending: Promise<void> | null = null
+let timer: ReturnType<typeof setTimeout> | undefined
+let wait = 1000
+/** Send the outbox in order, one change at a time, so the server's log keeps the order they were made in. */
+export function flush(): Promise<void> {
+  return (sending ??= send().finally(() => { sending = null }))
+}
+async function send() {
+  clearTimeout(timer)
+  for (;;) {
+    const p = useSync.getState().outbox.find((x) => !x.replaced)
+    if (!p) break
+    const id = p.change.id
+    const status = await fetch(`${API}/api/projects/${encodeURIComponent(p.slug)}/changes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p.change),
+    }).then((r) => r.status, () => 0)
+    if (status === 200 || status === 201) {
+      wait = 1000
+      useSync.setState((s) => ({ failing: false, outbox: s.outbox.filter((x) => x.change.id !== id) }))
+    } else if (status === 409) {
+      useSync.setState((s) => ({ outbox: s.outbox.map((x) => (x.change.id === id ? { ...x, replaced: true } : x)) }))
+    } else {
+      useSync.setState({ failing: true })
+      timer = setTimeout(() => void flush(), wait)
+      wait = Math.min(wait * 2, 8000)
+      return
+    }
+  }
+  useSync.setState({ failing: false })
+}
+
+/** Drop the changes made on a run the server no longer shows. Only the estimator does this, from the status line. */
+export const discardReplaced = () => useSync.setState((s) => ({ outbox: s.outbox.filter((x) => !x.replaced) }))
+
+/**
+ * The project's state as the server has folded it, or null to keep this browser's copy:
+ * the server is out of reach, or changes of this project still wait to be sent.
+ */
+export async function serverState(slug: ProjectId): Promise<Pick<ProjState, Synced> | null> {
+  await flush()
+  if (useSync.getState().outbox.some((x) => x.slug === slug && !x.replaced)) return null
+  try {
+    const r = await fetch(`${API}/api/projects/${encodeURIComponent(slug)}/state`)
+    if (!r.ok) return null
+    const { state } = await r.json()
+    return Object.fromEntries(SYNCED.map((f) => [f, state?.[f] ?? {}])) as Pick<ProjState, Synced>
+  } catch {
+    return null
+  }
+}

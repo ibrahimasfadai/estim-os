@@ -1,0 +1,165 @@
+// Owner: U2. Moment: one post row and its expanded detail (Main.dc.html tabKalk 622–633, Källpanel post card 1146–1190).
+import type { CSSProperties } from 'react'
+import { FileText, ScanSearch, RotateCcw } from 'lucide-react'
+import { useProject } from '../../context'
+import type { Post, Ref } from '../../../types/bundle'
+import type { PostCalc } from '../../../types/calc'
+import { fmtNum, fmtT } from '../../../lib/format'
+import { setOverride, clearOverride } from '../../../state/store'
+import { LevelChip } from '../../../ui/LevelChip'
+import { NormChip } from '../../../ui/NormChip'
+import { LV } from '../../../ui/level'
+import { MiniChip, fmtH1, fmtQ } from './ov-shared'
+import { NumInput } from './mo-input'
+
+export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
+export const gridRow = (extra: CSSProperties = {}): CSSProperties => ({ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'start', width: '100%', ...extra })
+
+export const fmtRate = (t: number) => { const v = Math.round(t * 1000) / 10; return (v < 0 ? '−' : '') + fmtNum(Math.abs(v), Number.isInteger(v) ? 0 : 1) }
+const qUnit = (q: number, unit: string) => `${fmtQ(q)} ${unit}`
+
+/** "825 st × 0,55 h = 453,8 h" and friends. */
+export function formulaText(p: Post, c: PostCalc): string {
+  if (p.lvl === 'EXT') return p.note || 'Ingår inte i timmarna'
+  if (p.pctOf) return `${fmtRate(c.t)} % av ${fmtH1(c.q ?? 0)} h = ${fmtH1(c.hRaw)} h`
+  if (c.q == null) return 'Mängd saknas i underlaget'
+  const approx = c.lvl === 'SM' ? '≈ ' : ''
+  const tail = c.lvl === 'SM' ? ', utanför totalen' : ''
+  if (p.unit === 'h' && c.t === 1) return `${approx}${fmtH1(c.q)} h${tail}`
+  const pre = c.qSrc === 'formula' && p.formula?.label ? `${p.formula.label} = ` : ''
+  return `${approx}${pre}${qUnit(c.q, p.unit)} × ${fmtT(c.t)} h = ${fmtH1(c.hRaw)} h${tail}`
+}
+
+export function useRefText() {
+  const { b } = useProject()
+  return (r: Ref) => {
+    if (r.label) return r.label
+    const d = b.docs.find((x) => x.id === r.d)
+    if (!d) return r.d
+    return d.pages.length <= 1 ? d.short : `${d.short} s. ${r.p}`
+  }
+}
+
+/** The drawing ref for "Visa på ritningen": qFrom first, else the first ref with symbols. */
+export function drawingRef(p: Post): Ref | null {
+  if (p.qFrom) return { d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }
+  const r = [...(p.qtyRefs ?? []), ...p.refs].find((x) => x.sym)
+  return r ?? null
+}
+
+export function PostRow({ p, open }: { p: Post; open: boolean }) {
+  const { id, b, calc, select } = useProject()
+  const refText = useRefText()
+  const c = calc.posts[p.nr]
+  if (!c) return null
+  const L = LV[c.lvl]
+  const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
+  const toggle = () => select(open ? 's:' + p.sec : 'p:' + p.nr)
+  const hoursTxt = p.lvl === 'EXT' ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
+  const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
+  const srcRefs = [...(p.qtyRefs ?? []), ...p.refs].filter((r) => !(p.qFrom && r.sym && r.d === p.qFrom.doc))
+  const srcTxt = srcRefs.length ? [...new Set(srcRefs.map(refText))].slice(0, 3).join(' · ') : ''
+  const stripe = open ? 'inset 3px 0 0 var(--ink)' : `inset 3px 0 0 ${c.lvl === 'I' || c.lvl === 'SC' ? '#4A4870' : c.lvl === 'B' ? '#5E8A70' : c.lvl === 'R' ? '#B4CBBC' : c.lvl === 'SM' ? '#D39484' : c.lvl === 'A' ? '#D6BFA0' : 'transparent'}`
+
+  return (
+    <div style={{ borderBottom: '1px solid var(--row)' }}>
+      <div role="button" tabIndex={0} aria-expanded={open} data-testid={`post-${p.nr}`} className="hov" onClick={toggle}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } }}
+        style={gridRow({ padding: '13px 16px', cursor: 'pointer', boxShadow: stripe, background: open ? 'var(--soft)' : undefined })}>
+        <span className="num" style={{ fontSize: 13, lineHeight: '19px', color: 'var(--ink-2)' }}>{p.nr}</span>
+        <span style={{ minWidth: 0 }}>
+          <span style={{ display: 'block', fontSize: 14, lineHeight: '19px' }}>{p.name}</span>
+          {!open && <span className="num" style={{ display: 'block', fontSize: 12.5, lineHeight: 1.45, marginTop: 3, color: 'var(--ink)', whiteSpace: 'normal' }}>{formulaText(p, c)}</span>}
+          {(p.qFrom || srcTxt) && (
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, minWidth: 0, flexWrap: 'wrap' }}>
+              {p.qFrom && c.q != null && c.qSrc === 'qFrom' && (
+                <span className="num" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 22, padding: '0 8px', borderRadius: 999, background: 'var(--R-bg)', color: 'var(--R-fg)', fontSize: 12 }}>
+                  <ScanSearch size={12} strokeWidth={1.6} />{qUnit(c.q, p.unit)} · räknad ur {short(p.qFrom.doc)}
+                </span>
+              )}
+              {srcTxt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--ink-2)', minWidth: 0 }}><FileText size={12} strokeWidth={1.6} style={{ flex: 'none' }} /><span className="ell">{srcTxt}</span></span>}
+            </span>
+          )}
+        </span>
+        <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px' }}>
+          {p.pctOf
+            ? (p.editableRate
+              ? <NumInput value={Math.round(c.t * 1000) / 10} format={(v) => fmtNum(v, Number.isInteger(v) ? 0 : 1)} width={42} suffix="%" testId={`rate-${p.nr}`} label={`Andel för ${p.nr}`}
+                  onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v / 100 })} style={{ height: 28, marginTop: -5 }} />
+              : `${fmtRate(c.t)} %`)
+            : <>{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
+        </span>
+        <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} title={L.hint} /></span>
+      </div>
+      {open && <PostDetail p={p} c={c} />}
+    </div>
+  )
+}
+
+function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
+  const { id, b, select } = useProject()
+  const refText = useRefText()
+  const draw = drawingRef(p)
+  const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
+  const scopeRefs = p.refs.filter((r) => !r.sym)
+  const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
+  const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }
+  const chipRow = (rs: Ref[]) => (
+    <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+      {rs.map((r, i) => <MiniChip key={i} onClick={() => select('p:' + p.nr, r)} title={r.q}>{refText(r)}</MiniChip>)}
+    </span>
+  )
+  return (
+    <div style={{ padding: '4px 16px 18px 66px', background: 'var(--soft)', boxShadow: 'inset 3px 0 0 var(--ink)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="num" style={{ fontSize: 15, fontWeight: 500, lineHeight: 1.4 }}>{formulaText(p, c)}</div>
+      {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
+        {scopeRefs.length > 0 && <><span style={lab}>Leveranskravet</span>{chipRow(scopeRefs)}</>}
+        {(p.qFrom || qtyRefs.length > 0 || p.formula || p.estimate) && (
+          <>
+            <span style={lab}>Antalet</span>
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+              {p.qFrom && <span style={{ lineHeight: '24px' }}>{c.qSrc === 'qFrom' ? `${qUnit(c.q ?? 0, p.unit)} räknade ur ${short(p.qFrom.doc)}` : `Räknas ur ${short(p.qFrom.doc)}`} · {p.qFrom.codes.join(', ')}</span>}
+              {p.formula && <span style={{ lineHeight: '24px' }}>{p.formula.label}{c.formulaQ != null ? ` = ${qUnit(c.formulaQ, p.unit)}` : ''}</span>}
+              {p.estimate && <span style={{ lineHeight: 1.45 }}>Uppskattat {fmtQ(p.estimate.lo)}–{fmtQ(p.estimate.hi)} {p.unit}. {p.estimate.basis}</span>}
+              {qtyRefs.length > 0 && chipRow(qtyRefs)}
+            </span>
+          </>
+        )}
+        {p.pctOf && <><span style={lab}>Räknas på</span><span style={{ lineHeight: '24px' }}>{p.pctOf.label}</span></>}
+        {p.basis && <><span style={lab}>Bedömning</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.basis}</span></>}
+        {p.ingar && <><span style={lab}>Ingår</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.ingar}</span></>}
+        {p.note && p.lvl !== 'EXT' && <><span style={lab}>Notering</span><span style={{ lineHeight: 1.5, paddingTop: 2, color: 'var(--ink-2)' }}>{p.note}</span></>}
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 22px', marginTop: 16 }}>
+        {!p.pctOf && p.lvl !== 'EXT' && (
+          <>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+              <span style={{ color: 'var(--ink-2)' }}>Mängd</span>
+              <NumInput value={c.q} format={fmtQ} width={88} suffix={p.unit} testId={`qty-${p.nr}`} label={`Mängd för ${p.nr}`} placeholder="Fyll i" missing={c.q == null || c.lvl === 'SM'}
+                onCommit={(v) => setOverride(id, p.nr, { q: v == null ? undefined : v })} />
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+              <span style={{ color: 'var(--ink-2)' }}>Tid per {p.unit === 'h' ? 'timme' : p.unit}</span>
+              <NumInput value={c.t} format={fmtT} width={72} suffix="h" testId={`time-${p.nr}`} label={`Tid per enhet för ${p.nr}`}
+                onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v })} />
+            </label>
+          </>
+        )}
+        {c.overridden && (
+          <button className="b" onClick={() => clearOverride(id, p.nr)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ink)' }}>
+            <RotateCcw size={14} strokeWidth={1.6} />Ändrad av dig · Återställ
+          </button>
+        )}
+        {draw && (
+          <button className="btnp" data-testid="show-on-drawing" onClick={() => select('p:' + p.nr, draw)} style={{ height: 36, padding: '0 16px', fontSize: 13.5, marginLeft: 'auto' }}>
+            <ScanSearch size={16} strokeWidth={1.6} />Visa på ritningen
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

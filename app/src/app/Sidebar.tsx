@@ -1,0 +1,140 @@
+// Owner: U1. Left navigation: brand, main nav, recent projects and the open project's tabs.
+import type { CSSProperties } from 'react'
+import { useLocation, useNavigate } from 'react-router'
+import { Building2, FilePlus, FileText, PanelLeft } from 'lucide-react'
+import { StatusGlyph } from '../ui/StatusGlyph'
+import { useStore } from '../state/store'
+import { useUpload } from './upload'
+import { useBundles } from './data'
+import { projectTabs, where } from './nav'
+import type { ProjectId } from '../types/bundle'
+
+const SW = 1.6
+
+export default function Sidebar() {
+  const nav = useNavigate()
+  const loc = useLocation()
+  const w = where(loc.pathname)
+  const added = useStore((s) => s.added)
+  const queued = useStore((s) => s.queued)
+  const collapsed = useStore((s) => s.ui.sidebarCollapsed)
+  const setUi = useStore((s) => s.setUi)
+  const bundles = useBundles(added)
+  const full = !collapsed
+  const openId = w.kind === 'project' ? w.id : null
+
+  const item = (on: boolean): CSSProperties => ({
+    display: 'flex', alignItems: 'center', gap: 10, width: '100%', height: 40, borderRadius: 999, fontSize: 14.5, whiteSpace: 'nowrap', flex: 'none',
+    padding: full ? '0 12px' : 0, justifyContent: full ? 'flex-start' : 'center',
+    background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)', transition: 'background .12s',
+  })
+  const newProject = () => { useUpload.getState().setPending(null); nav('/nytt') }
+  const onNew = w.kind === 'upload' || w.kind === 'reading'
+
+  return (
+    <nav aria-label="Huvudmeny" className="tabs" style={{
+      flex: `0 0 ${full ? 256 : 76}px`, width: full ? 256 : 76, background: '#fff', borderRight: '1px solid var(--border)',
+      padding: '22px 14px', display: 'flex', flexDirection: 'column', gap: 2, transition: 'width .15s, flex-basis .15s',
+      position: 'sticky', top: 0, height: '100vh', overflowY: 'auto', overflowX: 'hidden',
+    }}>
+      <div style={{ display: 'flex', flexDirection: full ? 'row' : 'column', alignItems: 'center', gap: full ? 0 : 12, justifyContent: full ? 'space-between' : 'center', padding: '4px 4px 16px', flex: 'none' }}>
+        {full ? (
+          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
+            <img src="/brand/stadium-el.png" alt="Stadium EL" width={120} height={17} style={{ display: 'block', width: 120, height: 'auto' }} />
+          </button>
+        ) : (
+          <button className="b" onClick={() => nav('/')} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>SE</button>
+        )}
+        <button className="ib" onClick={() => setUi({ sidebarCollapsed: !collapsed })} aria-label={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'} title={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'}
+          style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
+          <PanelLeft size={18} strokeWidth={SW} />
+        </button>
+      </div>
+
+      <button className="b" data-testid="nav-koncern" onClick={() => nav('/koncern')} aria-label="Koncernöversikt" aria-current={w.kind === 'group' ? 'page' : undefined} style={item(w.kind === 'group')} title={full ? undefined : 'Koncernöversikt'}>
+        <Building2 size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Koncernöversikt</span>}
+      </button>
+      <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Aktiva projekt" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Aktiva projekt'}>
+        <FileText size={17} strokeWidth={SW} />
+        {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + queued.length}</span></>}
+      </button>
+      <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
+        <FilePlus size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Nytt projekt</span>}
+      </button>
+
+      {full && (added.length > 0 || queued.length > 0) && (
+        <>
+          <div style={{ height: 1, background: 'var(--head)', margin: '12px 10px 0', flex: 'none' }} />
+          <div style={{ padding: '14px 12px 6px', fontSize: 13, color: 'var(--ink-2)', flex: 'none' }}>Senaste projekt</div>
+          {added.map((id) => {
+            const b = bundles[id]
+            const open = openId === id
+            return (
+              <div key={id} style={{ flex: 'none' }}>
+                <button className={open ? 'b' : 'b hov'} data-testid={`nav-project-${id}`} onClick={() => nav(`/p/${id}/oversikt`)} aria-current={open ? 'true' : undefined}
+                  style={{ display: 'flex', alignItems: 'center', width: '100%', minHeight: 46, padding: '4px 12px', borderRadius: 14, color: 'var(--ink)' }}>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    {b ? <>
+                      <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{b.meta.name}</span>
+                      <span className="ell" style={{ display: 'block', fontSize: 12, color: 'var(--ink-2)', marginTop: 1 }}>{b.meta.client}</span>
+                    </> : <SkelLines />}
+                  </span>
+                </button>
+                {open && <ProjectNav id={id} />}
+              </div>
+            )
+          })}
+          {queued.map((q) => {
+            const open = openId === q.id
+            return (
+              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(`/p/${q.id}/oversikt`)} aria-current={open ? 'true' : undefined}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 46, padding: '4px 12px', borderRadius: 14, color: 'var(--ink)', flex: 'none' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{q.name}</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)', marginTop: 1 }}><StatusGlyph kind="ring" size={9} />I kö</span>
+                </span>
+              </button>
+            )
+          })}
+        </>
+      )}
+      <div style={{ marginTop: 'auto' }} />
+    </nav>
+  )
+}
+
+function ProjectNav({ id }: { id: ProjectId }) {
+  const nav = useNavigate()
+  const loc = useLocation()
+  const w = where(loc.pathname)
+  const bundles = useBundles([id])
+  const tabs = projectTabs(bundles[id] ?? null)
+  const cur = w.kind === 'project' ? w.tab : ''
+  return (
+    <div role="navigation" aria-label="Projektets delar" style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: '4px 0 10px' }}>
+      {tabs.map((t, j) => {
+        const on = cur === t.key
+        return (
+          <button key={t.key} className={on ? 'b' : 'b hov'} data-testid={`ptab-${t.key}`} onClick={() => nav(`/p/${id}/${t.key}`)} aria-current={on ? 'page' : undefined}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10, width: '100%', height: 38, borderRadius: 999, fontSize: 14.5, whiteSpace: 'nowrap',
+              padding: '0 12px 0 24px', marginTop: t.key === 'installningar' ? 8 : 0,
+              animation: 'pnavIn .32s ease both', animationDelay: `${j * 45}ms`,
+              background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)',
+            }}>
+            <t.Icon size={16} strokeWidth={SW} style={{ flex: 'none' }} /><span className="ell">{t.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function SkelLines() {
+  return (
+    <span style={{ display: 'block' }}>
+      <span style={{ display: 'block', height: 11, width: '72%', borderRadius: 6, background: 'var(--chip)' }} />
+      <span style={{ display: 'block', height: 9, width: '48%', borderRadius: 6, background: 'var(--chip)', marginTop: 7 }} />
+    </span>
+  )
+}

@@ -1,0 +1,1026 @@
+{
+ "id": "kolven",
+ "root": "/Users/ibrahimasfadai/estim-os-data/projects/bilia-sodertalje/tender",
+ "docs": [
+  {
+   "id": "a-a-01-1-1090-kallarplan",
+   "src": "A/A-01-1-1090 KÄLLARPLAN.pdf",
+   "name": "A-01-1-1090 KÄLLARPLAN",
+   "short": "A-01-1-1090",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1091-kallarplan-del-1",
+   "src": "A/A-01-1-1091 KÄLLARPLAN DEL 1.pdf",
+   "name": "A-01-1-1091 KÄLLARPLAN DEL 1",
+   "short": "A-01-1-1091",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1100-bottenplan",
+   "src": "A/A-01-1-1100 BOTTENPLAN.pdf",
+   "name": "A-01-1-1100 BOTTENPLAN",
+   "short": "A-01-1-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1101-bottenplan-del-1",
+   "src": "A/A-01-1-1101 BOTTENPLAN DEL 1.pdf",
+   "name": "A-01-1-1101 BOTTENPLAN DEL 1",
+   "short": "A-01-1-1101",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1102-bottenplan-del-2",
+   "src": "A/A-01-1-1102 BOTTENPLAN DEL 2.pdf",
+   "name": "A-01-1-1102 BOTTENPLAN DEL 2",
+   "short": "A-01-1-1102",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1110-overplan",
+   "src": "A/A-01-1-1110 ÖVERPLAN.pdf",
+   "name": "A-01-1-1110 ÖVERPLAN",
+   "short": "A-01-1-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1111-overplan-del-1",
+   "src": "A/A-01-1-1111 ÖVERPLAN DEL 1.pdf",
+   "name": "A-01-1-1111 ÖVERPLAN DEL 1",
+   "short": "A-01-1-1111",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1112-overplan-del-2",
+   "src": "A/A-01-1-1112 ÖVERPLAN DEL 2.pdf",
+   "name": "A-01-1-1112 ÖVERPLAN DEL 2",
+   "short": "A-01-1-1112",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-1-1120-takplan",
+   "src": "A/A-01-1-1120 TAKPLAN.pdf",
+   "name": "A-01-1-1120 TAKPLAN",
+   "short": "A-01-1-1120",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-2-1001-sektioner-a-b-c-och-d",
+   "src": "A/A-01-2-1001 SEKTIONER A,B,C OCH D.pdf",
+   "name": "A-01-2-1001 SEKTIONER A,B,C OCH D",
+   "short": "A-01-2-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-2-1002-sektioner-e-f-g-och-h",
+   "src": "A/A-01-2-1002 SEKTIONER E, F, G OCH H.pdf",
+   "name": "A-01-2-1002 SEKTIONER E, F, G OCH H",
+   "short": "A-01-2-1002",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-01-3-1001-fasader-f1-f2-f3-och-f4",
+   "src": "A/A-01-3-1001 FASADER F1, F2. F3 OCH F4.pdf",
+   "name": "A-01-3-1001 FASADER F1, F2. F3 OCH F4",
+   "short": "A-01-3-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1090-kallarplan-befintlig",
+   "src": "A/A-02-1-1090 KÄLLARPLAN BEFINTLIG.pdf",
+   "name": "A-02-1-1090 KÄLLARPLAN BEFINTLIG",
+   "short": "A-02-1-1090",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1091-kallarplan-befintlig-del-1",
+   "src": "A/A-02-1-1091 KÄLLARPLAN BEFINTLIG DEL 1.pdf",
+   "name": "A-02-1-1091 KÄLLARPLAN BEFINTLIG DEL 1",
+   "short": "A-02-1-1091",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1100-bottenplan-befintlig",
+   "src": "A/A-02-1-1100 BOTTENPLAN BEFINTLIG.pdf",
+   "name": "A-02-1-1100 BOTTENPLAN BEFINTLIG",
+   "short": "A-02-1-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1101-bottenplan-befintlig-del-1",
+   "src": "A/A-02-1-1101 BOTTENPLAN BEFINTLIG DEL 1.pdf",
+   "name": "A-02-1-1101 BOTTENPLAN BEFINTLIG DEL 1",
+   "short": "A-02-1-1101",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1102-bottenplan-befintlig-del-2",
+   "src": "A/A-02-1-1102 BOTTENPLAN BEFINTLIG DEL 2.pdf",
+   "name": "A-02-1-1102 BOTTENPLAN BEFINTLIG DEL 2",
+   "short": "A-02-1-1102",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1110-overplan-befintlig",
+   "src": "A/A-02-1-1110 ÖVERPLAN BEFINTLIG.pdf",
+   "name": "A-02-1-1110 ÖVERPLAN BEFINTLIG",
+   "short": "A-02-1-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1111-overplan-befintlig-del-1",
+   "src": "A/A-02-1-1111 ÖVERPLAN BEFINTLIG DEL 1.pdf",
+   "name": "A-02-1-1111 ÖVERPLAN BEFINTLIG DEL 1",
+   "short": "A-02-1-1111",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-02-1-1112-overplan-befintlig-del-2",
+   "src": "A/A-02-1-1112 ÖVERPLAN BEFINTLIG DEL 2.pdf",
+   "name": "A-02-1-1112 ÖVERPLAN BEFINTLIG DEL 2",
+   "short": "A-02-1-1112",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1090-kallarplan-ombyggnad",
+   "src": "A/A-03-1-1090 KÄLLARPLAN OMBYGGNAD.pdf",
+   "name": "A-03-1-1090 KÄLLARPLAN OMBYGGNAD",
+   "short": "A-03-1-1090",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1091-kallarplan-ombyggnad-del-1",
+   "src": "A/A-03-1-1091 KÄLLARPLAN OMBYGGNAD DEL 1.pdf",
+   "name": "A-03-1-1091 KÄLLARPLAN OMBYGGNAD DEL 1",
+   "short": "A-03-1-1091",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1100-bottenplan-ombyggnad",
+   "src": "A/A-03-1-1100 BOTTENPLAN OMBYGGNAD.pdf",
+   "name": "A-03-1-1100 BOTTENPLAN OMBYGGNAD",
+   "short": "A-03-1-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1101-bottenplan-ombyggnad-del-1",
+   "src": "A/A-03-1-1101 BOTTENPLAN OMBYGGNAD DEL 1.pdf",
+   "name": "A-03-1-1101 BOTTENPLAN OMBYGGNAD DEL 1",
+   "short": "A-03-1-1101",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1102-bottenplan-ombyggnad-del-2",
+   "src": "A/A-03-1-1102 BOTTENPLAN OMBYGGNAD DEL 2.pdf",
+   "name": "A-03-1-1102 BOTTENPLAN OMBYGGNAD DEL 2",
+   "short": "A-03-1-1102",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1110-overplan-ombyggnad",
+   "src": "A/A-03-1-1110 ÖVERPLAN OMBYGGNAD.pdf",
+   "name": "A-03-1-1110 ÖVERPLAN OMBYGGNAD",
+   "short": "A-03-1-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1111-overplan-ombyggnad-del-1",
+   "src": "A/A-03-1-1111 ÖVERPLAN OMBYGGNAD DEL 1.pdf",
+   "name": "A-03-1-1111 ÖVERPLAN OMBYGGNAD DEL 1",
+   "short": "A-03-1-1111",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1112-overplan-ombyggnad-del-2",
+   "src": "A/A-03-1-1112 ÖVERPLAN OMBYGGNAD DEL 2.pdf",
+   "name": "A-03-1-1112 ÖVERPLAN OMBYGGNAD DEL 2",
+   "short": "A-03-1-1112",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-03-1-1120-takplan-ombyggnad",
+   "src": "A/A-03-1-1120 TAKPLAN OMBYGGNAD.pdf",
+   "name": "A-03-1-1120 TAKPLAN OMBYGGNAD",
+   "short": "A-03-1-1120",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-04-1-1100-bottenplan-rivning",
+   "src": "A/A-04-1-1100 BOTTENPLAN RIVNING.pdf",
+   "name": "A-04-1-1100 BOTTENPLAN RIVNING",
+   "short": "A-04-1-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-04-1-1101-bottenplan-rivning-del-1",
+   "src": "A/A-04-1-1101 BOTTENPLAN RIVNING DEL 1.pdf",
+   "name": "A-04-1-1101 BOTTENPLAN RIVNING DEL 1",
+   "short": "A-04-1-1101",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-04-1-1102-bottenplan-rivning-del-2",
+   "src": "A/A-04-1-1102 BOTTENPLAN RIVNING DEL 2.pdf",
+   "name": "A-04-1-1102 BOTTENPLAN RIVNING DEL 2",
+   "short": "A-04-1-1102",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-04-1-1110-overplan-rivning",
+   "src": "A/A-04-1-1110 ÖVERPLAN RIVNING.pdf",
+   "name": "A-04-1-1110 ÖVERPLAN RIVNING",
+   "short": "A-04-1-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-04-1-1111-overplan-rivning-del-1",
+   "src": "A/A-04-1-1111 ÖVERPLAN RIVNING DEL 1.pdf",
+   "name": "A-04-1-1111 ÖVERPLAN RIVNING DEL 1",
+   "short": "A-04-1-1111",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-04-1-1112-overplan-rivning-del-2",
+   "src": "A/A-04-1-1112 ÖVERPLAN RIVNING DEL 2.pdf",
+   "name": "A-04-1-1112 ÖVERPLAN RIVNING DEL 2",
+   "short": "A-04-1-1112",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-01-1100-botten-och-kallarplan",
+   "src": "A/A-40-01-1100 BOTTEN- OCH KÄLLARPLAN.pdf",
+   "name": "A-40-01-1100 BOTTEN- OCH KÄLLARPLAN",
+   "short": "A-40-01-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-01-1110-overplan",
+   "src": "A/A-40-01-1110 ÖVERPLAN.pdf",
+   "name": "A-40-01-1110 ÖVERPLAN",
+   "short": "A-40-01-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-02-1010-sektion-a",
+   "src": "A/A-40-02-1010 SEKTION A.pdf",
+   "name": "A-40-02-1010 SEKTION A",
+   "short": "A-40-02-1010",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-02-1020-sektion-b",
+   "src": "A/A-40-02-1020 SEKTION B.pdf",
+   "name": "A-40-02-1020 SEKTION B",
+   "short": "A-40-02-1020",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-02-1030-sektion-c",
+   "src": "A/A-40-02-1030 SEKTION C.pdf",
+   "name": "A-40-02-1030 SEKTION C",
+   "short": "A-40-02-1030",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-02-1040-sektioner-d-e-och-f",
+   "src": "A/A-40-02-1040 SEKTIONER D, E OCH F.pdf",
+   "name": "A-40-02-1040 SEKTIONER D, E OCH F",
+   "short": "A-40-02-1040",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-02-1050-sektioner-g-och-h",
+   "src": "A/A-40-02-1050 SEKTIONER G OCH H.pdf",
+   "name": "A-40-02-1050 SEKTIONER G OCH H",
+   "short": "A-40-02-1050",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-03-1010-fasad-f1-mot-vaster",
+   "src": "A/A-40-03-1010 FASAD F1 MOT VÄSTER.pdf",
+   "name": "A-40-03-1010 FASAD F1 MOT VÄSTER",
+   "short": "A-40-03-1010",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-03-1020-fasad-f2-mot-soder-och-f4-m",
+   "src": "A/A-40-03-1020 FASAD F2 MOT SÖDER OCH F4 MOT NORR.pdf",
+   "name": "A-40-03-1020 FASAD F2 MOT SÖDER OCH F4 MOT NORR",
+   "short": "A-40-03-1020",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-40-03-1030-fasad-f3-mot-oster",
+   "src": "A/A-40-03-1030 FASAD F3 MOT ÖSTER.pdf",
+   "name": "A-40-03-1030 FASAD F3 MOT ÖSTER",
+   "short": "A-40-03-1030",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-42-4-1001-glaspartier-utvandig-del-1",
+   "src": "A/A-42-4-1001 GLASPARTIER UTVÄNDIG DEL 1.pdf",
+   "name": "A-42-4-1001 GLASPARTIER UTVÄNDIG DEL 1",
+   "short": "A-42-4-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-42-4-1002-glaspartier-utvandig-del-2",
+   "src": "A/A-42-4-1002 GLASPARTIER UTVÄNDIG DEL 2.pdf",
+   "name": "A-42-4-1002 GLASPARTIER UTVÄNDIG DEL 2",
+   "short": "A-42-4-1002",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-42-4-1003-entreportal-volvo",
+   "src": "A/A-42-4-1003 ENTRÉPORTAL VOLVO.pdf",
+   "name": "A-42-4-1003 ENTRÉPORTAL",
+   "short": "A-42-4-1003",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-42-5-1001-staldorrar-utvandig",
+   "src": "A/A-42-5-1001 STÅLDÖRRAR UTVÄNDIG.pdf",
+   "name": "A-42-5-1001 STÅLDÖRRAR UTVÄNDIG",
+   "short": "A-42-5-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-42-5-1002-port-utvandig",
+   "src": "A/A-42-5-1002 PORT UTVÄNDIG.pdf",
+   "name": "A-42-5-1002 PORT UTVÄNDIG",
+   "short": "A-42-5-1002",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-42-5-1003-metallfonster-i-fasad",
+   "src": "A/A-42-5-1003 METALLFÖNSTER I FASAD.pdf",
+   "name": "A-42-5-1003 METALLFÖNSTER I FASAD",
+   "short": "A-42-5-1003",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-01-1101-innertak-verkstad",
+   "src": "A/A-43-01-1101 INNERTAK VERKSTAD.pdf",
+   "name": "A-43-01-1101 INNERTAK VERKSTAD",
+   "short": "A-43-01-1101",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-4-1001-verkstad-vagguppstallnningar",
+   "src": "A/A-43-4-1001 VERKSTAD VÄGGUPPSTÄLLNNINGAR ÖVERSIKT.pdf",
+   "name": "A-43-4-1001 VERKSTAD VÄGGUPPSTÄLLNNINGAR ÖVERSIKT",
+   "short": "A-43-4-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-4-1002-verkstad-vagguppstallnningar",
+   "src": "A/A-43-4-1002 VERKSTAD VÄGGUPPSTÄLLNNINGAR.pdf",
+   "name": "A-43-4-1002 VERKSTAD VÄGGUPPSTÄLLNNINGAR",
+   "short": "A-43-4-1002",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-4-1003-verkstad-vaggabsorbenter-del",
+   "src": "A/A-43-4-1003 VERKSTAD VÄGGABSORBENTER DEL 1.pdf",
+   "name": "A-43-4-1003 VERKSTAD VÄGGABSORBENTER DEL 1",
+   "short": "A-43-4-1003",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-4-1004-verkstad-vaggabsorbenter-del",
+   "src": "A/A-43-4-1004 VERKSTAD VÄGGABSORBENTER DEL 2.pdf",
+   "name": "A-43-4-1004 VERKSTAD VÄGGABSORBENTER DEL 2",
+   "short": "A-43-4-1004",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-5-1001-glaspartier-tra-invandig",
+   "src": "A/A-43-5-1001 GLASPARTIER TRÄ INVÄNDIG.pdf",
+   "name": "A-43-5-1001 GLASPARTIER TRÄ INVÄNDIG",
+   "short": "A-43-5-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-5-1002-tradorrar-invandig",
+   "src": "A/A-43-5-1002 TRÄDÖRRAR INVÄNDIG.pdf",
+   "name": "A-43-5-1002 TRÄDÖRRAR INVÄNDIG",
+   "short": "A-43-5-1002",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-5-1003-staldorrar-invandig",
+   "src": "A/A-43-5-1003 STÅLDÖRRAR INVÄNDIG.pdf",
+   "name": "A-43-5-1003 STÅLDÖRRAR INVÄNDIG",
+   "short": "A-43-5-1003",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-43-5-1004-port-invandig",
+   "src": "A/A-43-5-1004 PORT INVÄNDIG.pdf",
+   "name": "A-43-5-1004 PORT INVÄNDIG",
+   "short": "A-43-5-1004",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-46-4-1001-vatrumsuppstallningar-volvo",
+   "src": "A/A-46-4-1001 VÅTRUMSUPPSTÄLLNINGAR VOLVO.pdf",
+   "name": "A-46-4-1001 VÅTRUMSUPPSTÄLLNINGAR",
+   "short": "A-46-4-1001",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-46-4-1010-pentryuppstallning",
+   "src": "A/A-46-4-1010 PENTRYUPPSTÄLLNING.pdf",
+   "name": "A-46-4-1010 PENTRYUPPSTÄLLNING",
+   "short": "A-46-4-1010",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-01-1000-nyckeltalsytor",
+   "src": "A/A-48-1-01-1000 NYCKELTALSYTOR.pdf",
+   "name": "A-48-1-01-1000 NYCKELTALSYTOR",
+   "short": "A-48-1-01-1000",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-02-1100-mellanvaggstyper-botten-o",
+   "src": "A/A-48-1-02-1100 MELLANVÄGGSTYPER BOTTEN- OCH KÄLLARPLAN.pdf",
+   "name": "A-48-1-02-1100 MELLANVÄGGSTYPER BOTTEN- OCH KÄLLARPLAN",
+   "short": "A-48-1-02-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-02-1110-mellanvaggstyper-overplan",
+   "src": "A/A-48-1-02-1110 MELLANVÄGGSTYPER ÖVERPLAN.pdf",
+   "name": "A-48-1-02-1110 MELLANVÄGGSTYPER ÖVERPLAN",
+   "short": "A-48-1-02-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-03-1100-innertakstyper-bottenplan",
+   "src": "A/A-48-1-03-1100 INNERTAKSTYPER BOTTENPLAN.pdf",
+   "name": "A-48-1-03-1100 INNERTAKSTYPER BOTTENPLAN",
+   "short": "A-48-1-03-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-03-1110-innertakstyper-overplan",
+   "src": "A/A-48-1-03-1110 INNERTAKSTYPER ÖVERPLAN.pdf",
+   "name": "A-48-1-03-1110 INNERTAKSTYPER ÖVERPLAN",
+   "short": "A-48-1-03-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-04-1100-golvbelaggning-bottenplan",
+   "src": "A/A-48-1-04-1100 GOLVBELÄGGNING BOTTENPLAN.pdf",
+   "name": "A-48-1-04-1100 GOLVBELÄGGNING BOTTENPLAN",
+   "short": "A-48-1-04-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-04-1110-golvbelaggning-overplan",
+   "src": "A/A-48-1-04-1110 GOLVBELÄGGNING ÖVERPLAN.pdf",
+   "name": "A-48-1-04-1110 GOLVBELÄGGNING ÖVERPLAN",
+   "short": "A-48-1-04-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-05-1100-dorr-och-fonstertyper-bot",
+   "src": "A/A-48-1-05-1100 DÖRR- OCH FÖNSTERTYPER BOTTEN- OCH KÄLLARPLAN.pdf",
+   "name": "A-48-1-05-1100 DÖRR- OCH FÖNSTERTYPER BOTTEN- OCH KÄLLARPLAN",
+   "short": "A-48-1-05-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-05-1110-dorr-och-fonstertyper-ove",
+   "src": "A/A-48-1-05-1110 DÖRR- OCH FÖNSTERTYPER ÖVERPLAN.pdf",
+   "name": "A-48-1-05-1110 DÖRR- OCH FÖNSTERTYPER ÖVERPLAN",
+   "short": "A-48-1-05-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-06-1102-ytskikt-och-farger-vaggfa",
+   "src": "A/A-48-1-06-1102 YTSKIKT OCH FÄRGER VÄGGFÄRG BOTTENPLAN.pdf",
+   "name": "A-48-1-06-1102 YTSKIKT OCH FÄRGER VÄGGFÄRG BOTTENPLAN",
+   "short": "A-48-1-06-1102",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-06-1111-ytskikt-och-farger-golv-o",
+   "src": "A/A-48-1-06-1111 YTSKIKT OCH FÄRGER GOLV ÖVERPLAN.pdf",
+   "name": "A-48-1-06-1111 YTSKIKT OCH FÄRGER GOLV ÖVERPLAN",
+   "short": "A-48-1-06-1111",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-48-1-06-1112-ytskikt-och-farger-vaggfa",
+   "src": "A/A-48-1-06-1112 YTSKIKT OCH FÄRGER VÄGGFÄRG ÖVERPLAN.pdf",
+   "name": "A-48-1-06-1112 YTSKIKT OCH FÄRGER VÄGGFÄRG ÖVERPLAN",
+   "short": "A-48-1-06-1112",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-99-1-1100-brandritningar-botten-och-ka",
+   "src": "A/A-99-1-1100 BRANDRITNINGAR BOTTEN- OCH KÄLLARPLAN.pdf",
+   "name": "A-99-1-1100 BRANDRITNINGAR BOTTEN- OCH KÄLLARPLAN",
+   "short": "A-99-1-1100",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-99-1-1110-brandritningar-overplan",
+   "src": "A/A-99-1-1110 BRANDRITNINGAR ÖVERPLAN.pdf",
+   "name": "A-99-1-1110 BRANDRITNINGAR ÖVERPLAN",
+   "short": "A-99-1-1110",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-99-2-1000-brandritningar-3d-sektioner",
+   "src": "A/A-99-2-1000 BRANDRITNINGAR 3D SEKTIONER.pdf",
+   "name": "A-99-2-1000 BRANDRITNINGAR 3D SEKTIONER",
+   "short": "A-99-2-1000",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-fm-101-farg-och-materialbeskrivning",
+   "src": "A/A-FM-101 FÄRG-OCH MATERIALBESKRIVNING.pdf",
+   "name": "A-FM-101 FÄRG-OCH MATERIALBESKRIVNING",
+   "short": "A-FM-101",
+   "group": "A",
+   "view": "page",
+   "pages": 22,
+   "relevant": false
+  },
+  {
+   "id": "a-a-hf-101-handlingsforteckning",
+   "src": "A/A-HF-101 HANDLINGSFÖRTECKNING.pdf",
+   "name": "A-HF-101 HANDLINGSFÖRTECKNING",
+   "short": "A-HF-101",
+   "group": "A",
+   "view": "page",
+   "pages": 3,
+   "relevant": false
+  },
+  {
+   "id": "a-a-pm-02-andrings-pm-02",
+   "src": "A/A-PM-02 ÄNDRINGS_PM_02.pdf",
+   "name": "A-PM-02 ÄNDRINGS_PM_02",
+   "short": "A-PM-02",
+   "group": "A",
+   "view": "page",
+   "pages": 1,
+   "relevant": false
+  },
+  {
+   "id": "a-a-rb-101-rumsbeskrivning",
+   "src": "A/A-RB-101 RUMSBESKRIVNING.pdf",
+   "name": "A-RB-101 RUMSBESKRIVNING",
+   "short": "A-RB-101",
+   "group": "A",
+   "view": "page",
+   "pages": 163,
+   "relevant": false
+  },
+  {
+   "id": "af",
+   "src": "AF-del Bilia Södertälje (250519).pdf",
+   "name": "Administrativa föreskrifter",
+   "short": "AF",
+   "group": "AF",
+   "view": "page",
+   "pages": 26,
+   "relevant": true
+  },
+  {
+   "id": "e-60-4-01",
+   "src": "EL/E-60-4-01.pdf",
+   "name": "E-60-4-01 Uppställning VPS",
+   "short": "E-60-4-01",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-61-01-1100",
+   "src": "EL/E-61-01-1100.pdf",
+   "name": "E-61-01-1100 Kanalisation plan 10",
+   "short": "E-61-01-1100",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-61-01-1110",
+   "src": "EL/E-61-01-1110.pdf",
+   "name": "E-61-01-1110 Kanalisation plan 11",
+   "short": "E-61-01-1110",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63-01-1090",
+   "src": "EL/E-63-01-1090.pdf",
+   "name": "E-63-01-1090 Kraft plan 09",
+   "short": "E-63-01-1090",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63-01-1100",
+   "src": "EL/E-63-01-1100.pdf",
+   "name": "E-63-01-1100 Kraft plan 10",
+   "short": "E-63-01-1100",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63-01-1110",
+   "src": "EL/E-63-01-1110.pdf",
+   "name": "E-63-01-1110 Kraft plan 11",
+   "short": "E-63-01-1110",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63-8-01",
+   "src": "EL/E-63-8-01.pdf",
+   "name": "E-63-8-01 Huvudledningsschema",
+   "short": "E-63-8-01",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63f-01-1090",
+   "src": "EL/E-63F-01-1090.pdf",
+   "name": "E-63F-01-1090 Belysning plan 09",
+   "short": "E-63F-01-1090",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63f-01-1100",
+   "src": "EL/E-63F-01-1100.pdf",
+   "name": "E-63F-01-1100 Belysning plan 10",
+   "short": "E-63F-01-1100",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-63f-01-1110",
+   "src": "EL/E-63F-01-1110.pdf",
+   "name": "E-63F-01-1110 Belysning plan 11",
+   "short": "E-63F-01-1110",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "e-64-01-1100",
+   "src": "EL/E-64-01-1100.pdf",
+   "name": "E-64-01-1100 Allmän tele plan 10",
+   "short": "E-64-01-1100",
+   "group": "EL",
+   "view": "deepzoom",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "bsk",
+   "src": "EL/E-BSK.pdf",
+   "name": "Rambeskrivning el och tele (E-BSK)",
+   "short": "E-BSK",
+   "group": "EL",
+   "view": "page",
+   "pages": 28,
+   "relevant": true
+  },
+  {
+   "id": "bil1",
+   "src": "EL/E-Bilaga 1.pdf",
+   "name": "Armaturförteckning (E-Bilaga 1)",
+   "short": "Bilaga 1",
+   "group": "EL",
+   "view": "page",
+   "pages": 9,
+   "relevant": true
+  },
+  {
+   "id": "bil2",
+   "src": "EL/E-Bilaga 2.pdf",
+   "name": "Preliminärt enlinjeschema A1J (E-Bilaga 2)",
+   "short": "Bilaga 2",
+   "group": "EL",
+   "view": "page",
+   "pages": 9,
+   "relevant": true
+  },
+  {
+   "id": "hf",
+   "src": "EL/E-HF.pdf",
+   "name": "Handlingsförteckning el",
+   "short": "E-HF",
+   "group": "EL",
+   "view": "page",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "form",
+   "src": "Övriga handlingar/Anbudsformulär Bilia Södertöje (250519).xlsx",
+   "name": "Anbudsformulär och riktpris",
+   "short": "Anbudsformulär",
+   "group": "Övriga",
+   "view": "table",
+   "pages": null,
+   "relevant": true
+  },
+  {
+   "id": "bsb",
+   "src": "Övriga handlingar/Bilia Södertälje Brandskyddsbeskrivning FU (1).pdf",
+   "name": "Brandskyddsbeskrivning",
+   "short": "BSB",
+   "group": "Övriga",
+   "view": "page",
+   "pages": 24,
+   "relevant": true
+  },
+  {
+   "id": "omr",
+   "src": "Övriga handlingar/Definition av områden - Bilia Södertälje (250519).pdf",
+   "name": "Definition av områden",
+   "short": "Områden",
+   "group": "Övriga",
+   "view": "page",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "miljo",
+   "src": "Övriga handlingar/Miljö- Och materialinventering Bilia Södertälje.pdf",
+   "name": "Miljö- och materialinventering",
+   "short": "Miljöinventering",
+   "group": "Övriga",
+   "view": "page",
+   "pages": 17,
+   "relevant": true
+  },
+  {
+   "id": "etapp",
+   "src": "Övriga handlingar/Utkast etappindelning - Bilia Södertälje (250519).pdf",
+   "name": "Utkast etappindelning",
+   "short": "Etappindelning",
+   "group": "Övriga",
+   "view": "page",
+   "pages": 8,
+   "relevant": true
+  }
+ ]
+}

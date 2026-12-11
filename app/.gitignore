@@ -1,0 +1,12 @@
+node_modules
+dist
+.vercel
+.env*
+!.env.example
+e2e/out
+e2e-live/out
+test-results
+playwright-report
+pipeline/.cache
+*.local
+.DS_Store

@@ -1,0 +1,100 @@
+// Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
+import { useLocation, useNavigate } from 'react-router'
+import { PanelRight, Plug, Plus, Search } from 'lucide-react'
+import { StatusGlyph } from '../ui/StatusGlyph'
+import { useStore } from '../state/store'
+import { API, isProjectId } from '../projects'
+import { useBundle } from './data'
+import { projectTabs, where } from './nav'
+import { useShellUi } from './ui'
+import { useUpload } from './upload'
+import { SaveStatus } from './SaveStatus'
+
+const SW = 1.6
+
+export function Pill({ text, kind = 'ring' }: { text: string; kind?: 'ring' | 'check' | 'half' }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 28, padding: '0 12px', borderRadius: 999, background: 'var(--chip)', fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
+      <StatusGlyph kind={kind} size={9} />{text}
+    </span>
+  )
+}
+
+export default function Header() {
+  const loc = useLocation()
+  const nav = useNavigate()
+  const w = where(loc.pathname)
+  const pid = w.kind === 'project' && isProjectId(w.id) ? w.id : null
+  const b = useBundle(pid)
+  const queued = useStore((s) => s.queued)
+  const panel = useStore((s) => s.ui.panel)
+  const collapsed = useStore((s) => s.ui.sidebarCollapsed)
+  const setUi = useStore((s) => s.setUi)
+  const setSearch = useShellUi((s) => s.setSearch)
+  const setExport = useShellUi((s) => s.setExport)
+  const peek = useShellUi((s) => s.panelPeek)
+  const setPeek = useShellUi((s) => s.setPanelPeek)
+
+  const q = w.kind === 'project' && !pid ? queued.find((x) => x.id === w.id) : undefined
+  if (w.kind === 'project' && !pid && !q) return null
+
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
+  const picked = !!new URLSearchParams(loc.search).get('sel')
+  const panelShown = panel !== 'closed' && (picked || peek)
+  // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
+  const panelTab = w.kind === 'project' && (w.tab === 'moment' || w.tab === 'mangder')
+  const showPanelBtn = !!pid && w.kind === 'project' && (panelTab || (panel === 'closed' && picked))
+  const togglePanel = () => { if (panelShown) { setUi({ panel: 'closed' }); setPeek(false) } else { setUi({ panel: 'open' }); setPeek(true) } }
+
+  return (
+    <header style={{ padding: '24px 28px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+        <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, minHeight: 40 }}>
+          {title ? (
+            <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
+          ) : (
+            <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
+          )}
+          {q && <Pill text="I kö" />}
+          {pid && b && <Pill text={b.meta.status} kind={b.meta.status === 'Klar att skicka' ? 'check' : 'ring'} />}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
+          {API && pid && <SaveStatus />}
+          {pid && (
+            <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
+              <Search size={15} strokeWidth={SW} />Sök
+            </button>
+          )}
+          {pid && w.kind === 'project' && (
+            <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
+              <Plug size={15} strokeWidth={SW} />Integration
+            </button>
+          )}
+          {showPanelBtn && (
+            <button className="btn" data-testid="panel-toggle" aria-pressed={panelShown} onClick={togglePanel}>
+              <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
+            </button>
+          )}
+          {w.kind === 'list' && (
+            <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/nytt') }}>
+              <Plus size={15} strokeWidth={2} />Nytt projekt
+            </button>
+          )}
+        </div>
+      </div>
+      {pid && collapsed && w.kind === 'project' && (
+        <div role="tablist" className="tabs" style={{ display: 'flex', gap: 2, marginTop: 20, overflowX: 'auto', paddingBottom: 2 }}>
+          {projectTabs(b).map((t) => {
+            const on = w.tab === t.key
+            return (
+              <button key={t.key} role="tab" aria-selected={on} data-testid={`ptab-${t.key}`} className={on ? 'b' : 'b hovp'} onClick={() => nav(`/p/${pid}/${t.key}`)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 34, padding: '0 14px', borderRadius: 999, fontSize: 14, whiteSpace: 'nowrap', flex: 'none', background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)' }}>
+                {t.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </header>
+  )
+}

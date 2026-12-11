@@ -1,0 +1,52 @@
+// Owner: U1. Sidebar + header + outlet. Installs the hidden reset once.
+import { useEffect } from 'react'
+import { Outlet, useLocation, useNavigate } from 'react-router'
+import { installReset } from '../state/store'
+import Sidebar from './Sidebar'
+import Header from './Header'
+import { useUpload } from './upload'
+import { useShellUi } from './ui'
+import { where } from './nav'
+
+export default function Shell() {
+  const navigate = useNavigate()
+  const loc = useLocation()
+
+  useEffect(() => installReset((p) => {
+    useUpload.getState().setPending(null)
+    useShellUi.getState().setSearch(false)
+    navigate(p, { replace: true })
+  }), [navigate])
+
+  // A file dropped outside the drop zone must never make the browser open it.
+  useEffect(() => {
+    const stop = (e: DragEvent) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault() }
+    window.addEventListener('dragover', stop)
+    window.addEventListener('drop', stop)
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
+  }, [])
+
+  // ⌘K / Ctrl+K opens search inside a project.
+  const inProject = where(loc.pathname).kind === 'project'
+  useEffect(() => {
+    if (!inProject) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); useShellUi.getState().setSearch(true) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [inProject])
+
+  // Each screen starts at the top; tab switches inside a project too.
+  useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
+
+  return (
+    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg)' }}>
+      <Sidebar />
+      <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <Header />
+        <Outlet />
+      </div>
+    </div>
+  )
+}

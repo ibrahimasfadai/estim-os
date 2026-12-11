@@ -1,0 +1,105 @@
+/**
+ * Project context: bundle, manifest, symbol counts, calc and selection. Lead-owned contract;
+ * agents read from it and ask the lead for changes.
+ * Selection keys (URL ?sel=): p:<post nr> | s:<section k> | q:<question id> | r:<risk id> | t:<term id>
+ *   | f:<flag id> | k:<krav id> | c:<check id> | row:<table id>:<row id> | sym:<doc>:<code> | prod:<id>
+ */
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
+import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
+import type { CalcResult } from '../types/calc'
+import { API, asset, loadBundle, loadManifest } from '../projects'
+import { computeCalc } from '../lib/calc'
+import { useProj, useStore, type ProjState } from '../state/store'
+import { serverState } from '../state/sync'
+
+export interface ProjectCtx {
+  id: ProjectId
+  b: ProjectBundle
+  m: Manifest
+  st: ProjState
+  calc: CalcResult
+  sym: Record<string, SymFile>                 // loaded sym files by doc id
+  symCounts: Record<string, Record<string, number>>
+  doc: (id: string) => ProjectBundle['docs'][number] | undefined
+  sel: string | null
+  select: (sel: string | null, ref?: Ref) => void
+  /** The ref currently shown in the Källpanel (first ref of the selection unless one was chosen). */
+  target: Ref | null
+  openRef: (ref: Ref) => void
+}
+const Ctx = createContext<ProjectCtx | null>(null)
+export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
+
+/** Refs attached to a selection key, in display order. */
+export function refsOf(b: ProjectBundle, sel: string | null): Ref[] {
+  if (!sel) return []
+  const [kind, a, c] = sel.split(':')
+  switch (kind) {
+    case 'p': { const p = b.posts.find((x) => x.nr === a); return p ? [...(p.qtyRefs ?? []), ...p.refs] : [] }
+    case 's': return b.posts.filter((x) => x.sec === a).flatMap((x) => [...(x.qtyRefs ?? []), ...x.refs])
+    case 'f': return b.flags.find((x) => x.id === a)?.refs ?? []
+    case 'k': return b.krav.find((x) => x.id === a)?.refs ?? []
+    case 'c': return b.checklist.find((x) => x.id === a)?.refs ?? []
+    case 'prod': return b.products.find((x) => x.id === a)?.refs ?? []
+    case 'row': return b.tables.find((t) => t.id === a)?.rows.find((r) => r.id === c)?.refs ?? []
+    case 'sym': return [{ d: a, p: 1, sym: { codes: [c] } }]
+    default: return []
+  }
+}
+
+export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
+  const [b, setB] = useState<ProjectBundle | null>(null)
+  const [m, setM] = useState<Manifest | null>(null)
+  const [sym, setSym] = useState<Record<string, SymFile>>({})
+  const [params, setParams] = useSearchParams()
+  const [chosen, setChosen] = useState<Ref | null>(null)
+  const st = useProj(id)
+
+  useEffect(() => {
+    let live = true
+    setB(null); setM(null); setSym({})
+    // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
+    Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null]).then(async ([bb, mm, server]) => {
+      if (!live) return
+      if (server) useStore.getState().setServer(id, server)
+      setB(bb); setM(mm)
+      const entries = await Promise.all(Object.entries(mm.docs).filter(([, d]) => d.sym).map(async ([doc]) => {
+        try { return [doc, (await (await fetch(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
+      }))
+      if (live) setSym(Object.fromEntries(entries.filter(Boolean) as (readonly [string, SymFile])[]))
+    })
+    return () => { live = false }
+  }, [id])
+
+  const symCounts = useMemo(() => {
+    const out: Record<string, Record<string, number>> = {}
+    for (const [doc, f] of Object.entries(sym)) {
+      const c: Record<string, number> = {}
+      for (const bx of f.boxes) { const code = f.legend[bx[4]]?.code; if (code) c[code] = (c[code] ?? 0) + 1 }
+      out[doc] = c
+    }
+    return out
+  }, [sym])
+
+  const sel = params.get('sel')
+  const value = useMemo<ProjectCtx | null>(() => {
+    if (!b || !m) return null
+    const calc = computeCalc(b, st, symCounts)
+    const first = refsOf(b, sel)[0] ?? null
+    return {
+      id, b, m, st, calc, sym, symCounts,
+      doc: (d) => b.docs.find((x) => x.id === d),
+      sel,
+      select: (s, ref) => {
+        setChosen(ref ?? null)
+        setParams((p) => { const n = new URLSearchParams(p); if (s) n.set('sel', s); else n.delete('sel'); return n }, { replace: true })
+      },
+      target: chosen ?? first,
+      openRef: (ref) => setChosen(ref),
+    }
+  }, [b, m, st, symCounts, sym, sel, chosen, id, setParams])
+
+  if (!value) return <>{fallback ?? null}</>
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}

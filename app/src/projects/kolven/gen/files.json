@@ -1,0 +1,614 @@
+[
+ {
+  "name": "A-01-1-1090 KÄLLARPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1090-kallarplan"
+ },
+ {
+  "name": "A-01-1-1091 KÄLLARPLAN DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1091-kallarplan-del-1"
+ },
+ {
+  "name": "A-01-1-1100 BOTTENPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1100-bottenplan"
+ },
+ {
+  "name": "A-01-1-1101 BOTTENPLAN DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1101-bottenplan-del-1"
+ },
+ {
+  "name": "A-01-1-1102 BOTTENPLAN DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1102-bottenplan-del-2"
+ },
+ {
+  "name": "A-01-1-1110 ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1110-overplan"
+ },
+ {
+  "name": "A-01-1-1111 ÖVERPLAN DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1111-overplan-del-1"
+ },
+ {
+  "name": "A-01-1-1112 ÖVERPLAN DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1112-overplan-del-2"
+ },
+ {
+  "name": "A-01-1-1120 TAKPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-1-1120-takplan"
+ },
+ {
+  "name": "A-01-2-1001 SEKTIONER A,B,C OCH D.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-2-1001-sektioner-a-b-c-och-d"
+ },
+ {
+  "name": "A-01-2-1002 SEKTIONER E, F, G OCH H.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-2-1002-sektioner-e-f-g-och-h"
+ },
+ {
+  "name": "A-01-3-1001 FASADER F1, F2. F3 OCH F4.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-01-3-1001-fasader-f1-f2-f3-och-f4"
+ },
+ {
+  "name": "A-02-1-1090 KÄLLARPLAN BEFINTLIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1090-kallarplan-befintlig"
+ },
+ {
+  "name": "A-02-1-1091 KÄLLARPLAN BEFINTLIG DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1091-kallarplan-befintlig-del-1"
+ },
+ {
+  "name": "A-02-1-1100 BOTTENPLAN BEFINTLIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1100-bottenplan-befintlig"
+ },
+ {
+  "name": "A-02-1-1101 BOTTENPLAN BEFINTLIG DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1101-bottenplan-befintlig-del-1"
+ },
+ {
+  "name": "A-02-1-1102 BOTTENPLAN BEFINTLIG DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1102-bottenplan-befintlig-del-2"
+ },
+ {
+  "name": "A-02-1-1110 ÖVERPLAN BEFINTLIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1110-overplan-befintlig"
+ },
+ {
+  "name": "A-02-1-1111 ÖVERPLAN BEFINTLIG DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1111-overplan-befintlig-del-1"
+ },
+ {
+  "name": "A-02-1-1112 ÖVERPLAN BEFINTLIG DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-02-1-1112-overplan-befintlig-del-2"
+ },
+ {
+  "name": "A-03-1-1090 KÄLLARPLAN OMBYGGNAD.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1090-kallarplan-ombyggnad"
+ },
+ {
+  "name": "A-03-1-1091 KÄLLARPLAN OMBYGGNAD DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1091-kallarplan-ombyggnad-del-1"
+ },
+ {
+  "name": "A-03-1-1100 BOTTENPLAN OMBYGGNAD.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1100-bottenplan-ombyggnad"
+ },
+ {
+  "name": "A-03-1-1101 BOTTENPLAN OMBYGGNAD DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1101-bottenplan-ombyggnad-del-1"
+ },
+ {
+  "name": "A-03-1-1102 BOTTENPLAN OMBYGGNAD DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1102-bottenplan-ombyggnad-del-2"
+ },
+ {
+  "name": "A-03-1-1110 ÖVERPLAN OMBYGGNAD.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1110-overplan-ombyggnad"
+ },
+ {
+  "name": "A-03-1-1111 ÖVERPLAN OMBYGGNAD DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1111-overplan-ombyggnad-del-1"
+ },
+ {
+  "name": "A-03-1-1112 ÖVERPLAN OMBYGGNAD DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1112-overplan-ombyggnad-del-2"
+ },
+ {
+  "name": "A-03-1-1120 TAKPLAN OMBYGGNAD.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-03-1-1120-takplan-ombyggnad"
+ },
+ {
+  "name": "A-04-1-1100 BOTTENPLAN RIVNING.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-04-1-1100-bottenplan-rivning"
+ },
+ {
+  "name": "A-04-1-1101 BOTTENPLAN RIVNING DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-04-1-1101-bottenplan-rivning-del-1"
+ },
+ {
+  "name": "A-04-1-1102 BOTTENPLAN RIVNING DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-04-1-1102-bottenplan-rivning-del-2"
+ },
+ {
+  "name": "A-04-1-1110 ÖVERPLAN RIVNING.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-04-1-1110-overplan-rivning"
+ },
+ {
+  "name": "A-04-1-1111 ÖVERPLAN RIVNING DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-04-1-1111-overplan-rivning-del-1"
+ },
+ {
+  "name": "A-04-1-1112 ÖVERPLAN RIVNING DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-04-1-1112-overplan-rivning-del-2"
+ },
+ {
+  "name": "A-40-01-1100 BOTTEN- OCH KÄLLARPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-01-1100-botten-och-kallarplan"
+ },
+ {
+  "name": "A-40-01-1110 ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-01-1110-overplan"
+ },
+ {
+  "name": "A-40-02-1010 SEKTION A.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-02-1010-sektion-a"
+ },
+ {
+  "name": "A-40-02-1020 SEKTION B.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-02-1020-sektion-b"
+ },
+ {
+  "name": "A-40-02-1030 SEKTION C.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-02-1030-sektion-c"
+ },
+ {
+  "name": "A-40-02-1040 SEKTIONER D, E OCH F.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-02-1040-sektioner-d-e-och-f"
+ },
+ {
+  "name": "A-40-02-1050 SEKTIONER G OCH H.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-02-1050-sektioner-g-och-h"
+ },
+ {
+  "name": "A-40-03-1010 FASAD F1 MOT VÄSTER.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-03-1010-fasad-f1-mot-vaster"
+ },
+ {
+  "name": "A-40-03-1020 FASAD F2 MOT SÖDER OCH F4 MOT NORR.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-03-1020-fasad-f2-mot-soder-och-f4-m"
+ },
+ {
+  "name": "A-40-03-1030 FASAD F3 MOT ÖSTER.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-40-03-1030-fasad-f3-mot-oster"
+ },
+ {
+  "name": "A-42-4-1001 GLASPARTIER UTVÄNDIG DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-42-4-1001-glaspartier-utvandig-del-1"
+ },
+ {
+  "name": "A-42-4-1002 GLASPARTIER UTVÄNDIG DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-42-4-1002-glaspartier-utvandig-del-2"
+ },
+ {
+  "name": "A-42-4-1003 ENTRÉPORTAL.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-42-4-1003-entreportal-volvo"
+ },
+ {
+  "name": "A-42-5-1001 STÅLDÖRRAR UTVÄNDIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-42-5-1001-staldorrar-utvandig"
+ },
+ {
+  "name": "A-42-5-1002 PORT UTVÄNDIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-42-5-1002-port-utvandig"
+ },
+ {
+  "name": "A-42-5-1003 METALLFÖNSTER I FASAD.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-42-5-1003-metallfonster-i-fasad"
+ },
+ {
+  "name": "A-43-01-1101 INNERTAK VERKSTAD.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-01-1101-innertak-verkstad"
+ },
+ {
+  "name": "A-43-4-1001 VERKSTAD VÄGGUPPSTÄLLNNINGAR ÖVERSIKT.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-4-1001-verkstad-vagguppstallnningar"
+ },
+ {
+  "name": "A-43-4-1002 VERKSTAD VÄGGUPPSTÄLLNNINGAR.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-4-1002-verkstad-vagguppstallnningar"
+ },
+ {
+  "name": "A-43-4-1003 VERKSTAD VÄGGABSORBENTER DEL 1.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-4-1003-verkstad-vaggabsorbenter-del"
+ },
+ {
+  "name": "A-43-4-1004 VERKSTAD VÄGGABSORBENTER DEL 2.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-4-1004-verkstad-vaggabsorbenter-del"
+ },
+ {
+  "name": "A-43-5-1001 GLASPARTIER TRÄ INVÄNDIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-5-1001-glaspartier-tra-invandig"
+ },
+ {
+  "name": "A-43-5-1002 TRÄDÖRRAR INVÄNDIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-5-1002-tradorrar-invandig"
+ },
+ {
+  "name": "A-43-5-1003 STÅLDÖRRAR INVÄNDIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-5-1003-staldorrar-invandig"
+ },
+ {
+  "name": "A-43-5-1004 PORT INVÄNDIG.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-43-5-1004-port-invandig"
+ },
+ {
+  "name": "A-46-4-1001 VÅTRUMSUPPSTÄLLNINGAR.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-46-4-1001-vatrumsuppstallningar-volvo"
+ },
+ {
+  "name": "A-46-4-1010 PENTRYUPPSTÄLLNING.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-46-4-1010-pentryuppstallning"
+ },
+ {
+  "name": "A-48-1-01-1000 NYCKELTALSYTOR.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-01-1000-nyckeltalsytor"
+ },
+ {
+  "name": "A-48-1-02-1100 MELLANVÄGGSTYPER BOTTEN- OCH KÄLLARPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-02-1100-mellanvaggstyper-botten-o"
+ },
+ {
+  "name": "A-48-1-02-1110 MELLANVÄGGSTYPER ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-02-1110-mellanvaggstyper-overplan"
+ },
+ {
+  "name": "A-48-1-03-1100 INNERTAKSTYPER BOTTENPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-03-1100-innertakstyper-bottenplan"
+ },
+ {
+  "name": "A-48-1-03-1110 INNERTAKSTYPER ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-03-1110-innertakstyper-overplan"
+ },
+ {
+  "name": "A-48-1-04-1100 GOLVBELÄGGNING BOTTENPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-04-1100-golvbelaggning-bottenplan"
+ },
+ {
+  "name": "A-48-1-04-1110 GOLVBELÄGGNING ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-04-1110-golvbelaggning-overplan"
+ },
+ {
+  "name": "A-48-1-05-1100 DÖRR- OCH FÖNSTERTYPER BOTTEN- OCH KÄLLARPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-05-1100-dorr-och-fonstertyper-bot"
+ },
+ {
+  "name": "A-48-1-05-1110 DÖRR- OCH FÖNSTERTYPER ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-05-1110-dorr-och-fonstertyper-ove"
+ },
+ {
+  "name": "A-48-1-06-1102 YTSKIKT OCH FÄRGER VÄGGFÄRG BOTTENPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-06-1102-ytskikt-och-farger-vaggfa"
+ },
+ {
+  "name": "A-48-1-06-1111 YTSKIKT OCH FÄRGER GOLV ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-06-1111-ytskikt-och-farger-golv-o"
+ },
+ {
+  "name": "A-48-1-06-1112 YTSKIKT OCH FÄRGER VÄGGFÄRG ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-48-1-06-1112-ytskikt-och-farger-vaggfa"
+ },
+ {
+  "name": "A-99-1-1100 BRANDRITNINGAR BOTTEN- OCH KÄLLARPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-99-1-1100-brandritningar-botten-och-ka"
+ },
+ {
+  "name": "A-99-1-1110 BRANDRITNINGAR ÖVERPLAN.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-99-1-1110-brandritningar-overplan"
+ },
+ {
+  "name": "A-99-2-1000 BRANDRITNINGAR 3D SEKTIONER.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-99-2-1000-brandritningar-3d-sektioner"
+ },
+ {
+  "name": "A-FM-101 FÄRG-OCH MATERIALBESKRIVNING.pdf",
+  "folder": "A",
+  "pages": 22,
+  "doc": "a-a-fm-101-farg-och-materialbeskrivning"
+ },
+ {
+  "name": "A-HF-101 HANDLINGSFÖRTECKNING.pdf",
+  "folder": "A",
+  "pages": 3,
+  "doc": "a-a-hf-101-handlingsforteckning"
+ },
+ {
+  "name": "A-PM-02 ÄNDRINGS_PM_02.pdf",
+  "folder": "A",
+  "pages": 1,
+  "doc": "a-a-pm-02-andrings-pm-02"
+ },
+ {
+  "name": "A-RB-101 RUMSBESKRIVNING.pdf",
+  "folder": "A",
+  "pages": 163,
+  "doc": "a-a-rb-101-rumsbeskrivning"
+ },
+ {
+  "name": "AF-del Bilhallen Kolven (250519).pdf",
+  "folder": "",
+  "pages": 26,
+  "doc": "af"
+ },
+ {
+  "name": "E-60-4-01.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-60-4-01"
+ },
+ {
+  "name": "E-61-01-1100.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-61-01-1100"
+ },
+ {
+  "name": "E-61-01-1110.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-61-01-1110"
+ },
+ {
+  "name": "E-63-01-1090.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63-01-1090"
+ },
+ {
+  "name": "E-63-01-1100.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63-01-1100"
+ },
+ {
+  "name": "E-63-01-1110.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63-01-1110"
+ },
+ {
+  "name": "E-63-8-01.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63-8-01"
+ },
+ {
+  "name": "E-63F-01-1090.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63f-01-1090"
+ },
+ {
+  "name": "E-63F-01-1100.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63f-01-1100"
+ },
+ {
+  "name": "E-63F-01-1110.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-63f-01-1110"
+ },
+ {
+  "name": "E-64-01-1100.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "e-64-01-1100"
+ },
+ {
+  "name": "E-BSK.pdf",
+  "folder": "EL",
+  "pages": 28,
+  "doc": "bsk"
+ },
+ {
+  "name": "E-Bilaga 1.pdf",
+  "folder": "EL",
+  "pages": 9,
+  "doc": "bil1"
+ },
+ {
+  "name": "E-Bilaga 2.pdf",
+  "folder": "EL",
+  "pages": 9,
+  "doc": "bil2"
+ },
+ {
+  "name": "E-HF.pdf",
+  "folder": "EL",
+  "pages": 1,
+  "doc": "hf"
+ },
+ {
+  "name": "Anbudsformulär Bilhallen Kolven (250519).xlsx",
+  "folder": "Övriga handlingar",
+  "pages": 1,
+  "doc": "form"
+ },
+ {
+  "name": "Bilhallen Kolven Brandskyddsbeskrivning FU (1).pdf",
+  "folder": "Övriga handlingar",
+  "pages": 24,
+  "doc": "bsb"
+ },
+ {
+  "name": "Definition av områden - Bilhallen Kolven (250519).pdf",
+  "folder": "Övriga handlingar",
+  "pages": 1,
+  "doc": "omr"
+ },
+ {
+  "name": "Miljö- Och materialinventering Bilhallen Kolven.pdf",
+  "folder": "Övriga handlingar",
+  "pages": 17,
+  "doc": "miljo"
+ },
+ {
+  "name": "Utkast etappindelning - Bilhallen Kolven (250519).pdf",
+  "folder": "Övriga handlingar",
+  "pages": 8,
+  "doc": "etapp"
+ }
+]

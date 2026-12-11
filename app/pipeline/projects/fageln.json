@@ -1,0 +1,46 @@
+{
+ "id": "fageln",
+ "root": "/Users/ibrahimasfadai/estim-os-data/projects/brf-karolinagarden",
+ "docs": [
+  {
+   "id": "besk",
+   "src": "estimate/BRF Karolinagården.docx",
+   "name": "Offertbeskrivning",
+   "short": "Beskrivning",
+   "group": "Beskrivning",
+   "view": "page",
+   "pages": 2,
+   "relevant": true
+  },
+  {
+   "id": "mat",
+   "src": "estimate/Offert nr 198.pdf",
+   "name": "Materiallista 198",
+   "short": "Materiallista",
+   "group": "Beskrivning",
+   "view": "page",
+   "pages": 1,
+   "relevant": true
+  },
+  {
+   "id": "witty",
+   "src": "other/Witty Pro.pdf",
+   "name": "Produktblad Witty Pro",
+   "short": "Witty Pro",
+   "group": "Produktblad",
+   "view": "page",
+   "pages": 2,
+   "relevant": true
+  },
+  {
+   "id": "pole",
+   "src": "other/Produktblad Polebox270.pdf",
+   "name": "Produktblad Polebox 270",
+   "short": "Polebox 270",
+   "group": "Produktblad",
+   "view": "page",
+   "pages": 1,
+   "relevant": true
+  }
+ ]
+}

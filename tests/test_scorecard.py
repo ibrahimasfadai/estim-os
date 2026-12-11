@@ -37,9 +37,11 @@ TAKEN, OPEN = ONE, [(1, "Lastbalansering ingår")]
 ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 takes it, its places) per entry
 
 
-def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()) -> Path:
+def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(),
+             qty="Plan 2, källare", labels=None) -> Path:
     """A finished run of the invented tender, 19 h in 2 posts. Post 1.1, 6 st, cites the (page, quote) places in cites,
-    by default page 1 line 1, and takes its quantity from page 2 line 0. The list has an entry K1, K2 ... per item of
+    by default page 1 line 1, and takes its quantity from the quote qty on page 2, by default line 0. Page 2 is a
+    drawing when labels is its label index. The list has an entry K1, K2 ... per item of
     entries; by default K1 cites page 1 line 1 and the outline row of post 1.1 takes it, and K2 cites page 1 line 2
     and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1 line 2 again, are cited by nothing.
     The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit, has two quotes the check step drops,
@@ -52,12 +54,16 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
              "outline": [{"nr": "1.1", "krav": [f"K{n}" for n, (_, taken, _) in enumerate(entries, 1) if taken]}],
              "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 2.5, "lvl": "B",
                         "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": p, "q": c} for p, c in cites],
-                        "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}]},
+                        "qtyRefs": [{"d": "D1", "p": 2, "q": qty}]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
                         "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
     bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00")
     run = runs / "brf-test" / run_id
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
+    intake = json.loads(json.dumps(INTAKE))
+    if labels is not None:
+        intake["files"][0]["pages"][1].update(drawing=True, labels=labels)
+    (run / "intake.json").write_text(json.dumps(intake))
     (run / "b" / "lines" / "D1.json").write_text(json.dumps(LINES))
     (run / "bundle.json").write_text(json.dumps(bundle))
     (run / "report.json").write_text(json.dumps(checked))
@@ -65,8 +71,9 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()):
-    run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside)
+              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None):
+    run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
+                   labels=index)
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
@@ -367,3 +374,37 @@ def test_one_run_says_1_run(tmp_path):
     out = scorecard(tmp_path, {})
     assert [cell(out, k) for k in ("runs compared", ALL)] == ["1", "1 run"]
 
+
+
+# ---- what code counts on a drawing ----
+
+SPOTS = [[10, 20], [30, 20], [50, 20]]
+
+
+@pytest.mark.parametrize(("qty", "index", "row"), [
+    pytest.param("Plan 2, källare", None, ("0", "0", "0"), id="a page that is no drawing"),
+    pytest.param("källare", {}, ("1", "0", "0"), id="a drawing without labels has no count"),
+    pytest.param("källare", {"källare": SPOTS}, ("1", "1", "1"), id="a quote that is one label counts its hits"),
+    pytest.param("källare", {"källare": SPOTS * 2}, ("1", "1", "0"), id="hits equal to the quantity agree"),
+    pytest.param("Plan 2, källare", {"källare": SPOTS}, ("1", "0", "0"), id="a quote of more than a label"),
+])
+def test_code_counts_the_label_a_drawing_line_quotes(tmp_path, qty, index, row):
+    """Post 1.1 is 6 st and takes its quantity from page 2."""
+    out = scorecard(tmp_path, {}, qty=qty, index=index)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (cell(out, "drawing lines"), cell(out, "drawing lines code counts"),
+            cell(out, "drawing lines code differs")) == row
+    listed = "1.1 code 3, result 6" if row[2] == "1" else "none"
+    assert f"brf-test: drawing lines where code's count differs from the result's: {listed}" in out.stdout
+
+
+@pytest.mark.parametrize(("count", "index", "says"), [
+    pytest.param(3, {"källare": SPOTS}, "code 3 agrees with the offer", id="offer"),
+    pytest.param(4, {"källare": SPOTS * 2}, "code 6 agrees with the result", id="result"),
+    pytest.param(4, {"källare": SPOTS}, "code 3 agrees with neither", id="neither"),
+    pytest.param(4, {}, "code has no count", id="no count"),
+])
+def test_an_offer_row_that_is_off_shows_what_code_counts(tmp_path, count, index, says):
+    key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}     # post 1.1 is 6 st
+    out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare", index=index)
+    assert f"brf-test: offer row r1 off: offer {count}, result 6 (1.1), {says}" in out.stdout

@@ -60,7 +60,7 @@ Nine findings shape the advice below:
 
    - The same 2.44 Mkr of contractor-added rows repeats in every option.
 
-6. **The real engine output for Venus is not demo-safe.** File: `/Users/ibrahimasfadai/Documents/estim-v2/workspace/private/runs/venus_dev_2/estimate.json` and `gate.json`.
+6. **The real engine output for Venus is not demo-safe.** File: `runs/venus_dev_2/estimate.json` and `gate.json` in the owner's private files (outside git).
    - The gate has `pass:false` (identities "I4 1, I7 3"; I10b 143).
    - Package P10 has **negative hours** (−176.8 h in O3).
    - O5, O6 and O5+O6 have the identical total 6 182 673 kr.

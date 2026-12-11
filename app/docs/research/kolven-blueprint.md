@@ -303,7 +303,7 @@ Grid labels (1–17 top and bottom, letters on the left) are excluded from the c
 - **Antagen** = assumed.
 
 **Norm sources:**
-- **V** = Volt calc `/Users/ibrahimasfadai/Documents/estim-v2/workspace/private/pricebook/kalkyl.txt`, with per-unit values normalised in `…/pricebook/wikells-contractor-v1.json`:
+- **V** = Volt calc `pricebook/kalkyl.txt` in the owner's private files (outside git), with per-unit values normalised in `…/pricebook/wikells-contractor-v1.json`:
   - Armatur 0.32–0.41 h (l.126, 267, 304, 178)
   - Downlight dali 0.93 (l.352)
   - Uttag 2-v kapslat 0.68 (l.167), utanpål. 0.81 (l.274), CEE 16 A 1.10 (l.168)

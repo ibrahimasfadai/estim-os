@@ -1,5 +1,5 @@
 """Estim pipeline: code prepares the tender, Gemini reads it in bounded pieces, code verifies every quote.
-See README.md for the run folder."""
+See pipeline/README.md for the run folder."""
 import json
 import os
 from pathlib import Path

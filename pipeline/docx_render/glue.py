@@ -1,5 +1,5 @@
-"""Two helpers the renderer imports from elsewhere in estim-os, copied verbatim: _pct from estim_os/v2/bundle.py and
-word_pages from estim_os/estimate/run.py (estim-os commit eb31468a)."""
+"""Two helpers the renderer imports from elsewhere in the earlier engine repository, copied verbatim: _pct from
+estim_os/v2/bundle.py and word_pages from estim_os/estimate/run.py (commit eb31468a)."""
 from typing import List
 
 

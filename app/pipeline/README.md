@@ -7,7 +7,7 @@ unless `--force` is given. Steps run in parallel worker processes (`ESTIM_WORKER
 ## Setup
 
 ```sh
-PY="/Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-os/.venv/bin/python -I"
+PY="python3 -I"    # a Python with the requirements below
 ```
 
 Requirements: Pillow (webp), pypdfium2, openpyxl, python-docx, poppler (`pdftotext`). No numpy.

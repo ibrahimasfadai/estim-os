@@ -1,4 +1,4 @@
-"""Serve each project's pinned run to the app and keep the estimator's changes (see README.md, Serve).
+"""Serve each project's pinned run to the app and keep the estimator's changes (see api/README.md).
 
 Run: .venv/bin/python -I api/serve.py [--runs runs] [--state state] [--port 8787] [--host 127.0.0.1]
      .venv/bin/python -I api/serve.py pin <slug> <run_id>

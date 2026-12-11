@@ -58,7 +58,7 @@ Step 0 of execution copies all five into `docs/research/`. They are the source o
 
 ## Architecture
 **Stack and folders**
-- Repo `~/Documents/estim-v2/workspace/estim-demo`, pushed to `Estim-se/estim-demo` (private).
+- Repo `Estim-se/estim-demo` (private), now the folder `app/` of estim-os.
 - Vite + React + TS on bun, react-router, zustand (persist), lucide-react (stroke 1.6).
 - Outfit, self-hosted via `@fontsource-variable/outfit` plus a TTF for the PDF export.
 - Nothing loads from a third-party origin, so the build works offline.

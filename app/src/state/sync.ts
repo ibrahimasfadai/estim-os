@@ -1,6 +1,6 @@
 /**
  * With the backend (VITE_ESTIM_API), every estimator change goes to POST /api/projects/<id>/changes, one change per key
- * (estim-pipeline README, Serve). A change waits in the outbox, kept in localStorage, until the server has stored it.
+ * (api/README.md). A change waits in the outbox, kept in localStorage, until the server has stored it.
  * The server keys changes by id, so a retry with the same id stores nothing twice.
  */
 import { create } from 'zustand'

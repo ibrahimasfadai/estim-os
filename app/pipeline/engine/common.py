@@ -1,5 +1,5 @@
-"""Shared helpers for the data pipeline. Run with the estim-os venv:
-   /Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-os/.venv/bin/python -I pipeline/engine/<script>.py <project>
+"""Shared helpers for the data pipeline. Run with a Python that has the requirements in pipeline/README.md:
+   python3 -I pipeline/engine/<script>.py <project>
 Inputs are read-only (estim-os-data). Outputs go to public/b/<project>/ and src/projects/<project>/gen/.
 Real names live only in $ESTIM_PRIVATE (default ~/estim-demo-private), never in this repo."""
 import json, os, re, subprocess
@@ -44,7 +44,6 @@ def apply_rules(text: str, rules: list[dict], doc: str | None = None, page: int 
 
 # ---- added by the pipeline agent -------------------------------------------------------------
 import fnmatch, sys
-PY = '/Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-os/.venv/bin/python'
 WORKERS = int(os.environ.get('ESTIM_WORKERS', '5'))
 FONT_REG = '/System/Library/Fonts/Supplemental/Arial.ttf'
 FONT_BOLD = '/System/Library/Fonts/Supplemental/Arial Bold.ttf'

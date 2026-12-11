@@ -1,4 +1,4 @@
-"""One tender, end to end: answer-key guard, intake, read, check -> runs/<slug>/<run_id>/ (see README.md).
+"""One tender, end to end: answer-key guard, intake, read, check -> runs/<slug>/<run_id>/ (see pipeline/README.md).
 
 Run: .venv/bin/python -I pipeline/run.py <tender dir> <slug> [--run-id ID] [--fresh] [--mask-amounts]
 Without --run-id a new run starts. With it, the run continues where it stopped: intake and every step whose call

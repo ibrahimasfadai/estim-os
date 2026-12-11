@@ -87,7 +87,7 @@ That is 83 PDF pages plus 2 Excel files, which matches the prototype's "83 sidor
 - Unscaled, all posts total 4,985 h, and the headline figure (which leaves out the missing-quantity posts) is 4,829 h. So the multiplier was not needed to reach 5,000 h; it was probably tuned to the 7.7 Mkr figure.
 - It also breaks a document fact: 9.8 shows 4.77 h, but the el-beskrivning (YKB.6) says "Beräknad tidsåtgång 4 timmar".
 
-**References.** The Sektionsdata file at `/Users/ibrahimasfadai/Documents/estim-v2/workspace/private/pricebook/kalkyl.txt` is byte-identical to the text of `/Users/ibrahimasfadai/estim-os-data/projects/lss-vallentuna-berga/estimate/Kalkyl Wikells.pdf` (Sektionsdata webb 2026.10, 10 pages). Its per-item hours are also in `…/pricebook/wikells-contractor-v1.json`.
+**References.** The Sektionsdata file `pricebook/kalkyl.txt` in the owner's private files (outside git) is byte-identical to the text of `/Users/ibrahimasfadai/estim-os-data/projects/lss-vallentuna-berga/estimate/Kalkyl Wikells.pdf` (Sektionsdata webb 2026.10, 10 pages). Its per-item hours are also in `…/pricebook/wikells-contractor-v1.json`.
 - **Room types (new build):** Kök (mindre) 4.002 = 15.85 h · WC/Dusch med plats för tvättmaskin 4.010 = 17.52 h (the same code is costed at 9.27 h in the service-flat block) · Sovrum 4.013 = 6.09 · Vardagsrum 4.015 = 9.52 · Balkong 4.017 = 3.69 · Hall (mindre) 4.019 = 4.96 · Mediacentral 16.013 = 17.21 (0.6 per flat). "2 rum och kök" = 67.95 h, or 57.63 h without the media central.
 - **Items (hours each):**
   - Outlets: Uttag 2-vägs Srl 0.65 (13.112) / 0.92 (15.114) / 1.05 (13.116) · Uttag 1-vägs +1,0 Srl 0.80 · utanpåliggande 1-vägs 0.54 / 2-vägs 0.81 · Uttag kapslat 0.68 · CEE 16A utanpål. 1.10 · Strömställare + uttag 1.46 · Vipptryckknapp 0.53.
@@ -332,7 +332,7 @@ The `krav` list has 23 requirements with % rectangles measured on a docx render.
 - `cwebp` 1.6.0.
 - **Not installed:** mutool, qpdf, ImageMagick (magick/convert/identify), avifenc, soffice/LibreOffice, tesseract, gs, rsvg-convert, svgo.
 - **System python3 3.14.6** (and 3.10, 3.12, `/usr/bin/python3`) has none of fitz/PyMuPDF, pdfplumber, pypdf, pdfminer, openpyxl, Pillow, docx or pandas.
-- **The venv `/Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-os/.venv`** (Python 3.14.6) has openpyxl 3.1.5, Pillow 13.0.0 (WebP and AVIF), python-docx 1.2.0, lxml 6.2.1 and **pypdfium2 5.15.2** (another way to render). It has no fitz, pdfplumber or pypdf.
+- **The earlier engine repository's venv** (Python 3.14.6) has openpyxl 3.1.5, Pillow 13.0.0 (WebP and AVIF), python-docx 1.2.0, lxml 6.2.1 and **pypdfium2 5.15.2** (another way to render). It has no fitz, pdfplumber or pypdf.
 - node v26.0.0, bun 1.4.5, npx 11.12.1, uv 0.11.23.
 - **docx/xlsx rendering:** no LibreOffice. You can use Pages.app or Numbers.app to export PDF via AppleScript, `textutil` (docx → txt/html), `qlmanage -t` (first-page thumbnail only), and `sips`. Chrome is installed.
 

@@ -1,115 +1,88 @@
-# estim-pipeline
+# estim-os
 
-Step 1 of the small pipeline. Code prepares the tender files. Gemini reads the whole tender and answers in bounded
-pieces. Code verifies every quote and gives it a position on the page.
+Estim reads Swedish electrical tenders and drafts an estimator's calculation basis with a clickable source for every
+item. The pipeline reads a tender and writes a run folder. The API serves stored runs to the app and keeps the
+estimator's changes. The app shows the result and every source.
 
-## Run a tender
+## Layout
 
-Run each command from this folder with this folder's own environment (`python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt`):
-
-```
-.venv/bin/python -I run.py ~/estim-os-data/projects/hagadalsskolan-uppsala/tender hagadalsskolan-uppsala
-.venv/bin/python -I run.py ~/estim-os-data/projects/brf-karolinagarden/tender brf-karolinagarden --mask-amounts
-```
-
-Each command starts a new run in `runs/<slug>/<run_id>/`. To continue a stopped run, or to rerun a finished one,
-repeat the same command with `--run-id <run_id>`. A step whose call record exists is not asked again, so a finished
-run makes no model request and writes the same `bundle.json`. Add `--fresh` to redo intake and ask every step
-again. The old records move to `calls-<time>/`.
-
-`--mask-amounts` is for evaluation on `brf-karolinagarden` only. Its input document carries the firm's own prices.
-
-The key is `GEMINI_API_KEY` from the environment or from `.env` in this folder (not in git). Every request appends its cost to
-`runs/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
-
-## Steps
-
-1. Guard. Before anything is read, `run.py` hashes every file in the folder and in its zips. If one matches a
-   `role: "estimate"` entry in `~/estim-os-data/MANIFEST.json` (`--keys`), the run is refused.
-2. Intake (`estim_pipeline/intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer,
-   rotation applied. DOCX pages come from the renderer copied from estim-os (`estim_pipeline/docx_render/`, see
-   `VENDORED.md`). If that renderer fails on a file, the text is stacked on plain pages and the manifest marks the
-   doc `"approx": true`.
-3. Read (`estim_pipeline/read.py`). Every request carries the instructions, the contract `estim_pipeline/bundle.ts`
-   and the whole tender, in that order and byte for byte the same. The frame request also writes the outline, the list of every post as `{nr, sec, name}`, so the parallel
-   section requests cannot both write the same work. The requests are the frame, then the posts of
-   each section in parallel, then two review requests in parallel. An answer that ends with a finish reason other
-   than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and stops the run.
-4. Check (`estim_pipeline/check.py`). `resolve_quote` is a port of `resolveQuote` in
-   `estim-demo/src/lib/refs.ts`. Each ref is resolved against this run's `b/lines/`. A quote found on another page
-   of the same doc moves there. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays.
-   Hours are `q * t`, and a `%` post takes its rate of the hours before it. Nothing here fails a run.
-
-## Run folder
-
-| Path | Content |
+| Path | What it holds |
 | --- | --- |
-| `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
-| `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, and per page `w`, `h`, `text`, `duplicate_of`, `drawing`, `labels` |
-| `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
-| `b/manifest.json` | `Manifest` |
-| `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
-| `calls/<nn>-<step>.json` | one model request: step, model, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
-| `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests |
+| `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
+| `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
+| `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
+| `eval/` | `scorecard.py`, `typecheck.py`, `jobs.json` |
+| `tests/` | the Python tests |
+| `setup`, `dev` | the commands below |
+| `.github/workflows/check.yml` | the check on every pull request |
 
-## Serve
+## Commands
 
 ```
-.venv/bin/python -I serve.py [--runs runs] [--state state] [--port 8787]
-.venv/bin/python -I serve.py pin <slug> <run_id>
+./setup                                                   # once, and after a dependency changes
+./dev                                                     # the API on your data and the app, until Ctrl-C
+.venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
 
-`serve.py` gives the app one pinned run per project and keeps the estimator's changes. The first time it sees a
-project, it pins the latest finished run, the one with `bundle.json` and `report.json`. `pin` shows another finished
-run from then on. The server sends the stored files as they are and computes nothing.
+`./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements-dev.txt`, installs the app's packages and
+the browser for the app's e2e tests.
 
-| Request | Answer |
-| --- | --- |
-| `GET /api/projects` | one entry per project with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes` |
-| `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
-| `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
-| `GET /api/projects/<slug>/state` | `{run_id, state}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`. |
-| `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, who?}`. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
-| `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
+`./dev` starts the API on `$ESTIM_DATA` and the app with `VITE_ESTIM_API` pointing at it, then prints the address
+to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 5173) change the ports.
 
-`kind` is `override`, `settings`, `reviewed`, `pageReviewed`, `accepted`, `anbud`, `checklist` or `note`. `id` is a
-uuid that the client makes, so a retry stores nothing twice. `value: null` clears `key`. An `override` value
-`{q?, t?}` merges like `setOverride` in `estim-demo/src/state/store.ts`. A field set to `null` is removed, and an
-override with no field left is cleared. An `override` or a `note` on a post nr keeps a copy of that post (`nr`,
-`name`, `sec`, `lvl`, `q`, `unit`, `t`), so the log reads without the bundle.
+A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 
-Changes live in `state/estim.db`, which is SQLite and not in git. The table `changes` has one row per change with
-the server time `at`, and no row is updated or deleted. The table `pins` holds the pinned run of each project.
+```
+.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/hagadalsskolan-uppsala/tender hagadalsskolan-uppsala
+```
 
-The server has two limits:
+It writes `$ESTIM_DATA/runs/<slug>/<run_id>/`. Repeat it with `--run-id <run_id>` to continue a stopped run; a
+finished run makes no model request. See `pipeline/README.md` for every flag and the run folder.
 
-- It binds 127.0.0.1 and answers only requests addressed to `localhost` or `127.0.0.1`. CORS allows the origins
-  `http://localhost:*` and `http://127.0.0.1:*`, and a POST from any other origin gets 403. `--host` serves firm data
-  without login to anyone who reaches the port, and the server prints a warning.
-- Changes belong to the run they were made on. After `pin`, the new run starts with no changes, and the old changes
-  stay in the log with their own `run_id`.
+## Data
 
-## Contract
+Data is not code. Tenders, results, the change log and the key live in `$ESTIM_DATA`, default `~/estim-os-data`,
+never in this repository:
 
-`estim_pipeline/bundle.ts` is `estim-demo/src/types/bundle.ts` with `ProjectId = string`. The demo types
-`ProjectId` as its three demo names, so a bundle with a real slug needs that change in the demo. Check bundles with
-`eval/typecheck.py <bundle.json>`.
+| Path in `$ESTIM_DATA` | Written by | Read by |
+| --- | --- | --- |
+| `projects/<slug>/tender/` | you | `pipeline/run.py` |
+| `projects/<slug>/estimate/` (answer keys) | you | `eval/scorecard.py` only |
+| `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
+| `.env` with `GEMINI_API_KEY` | you | `pipeline/read.py`, when the variable is not set in the environment |
+| `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
+| `state/estim.db` | `api/serve.py` (`--state`) | `api/serve.py` |
 
-## Context caching
+The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
+nothing to check, and the run goes on.
 
-Gemini 4 models do not support explicit context caches. The API answers
-`Explicit caching is not supported for models/gemini-4-neon.` The shared part of every request comes first and is
-identical, so implicit caching can serve it. Each call record shows `usage.cached`, and cached tokens are priced
-at the cached rate.
+## Boundary
+
+The run folder is the only thing `pipeline/` and `api/` share. No file under `api/` imports `pipeline`, and no file
+under `pipeline/` imports `api`; `tests/test_boundary.py` fails otherwise.
+
+The result format is defined once, in `app/src/types/bundle.ts`. The reading prompt sends that file to the model,
+and `eval/typecheck.py` checks bundles against it with the app's `tsc`.
+
+## Check
+
+Every pull request runs `.github/workflows/check.yml` with no private data and no key. The same commands, locally:
+
+```
+.venv/bin/python -I -m pytest -q -p no:cacheprovider tests
+cd app && bun run typecheck && bun run test && bun run validate && bun run e2e:live
+```
+
+The Python tests build their own invented tenders. `e2e:live` starts its own API on the invented runs in
+`app/e2e-live/runs`.
 
 ## Evaluate
 
 ```
 .venv/bin/python -I eval/scorecard.py
-.venv/bin/python -I -m pytest -q -p no:cacheprovider tests
+.venv/bin/python -I eval/typecheck.py ~/estim-os-data/runs/<slug>/<run_id>/bundle.json
 ```
 
-`eval/scorecard.py` prints one table over the latest run of each job in `eval/jobs.json`. For Hågadalsskolan it
-compares the luminaire counts per designation with the firm's offer, which it parses when it runs. Only the
-scorecard reads an answer key.
+`eval/scorecard.py` prints one table over the latest run of each job in `eval/jobs.json`, whose paths are relative
+to `$ESTIM_DATA`. For Hågadalsskolan it compares the luminaire counts per designation with the firm's offer, which
+it parses when it runs. Only the scorecard reads an answer key.

@@ -555,7 +555,7 @@ The old questions about A-ritningar, T1 and spis are deleted; the documents answ
 
 ### Critical files for implementation
 - /Users/ibrahimasfadai/.claude/projects/-Users-ibrahimasfadai-Documents-estim-v2-workspace/78f7efb7-018f-4b25-84bb-616283c9276b/tool-results/b55yg9kvn.txt (Kolven blueprint: boxes, counts, masking coordinates)
-- /Users/ibrahimasfadai/Documents/estim-v2/workspace/private/pricebook/wikells-contractor-v1.json (Sektionsdata codes and h/enh for the chips)
+- pricebook/wikells-contractor-v1.json in the owner's private files, outside git (Sektionsdata codes and h/enh for the chips)
 - /private/tmp/claude-501/s/897359175604/scratchpad/art/data.json (Ekorren obj/tid/refs to rebuild and anonymise)
 - /private/tmp/claude-501/s/897359175604/scratchpad/claude-0/a/00000000-0000-0000-0000-000000000000/scratchpad/artifact-files/34025e96-73d4-4a22-9c6e-410fcbeb7b2b/project/Main.dc.html (prototype posts, copy and logic to port)
 - /Users/ibrahimasfadai/estim-os-data/projects/bilia-sodertalje/tender/EL/E-63F-01-1100.pdf (the drawing-viewer sheet)

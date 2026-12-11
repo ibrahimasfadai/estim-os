@@ -1,5 +1,5 @@
 """The API's store: one pinned run per project and an append-only log of the estimator's changes in SQLite.
-See README.md, Serve."""
+See api/README.md."""
 import json
 import math
 import os

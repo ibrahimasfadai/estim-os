@@ -235,7 +235,7 @@ Sources: see sections 1 and 2.
 - Number of units "Finns ej i IFC" for EL objects. https://vpp.sbuf.se/Public/Documents/ProjectDocuments/c576445e-8a7f-40f8-a3ee-cac208d1a6e3/WebPublishings/5%20Virtuella%20installationer-information%20till%20kalkyl-El%20tele.pdf
 - Renovation (stambyte) and charging-station tenders usually have only PDF drawings, or none. INFERRED.
 
-**The data already supports it:** the engine's drawing evidence carries document ID, page, bounding box and legend reference (`/Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-os/contracts/estimate.schema.json`, lines 44–71). Overlays can be drawn directly from it.
+**The data already supports it:** the engine's drawing evidence carries document ID, page, bounding box and legend reference (`contracts/estimate.schema.json` in the earlier engine repository, lines 44–71). Overlays can be drawn directly from it.
 
 **Minimum version that would impress tomorrow:**
 1. Pre-rendered PNGs of 1–3 E-sheets per demo project. Make them clickable from the kalkyl row.

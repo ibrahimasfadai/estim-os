@@ -238,8 +238,8 @@ vercel domains add demo.estim.digital --scope nest-swe-ab
 - **The pipeline is the critical path.** The data agents need pages and lines within 2 h. P delivers pages and lines for all three projects first, then tiles and symbols.
 
 ### Critical Files for Implementation
-- /Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-demo/src/types/bundle.ts (new: the fixed contract)
-- /Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-demo/src/lib/calc.ts (new: port of `calcFor`, prototype lines 1693–1760)
-- /Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-demo/src/viewers/DeepZoomView.tsx (new)
-- /Users/ibrahimasfadai/Documents/estim-v2/workspace/estim-demo/pipeline/engine/redact.py (new)
+- app/src/types/bundle.ts (new: the fixed contract)
+- app/src/lib/calc.ts (new: port of `calcFor`, prototype lines 1693–1760)
+- app/src/viewers/DeepZoomView.tsx (new)
+- app/pipeline/engine/redact.py (new)
 - /private/tmp/claude-501/s/897359175604/scratchpad/claude-0/a/00000000-0000-0000-0000-000000000000/scratchpad/artifact-files/34025e96-73d4-4a22-9c6e-410fcbeb7b2b/project/Main.dc.html (source; branch lines listed in §2)

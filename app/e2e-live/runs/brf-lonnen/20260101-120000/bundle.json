@@ -1,7 +1,9 @@
 {
   "meta": { "id": "brf-lonnen", "name": "Brf Lönnen – Laddplatser", "client": "Brf Lönnen", "kind": "Laddplatser i garage", "deadline": "2027-02-01", "contract": "Totalentreprenad", "role": "Elentreprenör", "status": "Klar att skicka", "kpi": { "label": "laddplatser", "count": 6 }, "addedAt": "2026-12-01T09:00:00+00:00" },
   "files": [{ "name": "Beskrivning.pdf", "pages": 2, "doc": "D1" }, { "name": "Plan garage.dwg", "pages": 0 }],
-  "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [{ "status": "read", "summary": "Sex laddplatser i garaget." }, { "status": "none", "summary": "" }] }],
+  "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [
+    { "status": "read", "summary": "Sex laddplatser i garaget.", "lines": 6, "used": 4, "by": { "posts": 3, "krav": 4, "flags": 0, "other": 0 }, "open": [{ "l": [4, 5], "text": "Entreprenören ansvarar för att befintlig central kompletteras med jordfelsbrytare typ B." }] },
+    { "status": "none", "summary": "", "lines": 0, "used": 0, "by": { "posts": 0, "krav": 0, "flags": 0, "other": 0 }, "open": [] }] }],
   "unrendered": [{ "label": "DWG", "files": 1, "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen." }],
   "sections": [{ "k": "1", "name": "Laddplatser" }],
   "posts": [

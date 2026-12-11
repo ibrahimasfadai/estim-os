@@ -143,6 +143,29 @@ test('Översikt counts the pages read and the file that was not read', async ({ 
   await expect(page.locator('#ul-unread')).toContainText('DWG')
 })
 
+test('Underlag lists the unread files, then every page with what it gave', async ({ page }) => {
+  await page.goto(`${P}/underlag`)
+  const order = page.locator('[data-testid="ul-unread-row"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
+  await expect(order.first()).toBeVisible()
+  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-row', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
+  await expect(page.getByTestId('ul-unread-row')).toContainText('DWG')
+  const p1 = page.getByTestId('ul-page-D1-1')
+  await expect(p1).toContainText('Sex laddplatser i garaget.')
+  await expect(p1).toContainText('4 av 6')
+  await expect(p1).toContainText('7 citat')
+  await expect(p1).toContainText('poster 3 · krav 4')
+  await expect(p1).toContainText('Kravtext som inte är kopplad')
+  await expect(page.getByTestId('ul-page-D1-2')).toContainText('Ingen text på sidan')
+  await expect(page.getByTestId('ul-page-D1-2')).toContainText('Inga citat')
+
+  // the passage nothing cites opens in the Källpanel, its two lines marked
+  await p1.getByTestId('ul-open').click()
+  const panel = page.getByTestId('kallpanel')
+  await expect(panel).toContainText('Teknisk beskrivning el · sida 1 av 2')
+  await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(2)
+  await expect(panel.getByText('Kravtext', { exact: true })).toBeVisible()
+})
+
 test('every hours total names the post it leaves out', async ({ page }) => {
   const note = 'utan 1 post med okänd mängd'
   await page.goto(`${P}/oversikt`)
@@ -196,4 +219,29 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(again.getByTestId('mo-total')).toContainText('28 h')
   await expect(again.getByTestId('post-1.1')).toContainText('6 st × 2 h = 12 h')
   await fresh.close()
+})
+
+// After the edit test, which expects the log to hold its one change.
+test('"Något saknas" saves a report, from the tab or from a page, and it is listed after a reload', async ({ page }) => {
+  await page.goto(`${P}/underlag`)
+  await page.getByTestId('missing-open').click()
+  await page.getByLabel('Vad saknas?').fill('Ritning över elcentralen saknas')
+  await page.getByRole('button', { name: 'Spara' }).click()
+  await page.getByTestId('ul-page-D1-1').hover()
+  await page.getByTestId('ul-report-D1-1').click()
+  await page.getByLabel('Vad saknas på Beskr. s. 1?').fill('Kabelvägar till laddplatserna')
+  await page.getByRole('button', { name: 'Spara' }).click()
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+
+  const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  expect(log.filter((c) => c.kind === 'missing').map((c) => c.value)).toEqual([
+    { text: 'Ritning över elcentralen saknas' }, { text: 'Kabelvägar till laddplatserna', d: 'D1', p: 1 }])
+
+  await page.reload()
+  const reports = page.getByTestId('missing-report')
+  await expect(reports).toHaveCount(2)
+  await expect(reports.nth(0)).toContainText('Ritning över elcentralen saknas')
+  await expect(reports.nth(0)).toContainText('Hela underlaget')
+  await expect(reports.nth(1)).toContainText('Kabelvägar till laddplatserna')
+  await expect(reports.nth(1)).toContainText('Beskr. s. 1')
 })

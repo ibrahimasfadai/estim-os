@@ -1,0 +1,154 @@
+// Owner: U3. Underlag on a result whose pages code counted (truth.ts hasCoverage): the files that could not be read,
+// then every document page by page with what the page gave, and the estimator's reports of what is missing.
+import { useState } from 'react'
+import type { Doc, PageInfo, ProjectBundle, Ref } from '../../../types/bundle'
+import { useProject } from '../../context'
+import { reportMissing, type Missing } from '../../../state/store'
+import { fmtH, fmtNum, plural } from '../../../lib/format'
+import { StatusGlyph } from '../../../ui/StatusGlyph'
+
+const GRID = '52px minmax(0,1fr) 120px 170px'
+const BY: [keyof NonNullable<PageInfo['by']>, string][] = [['posts', 'poster'], ['krav', 'krav'], ['flags', 'noteringar'], ['other', 'övrigt']]
+const row: React.CSSProperties = { display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'start', padding: '12px 18px', borderBottom: '1px solid var(--row)' }
+const quiet: React.CSSProperties = { fontSize: 13, color: 'var(--ink-2)' }
+const clamp2: React.CSSProperties = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
+
+/** Where a report of something missing was made from: a page, or the whole result. */
+export type At = { d?: string; p?: number }
+export interface DocTotals { d: Doc; n: number; h: number; first: number }
+
+export function Receipt({ b, docs, at, setAt, onOpen }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void }) {
+  const { id, st, doc } = useProject()
+  const reports = Object.entries(st.missing ?? {})
+  const save = (m: Missing) => { reportMissing(id, m); setAt(null) }
+  return (
+    <>
+      {at && !at.d && <MissingForm at={at} onSave={save} onCancel={() => setAt(null)} />}
+      {reports.length > 0 && <>
+        <SubHead id="ul-missing" title="Rapporterat som saknas" count={plural(reports.length, 'rapport', 'rapporter')} />
+        {reports.map(([k, m]) => (
+          <div key={k} data-testid="missing-report" style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr) auto', gap: 10, alignItems: 'baseline', padding: '10px 18px', borderBottom: '1px solid var(--row)', fontSize: 14 }}>
+            <StatusGlyph kind="x" />
+            <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{m.text}</span>
+            {m.d && m.p ? <button className="b" onClick={() => onOpen({ d: m.d!, p: m.p! })} style={{ ...quiet, whiteSpace: 'nowrap' }}>{doc(m.d)?.short ?? m.d} s. {m.p}</button> : <span style={quiet}>Hela underlaget</span>}
+          </div>
+        ))}
+      </>}
+
+      {(b.unrendered ?? []).length > 0 && <div id="ul-unread" style={{ scrollMarginTop: 16 }}>
+        <SubHead title="Filer som inte kunde läsas" count={plural(b.unrendered!.reduce((a, u) => a + u.files, 0), 'fil', 'filer')} />
+        {b.unrendered!.map((u, i) => (
+          <div key={i} data-testid="ul-unread-row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 120px minmax(0,2fr)', gap: 14, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
+            <span style={{ fontSize: 14 }}>{u.label}</span>
+            <span className="num" style={{ fontSize: 13 }}>{plural(u.files, 'fil', 'filer')}</span>
+            <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'center', fontSize: 13 }}><StatusGlyph kind="ring" />{u.note}</span>
+          </div>
+        ))}
+      </div>}
+
+      <div style={{ ...row, padding: '22px 18px 10px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)' }}>
+        <span>Sida</span><span>Innehåll</span><span>Rader kopplade</span><span>Citat</span>
+      </div>
+      {docs.map((t) => (
+        <div key={t.d.id}>
+          <button className="b hov" data-testid={`ul-doc-${t.d.id}`} onClick={() => onOpen({ d: t.d.id, p: t.first })}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 16, width: '100%', padding: '16px 18px 10px', borderBottom: '1px solid var(--row)', background: 'var(--sechead)' }}>
+            <span style={{ minWidth: 0 }}>
+              <span className="ell" style={{ display: 'block', fontSize: 14.5, fontWeight: 500 }} title={t.d.name}>{t.d.name}</span>
+              <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{t.d.type}</span>
+            </span>
+            <span className="num" style={quiet}>{plural(t.d.pages.length, 'sida', 'sidor')} · {plural(t.n, 'post', 'poster')}{t.n ? ` · ${fmtH(t.h)} h` : ''}</span>
+          </button>
+          {t.d.pages.map((pg, i) => (
+            <Page key={i} d={t.d} p={i + 1} pg={pg} onOpen={onOpen} onReport={() => setAt({ d: t.d.id, p: i + 1 })}
+              form={at?.d === t.d.id && at.p === i + 1 ? <MissingForm at={at} onSave={save} onCancel={() => setAt(null)} /> : null} />
+          ))}
+        </div>
+      ))}
+    </>
+  )
+}
+
+function Page({ d, p, pg, onOpen, onReport, form }: { d: Doc; p: number; pg: PageInfo; onOpen: (r: Ref) => void; onReport: () => void; form: React.ReactNode }) {
+  const { doc, target } = useProject()
+  const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
+  const on = target?.d === d.id && target.p === p
+  if (pg.duplicateOf) {
+    const o = pg.duplicateOf
+    return (
+      <div data-testid={`ul-page-${d.id}-${p}`} style={{ ...row, padding: '8px 18px' }}>
+        {num}
+        <button className="b" onClick={() => onOpen({ d: o.d, p: o.p })} style={{ ...quiet, gridColumn: '2 / 5', textAlign: 'left' }}>
+          Samma text som {o.d === d.id ? '' : `${doc(o.d)?.short ?? o.d} `}s. {o.p}, räknas där
+        </button>
+      </div>
+    )
+  }
+  const lines = pg.lines ?? 0, used = pg.used ?? 0, open = pg.open ?? []
+  const by = BY.filter(([k]) => pg.by?.[k])
+  const quotes = by.reduce((a, [k]) => a + (pg.by?.[k] ?? 0), 0)
+  return (
+    <>
+      <div className="hov" data-testid={`ul-page-${d.id}-${p}`} style={{ ...row, ...(on ? { background: 'rgba(23,22,43,.045)', boxShadow: 'inset 2px 0 0 var(--ink)' } : null) }}>
+        <button className="b" onClick={() => onOpen({ d: d.id, p })} style={{ lineHeight: '20px' }}>{num}</button>
+        <span style={{ minWidth: 0 }}>
+          <button className="b" onClick={() => onOpen({ d: d.id, p })} style={{ display: 'block', width: '100%', fontSize: 14, lineHeight: '20px', ...(pg.summary ? {} : quiet) }}>
+            {pg.summary || (lines ? '–' : 'Ingen text på sidan')}
+          </button>
+          {open.length > 0 && <span style={{ display: 'block', marginTop: 8 }}>
+            <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 2 }}>{open.length === 1 ? 'Kravtext som inte är kopplad' : `${fmtNum(open.length)} kravtexter som inte är kopplade`}</span>
+            {open.map((o) => (
+              <button key={o.l.join('-')} className="b" data-testid="ul-open" onClick={() => onOpen({ d: d.id, p, q: o.text, label: 'Kravtext' })}
+                style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'baseline', width: '100%', padding: '3px 0', fontSize: 13, lineHeight: 1.45 }}>
+                <StatusGlyph kind="half" /><span style={clamp2}>”{o.text}”</span>
+                {o.also ? <span style={{ gridColumn: 2, fontSize: 12.5, color: 'var(--ink-2)' }}>Samma text på {plural(o.also, 'annan sida', 'andra sidor')}</span> : null}
+              </button>
+            ))}
+          </span>}
+        </span>
+        <span className="num" style={{ fontSize: 13, lineHeight: '20px' }}>
+          {lines ? <>
+            <span style={{ display: 'block' }}>{fmtNum(used)} av {fmtNum(lines)}</span>
+            <span style={{ display: 'flex', marginTop: 6, height: 4, width: 96, borderRadius: 2, background: 'rgba(23,22,43,.08)', overflow: 'hidden' }}>
+              <span style={{ width: `${(100 * used) / lines}%`, background: 'rgba(23,22,43,.6)' }} />
+            </span>
+          </> : <span style={quiet}>–</span>}
+        </span>
+        <span style={{ fontSize: 13, lineHeight: '20px' }}>
+          <span className="num" style={{ display: 'block', ...(quotes ? {} : quiet) }}>{quotes ? plural(quotes, 'citat', 'citat') : 'Inga citat'}</span>
+          {by.length > 0 && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', fontVariantNumeric: 'tabular-nums' }}>{by.map(([k, l]) => `${l} ${fmtNum(pg.by![k])}`).join(' · ')}</span>}
+          <button className="b hov-show" data-testid={`ul-report-${d.id}-${p}`} onClick={onReport} style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Något saknas</button>
+        </span>
+      </div>
+      {form}
+    </>
+  )
+}
+
+function MissingForm({ at, onSave, onCancel }: { at: At; onSave: (m: Missing) => void; onCancel: () => void }) {
+  const { doc } = useProject()
+  const [text, setText] = useState('')
+  const where = at.d && at.p ? ` på ${doc(at.d)?.short ?? at.d} s. ${at.p}` : ''
+  return (
+    <form data-testid="missing-form" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onSave({ text: text.trim(), ...(at.d && at.p ? { d: at.d, p: at.p } : {}) }) }}
+      style={{ padding: '14px 18px 16px', borderBottom: '1px solid var(--row)', background: 'var(--sechead)' }}>
+      <label htmlFor="missing-text" style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>Vad saknas{where}?</label>
+      <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>Sparas med resultatet.</span>
+      <textarea id="missing-text" className="in" autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)}
+        style={{ display: 'block', width: '100%', maxWidth: 640, height: 'auto', marginTop: 10, padding: '10px 12px', fontSize: 14, lineHeight: 1.45, resize: 'vertical' }} />
+      <span style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+        <button className="btnp" type="submit" disabled={!text.trim()} style={{ height: 36, fontSize: 13.5 }}>Spara</button>
+        <button className="btn" type="button" onClick={onCancel} style={{ height: 36, fontSize: 13.5 }}>Avbryt</button>
+      </span>
+    </form>
+  )
+}
+
+export function SubHead({ id, title, count }: { id?: string; title: string; count: string }) {
+  return (
+    <div id={id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '22px 18px 10px', borderBottom: '1px solid var(--head)', scrollMarginTop: 16 }}>
+      <span style={{ fontSize: 14, fontWeight: 500 }}>{title}</span>
+      <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{count}</span>
+    </div>
+  )
+}

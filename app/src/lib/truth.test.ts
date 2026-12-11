@@ -6,7 +6,7 @@ import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  assumedNote, assumedPct, homePath, kravKey, kravOpen, leftOutNote, noSourceText, origin, readFacts, readHeadline,
+  assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, noSourceText, origin, readFacts, readHeadline,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -100,6 +100,16 @@ describe('requirements', () => {
     expect(kravOpen(krav('kalkyl'), true)).toBe(true)
     expect(kravOpen(krav('kalkyl', ['1']), true)).toBe(false)
     expect(kravOpen(krav('info'), true)).toBe(false)
+  })
+})
+
+describe('the reading receipt', () => {
+  const counted = (d: Doc, i: number): Doc => ({ ...d, pages: d.pages.map((p, n) => (n === i ? { ...p, duplicateOf: { d: 'D', p: 1 } } : { ...p, lines: 3, used: 1, by: { posts: 1, krav: 0, flags: 0, other: 0 }, open: [] })) })
+  test('page by page only when code counted every page', () => {
+    expect(hasCoverage({ docs: [counted(doc(['read', 'read']), 1), counted(doc(['none']), -1)] })).toBe(true)
+    expect(hasCoverage({ docs: [counted(doc(['read', 'read']), 1), doc(['read'])] })).toBe(false)
+    expect(hasCoverage({ docs: [doc(['read'])] })).toBe(false)
+    expect(hasCoverage({ docs: [] })).toBe(false)
   })
 })
 

@@ -9,7 +9,9 @@ import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { postsOnDoc } from '../../viewers/pageIndex'
 import { elWordsOn, isElDoc, pageState, toReview, type PState } from '../../viewers/status'
+import { hasCoverage } from '../../lib/truth'
 import { orderGroups } from './parts/ul-docs'
+import { Receipt, SubHead, type At } from './parts/ul-pages'
 
 type Kind = 'link' | 'krav' | 'info' | 'scan'
 const KIND_OF: Record<PState, Kind> = { link: 'link', krav: 'krav', read: 'info', info: 'info', none: 'info', image: 'scan' }
@@ -47,6 +49,9 @@ export default function Underlag() {
 
   const [all, setAll] = useState(rows.length <= ROW_LIMIT + 4)
   const shown = all ? rows : rows.slice(0, ROW_LIMIT)
+  const receipt = hasCoverage(b)
+  const [at, setAt] = useState<At | null>(null)
+  const open = b.docs.reduce((a, d) => a + d.pages.reduce((x, p) => x + (p.open?.length ?? 0), 0), 0)
 
   useEffect(() => {
     if (!sel?.startsWith('f:')) return
@@ -57,14 +62,15 @@ export default function Underlag() {
   const totals: [string, number, 'check' | 'half' | 'ring' | 'x'][] = [
     ['Gav poster', tot.link, 'check'], ['Gav leveranskrav', tot.krav, 'half'], ['El-sidor att granska', elFree, 'half'], ['VVS, bygg och övriga discipliner', tot.info - elFree, 'ring'],
     ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
+    ['Kravtext som inte är kopplad', open, 'half'],
   ]
 
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <section className="card" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
         <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
-            <label style={{ position: 'relative', display: 'flex', alignItems: 'center', maxWidth: 440 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
+            <label style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '0 1 440px', minWidth: 0 }}>
               <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Fil</span>
               <select className="in" data-testid="ul-file" value={target?.d ?? '__all'} onChange={(e) => {
                 const r = rows.find((x) => x.d.id === e.target.value)
@@ -75,8 +81,10 @@ export default function Underlag() {
               </select>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
             </label>
+            {receipt && <button className="btn" data-testid="missing-open" onClick={() => setAt({})} style={{ height: 38, fontSize: 14 }}>Något saknas</button>}
           </div>
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 620 }}>
+            {receipt ? <Receipt b={b} docs={rows} at={at} setAt={setAt} onOpen={openDoc} /> : <>
             <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, padding: '10px 18px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)' }}>
               <span>Dokument</span><span>Sidor</span><span>Medräknat</span><span>Inte medräknat</span>
             </div>
@@ -94,6 +102,7 @@ export default function Underlag() {
                 <Note glyph="ring" t={u.note} />
               </div>
             ))}
+            </>}
 
             {saknas.length > 0 && <>
               <SubHead id="ul-saknas" title="Saknas i underlaget" count={plural(saknas.length, 'handling', 'handlingar')} />
@@ -162,15 +171,6 @@ function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Reco
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>{notes.map(([g, t]) => <Note key={t} glyph={g} t={t} />)}</span>
     </button>
-  )
-}
-
-function SubHead({ id, title, count }: { id: string; title: string; count: string }) {
-  return (
-    <div id={id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '22px 18px 10px', borderBottom: '1px solid var(--head)', scrollMarginTop: 16 }}>
-      <span style={{ fontSize: 14, fontWeight: 500 }}>{title}</span>
-      <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{count}</span>
-    </div>
   )
 }
 

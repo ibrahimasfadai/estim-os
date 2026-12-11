@@ -11,6 +11,7 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['krav', (p) => p.getByTestId('krav-flt-all')],
   ['moment', (p) => p.getByTestId('mo-total')],
   ['mangder', (p) => p.getByText('Inga mängder')],
+  ['anbud', (p) => p.getByTestId('anbud-fragor')],
 ]
 const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
 
@@ -26,7 +27,7 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
     await expect(page, path).toHaveURL(/\/projekt$/)
     await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
   }
-  for (const tab of ['inkop', 'anbud', 'installningar']) {
+  for (const tab of ['inkop', 'installningar']) {
     await page.goto(`${P}/${tab}`)
     await expect(page, tab).toHaveURL(new RegExp(`${P}/oversikt$`))
     await expect(page.getByTestId('ov-total')).toBeVisible()
@@ -34,8 +35,8 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
 
   const menu = page.getByRole('navigation', { name: 'Huvudmeny' })
   await expect(menu.getByRole('img', { name: 'Estim' })).toBeVisible()
-  for (const t of ['Koncernöversikt', 'Nytt projekt', 'Inköpslista', 'Anbud', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
-  await expect(menu.getByText('Leveranskrav', { exact: true })).toBeVisible()
+  for (const t of ['Koncernöversikt', 'Nytt projekt', 'Inköpslista', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
+  for (const t of ['Leveranskrav', 'Anbud']) await expect(menu.getByText(t, { exact: true }), t).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sök', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Integration' })).toHaveCount(0)
   await expect(page.getByText('Justera')).toHaveCount(0)
@@ -80,6 +81,13 @@ test('no tab shows a false claim', async ({ page }) => {
     await page.getByTestId(`post-${nr}`).click()
     await expect(page.getByTestId('kallpanel')).toContainText(`Post ${nr}`)
     await noFalseText(page, `post ${nr}`)
+  }
+  // every question and reservation on Anbud
+  await page.goto(`${P}/anbud`)
+  for (const id of ['f:F1', 'f:F2', 'k:K2', 'f:F3']) {
+    await page.getByTestId(`anbud-${id}`).click()
+    await expect(page.getByTestId('kallpanel')).toBeVisible()
+    await noFalseText(page, `anbud ${id}`)
   }
 })
 
@@ -231,6 +239,72 @@ test.describe('a line\'s source at 1280×720', () => {
         return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
       }), QUOTES[i]).toBe(true)
     }
+  })
+})
+
+// Anbud on a result without a tender form: the questions and the reservations, each with its source, ready to copy.
+test.describe('Anbud', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+  type Item = { id: string; title: string; desc?: string; text?: string; refs: { q: string }[] }
+  const bundle = async () => (await (await fetch(`${API}/api/projects/brf-lonnen`)).json()) as { flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
+
+  test('opens from the menu, and every flag is a question or a reservation with a source that opens', async ({ page }) => {
+    const b = await bundle()
+    expect(b.flags.map((f) => f.kind).sort()).toEqual(['motstrid', 'notering', 'saknas'])
+    await page.goto(`${P}/oversikt`)
+    await page.getByRole('navigation', { name: 'Projektets delar' }).getByTestId('ptab-anbud').click()
+    await expect(page).toHaveURL(new RegExp(`${P}/anbud$`))
+
+    const rows = (list: string) => page.getByTestId(`anbud-${list}`).locator('[data-testid^="anbud-f:"], [data-testid^="anbud-k:"]')
+    await expect(rows('fragor')).toHaveCount(3)
+    expect(await rows('fragor').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['anbud-f:F1', 'anbud-f:F2', 'anbud-k:K2'])
+    await expect(rows('forbehall')).toHaveCount(1)
+    await expect(rows('forbehall').first()).toHaveAttribute('data-testid', 'anbud-f:F3')
+
+    const items = [...b.flags.map((f) => ({ ...f, sel: `f:${f.id}` })), ...b.krav.filter((k) => k.status === 'fraga' && k.posts?.length).map((k) => ({ ...k, title: k.text!, sel: `k:${k.id}` }))]
+    const panel = page.getByTestId('kallpanel')
+    for (const it of items) {
+      const row = page.getByTestId(`anbud-${it.sel}`)
+      await expect(row).toContainText(it.title)
+      const links = row.getByRole('button')
+      await expect(links, it.sel).toHaveCount(it.refs.length)
+      for (const [i, r] of it.refs.entries()) {
+        await links.nth(i).click()
+        await expect(panel.getByTestId('source-quote'), `${it.sel} source ${i + 1}`).toHaveText(`”${r.q}”`)
+        await expect(panel).toContainText(it.title)
+      }
+    }
+  })
+
+  test('each list copies as text that holds every item with its source', async ({ page }) => {
+    const b = await bundle()
+    await page.goto(`${P}/anbud`)
+    const copied = async (id: string) => {
+      await page.getByTestId(`anbud-copy-${id}`).click()
+      await expect(page.getByTestId(`anbud-copy-${id}`)).toHaveText('Kopierat')
+      return page.evaluate(() => navigator.clipboard.readText())
+    }
+    const fragor = await copied('fragor'), forbehall = await copied('forbehall')
+    expect(fragor).toBe([
+      'Frågor till beställaren',
+      '1. Ritning E-01 saknas\nBeskrivningen visar laddplatsernas placering på ritning E-01, som inte finns i underlaget. Kabellängderna är antagna.\nKälla: Beskrivning s. 1',
+      '2. Effekt per laddbox: 11 kW mot 22 kW\nLaddboxarna anges till 11 kW men avsäkras för 22 kW. Vilket som gäller avgör kabelarean.\nKälla: Beskrivning s. 1',
+      '3. Lastbalansering för samtliga laddplatser.\nKälla: Beskrivning s. 1',
+    ].join('\n\n'))
+    expect(forbehall).toBe([
+      'Förbehåll i anbudet',
+      '1. Arbete i garage i drift\nGaraget används medan arbetet pågår. Avstängning och skydd av parkerade bilar ingår inte i timmarna.\nKälla: Beskrivning s. 1',
+    ].join('\n\n'))
+    for (const f of b.flags) expect(fragor + forbehall, f.id).toContain(`${f.title}\n${f.desc}\nKälla: Beskrivning s. 1`)
+  })
+
+  test('without a tender form: no price field, no empty form, and nothing says it is ready to send', async ({ page }) => {
+    await page.goto(`${P}/anbud`)
+    await expect(page.getByTestId('anbud-fragor')).toBeVisible()
+    await expect(page.locator('[data-testid^="anbud-field-"]')).toHaveCount(0)
+    await expect(page.getByTestId('anbud-doc')).toHaveCount(0)
+    await expect(page.getByTestId('export-xlsx-form')).toHaveCount(0)
+    await noFalseText(page, 'anbud')
   })
 })
 

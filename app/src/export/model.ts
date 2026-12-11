@@ -80,7 +80,7 @@ export function parseTyped(s: string | undefined): number {
  * - a price field that carries (nearly) all the hours: the calc total
  * - otherwise the bundle's static hours. */
 /** The Post.area key a field stands for: its id, or its id ending in "-<key>" (e.g. "rp-lager"). */
-export function areaKeyOf(b: ProjectBundle, f: AnbudField): string | undefined {
+function areaKeyOf(b: ProjectBundle, f: AnbudField): string | undefined {
   const keys = new Set(b.posts.flatMap((p) => Object.keys(p.area ?? {})))
   if (keys.has(f.id)) return f.id
   for (const k of keys) if (f.id.endsWith('-' + k)) return k

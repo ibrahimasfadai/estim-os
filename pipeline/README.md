@@ -17,7 +17,9 @@ stopped run, or to rerun a finished one, repeat the same command with `--run-id 
 exists is not asked again, so a finished run makes no model request and writes the same `bundle.json`. Add `--fresh`
 to redo intake and ask every step again. The old records move to `calls-<time>/`.
 
-`--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices.
+`--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices. It writes
+`[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF whole, so
+the flag hides only the amounts of a DOCX.
 
 Gemini is reached through Vertex AI in the project `GOOGLE_CLOUD_PROJECT` and the location `GOOGLE_CLOUD_LOCATION`,
 each from the environment or from `$ESTIM_DATA/.env` (never in git). The location `eu` keeps the tender in the EU.
@@ -51,13 +53,14 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    `calls/<nn>-<step>.incomplete.json` and stops the run.
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
    against this run's `b/lines/`, the entries' quotes as every other. A quote found on another page of the same doc
-   moves there. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays. Hours are `q * t`,
-   and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its line count,
-   the lines a checked quote covers, and the checked quotes by kind. A duplicate page names its original and counts
-   nothing; its quotes count on the original. Last, the entries are joined with the posts by id: an entry that the
-   outline row of a post names is taken (`kalkyl`, with those posts), one that no post takes and the frame set aside
-   keeps the reason as `why` (`ej`), one of work or material with neither is open (`fraga`, no posts), another
-   party's is `ej` and the rest `info`. Nothing here fails a run.
+   moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
+   and is kept as printed. A ref that resolves nowhere is removed and listed in `report.json`. Its item stays. Hours are
+   `q * t`, and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its line
+   count, the lines a checked quote covers, and the checked quotes by kind. A duplicate page names its original and
+   counts nothing; its quotes count on the original. Last, the entries are joined with the posts by id: an entry that
+   the outline row of a post names is taken (`kalkyl`, with those posts), one that no post takes and the frame set aside
+   keeps the reason as `why` (`ej`), one of work or material with neither is open (`fraga`, no posts), another party's
+   is `ej` and the rest `info`. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |

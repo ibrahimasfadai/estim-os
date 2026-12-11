@@ -4,9 +4,9 @@ Every ref is resolved with resolve_quote, a port of resolveQuote in app/src/lib/
 LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A quote found on another page
 of the same doc moves there; a ref that resolves nowhere is removed and listed in the report, and its item stays.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
-cover. It joins the list of what the tender asks with the posts by id: an entry a post names is taken, and an entry of
-work or material that no post names is open unless the frame set it aside with a reason. Nothing here fails a run on
-content.
+cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
+is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason.
+Nothing here fails a run on content.
 """
 import re
 
@@ -179,18 +179,21 @@ def is_open(entry) -> bool:
     return entry.get("status") == "fraga" and not entry.get("posts")
 
 
-def take(krav, posts, aside):
-    """Join the entries with the posts by id and return the counts. Each post's own list of the entries it takes
-    (its key krav) becomes the posts of those entries, and the key leaves the post. An entry a post takes is 'kalkyl'.
-    One that no post takes gets the frame's reason from aside as why: 'ej', and it is set aside. Without a reason,
-    an entry of a PRICED kind is open ('fraga'), another party's is 'ej' and every other is 'info'."""
-    ids = {k["id"] for k in krav}
-    takers, unknown = {}, 0
+def take(krav, posts, outline, aside):
+    """Join the entries with the posts by id and return the counts. The frame's outline row with a post's nr names the
+    entries the post takes; they get that post. A krav key the posts request wrote on a post is dropped, as the post
+    has no such field. An entry a post takes is 'kalkyl'. One that no post takes gets the frame's reason from aside as
+    why: 'ej', and it is set aside. Without a reason, an entry of a PRICED kind is open ('fraga'), another party's is
+    'ej' and every other is 'info'."""
+    ids, nrs = {k["id"] for k in krav}, {str(p.get("nr")) for p in posts}
     for p in posts:
-        named = p.pop("krav", None)
+        p.pop("krav", None)
+    takers, unknown = {}, 0
+    for row in outline:
+        named = row.get("krav") if isinstance(row, dict) and str(row.get("nr")) in nrs else None
         for k in named if isinstance(named, list) else []:
             if str(k) in ids:
-                takers.setdefault(str(k), []).append(p.get("nr"))
+                takers.setdefault(str(k), []).append(str(row["nr"]))
             else:
                 unknown += 1
     why = {str(a["id"]): a["why"] for a in aside if isinstance(a, dict) and a.get("id") and a.get("why")}
@@ -283,7 +286,8 @@ def build(draft, intake, lines, slug, added_at):
     dup = {(f["id"], pg["p"]): (d, int(p)) for f in intake["files"] for pg in f["pages"] if pg.get("duplicate_of")
            for d, _, p in [pg["duplicate_of"].rpartition(" p")]}
     covered = coverage(bundle["docs"], lines, cited, dup)
-    asked = take(bundle.setdefault("krav", []), posts, bundle.pop("aside", None) or [])
+    asked = take(bundle.setdefault("krav", []), posts, bundle.pop("outline", None) or [],
+                 bundle.pop("aside", None) or [])
     if unread:
         bundle["unrendered"] = [{"label": "/".join(kinds), "files": len(unread),
                                  "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}]

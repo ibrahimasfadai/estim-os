@@ -33,9 +33,11 @@ def entry(id, cat, q):
 
 
 def run(posts=(), krav=(), flags=(), takes=(), entries=None, aside=None):
-    """Post 1.1 quotes posts and names the entries in takes; the one entry K1 quotes krav, unless entries is given."""
+    """Post 1.1 quotes posts, and its outline row names the entries in takes; the one entry K1 quotes krav, unless
+    entries is given."""
     draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "B",
-                        "refs": list(posts), "krav": list(takes)}],
+                        "refs": list(posts)}],
+             "outline": [{"nr": "1.1", "sec": "1", "name": "Lastbalansering", "krav": list(takes)}],
              "krav": entries if entries is not None else [
                  {"id": "K1", "text": "Lastbalansering", "cat": "arbete", "refs": list(krav)}],
              "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": list(flags)}]}
@@ -102,7 +104,7 @@ def test_an_entry_no_post_takes_is_open_and_one_a_post_takes_is_not():
     k1, k2 = bundle["krav"]
     assert (k1["status"], k1["posts"], is_open(k1)) == ("kalkyl", ["1.1"], False)
     assert (k2["status"], k2["posts"], is_open(k2)) == ("fraga", [], True)
-    assert "krav" not in bundle["posts"][0]
+    assert "outline" not in bundle
     assert {k: report["requirements"][k] for k in ("entries", "taken", "set_aside", "open")} == {
         "entries": 2, "taken": 1, "set_aside": 0, "open": 1}
 
@@ -130,8 +132,22 @@ def test_an_id_no_entry_has_is_counted_and_takes_nothing():
 
 
 def test_an_entry_two_posts_take_names_both():
-    draft = {"posts": [{"nr": n, "sec": "1", "name": n, "q": 1, "unit": "st", "t": 1, "lvl": "A", "refs": [],
-                        "krav": ["K1"]} for n in ("1.1", "1.2")],
+    draft = {"posts": [{"nr": n, "sec": "1", "name": n, "q": 1, "unit": "st", "t": 1, "lvl": "A", "refs": []}
+                       for n in ("1.1", "1.2")],
+             "outline": [{"nr": n, "krav": ["K1"]} for n in ("1.1", "1.2")],
              "krav": [entry("K1", "arbete", "ska montera sex laddboxar")]}
     bundle, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
     assert bundle["krav"][0]["posts"] == ["1.1", "1.2"]
+
+
+def test_only_the_outline_row_of_a_post_that_was_written_takes():
+    """The posts request writes a post without the entries, or with entries of its own: only its outline row counts.
+    A row whose post no section request wrote takes nothing."""
+    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "1.1", "q": 1, "unit": "st", "t": 1, "lvl": "A", "refs": [],
+                        "krav": ["K2"]}],
+             "outline": [{"nr": "1.1", "krav": ["K1"]}, {"nr": "1.2", "krav": ["K3"]}],
+             "krav": [entry(f"K{n}", "arbete", "ska montera sex laddboxar") for n in (1, 2, 3)]}
+    bundle, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    assert [(k["id"], k["status"], k["posts"]) for k in bundle["krav"]] == [
+        ("K1", "kalkyl", ["1.1"]), ("K2", "fraga", []), ("K3", "fraga", [])]
+    assert "krav" not in bundle["posts"][0] and report["requirements"]["open"] == 2

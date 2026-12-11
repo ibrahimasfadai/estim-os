@@ -321,5 +321,4 @@ def read(reader: Reader) -> dict:
         jobs = [pool.submit(reader.ask, n + i, step, kalkyl, spec) for i, (step, spec) in enumerate(REVIEW.items())]
         for j in jobs:
             draft.update(j.result())
-    draft.pop("outline", None)
     return draft

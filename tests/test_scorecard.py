@@ -41,19 +41,19 @@ ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 
 def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()) -> Path:
     """A finished run of the invented tender, 19 h in 2 posts. Post 1.1, 6 st, cites the (page, quote) places in cites,
     by default page 1 line 1, and takes its quantity from page 2 line 0. The list has an entry K1, K2 ... per item of
-    entries; by default K1 cites page 1 line 1 and post 1.1 takes it, and K2 cites page 1 line 2 and is open. Page 1
-    line 3 and page 2 line 1, which prints the text of page 1 line 2 again, are cited by nothing. The frame sets aside
-    the entries whose ids are in aside. Post 1.2, q in unit, has two quotes the check step drops, so it has only the one
-    for its quantity, on page 1 line 0."""
+    entries; by default K1 cites page 1 line 1 and the outline row of post 1.1 takes it, and K2 cites page 1 line 2
+    and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1 line 2 again, are cited by nothing.
+    The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit, has two quotes the check step drops,
+    so it has only the one for its quantity, on page 1 line 0."""
     missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
     krav = [{"id": f"K{n}", "text": "", "cat": cat, "refs": [{"d": "D1", "p": p, "q": c} for p, c in places]}
             for n, (cat, _, places) in enumerate(entries, 1)]
     draft = {"sections": [{"k": "1", "name": "Laddning"}], "krav": krav,
              "aside": [{"id": k, "why": "test"} for k in aside],
+             "outline": [{"nr": "1.1", "krav": [f"K{n}" for n, (_, taken, _) in enumerate(entries, 1) if taken]}],
              "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 2.5, "lvl": "B",
                         "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": p, "q": c} for p, c in cites],
-                        "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}],
-                        "krav": [f"K{n}" for n, (_, taken, _) in enumerate(entries, 1) if taken]},
+                        "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
                         "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
     bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00")

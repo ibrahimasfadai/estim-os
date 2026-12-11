@@ -1,4 +1,4 @@
-# Every pattern in pipeline/ and app/src, read by tests/test_patterns.py. A pattern is a call to a function of
+# Every pattern in pipeline/, eval/ and app/src, read by tests/test_patterns.py. A pattern is a call to a function of
 # Python's re that takes a pattern, a regex literal or RegExp call in TypeScript, or a list of two or more string
 # literals whose items go to a string search while the code iterates over it. Test files under app/src are not read.
 #
@@ -62,20 +62,6 @@ removed_by = "An off-site mark per section in bundle.ts, set by the model with i
 patterns = [
   '/^(off|offsite|projektering)$/i',
   '/^projektering/i',
-]
-
-[[debt]]
-file = "app/src/project/tabs/Inkop.tsx"
-reason = "Sorts posts into purchase groups by words in the post name (central, uttag, armatur, kabel ...), drops posts whose name reads as labour (LABOUR), and gives a post a brand when its name matches the regex in brands[].match; a wrong match moves, hides or brands a product."
-removed_by = "Per post in the bundle, the model's purchase group, a labour-only mark and the brand, each with its quote; brands[] names its posts the way products[].posts does."
-patterns = [
-  '/central|mätarplats|mätare/i',
-  '/uttag|dimmer|strömställ|tryckknapp/i',
-  '/armatur|belysning|lampstickpropp|\bL\d\b/i',
-  '/huvudledning|servisledning|kabel|matning|ledningsinstallation|tomrör|ledning/i',
-  '/./',
-  '/syn och protokoll|rivning|demonter|provning|protokoll|projekter|bygghandling|handlingar|beräkning|möte|samordning|anmälan|dimensionering|kvalitetsplan|egenkontroll|märkning|relations|drift- och|utbildning|servicebesök|besiktning|genomgång|etablering|inventering|adressering|programmering|frånkoppling|utsättning|avfall|underlag|funktionstest|isolationsmätning|anpassning|omkoppling|förlängning och flytt|håltagning|byggström|provisoris|tillfällig|flytt av|instruktioner|enlinjeschem|levereras av/i',
-  'x.match',
 ]
 
 [[debt]]
@@ -303,6 +289,22 @@ patterns = [
 file = "app/src/viewers/DeepZoomView.tsx"
 reason = "Shows a numeric symbol code differently from a lettered one."
 patterns = ['/^\d+$/']
+
+[[format]]
+file = "eval/scorecard.py"
+reason = "Finds the E-nummer a tender prints, to count how many the purchase list lacks: a number of seven digits in its printed grouping after an E-nr or E-nummer label. Only the scorecard reads it; nothing on screen and no number of a result comes from it."
+patterns = [
+  'r"\bE[\s.-]*(?:nr|nummer)\b"',
+  'r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)"',
+]
+
+[[format]]
+file = "eval/scorecard.py"
+reason = "Names the fields of an answer key's row and the states of a known miss; they read the scorecard's own data, never tender text."
+patterns = [
+  '("id", "what", "count", "unit", "code", "group")',
+  '("cited", "open", "silent", "no place")',
+]
 
 [[format]]
 file = "pipeline/check.py"

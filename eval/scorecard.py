@@ -21,6 +21,10 @@ equals the sum of the posts or the quantity of every one of them. A row that doe
 off". Rows of different groups (alternatives the offer prices) are never added together, and the group with the fewest
 missing rows is the one scored.
 
+It prints how many E-nummer the tender prints and how many of them no product's enr carries, and under the table
+those numbers. An E-nummer is a number of seven digits, grouped as 1234567 or 12 345 67, after an E-nr or E-nummer label
+on its printed line, or on the next line when the label's line has none.
+
 From the check step's join in report.json it prints the entries of the list of what the tender asks, how many a post
 takes, how many were set aside with a reason, and how many are open; these rows are not compared with the baseline.
 
@@ -50,6 +54,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import sys
 import unicodedata
@@ -57,10 +62,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import cited_lines, is_open, quote_span, verify_refs  # noqa: E402
+from pipeline.check import cited_lines, digits, is_open, quote_span, verify_refs  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
+ENR_LABEL = re.compile(r"\bE[\s.-]*(?:nr|nummer)\b", re.I)
+ENR = re.compile(r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)")
 OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off")
 
 
@@ -94,6 +101,21 @@ def entry_lines(run: Path) -> set:
     lines = page_lines(run, bundle)
     used = covered(lines, duplicates(bundle), bundle["krav"])
     return {(d, p, i, lines[d][p - 1][i][4]) for (d, p), u in used.items() for i in u}
+
+
+def tender_enr(lines: dict) -> set:
+    """The E-nummer the tender prints, as digits: each seven-digit number after an E-nr label on its printed line, or
+    on the next line when the label's line has none."""
+    found = set()
+    for pages in lines.values():
+        for page in pages:
+            texts = [line[4] for line in page]
+            for i, text in enumerate(texts):
+                label = ENR_LABEL.search(text)
+                if label:
+                    after = ENR.findall(text[label.end():]) or ENR.findall(texts[i + 1] if i + 1 < len(texts) else "")
+                    found.update(digits(n) for n in after)
+    return found
 
 
 def label_index(run: Path) -> dict:
@@ -273,6 +295,13 @@ def main(argv=None):
             cites = [entry_lines(x) for x in compared]
             put("entry lines all runs cite, of any", j,
                 f"{len(set.intersection(*cites))} of {len(set.union(*cites))}")
+        printed = tender_enr(page_lines(run, bundle))
+        carried = [digits(p.get("enr", "")) for p in bundle["products"]]
+        lacking = sorted(n for n in printed if not any(n in c for c in carried))
+        put("E-nummer printed", j, str(len(printed)))
+        put("E-nummer the list lacks", j, str(len(lacking)))
+        if lacking:
+            lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"]}
         index, dup = label_index(run), duplicates(bundle)
         drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p, index, dup))}

@@ -66,7 +66,8 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    is `ej` and the rest `info`. The form's fields become `anbud.sections`, one per heading: a field keeps its checked
    label quote as `src` and is dropped without one. A checked answer fills a field (`readonly`, `value`, `valueSrc`)
    unless it is a price or a percentage, which are the bidder's offer; every other field is the estimator's to fill.
-   Nothing here fails a run.
+   A product keeps its E-nummer (`enr`) only when its digits stand in a checked quote of the product;
+   `report.json` lists the ones dropped. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -78,7 +79,7 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind) and `form` (fields, filled, dropped) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped) and `form` (fields, filled, dropped) |
 
 ## Context caching
 

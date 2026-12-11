@@ -102,9 +102,8 @@ function exempt(label: string, line: string, at: number, len: number, mode: Mode
   }
   // the Exportera dialog names the estimating program as an export target, as in the reference design
   if (label === 'Wikells' && mode !== 'doc' && /^ Byggberäkningar/.test(line.slice(at + len, at + len + 16))) return true
-  // reference design copy: the "Exempeldata" pill on Koncernöversikt, the prompt's "Till exempel:" and the Inköpslista export toast
+  // reference design copy: the "Exempeldata" pill on Koncernöversikt and the prompt's "Till exempel:"
   if (label === 'exempel' && mode === 'code' && (/^data[<"'`]/.test(line.slice(at + len, at + len + 5)) || /Till $/.test(line.slice(Math.max(0, at - 5), at)))) return true
-  if (label === 'kommer snart' && mode === 'code' && /Export för prisförfrågan $/.test(line.slice(Math.max(0, at - 26), at))) return true
   if (label === 'Volt' && mode === 'doc' && /\d\s*$/.test(line.slice(Math.max(0, at - 6), at))) return true // "230 volt", the unit
   return false
 }

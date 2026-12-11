@@ -151,3 +151,19 @@ def test_only_the_outline_row_of_a_post_that_was_written_takes():
     assert [(k["id"], k["status"], k["posts"]) for k in bundle["krav"]] == [
         ("K1", "kalkyl", ["1.1"]), ("K2", "fraga", []), ("K3", "fraga", [])]
     assert "krav" not in bundle["posts"][0] and report["requirements"]["open"] == 2
+
+
+# ---- the purchase list ----
+
+def test_a_product_keeps_its_e_nummer_only_where_a_checked_quote_prints_it():
+    lines = {"D1": [[[10, 10, 70, 2, "Laddbox Volta Home, E-nr 18 422 07"], [10, 14, 70, 2, "Vägghållare Volta VH 2"]]]}
+    intake = {"files": [{"id": "D1", "name": "Material.pdf", "sha256": "m", "kind": "pdf",
+                         "pages": [{"p": 1, "text": "Laddbox Volta Home, E-nr 18 422 07\nVägghållare Volta VH 2"}]}]}
+    product = {"code": "", "name": "", "q": 6, "unit": "st", "lvl": "B", "posts": []}
+    draft = {"products": [{**product, "id": "P1", "enr": "1842207", "refs": [ref("E-nr 18 422 07")]},
+                          {**product, "id": "P2", "enr": "18 422 11", "refs": [ref("Vägghållare Volta VH 2")]},
+                          {**product, "id": "P3", "enr": "18 422 07", "refs": [ref("Står inte på sidan")]}]}
+    bundle, report = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00")
+    assert [p.get("enr") for p in bundle["products"]] == ["1842207", None, None]
+    assert report["enr"] == {"kept": 1, "dropped": [{"item": "P2", "enr": "18 422 11"},
+                                                    {"item": "P3", "enr": "18 422 07"}]}

@@ -1,1 +1,1 @@
-{ "posts": 4, "hours": 25, "coverage": { "pages": 2, "lines": 10, "lines_used": 8 }, "requirements": { "entries": 5, "taken": 2, "set_aside": 1, "open": 2, "unknown_ids_named": 0, "kinds": { "Utförande": 4, "arbete": 1 } } }
+{ "posts": 7, "hours": 30, "coverage": { "pages": 2, "lines": 14, "lines_used": 13 }, "requirements": { "entries": 5, "taken": 2, "set_aside": 1, "open": 2, "unknown_ids_named": 0, "kinds": { "Utförande": 4, "arbete": 1 } } }

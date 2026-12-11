@@ -164,7 +164,7 @@ test('storyboard: Kolven, Ekorren, Fågeln', async ({ browser }, info) => {
   await beat('kolven-inkop', async () => {
     await click('ptab-inkop')
     await expect(page).toHaveURL(/\/p\/kolven\/inkop/)
-    await expect(tid('inkop-bel')).toBeVisible()
+    await expect(tid('inkop-list')).toBeVisible()
     await shot('kolven-inkopslista')
   })
 

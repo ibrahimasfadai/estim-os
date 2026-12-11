@@ -50,7 +50,7 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
   const ri2 = ri >= 0 ? ri : refs.findIndex((r) => r.d === shown.d && r.p === shown.p)
   const byRef = ri2 >= 0 && refs.length > 1
   const pageLabel = doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : doc.view === 'deepzoom' || doc.type.toLowerCase().includes('ritning') ? 'Ritning, 1 blad' : 'Sida 1 av 1'
-  const label = byRef ? `Referens ${ri2 + 1} av ${refs.length} · ${pageLabel}` : pageLabel
+  const label = byRef ? `${pageLabel} · Referens ${ri2 + 1} av ${refs.length}` : pageLabel // the page first: a narrow panel cuts the end
   const prev = byRef ? (ri2 > 0 ? () => openRef(refs[ri2 - 1]) : null) : p > 1 ? () => openRef({ d: doc.id, p: p - 1 }) : null
   const next = byRef ? (ri2 < refs.length - 1 ? () => openRef(refs[ri2 + 1]) : null) : p < pages ? () => openRef({ d: doc.id, p: p + 1 }) : null
   const title = doc.sheet ? `${doc.sheet.code} · ${doc.sheet.title}` : doc.name

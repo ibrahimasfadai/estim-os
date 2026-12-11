@@ -203,7 +203,7 @@ test.describe('a line\'s source at 1280×720', () => {
     await expect(viewer.getByTestId('source-quote')).toBeVisible()
     await expect(viewer.getByTestId('source-quote')).toHaveText(`”${QUOTES[0]}”`)
     await expect(viewer.getByText('Beskrivning', { exact: true })).toBeVisible()
-    await expect(viewer.getByText(/Sida 1 av 2/)).toBeVisible()
+    await expect(viewer.getByText(/^Sida 1 av 2/)).toBeVisible()
   })
 
   test('two sources of one line have chips with different names', async ({ page }) => {

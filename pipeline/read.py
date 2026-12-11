@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
 MAX_OUT = 65536
 TOKEN_SECONDS = 45 * 60
+TRIES = 8
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
 varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
@@ -137,6 +138,15 @@ def tender_parts(intake: dict):
     return sent, kept
 
 
+def retry_delay(answer: str) -> float | None:
+    """The delay a Google error answer names in its RetryInfo, in seconds."""
+    try:
+        return next(float(d["retryDelay"].rstrip("s")) for d in json.loads(answer)["error"]["details"]
+                    if "retryDelay" in d)
+    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return None
+
+
 class Vertex:
     """The door to the model: Vertex AI generateContent, as the account gcloud is signed in with. The access token
     stays in the process and is fetched again when it is TOKEN_SECONDS old or a request returns 401."""
@@ -164,26 +174,28 @@ class Vertex:
             return self.bearer
 
     def post(self, body: dict) -> dict:  # pyright: ignore[reportReturnType]
-        """One generateContent call. A 401 fetches a new token; HTTP 429/5xx and network errors are retried three
-        times."""
+        """One generateContent call. A 401 fetches a new token. HTTP 429/5xx and network errors are tried TRIES times.
+        Each wait is the delay Google's answer names, else 15 s doubled per try up to 300 s, about 18 minutes in all."""
         data, token = json.dumps(body).encode(), self.token()
-        for attempt in range(4):
+        for attempt in range(TRIES):
             req = urllib.request.Request(self.url, data=data, headers={"Authorization": f"Bearer {token}",
                                                                        "Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=900) as r:
                     return json.loads(r.read().decode())
             except urllib.error.HTTPError as e:
-                msg = e.read().decode(errors="ignore")[:400].replace(token, "***")
+                answer = e.read().decode(errors="ignore").replace(token, "***")
                 if e.code == 401 and (fresh := self.token(stale=token)) != token:
                     token = fresh
                     continue
-                if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
-                    raise Stop(f"HTTP {e.code}: {msg}") from None
+                if e.code not in (429, 500, 502, 503, 504) or attempt == TRIES - 1:
+                    raise Stop(f"HTTP {e.code}: {answer[:400]}") from None
+                named = retry_delay(answer)
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                if attempt == 3:
+                named = None
+                if attempt == TRIES - 1:
                     raise Stop(f"network: {str(e).replace(token, '***')}") from None
-            time.sleep(15 * (attempt + 1))
+            time.sleep(named or min(15 * 2 ** attempt, 300))
 
 
 class Reader:

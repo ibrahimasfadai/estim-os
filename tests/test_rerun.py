@@ -10,6 +10,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 from docx import Document
@@ -35,6 +36,10 @@ WIRE = {"frame": "7d26dd34d8926402bfa9603648f9c14382dd2f4f47a9bffd16de961a92cae3
         "review-a": "cb3c42c2bed1aec605db2e9e6b8a26255f1425f19688bb5d77e1662806783981",
         "review-b": "ae09bacc045a512ceb8f18e741c95055c30dfb8189e9cbaea39211d8fa090a79"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
+BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
+        '"status": "RESOURCE_EXHAUSTED"}}')
+BUSY_42S = ('{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [{"@type": '
+            '"type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "42s"}]}}')
 GCLOUD = '#!/bin/sh\nn=0; [ -f "$0.n" ] && read n < "$0.n"; n=$((n+1)); echo $n > "$0.n"; echo "ya29.fake-$n"\n'
 
 
@@ -63,8 +68,8 @@ def http_error(code: int, body: str) -> urllib.error.HTTPError:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The invented tender, $ESTIM_DATA with .env, a fake gcloud alone on PATH, and a fake Vertex AI. `sent` lists
-    each request as (step, token, sha256 of the wire bytes); `fail` maps a request's number (1, 2 ...) to the
-    HTTPError it gets instead of an answer."""
+    each request as (step, token, sha256 of the wire bytes). `fail` takes a request's number (1, 2 ...) and gives
+    the HTTPError it gets instead of an answer, or None. A wait is recorded in `slept` instead of slept."""
     data, bin_, tender = tmp_path / "data", tmp_path / "bin", tmp_path / "tender"
     for d in (data, bin_, tender):
         d.mkdir()
@@ -80,8 +85,8 @@ def world(tmp_path, monkeypatch):
                       "till ett pris av 12 500 kr per plats.")
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
-    w = {"data": data, "gcloud": bin_ / "gcloud", "args": [str(tender), "brf-test", "--mask-amounts"],
-         "sent": [], "fail": {}}
+    w: dict[str, Any] = {"data": data, "gcloud": bin_ / "gcloud", "args": [str(tender), "brf-test", "--mask-amounts"],
+                         "sent": [], "slept": [], "fail": lambda n: None}
 
     def urlopen(req, timeout):
         assert req.full_url == URL
@@ -89,14 +94,15 @@ def world(tmp_path, monkeypatch):
         step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in label)
         token = (req.get_header("Authorization") or "").removeprefix("Bearer ")
         w["sent"].append((step, token, hashlib.sha256(req.data).hexdigest()))
-        if len(w["sent"]) in w["fail"]:
-            raise w["fail"][len(w["sent"])]
+        if error := w["fail"](len(w["sent"])):
+            raise error
         return io.BytesIO(json.dumps({
             "candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}, "finishReason": "STOP"}],
             "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 100, "totalTokenCount": 1100},
             "modelVersion": "gemini-4-neon"}).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(read.time, "sleep", w["slept"].append)
     return w
 
 
@@ -123,7 +129,7 @@ def test_body_is_mains_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys
     No token lands in a file of the run, the ledger or the output."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
     monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
-    world["fail"] = {1: http_error(401, '{"error": {"code": 401, "status": "UNAUTHENTICATED"}}')}
+    world["fail"] = lambda n: http_error(401, '{"error": {"code": 401}}') if n == 1 else None
     run.main(world["args"])
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one main built"
@@ -132,11 +138,20 @@ def test_body_is_mains_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys
     assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
 
 
+def test_a_busy_vertex_is_waited_out(world):
+    """Vertex AI answers 429 RESOURCE_EXHAUSTED for five minutes of waiting, as it did when eight section requests ran
+    at once. The run waits it out by itself and finishes. The first wait is the delay Google's answer names."""
+    world["fail"] = lambda n: http_error(429, BUSY_42S if n == 1 else BUSY) if sum(world["slept"]) < 300 else None
+    finished = run.main(world["args"])
+    assert [i["outcome"] for i in json.loads((finished / "run.json").read_text())["invocations"]] == ["done"]
+    assert (finished / "report.json").is_file() and world["slept"][0] == 42
+
+
 @pytest.mark.parametrize(("gcloud", "fail", "says"), [
-    (None, {}, "gcloud is not installed: install the Google Cloud CLI, then run `gcloud auth login`"),
-    ("#!/bin/sh\necho 'ERROR: You do not currently have an active account selected.' >&2\nexit 1\n", {},
+    (None, lambda n: None, "gcloud is not installed: install the Google Cloud CLI, then run `gcloud auth login`"),
+    ("#!/bin/sh\necho 'ERROR: You do not currently have an active account selected.' >&2\nexit 1\n", lambda n: None,
      "gcloud gave no access token: run `gcloud auth login`"),
-    (GCLOUD, {1: http_error(400, '{"error": "bad request from ya29.fake-1"}')}, "HTTP 400"),
+    (GCLOUD, lambda n: http_error(400, '{"error": "bad request from ya29.fake-1"}') if n == 1 else None, "HTTP 400"),
 ], ids=["no gcloud", "signed out", "an error echoes the token"])
 def test_door_failure_says_what_to_do(world, capsys, gcloud, fail, says):
     """A missing gcloud or a signed-out account stops the run with one sentence that says what to run. An error

@@ -2,15 +2,16 @@
 import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { pageState, toReview } from '../../../viewers/status'
-import type { Flag, Krav, Ref } from '../../../types/bundle'
+import type { Flag, Ref } from '../../../types/bundle'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 import { kravMotKalkyl } from './kr-mot'
+import { type KravKey, kravKey, readHeadline } from '../../../lib/truth'
 
 const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', el: '#D6BFA0', other: '#E4E3DF', image: '#D39484' }
-const KRAV_C: Record<Krav['status'], string> = { kalkyl: '#5E8A70', fraga: '#D39484', info: '#E4E3DF', ej: '#B4B4B4' }
-const KRAV_L: Record<Krav['status'], string> = { kalkyl: 'kopplade till kalkylen', fraga: 'utan post, kan påverka priset', info: 'utförandekrav utan egen kostnad', ej: 'annan entreprenad' }
-const KRAV_ORDER: Krav['status'][] = ['kalkyl', 'info', 'ej', 'fraga']
+const KRAV_C: Record<KravKey, string> = { kalkyl: '#5E8A70', fraga: '#D6BFA0', info: '#E4E3DF', ej: '#B4B4B4', utan: '#D39484' }
+const KRAV_L: Record<KravKey, string> = { kalkyl: 'kopplade till kalkylen', fraga: 'med fråga till beställaren', info: 'utförandekrav utan egen kostnad', ej: 'annan entreprenad', utan: 'utan post, kan påverka priset' }
+const KRAV_ORDER: KravKey[] = ['kalkyl', 'fraga', 'info', 'ej', 'utan']
 
 const Seg = ({ n, c }: { n: number; c: string }) => (n > 0 ? <span style={{ display: 'block', height: '100%', borderRadius: 4, background: c, flex: `${n} 1 0` }} /> : null)
 const Ring = ({ c }: { c: string }) => <span aria-hidden style={{ width: 9, height: 9, borderRadius: '50%', background: c, flex: 'none' }} />
@@ -23,11 +24,11 @@ function Row({ n, label, c, onClick }: { n: number; label: string; c: string; on
   )
 }
 
-function Col({ n, unit, link, onLink, sub, children }: { n: number; unit: string; link?: string; onLink?: () => void; sub?: string; children?: React.ReactNode }) {
+function Col({ n, unit, extra, link, onLink, sub, children }: { n: number; unit: string; extra?: React.ReactNode; link?: string; onLink?: () => void; sub?: string; children?: React.ReactNode }) {
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
-        <span className="num" style={{ fontSize: 40, fontWeight: 200, letterSpacing: '-0.03em', lineHeight: 1 }}>{fmtNum(n)}<span style={{ fontSize: 15, fontWeight: 300, letterSpacing: 0, marginLeft: unit.startsWith(',') ? 0 : 7 }}>{unit}</span></span>
+        <span className="num" style={{ fontSize: 40, fontWeight: 200, letterSpacing: '-0.03em', lineHeight: 1 }}>{fmtNum(n)}<span style={{ fontSize: 15, fontWeight: 300, letterSpacing: 0, marginLeft: unit.startsWith(',') ? 0 : 7 }}>{unit}</span>{extra}</span>
         {link && <button className="b" onClick={onLink} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 28 }}>{link} <Arrow /></button>}
       </div>
       {sub && <div className="lbl num" style={{ marginTop: 6 }}>{sub}</div>}
@@ -76,7 +77,9 @@ export function ReadCard() {
     return { total, ...n, files: b.files.length, xl }
   }, [b])
   const reviewed = Object.keys(st.pageReviewed).length
-  const kravBy = KRAV_ORDER.map((s) => [s, b.krav.filter((k) => k.status === s).length] as const)
+  const kravBy = KRAV_ORDER.map((s) => [s, b.krav.filter((k) => kravKey(k) === s).length] as const)
+  const head = readHeadline(b)
+  const note = { fontSize: 15, fontWeight: 300, letterSpacing: 0 } as const
   const symBoxes = Object.values(sym).reduce((a, f) => a + f.boxes.length, 0)
   const symSheets = Object.values(sym).filter((f) => f.boxes.length > 0).length
 
@@ -92,7 +95,11 @@ export function ReadCard() {
   return (
     <section aria-label="Underlaget" className="card" style={{ padding: '24px 28px 18px' }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: '22px 44px' }}>
-        <Col n={pages.total} unit=", alla sidor är inlästa" link="Sida för sida" onLink={() => go('underlag')}>
+        <Col n={head?.n ?? pages.total} unit={head?.unit ?? ', alla sidor är inlästa'} link="Sida för sida" onLink={() => go('underlag')}
+          extra={head && <>
+            {head.noText && <span data-testid="ov-notext" style={note}> · {head.noText}</span>}
+            {head.unread && <span style={note}> · <button className="b" data-testid="ov-unread" onClick={() => toUnderlag('ul-unread')} style={{ ...note, textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{head.unread}</button></span>}
+          </>}>
           <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>
             <Seg n={pages.post} c={PAGE_C.post} /><Seg n={pages.krav} c={PAGE_C.krav} /><Seg n={pages.el} c={PAGE_C.el} /><Seg n={pages.other} c={PAGE_C.other} /><Seg n={pages.image} c={PAGE_C.image} />
           </div>

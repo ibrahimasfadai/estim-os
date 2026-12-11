@@ -7,6 +7,7 @@ import Header from './Header'
 import { useUpload } from './upload'
 import { useShellUi } from './ui'
 import { where } from './nav'
+import { SHOW } from '../lib/truth'
 
 export default function Shell() {
   const navigate = useNavigate()
@@ -29,7 +30,7 @@ export default function Shell() {
   // ⌘K / Ctrl+K opens search inside a project.
   const inProject = where(loc.pathname).kind === 'project'
   useEffect(() => {
-    if (!inProject) return
+    if (!inProject || !SHOW.search) return
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); useShellUi.getState().setSearch(true) }
     }

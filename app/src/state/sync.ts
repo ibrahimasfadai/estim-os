@@ -49,8 +49,10 @@ interface Sync {
   failing: boolean
   /** Sent as who. null until asked; '' when left empty. */
   who: string | null
+  /** The server has stored a change from this page since it loaded. */
+  saved: boolean
 }
-export const useSync = create<Sync>()(persist((): Sync => ({ outbox: [], failing: false, who: null }), {
+export const useSync = create<Sync>()(persist((): Sync => ({ outbox: [], failing: false, who: null, saved: false }), {
   name: 'estim:sync', version: 1, partialize: (s) => ({ outbox: s.outbox, who: s.who }),
 }))
 
@@ -84,7 +86,7 @@ async function send() {
     }).then((r) => r.status, () => 0)
     if (status === 200 || status === 201) {
       wait = 1000
-      useSync.setState((s) => ({ failing: false, outbox: s.outbox.filter((x) => x.change.id !== id) }))
+      useSync.setState((s) => ({ failing: false, saved: true, outbox: s.outbox.filter((x) => x.change.id !== id) }))
     } else if (status === 409) {
       useSync.setState((s) => ({ outbox: s.outbox.map((x) => (x.change.id === id ? { ...x, replaced: true } : x)) }))
     } else {

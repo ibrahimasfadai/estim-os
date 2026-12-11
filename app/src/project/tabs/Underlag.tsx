@@ -87,7 +87,7 @@ export default function Underlag() {
               </button>
             )}
             {(b.unrendered ?? []).map((u, i) => (
-              <div key={i} style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
+              <div key={i} id={i ? undefined : 'ul-unread'} style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid var(--row)', scrollMarginTop: 16 }}>
                 <span style={{ fontSize: 14, lineHeight: 1.4 }}>{u.label}</span>
                 <span className="num" style={{ fontSize: 13 }}>{plural(u.files, 'fil', 'filer')}</span>
                 <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>–</span>

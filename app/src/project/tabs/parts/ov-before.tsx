@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { LV } from '../../../ui/level'
+import { assumedTitle, origin, unknownPosts, unknownText } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { Arrow, Chev, H3, fmtQ, useGoTab } from './ov-shared'
 
@@ -14,12 +15,13 @@ export function BeforeCard() {
     .filter((p) => !p.outside && p.unit !== '%' && calc.posts[p.nr]?.inTotal && calc.posts[p.nr]?.lvl === 'A' && calc.posts[p.nr].h > 0)
     .sort((a, c) => calc.posts[c.nr].h - calc.posts[a.nr].h)
     .slice(0, 4), [b, calc])
-  if (!rows.length && !calc.missing.length) return null
+  const unknown = unknownPosts(b, calc)
+  if (!rows.length && !unknown.length) return null
   const max = Math.max(1, ...rows.map((p) => calc.posts[p.nr].h))
   const pct = (h: number) => Math.max(1, Math.round((h / Math.max(1, calc.total)) * 100))
   return (
     <section aria-labelledby="befH" className="card" style={{ padding: '26px 30px 14px' }}>
-      <H3 id="befH">Inte i underlaget</H3>
+      <H3 id="befH">{assumedTitle()}</H3>
       <div style={{ marginTop: 10 }}>
         {rows.map((p, i) => {
           const c = calc.posts[p.nr]
@@ -42,11 +44,11 @@ export function BeforeCard() {
             </button>
           )
         })}
-        {calc.missing.length > 0 && (
-          <button className="b hov" onClick={() => go('moment', 'p:' + calc.missing[0])}
+        {unknown.length > 0 && (
+          <button className="b hov" onClick={() => go('moment', 'p:' + unknown[0])}
             style={{ display: 'grid', gridTemplateColumns: '30px minmax(0,1fr) 16px', gap: 14, alignItems: 'center', width: '100%', padding: '14px 4px', borderTop: '1px solid var(--div)', textAlign: 'left' }}>
             <span style={{ width: 24, height: 24, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.4px #D39484', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><StatusGlyph kind="x" /></span>
-            <span className="num" style={{ fontSize: 14.5 }}>{plural(calc.missing.length, 'post saknar', 'poster saknar')} mängd</span>
+            <span className="num" style={{ fontSize: 14.5 }}>{unknownText(unknown.length)}</span>
             <Chev />
           </button>
         )}
@@ -90,7 +92,7 @@ export function GrundCard() {
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10, fontSize: 12.5, color: 'var(--ink-2)' }}>
           {by.map(([l, n]) => (
-            <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><StatusGlyph kind={LV[l].glyph} /><span className="num" style={{ color: 'var(--ink)', fontWeight: 500 }}>{fmtNum(n)}</span>{CHIP[l]}</span>
+            <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><StatusGlyph kind={LV[l].glyph} /><span className="num" style={{ color: 'var(--ink)', fontWeight: 500 }}>{fmtNum(n)}</span>{origin(l)?.label ?? CHIP[l]}</span>
           ))}
         </div>
       </div>

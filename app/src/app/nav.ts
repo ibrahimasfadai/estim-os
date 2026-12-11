@@ -3,11 +3,12 @@ import { Calculator, ShoppingCart, FilePenLine, LayoutGrid, Ruler, ScanLine, Set
 import { matchPath } from 'react-router'
 import type { ProjectBundle } from '../types/bundle'
 import type { TabKey } from '../project/ProjectShell'
+import { tabShown } from '../lib/truth'
 
 export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
 export function projectTabs(b: ProjectBundle | null): TabDef[] {
-  return [
+  const all: TabDef[] = [
     { key: 'oversikt', label: 'Översikt', Icon: LayoutGrid },
     { key: 'underlag', label: 'Underlag', Icon: Upload },
     { key: 'krav', label: 'Leveranskrav', Icon: ScanLine },
@@ -17,6 +18,7 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
     { key: 'anbud', label: b?.anbud.title || 'Anbud', Icon: FilePenLine },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]
+  return all.filter((t) => tabShown(t.key))
 }
 
 export type Where =

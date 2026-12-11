@@ -5,6 +5,7 @@ import { useStore } from '../state/store'
 import { runExport } from '../export'
 import { toast } from '../export/download'
 import { useProject } from './context'
+import { SHOW, exportLabel } from '../lib/truth'
 
 /** Wordmarks drawn as text, no image files for these two. */
 const PpMark = () => (
@@ -40,7 +41,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 90, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '9vh 16px 16px' }}>
       <button className="b" onClick={onClose} aria-label="Stäng export" tabIndex={-1} style={{ position: 'fixed', inset: 0, background: 'rgba(24,24,27,.34)', cursor: 'default', animation: 'fadeIn .14s ease both' }} />
-      <div role="dialog" aria-modal="true" aria-label="Integration" className="card" data-testid="export-dialog" style={{ position: 'relative', width: 'min(560px,100%)', maxHeight: '82vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 24px 64px rgba(16,24,40,.28)', animation: 'fadeIn .14s ease both' }}>
+      <div role="dialog" aria-modal="true" aria-label={exportLabel()} className="card" data-testid="export-dialog" style={{ position: 'relative', width: 'min(560px,100%)', maxHeight: '82vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 24px 64px rgba(16,24,40,.28)', animation: 'fadeIn .14s ease both' }}>
         <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '12px 12px 0' }}>
           <button className="ib" onClick={onClose} aria-label="Stäng" style={{ width: 32, height: 32, flex: 'none', background: 'transparent' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -55,6 +56,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14" /></svg>{ex.xl ? 'Nedladdad' : 'Ladda ner'}
             </button>
           </div>
+          {SHOW.connectors && <>
           <div className="lbl" style={{ margin: '20px 0 8px' }}>Integrationer</div>
           <div style={{ border: '1px solid #EBEAE6', borderRadius: 14, overflow: 'hidden' }}>
             {APPS.map((a, i) => {
@@ -78,6 +80,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
               )
             })}
           </div>
+          </>}
         </div>
       </div>
     </div>

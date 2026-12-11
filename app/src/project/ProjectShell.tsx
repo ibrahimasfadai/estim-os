@@ -18,6 +18,7 @@ import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
 import Kallpanel from './Kallpanel/Kallpanel'
+import { SHOW, tabShown } from '../lib/truth'
 
 export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
 export type TabKey = keyof typeof TABS
@@ -34,7 +35,7 @@ export default function ProjectShell() {
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (queued) return <QueuedCard id={queued.id} name={queued.name} files={queued.files} at={queued.at} />
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
-  if (!tab || !(tab in TABS)) return <Navigate to={`/p/${id}/oversikt`} replace />
+  if (!tab || !(tab in TABS) || !tabShown(tab)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>
@@ -42,7 +43,7 @@ export default function ProjectShell() {
         <div key={tab} style={{ flex: '999 1 760px', minWidth: 0, animation: 'fadeIn .18s ease both' }}><T /></div>
         <Kallpanel />
       </div>
-      <SearchModal open={searchOpen} onClose={() => setSearch(false)} />
+      {SHOW.search && <SearchModal open={searchOpen} onClose={() => setSearch(false)} />}
       <ExportDialog open={exportOpen} onClose={() => setExport(false)} />
     </ProjectProvider>
   )

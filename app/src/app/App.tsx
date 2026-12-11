@@ -7,20 +7,21 @@ import Group from '../screens/Group'
 import Upload from '../screens/Upload'
 import Reading from '../screens/Reading'
 import ProjectShell from '../project/ProjectShell'
+import { homePath, screenShown } from '../lib/truth'
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route element={<Shell />}>
-          <Route path="/" element={<Home />} />
-          <Route path="/koncern" element={<Group />} />
+          {screenShown('home') && <Route path="/" element={<Home />} />}
+          {screenShown('group') && <Route path="/koncern" element={<Group />} />}
           <Route path="/projekt" element={<ProjectList />} />
-          <Route path="/nytt" element={<Upload />} />
-          <Route path="/nytt/las" element={<Reading />} />
+          {screenShown('upload') && <Route path="/nytt" element={<Upload />} />}
+          {screenShown('reading') && <Route path="/nytt/las" element={<Reading />} />}
           <Route path="/p/:id" element={<Navigate to="oversikt" replace />} />
           <Route path="/p/:id/:tab" element={<ProjectShell />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to={homePath()} replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

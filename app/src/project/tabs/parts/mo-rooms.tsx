@@ -6,6 +6,7 @@ import type { Table } from '../../../types/bundle'
 import { fmtH, fmtT, plural } from '../../../lib/format'
 import { LevelChip } from '../../../ui/LevelChip'
 import { fmtH1, fmtQ } from './ov-shared'
+import { UNKNOWN, leftOutNote, unknownQty } from '../../../lib/truth'
 
 const G = '24px minmax(0,1fr) 90px 120px 120px'
 const GL = '44px minmax(0,1fr) 90px 100px 110px 120px'
@@ -26,6 +27,7 @@ export function MoRooms({ t }: { t: Table }) {
   const restPs = b.posts.filter((p) => !p.outside && !used.has(p.nr) && calc.posts[p.nr]?.inTotal)
   const restH = calc.total - rooms.reduce((a, r) => a + r.h, 0)
   const restSecs = [...new Set(restPs.map((p) => p.sec))]
+  const leftOut = leftOutNote(b, calc)
   const toggle = (id: string) => setOpen((o) => { const s = new Set(o); if (s.has(id)) s.delete(id); else s.add(id); return s })
 
   return (
@@ -61,10 +63,10 @@ export function MoRooms({ t }: { t: Table }) {
                       style={{ display: 'grid', gridTemplateColumns: GL, gap: 12, alignItems: 'center', width: '100%', padding: '8px 0', borderBottom: '1px solid var(--row)', textAlign: 'left', fontSize: 13, background: sel === 'p:' + p.nr ? 'var(--soft)' : undefined }}>
                       <span className="num" style={{ color: 'var(--ink-2)' }}>{p.nr}</span>
                       <span className="ell">{p.name}</span>
-                      <span className="num" style={{ textAlign: 'right' }}>{c.q == null ? '–' : `${fmtQ(c.q)} ${p.unit}`}</span>
+                      <span className="num" style={{ textAlign: 'right' }}>{unknownQty(c) ? UNKNOWN : c.q == null ? '–' : `${fmtQ(c.q)} ${p.unit}`}</span>
                       <span className="num" style={{ textAlign: 'right' }}>{fmtT(c.t)} h</span>
                       <span className="num" style={{ textAlign: 'right' }}>{r.n ? `${fmtT(c.h / r.n)} h` : '–'}</span>
-                      <span><LevelChip lvl={c.lvl} /></span>
+                      <span><LevelChip lvl={c.lvl} q={c.q} /></span>
                     </button>
                   )
                 })}
@@ -86,7 +88,7 @@ export function MoRooms({ t }: { t: Table }) {
         <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{fmtH(restH)} h</span>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '24px minmax(0,1fr) 120px', gap: 12, alignItems: 'center', padding: '14px 16px', fontSize: 14, fontWeight: 500 }}>
-        <span /><span>Totalt</span><span className="num" style={{ textAlign: 'right' }}>{fmtH(calc.total)} h</span>
+        <span /><span>Totalt{leftOut && <span className="num" style={{ display: 'block', fontSize: 12.5, fontWeight: 400, color: 'var(--ink-2)', marginTop: 2 }}>{leftOut}</span>}</span><span className="num" style={{ textAlign: 'right' }}>{fmtH(calc.total)} h</span>
       </div>
     </div></div></div>
   )

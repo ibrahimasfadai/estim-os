@@ -1,0 +1,173 @@
+// bun test injects describe/test/expect as globals; declared here so the app tsconfig (no bun types) stays clean.
+declare const describe: (name: string, fn: () => void) => void
+declare const test: (name: string, fn: () => void) => void
+declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void; toBeNull(): void; toBeUndefined(): void }
+import { computeCalc } from './calc'
+import { emptyProj } from '../state/store'
+import type { Doc, Krav, Post, ProjectBundle } from '../types/bundle'
+import {
+  assumedNote, assumedPct, homePath, kravKey, kravOpen, leftOutNote, noSourceText, origin, readFacts, readHeadline,
+  noOpenText, screenShown, sectionUnknown, segOrigin, shown, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
+} from './truth'
+
+const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
+const ref = { d: 'D1', p: 1, q: 'text' }
+const krav = (status: Krav['status'], posts?: string[]): Krav => ({ id: 'k', text: 't', cat: 'c', status, refs: [], posts })
+const doc = (statuses: ('read' | 'none')[]): Doc => ({ id: 'D', name: 'D', short: 'D', group: 'EL', type: '', file: 'd.pdf', kind: 'pdf', view: 'page', relevant: true, pages: statuses.map((status) => ({ status, summary: '' })) })
+
+function bundle(posts: Post[]): ProjectBundle {
+  return {
+    meta: { id: 'x', name: 'T', client: 'K', kind: '', deadline: '', contract: '', role: '', status: 'Klar att skicka', kpi: { label: 'st', count: 1 }, addedAt: '' },
+    files: [], docs: [], sections: [{ k: '1', name: 'Ett' }], posts, settings: [], crew: { mont: 1, hoursPerWeek: 40 },
+    flags: [], krav: [], checklist: [], tables: [], products: [], overview: { scopeIn: [], scopeOut: [], lead: '' },
+    reading: { rows: [], steps: [], summary: [] }, fill: [], anbud: { title: 'Anbud', docTitle: '', recipient: '', sections: [], exports: [] },
+    copy: {}, search: { suggest: [] },
+  }
+}
+
+describe('what exists', () => {
+  test('with the backend only the project list and projects exist', () => {
+    for (const s of ['home', 'group', 'upload', 'reading'] as const) { expect(screenShown(s, true)).toBe(false); expect(screenShown(s, false)).toBe(true) }
+    for (const s of ['list', 'project'] as const) expect(screenShown(s, true)).toBe(true)
+    expect(homePath(true)).toBe('/projekt')
+    expect(homePath(false)).toBe('/')
+  })
+  test('with the backend Inköpslista, Anbud and Inställningar are gone', () => {
+    for (const t of ['inkop', 'anbud', 'installningar']) { expect(tabShown(t, true)).toBe(false); expect(tabShown(t, false)).toBe(true) }
+    for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'mangder']) expect(tabShown(t, true)).toBe(true)
+  })
+  test('with the backend no firm brand, search or connectors; the save status shows', () => {
+    expect(shown(true)).toEqual({ firm: false, search: false, connectors: false, saveStatus: true })
+    expect(shown(false)).toEqual({ firm: true, search: true, connectors: true, saveStatus: false })
+  })
+  test('a pipeline result is never ready to send', () => {
+    expect(statusOf({ status: 'Klar att skicka' }, true)).toBe('Under kalkyl')
+    expect(statusOf({ status: 'Klar att skicka' }, false)).toBe('Klar att skicka')
+  })
+})
+
+describe('post facts', () => {
+  test('source: a ref in refs or qtyRefs, or none', () => {
+    expect(noSourceText(post({ nr: '1', refs: [] }), true)).toBe('Ingen källa, egen bedömning')
+    expect(noSourceText(post({ nr: '1', refs: [ref] }), true)).toBeNull()
+    expect(noSourceText(post({ nr: '1', refs: [], qtyRefs: [ref] }), true)).toBeNull()
+    expect(noSourceText(post({ nr: '1', refs: [] }), false)).toBeNull()
+  })
+  test('quantity origin from the level, unknown when SM or without a quantity', () => {
+    expect(origin('B', 3, true)?.label).toBe('Mängd angiven')
+    expect(origin('R', 3, true)?.label).toBe('Mängd räknad')
+    expect(origin('A', 3, true)?.label).toBe('Mängd antagen')
+    expect(origin('A', 3, true)?.hint).toBe('Mängden är en bedömning, den står inte i underlaget')
+    expect(origin('SM', null, true)?.label).toBe('Mängd okänd')
+    expect(origin('SM', 4, true)?.label).toBe('Mängd okänd')
+    expect(origin('A', null, true)?.label).toBe('Mängd okänd')
+    expect(origin('A', undefined, true)?.label).toBe('Mängd antagen')
+    for (const l of ['I', 'SC', 'SP', 'EXT'] as const) expect(origin(l, 2, true)).toBeUndefined()
+    expect(origin('EXT', null, true)).toBeUndefined()
+    expect(origin('A', 3, false)).toBeUndefined()
+    expect(segOrigin('S', true)?.label).toBe('Mängd okänd')
+    expect(segOrigin('I', true)).toBeUndefined()
+  })
+  test('no label says "Inte i underlaget" with the backend', () => {
+    for (const l of ['B', 'R', 'A', 'SM'] as const) for (const q of [1, null]) expect(origin(l, q, true)!.label.includes('Inte i underlaget')).toBe(false)
+  })
+  test('an unknown quantity: no quantity or SM', () => {
+    expect(unknownQty({ q: null, lvl: 'A' }, true)).toBe(true)
+    expect(unknownQty({ q: 2, lvl: 'SM' }, true)).toBe(true)
+    expect(unknownQty({ q: 2, lvl: 'A' }, true)).toBe(false)
+    expect(unknownQty({ q: null, lvl: 'SM' }, false)).toBe(false)
+  })
+})
+
+describe('requirements', () => {
+  test('no linked post reads "utan"; a question with posts is a question; a linked calc krav is kopplad', () => {
+    expect(kravKey(krav('kalkyl'), true)).toBe('utan')
+    expect(kravKey(krav('fraga', []), true)).toBe('utan')
+    expect(kravKey(krav('fraga', ['1.1']), true)).toBe('fraga')
+    expect(kravKey(krav('kalkyl', ['1.1']), true)).toBe('kalkyl')
+    expect(kravKey(krav('ej'), true)).toBe('ej')
+    expect(kravKey(krav('info', ['1.1']), true)).toBe('info')
+  })
+  test('never "utan" with linked posts', () => {
+    for (const s of ['kalkyl', 'fraga', 'info', 'ej'] as const) expect(kravKey(krav(s, ['1']), true) === 'utan').toBe(false)
+  })
+  test('without the backend every fraga reads "utan", as designed', () => {
+    expect(kravKey(krav('fraga', ['1.1']), false)).toBe('utan')
+    expect(kravKey(krav('kalkyl'), false)).toBe('kalkyl')
+  })
+  test('open krav: without a post, or a question', () => {
+    expect(kravOpen(krav('fraga', ['1']), true)).toBe(true)
+    expect(kravOpen(krav('kalkyl'), true)).toBe(true)
+    expect(kravOpen(krav('kalkyl', ['1']), true)).toBe(false)
+    expect(kravOpen(krav('info'), true)).toBe(false)
+  })
+})
+
+describe('headline numbers', () => {
+  const b = { docs: [doc(['read', 'none', 'read']), doc(['read'])], unrendered: [{ label: 'DWG', files: 7, note: '' }] }
+  test('pages read, pages without text, files not read', () => {
+    expect(readFacts(b)).toEqual({ read: 3, noText: 1, unreadFiles: 7, unreadKinds: 'DWG' })
+    expect(readHeadline(b, true)).toEqual({ n: 3, unit: 'sidor lästa', noText: '1 sida utan text', unread: '7 filer inte lästa (DWG)' })
+    expect(readHeadline({ docs: [doc(['read'])], unrendered: [{ label: 'DWG', files: 1, note: '' }] }, true)).toEqual({ n: 1, unit: 'sida läst', noText: null, unread: '1 fil inte läst (DWG)' })
+    expect(readHeadline({ docs: [doc(['read'])] }, true)?.unread).toBeNull()
+    expect(readHeadline(b, false)).toBeNull()
+  })
+
+  const posts = [
+    post({ nr: '1', q: 10, t: 1, lvl: 'B', refs: [ref] }),
+    post({ nr: '2', q: 30, t: 1, lvl: 'A' }),
+    post({ nr: '3', q: null, t: 1, lvl: 'SM' }),
+    post({ nr: '4', q: null, t: 1, lvl: 'A' }),
+    post({ nr: '5', q: null, t: 1, lvl: 'SM', outside: true }),
+    post({ nr: '6', q: null, t: 1, lvl: 'EXT' }),
+  ]
+  const bb = bundle(posts)
+  const calc = computeCalc(bb, emptyProj())
+  test('the total leaves out the posts of unknown quantity, not options or EXT', () => {
+    expect(calc.total).toBe(40)
+    expect(unknownPosts(bb, calc, true)).toEqual(['3', '4'])
+    expect(leftOutNote(bb, calc, true)).toBe('utan 2 poster med okänd mängd')
+    expect(unknownText(1, true)).toBe('1 post med okänd mängd')
+    expect(leftOutNote(bundle(posts.slice(0, 2)), computeCalc(bundle(posts.slice(0, 2)), emptyProj()), true)).toBeNull()
+  })
+  test('an estimator quantity makes it known', () => {
+    const c = computeCalc(bb, { ...emptyProj(), overrides: { '3': { q: 2 }, '4': { q: 1 } } })
+    expect(unknownPosts(bb, c, true)).toEqual([])
+  })
+  test('share of hours on assumed quantities', () => {
+    expect(assumedPct(calc)).toBe(75)
+    expect(assumedNote(calc, true)).toBe('75 % av timmarna bygger på antagna mängder')
+    expect(assumedPct(computeCalc(bundle([post({ nr: '1', q: null, lvl: 'SM' })]), emptyProj()))).toBeNull()
+  })
+  test('without the backend the totals carry no note, and the SM posts are the missing ones', () => {
+    expect(leftOutNote(bb, calc, false)).toBeNull()
+    expect(assumedNote(calc, false)).toBeNull()
+    expect(unknownPosts(bb, calc, false)).toEqual(calc.missing)
+    expect(unknownText(2, false)).toBe('2 poster saknar mängd')
+  })
+})
+
+describe('a moment with only unknown quantities', () => {
+  const posts = [post({ nr: '1.1', q: null, lvl: 'SM' }), post({ nr: '1.2', q: null, lvl: 'SM', outside: true })]
+  test('shows no hours with the backend, and its own hours without', () => {
+    const b = bundle(posts)
+    const calc = computeCalc(b, emptyProj(), {})
+    expect(sectionUnknown(b.posts, calc, true)).toBe(true)
+    expect(sectionUnknown(b.posts, calc, false)).toBe(false)
+  })
+  test('one known post gives the moment hours', () => {
+    const b = bundle([...posts, post({ nr: '1.3', q: 2 })])
+    expect(sectionUnknown(b.posts, computeCalc(b, emptyProj(), {}), true)).toBe(false)
+  })
+})
+
+describe('words that would claim too much', () => {
+  test('a list row with nothing open is not called done with the backend', () => {
+    expect(noOpenText(true)).toBe('Inga öppna punkter')
+    expect(noOpenText(false)).toBe('Klart')
+  })
+  test('the row over a post\'s source chips is called a source with the backend', () => {
+    expect(sourceLabel(true)).toBe('Källa')
+    expect(sourceLabel(false)).toBe('Leveranskravet')
+  })
+})

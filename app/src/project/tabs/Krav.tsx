@@ -2,24 +2,25 @@
 import { useMemo, useState } from 'react'
 import { useProject } from '../context'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
-import { KR_ST, KravGlyph, type KravStatus } from './parts/kr-status'
+import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
 import { refLabel } from '../../lib/refs'
+import { type KravKey, kravKey } from '../../lib/truth'
 
-const CHIPS: ['all' | KravStatus, string][] = [['fraga', 'Utan post i kalkylen'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', 'Utan kostnad'], ['all', 'Alla']]
+const CHIPS: ['all' | KravKey, string][] = [['utan', 'Utan post i kalkylen'], ['fraga', 'Fråga till beställaren'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', 'Utan kostnad'], ['all', 'Alla']]
 
 export default function Krav() {
   const { b, calc, sel, select, doc } = useProject()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
-  const [flt, setFlt] = useState<'all' | KravStatus>(() => (all.some((k) => k.status === 'fraga') ? 'fraga' : 'all'))
+  const [flt, setFlt] = useState<'all' | KravKey>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
   const counts = useMemo(() => {
-    const c: Record<KravStatus, number> = { kalkyl: 0, fraga: 0, info: 0, ej: 0 }
-    for (const k of all) c[k.status]++
+    const c: Record<KravKey, number> = { kalkyl: 0, utan: 0, fraga: 0, info: 0, ej: 0 }
+    for (const k of all) c[kravKey(k)]++
     return c
   }, [all])
-  const list = flt === 'all' ? all : all.filter((k) => k.status === flt)
+  const list = flt === 'all' ? all : all.filter((k) => kravKey(k) === flt)
 
   const docs = new Set(all.flatMap((k) => k.refs.map((r) => r.d)))
   const oneDoc = docs.size === 1 ? b.docs.find((d) => d.id === [...docs][0]) : undefined
@@ -52,10 +53,10 @@ export default function Krav() {
               </span>
             </div>
           ))}
-          {counts.fraga > 0 && (
-            <button className="b hov" onClick={() => setFlt('fraga')} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '13px 22px', borderTop: '1px solid var(--row)', fontSize: 13, color: 'var(--ink)', textAlign: 'left' }}>
+          {counts.utan > 0 && (
+            <button className="b hov" onClick={() => setFlt('utan')} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '13px 22px', borderTop: '1px solid var(--row)', fontSize: 13, color: 'var(--ink)', textAlign: 'left' }}>
               <span style={{ width: 16, height: 16, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.4px #D39484', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#A35F50', flex: 'none' }}>!</span>
-              <span className="num">{counts.fraga} leveranskrav saknar egen post och kan påverka priset</span>
+              <span className="num">{counts.utan} leveranskrav saknar egen post och kan påverka priset</span>
               <span style={{ color: 'var(--arrow)', marginLeft: 'auto' }}>Visa →</span>
             </button>
           )}
@@ -91,14 +92,15 @@ export default function Krav() {
           <section className="card" style={{ overflow: 'hidden' }}>
             {list.map((k, i) => {
               const on = sel === 'k:' + k.id
-              const st = KR_ST[k.status]
+              const kk = kravKey(k)
+              const st = KR_ST[kk]
               return (
                 <div key={k.id} data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov"
                   style={{ padding: '14px 20px 15px', borderTop: i ? '1px solid var(--row)' : undefined, cursor: 'pointer', ...(on ? SEL_BG : null) }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
                     {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
                     <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                      <KravGlyph s={k.status} />{st.label}
+                      <KravGlyph s={kk} />{st.label}
                     </span>
                   </div>
                   <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>

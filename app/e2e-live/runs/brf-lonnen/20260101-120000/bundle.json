@@ -35,7 +35,7 @@
     { "id": "P1", "code": "Home 11", "name": "Laddbox Volta Home 11 kW med fast kabel", "maker": "Volta", "enr": "18 422 07", "q": 6, "unit": "st", "lvl": "B", "posts": ["1.1"], "refs": [{ "d": "D1", "p": 1, "q": "Laddbox Volta Home 11 kW med fast kabel, E-nr 18 422 07" }, { "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },
     { "id": "P2", "code": "VH 2", "name": "Vägghållare Volta VH 2", "maker": "Volta", "enr": "18 422 11", "q": 6, "unit": "st", "lvl": "A", "posts": ["1.5"], "refs": [{ "d": "D1", "p": 1, "q": "Vägghållare Volta VH 2, E-nr 18 422 11" }] },
     { "id": "P3", "code": "JFB typ B", "name": "Jordfelsbrytare typ B", "q": 6, "unit": "st", "lvl": "A", "posts": ["1.1"], "refs": [{ "d": "D1", "p": 1, "q": "kompletteras med jordfelsbrytare typ B" }] },
-    { "id": "P4", "code": "", "name": "Kabel till laddbox", "q": 120, "unit": "m", "lvl": "A", "posts": ["1.2"], "refs": [] },
+    { "id": "P4", "code": "", "name": "Kabel till laddbox", "q": null, "unit": "m", "lvl": "SM", "posts": ["1.2"], "refs": [] },
     { "id": "P5", "code": "Home 11", "name": "Laddbox Volta Home 11 kW, option", "maker": "Volta", "q": 1, "unit": "st", "lvl": "B", "posts": ["1.7"], "refs": [{ "d": "D1", "p": 1, "q": "Option: en sjunde laddbox prissätts separat" }] }
   ],
   "overview": { "scopeIn": ["Laddboxar"], "scopeOut": [], "lead": "Sex laddplatser i garage." },

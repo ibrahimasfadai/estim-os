@@ -414,6 +414,8 @@ test.describe('Inköpslista', () => {
       await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][title="${name}"]`), `${id} tag on the page`).toHaveText(tag)
     }
     await expect(page.getByTestId('inkop-P4')).toContainText('Ingen källa, egen bedömning')
+    // an unknown count says so, and not that a post is left out of the total
+    await expect(page.getByTestId('inkop-P4').getByText('Mängd okänd', { exact: true })).not.toHaveAttribute('title', /Posten/)
     await expect(page.getByTestId('inkop-P5')).toContainText('Option, utanför totalen')
     await expect(page.getByTestId('inkop-P1')).not.toContainText('Option')
   })

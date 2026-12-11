@@ -20,6 +20,8 @@ function Row({ p }: { p: Product }) {
   const open = (r?: Ref) => { select(id, r); if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
   const names = chipNames(p.refs, (r) => refLabel(r, (d) => doc(d)?.short ?? d))
   const from = origin(p.lvl, p.q)
+  // the hint for an unknown count speaks of a post's total, and a product has none
+  const unknown = p.q == null || p.lvl === 'SM'
   const none = noSourceText({ refs: p.refs })
   return (
     <div data-testid={`inkop-${p.id}`} {...rowKeys(() => open())} className="hov"
@@ -31,8 +33,8 @@ function Row({ p }: { p: Product }) {
         {optionOnly(p, b.posts) && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>Option, utanför totalen</span>}
       </span>
       <span style={{ textAlign: 'right' }}>
-        <span className="num" data-testid="inkop-q" style={{ display: 'block', color: 'var(--ink)' }}>{p.q == null ? UNKNOWN : fmtQ(p.q)}</span>
-        {from && <span style={{ display: 'block', ...QUIET, marginTop: 2 }} title={from.hint}>{from.label}</span>}
+        <span className="num" data-testid="inkop-q" style={{ display: 'block', color: 'var(--ink)' }}>{p.q == null || unknown ? UNKNOWN : fmtQ(p.q)}</span>
+        {from && <span style={{ display: 'block', ...QUIET, marginTop: 2 }} title={unknown ? undefined : from.hint}>{from.label}</span>}
       </span>
       <span style={{ color: 'var(--ink-2)' }}>{p.unit}</span>
       <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 6px', minWidth: 0 }}>

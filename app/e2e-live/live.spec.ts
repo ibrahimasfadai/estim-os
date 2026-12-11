@@ -465,11 +465,14 @@ test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, 
   await expect(again.getByTestId('krav-sign-K1')).toHaveText('Stämmer')
   await expect(again.getByTestId('krav-sign-K3')).toHaveText('Stämmer inte')
   await noFalseText(again, 'krav, signed')
+  // a filter narrows the rows shown, never the count of the list
   await again.getByTestId('krav-flt-osign').click()
   await expect(again.getByTestId('krav-flt-osign')).toHaveText('Inte signerade4')
   await expect(again.locator('[data-testid^="krav-K"]')).toHaveCount(4)
+  await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
   await again.getByTestId('krav-flt-fel').click()
   await expect(again.locator('[data-testid^="krav-K"]')).toHaveCount(1)
+  await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
   await again.getByTestId('krav-K3').click()
   await expect(again.getByTestId('signoff-K3')).toContainText('Skyltning av de sex platserna')
 

@@ -21,7 +21,8 @@ POSTS = [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 14, "unit": "st", "t"
          {"nr": "1.2", "sec": "1", "name": "Kabel", "q": None, "unit": "m", "t": 0.25, "lvl": "SM", "refs": []}]
 KRAV = [{"id": "K1", "text": "Laddboxar monteras", "cat": "arbete", "status": "kalkyl", "posts": ["1.1"], "refs": []},
         {"id": "K2", "text": "Kabel dras", "cat": "arbete", "status": "kalkyl", "posts": ["1.2"], "refs": []},
-        {"id": "K3", "text": "Ansvarsförsäkring", "cat": "villkor", "status": "info", "posts": [], "refs": []}]
+        {"id": "K3", "text": "Ansvarsförsäkring", "cat": "villkor", "status": "info", "posts": [], "refs": []},
+        {"id": "K4", "text": "Laddboxar märks", "cat": "arbete", "status": "kalkyl", "posts": ["1.1"], "refs": []}]
 EMPTY = {"overrides": {}, "settings": {}, "reviewed": {}, "pageReviewed": {}, "accepted": {}, "anbud": {},
          "checklist": {}, "notes": {}, "missing": {}, "signoff": {}}
 
@@ -109,10 +110,11 @@ def test_a_missing_report_is_kept_and_a_bad_one_refused(api):
 def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api, tmp_path):
     wrong = {"ok": False, "text": "Kabel till två av platserna saknas"}
     for c in [change("signoff", "K1", {"ok": True}, who="E"), change("signoff", "K2", wrong, who="E"),
-              change("signoff", "K3", {"ok": True}, who="E"), change("signoff", "K3", None, who="E")]:
+              change("signoff", "K3", {"ok": True}, who="E"), change("signoff", "K3", None, who="E"),
+              change("signoff", "K4", {"ok": True}, who="E")]:
         assert post(api, c)[0] == 201
     assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {
-        "run_id": NEW, "state": {**EMPTY, "signoff": {"K1": {"ok": True}, "K2": wrong}}}
+        "run_id": NEW, "state": {**EMPTY, "signoff": {"K1": {"ok": True}, "K2": wrong, "K4": {"ok": True}}}}
     status, _, body = post(api, change("signoff", "K3", {"ok": True}, run=OLD))
     assert status == 409 and json.loads(body)["run_id"] == NEW
     for bad in [{"ok": True, "text": "x"}, {"ok": False}, {"ok": False, "text": " "}, {"ok": 1}, {"ok": "true"},
@@ -121,10 +123,11 @@ def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api, tmp_p
     assert post(api, change("signoff", "K9", {"ok": True}))[0] == 400
     log = [json.loads(line) for line in api("GET", "/api/changes?slug=demo")[2].splitlines()]
     assert [(c["key"], c["value"], c["who"], c["run_id"]) for c in log] == [
-        ("K1", {"ok": True}, "E", NEW), ("K2", wrong, "E", NEW), ("K3", {"ok": True}, "E", NEW), ("K3", None, "E", NEW)]
+        ("K1", {"ok": True}, "E", NEW), ("K2", wrong, "E", NEW), ("K3", {"ok": True}, "E", NEW), ("K3", None, "E", NEW),
+        ("K4", {"ok": True}, "E", NEW)]
     assert report(tmp_path / "runs", tmp_path / "state").splitlines() == [
-        f"demo {NEW}", "kind            rows  signed  wrong", "arbete             2       2      1",
-        "villkor            1       0      0", "all                3       2      1"]
+        f"demo {NEW}", "kind            rows  signed  wrong", "arbete             3       3      1",
+        "villkor            1       0      0", "all                4       3      1"]
 
 
 def test_a_repeated_id_is_stored_once(api):

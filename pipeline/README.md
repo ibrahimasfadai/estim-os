@@ -19,8 +19,12 @@ to redo intake and ask every step again. The old records move to `calls-<time>/`
 
 `--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices.
 
-The key is `GEMINI_API_KEY` from the environment or from `$ESTIM_DATA/.env` (never in git). Every request appends
-its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
+Gemini is reached through Vertex AI in the project `GOOGLE_CLOUD_PROJECT` and the location `GOOGLE_CLOUD_LOCATION`,
+each from the environment or from `$ESTIM_DATA/.env` (never in git). The location `eu` keeps the tender in the EU.
+Each request carries a token from `gcloud auth print-access-token`; the run keeps it and fetches a new one after 45
+minutes or on HTTP 401. Without `gcloud`, or signed out, the run stops and says to run `gcloud auth login`.
+
+Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
 
 ## Steps
 
@@ -50,7 +54,7 @@ its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` set
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
-| `calls/<nn>-<step>.json` | one model request: step, model, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
+| `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests |
 

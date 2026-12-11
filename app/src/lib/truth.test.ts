@@ -6,7 +6,7 @@ import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  anbudLists, assumedNote, optionOnly, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, origin, readFacts, readHeadline,
+  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 

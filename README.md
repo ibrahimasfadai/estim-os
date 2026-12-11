@@ -20,7 +20,7 @@ again. The old records move to `calls-<time>/`.
 `--mask-amounts` is for evaluation on `brf-karolinagarden` only. Its input document carries the firm's own prices.
 
 The key is `GEMINI_API_KEY` from the environment or from `.env` in this folder (not in git). Every request appends its cost to
-`runs/spend.jsonl`. No new request starts once that file holds `--budget-usd` (default 20).
+`runs/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
 
 ## Steps
 

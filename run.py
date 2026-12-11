@@ -39,8 +39,8 @@ def main(argv=None) -> Path:
     ap.add_argument("--keys", type=Path, default=Path.home() / "estim-os-data" / "MANIFEST.json",
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
     ap.add_argument("--runs", type=Path, default=HERE / "runs")
-    ap.add_argument("--budget-usd", type=float, default=20.0,
-                    help="no new request once the ledger <runs>/spend.jsonl holds this much")
+    ap.add_argument("--budget-usd", type=float, default=float("inf"),
+                    help="optional cap: no new request once the ledger <runs>/spend.jsonl holds this much")
     a = ap.parse_args(argv)
     t0 = time.time()
     tender = a.tender.expanduser().resolve()

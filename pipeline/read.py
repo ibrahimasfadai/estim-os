@@ -28,7 +28,6 @@ from pipeline import data_dir, load, save
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
 MAX_OUT = 65536
-TOKEN_SECONDS = 45 * 60
 TRIES = 8
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
@@ -149,19 +148,19 @@ def retry_delay(answer: str) -> float | None:
 
 class Vertex:
     """The door to the model: Vertex AI generateContent, as the account gcloud is signed in with. The access token
-    stays in the process and is fetched again when it is TOKEN_SECONDS old or a request returns 401."""
+    stays in the process and is fetched again when a request returns 401."""
 
     def __init__(self, model: str):
         project, location = setting("GOOGLE_CLOUD_PROJECT"), setting("GOOGLE_CLOUD_LOCATION")
         host = "aiplatform.googleapis.com" if location == "global" else f"aiplatform.{location}.rep.googleapis.com"
         self.url = (f"https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/"
                     f"{model}:generateContent")
-        self.bearer, self.fetched = "", 0.0
+        self.bearer = ""
         self.lock = threading.Lock()
 
     def token(self, stale: str = "") -> str:
         with self.lock:
-            if self.bearer in ("", stale) or time.time() - self.fetched > TOKEN_SECONDS:
+            if self.bearer in ("", stale):
                 try:
                     out = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True,
                                          stdin=subprocess.DEVNULL)
@@ -170,7 +169,7 @@ class Vertex:
                                "`gcloud auth login`") from None
                 if out.returncode or not out.stdout.strip():
                     raise Stop("gcloud gave no access token: run `gcloud auth login`")
-                self.bearer, self.fetched = out.stdout.strip(), time.time()
+                self.bearer = out.stdout.strip()
             return self.bearer
 
     def post(self, body: dict) -> dict:  # pyright: ignore[reportReturnType]

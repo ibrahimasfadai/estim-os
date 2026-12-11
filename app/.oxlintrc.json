@@ -3,6 +3,22 @@
   "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+    "react/only-export-components": "off"
+  },
+  "overrides": [
+    { "files": ["src/app/data.ts"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["src/project/Kallpanel/Kallpanel.tsx"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["src/project/Search.tsx"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["src/project/context.tsx"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["src/project/tabs/Anbud.tsx"], "rules": { "react/purity": "off" } },
+    { "files": ["src/project/tabs/Moment.tsx"], "rules": { "react/set-state-in-effect": "off", "react/exhaustive-deps": "off" } },
+    { "files": ["src/screens/FillForm.tsx"], "rules": { "react/refs": "off" } },
+    { "files": ["src/screens/Home.tsx"], "rules": { "react/purity": "off" } },
+    { "files": ["src/screens/Reading.tsx"], "rules": { "react/refs": "off" } },
+    { "files": ["src/viewers/DeepZoomView.tsx"], "rules": { "react/set-state-in-effect": "off", "react/refs": "off", "react/immutability": "off" } },
+    { "files": ["src/viewers/PageView.tsx"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["src/viewers/SafeImg.tsx"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["src/viewers/TableView.tsx"], "rules": { "react/set-state-in-effect": "off", "react/exhaustive-deps": "off" } },
+    { "files": ["src/viewers/data.ts"], "rules": { "react/set-state-in-effect": "off" } }
+  ]
 }

@@ -2,7 +2,7 @@
 import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { pageState, toReview } from '../../../viewers/status'
-import type { Flag, Ref } from '../../../types/bundle'
+import type { Flag } from '../../../types/bundle'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 import { kravMotKalkyl } from './kr-mot'

@@ -46,6 +46,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
     return () => ro.disconnect()
   }, [])
 
+  const measured = cw > 0
   // auto-scroll to the focused box (or the first box) ~60 ms after render
   useEffect(() => {
     const pageId = `${doc.id}|${p}`
@@ -65,7 +66,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
       setPulseKey((k) => k + 1)
     }, 60)
     return () => clearTimeout(t)
-  }, [doc.id, p, focusKey, zoom, cw > 0])
+  }, [doc.id, p, focusKey, zoom, measured])
 
   // pinch / ctrl+wheel zoom
   useEffect(() => {

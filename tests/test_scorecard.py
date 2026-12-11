@@ -42,6 +42,15 @@ def test_equal_to_baseline_passes(tmp_path):
     assert "FAIL" not in out.stdout
 
 
+def test_the_newest_finished_run_is_the_one_scored(tmp_path):
+    old = tmp_path / "test runs" / "brf-test" / "20250101-000000"
+    old.mkdir(parents=True)
+    (old / "report.json").write_text(json.dumps({**REPORT, "quotes": {"verified": 1, "moved": 0, "dropped": 9}}))
+    (old / "bundle.json").write_text(json.dumps(BUNDLE))
+    out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 2}}, "--check")
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
 def test_worse_count_fails_and_names_the_job_and_the_number(tmp_path):
     out = scorecard(tmp_path, {"brf-test": {"quotes dropped": 1}}, "--check")
     assert out.returncode == 1

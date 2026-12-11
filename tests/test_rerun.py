@@ -45,7 +45,7 @@ URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-fi
        "models/gemini-4-neon:generateContent")
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
 # byte of the body; changing what a request asks changes its hash here.
-WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba841",
+WIRE = {"krav": "047dbd4a6f9231cb08d7feeb60b48e716826470921ec9dbafefc4c66aa1f8134",
         "villkor": "21ba7584df2ba561ea87569b655b4521cffc2ae6bde4758df4b6b3f0148ae98e",
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
         "posts": "11410fffe84d641a26f8b2b4923985321ea40fb30d0b5b37c08d6ab4cbe47dfc",
@@ -157,6 +157,22 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     second = run.main([*world["args"], "--run-id", first.name])
     assert second == first and len(world["sent"]) == 7
     assert (second / "bundle.json").read_bytes() == bundle
+
+
+def test_a_line_that_asks_its_own_price_is_work_that_a_post_takes(world, monkeypatch):
+    """A line that asks its own price for a work, a unit price or an option, is listed as that work and not as a term,
+    so a post takes it or the frame says why none does, and with neither it is open. Listed as a term, two of nine
+    unit prices of a tender with an AF got neither a post nor a reason."""
+    unit_price = {"text": "Lämna à-pris för elförberedelse för diskmaskin", "cat": "arbete",
+                  "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}]}
+    monkeypatch.setitem(ANSWERS, "krav", (ANSWERS["krav"][0], {"krav": [*KRAV, unit_price]}))
+    first = run.main(world["args"])
+    _, asked = world["texts"]["krav"]
+    assert ("Begär underlaget ett eget pris för ett arbete eller ett material, till exempel ett à-pris eller en "
+            "option, är raden arbete eller material och inte villkor.") in asked
+    b = json.loads((first / "bundle.json").read_text())
+    assert [(k["text"], k["status"]) for k in b["krav"] if k["text"].startswith("Lämna")] == [
+        ("Lämna à-pris för elförberedelse för diskmaskin", "fraga")]
 
 
 def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):

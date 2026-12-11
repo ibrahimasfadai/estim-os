@@ -63,6 +63,8 @@ Regler:
 # step -> (the keys its answer may set, the closing instruction)
 # The list comes first and alone, so what the tender asks is written before any calculation exists. Its kinds are a
 # fixed list, and two of them name text that only looks like an obligation, so the model can say what an entry is.
+# A line that asks its own price for a work is that work, so a post takes it or the frame says why none does: listed
+# as a term, two of nine unit prices of a tender with an AF got neither.
 LIST = (("krav",),
         "Svara nu ENDAST med {\"krav\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg ur listan. krav är "
         "varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. "
@@ -81,7 +83,8 @@ LIST = (("krav",),
         "ritningsnot: en anteckning på en annan disciplins ritning (arkitekt, bygg, VVS) som inte lägger något på "
         "elentreprenören.\n"
         "Text som liknar ett krav men bara är produktdata eller en ritningsnot får det slaget, aldrig arbete eller "
-        "material.")
+        "material. Begär underlaget ett eget pris för ett arbete eller ett material, till exempel ett à-pris eller en "
+        "option, är raden arbete eller material och inte villkor.")
 # The contract terms get a request of their own, given the list: asked inside the list, they came out on one reading
 # of a tender with an AF and not on the next. Its rows join the list as kind villkor; no post has to take them.
 TERMS = (("villkor",),

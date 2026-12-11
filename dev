@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Starts the API on $ESTIM_DATA (default ~/estim-os-data) and the app pointed at it. Ctrl-C stops both.
+# Ports: API_PORT (default 8787) and APP_PORT (default 5173).
+set -euo pipefail
+cd "$(dirname "$0")"
+api_port=${API_PORT:-8787}
+app_port=${APP_PORT:-5173}
+url="http://127.0.0.1:$app_port"
+
+api= app=
+trap 'kill -- ${api:+-$api} ${app:+-$app} 2>/dev/null || true' EXIT
+trap 'exit 130' INT TERM
+set -m    # each server gets its own process group, so stopping the group stops its children too
+.venv/bin/python -I api/serve.py --port "$api_port" &
+api=$!
+(cd app && VITE_ESTIM_API="http://127.0.0.1:$api_port" exec bun run dev --host 127.0.0.1 --port "$app_port" --strictPort) &
+app=$!
+set +m    # Ctrl-C reaches this script again, and its exit stops both groups
+
+until curl -sf -o /dev/null "$url"; do
+  kill -0 "$api" 2>/dev/null && kill -0 "$app" 2>/dev/null || exit 1
+  sleep 0.5
+done
+echo
+echo "open $url    (Ctrl-C stops the API and the app)"
+while kill -0 "$api" 2>/dev/null && kill -0 "$app" 2>/dev/null; do sleep 1; done

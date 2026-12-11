@@ -1,0 +1,29 @@
+name: check
+on: pull_request
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      ESTIM_DATA: /tmp/estim-data-empty    # no private data and no key here
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - run: ./setup
+      - run: bunx playwright install-deps chromium
+        working-directory: app
+      - run: .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
+      - run: bun run typecheck
+        working-directory: app
+      - run: bun run test
+        working-directory: app
+      - run: bun run validate
+        working-directory: app
+      - run: bun run e2e:live
+        working-directory: app

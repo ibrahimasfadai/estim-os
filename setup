@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Makes a fresh checkout work: Python 3.12 in .venv with requirements-dev.txt, and the app's packages in app/.
+set -euo pipefail
+cd "$(dirname "$0")"
+python3.12 -m venv --clear .venv
+.venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+cd app
+bun install --frozen-lockfile
+bunx playwright install chromium    # the browser for the app's e2e tests; nothing happens when it is there

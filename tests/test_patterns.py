@@ -1,6 +1,6 @@
-"""Patterns: no regular expression or word list may decide what tender text means, in pipeline/ or app/src, when a
-wrong guess would make the screen say something false or change a number. Every pattern there must be on the list in
-tests/patterns.toml with a reason, and every entry on the list must still match a pattern.
+"""Patterns: no regular expression or word list may decide what tender text means, in pipeline/, eval/ or app/src,
+when a wrong guess would make the screen say something false or change a number. Every pattern there must be on the
+list in tests/patterns.toml with a reason, and every entry on the list must still match a pattern.
 
 A pattern is a call to a function of Python's re that takes a pattern, a regex literal or RegExp call in TypeScript,
 or a list of two or more string literals whose items go to a string search while the code iterates over it.
@@ -88,9 +88,10 @@ def python_patterns(root: Path, path: Path) -> list[tuple[str, int, str]]:
 
 
 def patterns(root: Path) -> list[tuple[str, int, str]]:
-    """(file, line, text) for every pattern in pipeline/ and app/src under root. The text is the pattern as the code
-    writes it, with runs of spaces and line breaks made one space."""
-    found = [p for path in sorted((root / "pipeline").rglob("*.py")) for p in python_patterns(root, path)]
+    """(file, line, text) for every pattern in pipeline/, eval/ and app/src under root. The text is the pattern as the
+    code writes it, with runs of spaces and line breaks made one space."""
+    found = [p for d in ("pipeline", "eval") for path in sorted((root / d).rglob("*.py"))
+             for p in python_patterns(root, path)]
     app = subprocess.run(["bun", str(ROOT / "app" / "scripts" / "patterns.ts"), str(root)], capture_output=True,
                          text=True)
     if app.returncode:

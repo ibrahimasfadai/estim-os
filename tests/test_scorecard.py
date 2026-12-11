@@ -367,3 +367,20 @@ def test_one_run_says_1_run(tmp_path):
     out = scorecard(tmp_path, {})
     assert [cell(out, k) for k in ("runs compared", ALL)] == ["1", "1 run"]
 
+
+
+def test_it_counts_the_e_nummer_the_tender_prints_and_those_no_product_carries(tmp_path):
+    """Page 1 prints one E-nummer beside its label and one on the line after a label of its own; a number of seven
+    digits without a label is not one. The one product carries the first."""
+    run = make_run(tmp_path / "test runs", "20260102-000000")
+    lines = json.loads((run / "b" / "lines" / "D1.json").read_text())
+    lines[0] += [[10, 30, 70, 2, t] for t in ("Laddbox Volta Home, E-nr 18 422 07", "E-nummer:", "18 422 11",
+                                                "Enligt SS 4364000")]
+    (run / "b" / "lines" / "D1.json").write_text(json.dumps(lines))
+    bundle = json.loads((run / "bundle.json").read_text())
+    bundle["products"] = [{"id": "P1", "code": "", "name": "Laddbox", "enr": "18 422 07", "q": 6, "unit": "st",
+                           "lvl": "B", "refs": [], "posts": []}]
+    (run / "bundle.json").write_text(json.dumps(bundle))
+    out = scorecard(tmp_path, {"brf-test": BASE})
+    assert (cell(out, "E-nummer printed"), cell(out, "E-nummer the list lacks")) == ("2", "1")
+    assert "brf-test: the list lacks the E-nummer 1842211" in out.stdout

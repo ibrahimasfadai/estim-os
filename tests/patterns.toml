@@ -1,4 +1,4 @@
-# Every pattern in pipeline/ and app/src, read by tests/test_patterns.py. A pattern is a call to a function of
+# Every pattern in pipeline/, eval/ and app/src, read by tests/test_patterns.py. A pattern is a call to a function of
 # Python's re that takes a pattern, a regex literal or RegExp call in TypeScript, or a list of two or more string
 # literals whose items go to a string search while the code iterates over it. Test files under app/src are not read.
 #
@@ -298,6 +298,22 @@ patterns = [
 file = "app/src/viewers/DeepZoomView.tsx"
 reason = "Shows a numeric symbol code differently from a lettered one."
 patterns = ['/^\d+$/']
+
+[[format]]
+file = "eval/scorecard.py"
+reason = "Finds the E-nummer a tender prints, to count how many the purchase list lacks: a number of seven digits in its printed grouping after an E-nr or E-nummer label. Only the scorecard reads it; nothing on screen and no number of a result comes from it."
+patterns = [
+  'r"\bE[\s.-]*(?:nr|nummer)\b"',
+  'r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)"',
+]
+
+[[format]]
+file = "eval/scorecard.py"
+reason = "Names the fields of an answer key's row and the states of a known miss; they read the scorecard's own data, never tender text."
+patterns = [
+  '("id", "what", "count", "unit", "code", "group")',
+  '("cited", "open", "silent", "no place")',
+]
 
 [[format]]
 file = "pipeline/check.py"

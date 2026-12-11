@@ -5,7 +5,7 @@ import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from '
 import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
 import { refLabel } from '../../lib/refs'
-import { type KravKey, kravKey } from '../../lib/truth'
+import { type KravKey, SET_ASIDE, kravKey } from '../../lib/truth'
 
 const CHIPS: ['all' | KravKey, string][] = [['utan', 'Utan post i kalkylen'], ['fraga', 'Fråga till beställaren'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', 'Utan kostnad'], ['all', 'Alla']]
 
@@ -100,10 +100,11 @@ export default function Krav() {
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
                     {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
                     <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                      <KravGlyph s={kk} />{st.label}
+                      <KravGlyph s={kk} />{k.why ? SET_ASIDE : st.label}
                     </span>
                   </div>
                   <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
+                  {k.why && <div data-testid={`krav-why-${k.id}`} style={{ marginTop: 4, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{k.why}</div>}
                   {k.posts && k.posts.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 9, alignItems: 'center' }}>
                       <span style={{ fontSize: 13, color: 'var(--ink-2)', marginRight: 2 }}>Finns i</span>

@@ -4,7 +4,9 @@ Every ref is resolved with resolve_quote, a port of resolveQuote in app/src/lib/
 LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A quote found on another page
 of the same doc moves there; a ref that resolves nowhere is removed and listed in the report, and its item stays.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
-cover and lists the requirement passages that none of them touches. Nothing here fails a run on content.
+cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
+is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason.
+Nothing here fails a run on content.
 """
 import re
 
@@ -113,12 +115,8 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
             verify_refs(value, lines, tally, dropped, cited, kind, item)
 
 
-# ---- coverage: what the result cites on each page, and the requirement passages nothing cites ----
+# ---- coverage: what the result cites on each page ----
 
-REQUIREMENT_WORDS = ("ska", "skall", "åligger", "svarar för", "ansvarar för", "ingår", "förutsätts", "måste",
-                     "får inte", "får ej")
-_REQUIREMENT = re.compile(r"(?<!\w)(?:" + "|".join(w.replace(" ", r"\s+") for w in REQUIREMENT_WORDS) + r")(?!\w)",
-                          re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?]\s*$")
 PASSAGE_LINES = 6
 BY = ("posts", "krav", "flags", "other")      # what quotes a page: these bundle keys, and every other key as other
@@ -135,13 +133,10 @@ def passages(ls):
     return out
 
 
-def coverage(docs, lines, cited, dup):
-    """Write on each page of docs what code counts there, and return the run's totals. cited holds (kind, doc, page,
-    quote) of every checked quote; dup maps a duplicate page (doc, page) to its original, where its quotes count.
-    A requirement passage is a sentence with a requirement word. Passages are compared across the run by their text,
-    whitespace collapsed and case ignored: a text with a cited line in it on any page is open on none, and an open text
-    is listed once, on the first page that prints it, with also: how many other pages print it. The totals count each
-    text once."""
+def cited_lines(lines, cited, dup):
+    """The lines the checked quotes cover, {(doc, page): {line index}}, and the quotes on each page by what quotes them,
+    {(doc, page): {BY: count}}. cited holds (kind, doc, page, quote) of every checked quote; dup maps a duplicate page
+    (doc, page) to its original, where its quotes count."""
     used, by = {}, {}
     for kind, d, p, q in cited:
         d, p = dup.get((d, p), (d, p))
@@ -151,8 +146,14 @@ def coverage(docs, lines, cited, dup):
         used.setdefault((d, p), set()).update(span)
         counts = by.setdefault((d, p), dict.fromkeys(BY, 0))
         counts[kind if kind in counts else "other"] += 1
-    total = dict.fromkeys(("pages", "lines", "lines_used", "passages", "passages_open"), 0)
-    texts = {}   # passage text -> [((doc, page), page, passage, a cited line is in it)], in document order
+    return used, by
+
+
+def coverage(docs, lines, cited, dup):
+    """Write on each page of docs what code counts there, and return the run's totals. cited and dup as in
+    cited_lines."""
+    used, by = cited_lines(lines, cited, dup)
+    total = dict.fromkeys(("pages", "lines", "lines_used"), 0)
     for doc in docs:
         for n, page in enumerate(doc["pages"], 1):
             key = (doc["id"], n)
@@ -160,24 +161,59 @@ def coverage(docs, lines, cited, dup):
                 page["duplicateOf"] = {"d": dup[key][0], "p": dup[key][1]}
                 continue
             ls, u = lines[doc["id"]][n - 1], used.get(key, set())
-            req = [{"l": [a, b], "text": " ".join(line[4] for line in ls[a:b + 1])} for a, b in passages(ls)]
-            req = [x for x in req if _REQUIREMENT.search(x["text"])]
-            page.update(lines=len(ls), used=len(u), by=by.get(key, dict.fromkeys(BY, 0)), open=[])
-            for x in req:
-                texts.setdefault(" ".join(x["text"].split()).lower(), []).append(
-                    (key, page, x, not u.isdisjoint(range(x["l"][0], x["l"][1] + 1))))
+            page.update(lines=len(ls), used=len(u), by=by.get(key, dict.fromkeys(BY, 0)))
             total["pages"] += 1
             total["lines"] += len(ls)
             total["lines_used"] += len(u)
-    for found in texts.values():
-        if any(touched for *_, touched in found):
-            continue
-        _, page, x, _ = found[0]
-        also = len({at for at, *_ in found}) - 1
-        page["open"].append({**x, "also": also} if also else x)
-        total["passages_open"] += 1
-    total["passages"] = len(texts)
     return total
+
+
+# ---- the list of what the tender asks, joined with the posts ----
+
+PRICED = ("arbete", "material")     # the kinds of entry that a post takes, or that is set aside with a reason
+
+
+def is_open(entry) -> bool:
+    """An entry of work or material that no post takes and that was not set aside: the check step gives it status
+    'fraga' and no posts."""
+    return entry.get("status") == "fraga" and not entry.get("posts")
+
+
+def take(krav, posts, outline, aside):
+    """Join the entries with the posts by id and return the counts. The frame's outline row with a post's nr names the
+    entries the post takes; they get that post. A krav key the posts request wrote on a post is dropped, as the post
+    has no such field. An entry a post takes is 'kalkyl'. One that no post takes gets the frame's reason from aside as
+    why: 'ej', and it is set aside. Without a reason, an entry of a PRICED kind is open ('fraga'), another party's is
+    'ej' and every other is 'info'."""
+    ids, nrs = {k["id"] for k in krav}, {str(p.get("nr")) for p in posts}
+    for p in posts:
+        p.pop("krav", None)
+    takers, unknown = {}, 0
+    for row in outline:
+        named = row.get("krav") if isinstance(row, dict) and str(row.get("nr")) in nrs else None
+        for k in named if isinstance(named, list) else []:
+            if str(k) in ids:
+                takers.setdefault(str(k), []).append(str(row["nr"]))
+            else:
+                unknown += 1
+    why = {str(a["id"]): a["why"] for a in aside if isinstance(a, dict) and a.get("id") and a.get("why")}
+    counts = {"entries": len(krav), "taken": 0, "set_aside": 0, "open": 0, "unknown_ids_named": unknown, "kinds": {}}
+    for k in krav:
+        kind = str(k.get("cat") or "")
+        counts["kinds"][kind] = counts["kinds"].get(kind, 0) + 1
+        k["posts"] = list(dict.fromkeys(takers.get(k["id"], [])))
+        if k["posts"]:
+            k["status"] = "kalkyl"
+            counts["taken"] += 1
+        elif k["id"] in why:
+            k["status"], k["why"] = "ej", str(why[k["id"]])
+            counts["set_aside"] += 1
+        elif kind in PRICED:
+            k["status"] = "fraga"
+            counts["open"] += 1
+        else:
+            k["status"] = "ej" if kind == "annans" else "info"
+    return counts
 
 
 # ---- hours ----
@@ -250,6 +286,8 @@ def build(draft, intake, lines, slug, added_at):
     dup = {(f["id"], pg["p"]): (d, int(p)) for f in intake["files"] for pg in f["pages"] if pg.get("duplicate_of")
            for d, _, p in [pg["duplicate_of"].rpartition(" p")]}
     covered = coverage(bundle["docs"], lines, cited, dup)
+    asked = take(bundle.setdefault("krav", []), posts, bundle.pop("outline", None) or [],
+                 bundle.pop("aside", None) or [])
     if unread:
         bundle["unrendered"] = [{"label": "/".join(kinds), "files": len(unread),
                                  "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}]
@@ -273,5 +311,6 @@ def build(draft, intake, lines, slug, added_at):
               "posts": len(posts), "hours": round(total, 1),
               "hours_by_lvl": {str(k): round(v, 1) for k, v in by_lvl.items()},
               "hours_by_section": {str(k): round(v, 1) for k, v in by_sec.items()},
-              **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered}
+              **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered,
+              "requirements": asked}
     return bundle, report

@@ -1,8 +1,9 @@
 """Read (model): every request carries the whole tender; the answer is asked for in bounded pieces, so no answer has
 to fit a whole bundle inside the model's output limit. First the list of what the tender asks (krav), alone, before
-any calculation exists. Then the frame (project facts, documents, sections, quantity tables, and the outline that
-names every post and the entries of the list it takes), then the posts of each section in parallel, then the review
-as two parallel requests (flags; checklist and products). Code numbers the entries K1, K2 ... in the order answered.
+any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
+frame (project facts, documents, sections, quantity tables, and the outline that names every post and the entries of
+the list it takes), then the posts of each section in parallel, then the review as two parallel requests (flags;
+checklist and products). Code numbers the entries K1, K2 ... in the order answered.
 
 Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
 run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
@@ -80,6 +81,18 @@ LIST = (("krav",),
         "elentreprenören.\n"
         "Text som liknar ett krav men bara är produktdata eller en ritningsnot får det slaget, aldrig arbete eller "
         "material.")
+# The contract terms get a request of their own, given the list: asked inside the list, they came out on one reading
+# of a tender with an AF and not on the next. Its rows join the list as kind villkor; no post has to take them.
+TERMS = (("villkor",),
+         "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Svara nu ENDAST med "
+         "{\"villkor\": [...]}: varje avtalsvillkor i underlaget som inte redan står som en egen rad i KRAV. Ett "
+         "avtalsvillkor är något som avtalet eller de administrativa föreskrifterna bestämmer och som kan kosta "
+         "entreprenören pengar eller tid eller lägga en risk på den, också när underlaget riktar det till "
+         "entreprenören i allmänhet, totalentreprenören eller underentreprenörer. Gå igenom varje sida av avtalet, "
+         "de administrativa föreskrifterna och anbudsformuläret, och varje annat ställe där ett villkor står. Ett "
+         "villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Varje rad är {\"text\": kort vad "
+         "villkoret säger, \"cat\": \"villkor\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": hela den mening "
+         "där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går över flera rader}]}.")
 # The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates
 # the work and the entries, so the section requests that run in parallel cannot both write the same work.
 FRAME = (("meta", "docs", "overview", "sections", "tables", "crew", "fill", "outline", "aside"),
@@ -299,24 +312,29 @@ class Reader:
 
 
 def read(reader: Reader) -> dict:
-    """The model's draft: the list, the frame built from it, posts per section, review."""
+    """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section,
+    review."""
+    def listed():
+        """The list numbered K1, K2 ... in the order answered, as a request part."""
+        for n, k in enumerate(krav, 1):
+            k["id"] = f"K{n}"
+        return [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
+
     krav = [k for k in reader.ask(1, "krav", [], LIST).get("krav") or [] if isinstance(k, dict)]
-    for n, k in enumerate(krav, 1):
-        k["id"] = f"K{n}"
-    listed = [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
-    draft = {"krav": krav, **reader.ask(2, "frame", listed, FRAME)}
+    krav += [k for k in reader.ask(2, "villkor", listed(), TERMS).get("villkor") or [] if isinstance(k, dict)]
+    draft = {"krav": krav, **reader.ask(3, "frame", listed(), FRAME)}
     secs = [s for s in draft.get("sections") or [] if isinstance(s, dict)]
     ram = [{"text": "RAM\n" + json.dumps(draft, ensure_ascii=False)}]
 
     def posts(i_s):
         i, s = i_s
         step = "posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k")))
-        return reader.ask(3 + i, step, ram, (POSTS[0], POSTS[1].format(k=s.get("k"), name=s.get("name"))))
+        return reader.ask(4 + i, step, ram, (POSTS[0], POSTS[1].format(k=s.get("k"), name=s.get("name"))))
 
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         draft["posts"] = [p for a in pool.map(posts, enumerate(secs)) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    n = 3 + len(secs)
+    n = 4 + len(secs)
     with ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(reader.ask, n + i, step, kalkyl, spec) for i, (step, spec) in enumerate(REVIEW.items())]
         for j in jobs:

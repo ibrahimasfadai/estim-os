@@ -8,7 +8,7 @@ Estim reads Swedish electrical tenders and drafts an estimator's calculation bas
 ## Way of working
 
 - Write plainly and briefly, and lead with the recommendation.
-- A change to the reading is judged by the numbers from `eval/scorecard.py` on the tenders in `eval/jobs.json`.
+- A change to the reading is judged by the numbers from `eval/scorecard.py --check` on the test tenders.
 - Build the plain version first. Add a part only for an error you measured, and remove a part that fixes none.
 - Done means the check on the pull request passes and you have seen the change work in a browser on a real result.
 - When something goes wrong, add the test, lint or hook that fails on it. Add a sentence here only when no check can

@@ -1,8 +1,10 @@
-"""The check step counts, on every page, the lines the result's checked quotes cover, and joins the list of what the
-tender asks with the posts by id. Driven through build() on an invented tender: page 1 has text, page 2 is a
-duplicate of page 1, page 3 has no text."""
+"""The check step counts the checked quotes and the hours, counts on every page the lines the result's checked quotes
+cover, and joins the list of what the tender asks with the posts by id. Driven through build() on an invented tender:
+page 1 has text, page 2 is a duplicate of page 1, page 3 has no text."""
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -40,6 +42,24 @@ def run(posts=(), krav=(), flags=(), takes=(), entries=None, aside=None):
     if aside is not None:
         draft["aside"] = aside
     return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+
+
+# ---- quotes and hours ----
+
+def test_a_quote_found_on_another_page_of_its_doc_counts_as_moved_and_points_there():
+    bundle, report = run(posts=[ref("Arbetet omfattar"), ref("Lastbalansering ingår"), ref("Skyltning sker", p=3)])
+    assert report["quotes"] == {"verified": 2, "moved": 1, "dropped": 0}
+    assert [r["p"] for r in bundle["posts"][0]["refs"]] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("lvl", ["SM", "EXT", "SP"])
+def test_a_post_of_unknown_quantity_outside_hours_or_proposed_adds_no_hours(lvl):
+    """SM: the quantity is missing; EXT: not in hours; SP: a proposal the estimator has not accepted."""
+    post = {"sec": "1", "unit": "st", "refs": []}
+    draft = {"posts": [{**post, "nr": "1.1", "name": "Laddbox", "q": 2, "t": 1.5, "lvl": "B"},
+                       {**post, "nr": "1.2", "name": "Kabel", "q": 4, "t": 2, "lvl": lvl}]}
+    _, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    assert (report["hours"], report["hours_by_section"]) == (3.0, {"1": 3.0})     # 2 st × 1.5 h of post 1.1 only
 
 
 # ---- what each page gave ----

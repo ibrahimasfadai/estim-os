@@ -6,8 +6,9 @@ that looks the same drawn small is marked as a duplicate. Pages larger than A3 a
 every short text run with a letter and a digit, with its position in percent of the page. Code only counts identical
 strings; what a label means is the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md);
 when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the doc `approx`.
-A PDF page that prints fewer than OCR_BELOW characters, a scan or text drawn as outlines, is read from its picture
-by Tesseract on this machine (tessdata/VENDORED.md); its text and lines are that reading, and the page is marked `ocr`.
+A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
+draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
+(tessdata/VENDORED.md); its text and lines are that reading, and the page is marked `ocr`.
 """
 import ctypes
 import hashlib
@@ -30,7 +31,7 @@ MASK = "[belopp maskerat]"
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
 COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
-OCR_BELOW, OCR_DPI = 20, 300     # fewer printed characters than this: read the page drawn at this dpi
+OCR_BELOW, OCR_PATHS, OCR_DPI = 20, 100, 300     # see the docstring; the page is read drawn at OCR_DPI
 TESSDATA = Path(__file__).parent / "tessdata"
 
 
@@ -181,7 +182,8 @@ def pdf_pages(path: Path, doc: str, b: Path):
         if drawing:
             entry["drawing"] = True
             entry["labels"] = _labels(tp, frame)
-        if len("".join(entry["text"].split())) >= OCR_BELOW:
+        chars = len("".join(entry["text"].split()))
+        if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
             lines.append(_pdf_lines(tp, frame))
         else:
             lines.append(_ocr_lines(page))

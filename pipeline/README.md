@@ -36,12 +36,13 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    `role: "estimate"` entry in `$ESTIM_DATA/MANIFEST.json` (`--keys`), the run is refused. Without that file the
    guard says in one line that it had nothing to check, and the run goes on.
 2. Intake (`intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer, rotation applied. A
-   PDF page that prints fewer than 20 characters, a scan or text drawn as outlines, is drawn at 300 dpi and read by
-   Tesseract on this machine (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`); its text and lines are
-   that reading and the page is marked `"ocr": true`. DOCX pages come from the vendored renderer (`docx_render/`, see
-   `VENDORED.md`). If that renderer fails on a file, the text is stacked on plain pages and the manifest marks the doc
-   `"approx": true`. A page is marked `duplicate_of` an earlier page when its text is the same and the two look the same
-   drawn small: two drawings that share only their legend are two pages.
+   PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector paths it draws (text
+   drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on this machine
+   (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`); its text and lines are that reading and the page
+   is marked `"ocr": true`. DOCX pages come from the vendored renderer (`docx_render/`, see `VENDORED.md`). If that
+   renderer fails on a file, the text is stacked on plain pages and the manifest marks the doc `"approx": true`. A page
+   is marked `duplicate_of` an earlier page when its text is the same and the two look the same drawn small: two
+   drawings that share only their legend are two pages.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed

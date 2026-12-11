@@ -5,8 +5,8 @@ LinesFile this run wrote, so a ref left in the bundle is one the app finds and b
 of the same doc moves there; a ref that resolves nowhere is removed and listed in the report, and its item stays.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
 cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
-is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason.
-Nothing here fails a run on content.
+is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
+product keeps its E-nummer only when a checked quote of it prints the digits. Nothing here fails a run on content.
 """
 import re
 

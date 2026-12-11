@@ -24,7 +24,8 @@
     { "id": "K2", "text": "Lastbalansering för samtliga laddplatser.", "cat": "Utförande", "status": "fraga", "posts": ["1.3"], "refs": [{ "d": "D1", "p": 1, "q": "Lastbalansering ska ingå för samtliga laddplatser" }] },
     { "id": "K3", "text": "Laddplatserna skyltas enligt beställarens anvisning.", "cat": "Utförande", "status": "fraga", "posts": [], "refs": [{ "d": "D1", "p": 1, "q": "Laddplatserna ska skyltas enligt beställarens anvisning" }] },
     { "id": "K4", "text": "Befintlig belysning i garaget ses över.", "cat": "Utförande", "status": "kalkyl", "refs": [{ "d": "D1", "p": 1, "q": "Belysningen i garaget ska ses över" }] },
-    { "id": "K5", "text": "Laddplatserna numreras.", "cat": "arbete", "status": "ej", "posts": [], "refs": [], "why": "Beställaren numrerar platserna själv." }
+    { "id": "K5", "text": "Laddplatserna numreras.", "cat": "arbete", "status": "ej", "posts": [], "refs": [], "why": "Beställaren numrerar platserna själv." },
+    { "id": "K6", "text": "Arbetet utförs i ett garage i drift.", "cat": "villkor", "status": "info", "posts": [], "refs": [] }
   ],
   "checklist": [], "tables": [], "products": [],
   "overview": { "scopeIn": ["Laddboxar"], "scopeOut": [], "lead": "Sex laddplatser i garage." },

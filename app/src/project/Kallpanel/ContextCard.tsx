@@ -1,8 +1,9 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FLAG_KIND, type KravKey, SET_ASIDE, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
+import { FLAG_KIND, type KravKey, SET_ASIDE, infoLabel, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
+import type { PostCalc } from '../../types/calc'
 import { refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
@@ -55,8 +56,8 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
         const kk = kravKey(k)
-        return <Card kind={`Leveranskrav · ${k.cat}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
-          <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
+        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
+          <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', (kk === 'info' && infoLabel()) || KRAV_ST[kk]]]} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
       }
@@ -111,9 +112,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const lvl = pc?.lvl ?? p.lvl
   const pct = p.unit === '%'
   const unknown = !!pc && unknownQty(pc)
-  const formula = pc && pc.q != null && !unknown
-    ? pct ? `${fmtT(pc.t * 100)} % × ${fmtH1(pc.q)} h = ${fmtH1(pc.hRaw)} h` : `${fmtNum(pc.q, Number.isInteger(pc.q) ? 0 : 1)} ${p.unit} × ${fmtT(pc.t)} h = ${fmtH1(pc.hRaw)} h`
-    : null
+  const formula = postFormula(p, pc)
   const rel = [
     ...b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ kind: FLAG_KIND[f.kind]?.[0] ?? 'Notering', color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) })),
   ]
@@ -414,6 +413,12 @@ const chipS = (on: boolean, small?: boolean): CSSProperties => small
 const Stat = ({ label, val }: { label: string; val: string }) => (
   <div style={{ background: 'var(--soft)', borderRadius: 10, padding: '8px 11px' }}><div style={{ fontSize: 12, color: 'var(--ink-2)' }}>{label}</div><div className="num" style={{ fontSize: 14.5, fontWeight: 500, marginTop: 2 }}>{val}</div></div>
 )
+
+/** "6 st × 1,5 h = 9 h", or for a % post "10 % × 90 h = 9 h"; null when the quantity is unknown. */
+export function postFormula(p: Post, pc: PostCalc | undefined): string | null {
+  if (!pc || pc.q == null || unknownQty(pc)) return null
+  return p.unit === '%' ? `${fmtT(pc.t * 100)} % × ${fmtH1(pc.q)} h = ${fmtH1(pc.hRaw)} h` : `${fmtNum(pc.q, Number.isInteger(pc.q) ? 0 : 1)} ${p.unit} × ${fmtT(pc.t)} h = ${fmtH1(pc.hRaw)} h`
+}
 
 export function pageTag(d: Doc | undefined, p: number) {
   if (!d) return `s. ${p}`

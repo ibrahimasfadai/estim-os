@@ -21,13 +21,16 @@ run from then on. The server sends the stored files as they are and computes not
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, who?}`. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 
-`kind` is `override`, `settings`, `reviewed`, `pageReviewed`, `accepted`, `anbud`, `checklist`, `note` or `missing`.
+`kind` is `override`, `settings`, `reviewed`, `pageReviewed`, `accepted`, `anbud`, `checklist`, `note`, `missing` or
+`signoff`.
 `id` is a uuid that the client makes, so a retry stores nothing twice. `value: null` clears `key`. An `override` value
 `{q?, t?}` merges like `setOverride` in `app/src/state/store.ts`. A field set to `null` is removed, and an
 override with no field left is cleared. An `override` or a `note` on a post nr keeps a copy of that post (`nr`,
 `name`, `sec`, `lvl`, `q`, `unit`, `t`), so the log reads without the bundle. A `missing` change is the estimator
 saying the result misses something: `key` is a new id, `value` is `{text, d?, p?}`, the text and the document and
-page it was reported from.
+page it was reported from. A `signoff` change is the estimator's answer on one row of the requirement list: `key` is
+the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines that take the row cover it, or
+`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400.
 
 Changes live in `$ESTIM_DATA/state/estim.db`, which is SQLite and not in git. The table `changes` has one row per
 change with the server time `at`, and no row is updated or deleted. The table `pins` holds the pinned run of each

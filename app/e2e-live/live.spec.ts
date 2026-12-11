@@ -15,10 +15,21 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
 ]
 const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
 
+/** On Leveranskrav: texts that would say the list is complete or covered, or that the tender holds only these rows.
+ * The list holds what the reading found, and contract terms are often not on it. */
+const COMPLETE = ['Inget saknas', 'Allt är med', 'Allt täcks', 'Alla leveranskrav', 'Alla rader', 'kontroller stämmer', '0 saknas', 'Komplett', 'Klart', 'leveranskrav i underlaget', 'Utan kostnad']
+const NOTE = 'Listan har det som läsningen hittade i underlaget. Avtalsvillkor som försäkring, betalning, säkerhet, viten och garantier saknas ofta i listan ännu.'
+
 async function noFalseText(page: Page, where: string) {
   const text = await page.locator('body').innerText()
   for (const s of FALSE) expect(text, `"${s}" on ${where}`).not.toContain(s)
   await expect(page.locator('img[alt="Stadium EL"]')).toHaveCount(0)
+  if (!page.url().includes('/krav')) return
+  for (const s of COMPLETE) expect(text, `"${s}" on ${where}`).not.toContain(s)
+  await expect(page.getByTestId('krav-note'), where).toHaveText(NOTE)
+  // the count is of rows on the list, never a share
+  await expect(page.getByTestId('krav-signed'), where).toHaveText(/^Signerade \d+ av \d+ rader/)
+  expect(await page.getByTestId('krav-head').innerText(), where).not.toContain('%')
 }
 
 test('what pretends is gone, and its routes lead to a page that exists', async ({ page }) => {
@@ -71,7 +82,7 @@ test('no tab shows a false claim', async ({ page }) => {
   // every requirement and every post, open in the Källpanel
   await page.goto(`${P}/krav`)
   await page.getByTestId('krav-flt-all').click()
-  for (const k of ['K1', 'K2', 'K3', 'K4']) {
+  for (const k of ['K1', 'K2', 'K3', 'K4', 'K5', 'K6']) {
     await page.getByTestId(`krav-${k}`).click()
     await expect(page.getByTestId('kallpanel')).toBeVisible()
     await noFalseText(page, `krav ${k}`)
@@ -188,6 +199,37 @@ test('a requirement set aside says why, and not that another contractor does it'
   await expect(page.getByTestId('krav-why-K5')).toHaveText('Beställaren numrerar platserna själv.')
   await k5.click()
   await expect(page.getByTestId('kallpanel')).toContainText('Beställaren numrerar platserna själv.')
+})
+
+test('a condition sits apart from work and material and never reads as lacking a post', async ({ page }) => {
+  await page.goto(`${P}/krav`)
+  await expect(page.getByTestId('krav-flt-utan')).toHaveText('Utan post i kalkylen2')
+  await page.getByTestId('krav-flt-all').click()
+  const ids = (group: string) => page.getByTestId(`krav-group-${group}`).locator('[data-testid^="krav-K"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))
+  expect(await ids('line')).toEqual(['krav-K1', 'krav-K2', 'krav-K3', 'krav-K4', 'krav-K5'])
+  expect(await ids('own')).toEqual(['krav-K6'])
+  const k6 = page.getByTestId('krav-K6')
+  await expect(k6).toContainText('Villkor')
+  await expect(k6).toContainText('Bedöms för sig')
+  await expect(k6).not.toContainText('Utan post')
+  await k6.click()
+  await expect(page.getByTestId('krav-detail-K6')).toContainText('Ingen post tar raden. Raden bedöms för sig.')
+  await expect(page.getByTestId('kallpanel')).toContainText('Leveranskrav · Villkor')
+  await expect(page.getByTestId('kallpanel')).not.toContainText('Utan post')
+})
+
+test('an open row shows each post that takes it, with its hours, and keeps the list', async ({ page }) => {
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  await page.getByTestId('krav-K2').click()
+  const line = page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3')
+  await expect(line).toContainText('Lastbalansering')
+  await expect(line).toContainText('1 st × 4 h = 4 h · Mängd antagen')
+  await expect(page.locator('[data-testid^="krav-K"]')).toHaveCount(6)
+  // the post's second source, not the row's own quote, opens in the Källpanel
+  await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
+  await expect(page.getByTestId('kallpanel').getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+  await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
 })
 
 test('every hours total names the post it leaves out', async ({ page }) => {
@@ -381,4 +423,77 @@ test('"Något saknas" saves a report, from the tab or from a page, and it is lis
   await expect(reports.nth(0)).toContainText('Hela underlaget')
   await expect(reports.nth(1)).toContainText('Kabelvägar till laddplatserna')
   await expect(reports.nth(1)).toContainText('Beskr. s. 1')
+})
+
+
+// After the edit and "Något saknas" tests, which expect the log to hold only their changes.
+test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, and both survive cleared browser storage', async ({ browser }) => {
+  const first = await browser.newContext()
+  const page = await first.newPage()
+  await page.goto(`${P}/krav`)
+  await page.locator('#who').fill('Testare')
+  await page.locator('#who').press('Enter')
+  await page.getByTestId('krav-flt-all').click()
+  const count = page.getByTestId('krav-signed')
+  await expect(count).toHaveText('Signerade 0 av 6 rader')
+
+  await page.getByTestId('krav-K1').click()
+  const k1 = page.getByTestId('krav-detail-K1')
+  await expect(k1.getByTestId('krav-line-1.1')).toContainText('6 st × 2 h = 12 h') // the time the edit test set
+  await k1.getByRole('button', { name: 'Stämmer', exact: true }).click()
+  await expect(page.getByTestId('signoff-K1')).toContainText('Stämmer')
+  await page.getByTestId('krav-K3').click()
+  const k3 = page.getByTestId('krav-detail-K3')
+  await expect(k3).toContainText('Ingen post i kalkylen tar raden.')
+  await k3.getByRole('button', { name: 'Stämmer inte' }).click()
+  await k3.getByLabel('Vad saknas?').fill('Skyltning av de sex platserna')
+  await k3.getByRole('button', { name: 'Spara' }).click()
+  await expect(count).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+
+  const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  expect(log.filter((c) => c.kind === 'signoff').map((c) => [c.key, c.value, c.who])).toEqual([
+    ['K1', { ok: true }, 'Testare'], ['K3', { ok: false, text: 'Skyltning av de sex platserna' }, 'Testare']])
+  await first.close()
+
+  // a browser with nothing stored: the sign-offs come from the backend
+  const fresh = await browser.newContext()
+  const again = await fresh.newPage()
+  await again.goto(`${P}/krav`)
+  await again.getByTestId('krav-flt-all').click()
+  await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
+  await expect(again.getByTestId('krav-sign-K1')).toHaveText('Stämmer')
+  await expect(again.getByTestId('krav-sign-K3')).toHaveText('Stämmer inte')
+  await noFalseText(again, 'krav, signed')
+  // a filter narrows the rows shown, never the count of the list
+  await again.getByTestId('krav-flt-osign').click()
+  await expect(again.getByTestId('krav-flt-osign')).toHaveText('Inte signerade4')
+  await expect(again.locator('[data-testid^="krav-K"]')).toHaveCount(4)
+  await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
+  await again.getByTestId('krav-flt-fel').click()
+  await expect(again.locator('[data-testid^="krav-K"]')).toHaveCount(1)
+  await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
+  await again.getByTestId('krav-K3').click()
+  await expect(again.getByTestId('signoff-K3')).toContainText('Skyltning av de sex platserna')
+
+  // a row marked wrong is listed with the estimator's other reports of what is missing
+  await again.goto(`${P}/underlag`)
+  await expect(again.getByTestId('missing-krav-K3')).toContainText('Skyltning av de sex platserna')
+  await expect(again.getByTestId('missing-krav-K3')).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
+  await fresh.close()
+})
+
+test('undoing a sign-off lowers the count, also after a reload', async ({ page }) => {
+  await page.goto(`${P}/krav?sel=k:K1`)
+  await page.getByTestId('krav-flt-all').click()
+  const count = page.getByTestId('krav-signed')
+  await expect(count).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
+  await page.getByTestId('signoff-K1').getByRole('button', { name: 'Ångra' }).click()
+  await expect(count).toHaveText('Signerade 1 av 6 rader · 1 stämmer inte')
+  await expect(page.getByTestId('krav-detail-K1').getByRole('button', { name: 'Stämmer', exact: true })).toBeVisible()
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+  await page.reload()
+  await page.getByTestId('krav-flt-all').click()
+  await expect(count).toHaveText('Signerade 1 av 6 rader · 1 stämmer inte')
+  await expect(page.getByTestId('krav-sign-K1')).toHaveCount(0)
 })

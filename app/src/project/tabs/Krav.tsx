@@ -1,29 +1,41 @@
-// Owner: U4. Kravkontroll (reference design tabKrav 817–869): requirements grouped by category with status.
+// Owner: U4. Leveranskrav (reference design tabKrav 817–869): the requirement list, rows of work and material apart
+// from the rows judged by themselves, each with its sources, the posts that take it and the estimator's sign-off. The
+// open row shows its posts in full (parts/kr-row.tsx) and the Källpanel shows its quote, so the list stays in view.
 import { useMemo, useState } from 'react'
 import { useProject } from '../context'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
+import { KravDetail } from './parts/kr-row'
 import { refLabel } from '../../lib/refs'
-import { type KravKey, SET_ASIDE, kravKey } from '../../lib/truth'
+import { plural } from '../../lib/format'
+import { KRAV_LIST_NOTE, type KravKey, SET_ASIDE, infoLabel, kindLabel, kravKey, needsLine, signCount, signText } from '../../lib/truth'
+import type { Krav as KravRow } from '../../types/bundle'
+import type { Signoff } from '../../state/store'
+import { StatusGlyph } from '../../ui/StatusGlyph'
 
-const CHIPS: ['all' | KravKey, string][] = [['utan', 'Utan post i kalkylen'], ['fraga', 'Fråga till beställaren'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', 'Utan kostnad'], ['all', 'Alla']]
+type Filter = 'all' | 'osign' | 'fel' | KravKey
+const CHIPS: [Filter, string][] = [['osign', 'Inte signerade'], ['fel', 'Stämmer inte'], ['utan', 'Utan post i kalkylen'], ['fraga', 'Fråga till beställaren'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', infoLabel() ?? 'Utan kostnad'], ['all', 'Alla']]
+const GROUPS = [
+  { line: true, id: 'line', title: 'Arbete och material', sub: 'En post i kalkylen ska ta varje rad.' },
+  { line: false, id: 'own', title: 'Villkor och annat', sub: 'Bedöms var för sig. Ingen post behöver ta raden.' },
+]
+const matches = (f: Filter, k: KravRow, v: Signoff | undefined) => (f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : kravKey(k) === f)
 
 export default function Krav() {
-  const { b, calc, sel, select, doc } = useProject()
+  const { b, calc, st, sel, select, doc } = useProject()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
-  const [flt, setFlt] = useState<'all' | KravKey>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
-  const counts = useMemo(() => {
-    const c: Record<KravKey, number> = { kalkyl: 0, utan: 0, fraga: 0, info: 0, ej: 0 }
-    for (const k of all) c[kravKey(k)]++
-    return c
-  }, [all])
-  const list = flt === 'all' ? all : all.filter((k) => kravKey(k) === flt)
+  const signoff = st.signoff ?? {}
+  const [flt, setFlt] = useState<Filter>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
+  const counts = Object.fromEntries(CHIPS.map(([f]) => [f, all.filter((k) => matches(f, k, signoff[k.id])).length])) as Record<Filter, number>
+  const sign = signCount(all, signoff)
+  const list = all.filter((k) => matches(flt, k, signoff[k.id]))
 
   const docs = new Set(all.flatMap((k) => k.refs.map((r) => r.d)))
   const oneDoc = docs.size === 1 ? b.docs.find((d) => d.id === [...docs][0]) : undefined
+  const title = b.copy.kravTitle ? `${all.length} ${b.copy.kravTitle}` : `${plural(all.length, 'rad', 'rader')} i listan${oneDoc ? ` ur ${oneDoc.short}` : ''}`
 
   return (
     <div style={MAIN}>
@@ -62,64 +74,75 @@ export default function Krav() {
           )}
         </section>
       )}
-      <div className="card" style={{ padding: '18px 20px 20px', marginBottom: 16 }}>
+      <div className="card" data-testid="krav-head" style={{ padding: '18px 20px 18px', marginBottom: 16 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 24px', alignItems: 'baseline' }}>
-          <span className="num" style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{all.length} {b.copy.kravTitle ?? (oneDoc ? `leveranskrav i ${oneDoc.short}` : 'leveranskrav i underlaget')}</span>
+          <span className="num" style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{title}</span>
           <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{counts.kalkyl} kopplade</span>
+          <span className="num" data-testid="krav-signed" style={{ fontSize: 14, color: 'var(--ink)' }}>{signText(sign)}</span>
         </div>
+        <p data-testid="krav-note" style={{ margin: '8px 0 0', maxWidth: 720, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{KRAV_LIST_NOTE}</p>
         {b.kravNotRead && b.kravNotRead.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13.5, color: 'var(--ink)' }}>
             <span aria-hidden style={{ display: 'inline-block', width: 9, height: 9, flex: 'none', background: 'linear-gradient(45deg,transparent 41%,#B9705F 41%,#B9705F 59%,transparent 59%),linear-gradient(-45deg,transparent 41%,#B9705F 41%,#B9705F 59%,transparent 59%)' }} />
             <span>Inte genomgångna för leveranskrav: {b.kravNotRead.join(', ')}</span>
           </div>
         )}
-        {all.length > 0 && (
-          <div style={{ height: 4, borderRadius: 999, background: 'rgba(0,0,0,.06)', overflow: 'hidden', marginTop: 16 }}>
-            <div style={{ height: '100%', width: `${Math.round((counts.kalkyl / all.length) * 100)}%`, background: 'rgba(23,22,43,.62)', borderRadius: 999 }} />
-          </div>
-        )}
       </div>
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-        {CHIPS.filter(([k]) => k === 'all' || counts[k] > 0).map(([k, label]) => (
-          <FilterChip key={k} on={flt === k} label={label} n={k === 'all' ? all.length : counts[k]} onClick={() => setFlt(k)} testId={`krav-flt-${k}`} />
+        {CHIPS.filter(([k]) => k === 'all' || k === 'osign' || k === flt || counts[k] > 0).map(([k, label]) => (
+          <FilterChip key={k} on={flt === k} label={label} n={counts[k]} onClick={() => setFlt(k)} testId={`krav-flt-${k}`} />
         ))}
       </div>
 
       {list.length === 0 && <div className="card" style={{ padding: '28px 22px', fontSize: 14, color: 'var(--ink-2)' }}>Inga leveranskrav i den här listan.</div>}
 
-      {list.length > 0 && (
-          <section className="card" style={{ overflow: 'hidden' }}>
-            {list.map((k, i) => {
+      {GROUPS.map((g) => {
+        const rows = list.filter((k) => needsLine(k) === g.line)
+        if (!rows.length) return null
+        return (
+          <section key={g.id} className="card" aria-label={g.title} data-testid={`krav-group-${g.id}`} style={{ overflow: 'hidden', marginBottom: 14 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 12px', alignItems: 'baseline', padding: '14px 20px 12px', borderBottom: '1px solid var(--head)' }}>
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 500 }}>{g.title}</h2>
+              <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(rows.length, 'rad', 'rader')}</span>
+              <span style={{ fontSize: 13, color: 'var(--ink-2)', flexBasis: '100%' }}>{g.sub}</span>
+            </div>
+            {rows.map((k, i) => {
               const on = sel === 'k:' + k.id
               const kk = kravKey(k)
-              const st = KR_ST[kk]
+              const status = k.why ? SET_ASIDE : (kk === 'info' && infoLabel()) || KR_ST[kk].label
+              const v = signoff[k.id]
               return (
-                <div key={k.id} data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov"
-                  style={{ padding: '14px 20px 15px', borderTop: i ? '1px solid var(--row)' : undefined, cursor: 'pointer', ...(on ? SEL_BG : null) }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
-                    {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
-                    <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                      <KravGlyph s={kk} />{k.why ? SET_ASIDE : st.label}
-                    </span>
-                  </div>
-                  <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
-                  {k.why && <div data-testid={`krav-why-${k.id}`} style={{ marginTop: 4, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{k.why}</div>}
-                  {k.posts && k.posts.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 9, alignItems: 'center' }}>
-                      <span style={{ fontSize: 13, color: 'var(--ink-2)', marginRight: 2 }}>Finns i</span>
-                      {k.posts.slice(0, 6).map((nr) => {
-                        const p = b.posts.find((x) => x.nr === nr)
-                        return <PostChip key={nr} nr={nr} stop label={p ? `${p.nr} ${p.name}` : nr} />
-                      })}
-                      {k.posts.length > 6 && <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>+{k.posts.length - 6}</span>}
+                <div key={k.id} style={{ borderTop: i ? '1px solid var(--row)' : undefined, ...(on ? SEL_BG : null) }}>
+                  <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" aria-expanded={on} style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
+                      <span style={{ color: 'var(--ink-2)' }}>{kindLabel(k)}</span>
+                      {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
+                      <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={kk} />{status}</span>
+                        {v && <span data-testid={`krav-sign-${k.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink)' }}><StatusGlyph kind={v.ok ? 'check' : 'x'} />{v.ok ? 'Stämmer' : 'Stämmer inte'}</span>}
+                      </span>
                     </div>
-                  )}
+                    <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
+                    {k.why && <div data-testid={`krav-why-${k.id}`} style={{ marginTop: 4, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{k.why}</div>}
+                    {!on && k.posts && k.posts.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 9, alignItems: 'center' }}>
+                        <span style={{ fontSize: 13, color: 'var(--ink-2)', marginRight: 2 }}>Finns i</span>
+                        {k.posts.slice(0, 6).map((nr) => {
+                          const p = b.posts.find((x) => x.nr === nr)
+                          return <PostChip key={nr} nr={nr} stop label={p ? `${p.nr} ${p.name}` : nr} />
+                        })}
+                        {k.posts.length > 6 && <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>+{k.posts.length - 6}</span>}
+                      </div>
+                    )}
+                  </div>
+                  {on && <KravDetail k={k} />}
                 </div>
               )
             })}
           </section>
-      )}
+        )
+      })}
     </div>
   )
 }

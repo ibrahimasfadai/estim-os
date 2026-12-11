@@ -132,9 +132,10 @@ export const kravOpen = (k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE)
 
 /**
  * Beside the count of the requirement list, until a later change removes it on purpose: what the list does not
- * promise. Measured on the one tender audited for it, 23 of 67 contract terms were on the list.
+ * promise. Measured since contract terms got a request of their own: 63 and 64 of 67 on the tender audited for it,
+ * 84 of 96 on a second.
  */
-export const KRAV_LIST_NOTE = 'Listan har det som läsningen hittade i underlaget. Avtalsvillkor som försäkring, betalning, säkerhet, viten och garantier saknas ofta i listan ännu.'
+export const KRAV_LIST_NOTE = 'Listan har det som läsningen hittade i underlaget. Av avtalsvillkoren saknas ungefär vart tionde i listan.'
 
 /** The estimator's sign-offs, counted over the rows on the list: never a share of the tender. */
 export interface SignCount { rows: number; signed: number; wrong: number }

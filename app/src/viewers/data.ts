@@ -1,7 +1,8 @@
 /** Cached fetches for viewer assets (lines, tables). Each file is fetched once per session. */
 import { useEffect, useState } from 'react'
 import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
-import { asset } from '../projects'
+import type { LabelIndex } from '../lib/marks'
+import { API, asset } from '../projects'
 
 const cache = new Map<string, Promise<unknown>>()
 const done = new Map<string, unknown>()
@@ -32,3 +33,5 @@ function useJson<T>(url: string | null): T | null {
 /** Lines of a doc, or null while loading / when the doc has no text layer. */
 export const useLines = (id: ProjectId, doc: string | null, has = true) => useJson<LinesFile>(doc && has ? asset.lines(id, doc) : null)
 export const useTable = (id: ProjectId, doc: string | null) => useJson<TableFile>(doc ? asset.table(id, doc) : null)
+/** The run's label index, or null while loading and without the backend. */
+export const useLabels = (id: ProjectId) => useJson<LabelIndex>(API ? `${API}/api/projects/${encodeURIComponent(id)}/labels` : null)

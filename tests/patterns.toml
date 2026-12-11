@@ -150,6 +150,11 @@ patterns = [
 ]
 
 [[format]]
+file = "app/src/lib/marks.ts"
+reason = "Splits a quote on a drawing into its words at white space, so each word is compared as an identical string with the labels intake found; the label a line counts is the one the reading quoted."
+patterns = ['/\s+/']
+
+[[format]]
 file = "app/src/export/xlsx-form.ts"
 reason = "Drops the 'El · ' prefix from a field label used as a column heading."
 patterns = ['/^El\s*·\s*/']

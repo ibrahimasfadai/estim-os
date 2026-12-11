@@ -159,3 +159,14 @@ def test_assets_come_from_the_pinned_run_and_nothing_outside_b(api):
         assert api("GET", path)[0] == 403, path
     assert api("GET", "/b/%2e%2e/demo/b/manifest.json")[0] == 404
     assert api("GET", "/b/demo/pages/D9-1.webp")[0] == 404
+
+
+def test_labels_are_the_index_of_each_drawing_page_of_the_pinned_run(api, tmp_path):
+    save(tmp_path / "runs" / "demo" / NEW / "intake.json", {"files": [
+        {"id": "D1", "kind": "pdf", "pages": [{"p": 1, "text": "Beskrivning"}]},
+        {"id": "D2", "kind": "pdf", "pages": [{"p": 1, "drawing": True, "labels": {"A1": [[10.5, 20], [30, 20]]}},
+                                              {"p": 2, "drawing": True, "labels": {}}]},
+        {"name": "Plan.dwg", "kind": "unread", "pages": []}]})
+    status, _, body = api("GET", "/api/projects/demo/labels")
+    assert (status, json.loads(body)) == (200, {"D2": {"1": {"A1": [[10.5, 20], [30, 20]]}, "2": {}}})
+    assert api("GET", "/api/projects/other/labels")[0] == 404

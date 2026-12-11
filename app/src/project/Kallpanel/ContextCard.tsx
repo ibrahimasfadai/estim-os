@@ -14,6 +14,8 @@ import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import type { GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
+import { useLabels } from '../../viewers/data'
+import { drawingCount, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
 
@@ -171,6 +173,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
             </span>
           ) : null}
         </span>
+        <DrawingCountRows p={p} />
         {hasT && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
@@ -184,6 +187,37 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       {rel.length > 0 && <Related items={rel} title="Noteringar" />}
     </div>
   )
+}
+
+/** For a line whose quantity quotes a drawing: each sheet with the labels code counts there and their sum, or why code
+ * has no count, and code's count beside the reading's. */
+function DrawingCountRows({ p }: { p: Post }) {
+  const { id, b, openRef, doc } = useProject()
+  const labels = useLabels(id)
+  const count = labels && drawingCount(p, labels, b.docs)
+  if (!count) return null
+  const short = (d: string) => doc(d)?.short ?? d
+  const pages = (d: string) => doc(d)?.pages.length ?? 0
+  const counted = count.sheets.filter((s) => s.labels.length)
+  const code = count.code !== null ? `Koden räknar ${fmtNum(count.code)}`
+    : counted.length ? `Koden räknar ${fmtNum(counted.reduce((n, s) => n + sheetSum(s), 0))} på ${counted.length} av ${count.sheets.length} blad`
+      : 'Koden kunde inte räkna'
+  return <>
+    <span style={{ color: 'var(--ink-2)', lineHeight: '26px' }}>Ritningen</span>
+    <span data-testid="drawing-count" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {count.sheets.map((s) => (
+        <span key={`${s.d}|${s.p}`} data-testid="drawing-sheet" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', lineHeight: 1.45 }}>
+          <button className="b" onClick={() => openRef({ d: s.d, p: s.p })} style={chipS(false, true)}>{refLabel({ d: s.d, p: s.p }, short, pages)}</button>
+          {s.labels.length
+            ? <span className="num">{s.labels.map((l) => `${l.label} ${fmtNum(l.at.length)}`).join(' + ')} = <span data-testid="sheet-sum">{fmtNum(sheetSum(s))}</span></span>
+            : <span style={{ color: 'var(--ink-2)' }}>Koden kunde inte räkna, {s.bare ? 'bladet har inga etiketter som text' : 'citatet är inte en enda etikett'}</span>}
+        </span>
+      ))}
+      <span data-testid="drawing-total" className="num" style={{ color: count.code !== null && count.code !== p.q ? 'var(--S-fg)' : undefined }}>
+        {code} · läsningen {p.q === null ? 'ingen mängd' : fmtNum(p.q)}
+      </span>
+    </span>
+  </>
 }
 
 function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null; refs: { ref: Ref; n: number }[]; onPulse: (on: boolean) => void }) {

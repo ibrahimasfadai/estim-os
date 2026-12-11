@@ -170,6 +170,14 @@ class Walk {
   }
 }
 
+test.afterEach(async ({ page }) => {
+  const video = page.video()
+  if (!video) return
+  await page.close()
+  await video.saveAs(join(OUT, 'walk.webm'))
+  console.log(`video of the walk: ${join(OUT, 'walk.webm')}`)
+})
+
 test('any result: nothing false, nothing hidden shows, nothing fails to load', async ({ page }) => {
   const listed: { id: string }[] = await (await fetch(`${API}/api/projects`)).json()
   const ids = listed.map((p) => p.id).filter((id) => !ONLY || id === ONLY)

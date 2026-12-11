@@ -16,6 +16,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
 const repo = join(root, '..')
 const walk = process.env.WALK_RUNS
+const show = !!process.env.WALK_SHOW   // ./walk --show: a visible browser, slowed down so a person can follow it
 const runs = walk || join(here, 'runs')
 // made once by the runner; its workers load this file again and inherit the path
 const state = (process.env.ESTIM_LIVE_STATE ??= mkdtempSync(join(tmpdir(), 'estim-live-')))
@@ -30,7 +31,11 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: 'list',
-  use: { baseURL: APP, viewport: { width: 1440, height: 900 }, locale: 'sv-SE', browserName: 'chromium' },
+  use: {
+    baseURL: APP, viewport: { width: 1440, height: 900 }, locale: 'sv-SE', browserName: 'chromium',
+    headless: !show, launchOptions: { slowMo: show ? 120 : 0 },
+    video: walk ? { mode: 'on', size: { width: 1440, height: 900 } } : 'off',
+  },
   webServer: [
     {
       command: `${q(join(repo, '.venv/bin/python'))} -I ${q(join(repo, 'api/serve.py'))} --runs ${q(runs)} --state ${q(state)} --port ${API_PORT}`,

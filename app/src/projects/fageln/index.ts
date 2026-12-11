@@ -373,17 +373,17 @@ const bundle: ProjectBundle = {
 
   products: [
     {
-      id: 'witty', code: '2701146', name: 'Laddbox Witty Pro 11 kW, Typ 2-uttag, LLM', maker: 'Hager',
+      id: 'witty', code: '2701146', name: 'Laddbox Witty Pro 11 kW, Typ 2-uttag, LLM', maker: 'Hager', enr: '2701146', q: 14, unit: 'st', lvl: 'B',
       data: '11 kW · 3-fas · Typ 2-uttag · lastbalansering. Bladet i underlaget gäller XVL122CLM, 22 kW med fast kabel.',
       refs: [R.mWitty, R.wModell, R.wText], posts: ['2.1'],
     },
     {
-      id: 'pole-s', code: '2480365', name: 'Laddboxhållare Polebox 270 S, enkel', maker: 'Next Green',
+      id: 'pole-s', code: '2480365', name: 'Laddboxhållare Polebox 270 S, enkel', maker: 'Next Green', enr: '2480365', q: 2, unit: 'st', lvl: 'B',
       data: 'Stolprör Ø 60 mm · IP44 · DIN-skena 4 moduler · fördelningsplint upp till 2 × 5G25',
       refs: [R.pTitel, R.pRor, R.pPlint, R.m270S], posts: ['1.2'],
     },
     {
-      id: 'pole-d', code: '2700070', name: 'Laddboxhållare Polebox 270 D, dubbel', maker: 'Next Green',
+      id: 'pole-d', code: '2700070', name: 'Laddboxhållare Polebox 270 D, dubbel', maker: 'Next Green', enr: '2700070', q: 6, unit: 'st', lvl: 'B',
       data: 'Två laddboxar per hållare. Produktblad saknas i underlaget.',
       refs: [R.m270D], posts: ['1.3'],
     },

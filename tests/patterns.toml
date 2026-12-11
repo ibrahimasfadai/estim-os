@@ -65,20 +65,6 @@ patterns = [
 ]
 
 [[debt]]
-file = "app/src/project/tabs/Inkop.tsx"
-reason = "Sorts posts into purchase groups by words in the post name (central, uttag, armatur, kabel ...), drops posts whose name reads as labour (LABOUR), and gives a post a brand when its name matches the regex in brands[].match; a wrong match moves, hides or brands a product."
-removed_by = "Per post in the bundle, the model's purchase group, a labour-only mark and the brand, each with its quote; brands[] names its posts the way products[].posts does."
-patterns = [
-  '/central|mätarplats|mätare/i',
-  '/uttag|dimmer|strömställ|tryckknapp/i',
-  '/armatur|belysning|lampstickpropp|\bL\d\b/i',
-  '/huvudledning|servisledning|kabel|matning|ledningsinstallation|tomrör|ledning/i',
-  '/./',
-  '/syn och protokoll|rivning|demonter|provning|protokoll|projekter|bygghandling|handlingar|beräkning|möte|samordning|anmälan|dimensionering|kvalitetsplan|egenkontroll|märkning|relations|drift- och|utbildning|servicebesök|besiktning|genomgång|etablering|inventering|adressering|programmering|frånkoppling|utsättning|avfall|underlag|funktionstest|isolationsmätning|anpassning|omkoppling|förlängning och flytt|håltagning|byggström|provisoris|tillfällig|flytt av|instruktioner|enlinjeschem|levereras av/i',
-  'x.match',
-]
-
-[[debt]]
 file = "app/src/project/tabs/parts/kr-mot.ts"
 reason = "Reads each krav's text with word lists (samtliga, varje, badrum, kök, golvvärme, ska inte rivas, ingår inte ...) to decide which count it demands and what it excludes, then tells the estimator the calc has too few or includes something excluded."
 removed_by = "Per krav in the bundle, the count it demands, the posts it covers and what it excludes, set by the model with its quote; kr-mot then only compares numbers."

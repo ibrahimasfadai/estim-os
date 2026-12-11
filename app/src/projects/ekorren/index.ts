@@ -126,11 +126,6 @@ const bundle: ProjectBundle = {
   counts: COUNTS,
   kravSrc: 'ur el-beskrivningen',
   kravNotRead: ['Administrativa föreskrifter', 'Rambeskrivning bygg och VVS'],
-  brands: [
-    { match: 'vägguttag|bänkuttag|städuttag', name: 'ELKO eller Schneider', ref: { d: 'el', p: 26 }, eq: { d: 'el', p: 6, q: 'I beskrivningen angivna fabrikat gäller. Önskas likvärdigt materiel' } },
-    { match: 'dimmer|strömställ', name: 'ELKO eller Schneider', ref: { d: 'el', p: 25 }, eq: { d: 'el', p: 6, q: 'I beskrivningen angivna fabrikat gäller. Önskas likvärdigt materiel' } },
-  ],
-  brandEq: { d: 'af', p: 7 },
   meta: {
     id: 'ekorren',
     name: 'Kv. Ekorren – stambyte',

@@ -9,7 +9,8 @@ when it cannot lay a file out, the text is stacked on plain pages and the manife
 A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
 (tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
-added after them, to the lines and to the page text, and the page is marked `ocr`.
+added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
+`ocr` so the app can say its text is machine-read.
 """
 import ctypes
 import hashlib
@@ -302,8 +303,9 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
         f["kind"] = path.suffix.lower()[1:]
         f["pages"], lines, approx = reader(path, f["id"], b)
         save(b / "lines" / f"{f['id']}.json", lines)
+        ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
         manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
-                             "lines": True, **({"approx": True} if approx else {})}
+                             "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
         for pg in f["pages"]:
             if mask:
                 pg["text"] = AMOUNT.sub(MASK, pg["text"])

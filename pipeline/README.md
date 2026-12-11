@@ -39,10 +39,12 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector paths it draws (text
    drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on this machine
    (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`). Its printed lines stay; each read line that they
-   do not cover by half is added after them, and the page is marked `"ocr": true`. DOCX pages come from the vendored
-   renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails on a file, the text is stacked on plain pages
-   and the manifest marks the doc `"approx": true`. A page is marked `duplicate_of` an earlier page when its text is
-   the same and the two look the same drawn small: two drawings that share only their legend are two pages.
+   do not cover by half is added after them, and the page is marked `"ocr": true`. `b/manifest.json` lists such pages
+   under the doc's `ocr`, and the app says under a quote from one that its text is machine-read. DOCX pages come from
+   the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails on a file, the text is stacked on
+   plain pages and the manifest marks the doc `"approx": true`. A page is marked `duplicate_of` an earlier page when
+   its text is the same and the two look the same drawn small: two drawings that share only their legend are two
+   pages.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed

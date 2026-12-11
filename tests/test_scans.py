@@ -1,9 +1,12 @@
-"""A page that is a picture, a scan, prints no text. Intake reads it with Tesseract, so its lines carry boxes on the
+"""Which PDF pages intake reads from their picture, and what it keeps. Every page is drawn from invented text.
+
+A scan prints no text, or a few characters such as a page number: Tesseract reads it, so its lines carry boxes on the
 words and a quote from it is checked and boxed like any other. A quote that is not on the page is still dropped.
-A page that draws its text as vector outlines and prints only a short title is read the same way, and its title
-stays as printed: it holds a §, which the Swedish model cannot write, and the reading of it is not added again. Both
-pages are drawn from invented text."""
+A page that draws its text as vector outlines and prints only a short title is read the same way, and its title stays
+as printed: it holds a §, which the Swedish model cannot write, and the reading of it is not added again.
+A page that prints its text keeps its printed lines and text even when it draws many paths, as a plan does."""
 import ctypes
+import io
 import json
 import sys
 from pathlib import Path
@@ -19,7 +22,7 @@ from pipeline.intake import FONT, intake  # noqa: E402
 
 TEXT = ["Elcentralen placeras i förrådet på entréplan.", "Kabelstegar monteras ovan undertak i korridoren.",
         "Samtliga uttag i köket ska vara jordade, 16 A.", "Ljusarmaturer i trapphuset styrs av närvarogivare."]
-W, H = 1654, 2339    # A4 at 200 dpi
+W, H, PT = 1654, 2339, 72 / 200    # A4 at 200 dpi, and the size of a pixel in points
 
 
 def drawn() -> tuple[Image.Image, list[list[float]]]:
@@ -34,10 +37,26 @@ def drawn() -> tuple[Image.Image, list[list[float]]]:
     return page, boxes
 
 
-def scan(path: Path) -> list[list[float]]:
-    """The drawn page saved as a PDF with no text layer."""
-    page, boxes = drawn()
-    page.save(path, "PDF", resolution=200)
+def printed(pdf, page, text: str, x: float, y: float) -> None:
+    """`text` printed on the page in Helvetica 14, its baseline at (x, y) points from the bottom left."""
+    obj = pdfium_c.FPDFPageObj_NewTextObj(pdf.raw, b"Helvetica", 14)
+    buf = ctypes.create_string_buffer((text + "\0").encode("utf-16-le"))
+    pdfium_c.FPDFText_SetText(obj, ctypes.cast(buf, ctypes.POINTER(pdfium_c.FPDF_WCHAR)))
+    pdfium_c.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, y)
+    pdfium_c.FPDFPage_InsertObject(page.raw, obj)
+
+
+def scan(path: Path, stamp: str = "") -> list[list[float]]:
+    """The drawn page saved as a PDF with no text layer, or with only `stamp` printed at its foot."""
+    img, boxes = drawn()
+    raw = io.BytesIO()
+    img.save(raw, "PDF", resolution=200)
+    pdf = pdfium.PdfDocument(raw.getvalue())
+    page = pdf[0]
+    if stamp:
+        printed(pdf, page, stamp, 280, 40)
+        page.gen_content()
+    pdf.save(str(path))
     return boxes
 
 
@@ -45,25 +64,49 @@ def outlines(path: Path, title: str) -> None:
     """The drawn page as vector paths, one filled rectangle per run of ink in a row of pixels, under `title` printed
     as text."""
     img, _ = drawn()
-    pdf, pt = pdfium.PdfDocument.new(), 72 / 200
-    page, ink = pdf.new_page(W * pt, H * pt), img.point([1] * 128 + [0] * 128).tobytes()
+    pdf = pdfium.PdfDocument.new()
+    page, ink = pdf.new_page(W * PT, H * PT), img.point([1] * 128 + [0] * 128).tobytes()
     for y in range(H):
         row, x = ink[y * W:(y + 1) * W], 0
         while (x := row.find(1, x)) >= 0:
             end = row.find(0, x)
             end = W if end < 0 else end
-            rect = pdfium_c.FPDFPageObj_CreateNewRect(x * pt, (H - y - 1) * pt, (end - x) * pt, pt)
+            rect = pdfium_c.FPDFPageObj_CreateNewRect(x * PT, (H - y - 1) * PT, (end - x) * PT, PT)
             pdfium_c.FPDFPageObj_SetFillColor(rect, 0, 0, 0, 255)
             pdfium_c.FPDFPath_SetDrawMode(rect, pdfium_c.FPDF_FILLMODE_WINDING, False)
             pdfium_c.FPDFPage_InsertObject(page.raw, rect)
             x = end
-    text = pdfium_c.FPDFPageObj_NewTextObj(pdf.raw, b"Helvetica", 14)
-    buf = ctypes.create_string_buffer((title + "\0").encode("utf-16-le"))
-    pdfium_c.FPDFText_SetText(text, ctypes.cast(buf, ctypes.POINTER(pdfium_c.FPDF_WCHAR)))
-    pdfium_c.FPDFPageObj_Transform(text, 1, 0, 0, 1, 58, H * pt - 60)
-    pdfium_c.FPDFPage_InsertObject(page.raw, text)
+    printed(pdf, page, title, 58, H * PT - 60)
     page.gen_content()
     pdf.save(str(path))
+
+
+def plan(path: Path, legend: list[str], walls: int) -> None:
+    """A plan: `walls` short strokes drawn as paths, and `legend` printed as text in its corner."""
+    pdf = pdfium.PdfDocument.new()
+    page = pdf.new_page(W * PT, H * PT)
+    for i in range(walls):
+        x, y = 40 + (i % 60) * 8, 300 + (i // 60) * 8
+        wall = pdfium_c.FPDFPageObj_CreateNewPath(x, y)
+        pdfium_c.FPDFPath_LineTo(wall, x + 6, y + (i % 2) * 6)
+        pdfium_c.FPDFPageObj_SetStrokeColor(wall, 0, 0, 0, 255)
+        pdfium_c.FPDFPath_SetDrawMode(wall, 0, True)
+        pdfium_c.FPDFPage_InsertObject(page.raw, wall)
+    for i, t in enumerate(legend):
+        printed(pdf, page, t, 400, 220 - 20 * i)
+    page.gen_content()
+    pdf.save(str(path))
+
+
+def read(tmp_path: Path, make) -> tuple[dict, list, dict]:
+    """The intake of a tender of one file made by `make(path)`: its first page, that page's lines and the manifest."""
+    tender = tmp_path / "tender"
+    tender.mkdir()
+    make(tender / "Sida.pdf")
+    data = intake(tender, tmp_path / "run", False)
+    b = tmp_path / "run" / "b"
+    lines = json.loads((b / "lines" / "D1.json").read_text())
+    return data["files"][0]["pages"][0], lines[0], json.loads((b / "manifest.json").read_text())["docs"]["D1"]
 
 
 def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_path):
@@ -92,15 +135,27 @@ def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_p
     assert line[0] < x and x + w <= line[0] + line[2] + 1 and abs(y - line[1]) < 0.3
 
 
+def test_a_scan_that_prints_only_a_page_number_is_read_from_its_picture(tmp_path):
+    page, lines, manifest = read(tmp_path, lambda path: scan(path, stamp="Sida 1 av 3"))
+    texts = [ln[4] for ln in lines]
+    assert page["ocr"] is True and manifest["ocr"] == [1]
+    assert _norm("".join(texts)) == _norm(page["text"]) == _norm("Sida 1 av 3" + "".join(TEXT))
+    assert [_norm(t) for t in texts[-len(TEXT):]] == [_norm(t) for t in TEXT]
+
+
 def test_a_page_of_text_drawn_as_outlines_under_a_printed_title_is_read_from_its_picture(tmp_path):
-    tender = tmp_path / "tender"
-    tender.mkdir()
     title = "Dörrkort 2, se § 4.3 i beskrivningen"
-    outlines(tender / "Dörrkort plan 2.pdf", title)
-    data = intake(tender, tmp_path / "run", False)
-    page = data["files"][0]["pages"][0]
-    lines = json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())
-    assert page["ocr"] is True
-    texts = [ln[4] for ln in lines[0]]
+    page, lines, manifest = read(tmp_path, lambda path: outlines(path, title))
+    texts = [ln[4] for ln in lines]
+    assert page["ocr"] is True and manifest["ocr"] == [1]
     assert _norm("".join(texts)) == _norm(page["text"]) == _norm(title + "".join(TEXT))
     assert [_norm(t) for t in texts[-len(TEXT):]] == [_norm(t) for t in TEXT]
+
+
+def test_a_plan_that_prints_its_legend_keeps_its_printed_lines_and_is_not_read_from_its_picture(tmp_path):
+    legend = ["Teckenförklaring", "E1 Eluttag 2-vägs 16 A", "E2 Eluttag 3-vägs 16 A", "B1 Belysningsarmatur LED",
+              "B2 Nödbelysning", "S1 Strömställare"]
+    page, lines, manifest = read(tmp_path, lambda path: plan(path, legend, walls=3000))
+    assert "ocr" not in page and "ocr" not in manifest
+    assert [_norm(ln[4]) for ln in lines] == [_norm(t) for t in legend]
+    assert _norm(page["text"]) == _norm("".join(legend))

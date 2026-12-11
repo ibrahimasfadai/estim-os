@@ -3,12 +3,16 @@
 Every ref is resolved with resolve_quote, a port of resolveQuote in app/src/lib/refs.ts, against the
 LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A quote found on another page
 of the same doc moves there; a ref that resolves nowhere is removed and listed in the report, and its item stays.
+A quote of text masked by --mask-amounts matches with each marker read as the amount printed in its place, and is
+kept as printed.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
 cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
 is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
 product keeps its E-nummer only when a checked quote of it prints the digits. Nothing here fails a run on content.
 """
 import re
+
+from pipeline.intake import AMOUNT, MASK
 
 _WS = re.compile(r"[\t\n\v\f\r    -     　﻿]+")   # JS \s
 _QUOTES = re.compile(r"[“”\"'‘’]")
@@ -74,13 +78,29 @@ def resolve_quote(lines, page, quote: str):
 
 # ---- refs ----
 
+def _printed(page, q: str):
+    """q as it is printed on the page, or None. Each MASK in q stands for the amount printed in its place, so the
+    markers of one quote take a run of the page's amounts in reading order."""
+    k = q.count(MASK)
+    if not k:
+        return q if resolve_quote([page], 1, q) else None
+    amounts = [a for line in page for a in AMOUNT.findall(line[4])]
+    head, *tails = q.split(MASK)
+    for s in range(len(amounts) - k + 1):
+        printed = head + "".join(a + t for a, t in zip(amounts[s:s + k], tails, strict=True))
+        if resolve_quote([page], 1, printed):
+            return printed
+    return None
+
+
 def _place(ref, lines):
-    """The page the ref's quote resolves on: its own page first, then the doc's other pages in order."""
+    """(page, quote as printed there) of the ref: its own page first, then the doc's other pages in order."""
     if not isinstance(ref, dict) or not isinstance(ref.get("q"), str) or ref.get("d") not in lines:
         return None
     pages = lines[ref["d"]]
-    order = [ref.get("p")] + [n for n in range(1, len(pages) + 1) if n != ref.get("p")]
-    return next((n for n in order if resolve_quote(pages, n, ref["q"])), None)
+    own = [ref["p"]] if isinstance(ref.get("p"), int) and 1 <= ref["p"] <= len(pages) else []
+    order = own + [n for n in range(1, len(pages) + 1) if n not in own]
+    return next(((n, q) for n in order if (q := _printed(pages[n - 1], ref["q"]))), None)
 
 
 def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
@@ -95,11 +115,12 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
     item = node.get("nr") or node.get("id") or node.get("k") or item
 
     def keep(ref):
-        page = _place(ref, lines)
-        if page is None:
+        found = _place(ref, lines)
+        if found is None:
             why = "quote not found" if isinstance(ref, dict) and ref.get("q") else "no quote"
             dropped.append({"kind": kind, "item": item, "ref": ref, "why": why})
             return False
+        page, ref["q"] = found
         tally["verified" if page == ref.get("p") else "moved"] += 1
         ref["p"] = page
         cited.append((kind, ref["d"], page, ref["q"]))

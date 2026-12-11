@@ -16,9 +16,9 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
 const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
 
 /** On Leveranskrav: texts that would say the list is complete or covered, or that the tender holds only these rows.
- * The list holds what the reading found, and contract terms are often not on it. */
+ * The list holds what the reading found, and about one contract term in ten is not on it. */
 const COMPLETE = ['Inget saknas', 'Allt är med', 'Allt täcks', 'Alla leveranskrav', 'Alla rader', 'kontroller stämmer', '0 saknas', 'Komplett', 'Klart', 'leveranskrav i underlaget', 'Utan kostnad']
-const NOTE = 'Listan har det som läsningen hittade i underlaget. Avtalsvillkor som försäkring, betalning, säkerhet, viten och garantier saknas ofta i listan ännu.'
+const NOTE = 'Listan har det som läsningen hittade i underlaget. Av avtalsvillkoren saknas ungefär vart tionde i listan.'
 
 async function noFalseText(page: Page, where: string) {
   const text = await page.locator('body').innerText()

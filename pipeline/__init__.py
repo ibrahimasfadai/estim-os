@@ -14,7 +14,7 @@ def save(path: Path, data) -> None:
         data = data.encode()
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_bytes(data)
-    os.replace(tmp, path)
+    tmp.replace(path)
 
 
 def load(path: Path):

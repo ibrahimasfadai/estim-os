@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import urllib.error
@@ -27,8 +28,8 @@ from pipeline import data_dir, load, save
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
-BASE = "https://generativelanguage.googleapis.com/v1beta"
 MAX_OUT = 65536
+TOKEN_SECONDS = 45 * 60
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
 varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
@@ -107,14 +108,14 @@ class Stop(Exception):
     """The run cannot go on; the message says why and what was kept."""
 
 
-def load_key() -> str:
-    if os.environ.get("GEMINI_API_KEY"):
-        return os.environ["GEMINI_API_KEY"]
+def setting(name: str) -> str:
+    if os.environ.get(name):
+        return os.environ[name]
     env = data_dir() / ".env"
     for line in env.read_text().splitlines() if env.is_file() else []:
-        if line.strip().startswith("GEMINI_API_KEY="):
+        if line.strip().startswith(f"{name}="):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise Stop(f"no GEMINI_API_KEY in the environment or {env}")
+    raise Stop(f"no {name} in the environment or {env}")
 
 
 def price(model: str) -> dict:
@@ -162,23 +163,53 @@ def tender_parts(intake: dict):
     return sent, kept
 
 
-def post(key: str, model: str, body: dict) -> dict:  # pyright: ignore[reportReturnType]
-    """One generateContent call; HTTP 429/5xx and network errors are retried three times."""
-    data = json.dumps(body).encode()
-    for attempt in range(4):
-        req = urllib.request.Request(f"{BASE}/models/{model}:generateContent", data=data,
-                                     headers={"x-goog-api-key": key, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=900) as r:
-                return json.loads(r.read().decode())
-        except urllib.error.HTTPError as e:
-            msg = e.read().decode(errors="ignore")[:400].replace(key, "***")
-            if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
-                raise Stop(f"HTTP {e.code}: {msg}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            if attempt == 3:
-                raise Stop(f"network: {str(e).replace(key, '***')}") from None
-        time.sleep(15 * (attempt + 1))
+class Vertex:
+    """The door to the model: Vertex AI generateContent, as the account gcloud is signed in with. The access token
+    stays in the process and is fetched again when it is TOKEN_SECONDS old or a request returns 401."""
+
+    def __init__(self, model: str):
+        project, location = setting("GOOGLE_CLOUD_PROJECT"), setting("GOOGLE_CLOUD_LOCATION")
+        host = "aiplatform.googleapis.com" if location == "global" else f"aiplatform.{location}.rep.googleapis.com"
+        self.url = (f"https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/"
+                    f"{model}:generateContent")
+        self.bearer, self.fetched = "", 0.0
+        self.lock = threading.Lock()
+
+    def token(self, stale: str = "") -> str:
+        with self.lock:
+            if self.bearer in ("", stale) or time.time() - self.fetched > TOKEN_SECONDS:
+                try:
+                    out = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True,
+                                         stdin=subprocess.DEVNULL)
+                except FileNotFoundError:
+                    raise Stop("gcloud is not installed: install the Google Cloud CLI, then run "
+                               "`gcloud auth login`") from None
+                if out.returncode or not out.stdout.strip():
+                    raise Stop("gcloud gave no access token: run `gcloud auth login`")
+                self.bearer, self.fetched = out.stdout.strip(), time.time()
+            return self.bearer
+
+    def post(self, body: dict) -> dict:  # pyright: ignore[reportReturnType]
+        """One generateContent call. A 401 fetches a new token; HTTP 429/5xx and network errors are retried three
+        times."""
+        data, token = json.dumps(body).encode(), self.token()
+        for attempt in range(4):
+            req = urllib.request.Request(self.url, data=data, headers={"Authorization": f"Bearer {token}",
+                                                                       "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=900) as r:
+                    return json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode(errors="ignore")[:400].replace(token, "***")
+                if e.code == 401 and (fresh := self.token(stale=token)) != token:
+                    token = fresh
+                    continue
+                if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                    raise Stop(f"HTTP {e.code}: {msg}") from None
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                if attempt == 3:
+                    raise Stop(f"network: {str(e).replace(token, '***')}") from None
+            time.sleep(15 * (attempt + 1))
 
 
 class Reader:
@@ -187,7 +218,7 @@ class Reader:
         self.ledger, self.budget = ledger, budget
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
         self.sent, self.kept = tender_parts(intake)
-        self.key = None
+        self.door: Vertex | None = None
         self.live = 0
         self.lock = threading.Lock()
 
@@ -207,8 +238,8 @@ class Reader:
             return self._keys(json.loads(load(path)["answer"]), keys)
         if self.spent() >= self.budget:
             raise Stop(f"budget reached: {self.spent():.2f} USD of {self.budget:.2f} in {self.ledger}")
-        if self.key is None:
-            self.key = load_key()
+        with self.lock:
+            door = self.door = self.door or Vertex(self.model)
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
         tail = [*extra, {"text": label}]
@@ -217,7 +248,7 @@ class Reader:
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
-        out = post(self.key, self.model, body)
+        out = door.post(body)
         usage = out.get("usageMetadata") or {}
         cand = (out.get("candidates") or [{}])[0]
         text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or []
@@ -228,8 +259,8 @@ class Reader:
         pr = price(self.model)
         usd = round(((prompt - cached) * pr["input"] + cached * pr["cached_input"] + output * pr["output"]) / 1e6, 4)
         finish = cand.get("finishReason") or f"none ({out.get('promptFeedback')})"
-        record = {"step": step, "model": self.model, "thinking": self.thinking, "started": started,
-                  "seconds": round(time.time() - t0, 1), "finish": finish,
+        record = {"step": step, "model": self.model, "version": out.get("modelVersion"), "thinking": self.thinking,
+                  "started": started, "seconds": round(time.time() - t0, 1), "finish": finish,
                   "usage": {"prompt": prompt, "cached": cached, "output": output,
                             "thoughts": int(usage.get("thoughtsTokenCount") or 0)},
                   "usd": usd, "answer": text,

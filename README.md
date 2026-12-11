@@ -27,6 +27,9 @@ estimator's changes. The app shows the result and every source.
 `./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements-dev.txt`, installs the app's packages and
 the browser for the app's e2e tests.
 
+A run asks Gemini on Vertex AI as the Google account that `gcloud` is signed in with. Install the Google Cloud CLI
+and run `gcloud auth login` once. The project and the location come from `$ESTIM_DATA/.env` (see Data).
+
 `./dev` starts the API on `$ESTIM_DATA` and the app with `VITE_ESTIM_API` pointing at it, then prints the address
 to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 5173) change the ports.
 
@@ -41,8 +44,8 @@ finished run makes no model request. See `pipeline/README.md` for every flag and
 
 ## Data
 
-Data is not code. Tenders, results, the change log and the key live in `$ESTIM_DATA`, default `~/estim-os-data`,
-never in this repository:
+Data is not code. Tenders, results, the change log and the Vertex AI project live in `$ESTIM_DATA`, default
+`~/estim-os-data`, never in this repository:
 
 | Path in `$ESTIM_DATA` | Written by | Read by |
 | --- | --- | --- |
@@ -52,7 +55,7 @@ never in this repository:
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json`, `<run_id>.asked.json` | `eval/label.py` | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with `GEMINI_API_KEY` | you | `pipeline/read.py`, when the variable is not set in the environment |
+| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `pipeline/read.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db` | `api/serve.py` (`--state`) | `api/serve.py` |
 
@@ -69,7 +72,8 @@ and `eval/typecheck.py` checks bundles against it with the app's `tsc`.
 
 ## Check
 
-Every pull request runs `.github/workflows/check.yml` with no private data and no key. The same commands, locally:
+Every pull request runs `.github/workflows/check.yml` with no private data and no Google login. The same commands,
+locally:
 
 ```
 .venv/bin/ruff check . && .venv/bin/pyright

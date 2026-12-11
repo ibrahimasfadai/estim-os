@@ -6,11 +6,11 @@ import type { Flag } from '../../../types/bundle'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 import { kravMotKalkyl } from './kr-mot'
-import { type KravKey, kravKey, readHeadline } from '../../../lib/truth'
+import { INFO_LABEL, type KravKey, kravKey, readHeadline } from '../../../lib/truth'
 
 const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', el: '#D6BFA0', other: '#E4E3DF', image: '#D39484' }
 const KRAV_C: Record<KravKey, string> = { kalkyl: '#5E8A70', fraga: '#D6BFA0', info: '#E4E3DF', ej: '#B4B4B4', utan: '#D39484' }
-const KRAV_L: Record<KravKey, string> = { kalkyl: 'kopplade till kalkylen', fraga: 'med fråga till beställaren', info: 'utförandekrav utan egen kostnad', ej: 'annan entreprenad', utan: 'utan post, kan påverka priset' }
+export const KRAV_L: Record<KravKey, string> = { kalkyl: 'kopplade till kalkylen', fraga: 'med fråga till beställaren', info: INFO_LABEL.toLowerCase(), ej: 'annan entreprenad', utan: 'utan post, kan påverka priset' }
 const KRAV_ORDER: KravKey[] = ['kalkyl', 'fraga', 'info', 'ej', 'utan']
 
 const Seg = ({ n, c }: { n: number; c: string }) => (n > 0 ? <span style={{ display: 'block', height: '100%', borderRadius: 4, background: c, flex: `${n} 1 0` }} /> : null)

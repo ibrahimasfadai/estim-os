@@ -4,7 +4,7 @@
  "files": [
   {
    "name": "Teknisk beskrivning el.pdf",
-   "sha256": "1a55b78e72f249f53d3ed536bc24c94b1129b5b46d0ba595fe6b79076d5717ad",
+   "sha256": "78c5c963237bceb722e21690bb5a897b1a3ec430c8d0a54085a70bdb95c4833c",
    "bytes": 104158,
    "id": "D1",
    "kind": "pdf",
@@ -15,6 +15,21 @@
      "h": 842,
      "text": "TEKNISK BESKRIVNING EL\n63.B Elcentraler\nNy undercentral UC2 monteras i teknikrummet på plan 2.\nBefintlig central UC1 demonteras och lämnas till beställaren.\nKabelstegar monteras ovan undertak i korridoren.\nSamtliga uttag i köket ska vara jordade, 16 A.\nArbetet ska vara klart före vecka 24.",
      "ocr": true
+    }
+   ]
+  },
+  {
+   "name": "Tillägg nödbelysning.pdf",
+   "sha256": "df3dcbdfbf5b913c9b72a423234743afa0aec8c223879a3e17031b25af3f5363",
+   "bytes": 1100,
+   "id": "D2",
+   "kind": "pdf",
+   "pages": [
+    {
+     "p": 1,
+     "w": 595,
+     "h": 842,
+     "text": "TILLÄGG 1, NÖDBELYSNING\r\nNödbelysningsarmaturer monteras i trapphuset.\r\nBatteriet ska klara 60 minuter."
     }
    ]
   }

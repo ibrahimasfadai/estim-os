@@ -2,19 +2,19 @@
  "slug": "kv-graniten",
  "run_id": "20260101-120000",
  "quotes": {
-  "verified": 2,
+  "verified": 3,
   "moved": 0,
   "dropped": 0
  },
  "dropped": [],
  "without_source": [],
- "posts": 2,
- "hours": 9.0,
+ "posts": 3,
+ "hours": 11.0,
  "hours_by_lvl": {
-  "B": 9
+  "B": 11
  },
  "hours_by_section": {
-  "1": 9
+  "1": 11
  },
  "flags": 0,
  "krav": 0,
@@ -22,9 +22,9 @@
  "products": 0,
  "tables": 0,
  "coverage": {
-  "pages": 1,
-  "lines": 7,
-  "lines_used": 2
+  "pages": 2,
+  "lines": 12,
+  "lines_used": 3
  },
  "requirements": {
   "entries": 0,

@@ -6,7 +6,7 @@ import type { Doc, Krav, PageInfo, ProjectBundle, Ref } from '../../../types/bun
 import { useProject } from '../../context'
 import { reportMissing, type Missing } from '../../../state/store'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
-import { kravKey } from '../../../lib/truth'
+import { kravKey, machineRead } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 const GRID = '52px minmax(0,1fr) 120px 170px'
@@ -96,8 +96,9 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
 }
 
 function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport: () => void; form: React.ReactNode }) {
-  const { doc, target } = useProject()
+  const { doc, m, target } = useProject()
   const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
+  const note = machineRead(m, d.id, p)
   const on = target?.d === d.id && target.p === p
   if (pg.duplicateOf) {
     const o = pg.duplicateOf
@@ -121,6 +122,7 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
           <button className="b" onClick={() => onOpen({ d: d.id, p })} style={{ display: 'block', width: '100%', fontSize: 14, lineHeight: '20px', ...(pg.summary ? {} : quiet) }}>
             {pg.summary || (lines ? '–' : 'Ingen text på sidan')}
           </button>
+          {note && <span data-testid="ul-page-note" style={{ display: 'block', marginTop: 4, ...quiet, fontSize: 12.5 }}>{note}</span>}
           {open.length > 0 && <span style={{ display: 'block', marginTop: 8 }}>
             <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 2 }}>{open.length === 1 ? 'Leveranskrav utan post' : `${fmtNum(open.length)} leveranskrav utan post`}</span>
             {open.map((k) => (

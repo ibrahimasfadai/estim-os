@@ -22,6 +22,8 @@ interface Props {
   pulse?: boolean
   header: ReactNode
   quote?: string
+  /** Said under the quote: the page's text is machine-read (truth.ts machineRead). */
+  note?: string | null
   defaultZoom: number
   baseMax?: number
   onPage: (p: number) => void
@@ -33,7 +35,7 @@ const ZMIN = 0.6, ZMAX = 4
 const ZFIT = 3 // the most a highlight is zoomed in to fill the viewer
 const AIR = 12 // px between the highlight and the edge of the viewer
 
-export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, header, quote, defaultZoom, baseMax = 760, onPage, thumbs = true, arOf }: Props) {
+export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, header, quote, note, defaultZoom, baseMax = 760, onPage, thumbs = true, arOf }: Props) {
   const scroll = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(defaultZoom)
   const [cw, setCw] = useState(0)
@@ -115,6 +117,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
         </span>
       </div>
       {quote && <div data-testid="source-quote" title={quote} style={quoteS}>”{quote}”</div>}
+      {quote && note && <div data-testid="source-note" style={noteS}>{note}</div>}
       {thumbs && pages > 1 && <div className="pv-thumbs"><Thumbs id={id} b={b} doc={doc} pages={pages} p={p} onPage={onPage} arOf={arOf} /></div>}
       <div ref={scroll} data-testid="source-page" className={pulse ? 'kp-pulse' : undefined} style={scrollStyle}>
         <div style={{ position: 'relative', margin: '0 auto', background: '#fff', borderRadius: 4, boxShadow: 'var(--sh-page)', width, aspectRatio: `${1 / (ar || 1.414)}` }} aria-label={`${doc.name}, sida ${p}`}>
@@ -148,6 +151,7 @@ const clampZ = (z: number) => Math.min(ZMAX, Math.max(ZMIN, Math.round(z * 100) 
 const bar: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 10px 8px 12px', borderBottom: '1px solid var(--row)', flex: 'none', minHeight: 50 }
 const ib: React.CSSProperties = { width: 30, height: 30 }
 const quoteS: React.CSSProperties = { flex: 'none', padding: '8px 12px', borderBottom: '1px solid var(--row)', fontSize: 13, lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
+const noteS: React.CSSProperties = { flex: 'none', padding: '6px 12px', borderBottom: '1px solid var(--row)', fontSize: 12, lineHeight: 1.4, color: 'var(--ink-2)' }
 const tagS: React.CSSProperties = { position: 'absolute', right: '100%', top: '50%', transform: 'translateY(-50%)', marginRight: 5, font: '500 11px/1 var(--font)', fontVariantNumeric: 'tabular-nums', padding: '3px 5px', borderRadius: 4, whiteSpace: 'nowrap', boxShadow: '0 1px 2px rgba(16,24,40,.15)', pointerEvents: 'none' }
 export const scrollStyle: React.CSSProperties = {
   position: 'relative', overflow: 'auto', flex: '1 1 auto', minHeight: 0,

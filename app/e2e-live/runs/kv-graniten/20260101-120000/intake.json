@@ -1,0 +1,22 @@
+{
+ "root": "invented",
+ "masked": false,
+ "files": [
+  {
+   "name": "Teknisk beskrivning el.pdf",
+   "sha256": "1a55b78e72f249f53d3ed536bc24c94b1129b5b46d0ba595fe6b79076d5717ad",
+   "bytes": 104158,
+   "id": "D1",
+   "kind": "pdf",
+   "pages": [
+    {
+     "p": 1,
+     "w": 595,
+     "h": 842,
+     "text": "TEKNISK BESKRIVNING EL\n63.B Elcentraler\nNy undercentral UC2 monteras i teknikrummet på plan 2.\nBefintlig central UC1 demonteras och lämnas till beställaren.\nKabelstegar monteras ovan undertak i korridoren.\nSamtliga uttag i köket ska vara jordade, 16 A.\nArbetet ska vara klart före vecka 24.",
+     "ocr": true
+    }
+   ]
+  }
+ ]
+}

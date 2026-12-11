@@ -6,6 +6,8 @@ that looks the same drawn small is marked as a duplicate. Pages larger than A3 a
 every short text run with a letter and a digit, with its position in percent of the page. Code only counts identical
 strings; what a label means is the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md);
 when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the doc `approx`.
+A PDF page that prints fewer than OCR_BELOW characters, a scan or text drawn as outlines, is read from its picture
+by Tesseract on this machine (tessdata/VENDORED.md); its text and lines are that reading, and the page is marked `ocr`.
 """
 import ctypes
 import hashlib
@@ -16,6 +18,7 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
+import tesserocr
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from pipeline import load, save
@@ -27,6 +30,8 @@ MASK = "[belopp maskerat]"
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
 COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
+OCR_BELOW, OCR_DPI = 20, 300     # fewer printed characters than this: read the page drawn at this dpi
+TESSDATA = Path(__file__).parent / "tessdata"
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
@@ -131,6 +136,25 @@ def _pdf_lines(tp, frame: _Frame):
     return out
 
 
+def _ocr_lines(page):
+    """The page as displayed, drawn at OCR_DPI and read by Tesseract with the Swedish model, as sparse text: its lines
+    as [x, y, w, h, text] in percent, in the order Tesseract reads them."""
+    img = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()
+    w, h = img.size
+    out = []
+    with tesserocr.PyTessBaseAPI(path=str(TESSDATA), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
+        api.SetImage(img)
+        api.Recognize()
+        level = tesserocr.RIL.TEXTLINE
+        for line in tesserocr.iterate_level(api.GetIterator(), level):
+            text, box = (line.GetUTF8Text(level) or "").strip(), line.BoundingBox(level)
+            if text and box:
+                x0, y0, x1, y1 = box
+                out.append([round(100 * x0 / w, 3), round(100 * y0 / h, 3), round(100 * (x1 - x0) / w, 3),
+                            round(100 * (y1 - y0) / h, 3), text])
+    return out
+
+
 def _labels(tp, frame: _Frame):
     labels = {}
     for r in range(tp.count_rects()):
@@ -155,7 +179,11 @@ def pdf_pages(path: Path, doc: str, b: Path):
         if drawing:
             entry["drawing"] = True
             entry["labels"] = _labels(tp, frame)
-        lines.append(_pdf_lines(tp, frame))
+        if len("".join(entry["text"].split())) >= OCR_BELOW:
+            lines.append(_pdf_lines(tp, frame))
+        else:
+            lines.append(_ocr_lines(page))
+            entry["text"], entry["ocr"] = "\n".join(ln[4] for ln in lines[-1]), True
         scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
         _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
         pages.append(entry)
@@ -284,7 +312,7 @@ def summary(data: dict) -> str:
         pages = f["pages"]
         rows.append(f"{f.get('id', '--'):4} {f['kind']:9} pages {len(pages):3} drawings "
                     f"{sum(1 for p in pages if p.get('drawing')):2} dup pages "
-                    f"{sum(1 for p in pages if p.get('duplicate_of')):2}"
+                    f"{sum(1 for p in pages if p.get('duplicate_of')):2} ocr {sum(1 for p in pages if p.get('ocr')):2}"
                     f" chars {sum(len(p['text']) for p in pages):7}  {f['name']}"
                     + (f"  (same file as {f['duplicate_of']})" if f.get("duplicate_of") else ""))
     return "\n".join(rows)

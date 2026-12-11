@@ -1,5 +1,0 @@
-[
- {"slug": "brf-karolinagarden", "tender": "projects/brf-karolinagarden/tender", "args": ["--mask-amounts"]},
- {"slug": "hagadalsskolan-uppsala", "tender": "projects/hagadalsskolan-uppsala/tender", "args": [],
-  "offer": "projects/hagadalsskolan-uppsala/estimate/Offert.pdf"}
-]

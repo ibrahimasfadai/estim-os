@@ -29,6 +29,12 @@ not asked when both say no.
 From the check step's coverage in report.json it prints the requirement passages and how many no checked quote
 touches; those two rows are not compared with the baseline.
 
+A second reading of the same tender gives another result, so it also compares the newest three finished runs of each
+job, fewer when fewer exist: how many requirement passages all of them cite, of those that any of them cites, and their
+lowest and highest posts and hours. A run cites a passage when a checked quote of the run touches it, found again from
+its bundle and its own lines as for the known misses, and passages are compared by their text, as the check step
+compares them. With one run these rows say 1 run. They are not compared with the baseline either.
+
 --check compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
 dropped", "posts not asked", "known misses silent", and for a job with a key "offer rows missing" and "offer counts
 off". It exits 1 when a job has no finished run, has posts with quotes or a key and no labels for them as they are now,
@@ -58,9 +64,9 @@ OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows t
          "offer counts not comparable", "offer overhead rows left out")
 
 
-def latest(runs: Path, slug: str):
-    done = sorted(d for d in (runs / slug).glob("*") if (d / "report.json").is_file()) if (runs / slug).is_dir() else []
-    return done[-1] if done else None
+def finished(runs: Path, slug: str) -> list:
+    """The run folders of slug that have a report.json, oldest first."""
+    return sorted(d for d in (runs / slug).glob("*") if (d / "report.json").is_file()) if (runs / slug).is_dir() else []
 
 
 def page_lines(run: Path, bundle: dict) -> dict:
@@ -68,15 +74,28 @@ def page_lines(run: Path, bundle: dict) -> dict:
     return {d["id"]: json.loads((run / "b" / "lines" / f"{d['id']}.json").read_text()) for d in bundle["docs"]}
 
 
-def known_misses(run: Path, bundle: dict, misses: list) -> list:
-    """The state of each miss on the run: cited, listed, silent or no place."""
-    docs, lines = bundle["docs"], page_lines(run, bundle)
-    cited = []   # the result's quotes, found again as the check step found them
+def quoted(run: Path, bundle: dict) -> tuple[dict, dict, dict]:
+    """The run's lines, {doc id: LinesFile}, its duplicate pages, {(doc, page): (doc, page) of the original}, and the
+    lines its quotes cover, {(doc, page): {line index}}, with the quotes found again as the check step found them."""
+    lines, cited = page_lines(run, bundle), []
     for kind, value in bundle.items():
         verify_refs(value, lines, {"verified": 0, "moved": 0}, [], cited, kind)
     dup = {(d["id"], n): (pg["duplicateOf"]["d"], pg["duplicateOf"]["p"])
-           for d in docs for n, pg in enumerate(d["pages"], 1) if "duplicateOf" in pg}
-    used, _ = cited_lines(lines, cited, dup)
+           for d in bundle["docs"] for n, pg in enumerate(d["pages"], 1) if "duplicateOf" in pg}
+    return lines, dup, cited_lines(lines, cited, dup)[0]
+
+
+def passages_cited(run: Path) -> set:
+    """The text, as same_text gives it, of each requirement passage that a checked quote of the run touches."""
+    lines, _, used = quoted(run, json.loads((run / "bundle.json").read_text()))
+    return {same_text(x["text"]) for (d, p), u in used.items() for x in requirement_passages(lines[d][p - 1])
+            if not u.isdisjoint(range(x["l"][0], x["l"][1] + 1))}
+
+
+def known_misses(run: Path, bundle: dict, misses: list) -> list:
+    """The state of each miss on the run: cited, listed, silent or no place."""
+    docs = bundle["docs"]
+    lines, dup, used = quoted(run, bundle)
     listed = {same_text(x["text"]) for d in docs for pg in d["pages"] for x in pg.get("open", [])}
     by_file = {}
     for d in docs:
@@ -218,10 +237,11 @@ def main(argv=None):
     for j, job in enumerate(jobs):
         slug = job["slug"]
         cols.append(slug)
-        run = latest(a.runs, slug)
-        if run is None:
+        done = finished(a.runs, slug)
+        if not done:
             put("run", j, "no finished run")
             continue
+        run, compared = done[-1], done[-3:]
         r = json.loads((run / "report.json").read_text())
         bundle = json.loads((run / "bundle.json").read_text())
         q, tok = r["quotes"], r["tokens"]
@@ -234,6 +254,17 @@ def main(argv=None):
         cov = r.get("coverage") or {}
         put("requirement passages", j, str(cov.get("passages", "not counted")))
         put("passages nothing cites", j, str(cov.get("passages_open", "not counted")))
+        put("runs compared", j, str(len(compared)))
+        if len(compared) == 1:
+            for label in ("passages all runs cite, of any", "posts across runs", "hours across runs"):
+                put(label, j, "1 run")
+        else:
+            cites = [passages_cited(x) for x in compared]
+            reports = [json.loads((x / "report.json").read_text()) for x in compared]
+            posts, hours = [x["posts"] for x in reports], [x["hours"] for x in reports]
+            put("passages all runs cite, of any", j, f"{len(set.intersection(*cites))} of {len(set.union(*cites))}")
+            put("posts across runs", j, f"{min(posts)} to {max(posts)}")
+            put("hours across runs", j, f"{min(hours):.0f} to {max(hours):.0f}")
         counts[slug] = {"quotes dropped": q["dropped"]}
         sent, sha = to_ask(run, bundle)
         put("posts with sources", j, str(len(sent)))

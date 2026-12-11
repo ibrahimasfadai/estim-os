@@ -96,6 +96,11 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. Only
 `eval/` reads them.
 
+The same tender read twice gives another result, so the table also compares the newest three finished runs of each
+tender: how many requirement passages all of them cite, of those any of them cites, and the lowest and highest posts
+and hours. Passages are compared by their text, as the check step compares them. With one run these rows say `1 run`.
+They are not compared with the baseline.
+
 For each known miss the scorecard says whether a quote of the result covers its place, the receipt lists it as a
 requirement nothing cites, or neither (silent). For a tender with an answer key, made by hand from the firm's offer,
 it counts the offer's rows that the result has and lacks, and the rows whose count differs from the posts that cover

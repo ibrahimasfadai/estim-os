@@ -32,17 +32,20 @@ KEY = {"slug": "brf-test", "rows": [{"id": "r1", "what": "Laddbox", "count": 6, 
                                     {"id": "r2", "what": "Lastbalansering", "count": 2, "unit": "st", "p": 1},
                                     {"id": "r3", "what": "Skyltning", "count": 1, "unit": "st", "p": 1},
                                     {"id": "r4", "what": "Kabelstege", "count": 40, "unit": "m", "p": 2}]}
+ONE = [(1, "ska montera sex laddboxar")]                      # one of the tender's two requirement passages
+BOTH = [*ONE, (1, "Lastbalansering ingår")]                   # both, on page 1
 
 
-def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1) -> Path:
-    """A finished run of the invented tender. Post 1.1, 6 st, cites page 1 line 1 and takes its quantity from page 2
-    line 0. The requirement passage on page 1 line 2 is printed again on page 2 and cited nowhere, so the receipt lists
-    it once, on page 1. Page 1 line 3 has no requirement word. Post 1.2, q in unit, has two quotes the check step drops,
-    so it has only the one for its quantity, on page 1 line 0."""
+def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE) -> Path:
+    """A finished run of the invented tender, 19 h in 2 posts. Post 1.1, 6 st, cites the (page, quote) places in cites,
+    by default page 1 line 1, and takes its quantity from page 2 line 0. The requirement passage on page 1 line 2 is
+    printed again on page 2 and by default cited nowhere, so the receipt lists it once, on page 1. Page 1 line 3 has no
+    requirement word. Post 1.2, q in unit, has two quotes the check step drops, so it has only the one for its quantity,
+    on page 1 line 0."""
     missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
     draft = {"sections": [{"k": "1", "name": "Laddning"}],
              "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 2.5, "lvl": "B",
-                        "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": 1, "q": "ska montera sex laddboxar"}],
+                        "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": p, "q": c} for p, c in cites],
                         "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
                         "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
@@ -56,10 +59,10 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1) -> Path:
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              asked=(True, True), unit="st", q=1):
+              asked=(True, True), unit="st", q=1, cites=ONE):
     """asked: each trial's answer on post 1.1, the run's one post with quotes, or the answers file as it is, or None for
     no file."""
-    run = make_run(tmp / "test runs", unit=unit, q=q)
+    run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites)
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
@@ -316,3 +319,61 @@ def test_a_key_whose_run_is_not_labelled_fails_with_the_command(tmp_path):
     line = next(x for x in out.stdout.splitlines() if x.startswith("FAIL brf-test: run 20260101-000000 has no labels"))
     assert shlex.split(line.split("check again: ")[1]) == [".venv/bin/python", "-I", "eval/label.py", "brf-test",
                                                            "--runs", str(tmp_path / "test runs")]
+
+
+# ---- the newest three runs of a job, compared ----
+
+ALL = "passages all runs cite, of any"
+
+
+def older(tmp: Path, *cites, report=None) -> None:
+    """A finished run before the one scorecard() makes, per item of cites, oldest first. report: fields written over
+    each one's report.json, in the same order."""
+    for n, c in enumerate(cites):
+        run = make_run(tmp / "test runs", f"2025010{n + 1}-000000", cites=c)
+        if report:
+            path = run / "report.json"
+            path.write_text(json.dumps({**json.loads(path.read_text()), **report[n]}))
+
+
+def test_runs_that_cite_the_same_passages_all_cite_all_of_them(tmp_path):
+    older(tmp_path, BOTH, BOTH)
+    out = scorecard(tmp_path, {}, cites=BOTH)
+    assert (cell(out, "runs compared"), cell(out, ALL)) == ("3", "2 of 2")
+
+
+def test_a_run_that_cites_one_passage_less_lowers_what_all_cite_but_not_what_any_cites(tmp_path):
+    older(tmp_path, BOTH, BOTH)
+    out = scorecard(tmp_path, {}, cites=ONE)
+    assert cell(out, ALL) == "1 of 2"
+
+
+def test_a_passage_printed_on_two_pages_is_one_passage_whichever_page_a_run_cites(tmp_path):
+    older(tmp_path, [*ONE, (2, "Lastbalansering ingår")])
+    out = scorecard(tmp_path, {}, cites=BOTH)
+    assert cell(out, ALL) == "2 of 2"
+
+
+def test_only_the_newest_three_finished_runs_are_compared(tmp_path):
+    older(tmp_path, BOTH, ONE, ONE)
+    out = scorecard(tmp_path, {}, cites=ONE)
+    assert (cell(out, "runs compared"), cell(out, ALL)) == ("3", "1 of 1")
+
+
+def test_a_run_without_a_report_is_not_compared(tmp_path):
+    (make_run(tmp_path / "test runs", "20270101-000000", cites=BOTH) / "report.json").unlink()
+    older(tmp_path, ONE)
+    out = scorecard(tmp_path, {}, cites=ONE)
+    assert (cell(out, "run"), cell(out, "runs compared"), cell(out, ALL)) == ("20260101-000000", "2", "1 of 1")
+
+
+def test_one_run_says_1_run(tmp_path):
+    out = scorecard(tmp_path, {})
+    assert [cell(out, k) for k in ("runs compared", ALL, "posts across runs", "hours across runs")] == [
+        "1", "1 run", "1 run", "1 run"]
+
+
+def test_posts_and_hours_go_from_the_lowest_to_the_highest_run(tmp_path):
+    older(tmp_path, ONE, ONE, report=[{"posts": 64, "hours": 412.4}, {"posts": 104, "hours": 287.6}])
+    out = scorecard(tmp_path, {})      # the newest run: 2 posts, 19 h
+    assert (cell(out, "posts across runs"), cell(out, "hours across runs")) == ("2 to 104", "19 to 412")

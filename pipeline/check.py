@@ -4,7 +4,7 @@ Every ref is resolved with resolve_quote, a port of resolveQuote in app/src/lib/
 LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A quote found on another page
 of the same doc moves there; a ref that resolves nowhere is removed and listed in the report, and its item stays.
 A quote of text masked by --mask-amounts matches with each marker read as the amount printed in its place, and is
-kept as printed.
+kept as printed. A quote of a word broken over two lines of a PDF is kept with the word joined.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
 cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
 is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
@@ -19,6 +19,7 @@ from pipeline.intake import AMOUNT, MASK
 _WS = re.compile(r"[\t\n\v\f\r    -     　﻿]+")   # JS \s
 _QUOTES = re.compile(r"[“”\"'‘’]")
 _DASHES = re.compile(r"[–—]")
+_BREAK = re.compile(r"\ufffe\s*")
 
 
 def _norm(s: str) -> str:
@@ -82,7 +83,9 @@ def resolve_quote(lines, page, quote: str):
 
 def _printed(page, q: str):
     """q as it is printed on the page, or None. Each MASK in q stands for the amount printed in its place, so the
-    markers of one quote take a run of the page's amounts in reading order."""
+    markers of one quote take a run of the page's amounts in reading order. A PDF's page text writes the hyphen of a
+    word broken over two lines as U+FFFE; the printed lines leave it out, so the word is read joined."""
+    q = _BREAK.sub("", q)
     k = q.count(MASK)
     if not k:
         return q if resolve_quote([page], 1, q) else None

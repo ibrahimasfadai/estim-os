@@ -106,12 +106,14 @@ class _Frame:
 def _pdf_lines(tp, frame: _Frame):
     """The page's text as line pieces in character order: a piece ends at a line break, a jump back or up, or a gap
     wider than 1.5 character heights. Joined in order they hold every character of the page text, so a quote of
-    the page text resolves on them."""
+    the page text resolves on them. pdfium gives a character outside the Basic Multilingual Plane as its two UTF-16
+    halves, so a piece is decoded from UTF-16 as the page text is."""
     out, text, box = [], [], None
 
     def flush():
-        if box and "".join(text).strip():
-            out.append([*frame.pct(*box), "".join(text)])
+        piece = "".join(text).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
+        if box and piece.strip():
+            out.append([*frame.pct(*box), piece])
 
     for i in range(tp.count_chars()):
         ch = chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i) or 32)

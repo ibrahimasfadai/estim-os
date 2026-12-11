@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline import load, save  # noqa: E402
+from pipeline import data_dir, load, save  # noqa: E402
 from pipeline.check import build  # noqa: E402
 from pipeline.intake import guard, intake, summary  # noqa: E402
 from pipeline.read import Reader, Stop, read  # noqa: E402
@@ -25,6 +25,7 @@ def now() -> str:
 
 
 def main(argv=None) -> Path:
+    data = data_dir()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tender", type=Path, help="the tender folder as received")
     ap.add_argument("slug", help="the project slug; the bundle's meta.id")
@@ -36,9 +37,9 @@ def main(argv=None) -> Path:
                          "prices, so amounts in kronor are masked in the text the model reads")
     ap.add_argument("--model", default="gemini-4-neon")
     ap.add_argument("--thinking", default="high")
-    ap.add_argument("--keys", type=Path, default=Path.home() / "estim-os-data" / "MANIFEST.json",
+    ap.add_argument("--keys", type=Path, default=data / "MANIFEST.json",
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
-    ap.add_argument("--runs", type=Path, default=ROOT / "runs")
+    ap.add_argument("--runs", type=Path, default=data / "runs")
     ap.add_argument("--budget-usd", type=float, default=float("inf"),
                     help="optional cap: no new request once the ledger <runs>/spend.jsonl holds this much")
     a = ap.parse_args(argv)

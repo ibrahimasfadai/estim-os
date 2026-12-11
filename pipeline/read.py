@@ -22,10 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pipeline import load, save
+from pipeline import data_dir, load, save
 
 HERE = Path(__file__).resolve().parent
-ENV = HERE.parent / ".env"
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 MAX_OUT = 65536
@@ -85,10 +84,11 @@ class Stop(Exception):
 def load_key() -> str:
     if os.environ.get("GEMINI_API_KEY"):
         return os.environ["GEMINI_API_KEY"]
-    for line in ENV.read_text().splitlines() if ENV.is_file() else []:
+    env = data_dir() / ".env"
+    for line in env.read_text().splitlines() if env.is_file() else []:
         if line.strip().startswith("GEMINI_API_KEY="):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise Stop(f"no GEMINI_API_KEY in the environment or {ENV}")
+    raise Stop(f"no GEMINI_API_KEY in the environment or {env}")
 
 
 def price(model: str) -> dict:

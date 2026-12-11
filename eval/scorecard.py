@@ -6,9 +6,12 @@ A post counts for a designation when its unit is "st", it is not outside the tot
 (L1, L4, ...; L4T and L4V both count for the offer's L4T/V) anywhere, and the name says "armatur" or starts with
 the designation. A post that names two designations is compared with the sum of their offer rows.
 
+Paths in jobs.json are relative to $ESTIM_DATA (default ~/estim-os-data), and so is the default --runs.
+
 Run: .venv/bin/python -I eval/scorecard.py [--runs DIR]
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,6 +19,7 @@ from pathlib import Path
 import pypdfium2
 
 HERE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 DESIG = re.compile(r"\bL(\d{1,2})(?:[A-Za-z]{1,2}(?:/[A-Za-z])?)?\b")
 
 
@@ -50,7 +54,7 @@ def latest(runs: Path, slug: str):
 
 
 def main():
-    runs = Path(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else HERE.parent / "runs"
+    runs = Path(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else DATA / "runs"
     jobs = json.loads((HERE / "jobs.json").read_text())
     cols, rows = [], {}
 
@@ -71,7 +75,7 @@ def main():
                              ("posts", r["posts"]), ("hours", f"{r['hours']:.0f}")):
             put(label, j, str(value))
         if job.get("offer"):
-            key = offer_luminaires(Path(job["offer"]).expanduser())
+            key = offer_luminaires(DATA / job["offer"])
             got = bundle_luminaires(json.loads((run / "bundle.json").read_text())["posts"])
             base = lambda d: re.match(r"L\d+", d).group(0)
             exact = 0

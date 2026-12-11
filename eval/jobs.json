@@ -1,5 +1,5 @@
 [
- {"slug": "brf-karolinagarden", "tender": "~/estim-os-data/projects/brf-karolinagarden/tender", "args": ["--mask-amounts"]},
- {"slug": "hagadalsskolan-uppsala", "tender": "~/estim-os-data/projects/hagadalsskolan-uppsala/tender", "args": [],
-  "offer": "~/estim-os-data/projects/hagadalsskolan-uppsala/estimate/Offert.pdf"}
+ {"slug": "brf-karolinagarden", "tender": "projects/brf-karolinagarden/tender", "args": ["--mask-amounts"]},
+ {"slug": "hagadalsskolan-uppsala", "tender": "projects/hagadalsskolan-uppsala/tender", "args": [],
+  "offer": "projects/hagadalsskolan-uppsala/estimate/Offert.pdf"}
 ]

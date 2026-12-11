@@ -6,6 +6,7 @@ Run: .venv/bin/python -I api/serve.py [--runs runs] [--state state] [--port 8787
 import argparse
 import json
 import mimetypes
+import os
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,8 +110,9 @@ def server(store: Store, host="127.0.0.1", port=0) -> ThreadingHTTPServer:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id>: show that run for the project from now on")
-    ap.add_argument("--runs", type=Path, default=ROOT / "runs")
-    ap.add_argument("--state", type=Path, default=ROOT / "state", help="holds estim.db, the log of changes")
+    data = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
+    ap.add_argument("--runs", type=Path, default=data / "runs")
+    ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db, the log of changes")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
     a = ap.parse_intermixed_args(argv)

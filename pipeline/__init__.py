@@ -19,3 +19,8 @@ def save(path: Path, data) -> None:
 
 def load(path: Path):
     return json.loads(path.read_text())
+
+
+def data_dir() -> Path:
+    """$ESTIM_DATA, default ~/estim-os-data: the tenders, runs/, .env with the key and MANIFEST.json."""
+    return Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()

@@ -1,12 +1,12 @@
-"""The check step counts, on every page, the lines the result's checked quotes cover and the requirement passages that
-no quote touches. Driven through build() on an invented tender: page 1 has text, page 2 is a duplicate of page 1,
-page 3 has no text."""
+"""The check step counts, on every page, the lines the result's checked quotes cover, and joins the list of what the
+tender asks with the posts by id. Driven through build() on an invented tender: page 1 has text, page 2 is a
+duplicate of page 1, page 3 has no text."""
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import build  # noqa: E402
+from pipeline.check import build, is_open  # noqa: E402
 
 PAGE = ["Arbetet omfattar laddplatser i garaget.",
         "Entreprenören ska montera sex laddboxar",
@@ -22,72 +22,96 @@ INTAKE = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "a", "kind
                                {"p": 3, "text": ""}]}]}
 
 
-# Three drawing sheets that print the same note: on sheet 2 over two lines, on sheet 3 in capitals.
-SHEETS = [["Plan 1, garage.", "Samtliga kablar ska märkas i båda ändar."],
-          ["Plan 2, källare.", "Samtliga kablar ska", "märkas i  båda ändar."],
-          ["Plan 3, vind.", "SAMTLIGA KABLAR SKA MÄRKAS I BÅDA ÄNDAR."]]
-SHEET_LINES = {"D1": [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(s)] for s in SHEETS]}
-SHEET_INTAKE = {"files": [{"id": "D1", "name": "Ritningar.pdf", "sha256": "b", "kind": "pdf",
-                           "pages": [{"p": n, "text": "\n".join(s)} for n, s in enumerate(SHEETS, 1)]}]}
-
-
-def run(posts=(), krav=(), flags=(), intake=INTAKE, lines=LINES):
-    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "B",
-                        "refs": list(posts)}],
-             "krav": [{"id": "K1", "text": "Lastbalansering", "cat": "", "status": "kalkyl", "refs": list(krav)}],
-             "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": list(flags)}]}
-    bundle, report = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00")
-    return bundle["docs"][0]["pages"], report["coverage"]
-
-
 def ref(q, p=1):
     return {"d": "D1", "p": p, "q": q}
 
 
+def entry(id, cat, q):
+    return {"id": id, "text": q, "cat": cat, "refs": [ref(q)]}
+
+
+def run(posts=(), krav=(), flags=(), takes=(), entries=None, aside=None):
+    """Post 1.1 quotes posts and names the entries in takes; the one entry K1 quotes krav, unless entries is given."""
+    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Lastbalansering", "q": 1, "unit": "st", "t": 4, "lvl": "B",
+                        "refs": list(posts), "krav": list(takes)}],
+             "krav": entries if entries is not None else [
+                 {"id": "K1", "text": "Lastbalansering", "cat": "arbete", "refs": list(krav)}],
+             "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": list(flags)}]}
+    if aside is not None:
+        draft["aside"] = aside
+    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+
+
+# ---- what each page gave ----
+
 def test_a_cited_line_counts_as_used():
-    pages, _ = run(posts=[ref("Lastbalansering ingår")])
-    assert (pages[0]["lines"], pages[0]["used"]) == (7, 1)
-    assert pages[0]["by"] == {"posts": 1, "krav": 0, "flags": 0, "other": 0}
+    bundle, report = run(posts=[ref("Lastbalansering ingår")])
+    page = bundle["docs"][0]["pages"][0]
+    assert (page["lines"], page["used"]) == (7, 1)
+    assert page["by"] == {"posts": 1, "krav": 0, "flags": 0, "other": 0}
+    assert report["coverage"] == {"pages": 2, "lines": 7, "lines_used": 1}
 
 
-def test_an_uncited_requirement_passage_is_listed_with_its_lines():
-    pages, total = run()
-    assert pages[0]["open"] == [
-        {"l": [1, 3], "text": "Entreprenören ska montera sex laddboxar på vägg och ansluta dem till befintlig central "
-                              "i källaren."},
-        {"l": [4, 5], "text": "Lastbalansering ingår för samtliga laddplatser."}]
-    assert total == {"pages": 2, "lines": 7, "lines_used": 0, "passages": 2, "passages_open": 2}
-
-
-def test_a_passage_with_one_cited_line_is_not_listed():
-    pages, total = run(krav=[ref("laddplatser.")])
-    assert [p["l"] for p in pages[0]["open"]] == [[1, 3]]
-    assert (total["passages"], total["passages_open"]) == (2, 1)
-
-
-def test_a_sentence_over_three_printed_lines_is_one_passage():
-    pages, _ = run(posts=[ref("befintlig central")])
-    assert pages[0]["used"] == 2
-    assert [p["l"] for p in pages[0]["open"]] == [[4, 5]]
+def test_a_quote_over_three_printed_lines_covers_three_lines():
+    bundle, _ = run(krav=[ref("sex laddboxar på vägg och ansluta dem till befintlig central")])
+    page = bundle["docs"][0]["pages"][0]
+    assert page["used"] == 3 and page["by"]["krav"] == 1
 
 
 def test_a_duplicate_page_reports_nothing_and_its_quotes_count_on_the_original():
-    pages, total = run(flags=[ref("Arbetet omfattar laddplatser", p=2)])
+    bundle, report = run(flags=[ref("Arbetet omfattar laddplatser", p=2)])
+    pages = bundle["docs"][0]["pages"]
     assert pages[1] == {"status": "read", "summary": "", "duplicateOf": {"d": "D1", "p": 1}}
     assert pages[0]["used"] == 1 and pages[0]["by"]["flags"] == 1
-    assert {k: pages[2][k] for k in ("lines", "used", "open")} == {"lines": 0, "used": 0, "open": []}
-    assert total["pages"] == 2
+    assert {k: pages[2][k] for k in ("lines", "used")} == {"lines": 0, "used": 0}
+    assert report["coverage"]["pages"] == 2
 
 
-def test_a_sentence_open_on_three_pages_is_listed_once_on_the_first():
-    pages, total = run(intake=SHEET_INTAKE, lines=SHEET_LINES)
-    assert [p["open"] for p in pages] == [
-        [{"l": [1, 1], "text": "Samtliga kablar ska märkas i båda ändar.", "also": 2}], [], []]
-    assert (total["passages"], total["passages_open"]) == (1, 1)
+# ---- what the tender asks, joined with the posts ----
+
+ENTRIES = [entry("K1", "arbete", "ska montera sex laddboxar"),
+           entry("K2", "arbete", "Lastbalansering ingår"),
+           entry("K3", "material", "Skyltning sker"),
+           entry("K4", "villkor", "Arbetet omfattar laddplatser"),
+           entry("K5", "annans", "enligt beställarens anvisning"),
+           entry("K6", "produktdata", "central i källaren")]
 
 
-def test_a_sentence_cited_on_one_page_is_open_on_none():
-    pages, total = run(posts=[ref("märkas i båda ändar", p=2)], intake=SHEET_INTAKE, lines=SHEET_LINES)
-    assert pages[1]["used"] == 1
-    assert [p["open"] for p in pages] == [[], [], []]
-    assert (total["passages"], total["passages_open"]) == (1, 0)
+def test_an_entry_no_post_takes_is_open_and_one_a_post_takes_is_not():
+    bundle, report = run(takes=["K1"], entries=[dict(e) for e in ENTRIES[:2]])
+    k1, k2 = bundle["krav"]
+    assert (k1["status"], k1["posts"], is_open(k1)) == ("kalkyl", ["1.1"], False)
+    assert (k2["status"], k2["posts"], is_open(k2)) == ("fraga", [], True)
+    assert "krav" not in bundle["posts"][0]
+    assert {k: report["requirements"][k] for k in ("entries", "taken", "set_aside", "open")} == {
+        "entries": 2, "taken": 1, "set_aside": 0, "open": 1}
+
+
+def test_work_set_aside_with_a_reason_is_not_open_and_keeps_the_reason():
+    bundle, report = run(takes=["K1"], entries=[dict(e) for e in ENTRIES],
+                         aside=[{"id": "K3", "why": "Beställaren skyltar själv."}, {"id": "K2"}])
+    by = {k["id"]: k for k in bundle["krav"]}
+    assert (by["K3"]["status"], by["K3"]["why"], is_open(by["K3"])) == ("ej", "Beställaren skyltar själv.", False)
+    assert is_open(by["K2"]) and "why" not in by["K2"]          # an aside without a reason sets nothing aside
+    assert report["requirements"]["set_aside"] == 1 and report["requirements"]["open"] == 1
+
+
+def test_an_entry_of_another_kind_needs_no_post():
+    bundle, report = run(entries=[dict(e) for e in ENTRIES[3:]])
+    assert [(k["status"], is_open(k)) for k in bundle["krav"]] == [("info", False), ("ej", False), ("info", False)]
+    assert report["requirements"]["kinds"] == {"villkor": 1, "annans": 1, "produktdata": 1}
+    assert report["requirements"]["open"] == 0
+
+
+def test_an_id_no_entry_has_is_counted_and_takes_nothing():
+    bundle, report = run(takes=["K9", "K1"], entries=[dict(e) for e in ENTRIES[:1]])
+    assert bundle["krav"][0]["posts"] == ["1.1"]
+    assert report["requirements"]["unknown_ids_named"] == 1
+
+
+def test_an_entry_two_posts_take_names_both():
+    draft = {"posts": [{"nr": n, "sec": "1", "name": n, "q": 1, "unit": "st", "t": 1, "lvl": "A", "refs": [],
+                        "krav": ["K1"]} for n in ("1.1", "1.2")],
+             "krav": [entry("K1", "arbete", "ska montera sex laddboxar")]}
+    bundle, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    assert bundle["krav"][0]["posts"] == ["1.1", "1.2"]

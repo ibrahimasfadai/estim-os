@@ -96,13 +96,15 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. Only
 `eval/` reads them.
 
-The same tender read twice gives another result, so the table also compares the newest three finished runs of each
-tender: how many requirement passages all of them cite, of those any of them cites, and the lowest and highest posts
-and hours. Passages are compared by their text, as the check step compares them. With one run these rows say `1 run`.
-They are not compared with the baseline.
+For each tender it prints the entries of the list of what the tender asks, how many a post takes, how many the reading
+set aside with a reason, and how many are open: work or material that no post takes and nothing set aside.
 
-For each known miss the scorecard says whether a quote of the result covers its place, the receipt lists it as a
-requirement nothing cites, or neither (silent). For a tender with an answer key, made by hand from the firm's offer,
+The same tender read twice gives another result, so the table also compares the newest three finished runs of each
+tender: how many printed lines the entries of all of them cite, of those the entries of any of them cite, and the
+lowest and highest posts and hours. With one run these rows say `1 run`. They are not compared with the baseline.
+
+For each known miss the scorecard says whether a quote of the result covers its place (cited), only the quote of an
+open entry covers it (open), or neither (silent). For a tender with an answer key, made by hand from the firm's offer,
 it counts the offer's rows that the result has and lacks, and the rows whose count differs from the posts that cover
 them. Counts are compared only when the row and every such post are counted in pieces (`st`); other rows, lengths
 among them, are counted as not comparable. Rows given the same posts agree when their sum equals the posts' sum;

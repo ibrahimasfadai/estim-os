@@ -1,7 +1,8 @@
 """Read (model): every request carries the whole tender; the answer is asked for in bounded pieces, so no answer has
-to fit a whole bundle inside the model's output limit. First the frame (project facts, documents, sections,
-quantity tables, and the outline that names every post), then the posts of each section in parallel, then the review
-as two parallel requests (flags and krav; checklist and products).
+to fit a whole bundle inside the model's output limit. First the list of what the tender asks (krav), alone, before
+any calculation exists. Then the frame (project facts, documents, sections, quantity tables, and the outline that
+names every post and the entries of the list it takes), then the posts of each section in parallel, then the review
+as two parallel requests (flags; checklist and products). Code numbers the entries K1, K2 ... in the order answered.
 
 Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
 run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
@@ -57,24 +58,49 @@ Regler:
 """
 
 # step -> (the keys its answer may set, the closing instruction)
-# The frame also decides the outline: every post of the calculation as {nr, sec, name}. One request allocates the
-# work, so the section requests that run in parallel cannot both write the same work.
-FRAME = (("meta", "docs", "overview", "sections", "tables", "crew", "fill", "outline"),
-         "Svara nu ENDAST med nycklarna: meta, docs, overview, sections, tables, crew, fill, outline. Sektionerna "
-         "ska tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som "
-         "{nr, sec, name}, numrerade sektion.löpnummer (1.1, 1.2 ...). Varje arbete och varje material står i "
-         "exakt en post, och allmänna poster (etablering, arbetsledning, dokumentation) står en gång. Posternas "
-         "mängder, tider och källor skrivs i nästa steg.")
+# The list comes first and alone, so what the tender asks is written before any calculation exists. Its kinds are a
+# fixed list, and two of them name text that only looks like an obligation, so the model can say what an entry is.
+LIST = (("krav",),
+        "Svara nu ENDAST med {\"krav\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg ur listan. krav är "
+        "varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. "
+        "Varje rad i listan är ett enda åtagande: en sak att utföra, att leverera eller att iaktta. En mening eller en "
+        "uppräkning som kräver tre saker ger tre rader. Står samma åtagande på flera ställen blir det en rad, med en "
+        "ref per ställe. Ta också med det som underlaget lägger på någon annan (beställaren, byggentreprenören, en "
+        "annan installatör) där det gränsar mot elarbetet.\n"
+        "Varje rad är {\"text\": kort vad som krävs, \"cat\": slag, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
+        "\"q\": ordagrant citat kopierat exakt ur den sidans text (inom en rad)}]}. cat är ett av:\n"
+        "arbete: något elentreprenören ska utföra.\n"
+        "material: något elentreprenören ska leverera, eller ett krav på det som levereras.\n"
+        "villkor: något elentreprenören ska iaktta, till exempel en regel, en tid eller ett ansvar.\n"
+        "annans: något som någon annan än elentreprenören ska göra eller leverera.\n"
+        "produktdata: det ett produktblad eller en tillverkare anger om en produkt, till exempel en egenskap, ett mått "
+        "eller en monteringsanvisning. Det lägger inget på elentreprenören utöver att leverera produkten.\n"
+        "ritningsnot: en anteckning på en annan disciplins ritning (arkitekt, bygg, VVS) som inte lägger något på "
+        "elentreprenören.\n"
+        "Text som liknar ett krav men bara är produktdata eller en ritningsnot får det slaget, aldrig arbete eller "
+        "material.")
+# The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates
+# the work and the entries, so the section requests that run in parallel cannot both write the same work.
+FRAME = (("meta", "docs", "overview", "sections", "tables", "crew", "fill", "outline", "aside"),
+         "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Bygg kalkylen ur den. Svara nu "
+         "ENDAST med nycklarna: meta, docs, overview, sections, tables, crew, fill, outline, aside. Sektionerna ska "
+         "tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som "
+         "{nr, sec, name, krav}, numrerade sektion.löpnummer (1.1, 1.2 ...), där krav är id för de rader i KRAV som "
+         "posten tar. Varje arbete och varje material står i exakt en post, och allmänna poster (etablering, "
+         "arbetsledning, dokumentation) står en gång. Varje rad i KRAV av slaget arbete eller material tas av en post, "
+         "eller står i aside som {id, why}, där why säger varför ingen post i kalkylen tar den. Posternas mängder, "
+         "tider och källor skrivs i nästa steg.")
 POSTS = (("posts",),
-         "Ramen från förra steget finns nedan (RAM). Svara nu ENDAST med {{\"posts\": [...]}} för sektion "
-         "{k}: {name}. Skriv exakt de poster som outline listar för sektionen, med samma nr och name. Lägg inte "
-         "till och ta inte bort poster; övriga sektioner skrivs parallellt av andra efter samma outline.")
-REVIEW = {"review-a": (("flags", "krav"),
-                       "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: flags, krav. "
-                       "Hänvisa till posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
+         "Ramen från förra steget finns nedan (RAM), med listan över vad underlaget kräver (krav). Svara nu ENDAST med "
+         "{{\"posts\": [...]}} för sektion {k}: {name}. Skriv exakt de poster som outline listar för sektionen, med "
+         "samma nr, name och krav, och låt varje post täcka det som raderna den tar kräver. Lägg inte till och ta inte "
+         "bort poster; övriga sektioner skrivs parallellt av andra efter samma outline.")
+REVIEW = {"review-a": (("flags",),
+                       "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nyckeln: flags. Hänvisa till "
+                       "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
           "review-b": (("checklist", "products"),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: checklist, "
-                       "products. Hänvisa till posterna med deras nr. Flaggor och krav skrivs parallellt av en annan.")}
+                       "products. Hänvisa till posterna med deras nr. Flaggor skrivs parallellt av en annan.")}
 
 
 class Stop(Exception):
@@ -225,26 +251,30 @@ class Reader:
 
     @staticmethod
     def _keys(answer, keys) -> dict:
-        if keys == ("posts",) and isinstance(answer, list):
-            answer = {"posts": answer}
+        if len(keys) == 1 and isinstance(answer, list):
+            answer = {keys[0]: answer}
         return {k: answer[k] for k in keys if isinstance(answer, dict) and k in answer}
 
 
 def read(reader: Reader) -> dict:
-    """The model's draft: frame, posts per section, review."""
-    draft = reader.ask(1, "frame", [], FRAME)
+    """The model's draft: the list, the frame built from it, posts per section, review."""
+    krav = [k for k in reader.ask(1, "krav", [], LIST).get("krav") or [] if isinstance(k, dict)]
+    for n, k in enumerate(krav, 1):
+        k["id"] = f"K{n}"
+    listed = [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
+    draft = {"krav": krav, **reader.ask(2, "frame", listed, FRAME)}
     secs = [s for s in draft.get("sections") or [] if isinstance(s, dict)]
     ram = [{"text": "RAM\n" + json.dumps(draft, ensure_ascii=False)}]
 
     def posts(i_s):
         i, s = i_s
         step = "posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k")))
-        return reader.ask(2 + i, step, ram, (POSTS[0], POSTS[1].format(k=s.get("k"), name=s.get("name"))))
+        return reader.ask(3 + i, step, ram, (POSTS[0], POSTS[1].format(k=s.get("k"), name=s.get("name"))))
 
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         draft["posts"] = [p for a in pool.map(posts, enumerate(secs)) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    n = 2 + len(secs)
+    n = 3 + len(secs)
     with ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(reader.ask, n + i, step, kalkyl, spec) for i, (step, spec) in enumerate(REVIEW.items())]
         for j in jobs:

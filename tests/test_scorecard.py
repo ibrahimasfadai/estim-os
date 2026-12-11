@@ -32,21 +32,28 @@ KEY = {"slug": "brf-test", "rows": [{"id": "r1", "what": "Laddbox", "count": 6, 
                                     {"id": "r2", "what": "Lastbalansering", "count": 2, "unit": "st", "p": 1},
                                     {"id": "r3", "what": "Skyltning", "count": 1, "unit": "st", "p": 1},
                                     {"id": "r4", "what": "Kabelstege", "count": 40, "unit": "m", "p": 2}]}
-ONE = [(1, "ska montera sex laddboxar")]                      # one of the tender's two requirement passages
-BOTH = [*ONE, (1, "Lastbalansering ingår")]                   # both, on page 1
+ONE = [(1, "ska montera sex laddboxar")]                      # page 1 line 1
+BOTH = [*ONE, (1, "Lastbalansering ingår")]                   # page 1 lines 1 and 2
+TAKEN, OPEN = ONE, [(1, "Lastbalansering ingår")]
+ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 takes it, its places) per entry
 
 
-def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE) -> Path:
+def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()) -> Path:
     """A finished run of the invented tender, 19 h in 2 posts. Post 1.1, 6 st, cites the (page, quote) places in cites,
-    by default page 1 line 1, and takes its quantity from page 2 line 0. The requirement passage on page 1 line 2 is
-    printed again on page 2 and by default cited nowhere, so the receipt lists it once, on page 1. Page 1 line 3 has no
-    requirement word. Post 1.2, q in unit, has two quotes the check step drops, so it has only the one for its quantity,
-    on page 1 line 0."""
+    by default page 1 line 1, and takes its quantity from page 2 line 0. The list has an entry K1, K2 ... per item of
+    entries; by default K1 cites page 1 line 1 and post 1.1 takes it, and K2 cites page 1 line 2 and is open. Page 1
+    line 3 and page 2 line 1, which prints the text of page 1 line 2 again, are cited by nothing. The frame sets aside
+    the entries whose ids are in aside. Post 1.2, q in unit, has two quotes the check step drops, so it has only the one
+    for its quantity, on page 1 line 0."""
     missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
-    draft = {"sections": [{"k": "1", "name": "Laddning"}],
+    krav = [{"id": f"K{n}", "text": "", "cat": cat, "refs": [{"d": "D1", "p": p, "q": c} for p, c in places]}
+            for n, (cat, _, places) in enumerate(entries, 1)]
+    draft = {"sections": [{"k": "1", "name": "Laddning"}], "krav": krav,
+             "aside": [{"id": k, "why": "test"} for k in aside],
              "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 2.5, "lvl": "B",
                         "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": p, "q": c} for p, c in cites],
-                        "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}]},
+                        "qtyRefs": [{"d": "D1", "p": 2, "q": "Plan 2, källare"}],
+                        "krav": [f"K{n}" for n, (_, taken, _) in enumerate(entries, 1) if taken]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
                         "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
     bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00")
@@ -59,10 +66,10 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE) ->
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              asked=(True, True), unit="st", q=1, cites=ONE):
+              asked=(True, True), unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()):
     """asked: each trial's answer on post 1.1, the run's one post with quotes, or the answers file as it is, or None for
     no file."""
-    run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites)
+    run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside)
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
@@ -165,19 +172,27 @@ def miss(*where, id="m1"):
 
 @pytest.mark.parametrize(("where", "state"), [
     pytest.param([(1, "ska montera sex")], "cited", id="a quote covers the line"),
-    pytest.param([(1, "Lastbalansering ingår")], "listed", id="the line is in an open passage"),
-    pytest.param([(2, "Lastbalansering ingår")], "listed", id="the text is listed on another page"),
-    pytest.param([(1, "Skyltning sker")], "silent", id="the line is in no requirement passage"),
-    pytest.param([(1, "Skyltning sker"), (1, "Lastbalansering ingår")], "listed", id="silent and listed places"),
-    pytest.param([(1, "Lastbalansering ingår"), (1, "ska montera sex")], "cited", id="listed and cited places"),
+    pytest.param([(1, "Lastbalansering ingår")], "open", id="only the quote of an open entry covers the line"),
+    pytest.param([(2, "Lastbalansering ingår")], "silent", id="the same text on a page no quote covers"),
+    pytest.param([(1, "Skyltning sker")], "silent", id="no quote covers the line"),
+    pytest.param([(1, "Skyltning sker"), (1, "Lastbalansering ingår")], "open", id="silent and open places"),
+    pytest.param([(1, "Lastbalansering ingår"), (1, "ska montera sex")], "cited", id="open and cited places"),
 ])
-def test_a_known_miss_is_cited_listed_or_silent(tmp_path, where, state):
+def test_a_known_miss_is_cited_open_or_silent(tmp_path, where, state):
     out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": int(state == "silent")}},
                     "--check", misses=[miss(*where), {**miss(id="other"), "slug": "kv-test"}])
     assert out.returncode == 0, out.stdout + out.stderr
-    assert {s: cell(out, f"known misses {s}") for s in ("cited", "listed", "silent", "no place")} == {
-        s: str(int(s == state)) for s in ("cited", "listed", "silent", "no place")}
+    assert {s: cell(out, f"known misses {s}") for s in ("cited", "open", "silent", "no place")} == {
+        s: str(int(s == state)) for s in ("cited", "open", "silent", "no place")}
     assert cell(out, "known misses") == "1"
+
+
+@pytest.mark.parametrize(("aside", "state"), [pytest.param((), "open", id="an entry no post takes"),
+                                               pytest.param(("K3",), "cited", id="an entry set aside")])
+def test_the_quote_of_an_entry_set_aside_cites_its_line(tmp_path, aside, state):
+    out = scorecard(tmp_path, {}, misses=[miss((1, "Skyltning sker"))], aside=aside,
+                    entries=(*ENTRIES, ("material", False, [(1, "Skyltning sker")])))
+    assert cell(out, f"known misses {state}") == "1"
 
 
 def test_a_known_miss_without_a_place_is_counted_apart(tmp_path):
@@ -321,49 +336,76 @@ def test_a_key_whose_run_is_not_labelled_fails_with_the_command(tmp_path):
                                                            "--runs", str(tmp_path / "test runs")]
 
 
+# ---- the list of what the tender asks ----
+
+def test_the_entries_are_counted_as_the_check_step_joined_them(tmp_path):
+    out = scorecard(tmp_path, {}, entries=(*ENTRIES, ("villkor", False, ONE)))
+    assert [cell(out, k) for k in ("entries", "entries taken", "entries set aside", "entries open",
+                                   "entries by kind")] == ["3", "1", "0", "1", "arbete 2, villkor 1"]
+
+
+def test_a_run_made_before_the_list_says_not_counted(tmp_path):
+    run = make_run(tmp_path / "test runs", "20270101-000000")
+    report = json.loads((run / "report.json").read_text())
+    (run / "report.json").write_text(json.dumps({k: v for k, v in report.items() if k != "requirements"}))
+    out = scorecard(tmp_path, {})
+    assert (cell(out, "run"), cell(out, "entries open")) == ("20270101-000000", "not counted")
+
+
 # ---- the newest three runs of a job, compared ----
 
-ALL = "passages all runs cite, of any"
+ALL = "entry lines all runs cite, of any"
 
 
-def older(tmp: Path, *cites, report=None) -> None:
-    """A finished run before the one scorecard() makes, per item of cites, oldest first. report: fields written over
-    each one's report.json, in the same order."""
-    for n, c in enumerate(cites):
-        run = make_run(tmp / "test runs", f"2025010{n + 1}-000000", cites=c)
+def one(places):
+    """A list of one entry, taken by post 1.1, that cites places."""
+    return (("arbete", True, places),)
+
+
+def older(tmp: Path, *places, report=None) -> None:
+    """A finished run before the one scorecard() makes, per item of places, oldest first, whose one entry cites those
+    places. report: fields written over each one's report.json, in the same order."""
+    for n, c in enumerate(places):
+        run = make_run(tmp / "test runs", f"2025010{n + 1}-000000", entries=one(c))
         if report:
             path = run / "report.json"
             path.write_text(json.dumps({**json.loads(path.read_text()), **report[n]}))
 
 
-def test_runs_that_cite_the_same_passages_all_cite_all_of_them(tmp_path):
+def test_runs_whose_entries_cite_the_same_lines_all_cite_all_of_them(tmp_path):
     older(tmp_path, BOTH, BOTH)
-    out = scorecard(tmp_path, {}, cites=BOTH)
+    out = scorecard(tmp_path, {}, entries=one(BOTH))
     assert (cell(out, "runs compared"), cell(out, ALL)) == ("3", "2 of 2")
 
 
-def test_a_run_that_cites_one_passage_less_lowers_what_all_cite_but_not_what_any_cites(tmp_path):
+def test_a_run_that_cites_one_line_less_lowers_what_all_cite_but_not_what_any_cites(tmp_path):
     older(tmp_path, BOTH, BOTH)
-    out = scorecard(tmp_path, {}, cites=ONE)
+    out = scorecard(tmp_path, {}, entries=one(ONE))
     assert cell(out, ALL) == "1 of 2"
 
 
-def test_a_passage_printed_on_two_pages_is_one_passage_whichever_page_a_run_cites(tmp_path):
+def test_the_same_text_on_another_page_is_another_line(tmp_path):
     older(tmp_path, [*ONE, (2, "Lastbalansering ingår")])
-    out = scorecard(tmp_path, {}, cites=BOTH)
-    assert cell(out, ALL) == "2 of 2"
+    out = scorecard(tmp_path, {}, entries=one(BOTH))
+    assert cell(out, ALL) == "1 of 3"
+
+
+def test_only_the_lines_entries_cite_are_compared(tmp_path):
+    older(tmp_path, ONE)
+    out = scorecard(tmp_path, {}, cites=BOTH, entries=one(ONE))      # post 1.1 cites a line no entry cites
+    assert cell(out, ALL) == "1 of 1"
 
 
 def test_only_the_newest_three_finished_runs_are_compared(tmp_path):
     older(tmp_path, BOTH, ONE, ONE)
-    out = scorecard(tmp_path, {}, cites=ONE)
+    out = scorecard(tmp_path, {}, entries=one(ONE))
     assert (cell(out, "runs compared"), cell(out, ALL)) == ("3", "1 of 1")
 
 
 def test_a_run_without_a_report_is_not_compared(tmp_path):
-    (make_run(tmp_path / "test runs", "20270101-000000", cites=BOTH) / "report.json").unlink()
+    (make_run(tmp_path / "test runs", "20270101-000000", entries=one(BOTH)) / "report.json").unlink()
     older(tmp_path, ONE)
-    out = scorecard(tmp_path, {}, cites=ONE)
+    out = scorecard(tmp_path, {}, entries=one(ONE))
     assert (cell(out, "run"), cell(out, "runs compared"), cell(out, ALL)) == ("20260101-000000", "2", "1 of 1")
 
 

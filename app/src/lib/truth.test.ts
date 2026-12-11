@@ -6,7 +6,7 @@ import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, origin, readFacts, readHeadline,
+  FIELD_FILL, anbudLists, assumedNote, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, origin, readFacts, readHeadline,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -135,6 +135,13 @@ describe('Anbud', () => {
     const b = { flags: [], krav: [k('K1', 'fraga', ['1.1']), k('K2', 'fraga'), k('K3', 'kalkyl', ['1.1']), k('K4', 'info')] }
     expect(sels(b, true)).toEqual({ fragor: ['k:K1'], forbehall: [] })
     expect(anbudLists(b, true).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [] })
+  })
+  test('a form field is filled from the tender only as the pipeline filled it, and every other field is yours', () => {
+    expect(fieldFill({ kind: 'readonly' }, true)).toBe('tender')
+    for (const kind of ['price', 'pct', 'number', 'text'] as const) expect(fieldFill({ kind }, true)).toBe('you')
+    expect([FIELD_FILL.tender, FIELD_FILL.you]).toEqual(['Ifyllt ur underlaget', 'Du fyller i'])
+    // without the backend the designed form claims nothing about who fills it
+    expect(fieldFill({ kind: 'readonly' }, false)).toBeNull()
   })
 })
 

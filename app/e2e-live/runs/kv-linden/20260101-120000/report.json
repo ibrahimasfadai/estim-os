@@ -1,0 +1,53 @@
+{
+ "quotes": {
+  "verified": 12,
+  "moved": 0,
+  "dropped": 1
+ },
+ "dropped": [
+  {
+   "kind": "form",
+   "item": "Befattning",
+   "ref": {
+    "d": "D2",
+    "p": 1,
+    "q": "Befattning"
+   },
+   "why": "quote not found"
+  }
+ ],
+ "without_source": [],
+ "posts": 1,
+ "hours": 12.0,
+ "hours_by_lvl": {
+  "B": 12.0
+ },
+ "hours_by_section": {
+  "1": 12.0
+ },
+ "flags": 0,
+ "krav": 1,
+ "checklist": 0,
+ "products": 0,
+ "tables": 0,
+ "coverage": {
+  "pages": 2,
+  "lines": 24,
+  "lines_used": 11
+ },
+ "requirements": {
+  "entries": 1,
+  "taken": 0,
+  "set_aside": 0,
+  "open": 0,
+  "unknown_ids_named": 0,
+  "kinds": {
+   "villkor": 1
+  }
+ },
+ "form": {
+  "fields": 7,
+  "filled": 2,
+  "dropped": 1
+ }
+}

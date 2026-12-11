@@ -1,0 +1,36 @@
+{
+ "root": "invented",
+ "masked": false,
+ "files": [
+  {
+   "name": "AF Kv Linden.pdf",
+   "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+   "bytes": 0,
+   "id": "D1",
+   "kind": "pdf",
+   "pages": [
+    {
+     "p": 1,
+     "w": 595,
+     "h": 842,
+     "text": "Administrativa föreskrifter\nAFB.31 Anbudets form och innehåll\nAnbud ska lämnas på bifogat anbudsformulär.\nAFB.33 Anbudets giltighetstid\nAnbudet ska gälla till och med 2026-03-31.\nAFC.42 Garantitid\nGarantitiden är fem år.\nAFC.1 Omfattning\nEntreprenaden omfattar ny belysning i trapphus."
+    }
+   ]
+  },
+  {
+   "name": "Anbudsformulär Kv Linden.pdf",
+   "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+   "bytes": 0,
+   "id": "D2",
+   "kind": "pdf",
+   "pages": [
+    {
+     "p": 1,
+     "w": 595,
+     "h": 842,
+     "text": "Anbudsformulär\nAnbudsgivare\nFöretagets namn\nOrganisationsnummer\nPris\nAnbudssumma\nkr\nTimpris elektriker\nkr/tim\nVillkor\nAnbudet gäller till och med\nGarantitid\når\nUnderskrift\nNamnteckning"
+    }
+   ]
+  }
+ ]
+}

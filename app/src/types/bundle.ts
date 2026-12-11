@@ -151,7 +151,9 @@ export interface AnbudField {
   id: string; label: string; kind: AnbudFieldKind
   value?: string           // prefilled readonly value (hours, weeks), never a price
   hours?: number           // hours shown beside a price field
-  unit?: string; help?: string; src?: Ref
+  unit?: string; help?: string
+  src?: Ref                // where the form prints the field
+  valueSrc?: Ref           // where the tender states value; a pipeline result fills a field only with one
 }
 export interface AnbudSection {
   id: string; title: string; intro?: string

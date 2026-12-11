@@ -39,7 +39,8 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
                      "aside": [{"id": "K3", "why": "Beställaren skyltar."}]}),
            "posts": ('{"posts": [...]}', {"posts": [POST]}),
            "review-a": ("nyckeln: flags", {"flags": []}),
-           "review-b": ("nycklarna: checklist", {"checklist": [], "products": []})}
+           "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
+           "form": ('{"form": [...]}', {"form": []})}
 URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-file/locations/eu/publishers/google/"
        "models/gemini-4-neon:generateContent")
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
@@ -49,7 +50,8 @@ WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba84
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
         "posts": "11410fffe84d641a26f8b2b4923985321ea40fb30d0b5b37c08d6ab4cbe47dfc",
         "review-a": "5ab3811893685b3d48ebf40e2d06d63a9d20a97e3afe053268a42683bf6163d4",
-        "review-b": "ccb27bbc8ef2c99cadb6fedb2a430c66ae6ffe75d08e762ad23921a393633d56"}
+        "review-b": "ccb27bbc8ef2c99cadb6fedb2a430c66ae6ffe75d08e762ad23921a393633d56",
+        "form": "58a1b0d166f50012b2fe55479663231e3f539f6d91d4baf6467cd641b1b699f7"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
         '"status": "RESOURCE_EXHAUSTED"}}')
@@ -137,7 +139,7 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert first.parent == world["data"] / "runs" / "brf-test"
     assert "guard: nothing to check" in capsys.readouterr().out
     assert [step for step, _, _ in world["sent"][:3]] == ["krav", "villkor", "frame"]
-    assert len(world["sent"]) == 6                    # the list, the terms, the frame, one section, two review requests
+    assert len(world["sent"]) == 7          # the list, the terms, the frame, one section, two review requests, the form
     listed = world["texts"]["frame"][0]
     assert listed.startswith("KRAV\n") and [k["id"] for k in json.loads(listed[5:])] == ["K1", "K2", "K3", "K4", "K5"]
     bundle = (first / "bundle.json").read_bytes()
@@ -151,8 +153,9 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert {k: report["requirements"][k] for k in ("entries", "taken", "set_aside", "open")} == {
         "entries": 5, "taken": 1, "set_aside": 1, "open": 1}
     assert {json.loads(p.read_text())["version"] for p in (first / "calls").glob("*.json")} == {"gemini-4-neon"}
+    assert b["anbud"]["sections"] == [] and report["form"] == {"fields": 0, "filled": 0, "dropped": 0}
     second = run.main([*world["args"], "--run-id", first.name])
-    assert second == first and len(world["sent"]) == 6
+    assert second == first and len(world["sent"]) == 7
     assert (second / "bundle.json").read_bytes() == bundle
 
 
@@ -172,6 +175,67 @@ def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):
         ("K5", "villkor", "info", ["Garantitiden är fem år."])]
 
 
+FORM = [{"section": "Anbud", "label": "Anbudssumma", "kind": "price", "unit": "kr",
+         "refs": [{"d": "D3", "p": 1, "q": "Anbudssumma"}],
+         "answer": {"value": "175 000", "refs": [{"d": "D1", "p": 1, "q": "till ett pris av [belopp maskerat] kr"}]}},
+        {"section": "A-priser", "label": "Timpris elektriker", "kind": "price", "unit": "kr/tim",
+         "refs": [{"d": "D3", "p": 1, "q": "Timpris elektriker"}], "answer": None},
+        {"section": "A-priser", "label": "Paslag material", "kind": "pct", "unit": "%",
+         "refs": [{"d": "D3", "p": 1, "q": "Paslag material"}],
+         "answer": {"value": "10", "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}]}},
+        {"section": "Villkor", "label": "Garantitid", "kind": "text", "unit": "",
+         "refs": [{"d": "D3", "p": 1, "q": "Garantitid"}],
+         "answer": {"value": "fem år", "refs": [{"d": "D1", "p": 1, "q": "Garantitiden är fem år."}]}},
+        {"section": "Villkor", "label": "Anbudet galler till", "kind": "text", "unit": "",
+         "refs": [{"d": "D3", "p": 1, "q": "Anbudet galler till"}],
+         "answer": {"value": "2027-01-31", "refs": [{"d": "D1", "p": 1, "q": "Anbudet gäller till 2027-01-31."}]}},
+        {"section": "Underskrift", "label": "Namnteckning", "kind": "text", "unit": "",
+         "refs": [{"d": "D3", "p": 1, "q": "Namnteckning"}], "answer": None},
+        {"section": "Underskrift", "label": "Befattning", "kind": "text", "unit": "",
+         "refs": [{"d": "D3", "p": 1, "q": "Befattning"}], "answer": None}]
+
+
+def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(world, monkeypatch):
+    """With a tender form in the tender, a request of its own, given the tender alone, lists the form's fields with a
+    quote of each label. A field keeps the checked quote as its source, and one whose label quote is not on the page is
+    dropped. An answer fills a field only when its quote checked and the field is not a price or a percentage; every
+    other field is the estimator's to fill. A second run makes no model request and writes the same bundle."""
+    tender = Path(world["args"][0])
+    (tender / "anbudsformular.pdf").write_bytes(pdf(["Anbudsformular", "Anbud", "Anbudssumma kr", "A-priser",
+                                                     "Timpris elektriker kr/tim", "Paslag material %", "Villkor",
+                                                     "Garantitid",
+                                                     "Anbudet galler till", "Underskrift", "Namnteckning"]))
+    monkeypatch.setitem(ANSWERS, "form", (ANSWERS["form"][0], {"form": FORM}))
+    first = run.main(world["args"])
+    sent = len(world["sent"])
+    assert sorted(step for step, _, _ in world["sent"][-3:]) == ["form", "review-a", "review-b"]
+    assert (first / "calls" / "07-form.json").is_file()
+    before, asked = world["texts"]["form"]
+    assert before is None and "fälten i anbudsformuläret" in asked     # the tender's last PDF, no list or calculation
+    bundle = (first / "bundle.json").read_bytes()
+    b = json.loads(bundle)
+    assert [(s["id"], s["title"], [f["id"] for f in s["fields"]]) for s in b["anbud"]["sections"]] == [
+        ("s1", "Anbud", ["A1"]), ("s2", "A-priser", ["A2", "A3"]), ("s3", "Villkor", ["A4", "A5"]),
+        ("s4", "Underskrift", ["A6"])]
+    fields = [f for s in b["anbud"]["sections"] for f in s["fields"]]
+    assert [(f["label"], f["kind"], f.get("unit"), f["src"]) for f in fields] == [
+        ("Anbudssumma", "price", "kr", {"d": "D3", "p": 1, "q": "Anbudssumma"}),
+        ("Timpris elektriker", "price", "kr/tim", {"d": "D3", "p": 1, "q": "Timpris elektriker"}),
+        ("Paslag material", "pct", "%", {"d": "D3", "p": 1, "q": "Paslag material"}),
+        ("Garantitid", "readonly", None, {"d": "D3", "p": 1, "q": "Garantitid"}),
+        ("Anbudet galler till", "text", None, {"d": "D3", "p": 1, "q": "Anbudet galler till"}),
+        ("Namnteckning", "text", None, {"d": "D3", "p": 1, "q": "Namnteckning"})]
+    assert [(f["label"], f.get("value"), f.get("valueSrc")) for f in fields if "value" in f or "valueSrc" in f] == [
+        ("Garantitid", "fem år", {"d": "D1", "p": 1, "q": "Garantitiden är fem år."})]
+    report = json.loads((first / "report.json").read_text())
+    assert report["form"] == {"fields": 6, "filled": 1, "dropped": 1}
+    assert [(d["kind"], d["item"], d["ref"]["q"]) for d in report["dropped"] if d["kind"] == "form"] == [
+        ("form", "Anbudet galler till", "Anbudet gäller till 2027-01-31."), ("form", "Befattning", "Befattning")]
+    second = run.main([*world["args"], "--run-id", first.name])
+    assert second == first and len(world["sent"]) == sent
+    assert (second / "bundle.json").read_bytes() == bundle
+
+
 def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
     """The body on the wire is byte for byte the one this branch built before the door moved. One token serves the
     run; a 401 fetches a new one. No token lands in a file of the run, the ledger or the output."""
@@ -181,7 +245,7 @@ def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatc
     run.main(world["args"])
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
-    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 6
+    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 7
     out = capsys.readouterr()
     assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
 

@@ -1,10 +1,10 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FLAG_KIND, type KravKey, SET_ASIDE, infoLabel, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, type KravKey, SET_ASIDE, fieldFill, infoLabel, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
-import { refsOf, useProject } from '../context'
+import { anbudField, refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
@@ -76,6 +76,13 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         </Card>
       }
       case 'sym': return <SymCard doc={a} code={c} />
+      case 'anbf': {
+        const f = anbudField(b, a); if (!f) return null
+        const who = fieldFill(f)
+        return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips([f.src, f.valueSrc].filter((r): r is Ref => !!r))}>
+          <Facts rows={[['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
+        </Card>
+      }
       case 'prod': {
         const p = b.products.find((x) => x.id === a); if (!p) return null
         return <Card kind="Produkt" glyph="ring" title={p.name} chips={chips(p.refs)}>

@@ -1,4 +1,4 @@
-// Owner: U1. Routes are part of the contract (see docs/PLAN.md).
+// Owner: U1. Routes are part of the contract.
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import Shell from './Shell'
 import Home from '../screens/Home'

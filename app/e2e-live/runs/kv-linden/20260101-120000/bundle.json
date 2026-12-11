@@ -1,0 +1,279 @@
+{
+ "meta": {
+  "name": "Kv. Linden – Trapphusbelysning",
+  "client": "Fastighets AB Linden",
+  "kind": "Ombyggnad",
+  "deadline": "2026-02-15",
+  "contract": "Totalentreprenad",
+  "role": "Underentreprenör el",
+  "status": "Under kalkyl",
+  "kpi": {
+   "label": "trapphus",
+   "count": 2
+  },
+  "id": "kv-linden",
+  "addedAt": "2026-01-01T12:00:00+00:00"
+ },
+ "docs": [
+  {
+   "id": "D1",
+   "name": "Administrativa föreskrifter",
+   "short": "AF",
+   "group": "AF",
+   "type": "Administrativa föreskrifter",
+   "file": "AF Kv Linden.pdf",
+   "kind": "pdf",
+   "view": "page",
+   "relevant": true,
+   "pages": [
+    {
+     "status": "read",
+     "summary": "Anbud, giltighet och garanti.",
+     "lines": 9,
+     "used": 4,
+     "by": {
+      "posts": 1,
+      "krav": 1,
+      "flags": 0,
+      "other": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": "D2",
+   "name": "Anbudsformulär",
+   "short": "Anbudsformulär",
+   "group": "AF",
+   "type": "Anbudsformulär",
+   "file": "Anbudsformulär Kv Linden.pdf",
+   "kind": "pdf",
+   "view": "page",
+   "relevant": true,
+   "pages": [
+    {
+     "status": "read",
+     "summary": "Formuläret att fylla i.",
+     "lines": 15,
+     "used": 7,
+     "by": {
+      "posts": 0,
+      "krav": 0,
+      "flags": 0,
+      "other": 7
+     }
+    }
+   ]
+  }
+ ],
+ "overview": {
+  "scopeIn": [
+   "Ny belysning i trapphus"
+  ],
+  "scopeOut": [],
+  "lead": "Ny belysning i två trapphus."
+ },
+ "sections": [
+  {
+   "k": "1",
+   "name": "Belysning"
+  }
+ ],
+ "posts": [
+  {
+   "nr": "1.1",
+   "sec": "1",
+   "name": "Trapphusbelysning",
+   "q": 12,
+   "unit": "st",
+   "t": 1.0,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Entreprenaden omfattar ny belysning i trapphus."
+    }
+   ]
+  }
+ ],
+ "krav": [
+  {
+   "id": "K1",
+   "text": "Anbud på bifogat anbudsformulär",
+   "cat": "villkor",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Anbud ska lämnas på bifogat anbudsformulär."
+    }
+   ],
+   "posts": [],
+   "status": "info"
+  }
+ ],
+ "flags": [],
+ "checklist": [],
+ "tables": [],
+ "products": [],
+ "fill": [],
+ "files": [
+  {
+   "name": "AF Kv Linden.pdf",
+   "pages": 1,
+   "doc": "D1"
+  },
+  {
+   "name": "Anbudsformulär Kv Linden.pdf",
+   "pages": 1,
+   "doc": "D2"
+  }
+ ],
+ "settings": [],
+ "crew": {
+  "mont": 2,
+  "hoursPerWeek": 40
+ },
+ "reading": {
+  "rows": [
+   {
+    "label": "AF Kv Linden.pdf",
+    "pages": 1
+   },
+   {
+    "label": "Anbudsformulär Kv Linden.pdf",
+    "pages": 1
+   }
+  ],
+  "steps": [
+   "Läser 2 filer",
+   "Bygger kalkylen · 1 poster i 1 moment"
+  ],
+  "summary": [
+   "12 h i 1 poster",
+   "0 flaggor"
+  ]
+ },
+ "anbud": {
+  "title": "Anbudsformulär",
+  "docTitle": "Anbudsformulär",
+  "recipient": "",
+  "sections": [
+   {
+    "id": "s1",
+    "title": "Anbudsgivare",
+    "fields": [
+     {
+      "id": "A1",
+      "label": "Företagets namn",
+      "kind": "text",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Företagets namn"
+      }
+     },
+     {
+      "id": "A2",
+      "label": "Organisationsnummer",
+      "kind": "text",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Organisationsnummer"
+      }
+     }
+    ]
+   },
+   {
+    "id": "s2",
+    "title": "Pris",
+    "fields": [
+     {
+      "id": "A3",
+      "label": "Anbudssumma",
+      "kind": "price",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Anbudssumma"
+      },
+      "unit": "kr"
+     },
+     {
+      "id": "A4",
+      "label": "Timpris elektriker",
+      "kind": "price",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Timpris elektriker"
+      },
+      "unit": "kr/tim"
+     }
+    ]
+   },
+   {
+    "id": "s3",
+    "title": "Villkor",
+    "fields": [
+     {
+      "id": "A5",
+      "label": "Anbudet gäller till och med",
+      "kind": "readonly",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Anbudet gäller till och med"
+      },
+      "value": "2026-03-31",
+      "valueSrc": {
+       "d": "D1",
+       "p": 1,
+       "q": "Anbudet ska gälla till och med 2026-03-31."
+      }
+     },
+     {
+      "id": "A6",
+      "label": "Garantitid",
+      "kind": "readonly",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Garantitid"
+      },
+      "unit": "år",
+      "value": "5",
+      "valueSrc": {
+       "d": "D1",
+       "p": 1,
+       "q": "Garantitiden är fem år."
+      }
+     }
+    ]
+   },
+   {
+    "id": "s4",
+    "title": "Underskrift",
+    "fields": [
+     {
+      "id": "A7",
+      "label": "Namnteckning",
+      "kind": "text",
+      "src": {
+       "d": "D2",
+       "p": 1,
+       "q": "Namnteckning"
+      }
+     }
+    ]
+   }
+  ],
+  "exports": []
+ },
+ "copy": {},
+ "search": {
+  "suggest": []
+ }
+}

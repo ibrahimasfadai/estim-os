@@ -5,7 +5,7 @@ import type { AnbudField, AnbudSection, Ref } from '../../types/bundle'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH } from '../../lib/format'
 import { refLabel } from '../../lib/refs'
-import { anbudLists } from '../../lib/truth'
+import { FIELD_FILL, SHOW, anbudLists, fieldFill } from '../../lib/truth'
 import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
@@ -15,10 +15,13 @@ import { AnList } from './parts/an-lists'
 
 const GRID = (hours: boolean) => `minmax(0,1fr) ${hours ? '86px ' : ''}228px`
 
+/** Opens the source in the Källpanel, and opens the panel when it is closed. */
 function SrcChip({ r, onClick }: { r: Ref; onClick: () => void }) {
   const { doc } = useProject()
+  const setUi = useStore((s) => s.setUi)
+  const open = () => { onClick(); if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
   return (
-    <button type="button" className="b num" onClick={onClick} title="Visa i underlaget"
+    <button type="button" className="b num" onClick={open} title="Visa i underlaget"
       style={{ display: 'inline-flex', alignItems: 'center', height: 24, fontSize: 12.5, color: 'var(--ink-2)', background: 'var(--chip)', border: '1px solid rgba(79,75,71,.22)', borderRadius: 999, padding: '0 10px', whiteSpace: 'nowrap' }}>
       {refLabel(r, (d) => doc(d)?.short ?? d)}
     </button>
@@ -28,22 +31,31 @@ function SrcChip({ r, onClick }: { r: Ref; onClick: () => void }) {
 /** Short data lines only ("varav projektering 120 h", "Exkl. arvode"); explanatory sentences are not shown. */
 const isLabel = (t: string) => t.length <= 48 && !/[a-zåäö]\.$/.test(t)
 
-function FieldRow({ f, sec, showHours }: { f: AnbudField; sec: AnbudSection; showHours: boolean }) {
+/** A field: its label with where the form prints it and, with the backend, who fills it; then the value the tender
+ * gives with its source, or the estimator's input. */
+function FieldRow({ f, showHours }: { f: AnbudField; showHours: boolean }) {
   const { id, b, calc, st, select } = useProject()
   const patch = useStore((s) => s.patch)
   const h = liveHours(b, calc, f)
+  const who = fieldFill(f)
   const set = (v: string) => patch(id, (s) => { if (v) s.anbud[f.id] = v; else delete s.anbud[f.id] })
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: GRID(showHours), gap: 14, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
-      <label htmlFor={f.kind === 'readonly' ? undefined : `anb-${f.id}`} style={{ minWidth: 0 }}>
-        <span style={{ display: 'block', fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.4 }}>{f.label}</span>
+    <div data-testid={`anbud-row-${f.id}`} style={{ display: 'grid', gridTemplateColumns: GRID(showHours), gap: 14, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
+      <div style={{ minWidth: 0 }}>
+        <label htmlFor={f.kind === 'readonly' ? undefined : `anb-${f.id}`} style={{ display: 'block', fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.4 }}>{f.label}</label>
         {f.help && isLabel(f.help) && <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.help}</span>}
-      </label>
+        {(f.src || who) && (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
+            {f.src && <SrcChip r={f.src} onClick={() => select('anbf:' + f.id, f.src)} />}
+            {who && <span data-testid={`anbud-who-${f.id}`} style={{ fontSize: 13, color: 'var(--ink-2)' }}>{FIELD_FILL[who]}</span>}
+          </span>
+        )}
+      </div>
       {showHours && <span className="num" data-testid={`anbud-hours-${f.id}`} style={{ textAlign: 'right', fontSize: 14, color: h != null ? 'var(--ink-2)' : 'transparent' }}>{h != null ? `${fmtH(h)} h` : ''}</span>}
       {f.kind === 'readonly' ? (
         <span data-testid={`anbud-field-${f.id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', minHeight: 40 }}>
           <span className={/^[\d−-]/.test(f.value ?? '') ? 'num' : undefined} style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.4, minWidth: 0 }}>{f.value}{f.unit && /^[\d−-]/.test(f.value ?? '') ? ` ${f.unit}` : ''}</span>
-          {f.src && <SrcChip r={f.src} onClick={() => select('anb:' + sec.id, f.src)} />}
+          {f.valueSrc && <SrcChip r={f.valueSrc} onClick={() => select('anbf:' + f.id, f.valueSrc)} />}
         </span>
       ) : (
         <AnInput f={f} value={st.anbud[f.id] ?? ''} onChange={set} />
@@ -66,7 +78,7 @@ function Section({ s, nr }: { s: AnbudSection; nr: number }) {
               <span /><span style={{ textAlign: 'right' }}>Timmar</span><span />
             </div>
           )}
-          {fields.map((f) => <FieldRow key={f.id} f={f} sec={s} showHours={showHours} />)}
+          {fields.map((f) => <FieldRow key={f.id} f={f} showHours={showHours} />)}
         </div>
       )}
       {s.lines && s.lines.length > 0 && (
@@ -132,15 +144,17 @@ function Form() {
         <article aria-label={a.title} data-testid="anbud-doc" style={{ maxWidth: 780, margin: '0 auto', background: '#fff', borderRadius: 6, boxShadow: '0 1px 2px rgba(16,24,40,.08),0 14px 36px rgba(16,24,40,.10)', padding: '44px 48px 48px', fontSize: 14.5, lineHeight: 1.6, color: '#27272A' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, paddingBottom: 20, borderBottom: '1px solid var(--head)' }}>
             <div style={{ fontSize: 12.5, letterSpacing: '.04em', color: 'var(--ink-2)' }}>{a.title.toUpperCase()} · {m.name.toUpperCase()}</div>
-            <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtDate(new Date().toISOString().slice(0, 10))}</div>
+            {SHOW.formHead && <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtDate(new Date().toISOString().slice(0, 10))}</div>}
           </div>
           <h1 style={{ margin: '24px 0 4px', fontSize: 27, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink)', lineHeight: 1.2 }}>{a.docTitle}</h1>
-          {sub && <div style={{ fontSize: 14.5, color: 'var(--ink-2)' }}>{sub}</div>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '12px 28px', marginTop: 20, fontSize: 14 }}>
-            {meta.filter(([, v]) => v).map(([l, v]) => (
-              <div key={l}><div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{l}</div><div style={{ color: 'var(--ink)', fontWeight: 500, marginTop: 1 }}>{v}</div></div>
-            ))}
-          </div>
+          {SHOW.formHead && sub && <div style={{ fontSize: 14.5, color: 'var(--ink-2)' }}>{sub}</div>}
+          {SHOW.formHead && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '12px 28px', marginTop: 20, fontSize: 14 }}>
+              {meta.filter(([, v]) => v).map(([l, v]) => (
+                <div key={l}><div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{l}</div><div style={{ color: 'var(--ink)', fontWeight: 500, marginTop: 1 }}>{v}</div></div>
+              ))}
+            </div>
+          )}
           {a.sections.map((s, i) => <Section key={s.id} s={s} nr={i + 1} />)}
         </article>
       </div>

@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronsLeftRight, ChevronsRightLeft, Maximize2, X } from 'lucide-react'
-import { refsOf, useProject } from '../context'
+import { anbudField, refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { Splitter, SPLIT_DEFAULT } from '../../viewers/Splitter'
 import { ContextCard, sectionRefs } from './ContextCard'
@@ -151,6 +151,7 @@ function selTitle(b: import('../../types/bundle').ProjectBundle, sel: string | n
     case 'k': return b.krav.find((x) => x.id === a)?.text ?? ''
     case 'c': return b.checklist.find((x) => x.id === a)?.label ?? ''
     case 'prod': return b.products.find((x) => x.id === a)?.name ?? ''
+    case 'anbf': return anbudField(b, a)?.label ?? ''
     case 'sym': return c ?? ''
     default: return ''
   }

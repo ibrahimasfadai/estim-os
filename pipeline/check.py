@@ -8,7 +8,9 @@ kept as printed.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
 cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
 is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
-product keeps its E-nummer only when a checked quote of it prints the digits. Nothing here fails a run on content.
+product keeps its E-nummer only when a checked quote of it prints the digits. The tender form's fields become the
+sections of the Anbud tab: a field keeps the checked quote of its label, and it is filled only by an answer whose
+quote checked and never when it is a price or a percentage. Nothing here fails a run on content.
 """
 import re
 
@@ -112,7 +114,7 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
         return
     if not isinstance(node, dict):
         return
-    item = node.get("nr") or node.get("id") or node.get("k") or item
+    item = node.get("nr") or node.get("id") or node.get("k") or node.get("label") or item
 
     def keep(ref):
         found = _place(ref, lines)
@@ -245,6 +247,41 @@ def printed_enr(products):
     return {"kept": kept, "dropped": dropped}
 
 
+# ---- the tender form ----
+
+KINDS = ("price", "pct", "number", "text")     # what a field of the form asks for; the form request's kinds
+OFFER = ("price", "pct")                        # the kinds that are the bidder's offer, never filled from the tender
+
+
+def form(fields):
+    """The Anbud tab's sections and the counts, from the form request's fields after their quotes are checked. A field
+    keeps its first checked label quote as src; one without is dropped. An answer whose quote checked fills a field
+    that is not a price or a percentage, which are the bidder's offer: kind readonly, its value and valueSrc. Every
+    other field is the estimator's to fill. Fields one after the other under the same heading make one section."""
+    sections, counts = [], {"fields": 0, "filled": 0, "dropped": 0}
+    for f in fields:
+        label = str(f.get("label") or "").strip() if isinstance(f, dict) else ""
+        if not label or not f.get("refs"):
+            counts["dropped"] += 1
+            continue
+        kind = f.get("kind") if f.get("kind") in KINDS else "text"
+        field = {"id": f"A{counts['fields'] + 1}", "label": label, "kind": kind, "src": f["refs"][0]}
+        if unit := str(f.get("unit") or "").strip():
+            field["unit"] = unit
+        answer = f["answer"] if isinstance(f.get("answer"), dict) else {}
+        value = str(answer.get("value") or "").strip()
+        if kind not in OFFER and value and answer.get("refs"):
+            field.update(kind="readonly", value=value, valueSrc=answer["refs"][0])
+            counts["filled"] += 1
+        counts["fields"] += 1
+        title = str(f.get("section") or "").strip() or "Anbudsformulär"
+        if not sections or sections[-1]["title"] != title:
+            sections.append({"id": f"s{len(sections) + 1}", "title": title, "fields": []})
+        sections[-1]["fields"].append(field)
+    return {"title": "Anbudsformulär", "docTitle": "Anbudsformulär", "recipient": "", "sections": sections,
+            "exports": []}, counts
+
+
 # ---- hours ----
 
 def hours(posts):
@@ -330,7 +367,7 @@ def build(draft, intake, lines, slug, added_at):
                          "steps": [f"Läser {len(intake['files'])} filer",
                                    f"Bygger kalkylen · {len(posts)} poster i {len(bundle['sections'])} moment"],
                          "summary": [f"{round(total)} h i {len(posts)} poster", f"{len(bundle['flags'])} flaggor"]}
-    bundle.setdefault("anbud", {"title": "Anbud", "docTitle": "", "recipient": "", "sections": [], "exports": []})
+    bundle["anbud"], fields = form(bundle.pop("form", None) or [])
     bundle.setdefault("copy", {})
     bundle.setdefault("search", {"suggest": []})
     unsourced = [{"kind": kind, "item": it.get("nr") or it.get("id"),
@@ -342,5 +379,5 @@ def build(draft, intake, lines, slug, added_at):
               "hours_by_lvl": {str(k): round(v, 1) for k, v in by_lvl.items()},
               "hours_by_section": {str(k): round(v, 1) for k, v in by_sec.items()},
               **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered,
-              "requirements": asked, "enr": enr}
+              "requirements": asked, "enr": enr, "form": fields}
     return bundle, report

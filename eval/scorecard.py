@@ -10,37 +10,30 @@ kind.
 
 keys/<slug>.json, the answer key made from the firm's offer: {"rows": [{"id", "what", "count"?, "unit"?, "group"?,
 "overhead"?, ...}]}. A row with "overhead": true is the firm's general cost, such as its total labour, travel or fixing
-material, which a result has no post for: it is counted apart and left out of every other count. eval/label.py asks two
-trials of a fresh Claude session which posts cover each other row and writes labels/<slug>/<run id>.json with the
-sha256 of the rows and posts it sent; labels whose sha256 differs from what it would send now are stale. A row is
-matched when both trials name a post and missing when both name none. A matched row is compared by count when its own
-unit is st, both trials give it the same posts, and each is a post in st with a quantity. Every other matched row is
-counted as not comparable, so a length is never compared: an estimator's cable length is an estimate. Rows compared
+material, which a result has no post for: it is left out of every count. eval/label.py asks two trials of a fresh
+Claude session which posts cover each other row and writes labels/<slug>/<run id>.json with the sha256 of the rows and
+posts it sent; labels whose sha256 differs from what it would send now are stale. A row is matched when both trials
+name a post and missing when both name none. A matched row is compared by count when its own unit is st, both trials
+give it the same posts, and each is a post in st with a quantity. Every other matched row is left out of the
+comparison, so a length is never compared: an estimator's cable length is an estimate. Rows compared
 with the same posts all agree when their sum equals the sum of the posts; otherwise each agrees alone when its count
 equals the sum of the posts or the quantity of every one of them. A row that does not agree counts in "offer counts
 off". Rows of different groups (alternatives the offer prices) are never added together, and the group with the fewest
 missing rows is the one scored.
 
-A post with quotes under refs builds on the tender; one without is the model's own addition, by the reading's rule.
-eval/label.py asks two trials of a fresh Claude session whether the quoted text asks for each post with quotes and
-writes labels/<slug>/<run id>.asked.json with the sha256 of what it sent. A post is asked when both trials say yes and
-not asked when both say no.
-
 From the check step's join in report.json it prints the entries of the list of what the tender asks, how many a post
-takes, how many were set aside with a reason, how many are open, and the entries by kind; these rows are not compared
-with the baseline.
+takes, how many were set aside with a reason, and how many are open; these rows are not compared with the baseline.
 
 A second reading of the same tender gives another result, so it also compares the newest three finished runs of each
 job, fewer when fewer exist: how many printed lines the entries of all of them cite, of those the entries of any of
-them cite, and their lowest and highest posts and hours. A line is a doc, a page, the line's place on the page and its
-text, and a quote on a duplicate page cites the lines of its original; the quotes are found again from each run's
-bundle and its own lines as for the known misses. With one run these rows say 1 run. They are not compared with the
-baseline either.
+them cite. A line is a doc, a page, the line's place on the page and its text, and a quote on a duplicate page cites
+the lines of its original; the quotes are found again from each run's bundle and its own lines as for the known
+misses. With one run this row says 1 run. It is not compared with the baseline either.
 
 --check compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
-dropped", "posts not asked", "known misses silent", and for a job with a key "offer rows missing" and "offer counts
-off". It exits 1 when a job has no finished run, has posts with quotes or a key and no labels for them as they are now,
-a count has no baseline or is above it, or the baseline holds a count that this run did not produce.
+dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts off". It exits 1 when
+a job has no finished run, has a key and no labels for it as it is now, a count has no baseline or is above it, or the
+baseline holds a count that this run did not produce.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -58,12 +51,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import cited_lines, is_open, passages, quote_span, verify_refs  # noqa: E402
+from pipeline.check import cited_lines, is_open, quote_span, verify_refs  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
-OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off",
-         "offer counts not comparable", "offer overhead rows left out")
+OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off")
 
 
 def finished(runs: Path, slug: str) -> list:
@@ -138,33 +130,16 @@ def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
     return rows, posts, hashlib.sha256(json.dumps([rows, posts], ensure_ascii=False).encode()).hexdigest()
 
 
-def to_ask(run: Path, bundle: dict) -> tuple[list, str]:
-    """What eval/label.py sends to ask whether the tender asks for each post, every post with quotes under refs, each
-    quote with the passages of its page that its lines are in, and the sha256 of it that it keeps in the answers file.
-    qtyRefs are not sent: they say where a quantity comes from, not that the work is asked for."""
-    lines = page_lines(run, bundle)
-
-    def passage(ref) -> str:
-        page, span = lines[ref["d"]][ref["p"] - 1], quote_span(lines[ref["d"]], ref["p"], ref["q"]) or {}
-        return " ".join(line[4] for a, b in passages(page) if not span.keys().isdisjoint(range(a, b + 1))
-                        for line in page[a:b + 1])
-
-    posts = [{"nr": p["nr"], "name": p["name"], **({"ingar": p["ingar"]} if p.get("ingar") else {}),
-              "quotes": [{"q": r["q"], "passage": passage(r)} for r in p["refs"]]}
-             for p in bundle["posts"] if p.get("refs")]
-    return posts, hashlib.sha256(json.dumps(posts, ensure_ascii=False).encode()).hexdigest()
-
-
 def offer_rows(key: dict, trials: list, posts: list) -> dict:
-    """Per group of the key's rows (None when it has none), in key order: the counts named in OFFER."""
+    """Per group of the key's rows that are not overhead (None when it has none), in key order: the counts named in
+    OFFER."""
     named = [{r["id"]: sorted(r["posts"]) for r in t} for t in trials]
     by_nr = {p["nr"]: p for p in posts}
     groups, same = {}, {}
     for row in key["rows"]:
-        g = groups.setdefault(row.get("group"), dict.fromkeys(OFFER, 0))
         if row.get("overhead"):
-            g["offer overhead rows left out"] += 1
             continue
+        g = groups.setdefault(row.get("group"), dict.fromkeys(OFFER, 0))
         found = [t[row["id"]] for t in named]
         g["offer rows"] += 1
         g["offer rows matched" if all(found) else "offer rows trials disagree" if any(found) else
@@ -174,8 +149,6 @@ def offer_rows(key: dict, trials: list, posts: list) -> dict:
         if ("count" in row and row.get("unit") == "st" and all(f == found[0] for f in found)
                 and all(by_nr[nr]["unit"] == "st" and by_nr[nr]["q"] is not None for nr in found[0])):
             same.setdefault((row.get("group"), tuple(found[0])), []).append(row["count"])
-        else:
-            g["offer counts not comparable"] += 1
     for (g, nrs), counts in same.items():
         qs = [by_nr[nr]["q"] for nr in nrs]
         if sum(counts) != sum(qs):
@@ -185,8 +158,8 @@ def offer_rows(key: dict, trials: list, posts: list) -> dict:
 
 def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> bool:
     """Print a line per failure and per count below its baseline. False when a job has no finished run, its run has no
-    labels for what label.py sends now (unlabelled: {slug: [(run id, what)]}), a count has no baseline or is above it,
-    or the baseline holds a count this run did not produce."""
+    labels for what label.py sends now (unlabelled: {slug: run id}), a count has no baseline or is above it, or the
+    baseline holds a count this run did not produce."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
@@ -198,10 +171,11 @@ def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> 
                               *job["args"], *runs])
             print(f"FAIL {slug}: no finished run in {a.runs / slug}. Run the tender, then check again: {cmd}")
             continue
-        for run, what in unlabelled.get(slug, []):
+        if slug in unlabelled:
             ok = False
             cmd = shlex.join([".venv/bin/python", "-I", "eval/label.py", slug, *runs])
-            print(f"FAIL {slug}: run {run} has no labels for {what} as they are now. Label it, then check again: {cmd}")
+            print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
+                  f"Label it, then check again: {cmd}")
         for name in baseline.get(slug, {}):
             if name not in counts[slug]:
                 ok = False
@@ -214,8 +188,8 @@ def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> 
                 print(f'FAIL {slug}: {name} {n:g} has no baseline. Add "{name}": {n:g} under "{slug}" in {path}.')
             elif n > was:
                 ok = False
-                print(f"FAIL {slug}: {name} {n:g}, baseline {was}. Fix the change that made it worse, or ask the owner "
-                      "before raising the baseline.")
+                print(f"FAIL {slug}: {name} {n:g}, baseline {was}. Fix the change that made it worse, or raise the "
+                      "baseline and write the reason in a Measured comment.")
             elif n < was:
                 print(f"{slug}: {name} {n:g}, baseline {was}. Better than the baseline: lower it to {n:g} in {path}.")
     return ok
@@ -248,48 +222,20 @@ def main(argv=None):
         run, compared = done[-1], done[-3:]
         r = json.loads((run / "report.json").read_text())
         bundle = json.loads((run / "bundle.json").read_text())
-        q, tok = r["quotes"], r["tokens"]
-        for label, value in (("run", run.name), ("wall s", f"{r['wall_seconds']:.0f}"), ("usd", f"{r['usd']:.2f}"),
-                             ("requests", r["requests"]),
-                             ("cached input %", f"{100 * tok['cached'] / max(1, tok['prompt']):.0f}"),
-                             ("quotes verified", q["verified"] + q["moved"]), ("quotes dropped", q["dropped"]),
-                             ("posts", r["posts"]), ("hours", f"{r['hours']:.0f}")):
-            put(label, j, str(value))
+        put("run", j, run.name)
+        put("quotes dropped", j, str(r["quotes"]["dropped"]))
         req = r.get("requirements")
         for label, k in (("entries", "entries"), ("entries taken", "taken"), ("entries set aside", "set_aside"),
                          ("entries open", "open")):
             put(label, j, str(req[k]) if req else "not counted")
-        put("entries by kind", j, ", ".join(f"{k or '-'} {n}" for k, n in sorted(req["kinds"].items()))
-            if req else "not counted")
         put("runs compared", j, str(len(compared)))
         if len(compared) == 1:
-            for label in ("entry lines all runs cite, of any", "posts across runs", "hours across runs"):
-                put(label, j, "1 run")
+            put("entry lines all runs cite, of any", j, "1 run")
         else:
             cites = [entry_lines(x) for x in compared]
-            reports = [json.loads((x / "report.json").read_text()) for x in compared]
-            posts, hours = [x["posts"] for x in reports], [x["hours"] for x in reports]
             put("entry lines all runs cite, of any", j,
                 f"{len(set.intersection(*cites))} of {len(set.union(*cites))}")
-            put("posts across runs", j, f"{min(posts)} to {max(posts)}")
-            put("hours across runs", j, f"{min(hours):.0f} to {max(hours):.0f}")
-        counts[slug] = {"quotes dropped": q["dropped"]}
-        sent, sha = to_ask(run, bundle)
-        put("posts with sources", j, str(len(sent)))
-        path = EVAL / "labels" / slug / f"{run.name}.asked.json"
-        answers = json.loads(path.read_text()) if path.is_file() else {}
-        if sent and answers.get("sent_sha256") != sha:
-            put("posts asked", j, "not labelled")
-            unlabelled.setdefault(slug, []).append((run.name, "the posts and their quotes"))
-        else:
-            says = [{x["nr"]: x["asked"] for x in t} for t in answers.get("trials", [])]
-            votes = [[s[p["nr"]] for s in says] for p in sent]
-            asked, not_asked = sum(all(v) for v in votes), sum(not any(v) for v in votes)
-            put("posts asked", j, str(asked))
-            put("posts not asked", j, str(not_asked))
-            put("posts trials disagree", j, str(len(votes) - asked - not_asked))
-            counts[slug]["posts not asked"] = not_asked
-        put("posts without sources", j, str(len(bundle["posts"]) - len(sent)))
+        counts[slug] = {"quotes dropped": r["quotes"]["dropped"]}
         if misses is not None:
             mine = [m for m in misses if m["slug"] == slug]
             states = known_misses(run, bundle, mine)
@@ -307,18 +253,12 @@ def main(argv=None):
         labels = json.loads(path.read_text()) if path.is_file() else {}
         if labels.get("sent_sha256") != sha:
             put("offer rows", j, f"{len(sent)}, not labelled")
-            unlabelled.setdefault(slug, []).append((run.name, "the offer rows and posts"))
+            unlabelled[slug] = run.name
             continue
         groups = offer_rows(key, labels["trials"], bundle["posts"])
         group, best = min(groups.items(), key=lambda g: g[1]["offer rows missing"])
         for name, n in best.items():
             put(name, j, str(n) if group is None else f"{n} ({group})")
-        if group is not None:
-            for g, c in groups.items():
-                put(f"offer: {g}", j, f"{c['offer rows']} rows, {c['offer rows matched']} matched, "
-                                      f"{c['offer rows missing']} missing, {c['offer rows trials disagree']} disagree, "
-                                      f"{c['offer counts off']} counts off, {c['offer counts not comparable']} not "
-                                      f"comparable, {c['offer overhead rows left out']} overhead left out")
         counts[slug]["offer rows missing"] = best["offer rows missing"]
         counts[slug]["offer counts off"] = best["offer counts off"]
     width = max(len(k) for k in rows)

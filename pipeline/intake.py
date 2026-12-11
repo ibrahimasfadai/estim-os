@@ -1,11 +1,11 @@
 """Intake (code only): a tender folder -> intake.json and the source panel's files under b/.
 
 Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF or DOCX gets its text, its line boxes
-(b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier page is
-marked as a duplicate. Pages larger than A3 are drawings and get a label index: every short text run with a letter
-and a digit, with its position in percent of the page. Code only counts identical strings; what a label means is
-the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md); when it cannot lay a file out,
-the text is stacked on plain pages and the manifest marks the doc `approx`.
+(b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier page and
+that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings and get a label index:
+every short text run with a letter and a digit, with its position in percent of the page. Code only counts identical
+strings; what a label means is the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md);
+when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the doc `approx`.
 """
 import ctypes
 import hashlib
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from pipeline import load, save
 
@@ -24,6 +24,7 @@ A3_LONG_SIDE_PT = 1191
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
 AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)")
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
+COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
 
 
@@ -210,6 +211,13 @@ def docx_pages(path: Path, doc: str, b: Path):
     return pages, lines, approx
 
 
+def _looks_same(b: Path, page: tuple[str, int], earlier: tuple[str, int]) -> bool:
+    ims = [Image.open(b / "pages" / f"{d}-{p}.webp").convert("L") for d, p in (page, earlier)]
+    size = (COPY_CHECK_PX, max(1, round(ims[0].height * COPY_CHECK_PX / ims[0].width)))
+    small = [im.resize(size, Image.Resampling.BOX) for im in ims]
+    return not any(ImageChops.difference(*small).histogram()[COPY_MAX_GREY + 1:])
+
+
 # ---- the folder ----
 
 def _collect(root: Path, work: Path, out, prefix=""):
@@ -257,10 +265,12 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
             if mask:
                 pg["text"] = AMOUNT.sub("[belopp maskerat]", pg["text"])
             key = hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest()
-            if len(pg["text"]) > 200 and key in seen_page:
-                pg["duplicate_of"] = seen_page[key]
+            page, earlier = (f["id"], pg["p"]), seen_page.setdefault(key, [])
+            orig = next((o for o in earlier if _looks_same(b, page, o)), None) if len(pg["text"]) > 200 else None
+            if orig:
+                pg["duplicate_of"] = f"{orig[0]} p{orig[1]}"
             else:
-                seen_page.setdefault(key, f"{f['id']} p{pg['p']}")
+                earlier.append(page)
     data = {"root": str(root), "masked": mask, "files": files}
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
     save(run / "intake.json", data)

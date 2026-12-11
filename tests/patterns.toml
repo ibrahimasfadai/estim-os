@@ -314,11 +314,6 @@ reason = "Keeps the deadline only when it is an ISO date."
 patterns = ['r"\d{4}-\d{2}-\d{2}"']
 
 [[format]]
-file = "pipeline/check.py"
-reason = "Cuts a page into sentences at . ! or ? at a line's end, for eval only: eval/scorecard.py sends the labelling session of eval/label.py the sentences each post's quote sits in, as context. Nothing in the result or on screen reads it. A wrong cut gives that reader more or less text around a quote, so it can sway a label, not what a sentence means."
-patterns = ['r"[.!?]\s*$"']
-
-[[format]]
 file = "pipeline/docx_render/document.py"
 reason = "Vendored renderer: drops control characters, reads number tokens and their thousand separators, and normalises digits and whitespace to compare running header and footer lines."
 patterns = [

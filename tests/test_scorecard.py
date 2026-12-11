@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eval.scorecard import to_ask, to_label  # noqa: E402
+from eval.scorecard import to_label  # noqa: E402
 from pipeline.check import build  # noqa: E402
 
 NAME = "Beskrivning Ålgården.pdf"
@@ -26,8 +26,7 @@ PAGES = [["Arbetet omfattar laddplatser i garaget.",
 LINES = [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(page)] for page in PAGES]
 INTAKE = {"files": [{"id": "D1", "name": NAME, "sha256": "a", "kind": "pdf",
                      "pages": [{"p": n, "text": "\n".join(page)} for n, page in enumerate(PAGES, 1)]}]}
-REPORT = {"wall_seconds": 600, "usd": 1.25, "requests": 4, "tokens": {"prompt": 1000, "cached": 400, "output": 50}}
-BASE = {"quotes dropped": 2, "posts not asked": 0}     # the run's counts when both trials say post 1.1 is asked
+BASE = {"quotes dropped": 2}     # the run's counts
 KEY = {"slug": "brf-test", "rows": [{"id": "r1", "what": "Laddbox", "count": 6, "unit": "st", "p": 1},
                                     {"id": "r2", "what": "Lastbalansering", "count": 2, "unit": "st", "p": 1},
                                     {"id": "r3", "what": "Skyltning", "count": 1, "unit": "st", "p": 1},
@@ -61,24 +60,18 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
     (run / "b" / "lines" / "D1.json").write_text(json.dumps(LINES))
     (run / "bundle.json").write_text(json.dumps(bundle))
-    (run / "report.json").write_text(json.dumps({**REPORT, **checked}))
+    (run / "report.json").write_text(json.dumps(checked))
     return run
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              asked=(True, True), unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()):
-    """asked: each trial's answer on post 1.1, the run's one post with quotes, or the answers file as it is, or None for
-    no file."""
+              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=()):
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside)
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
-    if isinstance(asked, tuple):
-        asked = {"sent_sha256": to_ask(run, bundle)[1],
-                 "trials": [[{"nr": "1.1", "asked": a, "reason": "test"}] for a in asked]}
     for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "keys" / "brf-test.json", key),
-                        (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels),
-                        (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.asked.json", asked)):
+                        (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels)):
         if value is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(value))
@@ -216,39 +209,6 @@ def test_a_silent_known_miss_more_than_the_baseline_fails(tmp_path):
     assert "FAIL brf-test: known misses silent 1, baseline 0." in out.stdout
 
 
-# ---- does the tender ask for the posts ----
-
-@pytest.mark.parametrize(("asked", "counts"), [
-    pytest.param((True, True), ["1", "0", "0"], id="both trials say asked"),
-    pytest.param((False, False), ["0", "1", "0"], id="both say not asked"),
-    pytest.param((True, False), ["0", "0", "1"], id="the trials disagree"),
-])
-def test_posts_count_what_both_trials_say_and_a_post_without_quotes_is_the_models_own(tmp_path, asked, counts):
-    out = scorecard(tmp_path, {}, asked=asked)
-    assert [cell(out, f"posts {k}") for k in ("with sources", "asked", "not asked", "trials disagree",
-                                              "without sources")] == ["1", *counts, "1"]
-
-
-def test_a_post_not_asked_more_than_the_baseline_fails(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", asked=(False, False))
-    assert out.returncode == 1
-    assert "FAIL brf-test: posts not asked 1, baseline 0." in out.stdout
-
-
-@pytest.mark.parametrize("asked", [
-    pytest.param(None, id="no answers"),
-    pytest.param({"sent_sha256": "made for other posts", "trials": []}, id="answers for other posts"),
-])
-def test_posts_with_quotes_and_no_answers_for_them_fail_with_the_command(tmp_path, asked):
-    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", asked=asked)
-    assert out.returncode == 1
-    assert cell(out, "posts asked") == "not labelled"
-    line = next(x for x in out.stdout.splitlines()
-                if x.startswith("FAIL brf-test: run 20260101-000000 has no labels for the posts and their quotes"))
-    assert shlex.split(line.split("check again: ")[1]) == [".venv/bin/python", "-I", "eval/label.py", "brf-test",
-                                                           "--runs", str(tmp_path / "test runs")]
-
-
 # ---- the firm's offer, row by row ----
 
 def trial(**posts):
@@ -286,21 +246,21 @@ def test_rows_given_the_same_posts_agree_by_their_sum_or_one_by_one(tmp_path, co
     key = {"rows": [{"id": f"r{n}", "what": "Laddbox", "count": c, "unit": "st"} for n, c in enumerate(counts, 1)]}
     labels = [trial(**{r["id"]: posts for r in key["rows"]}), trial(**{r["id"]: posts[::-1] for r in key["rows"]})]
     out = scorecard(tmp_path, {}, key=key, labels=labels, q=q)
-    assert (cell(out, "offer counts off"), cell(out, "offer counts not comparable")) == (off, "0")
+    assert cell(out, "offer counts off") == off
 
 
 @pytest.mark.parametrize("unit", [pytest.param({"unit": "m"}, id="a row in m"),
                                   pytest.param({}, id="a row without a unit")])
-def test_a_row_not_in_st_is_not_comparable(tmp_path, unit):
+def test_a_row_not_in_st_is_not_compared(tmp_path, unit):
     key = {"rows": [{"id": "r1", "what": "Matarkabel", "count": 40, **unit}]}      # post 1.1 is 6 st
     out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2)
-    assert (cell(out, "offer counts off"), cell(out, "offer counts not comparable")) == ("0", "1")
+    assert (cell(out, "offer rows matched"), cell(out, "offer counts off")) == ("1", "0")
 
 
-def test_a_row_matched_to_a_post_in_hours_is_not_comparable(tmp_path):
+def test_a_row_matched_to_a_post_in_hours_is_not_compared(tmp_path):
     labels = [trial(r1=["1.1"], r2=["1.2"], r3=[], r4=[])] * 2      # r2: 2, and post 1.2 is 1 h
     out = scorecard(tmp_path, {}, key=KEY, labels=labels, unit="h")
-    assert (cell(out, "offer counts off"), cell(out, "offer counts not comparable")) == ("0", "1")
+    assert (cell(out, "offer rows matched"), cell(out, "offer counts off")) == ("2", "0")
 
 
 def test_an_overhead_row_is_left_out_of_every_count(tmp_path):
@@ -308,8 +268,7 @@ def test_an_overhead_row_is_left_out_of_every_count(tmp_path):
     labels = [trial(r1=["1.1"], r2=["1.2"], r3=[], r4=["1.1"]), trial(r1=["1.1"], r2=["1.2"], r3=[], r4=[])]
     out = scorecard(tmp_path, {}, key=key, labels=labels)
     assert [cell(out, f"offer {k}") for k in ("rows", "rows matched", "rows missing", "rows trials disagree",
-                                              "counts off", "counts not comparable", "overhead rows left out")] == [
-        "4", "2", "1", "1", "1", "0", "1"]
+                                              "counts off")] == ["4", "2", "1", "1", "1"]
 
 
 def test_groups_are_never_added_together(tmp_path):
@@ -323,8 +282,6 @@ def test_groups_are_never_added_together(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert [cell(out, k) for k in ("offer rows", "offer rows missing", "offer counts off")] == [
         "2 (A)", "1 (A)", "1 (A)"]
-    assert cell(out, "offer: B") == ("3 rows, 1 matched, 2 missing, 0 disagree, 1 counts off, 0 not comparable, "
-                                     "0 overhead left out")
 
 
 def test_a_key_whose_run_is_not_labelled_fails_with_the_command(tmp_path):
@@ -340,8 +297,8 @@ def test_a_key_whose_run_is_not_labelled_fails_with_the_command(tmp_path):
 
 def test_the_entries_are_counted_as_the_check_step_joined_them(tmp_path):
     out = scorecard(tmp_path, {}, entries=(*ENTRIES, ("villkor", False, ONE)))
-    assert [cell(out, k) for k in ("entries", "entries taken", "entries set aside", "entries open",
-                                   "entries by kind")] == ["3", "1", "0", "1", "arbete 2, villkor 1"]
+    assert [cell(out, k) for k in ("entries", "entries taken", "entries set aside", "entries open")] == [
+        "3", "1", "0", "1"]
 
 
 def test_a_run_made_before_the_list_says_not_counted(tmp_path):
@@ -362,14 +319,11 @@ def one(places):
     return (("arbete", True, places),)
 
 
-def older(tmp: Path, *places, report=None) -> None:
+def older(tmp: Path, *places) -> None:
     """A finished run before the one scorecard() makes, per item of places, oldest first, whose one entry cites those
-    places. report: fields written over each one's report.json, in the same order."""
+    places."""
     for n, c in enumerate(places):
-        run = make_run(tmp / "test runs", f"2025010{n + 1}-000000", entries=one(c))
-        if report:
-            path = run / "report.json"
-            path.write_text(json.dumps({**json.loads(path.read_text()), **report[n]}))
+        make_run(tmp / "test runs", f"2025010{n + 1}-000000", entries=one(c))
 
 
 def test_runs_whose_entries_cite_the_same_lines_all_cite_all_of_them(tmp_path):
@@ -411,11 +365,5 @@ def test_a_run_without_a_report_is_not_compared(tmp_path):
 
 def test_one_run_says_1_run(tmp_path):
     out = scorecard(tmp_path, {})
-    assert [cell(out, k) for k in ("runs compared", ALL, "posts across runs", "hours across runs")] == [
-        "1", "1 run", "1 run", "1 run"]
+    assert [cell(out, k) for k in ("runs compared", ALL)] == ["1", "1 run"]
 
-
-def test_posts_and_hours_go_from_the_lowest_to_the_highest_run(tmp_path):
-    older(tmp_path, ONE, ONE, report=[{"posts": 64, "hours": 412.4}, {"posts": 104, "hours": 287.6}])
-    out = scorecard(tmp_path, {})      # the newest run: 2 posts, 19 h
-    assert (cell(out, "posts across runs"), cell(out, "hours across runs")) == ("2 to 104", "19 to 412")

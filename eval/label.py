@@ -1,18 +1,12 @@
-"""Ask a fresh Claude Code session two questions about the latest finished run of a job, in two independent trials each,
-and write the answers to $ESTIM_DATA/eval/labels/<slug>/ for eval/scorecard.py:
-
-<run id>.json: which posts cover each row of the job's answer key, $ESTIM_DATA/eval/keys/<slug>.json, which holds one
-row per thing the firm counted or priced in its offer. Asked when the job has a key. Rows marked "overhead" are not
-sent.
-
-<run id>.asked.json: whether the quoted tender text asks for each post with quotes under refs. Each such post is sent
-with its quotes and the passage each sits in; qtyRefs are not sent.
+"""Ask a fresh Claude Code session, in two independent trials, which posts of the latest finished run of a job cover
+each row of the job's answer key, $ESTIM_DATA/eval/keys/<slug>.json, which holds one row per thing the firm counted or
+priced in its offer. Rows marked "overhead" are not sent. The answers go to $ESTIM_DATA/eval/labels/<slug>/<run id>.json
+for eval/scorecard.py.
 
 Judging a result takes judgement, and whoever built a result must not grade it, so a session that sees only what is sent
-answers, without tools. Each file keeps the sha256 of what was sent, so the scorecard sees when it changed. A question
-whose file holds answers for what would be sent now is not asked again, so one run of this command brings both files up
-to date; remove a file to ask its question again. A trial whose answer is not one entry per row or post, each valid and
-with a reason, is asked once more; a second such answer exits 1 and writes nothing for that question.
+answers, without tools. The file keeps the sha256 of what was sent, so the scorecard sees when it changed. When the file
+holds answers for what would be sent now, nothing is asked; remove it to ask again. A trial whose answer is not one
+entry per row, each valid and with a reason, is asked once more; a second such answer exits 1 and writes nothing.
 
 Run: .venv/bin/python -I eval/label.py <slug> [--runs DIR] [--model MODEL] [--answers FILE]
 """
@@ -25,17 +19,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scorecard import DATA, EVAL, finished, to_ask, to_label
+from scorecard import DATA, EVAL, finished, to_label
 
 SCHEMA = {"type": "object", "required": ["rows"], "additionalProperties": False,
           "properties": {"rows": {"type": "array", "items": {
               "type": "object", "required": ["id", "posts", "reason"], "additionalProperties": False,
               "properties": {"id": {"type": "string"}, "posts": {"type": "array", "items": {"type": "string"}},
                              "reason": {"type": "string"}}}}}}
-ASKED = {"type": "object", "required": ["posts"], "additionalProperties": False,
-         "properties": {"posts": {"type": "array", "items": {
-             "type": "object", "required": ["nr", "asked", "reason"], "additionalProperties": False,
-             "properties": {"nr": {"type": "string"}, "asked": {"type": "boolean"}, "reason": {"type": "string"}}}}}}
 
 
 def jsonl(xs: list) -> str:
@@ -67,27 +57,6 @@ Posts:
 """
 
 
-def asked_prompt(posts: list) -> str:
-    return f"""Posts of a calculation drafted for an electrical contract, each with the text of the tender documents
-that it quotes: its nr, its name, what it includes (ingar) when that is given, and its quotes, each quote q as it
-stands in the tender documents with the passage it sits in, the sentence or lines around it on its page.
-
-For every post, answer whether the quoted text asks for the work of the post to be done or delivered by the contractor.
-Answer asked true only when a quote or its passage asks for this work or these items: it says that they are to be done,
-installed or delivered, that they are part of the contract, or how they are to be made. Answer asked false when the text
-only mentions, describes or lies next to the thing without asking for it, such as an existing installation, a
-description of the building or the site, work that someone else does, a place or a quantity with no demand for the
-work, or a demand for some other work. Answer asked false when you are not sure. Judge only from the quotes and their
-passages, not from what such a contract usually holds. Give one short reason per post.
-
-Answer with JSON only: {{"posts": [{{"nr": "<post nr>", "asked": true or false, "reason": "..."}}]}}, one entry per
-post.
-
-Posts:
-{jsonl(posts)}
-"""
-
-
 def ask_claude(text: str, schema: dict, model: str) -> str:
     """What `claude -p` prints for the prompt: a session in an empty folder, without tools, MCP servers or settings."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -102,8 +71,8 @@ def ask_claude(text: str, schema: dict, model: str) -> str:
 
 def parse(printed: str, schema: dict, ids: list, fits):
     """(the entries in the order of ids, the models that answered) from what `claude -p --output-format json` printed,
-    or None unless the answer's list has one entry per id, the id in the schema's first property of an entry (id of a
-    row, nr of a post), each that fits and has a reason."""
+    or None unless the answer's list has one entry per id, the id in the schema's first property of an entry, each that
+    fits and has a reason."""
     (field,) = schema["required"]
     keys = schema["properties"][field]["items"]["required"]
     try:
@@ -136,42 +105,38 @@ def main(argv=None):
     run = done[-1]
     bundle = json.loads((run / "bundle.json").read_text())
     canned = iter(json.loads(a.answers.read_text())) if a.answers else None
-
-    def answer(name: str, sha: str, text: str, schema: dict, ids: list, fits, what: str):
-        path = EVAL / "labels" / a.slug / name
-        if path.is_file() and json.loads(path.read_text()).get("sent_sha256") == sha:
-            print(f"{path} holds answers for the run as it is now; not asked again")
-            return
-        trials, models = [], set()
-        for n in (1, 2):
-            for attempt in (1, 2):
-                got = parse(next(canned) if canned else ask_claude(text, schema, a.model), schema, ids, fits)
-                if got:
-                    break
-                print(f"trial {n}: the answer is not one entry per {what}"
-                      + (", asking again" if attempt == 1 else ""), file=sys.stderr)
-            else:
-                sys.exit(f"trial {n} gave no usable answer twice; {path} was not written")
-            trials.append(got[0])
-            models.update(got[1])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"slug": a.slug, "run": run.name, "model": ", ".join(sorted(models)) or a.model,
-                                    "made": datetime.now(UTC).isoformat(timespec="seconds"), "sent_sha256": sha,
-                                    "trials": trials},
-                                   ensure_ascii=False, indent=1))
-        print(f"wrote {path}")
-
     key_file = EVAL / "keys" / f"{a.slug}.json"
-    if key_file.is_file():
-        rows, posts, sha = to_label(json.loads(key_file.read_text()), bundle)
-        nrs = {p["nr"] for p in posts}
-        answer(f"{run.name}.json", sha, prompt(rows, posts), SCHEMA, [r["id"] for r in rows],
-               lambda x: isinstance(x["posts"], list) and all(isinstance(p, str) and p in nrs for p in x["posts"]),
-               "offer row with posts of the run")
-    sent, sha = to_ask(run, bundle)
-    if sent:
-        answer(f"{run.name}.asked.json", sha, asked_prompt(sent), ASKED, [p["nr"] for p in sent],
-               lambda x: isinstance(x["asked"], bool), "post with quotes, with asked true or false")
+    if not key_file.is_file():
+        sys.exit(f"Nothing to label: no answer key at {key_file}.")
+    rows, posts, sha = to_label(json.loads(key_file.read_text()), bundle)
+    nrs = {p["nr"] for p in posts}
+    ids, text = [r["id"] for r in rows], prompt(rows, posts)
+
+    def fits(x) -> bool:
+        return isinstance(x["posts"], list) and all(isinstance(p, str) and p in nrs for p in x["posts"])
+
+    path = EVAL / "labels" / a.slug / f"{run.name}.json"
+    if path.is_file() and json.loads(path.read_text()).get("sent_sha256") == sha:
+        print(f"{path} holds answers for the run as it is now; not asked again")
+        return
+    trials, models = [], set()
+    for n in (1, 2):
+        for attempt in (1, 2):
+            got = parse(next(canned) if canned else ask_claude(text, SCHEMA, a.model), SCHEMA, ids, fits)
+            if got:
+                break
+            print(f"trial {n}: the answer is not one entry per offer row with posts of the run"
+                  + (", asking again" if attempt == 1 else ""), file=sys.stderr)
+        else:
+            sys.exit(f"trial {n} gave no usable answer twice; {path} was not written")
+        trials.append(got[0])
+        models.update(got[1])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"slug": a.slug, "run": run.name, "model": ", ".join(sorted(models)) or a.model,
+                                "made": datetime.now(UTC).isoformat(timespec="seconds"), "sent_sha256": sha,
+                                "trials": trials},
+                               ensure_ascii=False, indent=1))
+    print(f"wrote {path}")
 
 
 if __name__ == "__main__":

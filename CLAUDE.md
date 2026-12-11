@@ -14,3 +14,5 @@ Estim reads Swedish electrical tenders and drafts an estimator's calculation bas
 - When something goes wrong, add the test, lint or hook that fails on it. Add a sentence here only when no check can
   catch it.
 - Delete what is superseded.
+- No regex or word list decides what tender text means, in the pipeline or the app; ask the model and check its quote,
+  and list a pattern for layout or format in tests/patterns.toml.

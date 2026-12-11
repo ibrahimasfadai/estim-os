@@ -35,18 +35,28 @@ export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string,
 export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void }) {
   const { id, st, doc } = useProject()
   const reports = Object.entries(st.missing ?? {})
+  // a requirement row signed "Stämmer inte" on Leveranskrav says what is missing too
+  const wrong = b.krav.flatMap((k) => { const v = st.signoff?.[k.id]; return v && !v.ok ? [{ k, text: v.text }] : [] })
   const open = useMemo(() => openByPage(b), [b])
   const save = (m: Missing) => { reportMissing(id, m); setAt(null) }
+  const n = reports.length + wrong.length
   return (
     <>
       {at && !at.d && <MissingForm at={at} onSave={save} onCancel={() => setAt(null)} />}
-      {reports.length > 0 && <>
-        <SubHead id="ul-missing" title="Rapporterat som saknas" count={plural(reports.length, 'rapport', 'rapporter')} />
+      {n > 0 && <>
+        <SubHead id="ul-missing" title="Rapporterat som saknas" count={plural(n, 'rapport', 'rapporter')} />
         {reports.map(([k, m]) => (
           <div key={k} data-testid="missing-report" style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr) auto', gap: 10, alignItems: 'baseline', padding: '10px 18px', borderBottom: '1px solid var(--row)', fontSize: 14 }}>
             <StatusGlyph kind="x" />
             <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{m.text}</span>
             {m.d && m.p ? <button className="b" onClick={() => onOpen({ d: m.d!, p: m.p! })} style={{ ...quiet, whiteSpace: 'nowrap' }}>{doc(m.d)?.short ?? m.d} s. {m.p}</button> : <span style={quiet}>Hela underlaget</span>}
+          </div>
+        ))}
+        {wrong.map(({ k, text }) => (
+          <div key={k.id} data-testid={`missing-krav-${k.id}`} style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr) auto', gap: 10, alignItems: 'baseline', padding: '10px 18px', borderBottom: '1px solid var(--row)', fontSize: 14 }}>
+            <StatusGlyph kind="x" />
+            <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{text}<span style={{ display: 'block', ...quiet, marginTop: 2 }}>Stämmer inte: {k.text}</span></span>
+            <button className="b" onClick={() => onKrav(k)} style={{ ...quiet, whiteSpace: 'nowrap' }}>Leveranskrav</button>
           </div>
         ))}
       </>}

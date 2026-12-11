@@ -11,7 +11,7 @@ estimator's changes. The app shows the result and every source.
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `label.py`, `typecheck.py` |
+| `eval/` | `scorecard.py`, `label.py`, `typecheck.py`, `signoffs.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `.github/workflows/check.yml` | the check on every pull request |
@@ -98,7 +98,12 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 .venv/bin/python -I eval/scorecard.py --check
 .venv/bin/python -I eval/label.py <slug>
 .venv/bin/python -I eval/typecheck.py ~/estim-os-data/runs/<slug>/<run_id>/bundle.json
+.venv/bin/python -I eval/signoffs.py [<slug> [<run_id>]]
 ```
+
+`eval/signoffs.py` counts the estimator's sign-offs on the requirement list from `$ESTIM_DATA/state/estim.db`: for
+each run with one, by the kind of row, the rows on the list, the rows signed and the rows marked "Stämmer inte". It
+prints counts and no tender text.
 
 `eval/scorecard.py` prints one table over the latest run of each test tender. The test tenders, the baseline, the
 known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. Only

@@ -30,10 +30,21 @@ def _missing(v):
     return "p" not in v or ("d" in v and isinstance(v["p"], int) and not isinstance(v["p"], bool) and v["p"] >= 1)
 
 
+def _signoff(v):
+    """{ok: true}: the lines that take the requirement row cover it. {ok: false, text}: they do not, and text says
+    what is missing."""
+    if not (isinstance(v, dict) and isinstance(v.get("ok"), bool)):
+        return False
+    if v["ok"]:
+        return v.keys() == {"ok"}
+    return v.keys() == {"ok", "text"} and _text(v["text"]) and bool(v["text"].strip())
+
+
 # kind -> (field of ProjState in app/src/state/store.ts, test for a value that is not null)
 KINDS = {"override": ("overrides", _part), "settings": ("settings", _num), "reviewed": ("reviewed", _text),
          "pageReviewed": ("pageReviewed", _text), "accepted": ("accepted", _text), "anbud": ("anbud", _text),
-         "checklist": ("checklist", _text), "note": ("notes", _text), "missing": ("missing", _missing)}
+         "checklist": ("checklist", _text), "note": ("notes", _text), "missing": ("missing", _missing),
+         "signoff": ("signoff", _signoff)}
 SNAPSHOT = ("nr", "name", "sec", "lvl", "q", "unit", "t")
 COLS = ("id", "slug", "run_id", "at", "kind", "key", "value", "who", "post")
 SELECT = f"SELECT {', '.join(COLS)} FROM changes"
@@ -163,10 +174,12 @@ class Store:
                 return _row(old), False
             if c["run_id"] != run:
                 raise Stale(run)
-            posts = load(self.runs / slug / run / "bundle.json")["posts"]
-            post = next((p for p in posts if p["nr"] == c["key"]), None)
+            bundle = load(self.runs / slug / run / "bundle.json")
+            post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
             if c["kind"] == "override" and post is None:
                 raise Invalid(f"no post {c['key']} in {slug}/{run}")
+            if c["kind"] == "signoff" and all(k.get("id") != c["key"] for k in bundle.get("krav") or []):
+                raise Invalid(f"no requirement {c['key']} in {slug}/{run}")
             snap = {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
             at = datetime.now(UTC).isoformat(timespec="milliseconds")
             value, snap = json.dumps(c["value"], ensure_ascii=False), json.dumps(snap, ensure_ascii=False)

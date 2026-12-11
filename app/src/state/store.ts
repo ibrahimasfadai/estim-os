@@ -18,12 +18,15 @@ export interface ProjState {
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
   missing?: Record<string, Missing>                        // report id -> what the estimator says is missing
+  signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
 }
 /** Something the estimator says the result misses, and the document and page it was reported from. */
 export interface Missing { text: string; d?: string; p?: number }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {} })
+/** "Stämmer": the lines that take the row cover it. "Stämmer inte": they do not, and text says what is missing. */
+export type Signoff = { ok: true } | { ok: false; text: string }
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {}, signoff: {} })
 
 export interface Queued { id: string; name: string; files: number; pages: number; at: string }
 
@@ -102,3 +105,5 @@ export const setSetting = (id: ProjectId, key: string, v: number | undefined) =>
 export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s.reviewed[k]) delete s.reviewed[k]; else s.reviewed[k] = new Date().toISOString() })
 /** Keep a report of something missing under a new id. */
 export const reportMissing = (id: ProjectId, m: Missing) => P(id, (s) => { s.missing = { ...s.missing, [crypto.randomUUID()]: m } })
+/** Sign a requirement row off, or undo its sign-off with null. */
+export const signOff = (id: ProjectId, krav: string, v: Signoff | null) => P(id, (s) => { s.signoff ??= {}; if (v) s.signoff[krav] = v; else delete s.signoff[krav] })

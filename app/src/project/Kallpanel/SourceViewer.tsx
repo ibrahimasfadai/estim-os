@@ -4,7 +4,8 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Doc, Rect, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { refKey, resolveQuote, sameRef } from '../../lib/refs'
-import { useLines } from '../../viewers/data'
+import { useLabels, useLines } from '../../viewers/data'
+import { drawingCount, markRect } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PageView, type ViewBox } from '../../viewers/PageView'
 import { DeepZoomView } from '../../viewers/DeepZoomView'
@@ -95,6 +96,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
   const { id, b, m, sel, select, openRef } = useProject()
   const md = m.docs[doc.id]
   const lines = useLines(id, doc.id, !!md?.lines)
+  const labels = useLabels(id)
   const fk = `${sel ?? ''}#${refKey(shown)}`
   const boxes = useMemo<ViewBox[]>(() => {
     const out: ViewBox[] = []
@@ -114,6 +116,13 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
       const focus = sk === 's' && it.kind === 'p' && b.posts.find((x) => x.nr === it.tag)?.sec === sa
       pushRects(out, rectsOf(it.ref), it.tag, focus, it.title, focus ? undefined : () => select(it.key, it.ref))
     }
+    // a line counted on this sheet: a mark on every label code counts for it
+    const post = sk === 'p' ? b.posts.find((x) => x.nr === sa) : undefined
+    const dup = doc.pages[p - 1]?.duplicateOf
+    const sheet = post && labels && drawingCount(post, labels, b.docs)?.sheets.find((s) => s.d === (dup?.d ?? doc.id) && s.p === (dup?.p ?? p))
+    for (const l of sheet?.labels ?? []) {
+      l.at.forEach(([x, y], i) => out.push({ rect: markRect(x, y, md?.ar?.[p - 1] ?? 1.414), focus: true, mark: true, label: `${l.label}, ${i + 1} av ${l.at.length}` }))
+    }
     if (!covered && shown.d === doc.id && shown.p === p && (shown.q || shown.r)) {
       const tag = shown.label && shown.label.length <= 10 ? shown.label : sel ? tagOf(sel) : 'Träff'
       pushRects(out, rectsOf(shown), tag, true, 'Markerad rad')
@@ -122,7 +131,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
     const foc = out.filter((x) => x.focus).map((x) => x.rect)
     for (const x of out) if (!x.focus && x.tag && foc.some((f) => overlap(f, x.rect) > 0.3)) x.tag = undefined
     return out.sort((a, z) => Number(a.focus) - Number(z.focus)) // focused on top
-  }, [doc.id, lines, p, sel, b, refs, shown, select, openRef])
+  }, [doc, md, lines, labels, p, sel, b, refs, shown, select, openRef])
   return (
     <PageView id={id} b={b} doc={doc} p={p} pages={pages} ar={md?.ar?.[p - 1] ?? 1.414} arOf={(n) => md?.ar?.[n - 1] ?? 1.414}
       boxes={boxes} focusKey={fk} pulse={pulse} header={header} quote={shown.d === doc.id && shown.p === p ? shown.q : undefined} defaultZoom={zoom} baseMax={baseMax}

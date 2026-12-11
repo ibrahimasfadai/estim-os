@@ -7,7 +7,8 @@ import { asset } from '../projects'
 import { SafeImg } from './SafeImg'
 import { Thumbs } from './Thumbs'
 
-export interface ViewBox { rect: Rect; tag?: string; focus: boolean; label: string; onClick?: () => void }
+/** mark: a ring around a label that code counted for the selected line. */
+export interface ViewBox { rect: Rect; tag?: string; focus: boolean; label: string; onClick?: () => void; mark?: boolean }
 
 interface Props {
   id: ProjectId
@@ -131,7 +132,7 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
 function Box({ bx, pulseKey, hoverPulse }: { bx: ViewBox; pulseKey: number; hoverPulse: boolean }) {
   const [x, y, w, h] = bx.rect
   const style: React.CSSProperties = {
-    position: 'absolute', left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%`, borderRadius: 3, padding: 0, border: 0,
+    position: 'absolute', left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%`, borderRadius: bx.mark ? '50%' : 3, padding: 0, border: 0,
     background: bx.focus ? 'var(--box-f)' : 'var(--box)',
     outline: bx.focus ? '2px solid var(--box-fbd)' : '1px solid var(--box-bd)',
     zIndex: bx.focus ? 2 : 1,
@@ -140,7 +141,7 @@ function Box({ bx, pulseKey, hoverPulse }: { bx: ViewBox; pulseKey: number; hove
   }
   const tag = bx.tag ? <span style={{ ...tagS, background: bx.focus ? 'var(--ink)' : '#fff', color: bx.focus ? '#fff' : 'var(--ink)' }}>{bx.tag}</span> : null
   if (bx.onClick) return <button key={bx.focus ? pulseKey : 0} className="b" data-box="1" data-focus={bx.focus} aria-label={bx.label} title={bx.label} onClick={bx.onClick} style={style}>{tag}</button>
-  return <span key={bx.focus ? pulseKey : 0} data-box="1" data-focus={bx.focus} title={bx.label} style={style}>{tag}</span>
+  return <span key={bx.focus ? pulseKey : 0} data-box="1" data-focus={bx.focus} data-mark={bx.mark || undefined} title={bx.label} style={style}>{tag}</span>
 }
 
 const clampZ = (z: number) => Math.min(ZMAX, Math.max(ZMIN, Math.round(z * 100) / 100))

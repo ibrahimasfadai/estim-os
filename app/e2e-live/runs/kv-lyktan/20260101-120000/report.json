@@ -1,0 +1,35 @@
+{
+ "quotes": {
+  "verified": 6,
+  "moved": 0,
+  "dropped": 0
+ },
+ "dropped": [],
+ "without_source": [],
+ "posts": 3,
+ "hours": 12.4,
+ "hours_by_lvl": {
+  "R": 12.4
+ },
+ "hours_by_section": {
+  "1": 12.4
+ },
+ "flags": 0,
+ "krav": 0,
+ "checklist": 0,
+ "products": 0,
+ "tables": 0,
+ "coverage": {
+  "pages": 3,
+  "lines": 15,
+  "lines_used": 5
+ },
+ "requirements": {
+  "entries": 0,
+  "taken": 0,
+  "set_aside": 0,
+  "open": 0,
+  "unknown_ids_named": 0,
+  "kinds": {}
+ }
+}

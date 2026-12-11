@@ -9,13 +9,13 @@ import { kravMotKalkyl } from './parts/kr-mot'
 import { KravDetail } from './parts/kr-row'
 import { refLabel } from '../../lib/refs'
 import { plural } from '../../lib/format'
-import { KRAV_LIST_NOTE, type KravKey, SET_ASIDE, infoLabel, kindLabel, kravKey, needsLine, signCount, signText } from '../../lib/truth'
+import { INFO_LABEL, KRAV_LIST_NOTE, type KravKey, SET_ASIDE, kindLabel, kravKey, needsLine, signCount, signText } from '../../lib/truth'
 import type { Krav as KravRow } from '../../types/bundle'
 import type { Signoff } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 
 type Filter = 'all' | 'osign' | 'fel' | KravKey
-const CHIPS: [Filter, string][] = [['osign', 'Inte signerade'], ['fel', 'Stämmer inte'], ['utan', 'Utan post i kalkylen'], ['fraga', 'Fråga till beställaren'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', infoLabel() ?? 'Utan kostnad'], ['all', 'Alla']]
+const CHIPS: [Filter, string][] = [['osign', 'Inte signerade'], ['fel', 'Stämmer inte'], ['utan', 'Utan post i kalkylen'], ['fraga', 'Fråga till beställaren'], ['kalkyl', 'Kopplade'], ['ej', 'Annan entreprenad'], ['info', INFO_LABEL], ['all', 'Alla']]
 const GROUPS = [
   { line: true, id: 'line', title: 'Arbete och material', sub: 'En post i kalkylen ska ta varje rad.' },
   { line: false, id: 'own', title: 'Villkor och annat', sub: 'Bedöms var för sig. Ingen post behöver ta raden.' },
@@ -110,7 +110,7 @@ export default function Krav() {
             {rows.map((k, i) => {
               const on = sel === 'k:' + k.id
               const kk = kravKey(k)
-              const status = k.why ? SET_ASIDE : (kk === 'info' && infoLabel()) || KR_ST[kk].label
+              const status = k.why ? SET_ASIDE : KR_ST[kk]
               const v = signoff[k.id]
               return (
                 <div key={k.id} style={{ borderTop: i ? '1px solid var(--row)' : undefined, ...(on ? SEL_BG : null) }}>

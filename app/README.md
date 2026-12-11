@@ -44,3 +44,6 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+What the app may claim on a pipeline result (which screens exist, every label, every headline number) is decided in
+`src/lib/truth.ts`. Screens ask it. Add a new rule there with a test beside it, not in a screen.

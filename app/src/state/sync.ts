@@ -7,18 +7,18 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { API, runOf } from '../projects'
 import type { ProjectId } from '../types/bundle'
-import type { ProjState } from './store'
+import type { Missing, ProjState } from './store'
 
 /** ProjState field -> change kind in the backend's log. Other fields (pl, ex) stay in this browser. */
 export const KINDS = {
   overrides: 'override', settings: 'settings', reviewed: 'reviewed', pageReviewed: 'pageReviewed',
-  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist',
+  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist', missing: 'missing',
 } as const
 export type Synced = keyof typeof KINDS
 export const SYNCED = Object.keys(KINDS) as Synced[]
 
 type Part = { q?: number | null; t?: number | null }
-export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | null }
+export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | Missing | null }
 export interface Change extends Edit { id: string; run_id: string; who: string | null }
 /** replaced: the server pinned another run before this change arrived (409). Kept until the estimator discards it. */
 export interface Pending { slug: ProjectId; change: Change; replaced?: boolean }
@@ -27,9 +27,10 @@ export interface Pending { slug: ProjectId; change: Change; replaced?: boolean }
 export function diff(prev: ProjState, next: ProjState): Edit[] {
   const out: Edit[] = []
   for (const f of SYNCED) {
-    const a = prev[f] as Record<string, Edit['value']>, b = next[f] as Record<string, Edit['value']>
+    const a = (prev[f] ?? {}) as Record<string, Edit['value']>, b = (next[f] ?? {}) as Record<string, Edit['value']>
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const value = f === 'overrides' ? overrideEdit(prev.overrides[key], next.overrides[key]) : a[key] === b[key] ? undefined : b[key] ?? null
+      // by value: patch() hands over a deep copy, so an unchanged object is never the same object
+      const value = f === 'overrides' ? overrideEdit(prev.overrides[key], next.overrides[key]) : JSON.stringify(a[key]) === JSON.stringify(b[key]) ? undefined : b[key] ?? null
       if (value !== undefined) out.push({ kind: KINDS[f], key, value })
     }
   }

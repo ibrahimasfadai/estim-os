@@ -17,10 +17,13 @@ export interface ProjState {
   accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
+  missing?: Record<string, Missing>                        // report id -> what the estimator says is missing
   pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
 }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {} })
+/** Something the estimator says the result misses, and the document and page it was reported from. */
+export interface Missing { text: string; d?: string; p?: number }
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {} })
 
 export interface Queued { id: string; name: string; files: number; pages: number; at: string }
 
@@ -92,3 +95,5 @@ export const clearOverride = (id: ProjectId, nr: string) => P(id, (s) => { delet
 /** Set a setting; undefined restores the bundle default. */
 export const setSetting = (id: ProjectId, key: string, v: number | undefined) => P(id, (s) => { if (v == null || !Number.isFinite(v)) delete s.settings[key]; else s.settings[key] = v })
 export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s.reviewed[k]) delete s.reviewed[k]; else s.reviewed[k] = new Date().toISOString() })
+/** Keep a report of something missing under a new id. */
+export const reportMissing = (id: ProjectId, m: Missing) => P(id, (s) => { s.missing = { ...s.missing, [crypto.randomUUID()]: m } })

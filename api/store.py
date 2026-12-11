@@ -21,10 +21,19 @@ def _part(v):
     return isinstance(v, dict) and v.keys() <= {"q", "t"} and all(x is None or _num(x) for x in v.values())
 
 
+def _missing(v):
+    """{text, d?, p?}: what the estimator says is missing, and the document and page it was reported from."""
+    if not (isinstance(v, dict) and v.keys() <= {"text", "d", "p"} and _text(v.get("text")) and v["text"].strip()):
+        return False
+    if "d" in v and not (_text(v["d"]) and v["d"]):
+        return False
+    return "p" not in v or ("d" in v and isinstance(v["p"], int) and not isinstance(v["p"], bool) and v["p"] >= 1)
+
+
 # kind -> (field of ProjState in app/src/state/store.ts, test for a value that is not null)
 KINDS = {"override": ("overrides", _part), "settings": ("settings", _num), "reviewed": ("reviewed", _text),
          "pageReviewed": ("pageReviewed", _text), "accepted": ("accepted", _text), "anbud": ("anbud", _text),
-         "checklist": ("checklist", _text), "note": ("notes", _text)}
+         "checklist": ("checklist", _text), "note": ("notes", _text), "missing": ("missing", _missing)}
 SNAPSHOT = ("nr", "name", "sec", "lvl", "q", "unit", "t")
 COLS = ("id", "slug", "run_id", "at", "kind", "key", "value", "who", "post")
 SELECT = f"SELECT {', '.join(COLS)} FROM changes"

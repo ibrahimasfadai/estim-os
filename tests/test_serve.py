@@ -19,7 +19,7 @@ OLD, NEW = "20260101-000000", "20260102-000000"
 POSTS = [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 14, "unit": "st", "t": 1.1, "lvl": "B", "refs": []},
          {"nr": "1.2", "sec": "1", "name": "Kabel", "q": None, "unit": "m", "t": 0.25, "lvl": "SM", "refs": []}]
 EMPTY = {"overrides": {}, "settings": {}, "reviewed": {}, "pageReviewed": {}, "accepted": {}, "anbud": {},
-         "checklist": {}, "notes": {}}
+         "checklist": {}, "notes": {}, "missing": {}}
 
 
 def start(root: Path):
@@ -85,6 +85,21 @@ def test_bad_changes_are_refused(api):
                 {**good, "key": "9.9"}, {**good, "value": {"q": "12"}}, {**good, "value": {"x": 1}}]:
         assert post(api, bad)[0] == 400
     assert api("GET", "/api/changes")[2] == b""
+
+
+def test_a_missing_report_is_kept_and_a_bad_one_refused(api):
+    on_page, plain = {"text": "Skyltning av laddplatser", "d": "D1", "p": 2}, {"text": "Ritning E-02 saknas"}
+    assert post(api, change("missing", "m1", on_page, who="E"))[0] == 201
+    assert post(api, change("missing", "m2", plain))[0] == 201
+    for bad in [{"text": ""}, {"text": "  "}, {"d": "D1", "p": 2}, {"text": "x", "p": 2}, {"text": "x", "d": ""},
+                {"text": "x", "d": "D1", "p": 0}, {"text": "x", "d": "D1", "p": "2"}, {"text": "x", "page": 2},
+                "Skyltning"]:
+        assert post(api, change("missing", "m3", bad))[0] == 400, bad
+    state = json.loads(api("GET", "/api/projects/demo/state")[2])["state"]
+    assert state["missing"] == {"m1": on_page, "m2": plain}
+    log = [json.loads(line) for line in api("GET", "/api/changes?slug=demo")[2].splitlines()]
+    assert [(c["kind"], c["key"], c["value"], c["post"]) for c in log] == [("missing", "m1", on_page, None),
+                                                                          ("missing", "m2", plain, None)]
 
 
 def test_a_repeated_id_is_stored_once(api):

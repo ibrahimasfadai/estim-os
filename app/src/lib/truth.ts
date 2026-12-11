@@ -6,7 +6,7 @@
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
 import { API } from '../projects'
-import type { Krav, Meta, Post, ProjectBundle, RuntimeLvl } from '../types/bundle'
+import type { FlagKind, Krav, Meta, Post, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
 import { fmtNum, plural } from './format'
@@ -22,8 +22,8 @@ export const screenShown = (s: Screen, live = LIVE) => !live || s === 'list' || 
 /** Where the brand leads and where a route that does not exist redirects. */
 export const homePath = (live = LIVE) => (live ? '/projekt' : '/')
 
-/** Project tabs a pipeline result has nothing true for: prices and suppliers, the client's form, settings. */
-const NO_LIVE_TAB = ['inkop', 'anbud', 'installningar']
+/** Project tabs a pipeline result has nothing true for: prices and suppliers, settings. */
+const NO_LIVE_TAB = ['inkop', 'installningar']
 export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.includes(tab)
 
 export function shown(live: boolean) {
@@ -104,6 +104,30 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts'>, live = LIVE): KravKey
 export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */
 export const kravOpen = (k: Pick<Krav, 'status' | 'posts'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
+
+/* ---------------------------------------------------------------- Anbud */
+
+/** What a flag kind is called wherever a flag is shown. */
+export const FLAG_KIND: Record<FlagKind, [label: string, glyph: GlyphKind]> = { saknas: ['Saknas i underlaget', 'x'], motstrid: ['Går isär', 'half'], notering: ['Notering', 'ring'] }
+
+/**
+ * Anbud's two lists, decided by typed fields alone and never by the text: what is missing or disagrees is asked of
+ * the client, a note is written into the offer as a reservation, and a requirement that reads as a question (kravKey)
+ * is asked too.
+ */
+export type AnbudList = 'fragor' | 'forbehall'
+const FLAG_LIST: Record<FlagKind, AnbudList> = { saknas: 'fragor', motstrid: 'fragor', notering: 'forbehall' }
+export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[] }
+
+export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE): Record<AnbudList, AnbudItem[]> {
+  const out: Record<AnbudList, AnbudItem[]> = { fragor: [], forbehall: [] }
+  for (const f of b.flags) {
+    const [label, glyph] = FLAG_KIND[f.kind]
+    out[FLAG_LIST[f.kind]].push({ sel: `f:${f.id}`, label, glyph, title: f.title, desc: f.desc, refs: f.refs })
+  }
+  for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs })
+  return out
+}
 
 /* ---------------------------------------------------------------- the reading receipt */
 

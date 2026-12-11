@@ -4,9 +4,9 @@ declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void; toBeNull(): void; toBeUndefined(): void }
 import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
-import type { Doc, Krav, Post, ProjectBundle } from '../types/bundle'
+import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, noSourceText, origin, readFacts, readHeadline,
+  anbudLists, assumedNote, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, noSourceText, origin, readFacts, readHeadline,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -32,9 +32,9 @@ describe('what exists', () => {
     expect(homePath(true)).toBe('/projekt')
     expect(homePath(false)).toBe('/')
   })
-  test('with the backend Inköpslista, Anbud and Inställningar are gone', () => {
-    for (const t of ['inkop', 'anbud', 'installningar']) { expect(tabShown(t, true)).toBe(false); expect(tabShown(t, false)).toBe(true) }
-    for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'mangder']) expect(tabShown(t, true)).toBe(true)
+  test('with the backend Inköpslista and Inställningar are gone, and Anbud shows', () => {
+    for (const t of ['inkop', 'installningar']) { expect(tabShown(t, true)).toBe(false); expect(tabShown(t, false)).toBe(true) }
+    for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'mangder', 'anbud']) expect(tabShown(t, true)).toBe(true)
   })
   test('with the backend no firm brand, search or connectors; the save status shows', () => {
     expect(shown(true)).toEqual({ firm: false, search: false, connectors: false, saveStatus: true })
@@ -100,6 +100,22 @@ describe('requirements', () => {
     expect(kravOpen(krav('kalkyl'), true)).toBe(true)
     expect(kravOpen(krav('kalkyl', ['1']), true)).toBe(false)
     expect(kravOpen(krav('info'), true)).toBe(false)
+  })
+})
+
+describe('Anbud', () => {
+  const flag = (id: string, kind: Flag['kind'], title: string): Flag => ({ id, kind, title, desc: '', refs: [ref], posts: [] })
+  const sels = (b: Pick<ProjectBundle, 'flags' | 'krav'>, live: boolean) => { const l = anbudLists(b, live); return { fragor: l.fragor.map((x) => x.sel), forbehall: l.forbehall.map((x) => x.sel) } }
+  test('missing and disagreeing are questions, a note is a reservation, by kind alone', () => {
+    // the words say the opposite of the kind: the kind decides
+    const flags = [flag('F1', 'saknas', 'Förbehåll: ritning saknas'), flag('F2', 'motstrid', 'Vi förutsätter 11 kW'), flag('F3', 'notering', 'Fråga beställaren om skyltning?')]
+    expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: ['f:F1', 'f:F2'], forbehall: ['f:F3'] })
+  })
+  test('a requirement is a question when it reads as one, with a linked post', () => {
+    const k = (id: string, status: Krav['status'], posts?: string[]): Krav => ({ ...krav(status, posts), id })
+    const b = { flags: [], krav: [k('K1', 'fraga', ['1.1']), k('K2', 'fraga'), k('K3', 'kalkyl', ['1.1']), k('K4', 'info')] }
+    expect(sels(b, true)).toEqual({ fragor: ['k:K1'], forbehall: [] })
+    expect(anbudLists(b, true).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [] })
   })
 })
 

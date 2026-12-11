@@ -31,13 +31,13 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
   )
 }
 
-/** Underlined source link ("E-BSK s. 13"). */
-export function RefLink({ r, onClick, stop }: { r: Ref; onClick: () => void; stop?: boolean }) {
+/** Underlined source link ("E-BSK s. 13"); label names it when the line has more than one source on a page. */
+export function RefLink({ r, label, onClick, stop }: { r: Ref; label?: string; onClick: () => void; stop?: boolean }) {
   const { doc } = useProject()
   return (
     <button type="button" className="b num" onClick={(e) => { if (stop) e.stopPropagation(); onClick() }}
       style={{ fontSize: 13, color: 'var(--ink-2)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.28)', textUnderlineOffset: 3, padding: '2px 3px' }}>
-      {refLabel(r, (d) => doc(d)?.short ?? d)}
+      {label ?? refLabel(r, (d) => doc(d)?.short ?? d)}
     </button>
   )
 }

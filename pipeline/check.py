@@ -30,7 +30,7 @@ def _build(ls, join_hyphen: bool):
     return text, owner, pos
 
 
-def resolve_quote(lines, page: int, quote: str):
+def resolve_quote(lines, page, quote: str):
     """Rects [x, y, w, h] of the quote on the 1-based page, or None; the same rules and arithmetic as refs.ts."""
     if not isinstance(page, int) or not 1 <= page <= len(lines) or not quote:
         return None
@@ -113,7 +113,8 @@ def hours(posts):
             h = 0.0
         elif p.get("unit") == "%":
             po = p.get("pctOf") or {}
-            base = sum(by_sec.get(s, 0) for s in po.get("secs") or []) + sum(by_nr.get(n, 0) for n in po.get("posts") or [])
+            base = (sum(by_sec.get(s, 0) for s in po.get("secs") or [])
+                    + sum(by_nr.get(n, 0) for n in po.get("posts") or []))
             h = base * (p.get("t") or 0)
         else:
             h = (p.get("q") or 0) * (p.get("t") or 0)
@@ -184,7 +185,8 @@ def build(draft, intake, lines, slug, added_at):
     bundle.setdefault("anbud", {"title": "Anbud", "docTitle": "", "recipient": "", "sections": [], "exports": []})
     bundle.setdefault("copy", {})
     bundle.setdefault("search", {"suggest": []})
-    unsourced = [{"kind": kind, "item": it.get("nr") or it.get("id"), "name": it.get("name") or it.get("title") or it.get("label")}
+    unsourced = [{"kind": kind, "item": it.get("nr") or it.get("id"),
+                  "name": it.get("name") or it.get("title") or it.get("label")}
                  for kind in ("posts", "flags", "krav", "checklist", "products") for it in bundle[kind]
                  if isinstance(it, dict) and not (it.get("refs") or it.get("qtyRefs"))]
     report = {"quotes": {**tally, "dropped": len(dropped)}, "dropped": dropped, "without_source": unsourced,

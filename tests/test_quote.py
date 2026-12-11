@@ -59,10 +59,10 @@ def test_port_matches_refs_ts():
     cs = cases()
     expected = js(cs)
     got = [resolve_quote(LINES, p, q) for p, q in cs]
-    for (p, q), want, mine in zip(cs, expected, got):
+    for (p, q), want, mine in zip(cs, expected, got, strict=True):
         assert (want is None) == (mine is None), (p, q, want, mine)
-        if want is not None:
+        if mine is not None:
             assert len(want) == len(mine), (p, q, want, mine)
-            for a, b in zip(want, mine):
-                assert all(abs(x - y) < 1e-9 for x, y in zip(a, b)), (p, q, want, mine)
+            for a, b in zip(want, mine, strict=True):
+                assert all(abs(x - y) < 1e-9 for x, y in zip(a, b, strict=True)), (p, q, want, mine)
     assert sum(r is not None for r in expected) > 300      # most cases resolve, so the comparison has teeth

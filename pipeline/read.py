@@ -1,7 +1,7 @@
 """Read (model): every request carries the whole tender; the answer is asked for in bounded pieces, so no answer has
 to fit a whole bundle inside the model's output limit. First the frame (project facts, documents, sections,
-quantity tables, and the outline that names every post), then the posts of each section in parallel, then the review as two parallel requests (flags and
-krav; checklist and products).
+quantity tables, and the outline that names every post), then the posts of each section in parallel, then the review
+as two parallel requests (flags and krav; checklist and products).
 
 Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
 run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pipeline import data_dir, load, save
@@ -92,7 +92,7 @@ def load_key() -> str:
 
 
 def price(model: str) -> dict:
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(UTC).date().isoformat()
     rows = [r for r in load(HERE / "model_prices.json")["prices"] if r["model"] == model and r["starts_on"] <= today]
     if not rows:
         raise Stop(f"no price for {model} in model_prices.json")
@@ -136,7 +136,7 @@ def tender_parts(intake: dict):
     return sent, kept
 
 
-def post(key: str, model: str, body: dict) -> dict:
+def post(key: str, model: str, body: dict) -> dict:  # pyright: ignore[reportReturnType]
     """One generateContent call; HTTP 429/5xx and network errors are retried three times."""
     data = json.dumps(body).encode()
     for attempt in range(4):
@@ -148,10 +148,10 @@ def post(key: str, model: str, body: dict) -> dict:
         except urllib.error.HTTPError as e:
             msg = e.read().decode(errors="ignore")[:400].replace(key, "***")
             if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
-                raise Stop(f"HTTP {e.code}: {msg}")
+                raise Stop(f"HTTP {e.code}: {msg}") from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             if attempt == 3:
-                raise Stop(f"network: {str(e).replace(key, '***')}")
+                raise Stop(f"network: {str(e).replace(key, '***')}") from None
         time.sleep(15 * (attempt + 1))
 
 
@@ -166,10 +166,9 @@ class Reader:
         self.lock = threading.Lock()
 
     def _spend(self, step: str, usd: float) -> None:
-        with self.lock:
-            with self.ledger.open("a") as f:
-                f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                    "run": str(self.run), "step": step, "usd": usd}) + "\n")
+        with self.lock, self.ledger.open("a") as f:
+            f.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"),
+                                "run": str(self.run), "step": step, "usd": usd}) + "\n")
 
     def spent(self) -> float:
         lines = self.ledger.read_text().splitlines() if self.ledger.is_file() else []
@@ -186,16 +185,17 @@ class Reader:
             self.key = load_key()
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
-        tail = extra + [{"text": label}]
+        tail = [*extra, {"text": label}]
         body = {"contents": [{"role": "user", "parts": self.head + self.sent + tail}], "generationConfig": gen}
         print(f"{step}: asking {self.model}", flush=True)
-        started, t0 = datetime.now(timezone.utc).isoformat(timespec="seconds"), time.time()
+        started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
         out = post(self.key, self.model, body)
         usage = out.get("usageMetadata") or {}
         cand = (out.get("candidates") or [{}])[0]
-        text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or [] if not p.get("thought"))
+        text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or []
+                       if not p.get("thought"))
         prompt, cached = int(usage.get("promptTokenCount") or 0), int(usage.get("cachedContentTokenCount") or 0)
         output = max(int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0),
                      int(usage.get("totalTokenCount") or 0) - prompt)

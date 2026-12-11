@@ -22,7 +22,14 @@ LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
 
 
+class Server(ThreadingHTTPServer):
+    store: Store
+    loopback: bool
+
+
 class Handler(BaseHTTPRequestHandler):
+    server: Server
+
     def send(self, status: int, body: bytes, ctype="application/json; charset=utf-8", headers=()):
         self.send_response(status)
         for k, v in [("Content-Type", ctype), ("Content-Length", str(len(body))), *headers]:
@@ -101,8 +108,8 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def server(store: Store, host="127.0.0.1", port=0) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer((host, port), Handler)
+def server(store: Store, host="127.0.0.1", port=0) -> Server:
+    srv = Server((host, port), Handler)
     srv.store, srv.loopback = store, host in ("127.0.0.1", "localhost")
     return srv
 
@@ -125,7 +132,7 @@ def main(argv=None):
         try:
             old = store.pin(*a.cmd[1:])
         except Invalid as e:
-            raise SystemExit(f"refused: {e}")
+            raise SystemExit(f"refused: {e}") from None
         print(f"{a.cmd[1]}: {old} -> {a.cmd[2]}")
         return
     srv = server(store, a.host, a.port)

@@ -4,8 +4,8 @@ Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF or DO
 (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier page is
 marked as a duplicate. Pages larger than A3 are drawings and get a label index: every short text run with a letter
 and a digit, with its position in percent of the page. Code only counts identical strings; what a label means is
-the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md); when it cannot lay a file out, the text
-is stacked on plain pages and the manifest marks the doc `approx`.
+the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md); when it cannot lay a file out,
+the text is stacked on plain pages and the manifest marks the doc `approx`.
 """
 import ctypes
 import hashlib
@@ -69,7 +69,7 @@ def guard(root: Path, manifest: Path) -> None:
 def _images(b: Path, doc: str, n: int, img: Image.Image) -> None:
     """b/pages/<doc>-<n>.webp as rendered, and its thumb."""
     img = img.convert("RGB")
-    thumb = img.resize((THUMB_PX, max(1, round(img.height * THUMB_PX / img.width))), Image.LANCZOS)
+    thumb = img.resize((THUMB_PX, max(1, round(img.height * THUMB_PX / img.width))), Image.Resampling.LANCZOS)
     for folder, im in (("pages", img), ("thumbs", thumb)):
         buf = io.BytesIO()
         im.save(buf, "WEBP", quality=80, method=4)
@@ -104,7 +104,7 @@ def _pdf_lines(tp, frame: _Frame):
 
     def flush():
         if box and "".join(text).strip():
-            out.append(frame.pct(*box) + ["".join(text)])
+            out.append([*frame.pct(*box), "".join(text)])
 
     for i in range(tp.count_chars()):
         ch = chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i) or 32)
@@ -272,7 +272,8 @@ def summary(data: dict) -> str:
     for f in data["files"]:
         pages = f["pages"]
         rows.append(f"{f.get('id', '--'):4} {f['kind']:9} pages {len(pages):3} drawings "
-                    f"{sum(1 for p in pages if p.get('drawing')):2} dup pages {sum(1 for p in pages if p.get('duplicate_of')):2}"
+                    f"{sum(1 for p in pages if p.get('drawing')):2} dup pages "
+                    f"{sum(1 for p in pages if p.get('duplicate_of')):2}"
                     f" chars {sum(len(p['text']) for p in pages):7}  {f['name']}"
                     + (f"  (same file as {f['duplicate_of']})" if f.get("duplicate_of") else ""))
     return "\n".join(rows)

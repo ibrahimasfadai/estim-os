@@ -2,11 +2,10 @@
 See api/README.md."""
 import json
 import math
-import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -89,7 +88,7 @@ def load(path: Path):
 
 
 def _row(t) -> dict:
-    c = dict(zip(COLS, t))
+    c = dict(zip(COLS, t, strict=True))
     c["value"], c["post"] = json.loads(c["value"]), json.loads(c["post"])
     return c
 
@@ -114,7 +113,7 @@ class Store:
     def finished(self, slug: str) -> list[str]:
         """Run ids of slug that have bundle.json and report.json, oldest first. A slug must be a folder in runs/."""
         d = self.runs / slug
-        if slug not in os.listdir(self.runs) or not d.is_dir():
+        if slug not in [r.name for r in self.runs.iterdir()] or not d.is_dir():
             return []
         return sorted(r.name for r in d.iterdir() if (r / "bundle.json").is_file() and (r / "report.json").is_file())
 
@@ -138,7 +137,7 @@ class Store:
 
     def projects(self) -> list[dict]:
         out = []
-        for slug in sorted(os.listdir(self.runs)):
+        for slug in sorted(r.name for r in self.runs.iterdir()):
             if run := self.pinned(slug):
                 d = self.runs / slug / run
                 meta, report = load(d / "bundle.json")["meta"], load(d / "report.json")
@@ -160,7 +159,7 @@ class Store:
             if c["kind"] == "override" and post is None:
                 raise Invalid(f"no post {c['key']} in {slug}/{run}")
             snap = {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
-            at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+            at = datetime.now(UTC).isoformat(timespec="milliseconds")
             value, snap = json.dumps(c["value"], ensure_ascii=False), json.dumps(snap, ensure_ascii=False)
             row = (c["id"], slug, run, at, c["kind"], c["key"], value, c["who"], snap)
             created = db.execute(INSERT, row).rowcount == 1

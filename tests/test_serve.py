@@ -12,8 +12,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from api import serve  # noqa: E402
-from pipeline import save  # noqa: E402
 from api.store import Store  # noqa: E402
+from pipeline import save  # noqa: E402
 
 OLD, NEW = "20260101-000000", "20260102-000000"
 POSTS = [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 14, "unit": "st", "t": 1.1, "lvl": "B", "refs": []},

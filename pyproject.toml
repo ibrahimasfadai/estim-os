@@ -1,0 +1,16 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["pipeline/docx_render", "app"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PTH"]
+ignore = ["RUF001", "RUF002", "RUF003"]    # Swedish text and typographic characters are on purpose
+
+[tool.pyright]
+include = ["api", "eval", "pipeline", "tests"]
+exclude = ["pipeline/docx_render"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+venvPath = "."
+venv = ".venv"

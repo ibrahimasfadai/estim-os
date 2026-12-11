@@ -1,6 +1,6 @@
 """Rerunning a finished run makes no model request and writes a byte-identical bundle.json. Gemini is replaced by
-canned answers, so the test spends nothing. The tender is invented: a DOCX and a PDF product sheet. ESTIM_DATA points
-at a scratch folder without a manifest, so the run also shows the defaults: runs/ and .env come from there."""
+canned answers, so the test spends nothing. The tender is invented: a DOCX and a PDF product sheet. ESTIM_DATA
+points at a scratch folder without a manifest, so the run also shows the defaults: runs/ and .env come from there."""
 import json
 import sys
 from pathlib import Path
@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT))
 from pipeline import read, run  # noqa: E402
 
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",
-        "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"}, {"d": "D1", "p": 1, "q": "står inte där"}]}
+        "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"},
+                 {"d": "D1", "p": 1, "q": "står inte där"}]}
 ANSWERS = {"nycklarna: meta": {"meta": {"name": "Test"}, "docs": [], "sections": [{"k": "1", "name": "Laddboxar"}],
                                "tables": [], "fill": []},
            '{"posts": [...]}': {"posts": [POST]},
@@ -24,7 +25,8 @@ def pdf(lines) -> bytes:
     """A one-page PDF with a text layer in Helvetica."""
     content = "BT /F1 11 Tf 72 770 Td 14 TL " + " ".join(f"({t}) '" for t in lines) + " ET"
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> "
+            "/Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"]
     out, at = b"%PDF-1.4\n", []
@@ -32,7 +34,8 @@ def pdf(lines) -> bytes:
         at.append(len(out))
         out += f"{i} 0 obj\n{o}\nendobj\n".encode()
     xref = len(out)
-    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{a:010d} 00000 n \n".encode() for a in at)
+    out += (f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+            + b"".join(f"{a:010d} 00000 n \n".encode() for a in at))
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
@@ -69,6 +72,6 @@ def test_rerun_makes_no_request(tmp_path, monkeypatch, capsys):
     assert len(calls) == 4                                  # frame, one section, two review requests
     bundle = (first / "bundle.json").read_bytes()
     assert [r["q"] for r in json.loads(bundle)["posts"][0]["refs"]] == ["14 st Hager Witty Pro laddboxar"]
-    second = run.main(args + ["--run-id", first.name])
+    second = run.main([*args, "--run-id", first.name])
     assert second == first and len(calls) == 4
     assert (second / "bundle.json").read_bytes() == bundle

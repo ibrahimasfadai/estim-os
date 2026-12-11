@@ -8,7 +8,7 @@ import argparse
 import shutil
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +21,7 @@ from pipeline.read import Reader, Stop, read  # noqa: E402
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def main(argv=None) -> Path:
@@ -46,7 +46,7 @@ def main(argv=None) -> Path:
     t0 = time.time()
     tender = a.tender.expanduser().resolve()
     guard(tender, a.keys.expanduser())
-    run_id = a.run_id or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    run_id = a.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     run = a.runs / a.slug / run_id
     settings = {"tender": str(tender), "model": a.model, "thinking": a.thinking, "mask_amounts": a.mask_amounts}
     if (run / "run.json").is_file():
@@ -58,7 +58,7 @@ def main(argv=None) -> Path:
         meta = {"slug": a.slug, "run_id": run_id, "created": now(), "settings": settings, "invocations": []}
         save(run / "run.json", meta)
     if a.fresh and (run / "calls").is_dir():
-        shutil.move(run / "calls", run / f"calls-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}")
+        shutil.move(run / "calls", run / f"calls-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}")
     did_intake = a.fresh or not (run / "intake.json").is_file()
     data = intake(tender, run, a.mask_amounts) if did_intake else load(run / "intake.json")
     if did_intake:
@@ -66,7 +66,7 @@ def main(argv=None) -> Path:
     reader = Reader(run, data, a.model, a.thinking, a.fresh, a.runs / "spend.jsonl", a.budget_usd)
 
     def log_invocation(outcome):
-        meta["invocations"].append({"started": datetime.fromtimestamp(t0, timezone.utc).isoformat(timespec="seconds"),
+        meta["invocations"].append({"started": datetime.fromtimestamp(t0, UTC).isoformat(timespec="seconds"),
                                     "seconds": round(time.time() - t0, 1), "intake": did_intake,
                                     "requests": reader.live, "outcome": outcome})
         save(run / "run.json", meta)
@@ -75,8 +75,9 @@ def main(argv=None) -> Path:
         draft = read(reader)
     except Stop as e:
         log_invocation(f"stopped: {e}")
-        raise SystemExit(f"stopped: {e}\nrerun with --run-id {run_id} to continue")
-    lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json") for f in data["files"] if f["kind"] in ("pdf", "docx")}
+        raise SystemExit(f"stopped: {e}\nrerun with --run-id {run_id} to continue") from None
+    lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json")
+             for f in data["files"] if f["kind"] in ("pdf", "docx")}
     bundle, checked = build(draft, data, lines, a.slug, meta["created"])
     save(run / "bundle.json", bundle)
     log_invocation("done")

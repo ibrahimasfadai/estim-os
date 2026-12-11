@@ -1,0 +1,35 @@
+{
+ "root": "invented",
+ "masked": false,
+ "files": [
+  {
+   "name": "Beskrivning.pdf",
+   "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+   "bytes": 0,
+   "id": "D1",
+   "kind": "pdf",
+   "pages": [
+    {
+     "p": 1,
+     "w": 595,
+     "h": 842,
+     "text": "6 st laddboxar monteras på vägg i garaget.\nLastbalansering ska ingå för samtliga laddplatser.\nBelysningen i garaget ska ses över.\nLaddplatserna ska skyltas enligt beställarens anvisning.\nEntreprenören ansvarar för att befintlig central\nkompletteras med jordfelsbrytare typ B.\nLaddplatsernas placering redovisas på ritning E-01.\nLaddboxarna ska klara 11 kW.\nVarje laddbox avsäkras för 22 kW.\nArbetet utförs i garage som är i drift."
+    },
+    {
+     "p": 2,
+     "w": 595,
+     "h": 842,
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "Plan garage.dwg",
+   "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+   "bytes": 0,
+   "id": "D2",
+   "kind": "unread",
+   "pages": []
+  }
+ ]
+}

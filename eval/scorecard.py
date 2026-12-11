@@ -30,6 +30,12 @@ them cite. A line is a doc, a page, the line's place on the page and its text, a
 the lines of its original; the quotes are found again from each run's bundle and its own lines as for the known
 misses. With one run this row says 1 run. It is not compared with the baseline either.
 
+For each line whose quantity quotes a page of a drawing, code counts the label the quote names, with the label
+index intake stored for the page: a quote names a label when each of its words is that one label. It prints how many
+such lines there are, on how many code counts every page, and on how many of those its count differs from the line's
+quantity; after the table it lists those lines, and for each offer row whose count is off the count code gets for its
+posts. None of these is compared with the baseline.
+
 --check compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
 dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts off". It exits 1 when
 a job has no finished run, has a key and no labels for it as it is now, a count has no baseline or is above it, or the
@@ -90,6 +96,35 @@ def entry_lines(run: Path) -> set:
     return {(d, p, i, lines[d][p - 1][i][4]) for (d, p), u in used.items() for i in u}
 
 
+def label_index(run: Path) -> dict:
+    """{(doc, page): {label: [[x, y], ...]}} of each drawing page, as intake stored it. A page whose text is drawn as
+    curves has no label."""
+    intake = json.loads((run / "intake.json").read_text())
+    return {(f["id"], pg["p"]): pg.get("labels") or {} for f in intake["files"] if f.get("id")
+            for pg in f["pages"] if pg.get("drawing")}
+
+
+def drawing_counts(post: dict, index: dict, dup: dict) -> dict:
+    """The drawing pages the line's quantity quotes, {(doc, page): {label: hits}}, a duplicate page as its original. A
+    quote names a label when each of its words is that one label of the page's index. A page where no quote names one
+    is empty: code has no count there. The rules of countOf in app/src/lib/marks.ts."""
+    out = {}
+    for r in post.get("qtyRefs") or []:
+        key = dup.get((r["d"], r["p"]), (r["d"], r["p"]))
+        if key not in index:
+            continue
+        found = out.setdefault(key, {})
+        words = set(str(r.get("q") or "").split())
+        if len(words) == 1 and (w := words.pop()) in index[key]:
+            found[w] = len(index[key][w])
+    return out
+
+
+def code_count(sheets: dict) -> int | None:
+    """What code counts over every page, or None when it has no count on one of them."""
+    return sum(sum(s.values()) for s in sheets.values()) if sheets and all(sheets.values()) else None
+
+
 def known_misses(run: Path, bundle: dict, misses: list) -> list:
     """The state of each miss on the run: cited, open, silent or no place."""
     docs = bundle["docs"]
@@ -130,9 +165,9 @@ def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
     return rows, posts, hashlib.sha256(json.dumps([rows, posts], ensure_ascii=False).encode()).hexdigest()
 
 
-def offer_rows(key: dict, trials: list, posts: list) -> dict:
+def offer_rows(key: dict, trials: list, posts: list) -> tuple[dict, list]:
     """Per group of the key's rows that are not overhead (None when it has none), in key order: the counts named in
-    OFFER."""
+    OFFER. And the rows whose count is off, as (group, row, the post numbers both trials give it)."""
     named = [{r["id"]: sorted(r["posts"]) for r in t} for t in trials]
     by_nr = {p["nr"]: p for p in posts}
     groups, same = {}, {}
@@ -148,12 +183,15 @@ def offer_rows(key: dict, trials: list, posts: list) -> dict:
             continue
         if ("count" in row and row.get("unit") == "st" and all(f == found[0] for f in found)
                 and all(by_nr[nr]["unit"] == "st" and by_nr[nr]["q"] is not None for nr in found[0])):
-            same.setdefault((row.get("group"), tuple(found[0])), []).append(row["count"])
-    for (g, nrs), counts in same.items():
+            same.setdefault((row.get("group"), tuple(found[0])), []).append(row)
+    off = []
+    for (g, nrs), rows in same.items():
         qs = [by_nr[nr]["q"] for nr in nrs]
-        if sum(counts) != sum(qs):
-            groups[g]["offer counts off"] += sum(c != sum(qs) and any(q != c for q in qs) for c in counts)
-    return groups
+        if sum(r["count"] for r in rows) != sum(qs):
+            off += [(g, r, nrs) for r in rows if r["count"] != sum(qs) and any(q != r["count"] for q in qs)]
+    for g, _, _ in off:
+        groups[g]["offer counts off"] += 1
+    return groups, off
 
 
 def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> bool:
@@ -207,7 +245,7 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
-    cols, rows, counts, unlabelled = [], {}, {}, {}
+    cols, rows, counts, unlabelled, lists = [], {}, {}, {}, []
 
     def put(label, j, value):
         rows.setdefault(label, [""] * len(jobs))[j] = value
@@ -236,6 +274,16 @@ def main(argv=None):
             put("entry lines all runs cite, of any", j,
                 f"{len(set.intersection(*cites))} of {len(set.union(*cites))}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"]}
+        index, dup = label_index(run), duplicates(bundle)
+        drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p, index, dup))}
+        code = {nr: code_count(s) for nr, (_, s) in drawn.items()}
+        differ = [f"{nr} code {code[nr]}, result {p['q']}" for nr, (p, _) in drawn.items()
+                  if code[nr] is not None and code[nr] != p["q"]]
+        put("drawing lines", j, str(len(drawn)))
+        put("drawing lines code counts", j, str(sum(c is not None for c in code.values())))
+        put("drawing lines code differs", j, str(len(differ)))
+        lists.append(f"{slug}: drawing lines where code's count differs from the result's: "
+                     + ("; ".join(differ) or "none"))
         if misses is not None:
             mine = [m for m in misses if m["slug"] == slug]
             states = known_misses(run, bundle, mine)
@@ -255,8 +303,16 @@ def main(argv=None):
             put("offer rows", j, f"{len(sent)}, not labelled")
             unlabelled[slug] = run.name
             continue
-        groups = offer_rows(key, labels["trials"], bundle["posts"])
+        groups, off = offer_rows(key, labels["trials"], bundle["posts"])
         group, best = min(groups.items(), key=lambda g: g[1]["offer rows missing"])
+        q = {p["nr"]: p["q"] for p in bundle["posts"]}
+        for _, row, nrs in (o for o in off if o[0] == group):
+            got = [n for nr in nrs if (n := code.get(nr)) is not None]
+            c, result = sum(got) if len(got) == len(nrs) else None, sum(q[nr] for nr in nrs)
+            says = ("code has no count" if c is None else f"code {c} agrees with the offer" if c == row["count"] else
+                    f"code {c} agrees with the result" if c == result else f"code {c} agrees with neither")
+            lists.append(f"{slug}: offer row {row['id']} off: offer {row['count']}, result {result} "
+                         f"({', '.join(nrs)}), {says}")
         for name, n in best.items():
             put(name, j, str(n) if group is None else f"{n} ({group})")
         counts[slug]["offer rows missing"] = best["offer rows missing"]
@@ -266,6 +322,7 @@ def main(argv=None):
     print(" " * width + "  " + "  ".join(c.ljust(w) for c, w in zip(cols, cw, strict=True)))
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
+    print("", *lists, sep="\n")
     if a.check and not check(jobs, counts, unlabelled, a):
         sys.exit(1)
 

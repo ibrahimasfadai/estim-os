@@ -1,0 +1,83 @@
+{
+ "root": "invented",
+ "masked": false,
+ "files": [
+  {
+   "name": "E-10 Belysning.pdf",
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "bytes": 0,
+   "id": "D1",
+   "kind": "pdf",
+   "pages": [
+    {
+     "p": 1,
+     "w": 2384,
+     "h": 1684,
+     "text": "A1 ARMATUR INFÄLLD LED\nA2 ARMATUR PENDLAD\nA1\nA1\nA1\nA1\nA2\nA2\nPLAN 1 BELYSNING",
+     "drawing": true,
+     "labels": {
+      "A1": [
+       [
+        20,
+        30
+       ],
+       [
+        35,
+        30
+       ],
+       [
+        20,
+        50
+       ],
+       [
+        35,
+        50
+       ]
+      ],
+      "A2": [
+       [
+        60,
+        35
+       ],
+       [
+        72,
+        35
+       ]
+      ]
+     }
+    },
+    {
+     "p": 2,
+     "w": 2384,
+     "h": 1684,
+     "text": "A1 ARMATUR INFÄLLD LED\nA1\nA1\nA1\nPLAN 2 BELYSNING",
+     "drawing": true,
+     "labels": {
+      "A1": [
+       [
+        25,
+        40
+       ],
+       [
+        45,
+        40
+       ],
+       [
+        65,
+        40
+       ]
+      ]
+     }
+    },
+    {
+     "p": 3,
+     "w": 2384,
+     "h": 1684,
+     "text": "PLAN 3 BELYSNING",
+     "drawing": true,
+     "labels": {}
+    }
+   ]
+  }
+ ]
+}

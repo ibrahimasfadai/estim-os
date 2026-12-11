@@ -4,10 +4,19 @@ on: pull_request
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read    # the secret scan lists the commits of the pull request
     env:
       ESTIM_DATA: /tmp/estim-data-empty    # no private data and no key here
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # the secret scan reads every commit of the pull request
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7    # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false    # the job only reads; a finding fails the step and is in its log
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -18,8 +27,12 @@ jobs:
       - run: ./setup
       - run: bunx playwright install-deps chromium
         working-directory: app
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/pyright
       - run: .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
       - run: bun run typecheck
+        working-directory: app
+      - run: bun run lint
         working-directory: app
       - run: bun run test
         working-directory: app

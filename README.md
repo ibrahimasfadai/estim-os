@@ -11,7 +11,7 @@ estimator's changes. The app shows the result and every source.
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `typecheck.py`, `jobs.json` |
+| `eval/` | `scorecard.py`, `typecheck.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `.github/workflows/check.yml` | the check on every pull request |
@@ -33,7 +33,7 @@ to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 51
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 
 ```
-.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/hagadalsskolan-uppsala/tender hagadalsskolan-uppsala
+.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/<slug>/tender <slug>
 ```
 
 It writes `$ESTIM_DATA/runs/<slug>/<run_id>/`. Repeat it with `--run-id <run_id>` to continue a stopped run; a
@@ -48,6 +48,7 @@ never in this repository:
 | --- | --- | --- |
 | `projects/<slug>/tender/` | you | `pipeline/run.py` |
 | `projects/<slug>/estimate/` (answer keys) | you | `eval/scorecard.py` only |
+| `eval/jobs.json`, `eval/baseline.json` | you | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with `GEMINI_API_KEY` | you | `pipeline/read.py`, when the variable is not set in the environment |
 | `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
@@ -69,9 +70,14 @@ and `eval/typecheck.py` checks bundles against it with the app's `tsc`.
 Every pull request runs `.github/workflows/check.yml` with no private data and no key. The same commands, locally:
 
 ```
+.venv/bin/ruff check . && .venv/bin/pyright
 .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
-cd app && bun run typecheck && bun run test && bun run validate && bun run e2e:live
+cd app && bun run typecheck && bun run lint && bun run test && bun run validate && bun run e2e:live
 ```
+
+The check also scans every commit of the pull request for secrets.
+
+`main` is protected on GitHub: it changes only through a pull request whose check is green.
 
 The Python tests build their own invented tenders. `e2e:live` starts its own API on the invented runs in
 `app/e2e-live/runs`.
@@ -79,10 +85,14 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 ## Evaluate
 
 ```
-.venv/bin/python -I eval/scorecard.py
+.venv/bin/python -I eval/scorecard.py --check
 .venv/bin/python -I eval/typecheck.py ~/estim-os-data/runs/<slug>/<run_id>/bundle.json
 ```
 
-`eval/scorecard.py` prints one table over the latest run of each job in `eval/jobs.json`, whose paths are relative
-to `$ESTIM_DATA`. For Hågadalsskolan it compares the luminaire counts per designation with the firm's offer, which
-it parses when it runs. Only the scorecard reads an answer key.
+`eval/scorecard.py` prints one table over the latest run of each test tender. The list of test tenders and the
+baseline are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. For a tender with an offer it
+compares the luminaire counts per designation with the firm's offer, which it parses when it runs. Only the
+scorecard reads an answer key.
+
+With `--check` it exits non-zero when a count is worse than in the baseline, or when a test tender has no finished
+run. It needs the private data, so it runs on your machine and not in the check on the pull request.

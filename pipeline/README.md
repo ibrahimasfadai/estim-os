@@ -8,8 +8,8 @@ in bounded pieces. Code verifies every quote and gives it a position on the page
 From the repository root:
 
 ```
-.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/hagadalsskolan-uppsala/tender hagadalsskolan-uppsala
-.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/brf-karolinagarden/tender brf-karolinagarden --mask-amounts
+.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/<slug>/tender <slug>
+.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/<slug>/tender <slug> --mask-amounts
 ```
 
 Each command starts a new run in `$ESTIM_DATA/runs/<slug>/<run_id>/` (`--runs` sets another folder). To continue a
@@ -17,7 +17,7 @@ stopped run, or to rerun a finished one, repeat the same command with `--run-id 
 exists is not asked again, so a finished run makes no model request and writes the same `bundle.json`. Add `--fresh`
 to redo intake and ask every step again. The old records move to `calls-<time>/`.
 
-`--mask-amounts` is for evaluation on `brf-karolinagarden` only. Its input document carries the firm's own prices.
+`--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices.
 
 The key is `GEMINI_API_KEY` from the environment or from `$ESTIM_DATA/.env` (never in git). Every request appends
 its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.

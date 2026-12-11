@@ -11,12 +11,12 @@ from pipeline.intake import intake  # noqa: E402
 LEGEND = ["FORKLARING", "Brandslackare, handbrandslackare 6 kg pulver", "Utrymningsplan, monteras vid entre",
           "Brandlarmsknapp, monteras 1,5 m over golv", "Efterlysande skylt, nodutgang", "Brandcellsgrans EI 30",
           "Dorrar med dorrstangare", "Dorrar med dorrhallarmagnet"]
-PLAN_1 = [(300, 500, 900, 700), (300, 500, 300, 350), (600, 500, 300, 350), (900, 850, 300, 350)]
-PLAN_3 = [(500, 300, 700, 1000), (700, 1300, 300, 200)]
+Plan = list[tuple[int, int, int, int]]
+PLAN_1: Plan = [(300, 500, 900, 700), (300, 500, 300, 350), (600, 500, 300, 350), (900, 850, 300, 350)]
+PLAN_3: Plan = [(500, 300, 700, 1000), (700, 1300, 300, 200)]
 
 
-def pdf(sheets) -> bytes:
-    """A PDF of A1 sheets, each the legend top right and its plan as rectangles drawn with a thick line."""
+def a1_pdf(sheets: list[Plan]) -> bytes:
     n = len(sheets)
     objs = ["<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [" + " ".join(f"{4 + 2 * i} 0 R" for i in range(n)) + f"] /Count {n} >>",
@@ -37,12 +37,11 @@ def pdf(sheets) -> bytes:
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
-def copies(tmp_path, files):
-    """Intake of a tender holding files, {name: sheets}: each page as 'D1 p2' with the page it copies, or None."""
+def copies(tmp_path: Path, files: dict[str, list[Plan]]) -> dict[str, str | None]:
     tender = tmp_path / "tender"
     tender.mkdir()
     for name, sheets in files.items():
-        (tender / name).write_bytes(pdf(sheets))
+        (tender / name).write_bytes(a1_pdf(sheets))
     data = intake(tender, tmp_path / "run", False)
     return {f"{f['id']} p{pg['p']}": pg.get("duplicate_of") for f in data["files"] for pg in f["pages"]}
 

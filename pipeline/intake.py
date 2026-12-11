@@ -24,7 +24,7 @@ A3_LONG_SIDE_PT = 1191
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
 AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)")
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
-SAME_PX, SAME_GREY = 256, 32                         # a copy drawn this wide differs by at most this grey anywhere
+COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
 
 
@@ -211,13 +211,11 @@ def docx_pages(path: Path, doc: str, b: Path):
     return pages, lines, approx
 
 
-def _looks_same(b: Path, a: tuple, o: tuple) -> bool:
-    """Whether pages a and o, (doc, page), look the same drawn SAME_PX wide. Two sheets of a drawing set can share
-    all their text, the legend, and still be different drawings."""
-    ims = [Image.open(b / "pages" / f"{d}-{p}.webp").convert("L") for d, p in (a, o)]
-    size = (SAME_PX, max(1, round(ims[0].height * SAME_PX / ims[0].width)))
+def _looks_same(b: Path, page: tuple[str, int], earlier: tuple[str, int]) -> bool:
+    ims = [Image.open(b / "pages" / f"{d}-{p}.webp").convert("L") for d, p in (page, earlier)]
+    size = (COPY_CHECK_PX, max(1, round(ims[0].height * COPY_CHECK_PX / ims[0].width)))
     small = [im.resize(size, Image.Resampling.BOX) for im in ims]
-    return not any(ImageChops.difference(*small).histogram()[SAME_GREY + 1:])
+    return not any(ImageChops.difference(*small).histogram()[COPY_MAX_GREY + 1:])
 
 
 # ---- the folder ----

@@ -2,6 +2,7 @@
 Firestore, the metadata server, Vertex AI and GitHub answer through urlopen, so no test reaches the network. Limits are
 set in worst costs of the test's request, WORST, so no test names an amount."""
 import base64
+import contextlib
 import email.message
 import hashlib
 import io
@@ -33,7 +34,19 @@ RATE = 2                                                  # kronor per dollar he
 WORST = RATE * (PROMPT * PRICE["input"] + MOST * PRICE["output"]) / 1e6               # in kronor
 BODY = {"contents": [{"role": "user", "parts": [{"text": "TENDER-TEXT-THAT-STAYS-WITH-THE-MODEL"}]}],
         "generationConfig": {"maxOutputTokens": MOST}}
+SMALL = BODY | {"generationConfig": {"maxOutputTokens": MOST // 10}}   # its worst case is a quarter of WORST
 TODAY = "projects/p/databases/ai-gateway/documents/days/2026-12-12"
+MONTH = "projects/p/databases/ai-gateway/documents/months/2026-12"
+LONGEST = timedelta(minutes=30)       # Cloud Run ends a request 30 minutes after it starts (golive.sh: --timeout 1800)
+
+
+class Stopped(Exception):
+    """The handler stops after its hold and before its count, as when the caller goes away and the instance is
+    stopped."""
+
+
+def stops(body):
+    raise Stopped
 
 
 def usage(answer: int, prompt: int = PROMPT, cached: int = 0, thinking: int = 0) -> dict:
@@ -85,6 +98,41 @@ def owner(d: serve.Gateway, method: str, path: str, key: str = "owner-key") -> s
 
 def kept(cloud: Cloud, doc: str = TODAY) -> dict:
     return {k: serve.decode(v) for k, v in cloud.docs.get(doc, {}).items()}
+
+
+def lines(cloud: Cloud) -> dict[str, dict]:
+    """Each request's line, by its step."""
+    return {line["step"]: line for line in (kept(cloud, n) for n in cloud.docs if "/lines/" in n)}
+
+
+def counted(cloud: Cloud, doc: str = TODAY) -> float:
+    """What the counts hold against a limit: spent plus room held for requests under way."""
+    return kept(cloud, doc).get("spent", 0.0) + kept(cloud, doc).get("held", 0.0)
+
+
+def dead_hold(cloud: Cloud, d: serve.Gateway) -> None:
+    """A request whose handler stops after its hold and before its count, at the gateway's clock."""
+    answer, cloud.model = cloud.model, stops
+    with pytest.raises(Stopped):
+        ask(d, step="dead")
+    cloud.model = answer
+
+
+@contextlib.contextmanager
+def store_down_after_one_write(cloud: Cloud, monkeypatch):
+    """Firestore takes one more write and fails every later one."""
+    handle, writes = cloud.handle, []
+
+    def down(method, url, body):
+        if url.endswith(":commit"):
+            writes.append(url)
+            if len(writes) > 1:
+                return 500, {"error": {"code": 500, "status": "INTERNAL"}}
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", down)
+    yield
+    monkeypatch.setattr(cloud, "handle", handle)
 
 
 def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep, files: dict | None = None) -> tuple[read.Vertex, list]:
@@ -149,15 +197,26 @@ def side_by_side_posts(vertex: read.Vertex, body: dict, n: int) -> list:
 
 
 def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int) -> list:
-    """n readers ask gateway d at once. The model holds each answer until a reader is told to wait, so the holds of the
-    first requests are in place when the others ask. What each reader got, an answer or its Stop."""
+    """n readers ask gateway d at once. Firestore answers each reader's first read of today's counts only when all n
+    have asked for it, so all decide on the same counts. The model holds each answer until a reader is told to wait, so
+    the holds of the first requests are in place when the others ask. What each reader got, an answer or its Stop."""
     gate, got, used = threading.Event(), [], []
+    together, arrived, handle = threading.Barrier(n), set(), cloud.handle
     answer = cloud.model
 
+    def arriving(method, url, body):
+        if method == "GET" and url.endswith(TODAY) and threading.get_ident() not in arrived:
+            arrived.add(threading.get_ident())
+            with contextlib.suppress(threading.BrokenBarrierError):
+                together.wait(5)
+        return handle(method, url, body)
+
     def held(body):
-        used.append(kept(cloud)["used"])
+        used.append(counted(cloud))
         gate.wait(5)
         return answer(body)
+
+    monkeypatch.setattr(cloud, "handle", arriving)
 
     def wait(seconds):
         assert seconds == serve.WAIT
@@ -232,6 +291,105 @@ def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(clo
     with pytest.raises(read.Stop) as stopped:
         vertex.post(BODY, "posts-1")
     assert sum(slept) == read.WAITING and "a hold may be stuck" in str(stopped.value)
+
+
+def test_a_hold_whose_request_never_settled_stops_making_callers_wait_after_the_lapse_time(cloud):
+    """A request whose handler stopped after its hold and before its count leaves room that no request holds. While that
+    request could still be under way, a request that does not fit beside its hold waits. After that the hold makes no
+    one wait: a request that does not fit beside what is spent is refused, and one that fits is answered."""
+    clock = Clock()
+    d = gateway(day=1.5, clock=clock)
+    dead_hold(cloud, d)
+    clock.at = NOON + LONGEST - timedelta(seconds=1)
+    status, headers, _ = ask(d)
+    assert status == 429 and headers.get("Retry-After") == str(serve.WAIT)
+    clock.at = NOON + LONGEST
+    status, headers, _ = ask(d)
+    assert status == 429 and headers.get("X-AI-Gateway") == "refused"
+    assert ask(d, body=SMALL)[0] == 200
+
+
+def test_a_lapsed_hold_is_then_counted_as_spent_at_its_worst_case_and_its_line_says_it_lapsed(cloud):
+    """A request that may have reached Vertex AI and was never counted is counted at its worst case once its hold
+    lapses, so the count is never under the bill. Its line says that it lapsed, so the day can be set against the bill
+    line by line: the lines add up to what is spent."""
+    clock = Clock()
+    d = gateway(clock=clock)
+    dead_hold(cloud, d)
+    clock.at = NOON + LONGEST
+    assert ask(d, step="next")[0] == 200
+    for doc in (TODAY, MONTH):
+        assert kept(cloud, doc)["spent"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud, doc))
+    dead, after = lines(cloud)["dead"], lines(cloud)["next"]
+    assert dead["lapsed"] is True and dead["kr"] == pytest.approx(WORST) and dead["at"] == NOON.isoformat()
+    assert "lapsed" not in after and sum(x["kr"] for x in lines(cloud).values()) == pytest.approx(kept(cloud)["spent"])
+    assert "held for requests" not in owner(d, "GET", "/")[2].decode()
+
+
+def test_a_request_answered_after_its_hold_lapsed_is_counted_once(cloud):
+    """A request whose answer comes after its hold lapsed was counted at its worst case when it lapsed. Its answer still
+    reaches the caller, and the count does not take it again."""
+    clock = Clock()
+    d = gateway(clock=clock)
+    answer = cloud.model
+
+    def late(body):
+        cloud.model = answer
+        clock.at = NOON + LONGEST
+        assert ask(d, step="next")[0] == 200
+        return answer(body)
+
+    cloud.model = late
+    status, _, got = ask(d, step="late")
+    assert status == 200 and json.loads(got)["usageMetadata"] == usage(100)
+    assert kept(cloud)["spent"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud))
+    assert {step: bool(x.get("lapsed")) for step, x in lines(cloud).items()} == {"late": True, "next": False}
+
+
+@pytest.mark.parametrize("told", ["wait", "refused"])
+def test_a_failed_give_back_leaves_no_room_held(cloud, monkeypatch, told):
+    """A request told to wait, or refused, never reached Vertex AI. When the store fails after its first write, no room
+    stays held for it: the next request that fits beside what is spent is answered, and the page shows nothing held."""
+    d, got = gateway(day=1.5 if told == "wait" else 1.2), []
+    answer = cloud.model
+
+    def second():
+        with store_down_after_one_write(cloud, monkeypatch):
+            try:
+                got.append(ask(d, step="second")[0])
+            except serve.StoreError:              # the AI gateway's server answers this with 503
+                got.append(503)
+
+    def under_way(body):
+        cloud.model = answer
+        second()
+        return answer(body)
+
+    if told == "wait":                            # asked while the first request is under way
+        cloud.model = under_way
+        assert ask(d, step="first")[0] == 200
+    else:                                         # asked when it no longer fits beside what the first spent
+        assert ask(d, step="first")[0] == 200
+        second()
+        owner(d, "POST", "/raise")
+    assert ask(d, step="third")[0] == 200
+    assert "held for requests" not in owner(d, "GET", "/")[2].decode() and got == [429]
+
+
+def test_side_by_side_requests_still_cannot_both_pass_a_limit_when_they_find_a_lapsed_hold(cloud, monkeypatch):
+    """Four readers ask at once, after a hold has lapsed, with room for one worst case at a time. However many find the
+    lapsed hold, it is counted once. Each request holds only on counts that no other request changed since it read
+    them, so no two pass the limit together: three are answered one after another, and the last no longer fits beside
+    what is spent and is refused."""
+    clock = Clock()
+    d = gateway(day=2.6, clock=clock)
+    dead_hold(cloud, d)
+    clock.at = NOON + LONGEST
+    got = side_by_side(cloud, d, monkeypatch, 4)
+    assert sum(isinstance(g, dict) for g in got) == 3
+    assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
+    assert [step for step, x in lines(cloud).items() if x.get("lapsed")] == ["dead"]
+    assert kept(cloud)["spent"] == pytest.approx(WORST + 3 * WORST / 4) == pytest.approx(counted(cloud))
 
 
 def test_each_kind_of_token_is_counted_at_its_own_price(cloud):

@@ -163,7 +163,7 @@ def test_a_line_that_asks_its_own_price_is_work_that_a_post_takes(world, monkeyp
     """A line that asks its own price for a work, a unit price or an option, is listed as that work and not as a term,
     so a post takes it or the frame says why none does, and with neither it is open. Listed as a term, two of nine
     unit prices of a tender with an AF got neither a post nor a reason."""
-    unit_price = {"text": "Lämna à-pris för elförberedelse för diskmaskin", "cat": "arbete",
+    unit_price = {"text": "Lämna à-pris för en extra laddplats", "cat": "arbete",
                   "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}]}
     monkeypatch.setitem(ANSWERS, "krav", (ANSWERS["krav"][0], {"krav": [*KRAV, unit_price]}))
     first = run.main(world["args"])
@@ -172,7 +172,7 @@ def test_a_line_that_asks_its_own_price_is_work_that_a_post_takes(world, monkeyp
             "option, är raden arbete eller material och inte villkor.") in asked
     b = json.loads((first / "bundle.json").read_text())
     assert [(k["text"], k["status"]) for k in b["krav"] if k["text"].startswith("Lämna")] == [
-        ("Lämna à-pris för elförberedelse för diskmaskin", "fraga")]
+        ("Lämna à-pris för en extra laddplats", "fraga")]
 
 
 def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):

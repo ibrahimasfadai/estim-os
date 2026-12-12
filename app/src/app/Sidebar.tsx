@@ -4,7 +4,9 @@ import { useLocation, useNavigate } from 'react-router'
 import { Building2, FilePlus, FileText, PanelLeft } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useUpload } from './upload'
+import { useReadings } from './readings'
+import { useNarrow } from './ui'
+import { PHASE, phaseOf } from './reading'
 import { useBundles } from './data'
 import { projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
@@ -18,11 +20,13 @@ export default function Sidebar() {
   const loc = useLocation()
   const w = where(loc.pathname)
   const added = useStore((s) => s.added)
-  const queued = useStore((s) => s.queued)
+  const readings = useReadings((s) => s.list)
+  const sending = useReadings((s) => s.sending)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const bundles = useBundles(added)
-  const full = !collapsed
+  const narrow = useNarrow()
+  const full = !collapsed && !narrow
   const openId = w.kind === 'project' ? w.id : null
 
   const item = (on: boolean): CSSProperties => ({
@@ -30,8 +34,10 @@ export default function Sidebar() {
     padding: full ? '0 12px' : 0, justifyContent: full ? 'flex-start' : 'center',
     background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)', transition: 'background .12s',
   })
-  const newProject = () => { useUpload.getState().setPending(null); nav('/nytt') }
-  const onNew = w.kind === 'upload' || w.kind === 'reading'
+  const newProject = () => nav('/nytt')
+  const onNew = w.kind === 'upload'
+  const waiting = [...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[s.failed === null ? 'uploading' : 'upload-failed'].short })),
+    ...readings.filter((r) => !sending[r.id]).map((r) => ({ id: r.id, name: r.name, short: PHASE[phaseOf(r.reading)].short }))]
 
   return (
     <nav aria-label="Huvudmeny" className="tabs" style={{
@@ -62,7 +68,7 @@ export default function Sidebar() {
       )}
       <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Aktiva projekt" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Aktiva projekt'}>
         <FileText size={17} strokeWidth={SW} />
-        {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + queued.length}</span></>}
+        {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + waiting.length}</span></>}
       </button>
       {screenShown('upload') && (
         <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
@@ -70,10 +76,22 @@ export default function Sidebar() {
         </button>
       )}
 
-      {full && (added.length > 0 || queued.length > 0) && (
+      {full && (added.length > 0 || waiting.length > 0) && (
         <>
           <div style={{ height: 1, background: 'var(--head)', margin: '12px 10px 0', flex: 'none' }} />
           <div style={{ padding: '14px 12px 6px', fontSize: 13, color: 'var(--ink-2)', flex: 'none' }}>Senaste projekt</div>
+          {waiting.map((q) => {
+            const open = openId === q.id
+            return (
+              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(`/p/${q.id}/oversikt`)} aria-current={open ? 'true' : undefined}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 46, padding: '4px 12px', borderRadius: 14, color: 'var(--ink)', flex: 'none' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{q.name}</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)', marginTop: 1 }}><StatusGlyph kind="ring" size={9} />{q.short}</span>
+                </span>
+              </button>
+            )
+          })}
           {added.map((id) => {
             const b = bundles[id]
             const open = openId === id
@@ -90,18 +108,6 @@ export default function Sidebar() {
                 </button>
                 {open && <ProjectNav id={id} />}
               </div>
-            )
-          })}
-          {queued.map((q) => {
-            const open = openId === q.id
-            return (
-              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(`/p/${q.id}/oversikt`)} aria-current={open ? 'true' : undefined}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 46, padding: '4px 12px', borderRadius: 14, color: 'var(--ink)', flex: 'none' }}>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{q.name}</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)', marginTop: 1 }}><StatusGlyph kind="ring" size={9} />I kö</span>
-                </span>
-              </button>
             )
           })}
         </>

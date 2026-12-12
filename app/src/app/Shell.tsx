@@ -4,7 +4,6 @@ import { Outlet, useLocation, useNavigate } from 'react-router'
 import { installReset } from '../state/store'
 import Sidebar from './Sidebar'
 import Header from './Header'
-import { useUpload } from './upload'
 import { useShellUi } from './ui'
 import { where } from './nav'
 import { SHOW } from '../lib/truth'
@@ -14,7 +13,6 @@ export default function Shell() {
   const loc = useLocation()
 
   useEffect(() => installReset((p) => {
-    useUpload.getState().setPending(null)
     useShellUi.getState().setSearch(false)
     navigate(p, { replace: true })
   }), [navigate])

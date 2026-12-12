@@ -1,14 +1,13 @@
 // Owner: U1. Layout: tab content (main) + Källpanel with splitter. Tabs are fixed file paths.
 import { useEffect } from 'react'
-import { useNavigate, useParams, Navigate } from 'react-router'
+import { useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
-import { useStore } from '../state/store'
-import { fmtDate } from '../lib/format'
-import { filesWord } from '../app/upload'
+import { useReadingOf, useReadings } from '../app/readings'
+import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
 import Moment from './tabs/Moment'
 import Installningar from './tabs/Installningar'
@@ -25,7 +24,8 @@ export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
   const { id, tab } = useParams()
-  const queued = useStore((s) => s.queued.find((q) => q.id === id))
+  const loaded = useReadings((s) => s.loaded)
+  const reading = useReadingOf(id)
   const searchOpen = useShellUi((s) => s.searchOpen)
   const setSearch = useShellUi((s) => s.setSearch)
   const exportOpen = useShellUi((s) => s.exportOpen)
@@ -33,8 +33,9 @@ export default function ProjectShell() {
   const setPeek = useShellUi((s) => s.setPanelPeek)
   // an empty panel opened from the header belongs to Moment and Mängdunderlag only
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
-  if (queued) return <QueuedCard id={queued.id} name={queued.name} files={queued.files} at={queued.at} />
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
+  if (!loaded) return <Skeleton />
+  if (reading) return <Reading slug={id} />
   if (!tab || !(tab in TABS) || !tabShown(tab)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (
@@ -59,33 +60,6 @@ function Skeleton() {
         <div className="card soft" style={{ padding: '28px 32px', height: 260 }}>{bar('50%', 14)}{bar('35%', 48, 24)}{bar('80%', 10, 36)}</div>
       </div>
       <div className="card soft" style={{ padding: '24px 28px', marginTop: 20, maxWidth: 1200, height: 280 }}>{bar('30%', 14)}{bar('100%', 18, 26)}{bar('100%', 18, 14)}{bar('100%', 18, 14)}{bar('100%', 18, 14)}</div>
-    </div>
-  )
-}
-
-/** A dropped folder that is not a known project: calm status, can be removed. */
-function QueuedCard({ id, name, files, at }: { id: string; name: string; files: number; at: string }) {
-  const nav = useNavigate()
-  const unqueue = useStore((s) => s.unqueue)
-  const d = new Date(at)
-  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  return (
-    <div style={{ padding: '22px 28px 64px' }}>
-      <div className="card" style={{ padding: '28px 30px', maxWidth: 720, animation: 'fadeIn .2s ease both' }}>
-        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-          <span style={{ width: 36, height: 36, borderRadius: '50%', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--soft)' }}>
-            <span className="spin" aria-hidden style={{ width: 15, height: 15, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.6px rgba(23,22,43,.12)', borderTop: '1.6px solid var(--ink)' }} />
-          </span>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 17, fontWeight: 500 }}>Underlaget läses in</div>
-            <div className="num" style={{ fontSize: 13.5, color: 'var(--ink-2)', marginTop: 12 }}>{name} · {filesWord(files)} · uppladdat {fmtDate(at.slice(0, 10), false)} kl. {time}</div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 20 }}>
-              <button className="btn" onClick={() => nav('/projekt')}>Till aktiva projekt</button>
-              <button className="btn" onClick={() => { unqueue(id); nav('/projekt', { replace: true }) }}>Ta bort ur listan</button>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }

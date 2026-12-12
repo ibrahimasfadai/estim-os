@@ -1,0 +1,112 @@
+// bun test src/app/reading.test.ts
+// @ts-ignore bun:test types are not installed for the app tsconfig
+import { expect, test } from 'bun:test'
+import { fileRows, filesLine, phaseOf, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
+
+let t = 0
+const ev = (step: string, event: RunEvent['event'], more: Partial<RunEvent> = {}): RunEvent => ({ at: `2026-12-12T16:13:${String(t++ % 60).padStart(2, '0')}+00:00`, step, event, ...more })
+const steps = (...names: string[]) => names.flatMap((s) => [ev(s, 'start'), ev(s, 'end')])
+const FILES: FileCheck[] = [
+  { name: 'Beskrivning.pdf', bytes: 1339, kind: 'pdf', pages: 2 },
+  { name: 'Plan garage.dwg', bytes: 23, kind: 'unread', pages: 0, reason: 'type' },
+  { name: 'äldre/Beskrivning.pdf', bytes: 1339, kind: 'duplicate', pages: 0, duplicate_of: 'Beskrivning.pdf' },
+]
+const status = (events: RunEvent[], running = true, files: FileCheck[] | null = FILES): RunStatus => ({ run_id: '20261212-161317', running, files, events })
+const LAST = ['review-a', 'review-b', 'form', 'docs-1', 'antal']
+const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'krav', 'villkor'), ev('frame', 'start')]
+const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver', 'Gick igenom avtalsvillkoren']
+
+test('while the frame is asked, one line says so and the steps before it are a record in the past tense', () => {
+  const v = view(status(upToFrame))
+  expect(v.phase).toBe('reading')
+  expect(v.title).toBe('Lägger upp kalkylens poster')
+  expect(v.record).toEqual(RECORD)
+  expect(v.side).toEqual([])
+  expect(v.note).toBe('Du kan stänga fliken. Läsningen fortsätter, och projektet finns under Aktiva projekt.')
+})
+
+test('the steps that run side by side are said together, each in its own tense', () => {
+  const events = [...upToFrame, ev('frame', 'end'), ...LAST.map((s) => ev(s, 'start')), ev('form', 'end'), ev('docs-1', 'end')]
+  const v = view(status(events))
+  expect(v.title).toBe('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt')
+  expect(v.side).toEqual([
+    { text: 'Letar efter saknade handlingar och motsägelser', state: 'active' },
+    { text: 'Går igenom checklistan och produkterna', state: 'active' },
+    { text: 'Läste anbudsformuläret', state: 'done' },
+    { text: 'Sammanfattade sidorna', state: 'done' },
+    { text: 'Räknar antalen kalkylen vilar på', state: 'active' },
+  ])
+  const done = view(status([...events, ev('review-a', 'end'), ev('review-b', 'end'), ev('antal', 'end'), ev('check', 'start')]))
+  expect(done.title).toBe('Kontrollerar varje källa mot underlaget')
+  expect(done.record.slice(-2)).toEqual(['Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 5 delar samtidigt'])
+})
+
+test('the sections of the calculation are said as sections, and one alone by its key', () => {
+  const posts = ['posts-1', 'posts-63.B']
+  const v = view(status([...upToFrame, ev('frame', 'end'), ...posts.map((s) => ev(s, 'start')), ev('posts-1', 'end')]))
+  expect(v.title).toBe('Skriver posterna, 2 avsnitt samtidigt')
+  expect(v.side).toEqual([{ text: 'Skrev posterna i avsnitt 1', state: 'done' }, { text: 'Skriver posterna i avsnitt 63.B', state: 'active' }])
+  expect(view(status([...upToFrame, ev('frame', 'end'), ...steps('posts-7')])).record.pop()).toBe('Skrev posterna i avsnitt 7')
+  const two = view(status([...upToFrame, ev('frame', 'end'), ev('docs-1', 'start'), ev('docs-2', 'start')]))
+  expect(two.side.map((s) => s.text)).toEqual(['Sammanfattar sidorna, del 1', 'Sammanfattar sidorna, del 2'])
+})
+
+test('a step that waits says why by its reason, and the reading goes on by itself', () => {
+  const held = view(status([...upToFrame, ev('frame', 'wait', { why: 'requests under way hold what is left', reason: 'held' })]))
+  expect(held.title).toBe('Lägger upp kalkylens poster')
+  expect(held.note).toBe('Väntar på sin tur. Läsningen fortsätter av sig själv.')
+  const retry = view(status([...upToFrame, ev('frame', 'wait', { why: 'the AI gateway answered HTTP 503', reason: 'retry' })]))
+  expect(retry.note).toBe('Frågar igen om en stund. Läsningen fortsätter av sig själv.')
+  expect(view(status([...upToFrame, ev('frame', 'wait', { reason: 'held' }), ev('frame', 'start')])).note).toBe(view(status(upToFrame)).note)
+})
+
+test('each way a reading ends has its own state, and only those that can go on offer to', () => {
+  const end = (more: Partial<RunEvent>) => view(status([...upToFrame, ev('run', 'end', more)], false))
+  expect(end({ outcome: 'done' }).phase).toBe('done')
+  expect(end({ outcome: 'cancelled' })).toMatchObject({ phase: 'cancelled', title: 'Läsningen är avbruten' })
+  expect(end({ outcome: 'stopped', reason: 'gateway', why: 'Model requests are closed for today.' })).toMatchObject({ phase: 'paused', title: 'Läsningen är pausad', note: 'Den kan fortsätta senare. Det som redan är läst finns kvar.' })
+  expect(end({ outcome: 'stopped', reason: 'held' }).phase).toBe('paused')
+  expect(end({ outcome: 'stopped', reason: 'tries' })).toMatchObject({ phase: 'failed', title: 'Läsningen stannade' })
+  expect(end({ outcome: 'failed', why: 'KeyError' }).phase).toBe('failed')
+  expect(end({ outcome: 'refused', reason: 'answer-key' })).toMatchObject({ phase: 'refused', title: 'Underlaget läses inte', note: 'En av filerna är ett av firmans egna anbud. Ladda upp mappen igen utan den filen.' })
+  expect(end({ outcome: 'refused', reason: 'settings' }).note).toBe('Läsningen kunde inte börja.')
+  expect(view(status(upToFrame, false))).toMatchObject({ phase: 'gone', title: 'Läsningen avbröts oväntat' })
+  // the step under way when it ended is no longer done or under way
+  expect(end({ outcome: 'cancelled' }).record).toEqual(RECORD)
+})
+
+test('a retry that has begun is being read, even before its first event, and asks again what had no answer', () => {
+  const cancelled = [...upToFrame, ev('run', 'end', { outcome: 'cancelled' })]
+  expect(phaseOf({ running: true, end: cancelled[cancelled.length - 1] })).toBe('reading')
+  const v = view(status([...cancelled, ev('run', 'start'), ...steps('guard'), ev('frame', 'start')]))
+  expect(v).toMatchObject({ phase: 'reading', title: 'Lägger upp kalkylens poster' })
+  expect(v.record).toEqual(RECORD)
+})
+
+test('the screen reads no why: other English gives the same screen', () => {
+  const events = [...upToFrame, ev('frame', 'wait', { why: 'a', reason: 'held' }), ev('frame', 'fail', { why: 'b', reason: 'gateway' }), ev('run', 'end', { outcome: 'stopped', why: 'b', reason: 'gateway' })]
+  const other = events.map((e) => (e.why ? { ...e, why: 'something else entirely' } : e))
+  expect(view(status(other, false))).toEqual(view(status(events, false)))
+})
+
+test('a step the app does not know is read, not named', () => {
+  expect(view(status([ev('run', 'start'), ev('summera', 'start')])).title).toBe('Läser underlaget')
+})
+
+test('the file check names each file, a copy by the file it repeats, and a file not read by why, first', () => {
+  const more: FileCheck[] = [...FILES, { name: 'Gammal.xls', bytes: 9, kind: 'unread', pages: 0, reason: 'xls' },
+    { name: 'Trasig.pdf', bytes: 9, kind: 'unread', pages: 0, reason: 'broken' }, { name: 'R.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip' },
+    { name: 'Foto.jpg', bytes: 9, kind: 'image', pages: 1 }, { name: 'Lista.xlsx', bytes: 9, kind: 'xlsx', pages: 1 }, { name: 'Äldre', bytes: 9, kind: 'unread', pages: 0 }]
+  expect(fileRows(more).map((r) => [r.name, r.text, r.trouble])).toEqual([
+    ['Plan garage.dwg', 'Den här filtypen läses inte', true],
+    ['Gammal.xls', 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.', true],
+    ['Trasig.pdf', 'Filen går inte att öppna', true],
+    ['R.zip', 'Zip-filen går inte att packa upp', true],
+    ['Äldre', 'Filen läses inte', true],
+    ['äldre/Beskrivning.pdf', 'Samma fil som Beskrivning.pdf', false],
+    ['Beskrivning.pdf', 'PDF · 2 sidor', false],
+    ['Foto.jpg', 'Bild', false],
+    ['Lista.xlsx', 'Excel · 1 sida', false],
+  ])
+  expect(filesLine(FILES)).toBe('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
+})

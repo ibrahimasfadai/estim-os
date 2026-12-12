@@ -28,17 +28,12 @@ export interface Missing { text: string; d?: string; p?: number }
 export type Signoff = { ok: true } | { ok: false; text: string }
 export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {}, signoff: {} })
 
-export interface Queued { id: string; name: string; files: number; pages: number; at: string }
-
 interface Store {
   added: ProjectId[]                 // projects in the list, newest first
-  queued: Queued[]                   // unknown folders dropped ("I kö")
   proj: Partial<Record<ProjectId, ProjState>>
   ui: { sidebarCollapsed: boolean; panel: 'closed' | 'open' | 'wide'; split: number } // split 0: SPLIT_DEFAULT
   addProject(id: ProjectId): void
   removeProject(id: ProjectId): void
-  queue(q: Queued): void
-  unqueue(id: string): void
   patch(id: ProjectId, fn: (s: ProjState) => void): void
   /** The synced fields as the backend has them; pl and ex stay as they are here. Sends nothing. */
   setServer(id: ProjectId, st: Pick<ProjState, Synced>): void
@@ -48,7 +43,6 @@ interface Store {
 
 const initial = () => ({
   added: (API ? [] : ['ekorren', 'fageln']) as ProjectId[],
-  queued: [] as Queued[],
   proj: {} as Store['proj'],
   ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0 },
 })
@@ -58,8 +52,6 @@ export const useStore = create<Store>()(persist((set, get) => ({
   ...initial(),
   addProject: (id) => set((s) => ({ added: [id, ...s.added.filter((x) => x !== id)] })),
   removeProject: (id) => set((s) => ({ added: s.added.filter((x) => x !== id) })),
-  queue: (q) => set((s) => ({ queued: [q, ...s.queued] })),
-  unqueue: (id) => set((s) => ({ queued: s.queued.filter((q) => q.id !== id) })),
   patch: (id, fn) => {
     const prev = get().proj[id] ?? emptyProj()
     const cur: ProjState = structuredClone(prev)

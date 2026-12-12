@@ -1,4 +1,5 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
+import type { RunState, RunStatus } from '../app/reading'
 
 /**
  * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API, e.g. http://127.0.0.1:8787.
@@ -15,9 +16,30 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = {
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects. */
-export interface Listed { id: ProjectId; name: string; run_id: string; addedAt: string; posts: number; hours: number; changes: number }
+/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. */
+export interface Finished { id: ProjectId; name: string; run_id: string; addedAt: string; posts: number; hours: number; changes: number }
+export interface Unfinished { id: ProjectId; name: string; run_id: string; addedAt: string; reading: RunState }
+export type Listed = Finished | Unfinished
+export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`)
+
+const runPath = (slug: string, run: string) => `${API}/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
+/** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). The
+ * status, and the run id once its reading has started (202); 409 when the slug is taken. 0 when nothing answered. */
+export async function uploadTender(slug: string, name: string, files: { path: string; file: File }[]): Promise<{ status: number; run_id?: string }> {
+  const body = new FormData()
+  for (const f of files) body.append('file', f.file, f.path)
+  try {
+    const r = await fetch(`${API}/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`, { method: 'POST', body })
+    return { status: r.status, run_id: r.status === 202 ? ((await r.json()) as { run_id: string }).run_id : undefined }
+  } catch {
+    return { status: 0 }
+  }
+}
+export const runStatus = (slug: string, run: string): Promise<RunStatus> => getJson(runPath(slug, run))
+/** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */
+export const runAction = (slug: string, run: string, act: 'cancel' | 'retry'): Promise<number> =>
+  fetch(`${runPath(slug, run)}/${act}`, { method: 'POST' }).then((r) => r.status, () => 0)
 
 const runs = new Map<ProjectId, string>()
 /** The run a backend bundle came from (X-Run-Id). Every change names it. */

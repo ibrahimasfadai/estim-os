@@ -1,19 +1,19 @@
 // Owner: U1. Drop zone: a dropped folder (recursive), files or a zip; click opens a folder picker.
 import { useRef, useState, type DragEvent } from 'react'
 import { Upload } from 'lucide-react'
-import { acceptDrop, filesFromDrop, filesFromInput, type Pending } from '../app/upload'
+import { filesFromDrop, filesFromInput, type Drop } from '../app/upload'
 
-export default function DropZone({ onAccepted }: { onAccepted: (p: Pending) => void }) {
+export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [busy, setBusy] = useState(false)
   const depth = useRef(0)
 
-  const take = async (get: () => Promise<Awaited<ReturnType<typeof filesFromDrop>>>) => {
+  const take = async (get: () => Promise<Drop>) => {
     setBusy(true)
     try {
-      const p = await acceptDrop(await get())
-      if (p) onAccepted(p)
+      const d = await get()
+      if (d.files.length) onAccepted(d)
     } finally { setBusy(false) }
   }
   const onDrop = (e: DragEvent) => {

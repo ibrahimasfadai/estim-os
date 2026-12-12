@@ -296,6 +296,21 @@ def test_a_reading_whose_process_died_is_listed_as_not_read_with_no_end(world):
         ("brf-test", {"running": False, "end": None})]
 
 
+def test_a_project_read_twice_without_a_result_is_listed_by_its_latest_reading(world):
+    api, _, data = world
+    ends = {}
+    for run_id, outcome in [("20260101-120000", "cancelled"), ("20260102-120000", "stopped")]:
+        run = data / "runs" / "brf-test" / run_id
+        run.mkdir(parents=True)
+        (run / "run.json").write_text(json.dumps({"created": f"2026-01-{run_id[6:8]}T12:00:00+00:00"}))
+        ends[run_id] = {"at": f"2026-01-{run_id[6:8]}T12:05:00+00:00", "step": "run", "event": "end",
+                        "outcome": outcome}
+        (run / "events.jsonl").write_text(json.dumps(ends[run_id]) + "\n")
+    assert api.call("GET", "/api/projects") == (200, [
+        {"id": "brf-test", "name": "brf-test", "run_id": "20260102-120000", "addedAt": "2026-01-02T12:00:00+00:00",
+         "reading": {"running": False, "end": ends["20260102-120000"]}}])
+
+
 def test_retry_while_the_run_is_being_read_is_refused_and_starts_no_second_reading(world):
     api, gw, _ = world
     gw.hold.add("frame")

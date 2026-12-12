@@ -75,6 +75,15 @@ test('each way a reading ends has its own state, and only those that can go on o
   expect(end({ outcome: 'cancelled' }).record).toEqual(RECORD)
 })
 
+test('steps read side by side move up into the record together, once the last of them is done', () => {
+  const started = [...upToFrame, ev('frame', 'end'), ...LAST.map((s) => ev(s, 'start'))]
+  const one = view(status([...started, ev('form', 'end')]))
+  expect(one.record).toEqual([...RECORD, 'Lade upp kalkylens poster'])
+  expect(one.title).toBe('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt')
+  const all = view(status([...started, ...LAST.map((s) => ev(s, 'end'))]))
+  expect(all.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 5 delar samtidigt'])
+})
+
 test('a retry that has begun is being read, even before its first event, and asks again what had no answer', () => {
   const cancelled = [...upToFrame, ev('run', 'end', { outcome: 'cancelled' })]
   expect(phaseOf({ running: true, end: cancelled[cancelled.length - 1] })).toBe('reading')

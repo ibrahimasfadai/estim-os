@@ -12,7 +12,7 @@ A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than o
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
 (tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
 added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
-`ocr` so the app can say its text is machine-read.
+`ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
 """
 import csv
 import ctypes
@@ -44,7 +44,7 @@ OCR_BELOW, OCR_PATHS, OCR_DPI = 20, 100, 300     # see the docstring; the page i
 TESSDATA = Path(__file__).parent / "tessdata"
 PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the lines it holds
 NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
-READ = ("pdf", "docx", "xlsx", "csv")     # the kinds intake reads into pages and lines
+READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
@@ -151,10 +151,9 @@ def _pdf_lines(tp, frame: _Frame):
     return out
 
 
-def _ocr_lines(page):
-    """The page as displayed, drawn at OCR_DPI and read by Tesseract with the Swedish model, as sparse text: its lines
-    as [x, y, w, h, text] in percent, in the order Tesseract reads them."""
-    img = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()
+def _ocr_lines(img: Image.Image):
+    """A picture read by Tesseract with the Swedish model, as sparse text: its lines as [x, y, w, h, text] in percent,
+    in the order Tesseract reads them."""
     w, h = img.size
     out = []
     with tesserocr.PyTessBaseAPI(path=str(TESSDATA), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
@@ -205,7 +204,8 @@ def pdf_pages(path: Path, doc: str, b: Path):
         if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
             lines.append(printed)
         else:
-            read = [ln for ln in _ocr_lines(page) if 2 * _under(ln, printed) < ln[2] * ln[3]]
+            picture = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType]
+            read = [ln for ln in _ocr_lines(picture) if 2 * _under(ln, printed) < ln[2] * ln[3]]
             lines.append(printed + read)
             head = [entry["text"]] if chars else []
             entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in read]), True
@@ -214,6 +214,26 @@ def pdf_pages(path: Path, doc: str, b: Path):
         pages.append(entry)
     pdf.close()
     return pages, lines, False
+
+
+def image_pages(path: Path, doc: str, b: Path):
+    """An image file as one page: the picture as it is, read by Tesseract as a scanned page is, and marked `ocr`. Its
+    size in points comes from the resolution the file states, 72 dpi when it states none, and past A3 it is a
+    drawing. A file of several pictures gives its first."""
+    with Image.open(path) as im:
+        im.seek(0)
+        dpi = float((im.info.get("dpi") or (72, 72))[0]) or 72.0
+        picture = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im.convert("RGBA")).convert("RGB")
+    w, h = picture.width * 72 / dpi, picture.height * 72 / dpi
+    lines = _ocr_lines(picture.convert("L"))
+    entry = {"p": 1, "w": round(w), "h": round(h), "text": "\n".join(ln[4] for ln in lines), "ocr": True}
+    drawing = max(w, h) > A3_LONG_SIDE_PT
+    if drawing:
+        entry["drawing"] = True
+    scale = min(1, DRAWING_PX / max(picture.size) if drawing else PAGE_PX / picture.width)
+    _images(b, doc, 1, picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))),
+                                      Image.Resampling.LANCZOS))
+    return [entry], [lines], False
 
 
 def _stacked(texts, doc: str, b: Path):
@@ -422,7 +442,9 @@ def _reader(path: Path):
     if suffix == ".xls" and not zipfile.is_zipfile(path):
         return "unread", None
     return {".pdf": ("pdf", pdf_pages), ".docx": ("docx", docx_pages), ".xlsx": ("xlsx", sheet_pages),
-            ".xls": ("xlsx", sheet_pages), ".csv": ("csv", sheet_pages)}.get(suffix, ("unread", None))
+            ".xls": ("xlsx", sheet_pages), ".csv": ("csv", sheet_pages), ".png": ("image", image_pages),
+            ".jpg": ("image", image_pages), ".jpeg": ("image", image_pages), ".tif": ("image", image_pages),
+            ".tiff": ("image", image_pages)}.get(suffix, ("unread", None))
 
 
 def intake(root: Path, run: Path, mask: bool) -> dict:

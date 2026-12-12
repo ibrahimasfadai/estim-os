@@ -99,7 +99,7 @@ def test_each_cell_of_a_workbook_reaches_the_model_with_its_sheet_row_and_column
     for page, pl in zip(f["pages"], lines["D1"], strict=True):                # the page text is what is drawn
         assert [_norm(t) for t in page["text"].split()] and _norm(page["text"]) == _norm("".join(ln[4] for ln in pl))
 
-    sent, kept = tender_parts(data)
+    sent, kept = tender_parts(data, tmp_path / "run" / "b" / "pages")
     assert "=== D1 | Mängdförteckning el.xlsx | xlsx | 2 sidor ===" in sent[0]["text"]
     assert first["text"] in sent[0]["text"] and second["text"] in sent[0]["text"] and len(sent) == len(kept) == 1
 

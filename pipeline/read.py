@@ -168,8 +168,9 @@ def price(model: str) -> dict:
     return max(rows, key=lambda r: r["starts_on"])
 
 
-def tender_parts(intake: dict):
-    """The tender as request parts, twice: as sent, and as recorded (each PDF by its sha256 instead of its bytes)."""
+def tender_parts(intake: dict, pages: Path):
+    """The tender as request parts, twice: as sent, and as recorded (each file by its sha256 instead of its bytes).
+    Each PDF goes whole, and each picture as the page intake drew of it in `pages`."""
     text, files = [], []
     for f in intake["files"]:
         if "id" not in f:
@@ -193,15 +194,17 @@ def tender_parts(intake: dict):
                 text.append(f"\n[etikettlista {f['id']} sida {p['p']}]")
                 for tok, pos in sorted(p["labels"].items()):
                     text.append(f"{tok}: {len(pos)} st @ " + " ".join(f"{x},{y}" for x, y in pos))
-        if f["kind"] == "pdf":
+        if f["kind"] in ("pdf", "image"):
             files.append(f)
     sent = [{"text": "FÖRFRÅGNINGSUNDERLAG\n" + "\n".join(text)}]
     kept = list(sent)
     for f in files:
-        raw = Path(f["path"]).read_bytes()
-        marker = {"text": f"[bifogad PDF: {f['id']} | {f['name']}]"}
-        sent += [marker, {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(raw).decode()}}]
-        kept += [marker, {"inline_data": {"mime_type": "application/pdf", "sha256": hashlib.sha256(raw).hexdigest()}}]
+        pdf = f["kind"] == "pdf"
+        raw = Path(f["path"]).read_bytes() if pdf else (pages / f"{f['id']}-1.webp").read_bytes()
+        mime = "application/pdf" if pdf else "image/webp"
+        marker = {"text": f"[bifogad {'PDF' if pdf else 'bild'}: {f['id']} | {f['name']}]"}
+        sent += [marker, {"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}}]
+        kept += [marker, {"inline_data": {"mime_type": mime, "sha256": hashlib.sha256(raw).hexdigest()}}]
     return sent, kept
 
 
@@ -270,7 +273,7 @@ class Reader:
         self.run, self.model, self.thinking, self.fresh = run, model, thinking, fresh
         self.ledger, self.budget = ledger, budget
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
-        self.sent, self.kept = tender_parts(intake)
+        self.sent, self.kept = tender_parts(intake, run / "b" / "pages")
         self.door: Vertex | None = None
         self.live = 0
         self.lock = threading.Lock()

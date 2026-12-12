@@ -309,6 +309,9 @@ def hours(posts):
 
 # ---- the bundle ----
 
+SHOWN_AS = {"csv": "xlsx", "image": "pdf"}    # the result names three kinds of file: a CSV is a sheet, a picture a page
+
+
 def _docs(intake, model_docs):
     """One Doc per readable file: what code knows (kind, file, page count, view) from intake, the rest from the
     model's entry with the same id."""
@@ -321,7 +324,7 @@ def _docs(intake, model_docs):
         summaries = [p.get("summary", "") if isinstance(p, dict) else "" for p in m.get("pages") or []]
         doc = {"id": f["id"], "name": m.get("name") or f["name"].rsplit("/", 1)[-1], "short": m.get("short") or f["id"],
                "group": m.get("group") or "Övriga", "type": m.get("type") or "", "file": f["name"].rsplit("/", 1)[-1],
-               "kind": "xlsx" if f["kind"] == "csv" else f["kind"], "view": "page", "relevant": m.get("relevant", True),
+               "kind": SHOWN_AS.get(f["kind"], f["kind"]), "view": "page", "relevant": m.get("relevant", True),
                "pages": [{"status": "read" if p["text"].strip() else "none",
                           "summary": summaries[i] if i < len(summaries) else ""} for i, p in enumerate(f["pages"])]}
         if isinstance(m.get("sheet"), dict):

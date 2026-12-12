@@ -48,7 +48,9 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    goes on below). A formula shows the value Excel saved; a number shows as its format prints it (a date as
    YYYY-MM-DD, `12,5%`, `48 500 kr`); a hidden sheet or row is read and says `(dolt)` or `(dold rad)`; an empty cell
    draws nothing. The model reads the page text and does not get the file. A file in the old binary Excel format is
-   not read. A page is marked `duplicate_of` an earlier page when
+   not read. An image file (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`) is one page: its picture, read by Tesseract as a
+   scan is and marked `ocr`, its size from the resolution the file states (past A3 it is a drawing); each request
+   carries the picture as intake drew it, beside the PDFs. A page is marked `duplicate_of` an earlier page when
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
    pages.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the

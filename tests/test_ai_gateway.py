@@ -1,7 +1,9 @@
 """The AI gateway (ai_gateway/serve.py), driven through its routes, with the cloud around it faked (ai_gateway/fake.py):
 Firestore, the metadata server, Vertex AI and GitHub answer through urlopen, so no test reaches the network. Limits are
 set in worst costs of the test's request, WORST, so no test names an amount."""
+import base64
 import email.message
+import hashlib
 import io
 import json
 import sys
@@ -64,7 +66,8 @@ class Clock:
 def settings(day: float = 10.0, month: float = 100.0, step: float = 1.0) -> dict[str, str]:
     return {"AI_GATEWAY_TOKEN": "caller-token", "PAGE_KEY": "owner-key", "SEK_PER_USD": str(RATE),
             "GOOGLE_CLOUD_PROJECT": "p", "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token",
-            "DAY_LIMIT": str(day * WORST), "MONTH_LIMIT": str(month * WORST), "DAY_STEP": str(step * WORST)}
+            "FILES_BUCKET": "b", "DAY_LIMIT": str(day * WORST), "MONTH_LIMIT": str(month * WORST),
+            "DAY_STEP": str(step * WORST)}
 
 
 def gateway(day: float = 10.0, month: float = 100.0, step: float = 1.0, clock=None) -> serve.Gateway:
@@ -84,14 +87,15 @@ def kept(cloud: Cloud, doc: str = TODAY) -> dict:
     return {k: serve.decode(v) for k, v in cloud.docs.get(doc, {}).items()}
 
 
-def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep) -> tuple[read.Vertex, list]:
-    """The reader's Vertex, talking to gateway d, its waits going to sleep; and the steps of the requests it sends."""
+def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep, files: dict | None = None) -> tuple[read.Vertex, list]:
+    """The reader's Vertex for a reading of files, talking to gateway d, its waits going to sleep; and the requests it
+    sends, each a step or, for a file, its method and path."""
     sent = []
 
     def through(req, timeout=None):
         if not req.full_url.startswith("https://ai-gateway.test/"):
             return cloud.urlopen(req, timeout)
-        sent.append(req.get_header("X-step"))
+        sent.append(req.get_header("X-step") or f"{req.get_method()} {req.full_url.removeprefix('https://ai-gateway.test')}")
         status, headers, out = d.handle(req.get_method(), req.full_url.removeprefix("https://ai-gateway.test"),
                                         dict(req.header_items()), req.data)
         message = email.message.Message()
@@ -105,7 +109,43 @@ def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep) -> tuple[read.Ver
     monkeypatch.setattr(read.time, "sleep", sleep)
     monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
     monkeypatch.setenv("AI_GATEWAY_TOKEN", "caller-token")
-    return read.Vertex(MODEL, "brf-test/r1"), sent
+    return read.Vertex(MODEL, "brf-test/r1", files), sent
+
+
+def sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def tender(folder: Path, *sizes: int) -> dict[str, Path]:
+    """Files of these sizes in folder, each different, by the sha256 of its bytes."""
+    files = {}
+    for i, n in enumerate(sizes):
+        path = folder / f"D{i + 1}.pdf"
+        path.write_bytes(bytes([i % 256]) * n)
+        files[sha(path.read_bytes())] = path
+    return files
+
+
+def naming(files: dict[str, Path], types: tuple[str, ...] = ()) -> dict:
+    """BODY with each of files named by its sha256, as the reader sends it: of the types given, then PDFs."""
+    kinds = [*types, *["application/pdf"] * len(files)]
+    parts = BODY["contents"][0]["parts"] + [{"inline_data": {"mime_type": t, "sha256": s}}
+                                            for s, t in zip(files, kinds, strict=False)]
+    return {"contents": [{"role": "user", "parts": parts}], "generationConfig": BODY["generationConfig"]}
+
+
+def file_route(d: serve.Gateway, method: str, name: str, raw: bytes = b"", token: str = "caller-token") -> serve.Reply:
+    return d.handle(method, f"/files/{name}", {"Authorization": f"Bearer {token}"}, raw)
+
+
+def side_by_side_posts(vertex: read.Vertex, body: dict, n: int) -> list:
+    got = []
+    threads = [threading.Thread(target=lambda i=i: got.append(vertex.post(body, f"posts-{i}"))) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return got
 
 
 def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int) -> list:
@@ -379,3 +419,156 @@ def test_the_reader_stops_on_the_ai_gateways_own_refusal_and_tries_googles_429_a
     cloud.model = lambda body: next(busy, None) or answer(body)
     assert vertex.post(BODY, "frame")["usageMetadata"] == usage(100)
     assert sent == ["krav", "frame", "frame"] and len(slept) == 1
+
+
+def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):
+    """Four requests side by side name two files the AI gateway does not have. Each is told which it lacks; the reader
+    asks for each file whether the AI gateway has it, hands it over once, and asks again. Later requests hand nothing
+    over."""
+    files, d = tender(tmp_path, 100, 200), gateway()
+    put = d.bucket.put
+    monkeypatch.setattr(d.bucket, "put", lambda name, raw: PAUSE(0.05) or put(name, raw))    # so the four overlap
+    vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
+    assert len(side_by_side_posts(vertex, naming(files), 4)) == 4
+    assert sorted(s for s in sent if s.startswith("PUT")) == sorted(f"PUT /files/{s}" for s in files)
+    assert {k: v for k, v in cloud.objects.items()} == {f"b/{s}": p.read_bytes() for s, p in files.items()}
+    sent.clear()
+    vertex.post(naming(files), "review-a")
+    assert sent == ["review-a"]
+
+
+def test_bytes_that_do_not_hash_to_their_name_are_refused(cloud):
+    """A file is kept only under the sha256 of its bytes: bytes handed over under another name are refused, and so are
+    pieces that, joined, hash to another name. Nothing is kept from either."""
+    one, other = b"one file", b"another file"
+    d = gateway()
+    status, _, said = file_route(d, "PUT", sha(one), other)
+    assert status == 400 and sha(other) in said.decode() and cloud.objects == {}
+    assert [file_route(d, "PUT", sha(raw), raw)[0] for raw in (one, other)] == [201, 201]
+    swapped = json.dumps({"pieces": [sha(other), sha(one)]}).encode()
+    assert file_route(d, "POST", sha(one + other), swapped)[0] == 400 and f"b/{sha(one + other)}" not in cloud.objects
+    joined = json.dumps({"pieces": [sha(one), sha(other)]}).encode()
+    assert file_route(d, "POST", sha(one + other), joined)[0] == 201
+    assert cloud.objects[f"b/{sha(one + other)}"] == one + other
+
+
+def test_a_name_that_is_not_a_sha256_is_refused_and_reaches_neither_the_bucket_nor_the_model(cloud, monkeypatch):
+    """A file is named by the sha256 of its bytes, 64 lowercase hex digits. Any other name, also one with a slash or a
+    query in it, is refused on each files route and in a request, and the AI gateway asks Cloud Storage nothing about
+    it."""
+    raw = b"a tender file"
+    s, d, asked = sha(raw), gateway(), []
+    assert file_route(d, "PUT", s, raw)[0] == 201
+    call = d.bucket.call
+    monkeypatch.setattr(d.bucket, "call", lambda *a, **k: asked.append(a[:2]) or call(*a, **k))
+    names = [s.upper(), "g" * 64, s[:63], s + "0", f"../{s}", f"{s}/x", f"{s}%3Falt=media", f"{s}%2F..%2Fx"]
+    pieces = json.dumps({"pieces": [s, s]}).encode()
+    assert [file_route(d, m, n, raw if m == "PUT" else pieces)[0] for n in names for m in ("GET", "PUT", "POST")] == [
+        404] * 3 * len(names)
+    named = [*names, f"{s}?alt=media", f"{s}&name=x"]
+    assert [ask(d, body=naming({n: Path()}))[0] for n in named] == [400] * len(named)
+    assert asked == [] and cloud.asked == [] and kept(cloud) == {}
+
+
+def test_a_caller_without_the_token_can_neither_hand_over_nor_ask(cloud):
+    """Without AI_GATEWAY_TOKEN, also with the page's key, a caller cannot ask whether the AI gateway has a file, hand
+    one over, join pieces, or ask the model about a file it has."""
+    raw = b"a tender file"
+    d = gateway()
+    assert file_route(d, "PUT", sha(raw), raw)[0] == 201
+    for token in ("", "owner-key"):
+        assert [file_route(d, "GET", sha(raw), token=token)[0], file_route(d, "PUT", sha(b"x"), b"x", token)[0],
+                file_route(d, "POST", sha(raw + raw), json.dumps({"pieces": [sha(raw)] * 2}).encode(), token)[0],
+                ask(d, token=token, body=naming({sha(raw): Path()}))[0]] == [401, 401, 401, 401]
+    assert list(cloud.objects) == [f"b/{sha(raw)}"] and kept(cloud) == {} and cloud.asked == []
+
+
+def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_bytes(cloud, monkeypatch, tmp_path):
+    """Vertex AI gets each file, a PDF and a picture, as a Cloud Storage reference to the bucket with the file's own
+    type, in the place the request names it, and none of its bytes."""
+    files, types = tender(tmp_path, 3000, 4000), ("application/pdf", "image/webp")
+    vertex, _ = reader(cloud, gateway(), monkeypatch, PAUSE, files)
+    vertex.post(naming(files, types), "krav")
+    [asked] = cloud.asked
+    assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
+        {"fileData": {"mimeType": t, "fileUri": f"gs://b/{s}"}} for s, t in zip(files, types, strict=True)]
+    assert not any(base64.b64encode(p.read_bytes()).decode()[:100] in json.dumps(asked) for p in files.values())
+
+
+def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_inside(monkeypatch, tmp_path):
+    """The fake model's tokens grow with what the request holds, as Vertex AI's do. A request that names its files
+    holds back and counts what the same request with the files' bytes inside does."""
+    files = tender(tmp_path, 3000, 5000)
+    inside = {"contents": [{"role": "user", "parts": BODY["contents"][0]["parts"] + [
+        {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(p.read_bytes()).decode()}}
+        for p in files.values()]}], "generationConfig": BODY["generationConfig"]}
+
+    def counted(body: dict, handed: dict[str, Path]) -> tuple:
+        c, held = Cloud(), []
+        answer = c.model
+        c.model = lambda b: held.append(kept(c)["used"]) or answer(b)
+        monkeypatch.setattr(urllib.request, "urlopen", c.urlopen)
+        d = gateway(day=1e6, month=1e6)
+        for s, p in handed.items():
+            file_route(d, "PUT", s, p.read_bytes())
+        assert ask(d, body=body)[0] == 200
+        [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
+        return held, kept(c)["spent"], {k: line[k] for k in ("input", "cached", "answer", "thinking")}
+
+    by_name = counted(naming(files), files)
+    assert by_name == counted(inside, {}) and by_name[2]["input"] > 3000 * 4 // 3 // 4
+
+
+def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over_and_asks_again_once(
+        cloud, monkeypatch, tmp_path):
+    """The AI gateway names the files a request names and it lacks, asks the model nothing and counts nothing. The
+    reader hands those over and asks again. When the bucket's 7-day rule has deleted every file, a reading continued
+    later does the same. When a file is still missing after it was handed over, the reader asks again once and stops
+    with the AI gateway's words."""
+    files = tender(tmp_path, 100, 200, 300)
+    a, b, c = files
+    d = gateway()
+    file_route(d, "PUT", a, files[a].read_bytes())
+    status, headers, said = ask(d, body=naming(files))
+    assert status == 409 and headers["X-AI-Gateway"] == "missing"
+    assert b in said.decode() and c in said.decode() and a not in said.decode()
+    assert kept(cloud) == {} and cloud.asked == []
+    vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
+    vertex.post(naming(files), "frame")
+    assert sent == ["frame", f"GET /files/{a}", *[f"{m} /files/{x}" for x in (b, c) for m in ("GET", "PUT")], "frame"]
+    handed = ["posts-1", *[f"{m} /files/{x}" for x in files for m in ("GET", "PUT")], "posts-1"]
+    cloud.objects.clear()
+    sent.clear()
+    vertex.post(naming(files), "posts-1")
+    assert sent == handed
+    monkeypatch.setattr(d.bucket, "put", lambda name, raw: None)        # a bucket that loses what it is handed
+    cloud.objects.clear()
+    sent.clear()
+    with pytest.raises(read.Stop) as stopped:
+        vertex.post(naming(files), "posts-1")
+    assert sent == handed and str(stopped.value).startswith("HTTP 409: The AI gateway does not have the files ")
+
+
+def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, monkeypatch, tmp_path):
+    """Cloud Run takes 32 MiB a request. The tender whose requests carried 71.3 MiB of base64 got HTTP 413. Its 53.5 MiB
+    of files, one of them 20 MiB, now go in requests that each name every file and stay under 1 MiB; each file is
+    handed over once, at most PIECE bytes a request, and the AI gateway joins the larger one from its pieces in
+    order."""
+    big = b"".join(bytes([k]) * 2 ** 20 for k in range(20))          # each MiB its own byte, so its pieces differ
+    sizes = [len(big)] + [int(33.5 * 2 ** 20) // 30] * 30
+    for i, n in enumerate(sizes):
+        (tmp_path / f"D{i + 1}.pdf").write_bytes(big if i == 0 else bytes([i]) * n)
+    intake = {"files": [{"id": f"D{i + 1}", "name": f"D{i + 1}.pdf", "kind": "pdf", "pages": [{"p": 1, "text": "sida"}],
+                         "path": str(tmp_path / f"D{i + 1}.pdf")} for i in range(len(sizes))]}
+    assert 4 * sum(sizes) / 3 >= 71.3 * 2 ** 20
+    d, seen = gateway(day=1e6, month=1e6), []
+    handle = d.handle
+    monkeypatch.setattr(d, "handle", lambda m, p, h, b: seen.append((m, p, len(b or b""))) or handle(m, p, h, b))
+    reader(cloud, d, monkeypatch, PAUSE)
+    read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "krav", [], read.LIST)
+    asked = [n for m, path, n in seen if path.startswith("/generate/")]
+    assert len(asked) == 2 and max(asked) < 2 ** 20
+    assert max(n for _, _, n in seen) <= read.PIECE <= 32 * 2 ** 20 // 2
+    assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
+    assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
+    assert cloud.objects[f"b/{sha(big)}"] == big

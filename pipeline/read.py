@@ -6,16 +6,15 @@ takes), then the posts of each section in parallel, then the review as two paral
 products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a
 request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order answered.
 
-Each request leaves a record in calls/<nn>-<step>.json with the request in recorded form (each file by its sha256). A
-step is kept when the request it would send now equals the one its record holds; otherwise it is asked again and the
-record it replaces is moved aside to calls-<time>/. The model and the thinking level are the run's: run.py refuses
-other flags. A step's request carries the answers of the steps it
-takes, so a changed answer makes each step that takes it ask again. An answer that ends with a finish reason other than
-STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run. The shared part of every request
-(instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit
-caches are not offered for Gemini 4 models.
+A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
+(ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
+when the request it would send now equals the one its record holds; otherwise it is asked again and the record it
+replaces is moved aside to calls-<time>/. The model and the thinking level are the run's: run.py refuses other flags. A
+step's request carries the answers of the steps it takes, so a changed answer makes each step that takes it ask again.
+An answer that ends with a finish reason other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json
+and stops the run. The shared part of every request (instructions, contract, tender) comes first and is
+byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini 4 models.
 """
-import base64
 import hashlib
 import json
 import os
@@ -38,6 +37,7 @@ MAX_OUT = 65536
 TRIES = 8
 WAITING = 4 * 3600  # seconds a request waits in all while the AI gateway says requests under way hold the room: 15
                     # section requests side by side of at most 15 minutes each, ahead of it one at a time
+PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run takes 32 MiB a request
 # Pages summarised by one request. In the frame, the summaries of 400 pages were 62 % of an answer that reached the
 # output limit; a request of 100 pages used at most 27 %.
 PAGES = 100
@@ -237,9 +237,9 @@ def aside(run: Path) -> Path:
     return run / f"calls-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')}"
 
 
-def tender_parts(intake: dict, pages: Path):
-    """The tender as request parts, twice: as sent, and as recorded (each file by its sha256 instead of its bytes).
-    Each PDF goes whole, and each picture as the page intake drew of it in `pages`."""
+def tender_parts(intake: dict, pages: Path) -> tuple[list[dict], dict[str, Path]]:
+    """The tender as request parts, each file by the sha256 of its bytes, and the file each sha256 names. Each PDF goes
+    whole, and each picture as the page intake drew of it in `pages`."""
     text, files = [], []
     for f in intake["files"]:
         if "id" not in f:
@@ -265,16 +265,16 @@ def tender_parts(intake: dict, pages: Path):
                     text.append(f"{tok}: {len(pos)} st @ " + " ".join(f"{x},{y}" for x, y in pos))
         if f["kind"] in ("pdf", "image"):
             files.append(f)
-    sent = [{"text": "FÖRFRÅGNINGSUNDERLAG\n" + "\n".join(text)}]
-    kept = list(sent)
+    parts, named = [{"text": "FÖRFRÅGNINGSUNDERLAG\n" + "\n".join(text)}], {}
     for f in files:
         pdf = f["kind"] == "pdf"
-        raw = Path(f["path"]).read_bytes() if pdf else (pages / f"{f['id']}-1.webp").read_bytes()
-        mime = "application/pdf" if pdf else "image/webp"
-        marker = {"text": f"[bifogad {'PDF' if pdf else 'bild'}: {f['id']} | {f['name']}]"}
-        sent += [marker, {"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode()}}]
-        kept += [marker, {"inline_data": {"mime_type": mime, "sha256": hashlib.sha256(raw).hexdigest()}}]
-    return sent, kept
+        path = Path(f["path"]) if pdf else pages / f"{f['id']}-1.webp"
+        with path.open("rb") as fh:
+            sha = hashlib.file_digest(fh, "sha256").hexdigest()
+        parts += [{"text": f"[bifogad {'PDF' if pdf else 'bild'}: {f['id']} | {f['name']}]"},
+                  {"inline_data": {"mime_type": "application/pdf" if pdf else "image/webp", "sha256": sha}}]
+        named[sha] = path
+    return parts, named
 
 
 def retry_delay(answer: str) -> float | None:
@@ -292,10 +292,13 @@ class Vertex:
     each from the environment or $ESTIM_DATA/.env. Each request names its run and step in the headers X-Run and X-Step.
     The AI gateway's own refusal, a 429 with the header X-AI-Gateway, stops the run at once. Its 429 with Retry-After
     says that requests under way hold what is left of a limit: the request waits for them and does not count it as a
-    try."""
+    try. A request names the files in `files` by their sha256; when the AI gateway answers that it lacks one, the
+    reader hands it over and asks again, once."""
 
-    def __init__(self, model: str, run: str):
-        self.url, self.run = f"{setting('AI_GATEWAY_URL').rstrip('/')}/generate/{model}", run
+    def __init__(self, model: str, run: str, files: dict[str, Path] | None = None):
+        self.root = setting("AI_GATEWAY_URL").rstrip("/")
+        self.url, self.run, self.files = f"{self.root}/generate/{model}", run, files or {}
+        self.lock = threading.Lock()
 
     def token(self, stale: str = "") -> str:
         """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
@@ -305,7 +308,7 @@ class Vertex:
         """One generateContent call. A 401 fetches a new token. Each request is tried TRIES times in all; HTTP 429/5xx
         and network errors wait before the next try, the delay Google's answer names, else 15 s doubled per try up to
         300 s, about 18 minutes in all. The last failure stops the run."""
-        data, token, failed = json.dumps(body).encode(), self.token(), ""
+        data, token, failed, handed = json.dumps(body).encode(), self.token(), "", False
         for attempt in range(TRIES):
             req = urllib.request.Request(self.url, data=data, headers={"Authorization": f"Bearer {token}",
                                                                        "Content-Type": "application/json",
@@ -317,6 +320,10 @@ class Vertex:
                     raise Stop(e.read().decode(errors="ignore")) from None
                 answer = e.read().decode(errors="ignore").replace(token, "***")
                 failed, named = f"HTTP {e.code}: {answer[:400]}", retry_delay(answer)
+                if e.headers.get("X-AI-Gateway") == "missing" and not handed:
+                    self.hand_over(token)
+                    handed = True
+                    continue
                 if e.code == 401 and (fresh := self.token(stale=token)) != token:
                     token = fresh
                     continue
@@ -327,6 +334,37 @@ class Vertex:
             if attempt < TRIES - 1:
                 time.sleep(named or min(15 * 2 ** attempt, 300))
         raise Stop(failed)
+
+    def hand_over(self, token: str) -> None:
+        """Hands the AI gateway each file it does not have, asking first, one thread at a time, so a file is handed
+        over once. A file larger than PIECE goes in pieces, each kept under its own sha256, and the AI gateway joins
+        them."""
+        with self.lock:
+            for sha, path in self.files.items():
+                if self.call("GET", sha, token) == 200:
+                    continue
+                raw = path.read_bytes()
+                pieces = [raw[i:i + PIECE] for i in range(0, len(raw), PIECE)] or [raw]
+                names = [hashlib.sha256(piece).hexdigest() for piece in pieces]
+                for name, piece in zip(names, pieces, strict=True):
+                    self.call("PUT", name, token, piece)
+                if len(pieces) > 1:
+                    self.call("POST", sha, token, json.dumps({"pieces": names}).encode())
+
+    def call(self, method: str, sha: str, token: str, data: bytes | None = None) -> int:
+        """One request to the AI gateway's /files/<sha>, and its status. Any failure but a GET's 404 stops the run."""
+        req = urllib.request.Request(f"{self.root}/files/{sha}", data=data, method=method,
+                                     headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            if method == "GET" and e.code == 404:
+                return 404
+            answer = e.read().decode(errors="ignore").replace(token, "***")
+            raise Stop(f"handing over the file {sha}: HTTP {e.code}: {answer[:400]}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            raise Stop(f"handing over the file {sha}: network: {str(e).replace(token, '***')}") from None
 
     @staticmethod
     def answer(req: urllib.request.Request) -> dict:
@@ -356,7 +394,7 @@ class Reader:
                  only: str | None = None):
         self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
-        self.sent, self.kept = tender_parts(intake, run / "b" / "pages")
+        self.tender, self.files = tender_parts(intake, run / "b" / "pages")
         self.pages = [(f["id"], p["p"]) for f in intake["files"] for p in f.get("pages") or []]
         self.found = {step_of(name): run / "calls" / name for name in records(run)}
         self.used: set[Path] = set()           # the records this reading keeps or writes
@@ -380,7 +418,7 @@ class Reader:
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
         tail = [*extra, {"text": label}]
-        request = {"contents": [{"role": "user", "parts": self.head + self.kept + tail}], "generationConfig": gen}
+        request = {"contents": [{"role": "user", "parts": self.head + self.tender + tail}], "generationConfig": gen}
         differs = self.differs(record, request, len(extra))
         if self.plan:
             with self.lock:
@@ -398,7 +436,7 @@ class Reader:
                 self.used.add(old)
             return self._keys(json.loads(record["answer"]), keys)
         path = self.run / "calls" / f"{nn:02d}-{step}.json"
-        answer = self._post(nn, step, request, tail, gen, path, old)
+        answer = self._post(nn, step, request, path, old)
         if self.only:
             raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
                        + (f", the one it replaced in {self.moved}" if old else ""))
@@ -415,7 +453,7 @@ class Reader:
         tender, closing = len(self.head), len(new) - 1
         part = ("the instructions and the result format" if i < tender else
                 "the tender text" if i == tender else
-                f"the tender part {self.kept[i - tender - 1]['text']}" if "inline_data" in new[i] else
+                f"the tender part {self.tender[i - tender - 1]['text']}" if "inline_data" in new[i] else
                 f"the tender part {new[i]['text']}" if i < closing - extra else
                 "the closing instruction" if i == closing else
                 f"the part {new[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it")
@@ -426,16 +464,16 @@ class Reader:
         return (f"{part} from character {c}: stored {json.dumps(a[max(0, c - 20):c + 40], ensure_ascii=False)}, now "
                 f"{json.dumps(b[max(0, c - 20):c + 40], ensure_ascii=False)}")
 
-    def _post(self, nn: int, step: str, request: dict, tail: list, gen: dict, path: Path, old: Path | None):
+    def _post(self, nn: int, step: str, request: dict, path: Path, old: Path | None):
         """Ask the model, then keep the record in path and move the one it replaces, old, aside."""
         with self.lock:
-            gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}")
-        body = {"contents": [{"role": "user", "parts": self.head + self.sent + tail}], "generationConfig": gen}
+            gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}",
+                                                            self.files)
         print(f"{step}: asking {self.model}", flush=True)
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
-        out = gateway.post(body, step)
+        out = gateway.post(request, step)
         usage = out.get("usageMetadata") or {}
         cand = (out.get("candidates") or [{}])[0]
         text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or []

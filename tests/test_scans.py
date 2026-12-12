@@ -8,7 +8,6 @@ A page that prints its text keeps its printed lines and text even when it draws 
 An image file (PNG, JPEG, TIFF) is one such page: read by Tesseract, and sent to the model as the picture it is, its
 see-through parts laid on white. A file of several pictures gives its first, and the rest are listed as not read. A
 picture that PIL refuses, too large or broken, makes its file unread, and the rest of the tender is read."""
-import base64
 import ctypes
 import hashlib
 import io
@@ -195,11 +194,11 @@ def test_an_image_file_is_one_page_read_from_its_picture_and_sent_to_the_model_a
     assert abs(y - boxes[2][1]) < 0.3 and abs(x - boxes[2][0]) < 0.3                          # on the drawn words
     assert (bundle["docs"][0]["kind"], bundle["files"][0].get("doc")) == ("pdf", "D1") and "unrendered" not in bundle
 
-    sent, kept = tender_parts(data, b / "pages")
-    picture = (b / "pages" / "D1-1.webp").read_bytes()
-    assert sent[1:] == [{"text": f"[bifogad bild: D1 | {name}]"},
-                        {"inline_data": {"mime_type": "image/webp", "data": base64.b64encode(picture).decode()}}]
-    assert kept[2] == {"inline_data": {"mime_type": "image/webp", "sha256": hashlib.sha256(picture).hexdigest()}}
+    parts, files = tender_parts(data, b / "pages")
+    picture = hashlib.sha256((b / "pages" / "D1-1.webp").read_bytes()).hexdigest()
+    assert parts[1:] == [{"text": f"[bifogad bild: D1 | {name}]"},
+                         {"inline_data": {"mime_type": "image/webp", "sha256": picture}}]
+    assert files == {picture: b / "pages" / "D1-1.webp"}
     assert Image.open(b / "pages" / "D1-1.webp").size == (1400, round(1400 * img.height / img.width))
 
 
@@ -216,13 +215,14 @@ def test_each_image_file_sends_its_own_picture(tmp_path):
     note("Elcentral A1").save(tender / "Plan 1.png")
     note("Kabelstege K2").save(tender / "Plan 2.png")
     data = intake(tender, tmp_path / "run", False)
-    sent, _ = tender_parts(data, tmp_path / "run" / "b" / "pages")
+    parts, files = tender_parts(data, tmp_path / "run" / "b" / "pages")
     pictures = {f["id"]: (tmp_path / "run" / "b" / "pages" / f"{f['id']}-1.webp").read_bytes() for f in data["files"]}
     assert len(set(pictures.values())) == 2
     for f in data["files"]:
-        at = sent.index({"text": f"[bifogad bild: {f['id']} | {f['name']}]"})
-        data64 = base64.b64encode(pictures[f["id"]]).decode()
-        assert sent[at + 1] == {"inline_data": {"mime_type": "image/webp", "data": data64}}
+        at = parts.index({"text": f"[bifogad bild: {f['id']} | {f['name']}]"})
+        picture = hashlib.sha256(pictures[f["id"]]).hexdigest()
+        assert parts[at + 1] == {"inline_data": {"mime_type": "image/webp", "sha256": picture}}
+        assert files[picture].read_bytes() == pictures[f["id"]]
 
 
 def test_a_see_through_picture_is_laid_on_white(tmp_path):

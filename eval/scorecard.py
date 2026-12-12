@@ -40,10 +40,15 @@ such lines there are, on how many code counts every page, and on how many of tho
 quantity; after the table it lists those lines, and for each offer row whose count is off the count code gets for its
 posts. None of these is compared with the baseline.
 
+A run is finished when its result was built from the records now in its calls/: report.json lists each record it was
+built from by its sha256, and pipeline/run.py builds a result only when each record's request carries the answers of
+the records before it. A run whose newest result is not built so, because a step was asked again after it with --only
+or a record was changed by hand, is not judged.
+
 --check compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
 dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts off". It exits 1 when
-a job has no finished run, has a key and no labels for it as it is now, a count has no baseline or is above it, or the
-baseline holds a count that this run did not produce.
+a job has no finished run, its newest run with a report is not finished, it has a key and no labels for it as it is
+now, a count has no baseline or is above it, or the baseline holds a count that this run did not produce.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -63,6 +68,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.check import cited_lines, digits, is_open, quote_span, verify_refs  # noqa: E402
+from pipeline.read import records, step_of  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
@@ -71,9 +77,34 @@ ENR = re.compile(r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)")
 OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off")
 
 
-def finished(runs: Path, slug: str) -> list:
+def reported(runs: Path, slug: str) -> list:
     """The run folders of slug that have a report.json, oldest first."""
     return sorted(d for d in (runs / slug).glob("*") if (d / "report.json").is_file()) if (runs / slug).is_dir() else []
+
+
+def mixed(run: Path) -> str | None:
+    """Why the result of run is not built from the records now in its calls/, naming the step, or None when it is."""
+    built = json.loads((run / "report.json").read_text()).get("calls")
+    if built is None:
+        return "its report.json lists no records, so what its result was built from is unknown"
+    now = records(run)
+    name = next((n for n in sorted(built.keys() | now.keys()) if built.get(n) != now.get(n)), None)
+    return None if name is None else (
+        f"step {step_of(name)} has a record in calls/ that its result was not built from" if name not in built else
+        f"step {step_of(name)} lacks the record its result was built from" if name not in now else
+        f"step {step_of(name)} was asked again after its result was built")
+
+
+def finished(runs: Path, slug: str) -> list:
+    """The run folders of slug whose result was built from the records now in their calls/, oldest first."""
+    return [d for d in reported(runs, slug) if not mixed(d)]
+
+
+def refused(runs: Path, slug: str) -> str | None:
+    """Why the newest run of slug with a report is not finished, naming the run and the step, or None."""
+    newest = reported(runs, slug)[-1:]
+    why = mixed(newest[0]) if newest else None
+    return f"run {newest[0].name} is not judged: {why}" if why else None
 
 
 def page_lines(run: Path, bundle: dict) -> dict:
@@ -147,30 +178,39 @@ def code_count(sheets: dict) -> int | None:
     return sum(sum(s.values()) for s in sheets.values()) if sheets and all(sheets.values()) else None
 
 
-def known_misses(run: Path, bundle: dict, misses: list) -> list:
-    """The state of each miss on the run: cited, open, silent or no place."""
-    docs = bundle["docs"]
-    lines, dup = page_lines(run, bundle), duplicates(bundle)
-    rest = [v for k, v in bundle.items() if k != "krav"] + [k for k in bundle["krav"] if not is_open(k)]
-    used, listed = covered(lines, dup, rest), covered(lines, dup, [k for k in bundle["krav"] if is_open(k)])
+def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list) -> list:
+    """Per miss, (doc, page, line indexes) of each of its places in the run's lines, a duplicate page as its original.
+    Exits when a place names no one file of the run or its page does not print its quote."""
     by_file = {}
-    for d in docs:
+    for d in bundle["docs"]:
         by_file.setdefault(unicodedata.normalize("NFC", d["file"]), []).append(d["id"])
 
-    def state(miss, w) -> str:
+    def place(miss, w) -> tuple:
         found = by_file.get(unicodedata.normalize("NFC", w["file"]), [])
         d, p = dup.get((found[0], w["p"]), (found[0], w["p"])) if len(found) == 1 else (None, 0)
         span = quote_span(lines[d], p, w["q"]) if d else None
         if span is None:
             sys.exit(f'{miss["id"]} in {EVAL / "misses.json"}: run {run} has no one file "{w["file"]}" whose page '
                      f'{w["p"]} prints its quote. Correct the place.')
+        return d, p, span
+
+    return [[place(miss, w) for w in miss["where"]] for miss in misses]
+
+
+def known_misses(run: Path, bundle: dict, misses: list) -> list:
+    """The state of each miss on the run: cited, open, silent or no place."""
+    lines, dup = page_lines(run, bundle), duplicates(bundle)
+    rest = [v for k, v in bundle.items() if k != "krav"] + [k for k in bundle["krav"] if not is_open(k)]
+    used, listed = covered(lines, dup, rest), covered(lines, dup, [k for k in bundle["krav"] if is_open(k)])
+
+    def state(d, p, span) -> str:
         if not used.get((d, p), set()).isdisjoint(span):
             return "cited"
         return "open" if not listed.get((d, p), set()).isdisjoint(span) else "silent"
 
     out = []
-    for miss in misses:
-        states = [state(miss, w) for w in miss["where"]]
+    for where in places(run, bundle, lines, dup, misses):
+        states = [state(*w) for w in where]
         out.append("no place" if not states else "cited" if "cited" in states else
                    "silent" if set(states) == {"silent"} else "open")
     return out
@@ -217,14 +257,22 @@ def offer_rows(key: dict, trials: list, posts: list) -> tuple[dict, list]:
 
 
 def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> bool:
-    """Print a line per failure and per count below its baseline. False when a job has no finished run, its run has no
-    labels for what label.py sends now (unlabelled: {slug: run id}), a count has no baseline or is above it, or the
-    baseline holds a count this run did not produce."""
+    """Print a line per failure and per count below its baseline. False when a job has no finished run, its newest run
+    with a report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a
+    count has no baseline or is above it, or the baseline holds a count this run did not produce."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
     for job in jobs:
         slug = job["slug"]
+        if why := refused(a.runs, slug):
+            ok = False
+            cmd = shlex.join([".venv/bin/python", "-I", "pipeline/run.py", str(DATA / job["tender"]), slug,
+                              *job["args"], *runs, "--run-id", reported(a.runs, slug)[-1].name])
+            print(f"FAIL {slug}: {why}. Continue it, which asks each step whose request changed (add --plan to "
+                  f"see which) and builds its result, then check again: {cmd}")
+            if slug not in counts:
+                continue
         if slug not in counts:
             ok = False
             cmd = shlex.join([".venv/bin/python", "-I", "pipeline/run.py", str(DATA / job["tender"]), slug,

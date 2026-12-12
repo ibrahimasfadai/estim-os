@@ -22,9 +22,12 @@ def printed(entries) -> str:
                        "modelUsage": {"claude-test-1": {"outputTokens": 10}}})
 
 
-def label(tmp: Path, answers: list, key=KEY):
-    """eval/label.py given these answers, in order, on the offer rows of key."""
-    make_run(tmp / "test runs")
+def label(tmp: Path, answers: list, key=KEY, change=None):
+    """eval/label.py given these answers, in order, on the offer rows of key, on make_run's run, which change, when
+    given, is called with first."""
+    run = make_run(tmp / "test runs")
+    if change:
+        change(run)
     (tmp / "eval" / "keys").mkdir(parents=True, exist_ok=True)
     (tmp / "eval" / "keys" / "brf-test.json").write_text(json.dumps(key))
     (tmp / "answers.json").write_text(json.dumps(answers))
@@ -121,3 +124,15 @@ def test_a_second_run_asks_again_only_when_what_is_sent_changed(tmp_path):
     card = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 2, "offer counts off": 0}}, "--check",
                      key=key)
     assert card.returncode == 0, card.stdout + card.stderr
+
+
+def test_a_run_whose_result_does_not_come_from_its_records_is_not_labelled(tmp_path):
+    """label.py labels no run that the scorecard would not judge, and names the run and the step."""
+    def asked_after(run):
+        (run / "calls").mkdir()
+        (run / "calls" / "03-frame.json").write_text("{}")
+
+    out = label(tmp_path, [printed(A), printed(A)], change=asked_after)
+    assert out.returncode == 1 and not labels(tmp_path).exists()
+    assert ("Nothing labelled: run 20260101-000000 is not judged: step frame has a record in calls/ that its result "
+            "was not built from.") in out.stderr

@@ -13,7 +13,7 @@ sections of the Anbud tab: a field keeps the checked quote of its label, and it 
 quote checked and never when it is a price or a percentage. The counts the calculation rests on become the first
 quantity table, and a count is marked stated when the line the reading names as stating it checked, and counted when
 code's own count of the drawing labels its quotes name gets its number; where code gets another number it is assumed.
-No post shows a surer mark than holds for its number.
+No post, product or row of the reading's own tables shows a surer mark than holds for its number.
 Nothing here fails a run on content.
 """
 import re
@@ -339,6 +339,30 @@ def post_marks(posts, rows, index, dup):
             p["lvl"] = "A"
 
 
+
+def place_marks(products, tables, posts, index, dup):
+    """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
+    it. A product is no surer than the posts it names: it is A where one of them is A or SM after post_marks. A
+    product quotes the schedule, not the drawing, so its own refs judge it only where it names no post: on the school
+    25 products named posts code confirms and quoted only the schedule. That product, and a row that prints a number,
+    stay R only when code's count of the labels their own refs name, by the rule of count_table, is the product's
+    quantity or one of the row's numbers. Stated (B) is left alone, and so is a row that prints no number."""
+    lvl = {str(p.get("nr")): p.get("lvl") for p in posts if isinstance(p, dict)}
+
+    def drawn(item):
+        return code_count(drawing_counts([r for r in item.get("refs") or [] if isinstance(r, dict)], index, dup))
+    for pr in products:
+        if not isinstance(pr, dict) or pr.get("lvl") != "R":
+            continue
+        named = [lvl[str(n)] for n in pr["posts"] if str(n) in lvl] if isinstance(pr.get("posts"), list) else []
+        if (any(m in ("A", "SM") for m in named) if named else (c := drawn(pr)) is None or c != pr.get("q")):
+            pr["lvl"] = "A"
+    for r in (r for t in tables if isinstance(t, dict) for r in t.get("rows") or [] if isinstance(r, dict)):
+        nums = [v for v in (r.get("cells") or {}).values() if isinstance(v, int | float) and not isinstance(v, bool)]
+        if r.get("lvl") == "R" and nums and drawn(r) not in nums:
+            r["lvl"] = "A"
+
+
 # ---- the tender form ----
 
 KINDS = ("price", "pct", "number", "text")     # what a field of the form asks for; the form request's kinds
@@ -466,6 +490,7 @@ def build(draft, intake, lines, slug, added_at):
     counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index, dup)
     rows = counted["rows"] if counted else []
     post_marks(posts, rows, index, dup)
+    place_marks(bundle["products"], bundle["tables"], posts, index, dup)
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]
     total, by_lvl, by_sec = hours(posts)

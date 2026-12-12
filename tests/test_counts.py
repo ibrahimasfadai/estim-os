@@ -1,6 +1,7 @@
-"""The marks of the counts the calculation rests on and of the posts that rest on them: stated by the line that states
-the count, counted when code's count of the drawing labels it quotes gets its number, and never surer for a post than
-for its number. Driven through build() on an invented tender: D1 is a description, D2 page 1 a drawing with the labels
+"""The marks of the counts the calculation rests on, of the posts that rest on them, of the products and of the rows of
+the reading's own tables: stated by the line that states the count, counted when code's count of the drawing labels it
+quotes gets its number, never surer for a post than for its number, and never surer for a product than its posts.
+Driven through build() on an invented tender: D1 is a description, D2 page 1 a drawing with the labels
 LB three times and SK once, and D2 page 2 a duplicate of page 1."""
 import sys
 from pathlib import Path
@@ -52,9 +53,34 @@ POSTS = [post("1.1", 3, "R", ref("D2", 1, "LB")), post("1.2", 2, "R", ref("D2", 
          post("1.9", 3, "A", ref("D2", 1, "LB"))]
 
 
+def product(pid, q, lvl, posts=None, *refs):
+    return {"id": pid, "code": pid, "name": f"Artikel {pid}", "q": q, "unit": "st", "lvl": lvl, "refs": list(refs),
+            **({"posts": posts} if posts is not None else {})}
+
+
+SCHEDULE = ref("D1", 1, "Laddboxar 3 st")      # a product quotes the description, not the drawing
+PRODUCTS = [product("P1", 3, "R", ["1.1"], SCHEDULE), product("P2", 2, "R", ["1.2"], SCHEDULE),
+            product("P3", 3, "R", None, SCHEDULE), product("P4", 3, "R", None, ref("D2", 1, "LB")),
+            product("P5", 1, "R", None, ref("D2", 1, "LB")), product("P6", 2, "B", ["1.2"], SCHEDULE),
+            product("P7", 5, "R", ["1.1", "1.7"], SCHEDULE)]
+
+
+def table_row(rid, cells, lvl, *refs):
+    return {"id": rid, "cells": cells, "lvl": lvl, "refs": list(refs)}
+
+
+PLAN = {"id": "plan", "title": "Räknat på planen", "cols": [{"k": "what", "label": "Vad"}],
+        "rows": [table_row("t1", {"what": "LB", "s1": 3, "sum": 6}, "R", ref("D2", 1, "LB")),
+                 table_row("t2", {"what": "SK", "n": 2}, "R", ref("D2", 1, "SK")),
+                 table_row("t3", {"what": "Armaturer", "n": 4}, "R", ref("D2", 1, "Plan 1")),
+                 table_row("t4", {"what": "Register", "not": "en rad per lägenhet"}, "R", ref("D2", 1, "Plan 1")),
+                 table_row("t5", {"what": "SK angivna", "n": 2}, "B", ref("D2", 1, "SK"))]}
+
+
 @pytest.fixture(scope="module")
 def built():
     draft = {"posts": [dict(p) for p in POSTS], "tallies": TALLIES,
+             "products": [dict(p) for p in PRODUCTS], "tables": [dict(PLAN, rows=[dict(r) for r in PLAN["rows"]])],
              "flags": [{"id": "F1", "kind": "saknas", "title": "Elritningar saknas", "desc": "", "refs": [],
                         "posts": []}]}
     return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
@@ -85,7 +111,7 @@ def test_a_count_is_stated_by_its_line_and_counted_by_codes_count_of_its_labels(
 def test_the_models_raw_counts_do_not_stay_in_the_bundle(built):
     bundle, _ = built
     assert "tallies" not in bundle
-    assert bundle["tables"][0]["id"] == "counts"
+    assert [t["id"] for t in bundle["tables"]] == ["counts", "plan"]
 
 
 def test_the_table_shows_codes_number_and_the_report_counts_each_mark(built):
@@ -115,6 +141,33 @@ def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
 def test_a_post_never_shows_a_surer_mark_than_holds_for_its_number(built, nr, lvl):
     bundle, _ = built
     assert next(p for p in bundle["posts"] if p["nr"] == nr)["lvl"] == lvl
+
+
+@pytest.mark.parametrize(("pid", "lvl"), [
+    pytest.param("P1", "R", id="a product whose posts code confirms stays counted"),
+    pytest.param("P2", "A", id="a product that names a post at assumed drops"),
+    pytest.param("P3", "A", id="a product that names no post and that code cannot confirm drops"),
+    pytest.param("P4", "R", id="a product that names no post and that code confirms by its refs stays counted"),
+    pytest.param("P5", "A", id="a product that names no post and that code contradicts drops"),
+    pytest.param("P6", "B", id="a stated product is not touched"),
+    pytest.param("P7", "R", id="a product is judged by its posts' marks, never by a number that happens to be equal"),
+])
+def test_a_product_is_no_surer_than_the_posts_it_names(built, pid, lvl):
+    bundle, _ = built
+    assert next(p for p in bundle["products"] if p["id"] == pid)["lvl"] == lvl
+
+
+@pytest.mark.parametrize(("rid", "lvl"), [
+    pytest.param("t1", "R", id="a row stays counted where code's count is one of its numbers"),
+    pytest.param("t2", "A", id="a row drops where code counts another number"),
+    pytest.param("t3", "A", id="a row drops where code has no count"),
+    pytest.param("t4", "R", id="a row that prints no number is left alone"),
+    pytest.param("t5", "B", id="a stated row is not touched"),
+])
+def test_a_row_of_the_readings_own_table_is_counted_only_where_code_confirms_it(built, rid, lvl):
+    bundle, _ = built
+    table = next(t for t in bundle["tables"] if t["id"] == "plan")
+    assert next(r for r in table["rows"] if r["id"] == rid)["lvl"] == lvl
 
 
 def test_the_flags_are_the_readings_own(built):

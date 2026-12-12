@@ -140,7 +140,10 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    of `null` is removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
    and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
-   post's row. The hours are counted after. Nothing here fails a run.
+   post's row. A product at `R` becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of
+   the reading's own tables at `R` that prints a number, stay `R` only when code's count of the labels their own refs
+   name is the product's quantity or one of the row's numbers. `B` is left alone. The hours are counted after. Nothing
+   here fails a run.
 ## Run folder
 
 | Path | Content |

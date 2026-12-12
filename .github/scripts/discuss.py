@@ -69,8 +69,9 @@ def main(step: str) -> None:
         answer = HERE / "answer.md"
         if not answer.is_file():
             raise SystemExit("Claude wrote no .discussion/answer.md, so there is nothing to attack")
+        env = os.environ
         (HERE / "attack.md").write_text(attack((HERE / "thread.md").read_text(), answer.read_text(),
-                                               os.environ["AI_GATEWAY_URL"], os.environ["AI_GATEWAY_TOKEN"], os.environ["MODEL"],
+                                               env["AI_GATEWAY_URL"], env["AI_GATEWAY_TOKEN"], env["MODEL"],
                                                f"discuss/{number}"))
     else:
         raise SystemExit(f"no step {step}")

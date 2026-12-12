@@ -1,7 +1,8 @@
 """The workflows in .github/workflows hold a token that can write to the repository, and one of them starts on a
 comment. Three things keep that safe, and each fails a test here: an action is used at one commit, never at a tag that
 can move; what an event carries never becomes part of a shell command; and a workflow that starts on a comment runs
-only for the owner. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
+only for the owner. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made
+here."""
 import http.server
 import importlib.util
 import json

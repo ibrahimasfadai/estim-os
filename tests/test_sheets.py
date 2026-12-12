@@ -17,12 +17,17 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from pipeline import save  # noqa: E402
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
 from pipeline.intake import MASK, intake  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
+from pipeline.run import main as run  # noqa: E402
 
 KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the accounting format a tender form uses
 WIDE = [f"Område {n}: belysning och kraft" for n in range(1, 9)]
+NUMBERS = [(0.125, "0%", "13%"), (2.5, "0", "3"), (1234.5, "#,##0", "1 235"), (2.675, "0.00", "2,68"),   # half up
+           (-1500, KR, "-1 500 kr"), (2.5, "General", "2,5"), (7318690123456, "General", "7318690123456"),
+           (0.00001, "General", "0,00001"), (True, "General", "SANT")]       # what Excel shows for each in Swedish
 
 
 def workbook(path: Path) -> None:
@@ -162,3 +167,60 @@ def test_a_csv_is_one_sheet_whose_cells_are_addressed_as_in_excel(tmp_path):
 def test_an_xls_is_read_when_it_holds_a_workbook_of_todays_format(tmp_path, make, kind):
     data, _, manifest = read(tmp_path, {"Rapport.xls": make})
     assert data["files"][0]["kind"] == kind and ("D1" in manifest) == (kind == "xlsx")
+
+
+def test_a_number_shows_as_swedish_excel_shows_it(tmp_path):
+    def numbers(path: Path) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        assert ws is not None
+        ws.title = "Tal"
+        for i, (v, fmt, _) in enumerate(NUMBERS, 1):
+            ws.cell(i, 1, v).number_format = fmt
+        wb.save(path)
+
+    data, _, _ = read(tmp_path, {"Tal.xlsx": numbers})
+    assert rows(data["files"][0]["pages"][0])[1:] == [f"A{i}: {shown}" for i, (_, _, shown) in enumerate(NUMBERS, 1)]
+
+
+def test_a_sheet_longer_than_a_page_goes_on_over_pages_that_each_start_with_its_name(tmp_path):
+    tall = " ".join(f"Kabelstege {n} monteras ovan undertak i korridoren." for n in range(1, 121))  # 50 drawn lines
+    cells = [[f"1.{n}", f"Vägguttag {n} infällt"] for n in range(1, 121)]
+    cells.insert(60, ["Beskrivning", tall])
+
+    def long(path: Path) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        assert ws is not None
+        ws.title = "Mängder"
+        for row in cells:
+            ws.append(row)
+        wb.save(path)
+
+    data, lines, manifest = read(tmp_path, {"Mängdförteckning.xlsx": long})
+    pages = [rows(p) for p in data["files"][0]["pages"]]
+    assert len(pages) == len(lines["D1"]) == manifest["D1"]["pages"] > 3
+    assert all(page[0] == "Blad: Mängder" for page in pages)
+    every = "".join(f"A{n}: {a}B{n}: {b}" for n, (a, b) in enumerate(cells, 1))
+    assert _norm("".join(r for page in pages for r in page[1:])) == _norm(every)   # every row, once, in order
+    assert all(0 <= x < x + w <= 100 and 0 <= y < y + h <= 100 for page in lines["D1"] for x, y, w, h, _ in page)
+
+
+def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path):
+    """run.py from intake to bundle, each request answered from its saved answer, so no model is asked."""
+    tender, runs = tmp_path / "tender", tmp_path / "runs"
+    tender.mkdir()
+    workbook(tender / "Mängdförteckning el.xlsx")
+    true, false = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt"
+    answers = {"01-krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
+                                                                           {"d": "D1", "p": 1, "q": false}]}]},
+               "02-villkor": {"villkor": []}, "03-frame": {"sections": []}, "04-review-a": {"flags": []},
+               "05-review-b": {"checklist": [], "products": []}, "06-form": {"form": []}}
+    for step, answer in answers.items():
+        save(runs / "test" / "r1" / "calls" / f"{step}.json",
+             {"answer": json.dumps(answer), "usd": 0, "usage": {"prompt": 0, "cached": 0, "output": 0}})
+    run([str(tender), "test", "--runs", str(runs), "--run-id", "r1", "--keys", str(tmp_path / "no-keys.json")])
+    bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
+    report = json.loads((runs / "test" / "r1" / "report.json").read_text())
+    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
+    assert [d["ref"]["q"] for d in report["dropped"]] == [false]

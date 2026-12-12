@@ -22,6 +22,7 @@ import io
 import re
 import warnings
 import zipfile
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import openpyxl
@@ -270,9 +271,10 @@ def _draw(lines, doc: str, b: Path) -> None:
 # ---- spreadsheets ----
 
 def _number(v: float, fmt: str) -> str:
-    """A number as Swedish Excel shows it in the format's first section: its decimals, the thousands grouped by a
-    space when the format groups them, times 100 with % for a percentage, and the text the format adds, such as kr.
-    General, or a format without digits, shows up to ten significant digits."""
+    """A number as Swedish Excel shows it in the format's first section: its decimals, rounded half away from zero on
+    the number as written, the thousands grouped by a space when the format groups them, times 100 with % for a
+    percentage, and the text the format adds, such as kr. General, or a format without digits, shows a whole number
+    with every digit and any other with up to ten significant digits, never as a power of ten."""
     head, tail, spec, percent = [], [], "", False
     for tok in NUMBER_FORMAT.findall(fmt.split(";")[0]):
         if tok[0] in "0#?,.":
@@ -282,20 +284,27 @@ def _number(v: float, fmt: str) -> str:
             (tail if spec else head).append(tok)
         elif tok[0] not in "_*[":
             (tail if spec else head).append(tok[1:-1] if tok[0] == '"' else tok[-1])
+    written = Decimal(repr(v))                    # 2.675 as written, not the binary float just under it
     if fmt == "General" or not spec.strip(",."):
-        return f"{v:.10g}".replace(".", ",")
+        if written == written.to_integral_value():
+            return str(int(written))
+        return f"{Decimal(f'{v:.10g}'):f}".replace(".", ",")
     whole, _, part = spec.partition(".")
-    decimals, x = sum(1 for c in part if c in "0#?"), abs(v) * (100 if percent else 1)
+    decimals = sum(1 for c in part if c in "0#?")
+    x = (abs(written) * (100 if percent else 1)).quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_UP)
     digits = f"{x:,.{decimals}f}".replace(",", " " if "," in whole else "").replace(".", ",")
     return ("-" if v < 0 and digits.strip("0, ") else "") + "".join(head) + digits + "".join(tail)
 
 
 def _shown(v, fmt: str) -> str:
     """A cell's value as Excel shows it: a date as YYYY-MM-DD (with the time when it has one), a number by `_number`,
-    any other value as its text on one line. A formula's value is the one Excel saved with the file."""
+    TRUE and FALSE as Swedish Excel writes them, any other value as its text on one line. A formula's value is the
+    one Excel saved with the file."""
     if isinstance(v, dt.datetime):
         return v.date().isoformat() if v.time() == dt.time() else v.isoformat(" ", "minutes")
-    if isinstance(v, int | float) and not isinstance(v, bool):
+    if isinstance(v, bool):
+        return "SANT" if v else "FALSKT"
+    if isinstance(v, int | float):
         return _number(v, fmt)
     return "" if v is None else " ".join(str(v).split())
 

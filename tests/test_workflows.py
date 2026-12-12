@@ -1,7 +1,7 @@
 """The workflows in .github/workflows hold a token that can write to the repository, and one of them starts on a
 comment. Three things keep that safe, and each fails a test here: an action is used at one commit, never at a tag that
 can move; what an event carries never becomes part of a shell command; and a workflow that starts on a comment runs
-only for the owner. The discussion's two plain steps (.github/scripts/discuss.py) are tested with a door made here."""
+only for the owner. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
 import http.server
 import importlib.util
 import json
@@ -75,12 +75,12 @@ def test_an_issue_someone_else_opened_is_refused():
 
 
 @pytest.fixture
-def door():
-    """A door on a free port. It keeps what it was asked and answers what `answer` holds."""
+def gateway():
+    """An AI gateway on a free port. It keeps what it was asked and answers what `answer` holds."""
     seen, answer = [], {"status": 200, "body": {"candidates": [{"content": {"parts": [
         {"text": "thinking aloud", "thought": True}, {"text": "The disk fails on a second machine."}]}}]}}
 
-    class Door(http.server.BaseHTTPRequestHandler):
+    class Gateway(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append({"path": self.path, "headers": dict(self.headers), "body": body})
@@ -91,14 +91,14 @@ def door():
         def log_message(self, *_):
             pass
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), Door)
+    server = http.server.HTTPServer(("127.0.0.1", 0), Gateway)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}", seen, answer
     server.shutdown()
 
 
-def test_the_attack_asks_the_door_and_keeps_the_answer_without_its_thoughts(door):
-    url, seen, _ = door
+def test_the_attack_asks_the_gateway_and_keeps_the_answer_without_its_thoughts(gateway):
+    url, seen, _ = gateway
     out = discuss.attack("the thread", "A bucket.", url + "/", "token-1", "model-x", "discuss/7")
     asked = seen[0]
     assert asked["path"] == "/generate/model-x"
@@ -110,8 +110,8 @@ def test_the_attack_asks_the_door_and_keeps_the_answer_without_its_thoughts(door
     assert "model-x" in out and "no code" in out
 
 
-def test_a_refusal_of_the_door_ends_the_step_without_showing_the_token(door):
-    url, _, answer = door
+def test_a_refusal_of_the_gateway_ends_the_step_without_showing_the_token(gateway):
+    url, _, answer = gateway
     answer.update(status=429, body={"said": "stop, token-1 is over the limit"})
     with pytest.raises(SystemExit) as stop:
         discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")

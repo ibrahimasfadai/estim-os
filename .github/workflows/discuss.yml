@@ -4,7 +4,7 @@ name: discuss
 # answer fails. The owner decides in a comment of their own. The issue is the record of why.
 #
 # Only text by the owner and the two bots reaches a model (.github/scripts/discuss.py). The second opinion goes
-# through the door, so it runs once DOOR_URL and DOOR_TOKEN are set here; until then Claude answers alone.
+# through the AI gateway (door/), so it runs once AI_GATEWAY_URL and AI_GATEWAY_TOKEN are set here; until then Claude answers alone.
 on:
   issue_comment:
     types: [created]
@@ -57,20 +57,20 @@ jobs:
             --max-turns 40
             --allowedTools "Read,Glob,Grep,Write,Bash(gh issue comment:*)"
       - name: The second opinion attacks the answer
-        if: vars.DOOR_URL != ''
+        if: vars.AI_GATEWAY_URL != ''
         env:
-          DOOR_URL: ${{ vars.DOOR_URL }}
-          DOOR_TOKEN: ${{ secrets.DOOR_TOKEN }}
+          AI_GATEWAY_URL: ${{ vars.AI_GATEWAY_URL }}
+          AI_GATEWAY_TOKEN: ${{ secrets.AI_GATEWAY_TOKEN }}
           MODEL: ${{ vars.SECOND_OPINION_MODEL }}
         run: python3 .github/scripts/discuss.py attack
       - id: app
-        if: vars.DOOR_URL != ''
+        if: vars.AI_GATEWAY_URL != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc    # v3
         with:
           client-id: ${{ vars.SECOND_OPINION_CLIENT_ID }}
           private-key: ${{ secrets.SECOND_OPINION_KEY }}
       - name: Its comment, under its own name
-        if: vars.DOOR_URL != ''
+        if: vars.AI_GATEWAY_URL != ''
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file .discussion/attack.md

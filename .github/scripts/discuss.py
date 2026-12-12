@@ -1,7 +1,7 @@
 """The two plain steps of .github/workflows/discuss.yml, around Claude's answer.
 
 thread: writes .discussion/thread.md, the issue and its comments, keeping only what the owner and the two bots wrote.
-attack: sends that thread and Claude's answer to the second opinion through the door (door/README.md) and writes
+attack: sends that thread and Claude's answer to the second opinion through the AI gateway (door/README.md) and writes
 .discussion/attack.md. The second opinion sees no code, on purpose: it judges the answer, not the repository."""
 import json
 import os
@@ -34,7 +34,7 @@ def thread(issue: dict, comments: list[dict], authors: set[str]) -> str:
 
 
 def attack(told: str, answer: str, url: str, token: str, model: str, run: str) -> str:
-    """One request through the door. Its refusal and every other failure end the step with the door's own text."""
+    """One request through the AI gateway. Its refusal and every other failure end the step with its own text."""
     body = {"contents": [{"role": "user", "parts": [{"text": f"{ASK}\n\nTHE DISCUSSION\n\n{told}\n\nTHE ANSWER\n\n"
                                                            f"{answer}"}]}],
             "generationConfig": {"maxOutputTokens": 32768, "thinkingConfig": {"thinkingLevel": "high"}}}
@@ -70,7 +70,7 @@ def main(step: str) -> None:
         if not answer.is_file():
             raise SystemExit("Claude wrote no .discussion/answer.md, so there is nothing to attack")
         (HERE / "attack.md").write_text(attack((HERE / "thread.md").read_text(), answer.read_text(),
-                                               os.environ["DOOR_URL"], os.environ["DOOR_TOKEN"], os.environ["MODEL"],
+                                               os.environ["AI_GATEWAY_URL"], os.environ["AI_GATEWAY_TOKEN"], os.environ["MODEL"],
                                                f"discuss/{number}"))
     else:
         raise SystemExit(f"no step {step}")

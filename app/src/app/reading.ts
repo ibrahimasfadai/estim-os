@@ -113,7 +113,7 @@ interface Step { id: string; kind: string; part: string; state: StepState; reaso
 interface Entry { group: Group | null; steps: Step[] }
 
 /** Each step's last state over every invocation. A step that was running when an invocation began or ended stopped. */
-function entries(events: RunEvent[], running: boolean): Entry[] {
+function entries(events: RunEvent[]): Entry[] {
   const steps = new Map<string, Step>()
   const out: Entry[] = []
   const groups = new Map<Group, Entry>()
@@ -132,7 +132,6 @@ function entries(events: RunEvent[], running: boolean): Entry[] {
     s.state = e.event === 'start' ? 'active' : e.event === 'wait' ? 'waiting' : e.event === 'end' ? 'done' : 'failed'
     s.reason = e.event === 'wait' ? e.reason : undefined
   }
-  if (!running) halt()
   return out
 }
 
@@ -151,7 +150,7 @@ export interface View {
 export function view(s: RunStatus): View {
   const state = runState(s)
   const phase = phaseOf(state)
-  const all = entries(s.events, s.running)
+  const all = entries(s.events)
   const docs = all.flatMap((e) => e.steps).filter((x) => x.kind === 'docs').length
   const say = (x: Step, tense: 'now' | 'done') => {
     const k = KIND[x.kind] ?? UNKNOWN_KIND

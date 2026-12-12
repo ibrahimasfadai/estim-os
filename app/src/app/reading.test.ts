@@ -78,6 +78,8 @@ test('each way a reading ends has its own state, and only those that can go on o
 test('a retry that has begun is being read, even before its first event, and asks again what had no answer', () => {
   const cancelled = [...upToFrame, ev('run', 'end', { outcome: 'cancelled' })]
   expect(phaseOf({ running: true, end: cancelled[cancelled.length - 1] })).toBe('reading')
+  // the frame the cancel stopped is not what is read while the retry goes over the steps before it
+  expect(view(status([...cancelled, ev('run', 'start'), ev('guard', 'start')])).title).toBe('Kontrollerar filerna')
   const v = view(status([...cancelled, ev('run', 'start'), ...steps('guard'), ev('frame', 'start')]))
   expect(v).toMatchObject({ phase: 'reading', title: 'Lägger upp kalkylens poster' })
   expect(v.record).toEqual(RECORD)

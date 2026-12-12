@@ -64,10 +64,20 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   expect(refused).toEqual([])
 })
 
-test('a reading cancelled from the screen says so, and continues from the screen to the result', async ({ page }) => {
+test('a name taken a moment ago is passed by, and a reading cancelled from the screen continues from it to the result', async ({ page }) => {
+  // another tab took the first free slug after this one read the list: the API answers 409 and the app takes the next
+  let taken = ''
+  await page.route('**/api/projects/*?name=*', (route) => {
+    if (taken) return route.continue()
+    taken = new URL(route.request().url()).pathname.split('/').pop()!
+    return route.fulfill({ status: 409, json: { error: 'taken' } })
+  })
   await standin({ hold: ['frame'] })
-  const slug = await drop(page)
+  await drop(page)
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  const slug = /\/p\/([^/]+)\//.exec(page.url())![1]
+  expect(taken).toMatch(/^brf-lonnen-\d+$/)
+  expect(slug).not.toBe(taken)
   await page.getByTestId('reading-cancel').click()
   await expect(now(page)).toHaveText('Läsningen är avbruten')
   await expect(page.getByTestId('reading-note')).toHaveText('Det som redan är läst finns kvar. Du kan fortsätta där den slutade.')

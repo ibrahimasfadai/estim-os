@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.check import build, count_table
+from pipeline.check import build, count_table, place_marks, post_marks
 
 DRAWING = ["Plan 1", "LB", "LB", "LB", "SK"]
 TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats"]
@@ -168,6 +168,24 @@ def test_a_row_of_the_readings_own_table_is_counted_only_where_code_confirms_it(
     bundle, _ = built
     table = next(t for t in bundle["tables"] if t["id"] == "plan")
     assert next(r for r in table["rows"] if r["id"] == rid)["lvl"] == lvl
+
+
+def test_a_stated_count_that_holds_a_posts_number_leaves_the_post():
+    p = post("2.1", 3, "B")
+    post_marks([p], [{"id": "n1", "cells": {"what": "Laddboxar", "n": 3}, "lvl": "B", "posts": ["2.1"]}], {}, {})
+    assert p["lvl"] == "B"
+
+
+def test_a_post_in_percent_keeps_its_mark():
+    p = dict(post("2.2", 10, "R"), unit="%")
+    post_marks([p], [], {}, {})
+    assert p["lvl"] == "R"
+
+
+def test_a_product_drops_where_a_post_it_names_is_unknown():
+    pr = product("P9", 2, "R", ["2.3"], SCHEDULE)
+    place_marks([pr], [], [post("2.3", 2, "SM")], {}, {})
+    assert pr["lvl"] == "A"
 
 
 def test_the_flags_are_the_readings_own(built):

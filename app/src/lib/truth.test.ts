@@ -6,7 +6,7 @@ import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import {
-  FIELD_FILL, anbudLists, assumedNote, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline,
+  FIELD_FILL, anbudLists, assumedNote, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -153,6 +153,16 @@ describe('the reading receipt', () => {
     expect(hasCoverage({ docs: [counted(doc(['read', 'read']), 1), doc(['read'])] })).toBe(false)
     expect(hasCoverage({ docs: [doc(['read'])] })).toBe(false)
     expect(hasCoverage({ docs: [] })).toBe(false)
+  })
+})
+
+describe('a page read from its picture', () => {
+  const m = { docs: { D1: { pages: 3, ar: [1.4, 1.4, 1.4], lines: true, ocr: [2] }, D2: { pages: 1, ar: [1.4], lines: true } } }
+  test('says its text is machine-read, only on that page', () => {
+    expect(machineRead(m, 'D1', 2)).toBe('Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.')
+    expect(machineRead(m, 'D1', 1)).toBeNull()
+    expect(machineRead(m, 'D2', 1)).toBeNull()
+    expect(machineRead(m, 'D9', 2)).toBeNull()
   })
 })
 

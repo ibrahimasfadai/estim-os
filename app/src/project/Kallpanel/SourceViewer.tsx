@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Doc, Rect, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { refKey, resolveQuote, sameRef } from '../../lib/refs'
+import { machineRead } from '../../lib/truth'
 import { useLabels, useLines } from '../../viewers/data'
 import { drawingCount, markRect } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
@@ -134,7 +135,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
   }, [doc, md, lines, labels, p, sel, b, refs, shown, select, openRef])
   return (
     <PageView id={id} b={b} doc={doc} p={p} pages={pages} ar={md?.ar?.[p - 1] ?? 1.414} arOf={(n) => md?.ar?.[n - 1] ?? 1.414}
-      boxes={boxes} focusKey={fk} pulse={pulse} header={header} quote={shown.d === doc.id && shown.p === p ? shown.q : undefined} defaultZoom={zoom} baseMax={baseMax}
+      boxes={boxes} focusKey={fk} pulse={pulse} header={header} quote={shown.d === doc.id && shown.p === p ? shown.q : undefined} note={machineRead(m, doc.id, p)} defaultZoom={zoom} baseMax={baseMax}
       onPage={(n) => openRef({ d: doc.id, p: n })} thumbs={thumbs} />
   )
 }

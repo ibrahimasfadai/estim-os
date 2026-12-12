@@ -1,0 +1,161 @@
+"""Which PDF pages intake reads from their picture, and what it keeps. Every page is drawn from invented text.
+
+A scan prints no text, or a few characters such as a page number: Tesseract reads it, so its lines carry boxes on the
+words and a quote from it is checked and boxed like any other. A quote that is not on the page is still dropped.
+A page that draws its text as vector outlines and prints only a short title is read the same way, and its title stays
+as printed: it holds a §, which the Swedish model cannot write, and the reading of it is not added again.
+A page that prints its text keeps its printed lines and text even when it draws many paths, as a plan does."""
+import ctypes
+import io
+import json
+import sys
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from pipeline.check import _norm, build, resolve_quote  # noqa: E402
+from pipeline.intake import FONT, intake  # noqa: E402
+
+TEXT = ["Elcentralen placeras i förrådet på entréplan.", "Kabelstegar monteras ovan undertak i korridoren.",
+        "Samtliga uttag i köket ska vara jordade, 16 A.", "Ljusarmaturer i trapphuset styrs av närvarogivare."]
+W, H, PT = 1654, 2339, 72 / 200    # A4 at 200 dpi, and the size of a pixel in points
+
+
+def drawn() -> tuple[Image.Image, list[list[float]]]:
+    """TEXT drawn on an A4 page, and each line's ink box in percent of the page."""
+    page, font, boxes = Image.new("L", (W, H), 255), ImageFont.truetype(str(FONT), 36), []
+    for i, t in enumerate(TEXT):
+        ink = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(ink).text((160, 300 + 110 * i), t, fill=255, font=font)
+        page.paste(0, mask=ink)
+        x0, y0, x1, y1 = ink.getbbox() or (0, 0, 0, 0)
+        boxes.append([100 * x0 / W, 100 * y0 / H, 100 * (x1 - x0) / W, 100 * (y1 - y0) / H])
+    return page, boxes
+
+
+def printed(pdf, page, text: str, x: float, y: float) -> None:
+    """`text` printed on the page in Helvetica 14, its baseline at (x, y) points from the bottom left."""
+    obj = pdfium_c.FPDFPageObj_NewTextObj(pdf.raw, b"Helvetica", 14)
+    buf = ctypes.create_string_buffer((text + "\0").encode("utf-16-le"))
+    pdfium_c.FPDFText_SetText(obj, ctypes.cast(buf, ctypes.POINTER(pdfium_c.FPDF_WCHAR)))
+    pdfium_c.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, y)
+    pdfium_c.FPDFPage_InsertObject(page.raw, obj)
+
+
+def scan(path: Path, stamp: str = "") -> list[list[float]]:
+    """The drawn page saved as a PDF with no text layer, or with only `stamp` printed at its foot."""
+    img, boxes = drawn()
+    raw = io.BytesIO()
+    img.save(raw, "PDF", resolution=200)
+    pdf = pdfium.PdfDocument(raw.getvalue())
+    page = pdf[0]
+    if stamp:
+        printed(pdf, page, stamp, 280, 40)
+        page.gen_content()
+    pdf.save(str(path))
+    return boxes
+
+
+def outlines(path: Path, title: str) -> None:
+    """The drawn page as vector paths, one filled rectangle per run of ink in a row of pixels, under `title` printed
+    as text."""
+    img, _ = drawn()
+    pdf = pdfium.PdfDocument.new()
+    page, ink = pdf.new_page(W * PT, H * PT), img.point([1] * 128 + [0] * 128).tobytes()
+    for y in range(H):
+        row, x = ink[y * W:(y + 1) * W], 0
+        while (x := row.find(1, x)) >= 0:
+            end = row.find(0, x)
+            end = W if end < 0 else end
+            rect = pdfium_c.FPDFPageObj_CreateNewRect(x * PT, (H - y - 1) * PT, (end - x) * PT, PT)
+            pdfium_c.FPDFPageObj_SetFillColor(rect, 0, 0, 0, 255)
+            pdfium_c.FPDFPath_SetDrawMode(rect, pdfium_c.FPDF_FILLMODE_WINDING, False)
+            pdfium_c.FPDFPage_InsertObject(page.raw, rect)
+            x = end
+    printed(pdf, page, title, 58, H * PT - 60)
+    page.gen_content()
+    pdf.save(str(path))
+
+
+def plan(path: Path, legend: list[str], walls: int) -> None:
+    """A plan: `walls` short strokes drawn as paths, and `legend` printed as text in its corner."""
+    pdf = pdfium.PdfDocument.new()
+    page = pdf.new_page(W * PT, H * PT)
+    for i in range(walls):
+        x, y = 40 + (i % 60) * 8, 300 + (i // 60) * 8
+        wall = pdfium_c.FPDFPageObj_CreateNewPath(x, y)
+        pdfium_c.FPDFPath_LineTo(wall, x + 6, y + (i % 2) * 6)
+        pdfium_c.FPDFPageObj_SetStrokeColor(wall, 0, 0, 0, 255)
+        pdfium_c.FPDFPath_SetDrawMode(wall, 0, True)
+        pdfium_c.FPDFPage_InsertObject(page.raw, wall)
+    for i, t in enumerate(legend):
+        printed(pdf, page, t, 400, 220 - 20 * i)
+    page.gen_content()
+    pdf.save(str(path))
+
+
+def read(tmp_path: Path, make) -> tuple[dict, list, dict]:
+    """The intake of a tender of one file made by `make(path)`: its first page, that page's lines and the manifest."""
+    tender = tmp_path / "tender"
+    tender.mkdir()
+    make(tender / "Sida.pdf")
+    data = intake(tender, tmp_path / "run", False)
+    b = tmp_path / "run" / "b"
+    lines = json.loads((b / "lines" / "D1.json").read_text())
+    return data["files"][0]["pages"][0], lines[0], json.loads((b / "manifest.json").read_text())["docs"]["D1"]
+
+
+def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_path):
+    tender = tmp_path / "tender"
+    tender.mkdir()
+    boxes = scan(tender / "Inskannad beskrivning.pdf")
+    data = intake(tender, tmp_path / "run", False)
+    page = data["files"][0]["pages"][0]
+    lines = json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())
+    assert [_norm(t) for t in TEXT] == [_norm(ln[4]) for ln in lines[0]]
+    assert _norm(page["text"]) == _norm("".join(TEXT))
+    assert page["ocr"] is True
+    for (x, y, w, h, _), box in zip(lines[0], boxes, strict=True):    # each edge within 0.3 % of the page
+        assert all(abs(a - b) < 0.3 for a, b in zip((x, y, x + w, y + h), (box[0], box[1], box[0] + box[2],
+                                                                            box[1] + box[3]), strict=True))
+
+    true, false = "monteras ovan undertak i korridoren", "monteras ovan undertak i trapphuset"
+    draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
+                                                                      {"d": "D1", "p": 1, "q": false}]}]}
+    bundle, report = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00")
+    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
+    assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false, "quote not found")]
+    [rect] = resolve_quote(lines, 1, true) or [[]]
+    x, y, w, h = rect
+    line = boxes[1]
+    assert line[0] < x and x + w <= line[0] + line[2] + 1 and abs(y - line[1]) < 0.3
+
+
+def test_a_scan_that_prints_only_a_page_number_is_read_from_its_picture(tmp_path):
+    page, lines, manifest = read(tmp_path, lambda path: scan(path, stamp="Sida 1 av 3"))
+    texts = [ln[4] for ln in lines]
+    assert page["ocr"] is True and manifest["ocr"] == [1]
+    assert _norm("".join(texts)) == _norm(page["text"]) == _norm("Sida 1 av 3" + "".join(TEXT))
+    assert [_norm(t) for t in texts[-len(TEXT):]] == [_norm(t) for t in TEXT]
+
+
+def test_a_page_of_text_drawn_as_outlines_under_a_printed_title_is_read_from_its_picture(tmp_path):
+    title = "Dörrkort 2, se § 4.3 i beskrivningen"
+    page, lines, manifest = read(tmp_path, lambda path: outlines(path, title))
+    texts = [ln[4] for ln in lines]
+    assert page["ocr"] is True and manifest["ocr"] == [1]
+    assert _norm("".join(texts)) == _norm(page["text"]) == _norm(title + "".join(TEXT))
+    assert [_norm(t) for t in texts[-len(TEXT):]] == [_norm(t) for t in TEXT]
+
+
+def test_a_plan_that_prints_its_legend_keeps_its_printed_lines_and_is_not_read_from_its_picture(tmp_path):
+    legend = ["Teckenförklaring", "E1 Eluttag 2-vägs 16 A", "E2 Eluttag 3-vägs 16 A", "B1 Belysningsarmatur LED",
+              "B2 Nödbelysning", "S1 Strömställare"]
+    page, lines, manifest = read(tmp_path, lambda path: plan(path, legend, walls=3000))
+    assert "ocr" not in page and "ocr" not in manifest
+    assert [_norm(ln[4]) for ln in lines] == [_norm(t) for t in legend]
+    assert _norm(page["text"]) == _norm("".join(legend))

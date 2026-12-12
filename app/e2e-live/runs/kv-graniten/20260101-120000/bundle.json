@@ -1,0 +1,186 @@
+{
+ "meta": {
+  "name": "Kv. Graniten – El",
+  "client": "Fastighets AB Graniten",
+  "kind": "Ombyggnad",
+  "deadline": "2026-02-01",
+  "contract": "Totalentreprenad",
+  "role": "Underentreprenör el",
+  "status": "Under kalkyl",
+  "kpi": {
+   "label": "sida",
+   "count": 1
+  },
+  "id": "kv-graniten",
+  "addedAt": "2026-01-01T12:00:00+00:00"
+ },
+ "docs": [
+  {
+   "id": "D1",
+   "name": "Teknisk beskrivning el",
+   "short": "TB El",
+   "group": "EL",
+   "type": "Beskrivning",
+   "file": "Teknisk beskrivning el.pdf",
+   "kind": "pdf",
+   "view": "page",
+   "relevant": true,
+   "pages": [
+    {
+     "status": "read",
+     "summary": "Inskannad sida: centraler och kabelstegar.",
+     "lines": 7,
+     "used": 2,
+     "by": {
+      "posts": 2,
+      "krav": 0,
+      "flags": 0,
+      "other": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": "D2",
+   "name": "Tillägg nödbelysning",
+   "short": "Tillägg 1",
+   "group": "EL",
+   "type": "Beskrivning",
+   "file": "Tillägg nödbelysning.pdf",
+   "kind": "pdf",
+   "view": "page",
+   "relevant": true,
+   "pages": [
+    {
+     "status": "read",
+     "summary": "Nödbelysning i trapphuset.",
+     "lines": 5,
+     "used": 1,
+     "by": {
+      "posts": 1,
+      "krav": 0,
+      "flags": 0,
+      "other": 0
+     }
+    }
+   ]
+  }
+ ],
+ "sections": [
+  {
+   "k": "1",
+   "name": "Centraler"
+  }
+ ],
+ "posts": [
+  {
+   "nr": "1.1",
+   "sec": "1",
+   "name": "Undercentral UC2",
+   "q": 1,
+   "unit": "st",
+   "t": 6,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Ny undercentral UC2 monteras i teknikrummet"
+    }
+   ]
+  },
+  {
+   "nr": "1.2",
+   "sec": "1",
+   "name": "Demontering central UC1",
+   "q": 1,
+   "unit": "st",
+   "t": 3,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Befintlig central UC1 demonteras"
+    }
+   ]
+  },
+  {
+   "nr": "1.3",
+   "sec": "1",
+   "name": "Nödbelysning trapphus",
+   "q": 1,
+   "unit": "st",
+   "t": 2,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D2",
+     "p": 1,
+     "q": "Nödbelysningsarmaturer monteras i trapphuset"
+    }
+   ]
+  }
+ ],
+ "krav": [],
+ "flags": [],
+ "overview": {
+  "scopeIn": [
+   "Centraler"
+  ],
+  "scopeOut": [],
+  "lead": "Ny undercentral."
+ },
+ "settings": [],
+ "crew": {
+  "mont": 2,
+  "hoursPerWeek": 40
+ },
+ "reading": {
+  "rows": [
+   {
+    "label": "Teknisk beskrivning el.pdf",
+    "pages": 1
+   },
+   {
+    "label": "Tillägg nödbelysning.pdf",
+    "pages": 1
+   }
+  ],
+  "steps": [
+   "Läser 2 filer",
+   "Bygger kalkylen · 3 poster i 1 moment"
+  ],
+  "summary": [
+   "11 h i 3 poster",
+   "0 flaggor"
+  ]
+ },
+ "anbud": {
+  "title": "Anbudsformulär",
+  "docTitle": "Anbudsformulär",
+  "recipient": "",
+  "sections": [],
+  "exports": []
+ },
+ "copy": {},
+ "search": {
+  "suggest": []
+ },
+ "fill": [],
+ "checklist": [],
+ "tables": [],
+ "products": [],
+ "files": [
+  {
+   "name": "Teknisk beskrivning el.pdf",
+   "pages": 1,
+   "doc": "D1"
+  },
+  {
+   "name": "Tillägg nödbelysning.pdf",
+   "pages": 1,
+   "doc": "D2"
+  }
+ ]
+}

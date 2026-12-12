@@ -6,7 +6,7 @@
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
 import { API } from '../projects'
-import type { AnbudField, FlagKind, Krav, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
+import type { AnbudField, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
 import type { Signoff } from '../state/store'
@@ -189,6 +189,12 @@ export const optionOnly = (p: Pick<Product, 'posts'>, posts: Pick<Post, 'nr' | '
   p.posts.length > 0 && p.posts.every((nr) => posts.find((x) => x.nr === nr)?.outside === true)
 
 /* ---------------------------------------------------------------- the reading receipt */
+
+/** A page the pipeline read from its picture (the manifest's `ocr`): a quote from it shows Tesseract's reading, not
+ * the print, and the check compared the quote with that reading, so a character can be wrong. Said under such a
+ * quote wherever it is shown with its source, and on the page's row in Underlag. null for a page that prints its text. */
+export const machineRead = (m: Pick<Manifest, 'docs'>, d: string, p: number): string | null =>
+  m.docs[d]?.ocr?.includes(p) ? 'Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.' : null
 
 /**
  * Underlag lists page by page what each page gave only on a result where code counted every page: each carries its

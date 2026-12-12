@@ -232,6 +232,7 @@ export interface Manifest {
     sym?: string           // "sym/<doc>.json"
     table?: string         // "tables/<doc>.json"
     px?: [number, number]  // full image size in px (deepzoom)
+    ocr?: number[]         // pages (from 1) whose text the pipeline read from the picture: see truth.ts machineRead
   }>
 }
 

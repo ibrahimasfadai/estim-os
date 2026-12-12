@@ -27,7 +27,7 @@ KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the 
 WIDE = [f"Område {n}: belysning och kraft" for n in range(1, 9)]
 NUMBERS = [(0.125, "0%", "13%"), (2.5, "0", "3"), (1234.5, "#,##0", "1 235"), (2.675, "0.00", "2,68"),   # half up
            (-1500, KR, "-1 500 kr"), (2.5, "General", "2,5"), (7318690123456, "General", "7318690123456"),
-           (0.00001, "General", "0,00001"), (True, "General", "SANT")]       # what Excel shows for each in Swedish
+           (0.00001, "General", "0,00001"), (True, "General", "SANT"), (False, "General", "FALSKT")]
 
 
 def workbook(path: Path) -> None:

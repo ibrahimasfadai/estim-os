@@ -46,7 +46,7 @@ URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-fi
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
 # byte of the body; changing what a request asks changes its hash here.
 WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba841",
-        "villkor": "21ba7584df2ba561ea87569b655b4521cffc2ae6bde4758df4b6b3f0148ae98e",
+        "villkor": "29acb023927d5f21d844229521d3f91e620abc9531cc1a2cf419ac3a0903ac37",
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
         "posts": "11410fffe84d641a26f8b2b4923985321ea40fb30d0b5b37c08d6ab4cbe47dfc",
         "review-a": "5ab3811893685b3d48ebf40e2d06d63a9d20a97e3afe053268a42683bf6163d4",
@@ -161,15 +161,24 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
 
 def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):
     """After the list, a request of its own, given the numbered list, asks for every contract term that is not yet a row
-    of it, also one the tender addresses to the main contractor, quoted by the whole sentence that states it. Its rows
-    join the list after the others as kind villkor, and no post has to take them. Asked inside the list request, the
-    terms of a tender whose AF speaks to the main contractor reached the list on one reading and not on the next."""
+    of it, also one the tender addresses to the main contractor, quoted by the whole sentence that states it. A term the
+    tender itself leaves open says so and quotes the sentence that leaves it open, and so does a term that needs an
+    amount, percentage or date the tender gives nowhere, but no general duty is said to lack one. Its rows join the list
+    after the others as kind villkor, and no post has to take them. Asked inside the list request, the terms of a
+    tender whose AF speaks to the main contractor reached the list on one reading and not on the next. Asked to say
+    "not given" of any term, the request said it of general duties too, most of its such rows empty and some false."""
     first = run.main(world["args"])
     listed, asked = world["texts"]["villkor"]
     assert [k["id"] for k in json.loads(listed.removeprefix("KRAV\n"))] == ["K1", "K2", "K3", "K4"]
     assert "varje avtalsvillkor i underlaget som inte redan står som en egen rad i KRAV" in asked
     assert "också när underlaget riktar det till entreprenören i allmänhet, totalentreprenören" in asked
     assert "hela den mening där just det villkoret står" in asked
+    assert ("Ta också med ett villkor som underlaget självt lämnar öppet, med en mening som säger att det bestäms "
+            "senare, enligt överenskommelse eller senare besked, som lämnar en uppgift tom eller som hänvisar till en "
+            "handling som inte finns i underlaget: säg i text vad som är öppet och citera den meningen.") in asked
+    assert ("Säg också i text när ett villkor behöver ett belopp, en procentsats eller ett datum för att kunna "
+            "prissättas eller uppfyllas och underlaget inte anger det någonstans.") in asked
+    assert "Skriv inte att något saknas om ett allmänt åtagande som aldrig anger sådant." in asked
     b = json.loads((first / "bundle.json").read_text())
     assert [(k["id"], k["cat"], k["status"], [r["q"] for r in k["refs"]]) for k in b["krav"][4:]] == [
         ("K5", "villkor", "info", ["Garantitiden är fem år."])]

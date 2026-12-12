@@ -34,12 +34,12 @@ TERM = {"text": "Garantitid fem år", "cat": "villkor", "refs": [{"d": "D1", "p"
 
 
 def summaries(asked: str) -> dict:
-    """A document entry with a summary for each page the request names, as `D1 sida 1, D3 sida 1–3`."""
+    """A document entry with a summary for each page the request names, as `D1 sida 1, D3 sida 1–3`, last page first."""
     docs = []
     for named in asked.split("för dessa sidor: ")[1].split(". ")[0].split(", "):
         d, _, pages = named.partition(" sida ")
         first, _, last = pages.partition("–")
-        pages = [{"p": p, "summary": f"{d} sida {p}"} for p in range(int(first), int(last or first) + 1)]
+        pages = [{"p": p, "summary": f"{d} sida {p}"} for p in range(int(last or first), int(first) - 1, -1)]
         docs.append({"id": d, "name": f"Dokument {d}", "pages": pages})
     return {"docs": docs}
 
@@ -192,7 +192,7 @@ def test_every_page_is_summarised_by_a_request_of_a_bounded_number_of_pages(worl
     records = [json.loads(p.read_text()) for p in sorted((first / "calls").glob("*-docs-*.json"))]
     asked = [r["request"]["contents"][0]["parts"][-1]["text"] for r in records]
     named = [[(d["id"], pg["p"]) for d in summaries(a)["docs"] for pg in d["pages"]] for a in asked]
-    assert named == [[("D1", 1), ("D2", 1)], [("D2", 2), ("D2", 3)], [("D3", 1)]]
+    assert named == [[("D1", 1), ("D2", 1)], [("D2", 3), ("D2", 2)], [("D3", 1)]]
     b = json.loads((first / "bundle.json").read_text())
     assert [(d["id"], [pg["summary"] for pg in d["pages"]]) for d in b["docs"]] == [
         ("D1", ["D1 sida 1"]), ("D2", ["D2 sida 1", "D2 sida 2", "D2 sida 3"]), ("D3", ["D3 sida 1"])]
@@ -321,11 +321,22 @@ def test_a_token_refused_on_every_try_stops_the_run_and_it_continues(world):
     assert str(stopped.value) == (f'stopped: HTTP 401: {{"error": {{"code": 401}}}}\n'
                                   f"rerun with --run-id {stopped_run.name} to continue")
     assert [step for step, _, _ in world["sent"]] == ["krav", "villkor", "frame"] + ["posts"] * read.TRIES
+    assert world["slept"] == []
     run.main([*world["args"], "--run-id", stopped_run.name])
     assert sorted(step for step, _, _ in world["sent"][3 + read.TRIES:]) == [
         "docs", "form", "posts", "review-a", "review-b"]
     assert [i["outcome"][:17] for i in json.loads((stopped_run / "run.json").read_text())["invocations"]] == [
         "stopped: HTTP 401", "done"]
+
+
+def test_a_vertex_busy_on_every_try_stops_the_run(world):
+    """Vertex AI answers 429 on all TRIES tries. The run waits between tries and not after the last, then stops with
+    the plain message of any stop."""
+    world["fail"] = lambda n: http_error(429, BUSY)
+    with pytest.raises(SystemExit) as stopped:
+        run.main(world["args"])
+    assert str(stopped.value).startswith(f"stopped: HTTP 429: {BUSY}\nrerun with --run-id ")
+    assert len(world["sent"]) == read.TRIES and len(world["slept"]) == read.TRIES - 1
 
 
 @pytest.mark.parametrize(("gcloud", "fail", "says"), [

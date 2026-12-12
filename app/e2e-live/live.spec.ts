@@ -37,7 +37,7 @@ async function noFalseText(page: Page, where: string) {
 }
 
 test('what pretends is gone, and its routes lead to a page that exists', async ({ page }) => {
-  for (const path of ['/', '/koncern', '/nytt', '/nytt/las', '/finns-inte']) {
+  for (const path of ['/', '/koncern', '/nytt/las', '/finns-inte']) {
     await page.goto(path)
     await expect(page, path).toHaveURL(/\/projekt$/)
     await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
@@ -48,8 +48,8 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
 
   const menu = page.getByRole('navigation', { name: 'Huvudmeny' })
   await expect(menu.getByRole('img', { name: 'Estim' })).toBeVisible()
-  for (const t of ['Koncernöversikt', 'Nytt projekt', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
-  for (const t of ['Leveranskrav', 'Inköpslista', 'Anbud']) await expect(menu.getByText(t, { exact: true }), t).toBeVisible()
+  for (const t of ['Koncernöversikt', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
+  for (const t of ['Nytt projekt', 'Leveranskrav', 'Inköpslista', 'Anbud']) await expect(menu.getByText(t, { exact: true }), t).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sök', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Integration' })).toHaveCount(0)
   await expect(page.getByText('Justera')).toHaveCount(0)

@@ -157,8 +157,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
-| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done, `why`. A step whose answer is kept writes none |
-| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte) and, when unread, `why` |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons) |
+| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte) and, when unread, `why` and `reason` |
 | `log.txt` | what the process printed, when the API started it |
 | `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
@@ -167,6 +167,19 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
+
+## Reasons
+
+An app tells the estimator why in its own words from `reason`, never from the English `why`.
+
+| Where | `reason` |
+| --- | --- |
+| an unread file in `files.json` and `intake.json` | `zip` (it cannot be unpacked), `xls` (the old binary Excel format), `type` (a kind intake does not read, or no extension), `broken` (it does not open) |
+| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
+| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
+| the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags) |
+
+A run that `failed` stopped on an error in the code and has no `reason`.
 
 ## Context caching
 

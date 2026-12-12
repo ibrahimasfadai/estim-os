@@ -35,7 +35,7 @@ from docx.opc.exceptions import PackageNotFoundError
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-from pipeline import load, save
+from pipeline import Refused, load, save
 
 A3_LONG_SIDE_PT = 1191
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
@@ -86,7 +86,7 @@ def guard(root: Path, manifest: Path) -> None:
         hits += [f"{name} = answer key {keys[s]}" for name, data in found
                  if (s := hashlib.sha256(data).hexdigest()) in keys]
     if hits:
-        raise SystemExit("refused: the tender folder holds an answer key:\n  " + "\n  ".join(hits))
+        raise Refused("answer-key", "refused: the tender folder holds an answer key:\n  " + "\n  ".join(hits))
 
 
 # ---- pages ----
@@ -469,14 +469,15 @@ def _reader(path: Path):
             ".tiff": ("image", image_pages)}.get(suffix, ("unread", None))
 
 
-def _unread(path: Path) -> str:
-    """Why intake does not read a file of this kind."""
+def _unread(path: Path) -> tuple[str, str]:
+    """Why intake does not read a file of this kind: the reason in one word an app can name (zip, xls or type), and
+    in English."""
     suffix = path.suffix.lower()
     if suffix == ".zip":
-        return "the zip file cannot be unpacked"
+        return "zip", "the zip file cannot be unpacked"
     if suffix == ".xls":
-        return "an Excel file in the old binary format is not read; saved as .xlsx it is"
-    return (f"{suffix} files are not read" if suffix else "files without an extension are not read") + \
+        return "xls", "an Excel file in the old binary format is not read; saved as .xlsx it is"
+    return "type", (f"{suffix} files are not read" if suffix else "files without an extension are not read") + \
         "; intake reads PDF, DOCX, XLSX, CSV and pictures"
 
 
@@ -496,13 +497,14 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
         f["id"] = seen_file[sha] = f"D{len(seen_file) + 1}"
         kind, reader = _reader(path)
         if reader is None:
-            f["kind"], f["pages"], f["why"] = "unread", [], _unread(path)
+            f["kind"], f["pages"] = "unread", []
+            f["reason"], f["why"] = _unread(path)
             continue
         f["kind"] = kind
         try:
             f["pages"], lines, approx = reader(path, f["id"], b)
         except (Unreadable, *OPEN_ERRORS) as e:
-            f["kind"], f["pages"] = "unread", []
+            f["kind"], f["pages"], f["reason"] = "unread", [], "broken"
             f["why"] = "the file cannot be opened: " + str(e).replace(str(path), path.name)
             continue
         save(b / "lines" / f"{f['id']}.json", lines)
@@ -528,11 +530,11 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
 
 def file_check(data: dict) -> list[dict]:
     """What code knows of each file before the model reads anything: its name, size, kind and pages, the name of the
-    file it repeats byte for byte, and why a file is not read."""
+    file it repeats byte for byte, and why a file is not read with its reason (zip, xls, type or broken)."""
     names = {f["id"]: f["name"] for f in data["files"] if "id" in f}
     return [{"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
              **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),
-             **({"why": f["why"]} if f["kind"] == "unread" else {})} for f in data["files"]]
+             **({"why": f["why"], "reason": f["reason"]} if f["kind"] == "unread" else {})} for f in data["files"]]
 
 
 def summary(data: dict) -> str:

@@ -63,7 +63,9 @@ class Handler(BaseHTTPRequestHandler):
         store, url = self.server.store, urlsplit(self.path)
         match method, [unquote(p) for p in url.path.split("/")[1:]]:
             case "GET", ["api", "projects"]:
-                self.reply(200, store.projects())
+                done = [{**p, "name": p["name"] or reading.name(self.server.projects, p["id"])}
+                        for p in store.projects()]
+                self.reply(200, reading.unfinished(store.runs, self.server.projects, {p["id"] for p in done}) + done)
             case "GET", ["api", "changes"]:
                 slug = parse_qs(url.query).get("slug", [None])[0]
                 lines = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in store.changes(slug))
@@ -75,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                 n = self.headers.get("Content-Length", "")
                 self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
                     self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""),
-                    int(n) if n.isdigit() else None, self.rfile)})
+                    int(n) if n.isdigit() else None, self.rfile, parse_qs(url.query).get("name", [""])[0])})
             case "GET", ["api", "projects", slug, "runs", run_id]:
                 if run := self.run(slug, run_id):
                     self.reply(200, reading.status(run))

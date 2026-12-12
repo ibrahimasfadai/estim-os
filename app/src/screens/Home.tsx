@@ -1,4 +1,4 @@
-// Owner: U1. Start screen: greeting, drop zone, recent projects.
+// Owner: U1. Start screen without the backend: greeting and recent projects.
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ArrowRight } from 'lucide-react'
@@ -6,7 +6,6 @@ import { EstimIcon } from '../ui/Brand'
 import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
 import { preloadKolven } from '../app/preload'
-import DropZone from './DropZone'
 
 let visits = 0
 
@@ -14,7 +13,6 @@ export default function Home() {
   const nav = useNavigate()
   const [play] = useState(() => ++visits)
   const added = useStore((s) => s.added)
-  const queued = useStore((s) => s.queued)
   const recent = added.slice(0, 3)
   const bundles = useBundles(recent)
   useEffect(() => { preloadKolven() }, [])
@@ -29,10 +27,7 @@ export default function Home() {
           <EstimIcon size={30} play={play} />
           <span>{greeting}</span>
         </h1>
-        <div style={{ width: '100%', marginTop: 36 }}>
-          <DropZone onAccepted={() => nav('/nytt')} />
-        </div>
-        {(recent.length > 0 || queued.length > 0) && (
+        {recent.length > 0 && (
           <div style={{ width: '100%', marginTop: 40, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16 }}>
             <div style={{ minWidth: 0 }}>
               {recent.length > 0 && <div style={{ fontSize: 13.5, color: 'var(--ink-2)', marginBottom: 4 }}>Fortsätt där du var</div>}

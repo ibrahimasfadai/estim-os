@@ -26,7 +26,6 @@ export type Where =
   | { kind: 'list' }
   | { kind: 'group' }
   | { kind: 'upload' }
-  | { kind: 'reading' }
   | { kind: 'project'; id: string; tab: string }
 
 export function where(pathname: string): Where {
@@ -36,7 +35,6 @@ export function where(pathname: string): Where {
   if (m1?.params.id) return { kind: 'project', id: m1.params.id, tab: 'oversikt' }
   if (pathname.startsWith('/koncern')) return { kind: 'group' }
   if (pathname.startsWith('/projekt')) return { kind: 'list' }
-  if (pathname.startsWith('/nytt/las')) return { kind: 'reading' }
   if (pathname.startsWith('/nytt')) return { kind: 'upload' }
   return { kind: 'home' }
 }

@@ -16,10 +16,10 @@ export const LIVE = !!API
 
 /* ---------------------------------------------------------------- what exists */
 
-export type Screen = 'home' | 'list' | 'group' | 'upload' | 'reading' | 'project'
-/** With the backend only the project list and the projects exist: there is no group, and nothing is uploaded or
- * read in the app (the start screen is the drop zone). */
-export const screenShown = (s: Screen, live = LIVE) => !live || s === 'list' || s === 'project'
+export type Screen = 'home' | 'list' | 'group' | 'upload' | 'project'
+/** With the backend the project list, the projects and Nytt projekt exist; there is no group and no start screen.
+ * Without it there is nothing to read a tender with, so nothing is uploaded. */
+export const screenShown = (s: Screen, live = LIVE) => (s === 'upload' ? live : !live || s === 'list' || s === 'project')
 /** Where the brand leads and where a route that does not exist redirects. */
 export const homePath = (live = LIVE) => (live ? '/projekt' : '/')
 

@@ -11,12 +11,6 @@
 # entry: ask the model and check its quote.
 
 [[debt]]
-file = "app/src/app/upload.ts"
-reason = "Calls a PDF a drawing when its file name starts like E-101, and the upload list then says Ritning and shows the drawing icon."
-removed_by = "The kind from intake (page size) or docs[].type once the files are read, and a plain PDF row before that."
-patterns = ['/^[A-Z]{1,2}-\d/']
-
-[[debt]]
 file = "app/src/export/xlsx-form.ts"
 reason = "Fills the client's Excel form by matching field labels and section titles to its rows and columns with words (företag, kontakt, riktpris, plåt, ombud, central ...), and picks this layout when four labels match an area; a wrong match puts a price or a name in the wrong cell."
 removed_by = "Each anbud field carries the cell of the client's form it belongs in, read from the form by the model with its quote, and the export writes by that."
@@ -115,26 +109,15 @@ reason = "Finds the series-factor post by the word serie in a % post's name and 
 removed_by = "A series-factor mark on the % post, set by the model with its quote."
 patterns = ['/serie/i']
 
-[[debt]]
-file = "app/src/screens/FillForm.tsx"
-reason = "Decides whether the form already asks for the bidder's role by the words rol or roll in a field's key or label; when none matches, the screen adds its own role picker."
-removed_by = "A fixed key for the role field in bundle.ts that the model uses."
-patterns = [
-  '/^rol/i',
-  '/roll/i',
-]
-
 [[format]]
 file = "app/src/app/upload.ts"
-reason = "File names: strips accents and the extension to match a file to the demo's list, and spots hidden system files, a leading slash, .zip and image extensions."
+reason = "File paths and names: spots hidden system files and a leading slash, and makes a slug the API takes from a folder's name."
 patterns = [
-  '/[̀-ͯ]/g',
-  '/\.[a-z0-9]+$/',
-  '/[^a-z0-9]/g',
   '/^(thumbs\.db|desktop\.ini)$/i',
   '/^\//',
-  '/\.zip$/i',
-  '/^(jpe?g|png|tiff?|heic)$/',
+  '/[̀-ͯ]/g',
+  '/[^a-z0-9]+/g',
+  '/^-+|-+$/g',
 ]
 
 [[format]]
@@ -267,23 +250,6 @@ patterns = "all"
 file = "app/src/projects/kolven/tables.ts"
 reason = "Hand-built Kolven demo: a legend code with another last letter falls back to its p variant (L2i to L2p)."
 patterns = ['/[a-z]$/']
-
-[[format]]
-file = "app/src/screens/FillForm.tsx"
-reason = "Shows an ISO date as a date."
-patterns = ['/^\d{4}-\d{2}-\d{2}$/']
-
-[[format]]
-file = "app/src/screens/Reading.tsx"
-reason = "Reads labels the app and the pipeline write themselves (A-ritningar · 12 filer, Läser 14 filer ...) and strips .zip and the extension from a name."
-patterns = [
-  '/^([A-ZÅÄÖ]+)-ritningar/',
-  '/(\d+)\s*filer/',
-  '/^(packar upp|läser varje dokument)/i',
-  '/^\d[\d\s\u00a0\u202f]*fil(er)?\b/',
-  '/\.zip$/i',
-  '/\.[^.]+$/',
-]
 
 [[format]]
 file = "app/src/viewers/DeepZoomView.tsx"

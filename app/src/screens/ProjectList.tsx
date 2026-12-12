@@ -1,11 +1,14 @@
-// Owner: U1. Aktiva projekt: hours, status and deadline per project, plus folders in the queue.
+// Owner: U1. Aktiva projekt: hours, status and deadline per project, and first the projects being read or stopped.
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Trash2, X } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useBundles, useSymCounts, calcOf } from '../app/data'
-import { filesWord } from '../app/upload'
+import { refreshProjects, useReadings } from '../app/readings'
+import { PHASE, phaseOf } from '../app/reading'
+import { API } from '../projects'
+import { useNarrow } from '../app/ui'
 import { fmtDate, fmtH } from '../lib/format'
 import type { ProjectBundle, ProjectId } from '../types/bundle'
 import { kravOpen, leftOutNote, noOpenText, screenShown, statusOf } from '../lib/truth'
@@ -17,26 +20,28 @@ const openItems = (b: ProjectBundle) => b.flags.filter((f) => f.kind === 'saknas
 
 export default function ProjectList() {
   const nav = useNavigate()
+  const narrow = useNarrow() // the table is wider than a phone: a reading's state goes under its name
   const added = useStore((s) => s.added)
-  const queued = useStore((s) => s.queued)
+  const readings = useReadings((s) => s.list)
   const proj = useStore((s) => s.proj)
   const removeProject = useStore((s) => s.removeProject)
-  const unqueue = useStore((s) => s.unqueue)
   const bundles = useBundles(added)
   const sym = useSymCounts(added)
-  const [ask, setAsk] = useState<{ id: string; name: string; queued: boolean } | null>(null)
+  const [ask, setAsk] = useState<{ id: string; name: string } | null>(null)
   const [toast, setToast] = useState('')
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4000); return () => clearTimeout(t) }, [toast])
+  // a reading may have ended or begun in another tab since the list was read
+  useEffect(() => { if (API) refreshProjects().catch(() => {}) }, [])
 
   const confirmDelete = () => {
     if (!ask) return
-    if (ask.queued) unqueue(ask.id); else removeProject(ask.id as ProjectId)
+    removeProject(ask.id as ProjectId)
     setToast(`${ask.name} är borttaget.`)
     setAsk(null)
   }
 
-  const empty = added.length === 0 && queued.length === 0
+  const empty = added.length === 0 && readings.length === 0
   const head = { fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)' } as const
 
   return (
@@ -46,6 +51,23 @@ export default function ProjectList() {
           <span style={head}>Projekt</span><span style={head}>Kund</span><span style={head}>Status</span><span style={head}>Komplettera</span>
           <span style={{ ...head, textAlign: 'right' }}>Beräknat</span><span style={head}>Sista anbudsdag</span><span />
         </div>
+        {readings.map((r) => {
+          const open = () => nav(`/p/${r.id}/oversikt`)
+          const phase = phaseOf(r.reading)
+          const date = fmtDate(r.addedAt.slice(0, 10), false)
+          return (
+            <div key={r.id} data-testid={`list-row-${r.id}`} className="hov" onClick={open} role="link" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') open() }}
+              style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
+              <span style={{ minWidth: 0 }}>
+                <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{r.name}</span>
+                <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{narrow ? `${PHASE[phase].short} · uppladdat ${date}` : `Uppladdat ${date}`}</span>
+              </span>
+              <span />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={phase === 'reading' ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
+              <span /><span /><span /><span />
+            </div>
+          )
+        })}
         {added.map((id) => {
           const b = bundles[id]
           const c = b && sym[id] ? calcOf(b, proj[id], sym[id]) : null
@@ -72,26 +94,7 @@ export default function ProjectList() {
                 </span>
                 <span className="num" style={{ fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
               </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={110} /><Skel w={56} right /><Skel w={80} /></>}
-              <button className="ib hov-show" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name, queued: false }) }}
-                style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
-                <Trash2 size={15} strokeWidth={1.6} />
-              </button>
-            </div>
-          )
-        })}
-        {queued.map((q) => {
-          const open = () => nav(`/p/${q.id}/oversikt`)
-          return (
-            <div key={q.id} data-testid={`list-row-${q.id}`} className="hov" onClick={open} role="link" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') open() }}
-              style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
-              <span style={{ minWidth: 0 }}>
-                <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{q.name}</span>
-                <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{filesWord(q.files)} · uppladdat {fmtDate(q.at.slice(0, 10), false)}</span>
-              </span>
-              <span />
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)' }}><StatusGlyph kind="ring" />I kö</span>
-              <span /><span /><span />
-              <button className="ib hov-show" aria-label={`Ta bort ${q.name}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); setAsk({ id: q.id, name: q.name, queued: true }) }}
+              <button className="ib hov-show" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name }) }}
                 style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
                 <Trash2 size={15} strokeWidth={1.6} />
               </button>

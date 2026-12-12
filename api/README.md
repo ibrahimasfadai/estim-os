@@ -16,14 +16,14 @@ answer it picks out of a stored file.
 
 | Request | Answer |
 | --- | --- |
-| `GET /api/projects` | one entry per project with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes` |
+| `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug |
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
 | `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's `intake.json` holds for each drawing page, `{}` for a page whose text is drawn as curves |
 | `GET /api/projects/<slug>/state` | `{run_id, state}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`. |
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, who?}`. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
-| `POST /api/projects/<slug>` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
+| `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
 | `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender |
@@ -47,7 +47,7 @@ project.
 
 An upload makes a new project: its files go to `<projects>/<slug>/tender/` (`--projects`, default
 `$ESTIM_DATA/projects`) as the pipeline expects a tender folder, a part's filename `ritningar/E-01.pdf` in the folder
-`ritningar`. The files land in a folder `<projects>/.upload-*` first, which becomes `<projects>/<slug>` only when every
+`ritningar`, and `name` to `<projects>/<slug>/upload.json`. The files land in a folder `<projects>/.upload-*` first, which becomes `<projects>/<slug>` only when every
 file is in, so a refused upload leaves nothing. It takes at most 4 GiB in all, about twice the largest tender here
 (2.1 GiB on 12 Dec 2026), and a file of any size within that. It refuses:
 

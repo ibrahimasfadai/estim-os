@@ -37,11 +37,11 @@ def folder(runs: Path, slug: str, run_id: str) -> Path | None:
     return None
 
 
-def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None, body) -> str:
+def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None, body, name: str = "") -> str:
     """Store a multipart/form-data body of length bytes as the tender of the new project slug, start its reading and
-    return the run id. Each file part goes to projects/<slug>/tender/ at the path its filename names. The files land
-    in a folder of their own first, which becomes the project only when every file is in: a refused upload leaves
-    nothing. Raises Refused."""
+    return the run id. Each file part goes to projects/<slug>/tender/ at the path its filename names, and the name
+    the project is shown by, when given, to projects/<slug>/upload.json. The files land in a folder of their own
+    first, which becomes the project only when every file is in: a refused upload leaves nothing. Raises Refused."""
     if not SLUG.fullmatch(slug):
         raise Refused(400, f"a project slug is 1 to 63 of a-z, 0-9 and -, starting with a letter or digit: {slug!r}")
     if length is None:
@@ -60,6 +60,8 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
     try:
         if not receive(body, length, boundary.encode(), staging / "tender"):
             raise Refused(400, "the upload holds no file")
+        if name.strip():
+            (staging / "upload.json").write_text(json.dumps({"name": name.strip()}, ensure_ascii=False))
         if (runs / slug).exists():
             raise Refused(409, f"project {slug} exists; an upload makes a new project")
         try:
@@ -160,14 +162,42 @@ def holder(run: Path) -> int | None:
         return None
 
 
+def events(run: Path) -> list[dict]:
+    """The run's events, oldest first, but a last line the pipeline is still writing."""
+    raw = (run / "events.jsonl").read_bytes() if (run / "events.jsonl").is_file() else b""
+    return [json.loads(line) for line in raw[:raw.rfind(b"\n") + 1].splitlines()]
+
+
 def status(run: Path) -> dict:
     """Whether a process reads run now, its file check (null before intake wrote it), and its events, oldest first."""
-    running = holder(run) is not None
-    raw = (run / "events.jsonl").read_bytes() if (run / "events.jsonl").is_file() else b""
     check = run / "files.json"
-    return {"run_id": run.name, "running": running,
-            "files": json.loads(check.read_bytes()) if check.is_file() else None,
-            "events": [json.loads(line) for line in raw[:raw.rfind(b"\n") + 1].splitlines()]}
+    return {"run_id": run.name, "running": holder(run) is not None,
+            "files": json.loads(check.read_bytes()) if check.is_file() else None, "events": events(run)}
+
+
+def name(projects: Path, slug: str) -> str:
+    """The name the upload gave the project, or its slug."""
+    path = projects / slug / "upload.json"
+    return (json.loads(path.read_text()).get("name") if path.is_file() else None) or slug
+
+
+def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
+    """One entry per project in runs/ that has no finished run, newest first: its latest run, when that run was made,
+    whether a process reads it now, and the event its last invocation ended with (null while none has)."""
+    out = []
+    for d in runs.iterdir():
+        ids = sorted(r.name for r in d.iterdir() if r.is_dir()) if d.is_dir() and d.name not in finished else []
+        if not ids:
+            continue
+        run = d / ids[-1]
+        meta = run / "run.json"
+        told = [e for e in events(run) if e.get("step") == "run"]
+        out.append({"id": d.name, "name": name(projects, d.name), "run_id": run.name,
+                    "addedAt": json.loads(meta.read_text())["created"] if meta.is_file() else
+                    datetime.fromtimestamp(run.stat().st_mtime, UTC).isoformat(timespec="seconds"),
+                    "reading": {"running": holder(run) is not None,
+                                "end": told[-1] if told and told[-1].get("event") == "end" else None}})
+    return sorted(out, key=lambda p: p["addedAt"], reverse=True)
 
 
 def cancel(run: Path) -> None:

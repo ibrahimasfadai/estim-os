@@ -3,12 +3,13 @@ import { useLocation, useNavigate } from 'react-router'
 import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
+import { useReadingOf, useReadings } from './readings'
+import { PHASE } from './reading'
 import { isProjectId } from '../projects'
 import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
-import { useUpload } from './upload'
 import { SaveStatus } from './SaveStatus'
 
 const SW = 1.6
@@ -25,9 +26,11 @@ export default function Header() {
   const loc = useLocation()
   const nav = useNavigate()
   const w = where(loc.pathname)
-  const pid = w.kind === 'project' && isProjectId(w.id) ? w.id : null
+  const reading = useReadingOf(w.kind === 'project' ? w.id : undefined)
+  // until the API's list is read, a slug may be a project still being read, which has no result to load
+  const loaded = useReadings((s) => s.loaded)
+  const pid = w.kind === 'project' && isProjectId(w.id) && loaded && !reading ? w.id : null
   const b = useBundle(pid)
-  const queued = useStore((s) => s.queued)
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -36,11 +39,10 @@ export default function Header() {
   const peek = useShellUi((s) => s.panelPeek)
   const setPeek = useShellUi((s) => s.setPanelPeek)
 
-  const q = w.kind === 'project' && !pid ? queued.find((x) => x.id === w.id) : undefined
-  if (w.kind === 'project' && !pid && !q) return null
+  if (w.kind === 'project' && !pid && !reading) return null
   if (!screenShown(w.kind)) return null // a route that does not exist, on its way to one that does
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' || w.kind === 'reading' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : q?.name ?? ''
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
   // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
@@ -57,7 +59,7 @@ export default function Header() {
           ) : (
             <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
           )}
-          {q && <Pill text="I kö" />}
+          {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
@@ -78,7 +80,7 @@ export default function Header() {
             </button>
           )}
           {w.kind === 'list' && screenShown('upload') && (
-            <button className="btnp" onClick={() => { useUpload.getState().setPending(null); nav('/nytt') }}>
+            <button className="btnp" onClick={() => nav('/nytt')}>
               <Plus size={15} strokeWidth={2} />Nytt projekt
             </button>
           )}

@@ -1,5 +1,16 @@
-// Owner: U1. Shell-local UI state that is not persisted (search and export dialogs).
+// Owner: U1. Shell-local UI state that is not persisted (search and export dialogs), and the phone width.
+import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
+
+const NARROW = '(max-width: 720px)'
+/** A phone's width: the sidebar is its icon rail, whatever the estimator chose on a wider screen. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore((on) => {
+    const m = window.matchMedia(NARROW)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, () => window.matchMedia(NARROW).matches)
+}
 
 interface ShellUi { searchOpen: boolean; exportOpen: boolean; panelPeek: boolean; setSearch(open: boolean): void; setExport(open: boolean): void; setPanelPeek(on: boolean): void }
 export const useShellUi = create<ShellUi>()((set) => ({

@@ -26,9 +26,11 @@ function bundle(posts: Post[]): ProjectBundle {
 }
 
 describe('what exists', () => {
-  test('with the backend only the project list and projects exist', () => {
-    for (const s of ['home', 'group', 'upload', 'reading'] as const) { expect(screenShown(s, true)).toBe(false); expect(screenShown(s, false)).toBe(true) }
-    for (const s of ['list', 'project'] as const) expect(screenShown(s, true)).toBe(true)
+  test('with the backend the project list, the projects and Nytt projekt exist; without it nothing is uploaded', () => {
+    for (const s of ['home', 'group'] as const) { expect(screenShown(s, true)).toBe(false); expect(screenShown(s, false)).toBe(true) }
+    for (const s of ['list', 'project'] as const) { expect(screenShown(s, true)).toBe(true); expect(screenShown(s, false)).toBe(true) }
+    expect(screenShown('upload', true)).toBe(true)
+    expect(screenShown('upload', false)).toBe(false)
     expect(homePath(true)).toBe('/projekt')
     expect(homePath(false)).toBe('/')
   })

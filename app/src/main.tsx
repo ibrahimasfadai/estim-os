@@ -2,12 +2,12 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/global.css'
 import App from './app/App'
-import { API, listProjects } from './projects'
-import { useStore } from './state/store'
+import { API } from './projects'
 import { flush } from './state/sync'
+import { refreshProjects } from './app/readings'
 
 if (API) {
-  listProjects().then((ps) => useStore.setState({ added: ps.map((p) => p.id) }), (e) => console.warn('project list', e))
+  refreshProjects().catch((e) => console.warn('project list', e))
   void flush()
 }
 

@@ -94,8 +94,9 @@ Each entry is format (it reads layout or format) or debt (it decides meaning tod
 
 `main` is protected on GitHub: it changes only through a pull request whose check is green.
 
-The Python tests build their own invented tenders. `e2e:live` starts its own API on the invented runs in
-`app/e2e-live/runs`.
+The Python tests build their own invented tenders. `e2e:live` starts its own API on a copy of the invented runs in
+`app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py`, and uploads the invented tender in
+`app/e2e-live/tender`.
 
 ## Evaluate
 

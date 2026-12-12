@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from pipeline import data_dir, load, save  # noqa: E402
 from pipeline.check import build  # noqa: E402
-from pipeline.intake import guard, intake, summary  # noqa: E402
+from pipeline.intake import READ, guard, intake, summary  # noqa: E402
 from pipeline.read import Reader, Stop, read  # noqa: E402
 
 
@@ -77,7 +77,7 @@ def main(argv=None) -> Path:
         log_invocation(f"stopped: {e}")
         raise SystemExit(f"stopped: {e}\nrerun with --run-id {run_id} to continue") from None
     lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json")
-             for f in data["files"] if f["kind"] in ("pdf", "docx")}
+             for f in data["files"] if f["kind"] in READ}
     bundle, checked = build(draft, data, lines, a.slug, meta["created"])
     save(run / "bundle.json", bundle)
     log_invocation("done")

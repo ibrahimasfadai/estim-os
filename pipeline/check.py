@@ -14,7 +14,7 @@ quote checked and never when it is a price or a percentage. Nothing here fails a
 """
 import re
 
-from pipeline.intake import AMOUNT, MASK
+from pipeline.intake import AMOUNT, MASK, READ
 
 _WS = re.compile(r"[\t\n\v\f\r    -     　﻿]+")   # JS \s
 _QUOTES = re.compile(r"[“”\"'‘’]")
@@ -315,13 +315,13 @@ def _docs(intake, model_docs):
     by_id = {d.get("id"): d for d in model_docs if isinstance(d, dict)}
     out = []
     for f in intake["files"]:
-        if f["kind"] not in ("pdf", "docx"):
+        if f["kind"] not in READ:
             continue
         m = by_id.get(f["id"], {})
         summaries = [p.get("summary", "") if isinstance(p, dict) else "" for p in m.get("pages") or []]
         doc = {"id": f["id"], "name": m.get("name") or f["name"].rsplit("/", 1)[-1], "short": m.get("short") or f["id"],
                "group": m.get("group") or "Övriga", "type": m.get("type") or "", "file": f["name"].rsplit("/", 1)[-1],
-               "kind": f["kind"], "view": "page", "relevant": m.get("relevant", True),
+               "kind": "xlsx" if f["kind"] == "csv" else f["kind"], "view": "page", "relevant": m.get("relevant", True),
                "pages": [{"status": "read" if p["text"].strip() else "none",
                           "summary": summaries[i] if i < len(summaries) else ""} for i, p in enumerate(f["pages"])]}
         if isinstance(m.get("sheet"), dict):
@@ -342,7 +342,7 @@ def build(draft, intake, lines, slug, added_at):
         folder, _, name = f["name"].rpartition("/")
         orig = by_sha[f["sha256"]]
         files.append({"name": name, **({"folder": folder} if folder else {}), "pages": len(orig["pages"]),
-                      **({"doc": orig["id"]} if orig["kind"] in ("pdf", "docx") and not f.get("duplicate_of") else {})})
+                      **({"doc": orig["id"]} if orig["kind"] in READ and not f.get("duplicate_of") else {})})
     unread = [f for f in intake["files"] if f["kind"] == "unread"]
     kinds = sorted({f["name"].rsplit(".", 1)[-1].upper() for f in unread})
     posts = bundle.get("posts") or []
@@ -365,7 +365,7 @@ def build(draft, intake, lines, slug, added_at):
     enr = printed_enr(bundle["products"])
     bundle.setdefault("crew", {"mont": 2, "hoursPerWeek": 40})
     bundle.setdefault("overview", {"scopeIn": [], "scopeOut": [], "lead": ""})
-    readable = [f for f in intake["files"] if f["kind"] in ("pdf", "docx")]
+    readable = [f for f in intake["files"] if f["kind"] in READ]
     bundle["reading"] = {"rows": [{"label": f["name"].rsplit("/", 1)[-1], "pages": len(f["pages"])} for f in readable],
                          "steps": [f"Läser {len(intake['files'])} filer",
                                    f"Bygger kalkylen · {len(posts)} poster i {len(bundle['sections'])} moment"],

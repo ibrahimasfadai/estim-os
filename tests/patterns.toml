@@ -374,6 +374,11 @@ reason = "Collapses whitespace before hashing a page to find duplicate pages."
 patterns = ['r"\s+"']
 
 [[format]]
+file = "pipeline/intake.py"
+reason = "Splits an Excel number format (such as #,##0 \"kr\" or 0.00%) into its parts, so a spreadsheet cell's number is written as Excel shows it. It reads the file's format string, never tender text."
+patterns = ['''r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.'''']
+
+[[format]]
 file = "pipeline/read.py"
 reason = "Makes a section key safe as a step file name."
 patterns = ['r"[^\w.-]+"']

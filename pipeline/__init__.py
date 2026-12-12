@@ -36,14 +36,30 @@ def event(run: Path, step: str, kind: str, **more) -> None:
         os.close(fd)
 
 
+class Refused(SystemExit):
+    """The run is refused before anything is read. reason names why in one word an app can name: answer-key (the
+    folder holds an answer key) or settings (the run was made with other flags)."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+
+
+def why(e: BaseException) -> dict:
+    """What an event says of the exception that ended a step or a run: why, in English, and reason, the word for it
+    that Stop and Refused carry."""
+    reason = getattr(e, "reason", None)
+    return {"why": str(e) or type(e).__name__, **({"reason": reason} if isinstance(reason, str) else {})}
+
+
 @contextmanager
 def step_events(run: Path, name: str) -> Iterator[None]:
-    """The events of a step: its start, then its end, or its failure and why."""
+    """The events of a step: its start, then its end, or its failure, why and its reason."""
     event(run, name, "start")
     try:
         yield
     except BaseException as e:
-        event(run, name, "fail", why=str(e) or type(e).__name__)
+        event(run, name, "fail", **why(e))
         raise
     event(run, name, "end")
 

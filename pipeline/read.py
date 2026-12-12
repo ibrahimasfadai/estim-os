@@ -198,7 +198,15 @@ TALLY = (("tallies",),
 
 
 class Stop(Exception):
-    """The run cannot go on; the message says why and what was kept."""
+    """The run cannot go on; the message says why and what was kept. reason names why in one word an app can name:
+    setting (no address or token for the AI gateway), gateway (the AI gateway refused), held (it kept the request
+    waiting too long), request (it answered with an error that is not tried again), tries (every try failed), handover
+    (a file could not be handed over), incomplete (the answer is cut off or no JSON) or only (--only met a step with no
+    record)."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
 
 
 def setting(name: str) -> str:
@@ -208,7 +216,7 @@ def setting(name: str) -> str:
     for line in env.read_text().splitlines() if env.is_file() else []:
         if line.strip().startswith(f"{name}="):
             return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise Stop(f"no {name} in the environment or {env}")
+    raise Stop("setting", f"no {name} in the environment or {env}")
 
 
 class Only(Exception):
@@ -300,10 +308,11 @@ class Vertex:
         self.url, self.run, self.files, self.events = f"{self.root}/generate/{model}", run, files or {}, events
         self.lock = threading.Lock()
 
-    def waits(self, step: str, why: str) -> None:
-        """Tell the run's events that step waits before it asks again, and why."""
+    def waits(self, step: str, reason: str, why: str) -> None:
+        """Tell the run's events that step waits before it asks again, why, and its reason: held (requests under way
+        hold the room), retry (the AI gateway answered with an error) or no-answer (it did not answer)."""
         if self.events:
-            event(self.events, step, "wait", why=why)
+            event(self.events, step, "wait", why=why, reason=reason)
 
     def token(self, stale: str = "") -> str:
         """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
@@ -322,7 +331,7 @@ class Vertex:
                 return self.answer(req, step)
             except urllib.error.HTTPError as e:
                 if e.headers.get("X-AI-Gateway") == "refused":    # never tried again: it says to stop
-                    raise Stop(e.read().decode(errors="ignore")) from None
+                    raise Stop("gateway", e.read().decode(errors="ignore")) from None
                 answer = e.read().decode(errors="ignore").replace(token, "***")
                 failed, named = f"HTTP {e.code}: {answer[:400]}", retry_delay(answer)
                 if e.headers.get("X-AI-Gateway") == "missing" and not handed:
@@ -333,15 +342,15 @@ class Vertex:
                     token = fresh
                     continue
                 if e.code not in (429, 500, 502, 503, 504):
-                    raise Stop(failed) from None
-                why = f"the AI gateway answered HTTP {e.code}; the request is tried again"
+                    raise Stop("request", failed) from None
+                reason, why = "retry", f"the AI gateway answered HTTP {e.code}; the request is tried again"
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 failed, named = f"network: {str(e).replace(token, '***')}", None
-                why = "the AI gateway did not answer; the request is tried again"
+                reason, why = "no-answer", "the AI gateway did not answer; the request is tried again"
             if attempt < TRIES - 1:
-                self.waits(step, why)
+                self.waits(step, reason, why)
                 time.sleep(named or min(15 * 2 ** attempt, 300))
-        raise Stop(failed)
+        raise Stop("tries", failed)
 
     def hand_over(self, token: str) -> None:
         """Hands the AI gateway each file it does not have, asking first, one thread at a time, so a file is handed
@@ -370,9 +379,9 @@ class Vertex:
             if method == "GET" and e.code == 404:
                 return 404
             answer = e.read().decode(errors="ignore").replace(token, "***")
-            raise Stop(f"handing over the file {sha}: HTTP {e.code}: {answer[:400]}") from None
+            raise Stop("handover", f"handing over the file {sha}: HTTP {e.code}: {answer[:400]}") from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            raise Stop(f"handing over the file {sha}: network: {str(e).replace(token, '***')}") from None
+            raise Stop("handover", f"handing over the file {sha}: network: {str(e).replace(token, '***')}") from None
 
     def answer(self, req: urllib.request.Request, step: str) -> dict:
         """The answer to req, after waiting out the AI gateway's Retry-After, WAITING seconds at most in all."""
@@ -385,11 +394,11 @@ class Vertex:
                 if e.code != 429 or not (after := float(e.headers.get("Retry-After") or 0)):
                     raise
                 if waited >= WAITING:
-                    raise Stop(f"The AI gateway kept this request waiting {WAITING // 60} minutes for requests under "
-                               "way, so a hold may be stuck. Report it: the owner sees what is held on the AI "
-                               "gateway's page. A reading continues later with --run-id.") from None
+                    raise Stop("held", f"The AI gateway kept this request waiting {WAITING // 60} minutes for "
+                               "requests under way, so a hold may be stuck. Report it: the owner sees what is held on "
+                               "the AI gateway's page. A reading continues later with --run-id.") from None
             if not waited:
-                self.waits(step, "requests under way hold what is left of the AI gateway's limit")
+                self.waits(step, "held", "requests under way hold what is left of the AI gateway's limit")
             time.sleep(after)
             waited += after
 
@@ -422,7 +431,7 @@ class Reader:
         record = load(old) if old else None
         if self.only not in (None, step):
             if record is None:
-                raise Stop(f"--only {self.only}: step {step} before it has no record to give its answer")
+                raise Stop("only", f"--only {self.only}: step {step} before it has no record to give its answer")
             return self._keys(json.loads(record["answer"]), keys)
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
@@ -506,7 +515,8 @@ class Reader:
         if answer is None:
             bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
             save(bad, record)
-            raise Stop(f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
+            raise Stop("incomplete", f"{step}: the answer is not complete ({record['finish']}); its raw text is kept "
+                       f"in {bad}")
         if old:
             self.put_aside(old)
         save(path, record)

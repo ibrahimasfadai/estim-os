@@ -161,7 +161,7 @@ class Store:
             if run := self.pinned(slug):
                 d = self.runs / slug / run
                 meta, report = load(d / "bundle.json")["meta"], load(d / "report.json")
-                out.append({"id": slug, "name": meta["name"], "run_id": run, "addedAt": meta["addedAt"], "posts":
+                out.append({"id": slug, "name": meta.get("name"), "run_id": run, "addedAt": meta["addedAt"], "posts":
                             report["posts"], "hours": report["hours"], "changes": len(self.changes(slug, run))})
         return out
 

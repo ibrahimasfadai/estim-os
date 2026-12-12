@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline import data_dir, event, load, save, step_events  # noqa: E402
+from pipeline import Refused, data_dir, event, load, save, step_events, why  # noqa: E402
 from pipeline.check import build  # noqa: E402
 from pipeline.intake import READ, guard, intake, summary  # noqa: E402
 from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
@@ -106,7 +106,7 @@ def reading(run: Path) -> Iterator[None]:
         try:
             yield
         except BaseException as e:
-            event(run, "run", "end", outcome=outcome(e), why=str(e) or type(e).__name__)
+            event(run, "run", "end", outcome=outcome(e), **why(e))
             raise
         else:
             event(run, "run", "end", outcome="done")
@@ -141,8 +141,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
     if (run / "run.json").is_file():
         meta = load(run / "run.json")
         if meta["settings"] != settings:
-            raise SystemExit(f"refused: run {run.name} was made with {meta['settings']}; pass the same flags, or "
-                             "omit --run-id for a new run")
+            raise Refused("settings", f"refused: run {run.name} was made with {meta['settings']}; pass the same "
+                          "flags, or omit --run-id for a new run")
     else:
         meta = {"slug": a.slug, "run_id": run.name, "created": now(), "settings": settings, "invocations": []}
         save(run / "run.json", meta)

@@ -1,5 +1,5 @@
 """An upload and its reading, driven over real HTTP: the API in a thread, pipeline/run.py as the process the API starts,
-and the AI gateway as a stand-in on this machine whose model answers {} to every step (ai_gateway/fake.py). The
+and the AI gateway as a stand-in on this machine whose model answers {} to every step (tests/standin.py). The
 stand-in can hold a step's request until it is let go, or refuse it as the AI gateway refuses. Every file here is
 invented."""
 import contextlib
@@ -12,69 +12,21 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from standin import REFUSED, Gateway  # noqa: E402
 from test_rerun import pdf  # noqa: E402
 
-from ai_gateway import fake  # noqa: E402
-from ai_gateway.serve import STOP, WHY  # noqa: E402
 from api import serve  # noqa: E402
 from api.store import Store  # noqa: E402
 
 SPEC = pdf(["Arbetet omfattar 14 laddboxar."])
 TENDER = [("Beskrivning.pdf", SPEC), ("kopia/Beskrivning.pdf", SPEC), ("Plan garage.dwg", b"\x00dwg"),
           ("Trasig.pdf", b"not a pdf")]
-REFUSED = f"{WHY['day']} {STOP}"
-
-
-class Gateway:
-    """The AI gateway as the reader meets it. `asked` keeps each request's step and whether the run's file check was
-    stored when it came. A step in `hold` waits until `go` is set; a step in `busy` is told to wait for requests under
-    way as many times as it holds; a step in `refuse` is refused."""
-
-    def __init__(self, runs: Path):
-        self.runs, self.asked, self.hold, self.refuse, self.go = runs, [], set(), set(), threading.Event()
-        self.busy: dict[str, int] = {}
-        gw = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                step = self.headers["X-Step"]
-                gw.asked.append((step, (gw.runs / self.headers["X-Run"] / "files.json").is_file()))
-                if step in gw.hold:
-                    gw.go.wait(60)
-                if gw.busy.get(step):
-                    gw.busy[step] -= 1
-                    status, out, headers = 429, b"requests under way", {"Retry-After": "0.05"}
-                elif step in gw.refuse:
-                    status, out, headers = 429, REFUSED.encode(), {"X-AI-Gateway": "refused"}
-                else:
-                    status, out, headers = 200, json.dumps(fake.answer(body)[1]).encode(), {}
-                self.send_response(status)
-                for k, v in headers.items():
-                    self.send_header(k, v)
-                self.send_header("Content-Length", str(len(out)))
-                self.end_headers()
-                self.wfile.write(out)
-
-            def log_message(self, *args):
-                pass
-
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-
-    def steps(self, since: int = 0) -> list[str]:
-        return [s for s, _ in self.asked[since:]]
-
-    def close(self):
-        self.go.set()
-        self.srv.shutdown()
 
 
 class Api:
@@ -93,12 +45,12 @@ class Api:
         conn.close()
         return r.status, json.loads(data)
 
-    def upload(self, slug: str, files: list[tuple[str, bytes]]) -> tuple[int, dict]:
+    def upload(self, slug: str, files: list[tuple[str, bytes]], query: str = "") -> tuple[int, dict]:
         boundary = "estim-test-boundary"
         body = b"".join(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
                         f'Content-Type: application/octet-stream\r\n\r\n'.encode() + raw + b"\r\n"
                         for name, raw in files)
-        return self.call("POST", f"/api/projects/{slug}", body + f"--{boundary}--\r\n".encode(),
+        return self.call("POST", f"/api/projects/{slug}{query}", body + f"--{boundary}--\r\n".encode(),
                          f"multipart/form-data; boundary={boundary}")
 
     def status(self, slug: str, run_id: str) -> dict:
@@ -186,9 +138,9 @@ def test_the_check_names_each_file_with_its_kind_and_pages_a_duplicate_and_why_a
     assert api.ended("brf-test", run_id)["files"] == [
         {"name": "Beskrivning.pdf", "bytes": len(SPEC), "kind": "pdf", "pages": 1},
         {"name": "Plan garage.dwg", "bytes": 4, "kind": "unread", "pages": 0,
-         "why": ".dwg files are not read; intake reads PDF, DOCX, XLSX, CSV and pictures"},
+         "why": ".dwg files are not read; intake reads PDF, DOCX, XLSX, CSV and pictures", "reason": "type"},
         {"name": "Trasig.pdf", "bytes": 9, "kind": "unread", "pages": 0,
-         "why": "the file cannot be opened: Failed to load document (PDFium: Data format error)."},
+         "why": "the file cannot be opened: Failed to load document (PDFium: Data format error).", "reason": "broken"},
         {"name": "kopia/Beskrivning.pdf", "bytes": len(SPEC), "kind": "duplicate", "pages": 0,
          "duplicate_of": "Beskrivning.pdf"}]
 
@@ -310,6 +262,40 @@ def test_cancel_stops_the_process_and_leaves_the_run_folder_as_it_was_and_retry_
     assert "frame" in gw.steps(asked) and not {"krav", "villkor"} & set(gw.steps(asked))
 
 
+def test_the_list_shows_a_project_being_read_then_stopped_then_finished_by_the_name_it_was_uploaded_with(world):
+    """A reading is listed before it has a result, with how its last invocation ended; once finished, it is listed as
+    a result. The stand-in's result has no project name, so the list keeps the name the upload gave."""
+    api, gw, data = world
+    gw.hold.add("frame")
+    _, made = api.upload("brf-test", TENDER, "?name=Brf%20L%C3%B6nnen")
+    until(lambda: "frame" in gw.steps())
+    run_id = made["run_id"]
+    created = json.loads((data / "runs" / "brf-test" / run_id / "run.json").read_text())["created"]
+    reading = {"id": "brf-test", "name": "Brf Lönnen", "run_id": run_id, "addedAt": created}
+    assert api.call("GET", "/api/projects") == (200, [{**reading, "reading": {"running": True, "end": None}}])
+    api.call("POST", f"/api/projects/brf-test/runs/{run_id}/cancel")
+    end = api.ended("brf-test", run_id)["events"][-1]
+    assert api.call("GET", "/api/projects") == (200, [{**reading, "reading": {"running": False, "end": end}}])
+    gw.hold.clear()
+    api.call("POST", f"/api/projects/brf-test/runs/{run_id}/retry")
+    api.ended("brf-test", run_id)
+    status, listed = api.call("GET", "/api/projects")
+    assert status == 200 and [(p["id"], p["name"], p["run_id"], "reading" in p) for p in listed] == [
+        ("brf-test", "Brf Lönnen", run_id, False)]
+
+
+def test_a_reading_whose_process_died_is_listed_as_not_read_with_no_end(world):
+    api, gw, data = world
+    gw.hold.add("frame")
+    _, made = api.upload("brf-test", TENDER)
+    until(lambda: "frame" in gw.steps())
+    os.kill(int((data / "runs" / "brf-test" / made["run_id"] / "lock").read_text()), signal.SIGKILL)
+    until(lambda: not api.status("brf-test", made["run_id"])["running"])
+    status, listed = api.call("GET", "/api/projects")
+    assert status == 200 and [(p["name"], p["reading"]) for p in listed] == [
+        ("brf-test", {"running": False, "end": None})]
+
+
 def test_retry_while_the_run_is_being_read_is_refused_and_starts_no_second_reading(world):
     api, gw, _ = world
     gw.hold.add("frame")
@@ -336,8 +322,8 @@ def test_a_reading_the_ai_gateway_refuses_ends_with_an_event_that_says_so_and_re
     gw.refuse.add("frame")
     _, made = api.upload("brf-test", TENDER)
     stopped = api.ended("brf-test", made["run_id"])["events"]
-    assert [(e["step"], e["event"], e.get("outcome"), e.get("why")) for e in stopped[-2:]] == [
-        ("frame", "fail", None, REFUSED), ("run", "end", "stopped", REFUSED)]
+    assert [(e["step"], e["event"], e.get("outcome"), e.get("why"), e.get("reason")) for e in stopped[-2:]] == [
+        ("frame", "fail", None, REFUSED, "gateway"), ("run", "end", "stopped", REFUSED, "gateway")]
     assert "Report that the AI gateway refused." in REFUSED
     gw.refuse.clear()
     asked = len(gw.asked)
@@ -351,7 +337,7 @@ def test_a_zip_that_cannot_be_unpacked_is_listed_as_unread_with_why_and_the_read
     _, made = api.upload("brf-test", [*TENDER, ("Ritningar.zip", b"PK not a zip")])
     ended = api.ended("brf-test", made["run_id"])
     assert {"name": "Ritningar.zip", "bytes": 12, "kind": "unread", "pages": 0,
-            "why": "the zip file cannot be unpacked"} in ended["files"]
+            "why": "the zip file cannot be unpacked", "reason": "zip"} in ended["files"]
     assert ended["events"][-1]["outcome"] == "done"
 
 
@@ -360,9 +346,21 @@ def test_a_step_the_ai_gateway_keeps_waiting_says_once_that_it_waits_and_why_and
     gw.busy["frame"] = 2
     _, made = api.upload("brf-test", TENDER)
     events = api.ended("brf-test", made["run_id"])["events"]
-    assert [(e["event"], e.get("why")) for e in events if e["step"] == "frame"] == [
-        ("start", None), ("wait", "requests under way hold what is left of the AI gateway's limit"), ("end", None)]
+    assert [(e["event"], e.get("why"), e.get("reason")) for e in events if e["step"] == "frame"] == [
+        ("start", None, None), ("wait", "requests under way hold what is left of the AI gateway's limit", "held"),
+        ("end", None, None)]
     assert gw.steps().count("frame") == 3 and events[-1]["outcome"] == "done"
+
+
+def test_a_step_the_ai_gateway_fails_says_that_it_asks_again_and_why_and_then_ends(world):
+    api, gw, _ = world
+    gw.fail["krav"] = 1
+    _, made = api.upload("brf-test", TENDER)
+    events = api.ended("brf-test", made["run_id"])["events"]
+    assert [(e["event"], e.get("why"), e.get("reason")) for e in events if e["step"] == "krav"] == [
+        ("start", None, None), ("wait", "the AI gateway answered HTTP 503; the request is tried again", "retry"),
+        ("end", None, None)]
+    assert gw.steps().count("krav") == 2 and events[-1]["outcome"] == "done"
 
 
 def test_an_upload_that_holds_an_answer_key_is_refused_before_anything_is_read(world):
@@ -373,6 +371,7 @@ def test_an_upload_that_holds_an_answer_key_is_refused_before_anything_is_read(w
     _, made = api.upload("brf-test", [*TENDER, ("bilagor/Bilaga 3.pdf", key)])
     stopped = api.ended("brf-test", made["run_id"])
     end = stopped["events"][-1]
-    assert (end["step"], end["event"], end["outcome"]) == ("run", "end", "refused") and "answer key" in end["why"]
+    assert (end["step"], end["event"], end["outcome"], end["reason"]) == ("run", "end", "refused", "answer-key")
+    assert "answer key" in end["why"]
     assert stopped["files"] is None and gw.asked == []
     assert not (data / "runs" / "brf-test" / made["run_id"] / "intake.json").exists()

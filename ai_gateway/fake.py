@@ -1,10 +1,10 @@
-"""The cloud around the door, faked for the tests and a local run: the Firestore calls the door makes, as the
-Firestore emulator answers them; the metadata server's token; Vertex AI's countTokens and generateContent; GitHub's
+"""The cloud around the AI gateway, faked for the tests and a local run: the Firestore calls the AI gateway makes, as
+the Firestore emulator answers them; the metadata server's token; Vertex AI's countTokens and generateContent; GitHub's
 workflow dispatch. Cloud.handle answers every request. The tests route urlopen to it, and
 
-    python door/fake.py 8799
+    python ai_gateway/fake.py 8799
 
-serves it, for a door started with FIRESTORE_HOST, VERTEX_HOST, TOKEN_URL and GITHUB_API pointing there."""
+serves it, for an AI gateway started with FIRESTORE_HOST, VERTEX_HOST, TOKEN_URL and GITHUB_API pointing there."""
 import email.message
 import io
 import json

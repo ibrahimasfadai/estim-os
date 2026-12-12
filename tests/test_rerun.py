@@ -1,5 +1,5 @@
-"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the
-tender asks first and builds the calculation from it. The door (door/) is faked at its edge, so the tests spend
+"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the tender
+asks first and builds the calculation from it. The AI gateway (ai_gateway/) is faked at its edge, so the tests spend
 nothing: urlopen answers with canned JSON. ESTIM_DATA points at a scratch folder without a manifest, so the runs also
 show the defaults: runs/ and .env come from there."""
 import email.message
@@ -40,10 +40,10 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "review-a": ("nyckeln: flags", {"flags": []}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
            "form": ('{"form": [...]}', {"form": []})}
-URL = "https://door.test/generate/gemini-4-neon"
-TOKEN = "door-token-from-env-file"
-# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
-# byte of the body; changing what a request asks changes its hash here.
+URL = "https://ai-gateway.test/generate/gemini-4-neon"
+TOKEN = "gateway-token-from-env-file"
+# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the AI gateway must not change
+# one byte of the body; changing what a request asks changes its hash here.
 WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba841",
         "villkor": "29acb023927d5f21d844229521d3f91e620abc9531cc1a2cf419ac3a0903ac37",
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
@@ -57,7 +57,7 @@ BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try agai
 BUSY_42S = ('{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [{"@type": '
             '"type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "42s"}]}}')
 REFUSED = ("Model requests are closed for today. Stop the work that needs the model now. Do not try again, do not "
-           "wait for the door to open, and do not look for another way to reach the model.")
+           "wait for the AI gateway to open, and do not look for another way to reach the model.")
 
 
 def pdf(lines) -> bytes:
@@ -87,17 +87,17 @@ def http_error(code: int, body: str, **headers: str) -> urllib.error.HTTPError:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """The invented tender, $ESTIM_DATA with .env, and a fake door. `sent` lists each request as (step, token, sha256
-    of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request after
-    the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer, or
-    None. A wait is recorded in `slept` instead of slept."""
+    """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
+    sha256 of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request
+    after the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
+    or None. A wait is recorded in `slept` instead of slept."""
     data, tender = tmp_path / "data", tmp_path / "tender"
     for d in (data, tender):
         d.mkdir()
-    (data / ".env").write_text(f"DOOR_URL=https://door.test/\nDOOR_TOKEN={TOKEN}\n")
+    (data / ".env").write_text(f"AI_GATEWAY_URL=https://ai-gateway.test/\nAI_GATEWAY_TOKEN={TOKEN}\n")
     monkeypatch.setenv("ESTIM_DATA", str(data))
-    monkeypatch.delenv("DOOR_URL", raising=False)
-    monkeypatch.delenv("DOOR_TOKEN", raising=False)
+    monkeypatch.delenv("AI_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("AI_GATEWAY_TOKEN", raising=False)
     doc = Document()
     doc.add_paragraph("Arbetet omfattar komplett installation av 14 st Hager Witty Pro laddboxar (11 kW, 3-fas) "
                       "till ett pris av 12 500 kr per plats. Entreprenören ska även installera lastbalansering. "
@@ -246,9 +246,10 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     assert (second / "bundle.json").read_bytes() == bundle
 
 
-def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
-    """The body on the wire is byte for byte the one this branch built before the door moved. Every request carries
-    the door's token and names its run and step. No token lands in a file of the run, the ledger or the output."""
+def test_body_is_as_before_the_gateway_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
+    """The body on the wire is byte for byte the one this branch built before the AI gateway moved. Every request
+    carries the AI gateway's token and names its run and step. No token lands in a file of the run, the ledger or the
+    output."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
     monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
     first = run.main(world["args"])
@@ -262,10 +263,10 @@ def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatc
     assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
 
 
-def test_the_doors_refusal_stops_the_run_at_once_and_it_continues_later(world, capsys):
-    """The door refuses the section request with its own 429. The run stops at once with the door's words, tries
-    nothing again and waits for nothing, and --run-id continues it once the door lets requests through."""
-    world["fail"] = lambda n: http_error(429, REFUSED, **{"X-Door": "refused"}) if n == 4 else None
+def test_the_ai_gateways_refusal_stops_the_run_at_once_and_it_continues_later(world, capsys):
+    """The AI gateway refuses the section request with its own 429. The run stops at once with the AI gateway's words,
+    tries nothing again and waits for nothing, and --run-id continues it once the AI gateway lets requests through."""
+    world["fail"] = lambda n: http_error(429, REFUSED, **{"X-AI-Gateway": "refused"}) if n == 4 else None
     with pytest.raises(SystemExit) as stopped:
         run.main(world["args"])
     [stopped_run] = (world["data"] / "runs" / "brf-test").iterdir()
@@ -288,12 +289,12 @@ def test_a_busy_vertex_is_waited_out(world):
 
 
 @pytest.mark.parametrize(("env", "fail", "says"), [
-    ("DOOR_TOKEN=x\n", lambda n: None, "no DOOR_URL in the environment or "),
-    ("DOOR_URL=https://door.test\n", lambda n: None, "no DOOR_TOKEN in the environment or "),
+    ("AI_GATEWAY_TOKEN=x\n", lambda n: None, "no AI_GATEWAY_URL in the environment or "),
+    ("AI_GATEWAY_URL=https://ai-gateway.test\n", lambda n: None, "no AI_GATEWAY_TOKEN in the environment or "),
     (None, lambda n: http_error(400, f'{{"error": "bad request from {TOKEN}"}}') if n == 1 else None, "HTTP 400"),
-], ids=["no door", "no token", "an error echoes the token"])
-def test_door_failure_says_what_to_do(world, capsys, env, fail, says):
-    """Without the door's address or token the run stops with one sentence that names what is missing. An error
+], ids=["no gateway", "no token", "an error echoes the token"])
+def test_gateway_failure_says_what_to_do(world, capsys, env, fail, says):
+    """Without the AI gateway's address or token the run stops with one sentence that names what is missing. An error
     message that echoes the token is kept without it."""
     if env is not None:
         (world["data"] / ".env").write_text(env)

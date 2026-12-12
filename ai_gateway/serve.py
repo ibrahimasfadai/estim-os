@@ -1,13 +1,14 @@
-"""The door: every model request of estim-os passes here (door/README.md). Before it sends a request to Vertex AI as
-the service's own identity, it holds back the request's worst cost against the day's and the month's limit; after the
-answer it counts the real cost from usageMetadata and the price table. A limit reached, or the owner's pause, answers
-429 with the header X-Door: refused and a text that tells the caller to stop.
+"""The AI gateway: every model request of estim-os passes here (ai_gateway/README.md). Before it sends a request to
+Vertex AI as the service's own identity, it holds back the request's worst cost against the day's and the month's limit;
+after the answer it counts the real cost from usageMetadata and the price table. A request whose worst cost does not fit
+beside what is spent, or the owner's pause, answers 429 with the header X-AI-Gateway: refused and a text that tells the
+caller to stop. A request that fits once the requests under way are answered answers a plain 429 with Retry-After.
 
 The counts live in Firestore and change only by increments that Firestore applies itself and whose result the commit
-returns, so of two requests side by side the one whose hold passes a limit sees it. The door keeps counts and one line
-per request, never a request body or an answer.
+returns, so of two requests side by side the one whose hold passes a limit sees it. The AI gateway keeps counts and one
+line per request, never a request body or an answer.
 
-Callers hold DOOR_TOKEN. The page at / shows the counts to the owner, who signs in with PAGE_KEY."""
+Callers hold AI_GATEWAY_TOKEN. The page at / shows the counts to the owner, who signs in with PAGE_KEY."""
 import hmac
 import html
 import json
@@ -31,14 +32,17 @@ HERE = Path(__file__).resolve().parent
 ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count are the owner's
 MAX_OUT = 65536                         # the answer's token limit when a request names none
 TOLD_AT = 0.8                           # the share of the day's limit at which the owner's phone is told
-CONTROL = "door/control"
+WAIT = 30                               # seconds a request that fits waits while requests under way hold the rest
+CONTROL = "gateway/control"
 WHY = {"paused": "The owner has paused model requests.",
        "day": "Model requests are closed for today.",
        "month": "Model requests are closed for this month."}
-STOP = ("Stop the work that needs the model now. Do not try again, do not wait for the door to open, and do not look "
-        "for another way to reach the model. Report that the door refused. The owner opens it, and a reading "
-        "continues later with --run-id.")
-NEEDS = ("DOOR_TOKEN", "PAGE_KEY", "DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD", "GOOGLE_CLOUD_PROJECT",
+STOP = ("Stop the work that needs the model now. Do not try again, do not wait for the AI gateway to open, and do not "
+        "look for another way to reach the model. Report that the AI gateway refused. The owner opens it, and a "
+        "reading continues later with --run-id.")
+BUSY = ("Requests under way hold what is left of the limit. This request fits once they are answered: try it again "
+        "after the seconds in Retry-After.")
+NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD", "GOOGLE_CLOUD_PROJECT",
          "GITHUB_REPO", "GITHUB_TOKEN")
 
 Reply = tuple[int, dict[str, str], bytes]
@@ -164,13 +168,13 @@ def kronor(x: float) -> str:
     return f"{x:,.2f} kr".replace(",", " ").replace(".", ",")
 
 
-class Door:
+class Gateway:
     def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
         if missing := [k for k in NEEDS if not env.get(k)]:
-            raise SystemExit(f"the door needs {', '.join(missing)}")
-        if env["DOOR_TOKEN"] == env["PAGE_KEY"]:
-            raise SystemExit("PAGE_KEY must differ from DOOR_TOKEN: callers never hold the page's key")
-        self.caller, self.key = env["DOOR_TOKEN"], env["PAGE_KEY"]
+            raise SystemExit(f"the AI gateway needs {', '.join(missing)}")
+        if env["AI_GATEWAY_TOKEN"] == env["PAGE_KEY"]:
+            raise SystemExit("PAGE_KEY must differ from AI_GATEWAY_TOKEN: callers never hold the page's key")
+        self.caller, self.key = env["AI_GATEWAY_TOKEN"], env["PAGE_KEY"]
         self.day, self.month, self.step = float(env["DAY_LIMIT"]), float(env["MONTH_LIMIT"]), float(env["DAY_STEP"])
         self.rate, self.clock = float(env["SEK_PER_USD"]), clock
         project, loc = env["GOOGLE_CLOUD_PROJECT"], env.get("VERTEX_LOCATION") or "eu"
@@ -180,12 +184,12 @@ class Door:
         self.metadata = env.get("TOKEN_URL") or ("http://metadata.google.internal/computeMetadata/v1/instance/"
                                                  "service-accounts/default/token")
         self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
-                       "workflows/door-notify.yml/dispatches")
+                       "workflows/ai-gateway-notify.yml/dispatches")
         self.github_token = env["GITHUB_TOKEN"]
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
-                           env.get("FIRESTORE_DATABASE") or "door", self.google)
+                           env.get("FIRESTORE_DATABASE") or "ai-gateway", self.google)
 
     def google(self) -> str:
         """The service's own access token, from the metadata server, kept until a minute before it expires."""
@@ -210,7 +214,7 @@ class Door:
         now = self.clock()
         p = price(self.prices, model, now.astimezone(ZONE).date().isoformat())
         if p is None:
-            return text(400, f"The door has no price for the model {model}, so it cannot count it.")
+            return text(400, f"The AI gateway has no price for the model {model}, so it cannot count it.")
         day, month = self.periods(now)
         line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "run": run[:200],
                 "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "kr": 0.0}
@@ -226,18 +230,23 @@ class Door:
             return status, {"Content-Type": kind}, got
         most = int((req.get("generationConfig") or {}).get("maxOutputTokens") or MAX_OUT)
         worst = self.rate * (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
-        limit = self.limits(raised)
-        held = self.store.add({day: {"used": worst}, month: {"used": worst}})
-        if over := next((k for k, doc in (("day", day), ("month", month)) if held[doc]["used"] > limit[k]), None):
+        limit, periods = self.limits(raised), (("day", day), ("month", month))
+        held = self.store.add({day: {"used": worst, "spent": 0.0}, month: {"used": worst, "spent": 0.0}})
+        over = next((k for k, doc in periods if held[doc]["spent"] + worst > limit[k]), None)   # never fits
+        busy = any(held[doc]["used"] > limit[k] for k, doc in periods)     # fits once the requests under way end
+        if over or busy:
             self.store.add({day: {"used": -worst}, month: {"used": -worst}})
+        if over:
             key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
             self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
             return self.refuse(over, line)
+        if busy:
+            return text(429, BUSY, **{"Retry-After": str(WAIT)})
         try:
             status, kind, got = http("POST", f"{self.vertex}/{model}:generateContent", body, google, 900)
         except OSError as e:     # no answer: whether Google counted it is unknown, so the hold stays counted
             self.settle(day, month, worst, worst, line | {"status": 0, "kr": worst})
-            return text(502, f"The door got no answer from Vertex AI ({type(e).__name__}). Try again.")
+            return text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again.")
         tokens, usd = cost(p, json.loads(got).get("usageMetadata") or {}) if status == 200 else ({}, 0.0)
         after = self.settle(day, month, worst, self.rate * usd, line | tokens | {"status": status,
                                                                                   "kr": self.rate * usd})
@@ -261,7 +270,7 @@ class Door:
                                                                           line | {"status": 429, "refused": why})]})
         except (StoreError, OSError) as e:
             print(f"a refusal's line was not written: {e}", file=sys.stderr, flush=True)
-        return text(429, f"{WHY[why]} {STOP}", **{"X-Door": "refused"})
+        return text(429, f"{WHY[why]} {STOP}", **{"X-AI-Gateway": "refused"})
 
     def tell(self, key: str, level: str, at: str) -> None:
         """Tells the owner's phone once per key: the notice is claimed in the store before it is sent, and given up
@@ -317,21 +326,21 @@ class Door:
                 + f"<p class=small>{now.astimezone(ZONE):%Y-%m-%d %H:%M}</p>")
 
     def handle(self, method: str, path: str, headers: Mapping[str, str], body: bytes) -> Reply:
-        """Every route. Callers present DOOR_TOKEN as a bearer token; the page takes the cookie set by signing in with
-        PAGE_KEY."""
+        """Every route. Callers present AI_GATEWAY_TOKEN as a bearer token; the page takes the cookie set by signing in
+        with PAGE_KEY."""
         h = {k.lower(): v for k, v in headers.items()}
         path = urllib.parse.urlsplit(path).path
         if method == "POST" and path.startswith("/generate/"):
             if not hmac.compare_digest(h.get("authorization", "").encode(), f"Bearer {self.caller}".encode()):
-                return text(401, "The door needs the caller's token, DOOR_TOKEN, as a bearer token.")
+                return text(401, "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token.")
             return self.generate(path.removeprefix("/generate/"), body, h.get("x-run", ""), h.get("x-step", ""))
         if method == "POST" and path == "/login":
             given = urllib.parse.parse_qs(body.decode()).get("key", [""])[0]
             if not hmac.compare_digest(given.encode(), self.key.encode()):
                 return 303, {"Location": "/"}, b""
-            return 303, {"Location": "/", "Set-Cookie": f"door={urllib.parse.quote(self.key)}; Path=/; "
+            return 303, {"Location": "/", "Set-Cookie": f"gateway={urllib.parse.quote(self.key)}; Path=/; "
                          "Max-Age=31536000; HttpOnly; Secure; SameSite=Strict"}, b""
-        cookie = SimpleCookie(h.get("cookie", "")).get("door")
+        cookie = SimpleCookie(h.get("cookie", "")).get("gateway")
         owner = cookie is not None and hmac.compare_digest(urllib.parse.unquote(cookie.value).encode(),
                                                            self.key.encode())
         if method == "GET" and path == "/":
@@ -345,7 +354,7 @@ class Door:
 
 
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,
-initial-scale=1"><meta http-equiv=refresh content=60><title>Door</title><style>
+initial-scale=1"><meta http-equiv=refresh content=60><title>AI gateway</title><style>
 *{{box-sizing:border-box}} :root{{color-scheme:light dark;font:16px/1.4 system-ui,sans-serif}}
 body{{max-width:32rem;margin:0 auto;padding:1rem}}
 h1{{font-size:1.4rem}} h2{{font-size:1rem;margin:1.4rem 0 .2rem}} .big{{font-size:1.6rem;margin:0}}
@@ -353,23 +362,23 @@ h1{{font-size:1.4rem}} h2{{font-size:1rem;margin:1.4rem 0 .2rem}} .big{{font-siz
 td,th{{text-align:left;padding:.2rem .3rem;border-bottom:1px solid #8884;font-size:.9rem;overflow-wrap:anywhere}}
 th{{padding-top:.7rem}} td:last-child{{text-align:right;white-space:nowrap}}
 button,input{{font:inherit;padding:.6rem 1rem;margin:.8rem 0 0;width:100%}} .small{{opacity:.6;font-size:.8rem}}
-</style><h1>Door: {state}</h1>"""
+</style><h1>AI gateway: {state}</h1>"""
 LOGIN = ("<form method=post action=/login><input type=password name=key autocomplete=current-password "
          "placeholder=\"Page key\"><button>Sign in</button></form>")
 
 
 def main() -> None:
-    door = Door(os.environ)
+    gateway = Gateway(os.environ)
 
     class Handler(BaseHTTPRequestHandler):
         def answer(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             try:
-                status, headers, out = door.handle(self.command, self.path, dict(self.headers.items()), body)
+                status, headers, out = gateway.handle(self.command, self.path, dict(self.headers.items()), body)
             except (StoreError, OSError, ValueError, KeyError) as e:
                 print(f"{self.command} {urllib.parse.urlsplit(self.path).path}: {type(e).__name__}: {e}",
                       file=sys.stderr, flush=True)
-                status, headers, out = text(503, "The door cannot count this request now. Try again later.")
+                status, headers, out = text(503, "The AI gateway cannot count this request now. Try again later.")
             self.send_response(status)
             for k, v in headers.items():
                 self.send_header(k, v)

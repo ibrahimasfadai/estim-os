@@ -31,6 +31,8 @@ HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
 MAX_OUT = 65536
 TRIES = 8
+WAITING = 4 * 3600  # seconds a request waits in all while the AI gateway says requests under way hold the room: 15
+                    # section requests side by side of at most 15 minutes each, ahead of it one at a time
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
 varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
@@ -171,7 +173,7 @@ def setting(name: str) -> str:
 
 def price(model: str) -> dict:
     today = datetime.now(UTC).date().isoformat()
-    prices = load(HERE.parent / "door" / "model_prices.json")["prices"]
+    prices = load(HERE.parent / "ai_gateway" / "model_prices.json")["prices"]
     rows = [r for r in prices if r["model"] == model and r["starts_on"] <= today]
     if not rows:
         raise Stop(f"no price for {model} in model_prices.json")
@@ -228,17 +230,19 @@ def retry_delay(answer: str) -> float | None:
 
 
 class Vertex:
-    """The way to the model is the door (door/README.md): it counts each request against the owner's limits and asks
-    Vertex AI as its own identity. Its address and this caller's token are DOOR_URL and DOOR_TOKEN, each from the
-    environment or $ESTIM_DATA/.env. Each request names its run and step in the headers X-Run and X-Step. The door's
-    own refusal, a 429 with the header X-Door, stops the run at once."""
+    """The way to the model is the AI gateway (ai_gateway/README.md): it counts each request against the owner's limits
+    and asks Vertex AI as its own identity. Its address and this caller's token are AI_GATEWAY_URL and AI_GATEWAY_TOKEN,
+    each from the environment or $ESTIM_DATA/.env. Each request names its run and step in the headers X-Run and X-Step.
+    The AI gateway's own refusal, a 429 with the header X-AI-Gateway, stops the run at once. Its 429 with Retry-After
+    says that requests under way hold what is left of a limit: the request waits for them and does not count it as a
+    try."""
 
     def __init__(self, model: str, run: str):
-        self.url, self.run = f"{setting('DOOR_URL').rstrip('/')}/generate/{model}", run
+        self.url, self.run = f"{setting('AI_GATEWAY_URL').rstrip('/')}/generate/{model}", run
 
     def token(self, stale: str = "") -> str:
-        """DOOR_TOKEN, read again after a 401 in case it was changed."""
-        return setting("DOOR_TOKEN")
+        """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
+        return setting("AI_GATEWAY_TOKEN")
 
     def post(self, body: dict, step: str) -> dict:  # pyright: ignore[reportReturnType]
         """One generateContent call. A 401 fetches a new token. HTTP 429/5xx and network errors are tried TRIES times.
@@ -249,10 +253,9 @@ class Vertex:
                                                                        "Content-Type": "application/json",
                                                                        "X-Run": self.run, "X-Step": step})
             try:
-                with urllib.request.urlopen(req, timeout=900) as r:
-                    return json.loads(r.read().decode())
+                return self.answer(req)
             except urllib.error.HTTPError as e:
-                if e.headers.get("X-Door") == "refused":    # never tried again: it says to stop
+                if e.headers.get("X-AI-Gateway") == "refused":    # never tried again: it says to stop
                     raise Stop(e.read().decode(errors="ignore")) from None
                 answer = e.read().decode(errors="ignore").replace(token, "***")
                 if e.code == 401 and (fresh := self.token(stale=token)) != token:
@@ -267,6 +270,24 @@ class Vertex:
                     raise Stop(f"network: {str(e).replace(token, '***')}") from None
             time.sleep(named or min(15 * 2 ** attempt, 300))
 
+    @staticmethod
+    def answer(req: urllib.request.Request) -> dict:
+        """The answer to req, after waiting out the AI gateway's Retry-After, WAITING seconds at most in all."""
+        waited = 0.0
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=900) as r:
+                    return json.loads(r.read().decode())
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or not (after := float(e.headers.get("Retry-After") or 0)):
+                    raise
+                if waited >= WAITING:
+                    raise Stop(f"The AI gateway kept this request waiting {WAITING // 60} minutes for requests under "
+                               "way, so a hold may be stuck. Report it: the owner sees what is held on the AI "
+                               "gateway's page. A reading continues later with --run-id.") from None
+            time.sleep(after)
+            waited += after
+
 
 class Reader:
     def __init__(self, run: Path, intake: dict, model: str, thinking: str, fresh: bool, ledger: Path, budget: float):
@@ -274,7 +295,7 @@ class Reader:
         self.ledger, self.budget = ledger, budget
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
         self.sent, self.kept = tender_parts(intake, run / "b" / "pages")
-        self.door: Vertex | None = None
+        self.gateway: Vertex | None = None
         self.live = 0
         self.lock = threading.Lock()
 
@@ -295,7 +316,7 @@ class Reader:
         if self.spent() >= self.budget:
             raise Stop(f"budget reached: {self.spent():.2f} USD of {self.budget:.2f} in {self.ledger}")
         with self.lock:
-            door = self.door = self.door or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}")
+            gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}")
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
         tail = [*extra, {"text": label}]
@@ -304,7 +325,7 @@ class Reader:
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
-        out = door.post(body, step)
+        out = gateway.post(body, step)
         usage = out.get("usageMetadata") or {}
         cand = (out.get("candidates") or [{}])[0]
         text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or []

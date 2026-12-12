@@ -42,9 +42,10 @@ each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gate
 `eu`, which keeps the tender in the EU. Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
 gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at once with its words, and `--run-id`
 continues it later. Its plain 429 with `Retry-After` says that requests under way hold the room: the request waits that
-long and asks again, four hours at most in all, without counting a try. A request that meets HTTP 429, a 5xx or a
-network error is tried again for about 18 minutes, each wait the delay Google's answer names or a doubling wait from
-15 s to 300 s, before the run stops.
+long and asks again, four hours at most in all, without counting a try. A request is tried 8 times. One that meets
+HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a doubling wait from
+15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When the tries are
+used up, the run stops on the last failure.
 
 The AI gateway counts what each request costs. A run keeps only the token counts of each request.
 
@@ -106,7 +107,10 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    parallel, each post as the outline names it, then two review requests in parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
-   itself states what goes in the field. A tender without a form gets `[]`.
+   itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
+   alone for the documents (`docs`) and a summary of each page, each request for at most 100 pages, so that no answer
+   grows with the tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached
+   the output limit. Check takes each page's summary by its page number.
    An answer that ends with a finish reason other than `STOP`, or is not JSON, is kept in
    `calls/<nn>-<step>.incomplete.json` and stops the run.
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved

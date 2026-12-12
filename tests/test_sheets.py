@@ -216,7 +216,7 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path,
     answers = {"krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
                                                                         {"d": "D1", "p": 1, "q": false}]}]},
                "villkor": {"villkor": []}, "frame": {"sections": []}, "review-a": {"flags": []},
-               "review-b": {"checklist": [], "products": []}, "form": {"form": []}}
+               "review-b": {"checklist": [], "products": []}, "form": {"form": []}, "docs-1": {"docs": []}}
     monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
     monkeypatch.setenv("AI_GATEWAY_TOKEN", "token")
     monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: io.BytesIO(json.dumps({"candidates": [

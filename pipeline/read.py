@@ -1,10 +1,10 @@
 """Read (model): every request carries the whole tender; the answer is asked for in bounded pieces, so no answer has
 to fit a whole bundle inside the model's output limit. First the list of what the tender asks (krav), alone, before
 any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
-frame (project facts, documents, sections, quantity tables, and the outline that names every post and the entries of
-the list it takes), then the posts of each section in parallel, then the review as two parallel requests (flags;
-checklist and products) and beside them the fields of the tender form. Code numbers the entries K1, K2 ... in the order
-answered.
+frame (project facts, sections, quantity tables, and the outline that names every post and the entries of the list it
+takes), then the posts of each section in parallel, then the review as two parallel requests (flags; checklist and
+products) and beside them the fields of the tender form and the documents with a summary per page, at most PAGES pages
+a request. Code numbers the entries K1, K2 ... in the order answered.
 
 Each request leaves a record in calls/<nn>-<step>.json with the request in recorded form (each file by its sha256). A
 step is kept when the request it would send now equals the one its record holds; otherwise it is asked again and the
@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from itertools import groupby
 from pathlib import Path
 
 from pipeline import data_dir, load, save
@@ -37,6 +38,9 @@ MAX_OUT = 65536
 TRIES = 8
 WAITING = 4 * 3600  # seconds a request waits in all while the AI gateway says requests under way hold the room: 15
                     # section requests side by side of at most 15 minutes each, ahead of it one at a time
+# Pages summarised by one request. In the frame, the summaries of 400 pages were 62 % of an answer that reached the
+# output limit; a request of 100 pages used at most 27 %.
+PAGES = 100
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
 varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
@@ -111,9 +115,9 @@ TERMS = (("villkor",),
          "där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går över flera rader}]}.")
 # The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates
 # the work and the entries, so the section requests that run in parallel cannot both write the same work.
-FRAME = (("meta", "docs", "overview", "sections", "tables", "crew", "fill", "outline", "aside"),
+FRAME = (("meta", "overview", "sections", "tables", "crew", "fill", "outline", "aside"),
          "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Bygg kalkylen ur den. Svara nu "
-         "ENDAST med nycklarna: meta, docs, overview, sections, tables, crew, fill, outline, aside. Sektionerna ska "
+         "ENDAST med nycklarna: meta, overview, sections, tables, crew, fill, outline, aside. Sektionerna ska "
          "tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som "
          "{nr, sec, name, krav}, numrerade sektion.löpnummer (1.1, 1.2 ...), där krav är id för de rader i KRAV som "
          "posten tar. Varje arbete och varje material står i exakt en post, och allmänna poster (etablering, "
@@ -150,6 +154,13 @@ FORM = (("form",),
         "answer sätts bara när underlaget självt anger det som ska stå i fältet, med ett citat där det står. Ett "
         "pris, en procentsats, anbudsgivarens egna uppgifter, ett intygande och en underskrift fyller anbudsgivaren "
         "i själv: då är answer null.")
+# The documents and a summary per page, given the tender alone, at most PAGES pages a request: asked in the frame, the
+# summaries grew with the tender's pages until the frame's answer reached the output limit.
+DOCS = (("docs",),
+        "Svara nu ENDAST med {{\"docs\": [...]}} för dessa sidor: {pages}. Ett objekt per dokument som har sidor här, "
+        "med id, name, short, group, type och relevant enligt Doc i kontraktet, sheet för en ritning, och pages som "
+        "[{{\"p\": sidnummer, \"summary\": vad sidan innehåller}}] med en rad för varje sida som listas här och inga "
+        "andra. Övriga sidor sammanfattas parallellt av andra.")
 REVIEW = {"review-a": (("flags",),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nyckeln: flags. Hänvisa till "
                        "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
@@ -265,10 +276,11 @@ class Vertex:
         """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
         return setting("AI_GATEWAY_TOKEN")
 
-    def post(self, body: dict, step: str) -> dict:  # pyright: ignore[reportReturnType]
-        """One generateContent call. A 401 fetches a new token. HTTP 429/5xx and network errors are tried TRIES times.
-        Each wait is the delay Google's answer names, else 15 s doubled per try up to 300 s, about 18 minutes in all."""
-        data, token = json.dumps(body).encode(), self.token()
+    def post(self, body: dict, step: str) -> dict:
+        """One generateContent call. A 401 fetches a new token. Each request is tried TRIES times in all; HTTP 429/5xx
+        and network errors wait before the next try, the delay Google's answer names, else 15 s doubled per try up to
+        300 s, about 18 minutes in all. The last failure stops the run."""
+        data, token, failed = json.dumps(body).encode(), self.token(), ""
         for attempt in range(TRIES):
             req = urllib.request.Request(self.url, data=data, headers={"Authorization": f"Bearer {token}",
                                                                        "Content-Type": "application/json",
@@ -279,17 +291,17 @@ class Vertex:
                 if e.headers.get("X-AI-Gateway") == "refused":    # never tried again: it says to stop
                     raise Stop(e.read().decode(errors="ignore")) from None
                 answer = e.read().decode(errors="ignore").replace(token, "***")
+                failed, named = f"HTTP {e.code}: {answer[:400]}", retry_delay(answer)
                 if e.code == 401 and (fresh := self.token(stale=token)) != token:
                     token = fresh
                     continue
-                if e.code not in (429, 500, 502, 503, 504) or attempt == TRIES - 1:
-                    raise Stop(f"HTTP {e.code}: {answer[:400]}") from None
-                named = retry_delay(answer)
+                if e.code not in (429, 500, 502, 503, 504):
+                    raise Stop(failed) from None
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                named = None
-                if attempt == TRIES - 1:
-                    raise Stop(f"network: {str(e).replace(token, '***')}") from None
-            time.sleep(named or min(15 * 2 ** attempt, 300))
+                failed, named = f"network: {str(e).replace(token, '***')}", None
+            if attempt < TRIES - 1:
+                time.sleep(named or min(15 * 2 ** attempt, 300))
+        raise Stop(failed)
 
     @staticmethod
     def answer(req: urllib.request.Request) -> dict:
@@ -320,6 +332,7 @@ class Reader:
         self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
         self.sent, self.kept = tender_parts(intake, run / "b" / "pages")
+        self.pages = [(f["id"], p["p"]) for f in intake["files"] for p in f.get("pages") or []]
         self.found = {step_of(name): run / "calls" / name for name in records(run)}
         self.used: set[Path] = set()           # the records this reading keeps or writes
         self.planned: list[tuple[int, str]] = []
@@ -449,9 +462,21 @@ class Reader:
         return {k: answer[k] for k in keys if isinstance(answer, dict) and k in answer}
 
 
+def pieces(pages: list) -> list[str]:
+    """Every page of the tender once, at most PAGES a piece, each piece as the text that names its pages."""
+    out = []
+    for i in range(0, len(pages), PAGES):
+        named = []
+        for d, run in groupby(pages[i:i + PAGES], key=lambda dp: dp[0]):
+            ps = [p for _, p in run]
+            named.append(f"{d} sida {ps[0]}" + (f"–{ps[-1]}" if len(ps) > 1 else ""))
+        out.append(", ".join(named))
+    return out
+
+
 def read(reader: Reader) -> dict:
     """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section,
-    review and the tender form's fields."""
+    review, the tender form's fields and the documents with their page summaries."""
     def listed():
         """The list numbered K1, K2 ... in the order answered, as a request part."""
         for n, k in enumerate(krav, 1):
@@ -476,9 +501,14 @@ def read(reader: Reader) -> dict:
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
     last = [(step, kalkyl, spec, ("krav", "villkor", "frame", *steps)) for step, spec in REVIEW.items()]
     last += [("form", [], FORM, ())]
+    last += [(f"docs-{i}", [], (DOCS[0], DOCS[1].format(pages=piece)), ())
+             for i, piece in enumerate(pieces(reader.pages), 1)]
     n = 4 + len(secs)
+    draft["docs"] = []
     with ThreadPoolExecutor(len(last)) as pool:
         jobs = [pool.submit(reader.ask, n + i, *job) for i, job in enumerate(last)]
         for j in jobs:
-            draft.update(j.result())
+            got = j.result()
+            draft["docs"] += got.pop("docs", None) or []
+            draft.update(got)
     return draft

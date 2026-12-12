@@ -6,8 +6,10 @@ percentage times 100 with %, an amount with its thousands apart and its kr. A hi
 is hidden. An empty cell, such as one the bidder is to fill in, draws nothing. A CSV is one sheet without a name. A
 workbook saved under the old .xls name is read; a file in the old binary format is not."""
 import datetime as dt
+import io
 import json
 import sys
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -17,7 +19,6 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline import save  # noqa: E402
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
 from pipeline.intake import MASK, intake  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
@@ -206,20 +207,22 @@ def test_a_sheet_longer_than_a_page_goes_on_over_pages_that_each_start_with_its_
     assert all(0 <= x < x + w <= 100 and 0 <= y < y + h <= 100 for page in lines["D1"] for x, y, w, h, _ in page)
 
 
-def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path):
-    """run.py from intake to bundle, each request answered from its saved answer, so no model is asked."""
+def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path, monkeypatch):
+    """run.py from intake to bundle, each request answered by a stand-in for the AI gateway, so no model is asked."""
     tender, runs = tmp_path / "tender", tmp_path / "runs"
     tender.mkdir()
     workbook(tender / "Mängdförteckning el.xlsx")
     true, false = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt"
-    answers = {"01-krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
-                                                                           {"d": "D1", "p": 1, "q": false}]}]},
-               "02-villkor": {"villkor": []}, "03-frame": {"sections": []}, "04-review-a": {"flags": []},
-               "05-review-b": {"checklist": [], "products": []}, "06-form": {"form": []},
-               "07-antal": {"tallies": []}}
-    for step, answer in answers.items():
-        save(runs / "test" / "r1" / "calls" / f"{step}.json",
-             {"answer": json.dumps(answer), "usd": 0, "usage": {"prompt": 0, "cached": 0, "output": 0}})
+    answers = {"krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
+                                                                        {"d": "D1", "p": 1, "q": false}]}]},
+               "villkor": {"villkor": []}, "frame": {"sections": []}, "review-a": {"flags": []},
+               "review-b": {"checklist": [], "products": []}, "form": {"form": []}, "docs-1": {"docs": []},
+               "antal": {"tallies": []}}
+    monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
+    monkeypatch.setenv("AI_GATEWAY_TOKEN", "token")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: io.BytesIO(json.dumps({"candidates": [
+        {"content": {"parts": [{"text": json.dumps(answers[req.get_header("X-step")])}]}, "finishReason": "STOP"}]}
+    ).encode()))
     run([str(tender), "test", "--runs", str(runs), "--run-id", "r1", "--keys", str(tmp_path / "no-keys.json")])
     bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
     report = json.loads((runs / "test" / "r1" / "report.json").read_text())

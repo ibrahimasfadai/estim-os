@@ -1,12 +1,19 @@
-"""No test reaches the network. A test that answers each request from a saved answer asked the model for real when a
-new request had none saved; a test that fakes Vertex AI sets its own urlopen over this one."""
+"""No test reaches the model. urlopen refuses unless the test fakes it, or the address is a server the test started on
+this machine: a reading whose test lacked one step's saved answer once asked Vertex AI from a machine whose
+$ESTIM_DATA holds a project."""
+import urllib.parse
 import urllib.request
 
 import pytest
 
+OPEN = urllib.request.urlopen
+
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch):
+def no_model(monkeypatch):
     def refuse(req, *args, **kwargs):
-        raise AssertionError(f"a test asked the network: {getattr(req, 'full_url', req)}")
+        url = getattr(req, "full_url", req)
+        if urllib.parse.urlsplit(url).hostname in ("127.0.0.1", "::1"):
+            return OPEN(req, *args, **kwargs)
+        raise AssertionError(f"a test asked the network: {url}")
     monkeypatch.setattr(urllib.request, "urlopen", refuse)

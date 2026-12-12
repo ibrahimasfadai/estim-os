@@ -10,11 +10,13 @@ estimator's changes. The app shows the result and every source.
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
+| `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `label.py`, `typecheck.py` |
+| `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `.github/workflows/check.yml` | the check on every pull request |
+| `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
 ## Commands
 
@@ -27,8 +29,9 @@ estimator's changes. The app shows the result and every source.
 `./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements-dev.txt`, installs the app's packages and
 the browser for the app's e2e tests.
 
-A run asks Gemini on Vertex AI as the Google account that `gcloud` is signed in with. Install the Google Cloud CLI
-and run `gcloud auth login` once. The project and the location come from `$ESTIM_DATA/.env` (see Data).
+A run asks Gemini through the AI gateway (`ai_gateway/README.md`), which counts every request against the owner's limits
+and calls Vertex AI as its own identity. Its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, come from
+`$ESTIM_DATA/.env` (see Data).
 
 `./dev` starts the API on `$ESTIM_DATA` and the app with `VITE_ESTIM_API` pointing at it, then prints the address
 to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 5173) change the ports.
@@ -39,8 +42,9 @@ A run takes the tender folder as received and a slug, which becomes the bundle's
 .venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/<slug>/tender <slug>
 ```
 
-It writes `$ESTIM_DATA/runs/<slug>/<run_id>/`. Repeat it with `--run-id <run_id>` to continue a stopped run; a
-finished run makes no model request. See `pipeline/README.md` for every flag and the run folder.
+It writes `$ESTIM_DATA/runs/<slug>/<run_id>/`. Repeat it with `--run-id <run_id>` to continue a stopped run. A step
+is asked again only when its request changed, so a finished run with unchanged code makes no model request. See
+`pipeline/README.md` for every flag, the run folder, and how to measure a change on stored readings.
 
 ## Data
 
@@ -55,8 +59,9 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `pipeline/read.py`, for each variable not set in the environment |
-| `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
+| `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
+| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
+| `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db` | `api/serve.py` (`--state`) | `api/serve.py` |
 
 The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
@@ -97,12 +102,15 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 ```
 .venv/bin/python -I eval/scorecard.py --check
 .venv/bin/python -I eval/label.py <slug>
+.venv/bin/python -I eval/compare.py ~/estim-os-data/runs/<slug>/<run_id> <step>
 .venv/bin/python -I eval/typecheck.py ~/estim-os-data/runs/<slug>/<run_id>/bundle.json
 ```
 
-`eval/scorecard.py` prints one table over the latest run of each test tender. The test tenders, the baseline, the
-known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this repository. Only
-`eval/` reads them.
+`eval/scorecard.py` prints one table over the latest finished run of each test tender. A run is finished when its
+result was built from the records now in its `calls/`. A run whose step was asked again with `--only`, or whose record
+was changed by hand, is not judged until it is continued. `eval/label.py` labels no such run. The test tenders, the
+baseline, the known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this
+repository. Only `eval/` reads them.
 
 For each tender it prints how many E-nummer the documents print, and how many of them no product of the result
 carries, with those numbers under the table. An E-nummer is a number of seven digits after an E-nr or E-nummer label.
@@ -127,5 +135,6 @@ scorecard counts a row as lacking only when both say so. `eval/label.py <slug>` 
 missing or made for other rows or posts.
 
 With `--check` it exits non-zero when a count is worse than in the baseline, when a test tender has no finished run,
-or when a run has no labels, or labels made for other rows or posts; the failing line says what to do. It needs the
-private data, so it runs on your machine and not in the check on the pull request.
+when the newest run of a test tender with a report is not finished, or when a run has no labels, or labels made for
+other rows or posts; the failing line says what to do. It needs the private data, so it runs on your machine and not
+in the check on the pull request.

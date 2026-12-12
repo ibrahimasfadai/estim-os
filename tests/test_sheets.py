@@ -1,0 +1,226 @@
+"""Spreadsheets: intake draws each sheet as plain pages of its rows, every cell as its address and the text Excel shows,
+so a cell's text reaches the model and a quote of it is checked and boxed like any other. Every file is invented.
+
+A formula shows the value Excel saved with the file. A number shows as its format prints it: a date as YYYY-MM-DD, a
+percentage times 100 with %, an amount with its thousands apart and its kr. A hidden sheet or row is read and says it
+is hidden. An empty cell, such as one the bidder is to fill in, draws nothing. A CSV is one sheet without a name. A
+workbook saved under the old .xls name is read; a file in the old binary format is not."""
+import datetime as dt
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+import openpyxl
+import pytest
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from pipeline import save  # noqa: E402
+from pipeline.check import _norm, build, resolve_quote  # noqa: E402
+from pipeline.intake import MASK, intake  # noqa: E402
+from pipeline.read import tender_parts  # noqa: E402
+from pipeline.run import main as run  # noqa: E402
+
+KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the accounting format a tender form uses
+WIDE = [f"Område {n}: belysning och kraft" for n in range(1, 9)]
+NUMBERS = [(0.125, "0%", "13%"), (2.5, "0", "3"), (1234.5, "#,##0", "1 235"), (2.675, "0.00", "2,68"),   # half up
+           (-1500, KR, "-1 500 kr"), (2.5, "General", "2,5"), (7318690123456, "General", "7318690123456"),
+           (0.00001, "General", "0,00001"), (True, "General", "SANT"), (False, "General", "FALSKT")]
+
+
+def workbook(path: Path) -> None:
+    """A list of quantities with a hidden row, a formula, three formatted numbers, an empty cell to fill in and a row
+    wider than a page, and a hidden sheet."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Mängder"
+    for row in (["Mängdförteckning el"], ["Pos", "Benämning", "Mängd", "Enhet", "À-pris"],
+                ["1.1", "Vägguttag 2-vägs infällt", 48, "st"], ["1.2", "Kabelstege 300 mm", 120, "m"],
+                ["1.3", "Golvvärme i entrén", 1, "st"], ["Summa uttag", None, "=C3*2"], ["Arvode", None, 0.125],
+                ["Avtalssumma", None, 48500], ["Klart", None, dt.datetime(2027, 3, 1)], WIDE):
+        ws.append(row)
+    ws.row_dimensions[5].hidden = True
+    ws["C7"].number_format, ws["C8"].number_format, ws["C9"].number_format = "0.0%", KR, "yyyy-mm-dd"
+    hidden = wb.create_sheet("Internt")
+    hidden["A1"] = "Reservkraft ingår inte i entreprenaden"
+    hidden.sheet_state = "hidden"
+    wb.save(path)
+    saved(path, {"C3*2": 96})
+
+
+def saved(path: Path, values: dict[str, int]) -> None:
+    """The workbook as Excel saves it: each formula with the value it computed. openpyxl writes a formula without."""
+    with zipfile.ZipFile(path) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    name = "xl/worksheets/sheet1.xml"
+    for formula, value in values.items():
+        empty, full = f"<f>{formula}</f><v></v>", f"<f>{formula}</f><v>{value}</v>"
+        parts[name] = parts[name].replace(empty.encode(), full.encode())
+    with zipfile.ZipFile(path, "w") as z:
+        for n, raw in parts.items():
+            z.writestr(n, raw)
+
+
+def read(tmp_path: Path, files: dict[str, object], mask: bool = False):
+    """intake of a tender made of `files` (name -> a function that writes the file, or its bytes): the intake data,
+    each doc's lines and the manifest."""
+    tender = tmp_path / "tender"
+    tender.mkdir()
+    for name, make in files.items():
+        make(tender / name) if callable(make) else (tender / name).write_bytes(make)  # type: ignore[arg-type]
+    data = intake(tender, tmp_path / "run", mask)
+    b = tmp_path / "run" / "b"
+    lines = {f["id"]: json.loads((b / "lines" / f"{f['id']}.json").read_text()) for f in data["files"]
+             if (b / "lines" / f"{f['id']}.json").is_file()}
+    return data, lines, json.loads((b / "manifest.json").read_text())["docs"]
+
+
+def rows(page: dict) -> list[str]:
+    return page["text"].split("\n")
+
+
+def test_each_cell_of_a_workbook_reaches_the_model_with_its_sheet_row_and_column(tmp_path):
+    data, lines, manifest = read(tmp_path, {"Mängdförteckning el.xlsx": workbook})
+    [f] = data["files"]
+    assert f["kind"] == "xlsx" and manifest["D1"]["pages"] == len(f["pages"]) == 2
+    first, second = f["pages"]
+    assert rows(first)[:6] == ["Blad: Mängder", "A1: Mängdförteckning el",
+                               "A2: Pos\tB2: Benämning\tC2: Mängd\tD2: Enhet\tE2: À-pris",
+                               "A3: 1.1\tB3: Vägguttag 2-vägs infällt\tC3: 48\tD3: st",
+                               "A4: 1.2\tB4: Kabelstege 300 mm\tC4: 120\tD4: m",
+                               "(dold rad)\tA5: 1.3\tB5: Golvvärme i entrén\tC5: 1\tD5: st"]
+    assert "E3" not in first["text"]                                          # the empty cell to fill in
+    assert rows(first)[6:10] == ["A6: Summa uttag\tC6: 96",                    # the saved value, not the formula
+                                 "A7: Arvode\tC7: 12,5%", "A8: Avtalssumma\tC8: 48 500 kr", "A9: Klart\tC9: 2027-03-01"]
+    assert "C3*2" not in first["text"]
+    assert rows(second) == ["Blad: Internt (dolt)", "A1: Reservkraft ingår inte i entreprenaden"]
+
+    cells = [f"{c}10: {t}" for c, t in zip("ABCDEFGH", WIDE, strict=True)]    # a row wider than the page goes on below
+    assert len(rows(first)) > 11 and "\t".join(rows(first)[10:]) == "\t".join(cells)
+    assert all(x + w <= 92 for x, _, w, _, _ in lines["D1"][0])
+    for page, pl in zip(f["pages"], lines["D1"], strict=True):                # the page text is what is drawn
+        assert [_norm(t) for t in page["text"].split()] and _norm(page["text"]) == _norm("".join(ln[4] for ln in pl))
+
+    sent, kept = tender_parts(data, tmp_path / "run" / "b" / "pages")
+    assert "=== D1 | Mängdförteckning el.xlsx | xlsx | 2 sidor ===" in sent[0]["text"]
+    assert first["text"] in sent[0]["text"] and second["text"] in sent[0]["text"] and len(sent) == len(kept) == 1
+
+
+def test_a_true_quote_from_a_cell_is_kept_and_boxed_on_its_row_and_a_false_one_is_dropped(tmp_path):
+    data, lines, _ = read(tmp_path, {"Mängdförteckning el.xlsx": workbook})
+    true, false, hidden = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt", "Reservkraft ingår inte"
+    draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [
+        {"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 1, "q": false}, {"d": "D1", "p": 1, "q": hidden}]}]}
+    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00")
+    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 2, "q": hidden}]
+    assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false, "quote not found")]
+    [(x, y, w, _)] = resolve_quote(lines["D1"], 1, true) or [[]]
+    [cell] = [ln for ln in lines["D1"][0] if ln[4] == f"B3: {true}"]
+    assert y == cell[1] and cell[0] < x and x + w <= cell[0] + cell[2] + 1     # on the cell, in the row of B3
+    page = Image.open(tmp_path / "run" / "b" / "pages" / "D1-1.webp").convert("L")
+    x0, y0, x1, y1 = cell[0], cell[1], cell[0] + cell[2], cell[1] + cell[3]
+    pct = (page.width / 100, page.height / 100) * 2
+    near = [v * s for v, s in zip((x0 - 1, y0 - 0.2, x1 + 1, y0 + 1.8), pct, strict=True)]   # this cell alone
+    a, b, c, d = (round(v) for v in near)
+    ink = page.crop((a, b, c, d)).point([255 * (v < 128) for v in range(256)]).getbbox()
+    assert ink, "no text in the cell's box"
+    left, top, right, bottom = (((a, b)[i % 2] + v) / pct[i] for i, v in enumerate(ink))
+    assert abs(left - x0) < 0.3 and abs(right - x1) < 0.3 and y0 <= top and bottom <= y1   # its text fills its box
+
+    [doc] = bundle["docs"]
+    assert (doc["kind"], doc["view"], len(doc["pages"])) == ("xlsx", "page", 2)
+    assert bundle["files"] == [{"name": "Mängdförteckning el.xlsx", "pages": 2, "doc": "D1"}]
+    assert "unrendered" not in bundle
+
+
+def test_with_mask_amounts_an_amount_in_a_cell_is_masked_and_its_quote_kept_as_printed(tmp_path):
+    data, lines, _ = read(tmp_path, {"Mängdförteckning el.xlsx": workbook}, mask=True)
+    assert "A8: Avtalssumma\tC8: [belopp maskerat] kr" in rows(data["files"][0]["pages"][0])
+    draft = {"krav": [{"id": "K1", "kind": "villkor", "text": "", "refs": [
+        {"d": "D1", "p": 1, "q": f"Avtalssumma C8: {MASK} kr"}]}]}
+    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00")
+    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": "Avtalssumma C8: 48 500 kr"}]
+    assert report["dropped"] == []
+
+
+def test_a_csv_is_one_sheet_whose_cells_are_addressed_as_in_excel(tmp_path):
+    raw = "﻿Dokument;Beskrivning;Datum\nE-10-1.pdf;Plan 1, kraft och belysning;2027-01-15\nE-10-2.pdf;;\n"
+    data, lines, _ = read(tmp_path, {"Dokumentförteckning.csv": raw.encode()})
+    [f] = data["files"]
+    assert f["kind"] == "csv" and [p["text"] for p in f["pages"]] == [
+        "A1: Dokument\tB1: Beskrivning\tC1: Datum\nA2: E-10-1.pdf\tB2: Plan 1, kraft och belysning\tC2: 2027-01-15\n"
+        "A3: E-10-2.pdf"]
+    draft = {"flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": [
+        {"d": "D1", "p": 1, "q": "Plan 1, kraft och belysning"}, {"d": "D1", "p": 1, "q": "Plan 2, kraft"}]}]}
+    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00")
+    assert [r["q"] for r in bundle["flags"][0]["refs"]] == ["Plan 1, kraft och belysning"]
+    assert len(report["dropped"]) == 1 and bundle["docs"][0]["kind"] == "xlsx"
+
+
+@pytest.mark.parametrize("make, kind", [
+    (workbook, "xlsx"),                                                        # a workbook under the old name
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504), "unread"),               # the old binary format
+])
+def test_an_xls_is_read_when_it_holds_a_workbook_of_todays_format(tmp_path, make, kind):
+    data, _, manifest = read(tmp_path, {"Rapport.xls": make})
+    assert data["files"][0]["kind"] == kind and ("D1" in manifest) == (kind == "xlsx")
+
+
+def test_a_number_shows_as_swedish_excel_shows_it(tmp_path):
+    def numbers(path: Path) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        assert ws is not None
+        ws.title = "Tal"
+        for i, (v, fmt, _) in enumerate(NUMBERS, 1):
+            ws.cell(i, 1, v).number_format = fmt
+        wb.save(path)
+
+    data, _, _ = read(tmp_path, {"Tal.xlsx": numbers})
+    assert rows(data["files"][0]["pages"][0])[1:] == [f"A{i}: {shown}" for i, (_, _, shown) in enumerate(NUMBERS, 1)]
+
+
+def test_a_sheet_longer_than_a_page_goes_on_over_pages_that_each_start_with_its_name(tmp_path):
+    tall = " ".join(f"Kabelstege {n} monteras ovan undertak i korridoren." for n in range(1, 121))  # 50 drawn lines
+    cells = [[f"1.{n}", f"Vägguttag {n} infällt"] for n in range(1, 121)]
+    cells.insert(60, ["Beskrivning", tall])
+
+    def long(path: Path) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        assert ws is not None
+        ws.title = "Mängder"
+        for row in cells:
+            ws.append(row)
+        wb.save(path)
+
+    data, lines, manifest = read(tmp_path, {"Mängdförteckning.xlsx": long})
+    pages = [rows(p) for p in data["files"][0]["pages"]]
+    assert len(pages) == len(lines["D1"]) == manifest["D1"]["pages"] > 3
+    assert all(page[0] == "Blad: Mängder" for page in pages)
+    every = "".join(f"A{n}: {a}B{n}: {b}" for n, (a, b) in enumerate(cells, 1))
+    assert _norm("".join(r for page in pages for r in page[1:])) == _norm(every)   # every row, once, in order
+    assert all(0 <= x < x + w <= 100 and 0 <= y < y + h <= 100 for page in lines["D1"] for x, y, w, h, _ in page)
+
+
+def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path):
+    """run.py from intake to bundle, each request answered from its saved answer, so no model is asked."""
+    tender, runs = tmp_path / "tender", tmp_path / "runs"
+    tender.mkdir()
+    workbook(tender / "Mängdförteckning el.xlsx")
+    true, false = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt"
+    answers = {"01-krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
+                                                                           {"d": "D1", "p": 1, "q": false}]}]},
+               "02-villkor": {"villkor": []}, "03-frame": {"sections": []}, "04-review-a": {"flags": []},
+               "05-review-b": {"checklist": [], "products": []}, "06-form": {"form": []}}
+    for step, answer in answers.items():
+        save(runs / "test" / "r1" / "calls" / f"{step}.json",
+             {"answer": json.dumps(answer), "usd": 0, "usage": {"prompt": 0, "cached": 0, "output": 0}})
+    run([str(tender), "test", "--runs", str(runs), "--run-id", "r1", "--keys", str(tmp_path / "no-keys.json")])
+    bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
+    report = json.loads((runs / "test" / "r1" / "report.json").read_text())
+    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
+    assert [d["ref"]["q"] for d in report["dropped"]] == [false]

@@ -1,27 +1,35 @@
 """Intake (code only): a tender folder -> intake.json and the source panel's files under b/.
 
-Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF or DOCX gets its text, its line boxes
-(b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier page and
-that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings and get a label index:
-every short text run with a letter and a digit, with its position in percent of the page. Code only counts identical
-strings; what a label means is the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md);
-when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the doc `approx`.
+Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF, DOCX or spreadsheet gets its text, its
+line boxes (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier
+page and that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings and get a label
+index: every short text run with a letter and a digit, with its position in percent of the page. Code only counts
+identical strings; what a label means is the model's job. DOCX pages come from the vendored renderer
+(docx_render/VENDORED.md); when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the
+doc `approx`. A spreadsheet is drawn on plain pages as its sheets' rows, each cell as its address and the text Excel
+shows (sheet_pages).
 A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
 (tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
 added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
-`ocr` so the app can say its text is machine-read.
+`ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
 """
+import csv
 import ctypes
+import datetime as dt
 import hashlib
 import io
 import re
+import warnings
 import zipfile
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+import openpyxl
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import tesserocr
+from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from pipeline import load, save
@@ -35,6 +43,9 @@ COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
 OCR_BELOW, OCR_PATHS, OCR_DPI = 20, 100, 300     # see the docstring; the page is read drawn at OCR_DPI
 TESSDATA = Path(__file__).parent / "tessdata"
+PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the lines it holds
+NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
+READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
@@ -141,10 +152,9 @@ def _pdf_lines(tp, frame: _Frame):
     return out
 
 
-def _ocr_lines(page):
-    """The page as displayed, drawn at OCR_DPI and read by Tesseract with the Swedish model, as sparse text: its lines
-    as [x, y, w, h, text] in percent, in the order Tesseract reads them."""
-    img = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()
+def _ocr_lines(img: Image.Image):
+    """A picture read by Tesseract with the Swedish model, as sparse text: its lines as [x, y, w, h, text] in percent,
+    in the order Tesseract reads them."""
     w, h = img.size
     out = []
     with tesserocr.PyTessBaseAPI(path=str(TESSDATA), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
@@ -195,7 +205,8 @@ def pdf_pages(path: Path, doc: str, b: Path):
         if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
             lines.append(printed)
         else:
-            read = [ln for ln in _ocr_lines(page) if 2 * _under(ln, printed) < ln[2] * ln[3]]
+            picture = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType]
+            read = [ln for ln in _ocr_lines(picture) if 2 * _under(ln, printed) < ln[2] * ln[3]]
             lines.append(printed + read)
             head = [entry["text"]] if chars else []
             entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in read]), True
@@ -206,15 +217,43 @@ def pdf_pages(path: Path, doc: str, b: Path):
     return pages, lines, False
 
 
+class Unreadable(Exception):
+    """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest."""
+
+
+def image_pages(path: Path, doc: str, b: Path):
+    """An image file as one page: the picture as it is, laid on white, read by Tesseract as a scanned page is, and
+    marked `ocr`. Its size in points comes from the resolution the file states, 72 dpi when it states none, and past
+    A3 it is a drawing. A file of several pictures gives its first, and its page says how many the file holds, so
+    the rest are listed as not read. A picture PIL refuses, too large or broken, is Unreadable."""
+    try:
+        with Image.open(path) as im:
+            count = getattr(im, "n_frames", 1)
+            dpi = float((im.info.get("dpi") or (72, 72))[0]) or 72.0
+            picture = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im.convert("RGBA")).convert("RGB")
+    except (OSError, Image.DecompressionBombError) as e:
+        raise Unreadable(str(e)) from None
+    w, h = picture.width * 72 / dpi, picture.height * 72 / dpi
+    lines = _ocr_lines(picture.convert("L"))
+    entry = {"p": 1, "w": round(w), "h": round(h), "text": "\n".join(ln[4] for ln in lines), "ocr": True,
+             **({"pictures": count} if count > 1 else {})}
+    drawing = max(w, h) > A3_LONG_SIDE_PT
+    if drawing:
+        entry["drawing"] = True
+    scale = min(1, DRAWING_PX / max(picture.size) if drawing else PAGE_PX / picture.width)
+    _images(b, doc, 1, picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))),
+                                      Image.Resampling.LANCZOS))
+    return [entry], [lines], False
+
+
 def _stacked(texts, doc: str, b: Path):
     """Text stacked line by line on A4 pages drawn with a bundled font: the boxes are where this image puts the
     text, not where Word would."""
-    font, size = ImageFont.truetype(str(FONT), 18), (1241, 1754)
     lines = [[]]
     for t in texts:
         for raw in t.splitlines() or [""]:
             for k in range(0, max(len(raw), 1), 110):
-                if len(lines[-1]) == 44:
+                if len(lines[-1]) == PLAIN_LINES:
                     lines.append([])
                 piece = raw[k:k + 110]
                 if piece.strip():
@@ -223,13 +262,145 @@ def _stacked(texts, doc: str, b: Path):
                 else:
                     lines[-1].append(None)
     lines = [[ln for ln in page if ln] for page in lines]
+    _draw(lines, doc, b)
+    return lines
+
+
+def _draw(lines, doc: str, b: Path) -> None:
+    """Each page of lines drawn on a plain page in the bundled font, each text where its box starts."""
+    font = ImageFont.truetype(str(FONT), 18)
     for n, page in enumerate(lines, 1):
-        img = Image.new("RGB", size, "white")
+        img = Image.new("RGB", PLAIN, "white")
         draw = ImageDraw.Draw(img)
         for x, y, _, _, t in page:
-            draw.text((x / 100 * size[0], y / 100 * size[1]), t, fill="black", font=font)
+            draw.text((x / 100 * PLAIN[0], y / 100 * PLAIN[1]), t, fill="black", font=font)
         _images(b, doc, n, img)
-    return lines
+
+
+# ---- spreadsheets ----
+
+def _number(v: float, fmt: str) -> str:
+    """A number as Swedish Excel shows it in the format's first section: its decimals, rounded half away from zero on
+    the number as written, the thousands grouped by a space when the format groups them, times 100 with % for a
+    percentage, and the text the format adds, such as kr. General, or a format without digits, shows a whole number
+    with every digit and any other with up to ten significant digits, never as a power of ten."""
+    head, tail, spec, percent = [], [], "", False
+    for tok in NUMBER_FORMAT.findall(fmt.split(";")[0]):
+        if tok[0] in "0#?,.":
+            spec += tok
+        elif tok == "%":
+            percent = True
+            (tail if spec else head).append(tok)
+        elif tok[0] not in "_*[":
+            (tail if spec else head).append(tok[1:-1] if tok[0] == '"' else tok[-1])
+    written = Decimal(repr(v))                    # 2.675 as written, not the binary float just under it
+    if fmt == "General" or not spec.strip(",."):
+        if written == written.to_integral_value():
+            return str(int(written))
+        return f"{Decimal(f'{v:.10g}'):f}".replace(".", ",")
+    whole, _, part = spec.partition(".")
+    decimals = sum(1 for c in part if c in "0#?")
+    x = (abs(written) * (100 if percent else 1)).quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_UP)
+    digits = f"{x:,.{decimals}f}".replace(",", " " if "," in whole else "").replace(".", ",")
+    return ("-" if v < 0 and digits.strip("0, ") else "") + "".join(head) + digits + "".join(tail)
+
+
+def _shown(v, fmt: str) -> str:
+    """A cell's value as Excel shows it: a date as YYYY-MM-DD (with the time when it has one), a number by `_number`,
+    TRUE and FALSE as Swedish Excel writes them, any other value as its text on one line. A formula's value is the
+    one Excel saved with the file."""
+    if isinstance(v, dt.datetime):
+        return v.date().isoformat() if v.time() == dt.time() else v.isoformat(" ", "minutes")
+    if isinstance(v, bool):
+        return "SANT" if v else "FALSKT"
+    if isinstance(v, int | float):
+        return _number(v, fmt)
+    return "" if v is None else " ".join(str(v).split())
+
+
+def _workbook(path: Path):
+    """(name, hidden, rows) of each sheet with content, a row as (hidden, [(cell address, text)]) of its cells with
+    text. Read from the bytes, so that a workbook saved under the old .xls name opens too."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")       # openpyxl warns about the styles and extensions it does not read
+        wb = openpyxl.load_workbook(io.BytesIO(path.read_bytes()), data_only=True)
+    out = []
+    for ws in wb.worksheets:
+        rows = [(bool(ws.row_dimensions[r].hidden), cells) for r, row in enumerate(ws.iter_rows(), 1)
+                if (cells := [(c.coordinate, t) for c in row if (t := _shown(c.value, c.number_format))])]
+        if rows:
+            out.append((ws.title, ws.sheet_state != "visible", rows))
+    return out
+
+
+def _csv(path: Path):
+    """A CSV file as one sheet without a name, each record a row and each field a cell addressed as in Excel."""
+    text = path.read_bytes().decode("utf-8-sig", errors="replace")
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], ";,\t")
+    except csv.Error:
+        dialect = csv.excel
+    rows = [(False, cells) for n, record in enumerate(csv.reader(io.StringIO(text), dialect), 1)
+            if (cells := [(f"{get_column_letter(i + 1)}{n}", t) for i, v in enumerate(record)
+                          if (t := " ".join(v.split()))])]
+    return [(None, False, rows)] if rows else []
+
+
+def _fit(text: str, font, room: float) -> list[str]:
+    """The text in pieces no wider than room, broken between words, and inside a word only when it alone is wider."""
+    out, cur = [], ""
+    for word in text.split(" "):
+        if font.getlength(f"{cur} {word}" if cur else word) <= room:
+            cur = f"{cur} {word}" if cur else word
+            continue
+        if cur:
+            out.append(cur)
+        while font.getlength(word) > room:
+            k = max(1, int(len(word) * room / font.getlength(word)))
+            out, word = [*out, word[:k]], word[k:]
+        cur = word
+    return out + ([cur] if cur else [])
+
+
+def sheet_pages(path: Path, doc: str, b: Path):
+    """A spreadsheet drawn on plain pages: each sheet from a new page, and each page starts with the sheet's name.
+    Then the sheet's rows with text in order, each cell as its address and the text Excel shows, so the sheet, the row
+    and the column of every text can be read on the page and in its text. A row too wide for the page goes on over
+    the next lines. A hidden sheet or row is read like the rest and says that it is hidden. An empty cell draws
+    nothing. The page text holds a line per drawn line, its cells apart by a tab."""
+    font = ImageFont.truetype(str(FONT), 18)
+    room, gap = 0.84 * PLAIN[0], font.getlength("    ")
+    pages: list[list[list[str]]] = []
+    for name, hidden, rows in (_csv(path) if path.suffix.lower() == ".csv" else _workbook(path)):
+        head = [[f"Blad: {name}" + (" (dolt)" if hidden else "")]] if name is not None else []
+        page = None
+        for row_hidden, cells in rows:
+            drawn: list[list[str]] = [[]]
+            for piece in (["(dold rad)"] if row_hidden else []) + [f"{a}: {t}" for a, t in cells]:
+                for part in _fit(piece, font, room):
+                    used = sum(font.getlength(t) + gap for t in drawn[-1])
+                    if drawn[-1] and used + font.getlength(part) > room:
+                        drawn.append([])
+                    drawn[-1].append(part)
+            if page is not None and len(page) + len(drawn) > PLAIN_LINES and len(page) > len(head):
+                page = None                   # the row starts the next page
+            for texts in drawn:
+                if page is None or len(page) == PLAIN_LINES:
+                    page = [*head]
+                    pages.append(page)
+                page.append(texts)
+    lines = []
+    for page in pages:
+        lines.append([])
+        for k, texts in enumerate(page):
+            x = 8.0
+            for t in texts:
+                w = 100 * font.getlength(t) / PLAIN[0]
+                lines[-1].append([round(x, 3), float(6 + 2 * k), round(w, 3), 1.6, t])
+                x += w + 100 * gap / PLAIN[0]
+    _draw(lines, doc, b)
+    return [{"p": n, "w": 595, "h": 842, "text": "\n".join("\t".join(t) for t in page)}
+            for n, page in enumerate(pages, 1)], lines, False
 
 
 def docx_pages(path: Path, doc: str, b: Path):
@@ -282,6 +453,18 @@ def _collect(root: Path, work: Path, out, prefix=""):
             out.append((rel, path))
 
 
+def _reader(path: Path):
+    """(kind, reader) of a file, or ("unread", None). A workbook saved under the old .xls name is read as the xlsx it
+    is; a file in the old binary Excel format has no reader."""
+    suffix = path.suffix.lower()
+    if suffix == ".xls" and not zipfile.is_zipfile(path):
+        return "unread", None
+    return {".pdf": ("pdf", pdf_pages), ".docx": ("docx", docx_pages), ".xlsx": ("xlsx", sheet_pages),
+            ".xls": ("xlsx", sheet_pages), ".csv": ("csv", sheet_pages), ".png": ("image", image_pages),
+            ".jpg": ("image", image_pages), ".jpeg": ("image", image_pages), ".tif": ("image", image_pages),
+            ".tiff": ("image", image_pages)}.get(suffix, ("unread", None))
+
+
 def intake(root: Path, run: Path, mask: bool) -> dict:
     b = run / "b"
     found = []
@@ -296,12 +479,16 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
             f["kind"], f["pages"] = "duplicate", []
             continue
         f["id"] = seen_file[sha] = f"D{len(seen_file) + 1}"
-        reader = {".pdf": pdf_pages, ".docx": docx_pages}.get(path.suffix.lower())
+        kind, reader = _reader(path)
         if reader is None:
             f["kind"], f["pages"] = "unread", []
             continue
-        f["kind"] = path.suffix.lower()[1:]
-        f["pages"], lines, approx = reader(path, f["id"], b)
+        f["kind"] = kind
+        try:
+            f["pages"], lines, approx = reader(path, f["id"], b)
+        except Unreadable:
+            f["kind"], f["pages"] = "unread", []
+            continue
         save(b / "lines" / f"{f['id']}.json", lines)
         ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
         manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],

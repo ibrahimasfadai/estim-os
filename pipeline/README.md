@@ -19,7 +19,7 @@ to redo intake and ask every step again. The old records move to `calls-<time>/`
 
 `--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices. It writes
 `[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF whole, so
-the flag hides only the amounts of a DOCX.
+the flag hides only the amounts of a DOCX or a spreadsheet.
 
 Gemini is reached through Vertex AI in the project `GOOGLE_CLOUD_PROJECT` and the location `GOOGLE_CLOUD_LOCATION`,
 each from the environment or from `$ESTIM_DATA/.env` (never in git). The location `eu` keeps the tender in the EU.
@@ -43,7 +43,15 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    do not cover by half is added after them, and the page is marked `"ocr": true`. `b/manifest.json` lists such pages
    under the doc's `ocr`, and the app says under a quote from one that its text is machine-read. DOCX pages come from
    the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails on a file, the text is stacked on
-   plain pages and the manifest marks the doc `"approx": true`. A page is marked `duplicate_of` an earlier page when
+   plain pages and the manifest marks the doc `"approx": true`. A spreadsheet (`.xlsx`, a workbook saved under the
+   old `.xls` name, `.csv`) is drawn on plain pages: each sheet from a new page that starts with its name, then its
+   rows with text, each cell as its address and the text Excel shows (`B3: Vägguttag`, a row too wide for the page
+   goes on below). A formula shows the value Excel saved; a number shows as its format prints it (a date as
+   YYYY-MM-DD, `12,5%`, `48 500 kr`); a hidden sheet or row is read and says `(dolt)` or `(dold rad)`; an empty cell
+   draws nothing. The model reads the page text and does not get the file. A file in the old binary Excel format is
+   not read. An image file (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`) is one page: its picture, read by Tesseract as a
+   scan is and marked `ocr`, its size from the resolution the file states (past A3 it is a drawing); each request
+   carries the picture as intake drew it, beside the PDFs. A page is marked `duplicate_of` an earlier page when
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
    pages.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the

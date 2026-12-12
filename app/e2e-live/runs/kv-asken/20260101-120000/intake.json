@@ -1,0 +1,21 @@
+{
+ "root": "invented",
+ "masked": false,
+ "files": [
+  {
+   "name": "Mängdförteckning el.xlsx",
+   "sha256": "927312326523da45ddf97b70b2656dba114b1c4407f978b270dbba2ebf4c3ee5",
+   "bytes": 5085,
+   "id": "D1",
+   "kind": "xlsx",
+   "pages": [
+    {
+     "p": 1,
+     "w": 595,
+     "h": 842,
+     "text": "Blad: Mängder\nA1: Mängdförteckning el, Kv. Asken\nA2: Pos\tB2: Benämning\tC2: Mängd\tD2: Enhet\nA3: 1.1\tB3: Vägguttag 2-vägs infällt\tC3: 48\tD3: st\nA4: 1.2\tB4: Kabelstege 300 mm\tC4: 120\tD4: m\nA5: 1.3\tB5: Nödbelysningsarmatur i trapphus\tC5: 12\tD5: st\nA6: 1.4\tB6: Rökdetektor i korridor\tC6: 9\tD6: st"
+    }
+   ]
+  }
+ ]
+}

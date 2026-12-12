@@ -1,0 +1,46 @@
+{
+ "slug": "kv-asken",
+ "run_id": "20260101-120000",
+ "quotes": {
+  "verified": 3,
+  "moved": 0,
+  "dropped": 0
+ },
+ "dropped": [],
+ "without_source": [],
+ "posts": 3,
+ "hours": 72.0,
+ "hours_by_lvl": {
+  "B": 72.0
+ },
+ "hours_by_section": {
+  "1": 72.0
+ },
+ "flags": 0,
+ "krav": 0,
+ "checklist": 0,
+ "products": 0,
+ "tables": 0,
+ "coverage": {
+  "pages": 1,
+  "lines": 22,
+  "lines_used": 3
+ },
+ "requirements": {
+  "entries": 0,
+  "taken": 0,
+  "set_aside": 0,
+  "open": 0,
+  "unknown_ids_named": 0,
+  "kinds": {}
+ },
+ "enr": {
+  "kept": 0,
+  "dropped": []
+ },
+ "form": {
+  "fields": 0,
+  "filled": 0,
+  "dropped": 0
+ }
+}

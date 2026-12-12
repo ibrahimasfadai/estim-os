@@ -22,6 +22,8 @@ import datetime as dt
 import hashlib
 import io
 import re
+import shutil
+import tempfile
 import warnings
 import zipfile
 from decimal import ROUND_HALF_UP, Decimal
@@ -50,25 +52,19 @@ PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the line
 NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 OPEN_ERRORS = (pdfium.PdfiumError, zipfile.BadZipFile, PackageNotFoundError)
+ZIP_ROOM = 4 << 30     # what a tender's zips unpack to at most, together: what an upload may hold (api/reading.py)
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
 
-def _members(raw: bytes, prefix: str):
-    """(name, bytes) of every file in a zip, nested zips opened in memory."""
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        for info in z.infolist():
-            if info.is_dir():
-                continue
-            data = z.read(info)
-            name = prefix + info.filename
-            yield name, data
-            if name.lower().endswith(".zip"):
-                yield from _members(data, name + "/")
+def _sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def guard(root: Path, manifest: Path) -> None:
-    """Refuse the folder if any file in it, or in a zip in it, is an answer key (MANIFEST role "estimate").
+    """Refuse the folder if any file in it, or in a zip in it, is an answer key (MANIFEST role "estimate"). The zips
+    are unpacked as intake unpacks them, into a folder that is deleted after.
     Without a manifest there is nothing to check against: say so in one line and go on."""
     if not manifest.is_file():
         print(f"guard: nothing to check, no answer-key manifest at {manifest}", flush=True)
@@ -76,15 +72,13 @@ def guard(root: Path, manifest: Path) -> None:
     keys = {f["sha256"]: f"{slug}/{f['path']}" for slug, p in load(manifest)["projects"].items()
             for f in p.get("files", []) if f.get("role") == "estimate"}
     hits = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        raw = path.read_bytes()
-        found = [(str(path.relative_to(root)), raw)]
-        if path.suffix.lower() == ".zip":
-            found += list(_members(raw, str(path.relative_to(root)) + "/"))
-        hits += [f"{name} = answer key {keys[s]}" for name, data in found
-                 if (s := hashlib.sha256(data).hexdigest()) in keys]
+    with tempfile.TemporaryDirectory() as tmp:
+        work, found = Path(tmp), []
+        _collect(root, work, found)
+        names = {path: rel for rel, path, _ in found}
+        for base in (root, work):
+            hits += [f"{names.get(path, str(path.relative_to(base)))} = answer key {keys[s]}"
+                     for path in sorted(base.rglob("*")) if path.is_file() and (s := _sha256(path)) in keys]
     if hits:
         raise Refused("answer-key", "refused: the tender folder holds an answer key:\n  " + "\n  ".join(hits))
 
@@ -439,22 +433,41 @@ def _looks_same(b: Path, page: tuple[str, int], earlier: tuple[str, int]) -> boo
 
 # ---- the folder ----
 
-def _collect(root: Path, work: Path, out, prefix=""):
+def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | None = None) -> int:
+    """Each file under root as (name, path, why it is not read or None), a zip's files in its place. A zip is unpacked
+    under work/unzipped a file at a time, and a file of it that would land outside the zip's folder is left out. A zip
+    that cannot be unpacked, holds no file, or would unpack to more than the zips before it left of ZIP_ROOM is listed
+    itself, and nothing of it is written. Returns the room left."""
+    room = ZIP_ROOM if room is None else room
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.name.startswith("."):
             continue
         rel = prefix + str(path.relative_to(root))
-        if path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
-            dest = work / "unzipped" / hashlib.sha256(rel.encode()).hexdigest()[:12]
-            with zipfile.ZipFile(path) as z:
-                for info in z.infolist():
-                    target = (dest / info.filename).resolve()
-                    if not info.is_dir() and str(target).startswith(str(dest.resolve())):
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(z.read(info))
-            _collect(dest, work, out, rel + "/")
-        else:
-            out.append((rel, path))
+        if path.suffix.lower() != ".zip":
+            out.append((rel, path, None))
+            continue
+        if not zipfile.is_zipfile(path):
+            out.append((rel, path, ("zip", "the zip file cannot be unpacked")))
+            continue
+        dest = work / "unzipped" / hashlib.sha256(rel.encode()).hexdigest()[:12]
+        with zipfile.ZipFile(path) as z:
+            inside = dest.resolve()
+            files = [(info, target) for info in z.infolist()
+                     if not info.is_dir() and inside in (target := (dest / info.filename).resolve()).parents]
+            size = sum(info.file_size for info, _ in files)     # zipfile reads no more of a file than it says
+            if not files:
+                out.append((rel, path, ("zip-empty", "the zip file holds no file")))
+                continue
+            if size > room:
+                out.append((rel, path, ("zip-large", "the tender's zip files would unpack to more than an upload may "
+                                                     f"hold, {ZIP_ROOM / (1 << 30):g} GiB")))
+                continue
+            for info, target in files:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        room = _collect(dest, work, out, rel + "/", room - size)
+    return room
 
 
 def _reader(path: Path):
@@ -470,11 +483,9 @@ def _reader(path: Path):
 
 
 def _unread(path: Path) -> tuple[str, str]:
-    """Why intake does not read a file of this kind: the reason in one word an app can name (zip, xls or type), and
-    in English."""
+    """Why intake does not read a file of this kind: the reason in one word an app can name (xls or type), and in
+    English. Why a zip is not unpacked comes from _collect."""
     suffix = path.suffix.lower()
-    if suffix == ".zip":
-        return "zip", "the zip file cannot be unpacked"
     if suffix == ".xls":
         return "xls", "an Excel file in the old binary format is not read; saved as .xlsx it is"
     return "type", (f"{suffix} files are not read" if suffix else "files without an extension are not read") + \
@@ -486,8 +497,8 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
     found = []
     _collect(root, run, found)
     files, seen_file, seen_page, manifest = [], {}, {}, {}
-    for rel, path in found:
-        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    for rel, path, unread in found:
+        sha = _sha256(path)
         f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
         files.append(f)
         if sha in seen_file:
@@ -498,7 +509,7 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
         kind, reader = _reader(path)
         if reader is None:
             f["kind"], f["pages"] = "unread", []
-            f["reason"], f["why"] = _unread(path)
+            f["reason"], f["why"] = unread or _unread(path)
             continue
         f["kind"] = kind
         try:
@@ -530,7 +541,8 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
 
 def file_check(data: dict) -> list[dict]:
     """What code knows of each file before the model reads anything: its name, size, kind and pages, the name of the
-    file it repeats byte for byte, and why a file is not read with its reason (zip, xls, type or broken)."""
+    file it repeats byte for byte, and why a file is not read with its reason (zip, zip-empty, zip-large, xls, type
+    or broken)."""
     names = {f["id"]: f["name"] for f in data["files"] if "id" in f}
     return [{"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
              **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),

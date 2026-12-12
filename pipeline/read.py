@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import threading
 import time
 import urllib.error
@@ -172,7 +171,8 @@ def setting(name: str) -> str:
 
 def price(model: str) -> dict:
     today = datetime.now(UTC).date().isoformat()
-    rows = [r for r in load(HERE / "model_prices.json")["prices"] if r["model"] == model and r["starts_on"] <= today]
+    prices = load(HERE.parent / "door" / "model_prices.json")["prices"]
+    rows = [r for r in prices if r["model"] == model and r["starts_on"] <= today]
     if not rows:
         raise Stop(f"no price for {model} in model_prices.json")
     return max(rows, key=lambda r: r["starts_on"])
@@ -228,42 +228,32 @@ def retry_delay(answer: str) -> float | None:
 
 
 class Vertex:
-    """The door to the model: Vertex AI generateContent, as the account gcloud is signed in with. The access token
-    stays in the process and is fetched again when a request returns 401."""
+    """The way to the model is the door (door/README.md): it counts each request against the owner's limits and asks
+    Vertex AI as its own identity. Its address and this caller's token are DOOR_URL and DOOR_TOKEN, each from the
+    environment or $ESTIM_DATA/.env. Each request names its run and step in the headers X-Run and X-Step. The door's
+    own refusal, a 429 with the header X-Door, stops the run at once."""
 
-    def __init__(self, model: str):
-        project, location = setting("GOOGLE_CLOUD_PROJECT"), setting("GOOGLE_CLOUD_LOCATION")
-        host = "aiplatform.googleapis.com" if location == "global" else f"aiplatform.{location}.rep.googleapis.com"
-        self.url = (f"https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/"
-                    f"{model}:generateContent")
-        self.bearer = ""
-        self.lock = threading.Lock()
+    def __init__(self, model: str, run: str):
+        self.url, self.run = f"{setting('DOOR_URL').rstrip('/')}/generate/{model}", run
 
     def token(self, stale: str = "") -> str:
-        with self.lock:
-            if self.bearer in ("", stale):
-                try:
-                    out = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True,
-                                         stdin=subprocess.DEVNULL)
-                except FileNotFoundError:
-                    raise Stop("gcloud is not installed: install the Google Cloud CLI, then run "
-                               "`gcloud auth login`") from None
-                if out.returncode or not out.stdout.strip():
-                    raise Stop("gcloud gave no access token: run `gcloud auth login`")
-                self.bearer = out.stdout.strip()
-            return self.bearer
+        """DOOR_TOKEN, read again after a 401 in case it was changed."""
+        return setting("DOOR_TOKEN")
 
-    def post(self, body: dict) -> dict:  # pyright: ignore[reportReturnType]
+    def post(self, body: dict, step: str) -> dict:  # pyright: ignore[reportReturnType]
         """One generateContent call. A 401 fetches a new token. HTTP 429/5xx and network errors are tried TRIES times.
         Each wait is the delay Google's answer names, else 15 s doubled per try up to 300 s, about 18 minutes in all."""
         data, token = json.dumps(body).encode(), self.token()
         for attempt in range(TRIES):
             req = urllib.request.Request(self.url, data=data, headers={"Authorization": f"Bearer {token}",
-                                                                       "Content-Type": "application/json"})
+                                                                       "Content-Type": "application/json",
+                                                                       "X-Run": self.run, "X-Step": step})
             try:
                 with urllib.request.urlopen(req, timeout=900) as r:
                     return json.loads(r.read().decode())
             except urllib.error.HTTPError as e:
+                if e.headers.get("X-Door") == "refused":    # never tried again: it says to stop
+                    raise Stop(e.read().decode(errors="ignore")) from None
                 answer = e.read().decode(errors="ignore").replace(token, "***")
                 if e.code == 401 and (fresh := self.token(stale=token)) != token:
                     token = fresh
@@ -305,7 +295,7 @@ class Reader:
         if self.spent() >= self.budget:
             raise Stop(f"budget reached: {self.spent():.2f} USD of {self.budget:.2f} in {self.ledger}")
         with self.lock:
-            door = self.door = self.door or Vertex(self.model)
+            door = self.door = self.door or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}")
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
         tail = [*extra, {"text": label}]
@@ -314,7 +304,7 @@ class Reader:
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
-        out = door.post(body)
+        out = door.post(body, step)
         usage = out.get("usageMetadata") or {}
         cand = (out.get("candidates") or [{}])[0]
         text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or []

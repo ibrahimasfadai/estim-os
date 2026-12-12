@@ -101,10 +101,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
    pages. A zip is unpacked a file at a time, and a file of it that would land outside the zip's folder is left out.
    A file of another kind, or one that does not open (a broken PDF, DOCX, XLSX or zip), a zip that holds no file, or
-   one that would take the tender's zips past 4 GiB unpacked, is `unread` with `why`, and the rest is read. Every
-   invocation writes the file check, `files.json`, from `intake.json` before any model request, so a reading stored
-   before the file check gets one when it is continued; there a file is unread only for its kind, and its reason is
-   the kind's.
+   one that would take the tender's zips past 4 GiB unpacked, is `unread` with `why`, and the rest is read. Last,
+   intake writes the file check, `files.json`, before any model request.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
@@ -167,6 +165,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
+| `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
@@ -178,7 +177,7 @@ An app tells the estimator why in its own words from `reason`, never from the En
 
 | Where | `reason` |
 | --- | --- |
-| an unread file in `files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open) |
+| an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open) |
 | a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
 | a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags) |

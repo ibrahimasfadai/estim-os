@@ -8,7 +8,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useSearchParams } from 'react-router'
 import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import { API, asset, loadBundle, loadManifest, runOf, runStatus } from '../projects'
+import { API, asset, loadBundle, loadManifest } from '../projects'
 import type { FileCheck } from '../app/reading'
 import { computeCalc } from '../lib/calc'
 import { distinct } from '../lib/refs'
@@ -19,7 +19,7 @@ export interface ProjectCtx {
   id: ProjectId
   b: ProjectBundle
   m: Manifest
-  /** The pinned run's file check (files.json): null without the backend, or for a run stored before it. */
+  /** The file check the result was built with (b/files.json): null without the backend, or for a result built before it. */
   files: FileCheck[] | null
   st: ProjState
   calc: CalcResult
@@ -72,7 +72,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
   useEffect(() => {
     let live = true
     setB(null); setM(null); setFiles(null); setSym({})
-    const check = loadBundle(id).then(() => (API ? runStatus(id, runOf(id) ?? '').then((s) => s.files, () => null) : null), () => null)
+    const check = API ? fetch(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null)).catch(() => null) : null
     // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
     Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null, check]).then(async ([bb, mm, server, ff]) => {
       if (!live) return

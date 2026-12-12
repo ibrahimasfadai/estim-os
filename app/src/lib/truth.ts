@@ -207,7 +207,7 @@ export const hasCoverage = (b: Pick<ProjectBundle, 'docs'>) =>
 
 /* ---------------------------------------------------------------- headline numbers */
 
-/** The files of the run's file check that were not read; none without one. */
+/** The files of the result's file check that were not read; none without one. */
 export const unreadFiles = (files: FileCheck[] | null) => (files ?? []).filter((f) => f.kind === 'unread')
 /** "DWG" for "Ritningar/Plan.dwg"; empty for a name without an extension. */
 const extension = (name: string) => {

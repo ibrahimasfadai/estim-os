@@ -549,9 +549,11 @@ def test_from_copies_a_reading_and_leaves_its_source_byte_for_byte(world, monkey
     assert (copy / "bundle.json").is_file()
 
 
-def test_a_reading_stored_before_the_file_check_gets_one_naming_its_drawing_when_continued(world):
-    """An intake made before the file check kept why lists a DWG as unread and nothing more. Continued, the run writes
-    files.json with the DWG as a drawing not read, and asks nothing."""
+def test_a_reading_stored_before_the_file_check_keeps_its_result_until_it_is_built_again(world, monkeypatch):
+    """A reading stored before the file check has an intake that lists a DWG as unread and nothing more, and a result
+    that names it in a group of its own (unrendered). --only, and a continue that stops before the result, leave that
+    result as it was and write no file check beside it, so the app counts the DWG once, from the group. A continue to
+    the end writes the result without the group and, beside it, b/files.json with the DWG as a drawing not read."""
     tender = Path(world["args"][0])
     (tender / "Plan.dwg").write_bytes(b"AC1032")
     first = run.main(world["args"])
@@ -559,10 +561,24 @@ def test_a_reading_stored_before_the_file_check_gets_one_naming_its_drawing_when
     stored["files"] = [{k: v for k, v in f.items() if k not in ("why", "reason")} for f in stored["files"]]
     (first / "intake.json").write_text(json.dumps(stored))
     (first / "files.json").unlink()
-    world["sent"].clear()
+    (first / "b" / "files.json").unlink(missing_ok=True)     # absent before the result wrote one
+    old = {**json.loads((first / "bundle.json").read_text()), "unrendered": [
+        {"label": "DWG", "files": 1, "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}]}
+    (first / "bundle.json").write_text(json.dumps(old))
+    result = (first / "bundle.json").read_bytes()
+
+    run.main([*world["args"], "--run-id", first.name, "--only", "krav"])
+    assert not (first / "b" / "files.json").exists() and (first / "bundle.json").read_bytes() == result
+    reword_frame(monkeypatch)
+    world["fail"] = lambda n: http_error(429, REFUSED, **{"X-AI-Gateway": "refused"})
+    with pytest.raises(SystemExit):
+        run.main([*world["args"], "--run-id", first.name])
+    assert not (first / "b" / "files.json").exists() and (first / "bundle.json").read_bytes() == result
+
+    world["fail"] = lambda n: None
     run.main([*world["args"], "--run-id", first.name])
-    assert world["sent"] == []
-    assert [(f["name"], f["kind"], f.get("reason")) for f in json.loads((first / "files.json").read_text())] == [
+    assert "unrendered" not in json.loads((first / "bundle.json").read_text())
+    assert [(f["name"], f["kind"], f.get("reason")) for f in json.loads((first / "b" / "files.json").read_text())] == [
         ("Beskrivning.docx", "docx", None), ("Plan.dwg", "unread", "dwg"), ("Witty Pro.pdf", "pdf", None)]
 
 

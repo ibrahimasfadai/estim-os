@@ -155,7 +155,6 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
         print(summary(data), flush=True)
     else:
         data = load(run / "intake.json")
-    save(run / "files.json", file_check(data))
     reader = Reader(run, data, a.model, a.thinking, only=a.only)
 
     def log_invocation(outcome):
@@ -183,6 +182,7 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
              for f in data["files"] if f["kind"] in READ}
     with step_events(run, "check"):
         bundle, checked = build(draft, data, lines, a.slug, meta["created"])
+    save(run / "b" / "files.json", file_check(data))     # the result's file check: see pipeline/README.md
     save(run / "bundle.json", bundle)
     log_invocation("done")
     calls = [load(run / "calls" / name) for name in records(run)]

@@ -14,7 +14,7 @@ draws (text drawn as outlines under a short printed title), is read from its pic
 added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
 `ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
 A file that intake does not read, or cannot open, is listed as unread with why. The file check (file_check) is what
-code knows of each file before the model reads anything; run.py writes it at every invocation.
+code knows of each file before the model reads anything; run.py writes it again beside the result.
 """
 import csv
 import ctypes
@@ -539,6 +539,7 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                 earlier.append(page)
     data = {"root": str(root), "masked": mask, "files": files}
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
+    save(run / "files.json", file_check(data))
     save(run / "intake.json", data)
     return data
 

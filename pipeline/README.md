@@ -49,6 +49,11 @@ used up, the run stops on the last failure.
 
 The AI gateway counts what each request costs. A run keeps only the token counts of each request.
 
+While it reads a run, the process holds the run's `lock` with its pid in it, and a second process on the same run waits
+until the first ends. It writes an event to `events.jsonl` when a step starts, ends, waits or fails, and when the
+invocation ends; `--plan` writes none. SIGTERM, the API's cancel, ends the process at once with the event that it was
+cancelled: requests under way are dropped, the folder is left as it is, and `--run-id` continues it.
+
 ## Measure a change
 
 Measure a change to a request on stored readings. For each test tender in `$ESTIM_DATA/eval/jobs.json` that the change
@@ -74,8 +79,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 ## Steps
 
 1. Guard. Before anything is read, `run.py` hashes every file in the folder and in its zips. If one matches a
-   `role: "estimate"` entry in `$ESTIM_DATA/MANIFEST.json` (`--keys`), the run is refused. Without that file the
-   guard says in one line that it had nothing to check, and the run goes on.
+   `role: "estimate"` entry in `$ESTIM_DATA/MANIFEST.json` (`--keys`), the run is refused: its folder holds only its
+   lock and its events, which end with the refusal. Without that file the guard says in one line that it had nothing
+   to check, and the run goes on.
 2. Intake (`intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer, rotation applied. A
    PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector paths it draws (text
    drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on this machine
@@ -93,7 +99,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    scan is and marked `ocr`, its size from the resolution the file states (past A3 it is a drawing); each request
    carries the picture as intake drew it, beside the PDFs. A page is marked `duplicate_of` an earlier page when
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
-   pages.
+   pages. A file of another kind, or one that does not open (a broken PDF, DOCX, XLSX or zip), is `unread` with
+   `why`, and the rest is read. Last, intake writes the file check, `files.json`, before any model request.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
@@ -149,7 +156,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | Path | Content |
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
-| `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
+| `lock` | held by the process that reads the run, with its pid in it |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done, `why`. A step whose answer is kept writes none |
+| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte) and, when unread, `why` |
+| `log.txt` | what the process printed, when the API started it |
+| `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |

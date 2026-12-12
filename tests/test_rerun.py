@@ -563,7 +563,7 @@ def test_only_asks_one_step_and_leaves_the_result_the_report_and_the_other_recor
     after = files(first)
     changed = {p.relative_to(first).as_posix() for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
     assert {"calls-" if c.startswith("calls-") else c for c in changed} == {
-        "calls/03-frame.json", "calls-", "run.json"}
+        "calls/03-frame.json", "calls-", "run.json", "events.jsonl"}
     assert scorecard.mixed(first) == "step frame was asked again after its result was built"
     capsys.readouterr()
     run.main([*world["args"], "--run-id", first.name, "--plan"])
@@ -586,7 +586,8 @@ def test_only_asks_nothing_when_the_steps_request_is_unchanged(world, capsys):
     assert capsys.readouterr().out.splitlines()[-1] == (
         "only krav: its request is the one its record holds, so nothing was asked")
     after = files(first)
-    assert [p.name for p in before.keys() | after.keys() if before.get(p) != after.get(p)] == ["run.json"]
+    assert sorted(p.name for p in before.keys() | after.keys() if before.get(p) != after.get(p)) == [
+        "events.jsonl", "run.json"]
 
 
 def ask_terms_again(world, monkeypatch, first: Path, n: int, *quotes: str) -> None:

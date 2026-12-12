@@ -27,7 +27,7 @@ EMPTY = {"overrides": {}, "settings": {}, "reviewed": {}, "pageReviewed": {}, "a
 
 
 def start(root: Path):
-    srv = serve.server(Store(root / "runs", root / "state"))
+    srv = serve.server(Store(root / "runs", root / "state"), root / "projects")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def api(method, path, body=None):

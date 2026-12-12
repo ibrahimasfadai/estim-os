@@ -1,6 +1,6 @@
 """The answer-key guard: a tender folder holding a file whose sha256 is a MANIFEST "estimate" entry is refused before
-anything is read, also when the file is renamed or sits in a zip. Without a manifest it has nothing to check, says so
-in one line, and the run goes on. Every file here is invented."""
+anything in it is read, also when the file is renamed or sits in a zip. Without a manifest it has nothing to check,
+says so in one line, and the run goes on. Every file here is invented."""
 import hashlib
 import json
 import sys
@@ -35,9 +35,13 @@ def manifest(tmp_path):
 
 
 def assert_refused(tender, manifest, runs):
+    """Nothing in the folder is read: the run folder holds only its lock and its events, which end with the refusal."""
     with pytest.raises(SystemExit, match="answer key"):
         run.main([str(tender), "brf-test", "--keys", str(manifest), "--runs", str(runs)])
-    assert not runs.exists()
+    [folder] = (runs / "brf-test").iterdir()
+    assert sorted(p.name for p in folder.iterdir()) == ["events.jsonl", "lock"]
+    end = json.loads((folder / "events.jsonl").read_text().splitlines()[-1])
+    assert (end["step"], end["event"], end["outcome"]) == ("run", "end", "refused") and "answer key" in end["why"]
 
 
 def test_clean_tender_passes(tender, manifest):

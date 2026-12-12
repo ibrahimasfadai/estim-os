@@ -6,21 +6,29 @@ Without --run-id or --from a new run starts. With --run-id the run continues: in
 the one its record holds are kept, so rerunning a finished run with unchanged code makes no model request and writes
 the same bundle.json. --from starts a new run as a copy of a stored one. --plan says which steps would be asked and
 asks nothing. --only asks one step and builds no result.
+While it reads a run, the process holds the run's lock and writes its events (see pipeline/README.md); SIGTERM cancels.
 """
 import argparse
+import fcntl
+import os
 import shutil
+import signal
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline import data_dir, load, save  # noqa: E402
+from pipeline import data_dir, event, load, save, step_events  # noqa: E402
 from pipeline.check import build  # noqa: E402
 from pipeline.intake import READ, guard, intake, summary  # noqa: E402
 from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
+
+INVOCATION_FILES = ("lock", "events.jsonl", "log.txt")
 
 
 def now() -> str:
@@ -51,9 +59,7 @@ def main(argv=None) -> Path:
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
     ap.add_argument("--runs", type=Path, default=data / "runs")
     a = ap.parse_args(argv)
-    t0 = time.time()
     tender = a.tender.expanduser().resolve()
-    guard(tender, a.keys.expanduser())
     source = a.source.expanduser().resolve() if a.source else None
     settings = {"tender": str(tender), "model": a.model, "thinking": a.thinking, "mask_amounts": a.mask_amounts}
     if (a.plan or a.only) and not (source or a.run_id):
@@ -63,30 +69,92 @@ def main(argv=None) -> Path:
     if source and (made := load(source / "run.json")["settings"]) != settings:
         raise SystemExit(f"refused: {source} was made with {made}; pass the same flags")
     if a.plan:
+        guard(tender, a.keys.expanduser())
         return plan(source or a.runs / a.slug / a.run_id, settings, a.fresh)
     run_id = a.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     run = a.runs / a.slug / run_id
+    if source and run.exists():
+        raise SystemExit(f"refused: {run} exists; --from starts a new run")
+    try:
+        with reading(run):
+            return read_run(a, run, tender, source, settings)
+    except Only:
+        return run
+    except Stop as e:
+        raise SystemExit(f"stopped: {e}\nrerun with --run-id {run_id} to continue") from None
+
+
+@contextmanager
+def reading(run: Path) -> Iterator[None]:
+    """Hold the run's lock while this process reads it, with its pid in the lock file, and write to the run's events
+    when the invocation starts and how it ends. A second process on the same run waits here until the first ends.
+    SIGTERM, the API's cancel, ends the process at once: requests under way are dropped, the folder is left as it is,
+    and --run-id continues it."""
+    run.mkdir(parents=True, exist_ok=True)
+    with (run / "lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock.truncate(0)
+        lock.write(str(os.getpid()))
+        lock.flush()
+
+        def cancel(signum, frame):
+            event(run, "run", "end", outcome="cancelled")
+            os._exit(128 + signum)
+
+        before = signal.signal(signal.SIGTERM, cancel)
+        event(run, "run", "start")
+        try:
+            yield
+        except BaseException as e:
+            event(run, "run", "end", outcome=outcome(e), why=str(e) or type(e).__name__)
+            raise
+        else:
+            event(run, "run", "end", outcome="done")
+        finally:
+            signal.signal(signal.SIGTERM, before)
+            lock.truncate(0)
+
+
+def outcome(e: BaseException) -> str:
+    """How an invocation ended, by what ended it."""
+    match e:
+        case Stop() | Only():
+            return "stopped"
+        case SystemExit():
+            return "refused"
+        case KeyboardInterrupt():
+            return "cancelled"
+        case _:
+            return "failed"
+
+
+def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None, settings: dict) -> Path:
+    """Guard, intake, read and check, in a run whose lock this process holds."""
+    t0 = time.time()
+    with step_events(run, "guard"):
+        guard(tender, a.keys.expanduser())
     if source:
-        if run.exists():
-            raise SystemExit(f"refused: {run} exists; --from starts a new run")
-        shutil.copytree(source, run)
+        shutil.copytree(source, run, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*INVOCATION_FILES))
         meta = load(run / "run.json")
-        save(run / "run.json", {**meta, "run_id": run_id, "from": str(source)})
+        save(run / "run.json", {**meta, "run_id": run.name, "from": str(source)})
         print(f"copied {source} to {run}", flush=True)
     if (run / "run.json").is_file():
         meta = load(run / "run.json")
         if meta["settings"] != settings:
-            raise SystemExit(f"refused: run {run_id} was made with {meta['settings']}; pass the same flags, or "
+            raise SystemExit(f"refused: run {run.name} was made with {meta['settings']}; pass the same flags, or "
                              "omit --run-id for a new run")
     else:
-        meta = {"slug": a.slug, "run_id": run_id, "created": now(), "settings": settings, "invocations": []}
+        meta = {"slug": a.slug, "run_id": run.name, "created": now(), "settings": settings, "invocations": []}
         save(run / "run.json", meta)
     if a.fresh and (run / "calls").is_dir():
         shutil.move(run / "calls", aside(run))
     did_intake = a.fresh or not (run / "intake.json").is_file()
-    data = intake(tender, run, a.mask_amounts) if did_intake else load(run / "intake.json")
     if did_intake:
+        with step_events(run, "intake"):
+            data = intake(tender, run, a.mask_amounts)
         print(summary(data), flush=True)
+    else:
+        data = load(run / "intake.json")
     reader = Reader(run, data, a.model, a.thinking, only=a.only)
 
     def log_invocation(outcome):
@@ -99,12 +167,12 @@ def main(argv=None) -> Path:
         draft = read(reader)
     except Only as e:
         log_invocation(f"only {e}")
-        print(f"only {e}" + (f"\nno result was built: continue with --run-id {run_id} to ask the steps that take "
+        print(f"only {e}" + (f"\nno result was built: continue with --run-id {run.name} to ask the steps that take "
                              "its answer" if reader.live else ""), flush=True)
-        return run
+        raise
     except Stop as e:
         log_invocation(f"stopped: {e}")
-        raise SystemExit(f"stopped: {e}\nrerun with --run-id {run_id} to continue") from None
+        raise
     if a.only:
         log_invocation(f"only {a.only}: no such step")
         raise SystemExit(f"--only {a.only}: this reading has no such step; its steps are "
@@ -112,11 +180,12 @@ def main(argv=None) -> Path:
     reader.put_aside_unused()
     lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json")
              for f in data["files"] if f["kind"] in READ}
-    bundle, checked = build(draft, data, lines, a.slug, meta["created"])
+    with step_events(run, "check"):
+        bundle, checked = build(draft, data, lines, a.slug, meta["created"])
     save(run / "bundle.json", bundle)
     log_invocation("done")
     calls = [load(run / "calls" / name) for name in records(run)]
-    report = {"slug": a.slug, "run_id": run_id, "model": a.model, "thinking": a.thinking,
+    report = {"slug": a.slug, "run_id": run.name, "model": a.model, "thinking": a.thinking,
               "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
               "requests": len(calls), "calls": records(run),
               "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output")}, **checked}

@@ -1,10 +1,11 @@
 # api
 
-Serves stored runs to the app and keeps the estimator's changes. It knows the run folder (see `pipeline/README.md`)
-and imports no pipeline code.
+Serves stored runs to the app, keeps the estimator's changes, takes a new tender and starts its reading. It knows the
+run folder (see `pipeline/README.md`) and imports no pipeline code.
 
 ```
-.venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--state $ESTIM_DATA/state] [--port 8787]
+.venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]
+                                 [--port 8787]
 .venv/bin/python -I api/serve.py pin <slug> <run_id>
 ```
 
@@ -22,6 +23,10 @@ answer it picks out of a stored file.
 | `GET /api/projects/<slug>/state` | `{run_id, state}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`. |
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, who?}`. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
+| `POST /api/projects/<slug>` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
+| `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first |
+| `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
+| `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender |
 
 `kind` is `override`, `settings`, `reviewed`, `pageReviewed`, `accepted`, `anbud`, `checklist`, `note`, `missing` or
 `signoff`.
@@ -37,6 +42,36 @@ the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines t
 Changes live in `$ESTIM_DATA/state/estim.db`, which is SQLite and not in git. The table `changes` has one row per
 change with the server time `at`, and no row is updated or deleted. The table `pins` holds the pinned run of each
 project.
+
+## Upload
+
+An upload makes a new project: its files go to `<projects>/<slug>/tender/` (`--projects`, default
+`$ESTIM_DATA/projects`) as the pipeline expects a tender folder, a part's filename `ritningar/E-01.pdf` in the folder
+`ritningar`. The files land in a folder `<projects>/.upload-*` first, which becomes `<projects>/<slug>` only when every
+file is in, so a refused upload leaves nothing. It takes at most 4 GiB in all, about twice the largest tender here
+(2.1 GiB on 12 Dec 2026), and a file of any size within that. It refuses:
+
+| Status | When |
+| --- | --- |
+| 400 | a slug that is not 1 to 63 of `a-z`, `0-9` and `-`, starting with a letter or digit |
+| 400 | a body that is not `multipart/form-data`, a part without a filename, or no part |
+| 400 | a filename that is not a path inside the tender folder: empty, starting with `/`, holding `\` or NUL, or with an empty, `.` or `..` part |
+| 400 | two files at the same path, or a file the disk will not take |
+| 409 | a slug that has `<projects>/<slug>` or `<runs>/<slug>`: an upload never writes into a project that exists |
+| 411 | no `Content-Length` |
+| 413 | more than 4 GiB |
+
+## Reading
+
+The API starts `pipeline/run.py <projects>/<slug>/tender <slug> --run-id <run_id> --runs <runs>` as a process of its
+own, in a session of its own, so it outlives the API; what it prints goes to the run's `log.txt`. The request returns
+when the process holds the run's lock. Everything the API tells of a reading it reads from the run folder, so the API
+can stop and start again without losing one: the lock, which the process that reads the run holds with its pid in
+it, the file check `files.json` and the events `events.jsonl` (see `pipeline/README.md`). Cancel sends SIGTERM to
+that pid: the process writes the event that it was cancelled and ends at once, and the folder stays as it is. Retry
+starts the same command again, and `--run-id` continues the run: a step whose answer is stored is not asked again.
+
+## Limits
 
 The server has two limits:
 

@@ -1,8 +1,7 @@
-"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the
-tender asks first and builds the calculation from it. Vertex AI and gcloud are faked at their edges, so the tests
-spend nothing: urlopen answers with canned JSON, and gcloud is a script on PATH that prints a new
-token each time it is called. ESTIM_DATA points at a scratch folder without a manifest, so the runs also show the
-defaults: runs/ and .env come from there."""
+"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the tender
+asks first and builds the calculation from it. The AI gateway (ai_gateway/) is faked at its edge, so the tests spend
+nothing: urlopen answers with canned JSON. ESTIM_DATA points at a scratch folder without a manifest, so the runs also
+show the defaults: runs/ and .env come from there."""
 import email.message
 import hashlib
 import io
@@ -41,10 +40,10 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "review-a": ("nyckeln: flags", {"flags": []}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
            "form": ('{"form": [...]}', {"form": []})}
-URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-file/locations/eu/publishers/google/"
-       "models/gemini-4-neon:generateContent")
-# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
-# byte of the body; changing what a request asks changes its hash here.
+URL = "https://ai-gateway.test/generate/gemini-4-neon"
+TOKEN = "gateway-token-from-env-file"
+# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the AI gateway must not change
+# one byte of the body; changing what a request asks changes its hash here.
 WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba841",
         "villkor": "29acb023927d5f21d844229521d3f91e620abc9531cc1a2cf419ac3a0903ac37",
         "frame": "ff3a4141c468d9c8254c3d2a2acc50eb4eaaaccb3ed7b0e314d3c31cf7bf2f51",
@@ -57,7 +56,8 @@ BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try agai
         '"status": "RESOURCE_EXHAUSTED"}}')
 BUSY_42S = ('{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [{"@type": '
             '"type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "42s"}]}}')
-GCLOUD = '#!/bin/sh\nn=0; [ -f "$0.n" ] && read n < "$0.n"; n=$((n+1)); echo $n > "$0.n"; echo "ya29.fake-$n"\n'
+REFUSED = ("Model requests are closed for today. Stop the work that needs the model now. Do not try again, do not "
+           "wait for the AI gateway to open, and do not look for another way to reach the model.")
 
 
 def pdf(lines) -> bytes:
@@ -78,26 +78,26 @@ def pdf(lines) -> bytes:
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
-def http_error(code: int, body: str) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(URL, code, "error", email.message.Message(), io.BytesIO(body.encode()))
+def http_error(code: int, body: str, **headers: str) -> urllib.error.HTTPError:
+    message = email.message.Message()
+    for k, v in headers.items():
+        message[k] = v
+    return urllib.error.HTTPError(URL, code, "error", message, io.BytesIO(body.encode()))
 
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """The invented tender, $ESTIM_DATA with .env, a fake gcloud alone on PATH, and a fake Vertex AI. `sent` lists
-    each request as (step, token, sha256 of the wire bytes); `texts` keeps the parts of each step's request after
-    the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
+    """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
+    sha256 of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request
+    after the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
     or None. A wait is recorded in `slept` instead of slept."""
-    data, bin_, tender = tmp_path / "data", tmp_path / "bin", tmp_path / "tender"
-    for d in (data, bin_, tender):
+    data, tender = tmp_path / "data", tmp_path / "tender"
+    for d in (data, tender):
         d.mkdir()
-    (data / ".env").write_text("GOOGLE_CLOUD_PROJECT=project-from-env-file\nGOOGLE_CLOUD_LOCATION=eu\n")
+    (data / ".env").write_text(f"AI_GATEWAY_URL=https://ai-gateway.test/\nAI_GATEWAY_TOKEN={TOKEN}\n")
     monkeypatch.setenv("ESTIM_DATA", str(data))
-    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
-    monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
-    (bin_ / "gcloud").write_text(GCLOUD)
-    (bin_ / "gcloud").chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_))
+    monkeypatch.delenv("AI_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("AI_GATEWAY_TOKEN", raising=False)
     doc = Document()
     doc.add_paragraph("Arbetet omfattar komplett installation av 14 st Hager Witty Pro laddboxar (11 kW, 3-fas) "
                       "till ett pris av 12 500 kr per plats. Entreprenören ska även installera lastbalansering. "
@@ -105,14 +105,15 @@ def world(tmp_path, monkeypatch):
     doc.add_paragraph("Garantitiden är fem år.")
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
-    w: dict[str, Any] = {"data": data, "gcloud": bin_ / "gcloud", "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "texts": {}, "slept": [], "fail": lambda n: None}
+    w: dict[str, Any] = {"data": data, "args": [str(tender), "brf-test", "--mask-amounts"],
+                         "sent": [], "named": [], "texts": {}, "slept": [], "fail": lambda n: None}
 
     def urlopen(req, timeout):
         assert req.full_url == URL
         parts = json.loads(req.data)["contents"][0]["parts"]
         step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in parts[-1]["text"])
         w["texts"][step] = [p.get("text") for p in parts[-2:]]
+        w["named"].append((req.get_header("X-run"), req.get_header("X-step")))
         token = (req.get_header("Authorization") or "").removeprefix("Bearer ")
         w["sent"].append((step, token, hashlib.sha256(req.data).hexdigest()))
         if error := w["fail"](len(w["sent"])):
@@ -128,7 +129,7 @@ def world(tmp_path, monkeypatch):
 
 
 def leaks(data: Path) -> list:
-    return [p for p in data.rglob("*") if p.is_file() and b"ya29.fake" in p.read_bytes()]
+    return [p for p in data.rglob("*") if p.is_file() and p.name != ".env" and TOKEN.encode() in p.read_bytes()]
 
 
 def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
@@ -245,18 +246,37 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     assert (second / "bundle.json").read_bytes() == bundle
 
 
-def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
-    """The body on the wire is byte for byte the one this branch built before the door moved. One token serves the
-    run; a 401 fetches a new one. No token lands in a file of the run, the ledger or the output."""
+def test_body_is_as_before_the_gateway_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
+    """The body on the wire is byte for byte the one this branch built before the AI gateway moved. Every request
+    carries the AI gateway's token and names its run and step. No token lands in a file of the run, the ledger or the
+    output."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
     monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
-    world["fail"] = lambda n: http_error(401, '{"error": {"code": 401}}') if n == 1 else None
-    run.main(world["args"])
+    first = run.main(world["args"])
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
-    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 7
+    assert {token for _, token, _ in sent} == {TOKEN}
+    assert {r for r, _ in world["named"]} == {f"brf-test/{first.name}"}
+    assert sorted(s for _, s in world["named"]) == sorted(["krav", "villkor", "frame", "posts-1", "review-a",
+                                                           "review-b", "form"])
     out = capsys.readouterr()
-    assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
+    assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
+
+
+def test_the_ai_gateways_refusal_stops_the_run_at_once_and_it_continues_later(world, capsys):
+    """The AI gateway refuses the section request with its own 429. The run stops at once with the AI gateway's words,
+    tries nothing again and waits for nothing, and --run-id continues it once the AI gateway lets requests through."""
+    world["fail"] = lambda n: http_error(429, REFUSED, **{"X-AI-Gateway": "refused"}) if n == 4 else None
+    with pytest.raises(SystemExit) as stopped:
+        run.main(world["args"])
+    [stopped_run] = (world["data"] / "runs" / "brf-test").iterdir()
+    assert str(stopped.value) == f"stopped: {REFUSED}\nrerun with --run-id {stopped_run.name} to continue"
+    assert [step for step, _, _ in world["sent"]] == ["krav", "villkor", "frame", "posts"] and world["slept"] == []
+    world["fail"] = lambda n: None
+    run.main([*world["args"], "--run-id", stopped_run.name])
+    assert sorted(step for step, _, _ in world["sent"][4:]) == ["form", "posts", "review-a", "review-b"]
+    assert [i["outcome"] for i in json.loads((stopped_run / "run.json").read_text())["invocations"]] == [
+        f"stopped: {REFUSED}", "done"]
 
 
 def test_a_busy_vertex_is_waited_out(world):
@@ -268,22 +288,19 @@ def test_a_busy_vertex_is_waited_out(world):
     assert (finished / "report.json").is_file() and world["slept"][0] == 42
 
 
-@pytest.mark.parametrize(("gcloud", "fail", "says"), [
-    (None, lambda n: None, "gcloud is not installed: install the Google Cloud CLI, then run `gcloud auth login`"),
-    ("#!/bin/sh\necho 'ERROR: You do not currently have an active account selected.' >&2\nexit 1\n", lambda n: None,
-     "gcloud gave no access token: run `gcloud auth login`"),
-    (GCLOUD, lambda n: http_error(400, '{"error": "bad request from ya29.fake-1"}') if n == 1 else None, "HTTP 400"),
-], ids=["no gcloud", "signed out", "an error echoes the token"])
-def test_door_failure_says_what_to_do(world, capsys, gcloud, fail, says):
-    """A missing gcloud or a signed-out account stops the run with one sentence that says what to run. An error
+@pytest.mark.parametrize(("env", "fail", "says"), [
+    ("AI_GATEWAY_TOKEN=x\n", lambda n: None, "no AI_GATEWAY_URL in the environment or "),
+    ("AI_GATEWAY_URL=https://ai-gateway.test\n", lambda n: None, "no AI_GATEWAY_TOKEN in the environment or "),
+    (None, lambda n: http_error(400, f'{{"error": "bad request from {TOKEN}"}}') if n == 1 else None, "HTTP 400"),
+], ids=["no gateway", "no token", "an error echoes the token"])
+def test_gateway_failure_says_what_to_do(world, capsys, env, fail, says):
+    """Without the AI gateway's address or token the run stops with one sentence that names what is missing. An error
     message that echoes the token is kept without it."""
-    if gcloud is None:
-        world["gcloud"].unlink()
-    else:
-        world["gcloud"].write_text(gcloud)
+    if env is not None:
+        (world["data"] / ".env").write_text(env)
     world["fail"] = fail
     with pytest.raises(SystemExit) as stopped:
         run.main(world["args"])
-    assert says in str(stopped.value) and "ya29.fake" not in str(stopped.value)
+    assert says in str(stopped.value) and TOKEN not in str(stopped.value)
     out = capsys.readouterr()
-    assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
+    assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err

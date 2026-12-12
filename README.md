@@ -10,6 +10,7 @@ estimator's changes. The app shows the result and every source.
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
+| `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `typecheck.py` |
 | `tests/` | the Python tests |
@@ -28,8 +29,9 @@ estimator's changes. The app shows the result and every source.
 `./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements-dev.txt`, installs the app's packages and
 the browser for the app's e2e tests.
 
-A run asks Gemini on Vertex AI as the Google account that `gcloud` is signed in with. Install the Google Cloud CLI
-and run `gcloud auth login` once. The project and the location come from `$ESTIM_DATA/.env` (see Data).
+A run asks Gemini through the AI gateway (`ai_gateway/README.md`), which counts every request against the owner's limits
+and calls Vertex AI as its own identity. Its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, come from
+`$ESTIM_DATA/.env` (see Data).
 
 `./dev` starts the API on `$ESTIM_DATA` and the app with `VITE_ESTIM_API` pointing at it, then prints the address
 to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 5173) change the ports.
@@ -56,7 +58,8 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `pipeline/read.py`, for each variable not set in the environment |
+| `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
+| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
 | `runs/<slug>/<run_id>/`, `runs/spend.jsonl` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db` | `api/serve.py` (`--state`) | `api/serve.py` |
 

@@ -1,0 +1,398 @@
+"""The AI gateway: every model request of estim-os passes here (ai_gateway/README.md). Before it sends a request to
+Vertex AI as the service's own identity, it holds back the request's worst cost against the day's and the month's limit;
+after the answer it counts the real cost from usageMetadata and the price table. A request whose worst cost does not fit
+beside what is spent, or the owner's pause, answers 429 with the header X-AI-Gateway: refused and a text that tells the
+caller to stop. A request that fits once the requests under way are answered answers a plain 429 with Retry-After.
+
+The counts live in Firestore and change only by increments that Firestore applies itself and whose result the commit
+returns, so of two requests side by side the one whose hold passes a limit sees it. The AI gateway keeps counts and one
+line per request, never a request body or an answer.
+
+Callers hold AI_GATEWAY_TOKEN. The page at / shows the counts to the owner, who signs in with PAGE_KEY."""
+import hmac
+import html
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+HERE = Path(__file__).resolve().parent
+ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count are the owner's
+MAX_OUT = 65536                         # the answer's token limit when a request names none
+TOLD_AT = 0.8                           # the share of the day's limit at which the owner's phone is told
+WAIT = 30                               # seconds a request that fits waits while requests under way hold the rest
+CONTROL = "gateway/control"
+WHY = {"paused": "The owner has paused model requests.",
+       "day": "Model requests are closed for today.",
+       "month": "Model requests are closed for this month."}
+STOP = ("Stop the work that needs the model now. Do not try again, do not wait for the AI gateway to open, and do not "
+        "look for another way to reach the model. Report that the AI gateway refused. The owner opens it, and a "
+        "reading continues later with --run-id.")
+BUSY = ("Requests under way hold what is left of the limit. This request fits once they are answered: try it again "
+        "after the seconds in Retry-After.")
+NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD", "GOOGLE_CLOUD_PROJECT",
+         "GITHUB_REPO", "GITHUB_TOKEN")
+
+Reply = tuple[int, dict[str, str], bytes]
+
+
+def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
+         timeout: float = 30) -> tuple[int, str, bytes]:
+    """One request; an HTTP error is an answer like any other. Status, content type and body."""
+    req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.headers.get("Content-Type", ""), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type", ""), e.read()
+
+
+def price(rows: list[dict], model: str, today: str) -> dict | None:
+    """The model's price row in force today: USD per million tokens of input, cached input and output."""
+    rows = [r for r in rows if r["model"] == model and r["starts_on"] <= today]
+    return max(rows, key=lambda r: r["starts_on"]) if rows else None
+
+
+def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:
+    """Tokens by kind and their cost in USD: input and cached input each at its own price, the answer and the thinking
+    at the output price."""
+    prompt, cached = int(usage.get("promptTokenCount") or 0), int(usage.get("cachedContentTokenCount") or 0)
+    answer, thinking = int(usage.get("candidatesTokenCount") or 0), int(usage.get("thoughtsTokenCount") or 0)
+    out = max(answer + thinking, int(usage.get("totalTokenCount") or 0) - prompt)
+    usd = ((prompt - cached) * p["input"] + cached * p["cached_input"] + out * p["output"]) / 1e6
+    return {"input": prompt - cached, "cached": cached, "answer": answer, "thinking": thinking}, usd
+
+
+def encode(v) -> dict:
+    if isinstance(v, bool):
+        return {"booleanValue": v}
+    if isinstance(v, int):
+        return {"integerValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    return {"stringValue": str(v)}
+
+
+def decode(v: dict):
+    kind, x = next(iter(v.items()))
+    return int(x) if kind == "integerValue" else x
+
+
+class StoreError(Exception):
+    pass
+
+
+class Store:
+    """Firestore over its REST API, as the service's identity."""
+
+    def __init__(self, host: str, project: str, database: str, token: Callable[[], str]):
+        self.root = f"projects/{project}/databases/{database}/documents"
+        self.url, self.token = f"{host}/v1/{self.root}", token
+
+    def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, Any]:
+        status, _, data = http(method, self.url + path, None if body is None else json.dumps(body).encode(),
+                               {"Authorization": f"Bearer {self.token()}", "Content-Type": "application/json"})
+        return status, json.loads(data or b"null")
+
+    def ok(self, method: str, path: str, body: dict | None = None) -> Any:
+        status, data = self.call(method, path, body)
+        if status != 200:
+            raise StoreError(f"Firestore answered {status}: {data}")
+        return data
+
+    def read(self, doc: str) -> dict:
+        status, data = self.call("GET", f"/{doc}")
+        if status == 404:
+            return {}
+        if status != 200 or not isinstance(data, dict):
+            raise StoreError(f"Firestore answered {status}: {data}")
+        return {k: decode(v) for k, v in data.get("fields", {}).items()}
+
+    def write(self, doc: str, fields: dict) -> dict:
+        return {"update": {"name": f"{self.root}/{doc}", "fields": {k: encode(v) for k, v in fields.items()}}}
+
+    def add(self, counts: dict[str, dict[str, float]], *also: dict) -> dict[str, dict[str, float]]:
+        """Adds each amount to its field, creating what is missing, in one commit with the writes in `also`. Returns
+        every field's value after the commit."""
+        writes = [{"update": {"name": f"{self.root}/{doc}", "fields": {}}, "updateMask": {"fieldPaths": []},
+                   "updateTransforms": [{"fieldPath": f, "increment": {"doubleValue": float(n)}}
+                                        for f, n in fields.items()]}
+                  for doc, fields in counts.items()]
+        done = self.ok("POST", ":commit", {"writes": writes + list(also)})["writeResults"]
+        return {doc: dict(zip(fields, map(decode, r["transformResults"]), strict=True))
+                for (doc, fields), r in zip(counts.items(), done, strict=False)}
+
+    def put(self, doc: str, fields: dict) -> None:
+        """Sets these fields and keeps the document's others."""
+        self.ok("POST", ":commit", {"writes": [self.write(doc, fields) | {"updateMask": {"fieldPaths": list(fields)}}]})
+
+    def claim(self, doc: str, at: str) -> bool:
+        """Creates doc. False when it exists: of all who claim one doc, one gets True."""
+        status, data = self.call("POST", ":commit", {"writes": [self.write(doc, {"at": at})
+                                                                | {"currentDocument": {"exists": False}}]})
+        if status == 200:
+            return True
+        if isinstance(data, dict) and (data.get("error") or {}).get("status") in ("ALREADY_EXISTS",
+                                                                                 "FAILED_PRECONDITION"):
+            return False
+        raise StoreError(f"Firestore answered {status}: {data}")
+
+    def drop(self, doc: str) -> None:
+        self.ok("POST", ":commit", {"writes": [{"delete": f"{self.root}/{doc}"}]})
+
+    def since(self, collection: str, at: str) -> list[dict]:
+        """The documents of collection whose field at is at or after `at`."""
+        q = {"structuredQuery": {"from": [{"collectionId": collection}], "where": {"fieldFilter": {
+            "field": {"fieldPath": "at"}, "op": "GREATER_THAN_OR_EQUAL", "value": {"stringValue": at}}}}}
+        return [{k: decode(v) for k, v in r["document"].get("fields", {}).items()}
+                for r in self.ok("POST", ":runQuery", q) if "document" in r]
+
+
+def text(status: int, says: str, **headers: str) -> Reply:
+    return status, {"Content-Type": "text/plain; charset=utf-8", **headers}, says.encode()
+
+
+def kronor(x: float) -> str:
+    return f"{x:,.2f} kr".replace(",", " ").replace(".", ",")
+
+
+class Gateway:
+    def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+        if missing := [k for k in NEEDS if not env.get(k)]:
+            raise SystemExit(f"the AI gateway needs {', '.join(missing)}")
+        if env["AI_GATEWAY_TOKEN"] == env["PAGE_KEY"]:
+            raise SystemExit("PAGE_KEY must differ from AI_GATEWAY_TOKEN: callers never hold the page's key")
+        self.caller, self.key = env["AI_GATEWAY_TOKEN"], env["PAGE_KEY"]
+        self.day, self.month, self.step = float(env["DAY_LIMIT"]), float(env["MONTH_LIMIT"]), float(env["DAY_STEP"])
+        self.rate, self.clock = float(env["SEK_PER_USD"]), clock
+        project, loc = env["GOOGLE_CLOUD_PROJECT"], env.get("VERTEX_LOCATION") or "eu"
+        host = env.get("VERTEX_HOST") or ("https://aiplatform.googleapis.com" if loc == "global"
+                                          else f"https://aiplatform.{loc}.rep.googleapis.com")
+        self.vertex = f"{host}/v1/projects/{project}/locations/{loc}/publishers/google/models"
+        self.metadata = env.get("TOKEN_URL") or ("http://metadata.google.internal/computeMetadata/v1/instance/"
+                                                 "service-accounts/default/token")
+        self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
+                       "workflows/ai-gateway-notify.yml/dispatches")
+        self.github_token = env["GITHUB_TOKEN"]
+        self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
+        self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
+        self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
+                           env.get("FIRESTORE_DATABASE") or "ai-gateway", self.google)
+
+    def google(self) -> str:
+        """The service's own access token, from the metadata server, kept until a minute before it expires."""
+        with self.lock:
+            if time.time() > self.until - 60:
+                status, _, data = http("GET", self.metadata, headers={"Metadata-Flavor": "Google"}, timeout=10)
+                if status != 200:
+                    raise StoreError(f"the metadata server gave no token ({status})")
+                got = json.loads(data)
+                self.bearer, self.until = got["access_token"], time.time() + float(got["expires_in"])
+            return self.bearer
+
+    def periods(self, now: datetime) -> tuple[str, str]:
+        local = now.astimezone(ZONE)
+        return f"days/{local:%Y-%m-%d}", f"months/{local:%Y-%m}"
+
+    def limits(self, raised: bool) -> dict[str, float]:
+        return {"day": self.day + (self.step if raised else 0.0), "month": self.month}
+
+    def generate(self, model: str, body: bytes, run: str, step: str) -> Reply:
+        """Holds back the worst cost, asks Vertex AI, counts the real cost and returns its answer unchanged."""
+        now = self.clock()
+        p = price(self.prices, model, now.astimezone(ZONE).date().isoformat())
+        if p is None:
+            return text(400, f"The AI gateway has no price for the model {model}, so it cannot count it.")
+        day, month = self.periods(now)
+        line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "run": run[:200],
+                "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "kr": 0.0}
+        raised = bool(self.store.read(day).get("raised"))
+        if self.store.read(CONTROL).get("paused"):
+            return self.refuse("paused", line)
+        req = json.loads(body)
+        google = {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
+        counted = {k: req[k] for k in ("contents", "systemInstruction", "tools") if k in req}
+        status, kind, got = http("POST", f"{self.vertex}/{model}:countTokens", json.dumps(counted).encode(), google,
+                                 120)
+        if status != 200:
+            return status, {"Content-Type": kind}, got
+        most = int((req.get("generationConfig") or {}).get("maxOutputTokens") or MAX_OUT)
+        worst = self.rate * (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
+        limit, periods = self.limits(raised), (("day", day), ("month", month))
+        held = self.store.add({day: {"used": worst, "spent": 0.0}, month: {"used": worst, "spent": 0.0}})
+        over = next((k for k, doc in periods if held[doc]["spent"] + worst > limit[k]), None)   # never fits
+        busy = any(held[doc]["used"] > limit[k] for k, doc in periods)     # fits once the requests under way end
+        if over or busy:
+            self.store.add({day: {"used": -worst}, month: {"used": -worst}})
+        if over:
+            key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
+            self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
+            return self.refuse(over, line)
+        if busy:
+            return text(429, BUSY, **{"Retry-After": str(WAIT)})
+        try:
+            status, kind, got = http("POST", f"{self.vertex}/{model}:generateContent", body, google, 900)
+        except OSError as e:     # no answer: whether Google counted it is unknown, so the hold stays counted
+            self.settle(day, month, worst, worst, line | {"status": 0, "kr": worst})
+            return text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again.")
+        tokens, usd = cost(p, json.loads(got).get("usageMetadata") or {}) if status == 200 else ({}, 0.0)
+        after = self.settle(day, month, worst, self.rate * usd, line | tokens | {"status": status,
+                                                                                  "kr": self.rate * usd})
+        if after and status == 200 and after[day]["spent"] >= TOLD_AT * limit["day"]:
+            self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", line["at"])
+        return status, {"Content-Type": kind}, got
+
+    def settle(self, day: str, month: str, worst: float, kr: float, line: dict) -> dict | None:
+        """Puts the real cost in place of the hold and writes the request's line. A store that fails here keeps the
+        hold counted, which is never less than the real cost, and the answer still goes back."""
+        try:
+            return self.store.add({day: {"used": kr - worst, "spent": kr}, month: {"used": kr - worst, "spent": kr}},
+                                  self.store.write(f"lines/{uuid.uuid4().hex}", line))
+        except (StoreError, OSError) as e:
+            print(f"the count of a request was not settled: {e}", file=sys.stderr, flush=True)
+            return None
+
+    def refuse(self, why: str, line: dict) -> Reply:
+        try:
+            self.store.ok("POST", ":commit", {"writes": [self.store.write(f"lines/{uuid.uuid4().hex}",
+                                                                          line | {"status": 429, "refused": why})]})
+        except (StoreError, OSError) as e:
+            print(f"a refusal's line was not written: {e}", file=sys.stderr, flush=True)
+        return text(429, f"{WHY[why]} {STOP}", **{"X-AI-Gateway": "refused"})
+
+    def tell(self, key: str, level: str, at: str) -> None:
+        """Tells the owner's phone once per key: the notice is claimed in the store before it is sent, and given up
+        again when sending failed, so a later request tries again. A notice that fails never fails the request."""
+        try:
+            if not self.store.claim(f"notices/{key}", at):
+                return
+            status, _, _ = http("POST", self.github, json.dumps({"ref": "main", "inputs": {"level": level}}).encode(),
+                                {"Authorization": f"Bearer {self.github_token}",
+                                 "Accept": "application/vnd.github+json"}, 15)
+            if status != 204:
+                self.store.drop(f"notices/{key}")
+                raise StoreError(f"GitHub answered {status}")
+        except (StoreError, OSError) as e:
+            print(f"the phone was not told {level}: {e}", file=sys.stderr, flush=True)
+
+    def page(self) -> str:
+        now = self.clock()
+        day, month = self.periods(now)
+        d, m, paused = self.store.read(day), self.store.read(month), self.store.read(CONTROL).get("paused")
+        limit = self.limits(bool(d.get("raised")))
+        runs: dict[str, dict[str, list]] = {}     # run -> step -> [asked, refused, kronor], in the order first seen
+        since = (now - timedelta(minutes=15)).astimezone(UTC).isoformat(timespec="seconds")
+        for x in sorted(self.store.since("lines", since), key=lambda x: x.get("at", "")):
+            s = runs.setdefault(x.get("run", ""), {}).setdefault(x.get("step", ""), [0, 0, 0.0])
+            s[1 if x.get("refused") else 0] += 1
+            s[2] += x.get("kr", 0.0)
+        rows = "".join(f"<tr><th colspan=4>{html.escape(r or 'no run named')}</th></tr>"
+                       + "".join(f"<tr><td>{html.escape(st)}</td><td>{n}</td><td>{no or ''}</td><td>{kronor(k)}</td>"
+                                 "</tr>" for st, (n, no, k) in steps.items())
+                       for r, steps in runs.items())
+
+        def meter(name: str, doc: dict, lim: float) -> str:
+            spent = doc.get("spent", 0.0)
+            return (f"<h2>{name}</h2><p class=big>{kronor(spent)} <span>of {kronor(lim)}</span></p>"
+                    f"<meter min=0 max={lim} high={TOLD_AT * lim} value={spent}></meter>")
+
+        held = d.get("used", 0.0) - d.get("spent", 0.0)
+
+        raise_form = ("<p>Today's limit is raised once.</p>" if d.get("raised") else
+                      f"<form method=post action=/raise><button>Raise today's limit by {kronor(self.step)}</button>"
+                      "</form>")
+        toggle = ("<form method=post action=/resume><button>Resume</button></form>" if paused else
+                  "<form method=post action=/pause><button>Pause</button></form>")
+        return (PAGE.format(state="Paused" if paused else "Open")
+                + meter("Today", d, limit["day"])
+                + (f"<p>{kronor(held)} held for requests not yet answered</p>" if held > 0.005 else "")
+                + meter("This month", m, limit["month"])
+                + "<h2>Last 15 minutes</h2>"
+                + (f"<table><tr><td>Step</td><td>Asked</td><td>Refused</td><td>Cost</td></tr>{rows}</table>"
+                   if rows else "<p>No requests.</p>")
+                + toggle + raise_form
+                + f"<p class=small>{now.astimezone(ZONE):%Y-%m-%d %H:%M}</p>")
+
+    def handle(self, method: str, path: str, headers: Mapping[str, str], body: bytes) -> Reply:
+        """Every route. Callers present AI_GATEWAY_TOKEN as a bearer token; the page takes the cookie set by signing in
+        with PAGE_KEY."""
+        h = {k.lower(): v for k, v in headers.items()}
+        path = urllib.parse.urlsplit(path).path
+        if method == "POST" and path.startswith("/generate/"):
+            if not hmac.compare_digest(h.get("authorization", "").encode(), f"Bearer {self.caller}".encode()):
+                return text(401, "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token.")
+            return self.generate(path.removeprefix("/generate/"), body, h.get("x-run", ""), h.get("x-step", ""))
+        if method == "POST" and path == "/login":
+            given = urllib.parse.parse_qs(body.decode()).get("key", [""])[0]
+            if not hmac.compare_digest(given.encode(), self.key.encode()):
+                return 303, {"Location": "/"}, b""
+            return 303, {"Location": "/", "Set-Cookie": f"gateway={urllib.parse.quote(self.key)}; Path=/; "
+                         "Max-Age=31536000; HttpOnly; Secure; SameSite=Strict"}, b""
+        cookie = SimpleCookie(h.get("cookie", "")).get("gateway")
+        owner = cookie is not None and hmac.compare_digest(urllib.parse.unquote(cookie.value).encode(),
+                                                           self.key.encode())
+        if method == "GET" and path == "/":
+            page = self.page() if owner else PAGE.format(state="Sign in") + LOGIN
+            return 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}, page.encode()
+        if method == "POST" and path in ("/pause", "/resume", "/raise") and owner:
+            day, _ = self.periods(self.clock())
+            self.store.put(*((day, {"raised": True}) if path == "/raise" else (CONTROL, {"paused": path == "/pause"})))
+            return 303, {"Location": "/"}, b""
+        return text(404, "Not here.")
+
+
+PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,
+initial-scale=1"><meta http-equiv=refresh content=60><title>AI gateway</title><style>
+*{{box-sizing:border-box}} :root{{color-scheme:light dark;font:16px/1.4 system-ui,sans-serif}}
+body{{max-width:32rem;margin:0 auto;padding:1rem}}
+h1{{font-size:1.4rem}} h2{{font-size:1rem;margin:1.4rem 0 .2rem}} .big{{font-size:1.6rem;margin:0}}
+.big span{{font-size:1rem;opacity:.7}} meter{{width:100%;height:1.2rem}} table{{width:100%;border-collapse:collapse}}
+td,th{{text-align:left;padding:.2rem .3rem;border-bottom:1px solid #8884;font-size:.9rem;overflow-wrap:anywhere}}
+th{{padding-top:.7rem}} td:last-child{{text-align:right;white-space:nowrap}}
+button,input{{font:inherit;padding:.6rem 1rem;margin:.8rem 0 0;width:100%}} .small{{opacity:.6;font-size:.8rem}}
+</style><h1>AI gateway: {state}</h1>"""
+LOGIN = ("<form method=post action=/login><input type=password name=key autocomplete=current-password "
+         "placeholder=\"Page key\"><button>Sign in</button></form>")
+
+
+def main() -> None:
+    gateway = Gateway(os.environ)
+
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            try:
+                status, headers, out = gateway.handle(self.command, self.path, dict(self.headers.items()), body)
+            except (StoreError, OSError, ValueError, KeyError) as e:
+                print(f"{self.command} {urllib.parse.urlsplit(self.path).path}: {type(e).__name__}: {e}",
+                      file=sys.stderr, flush=True)
+                status, headers, out = text(503, "The AI gateway cannot count this request now. Try again later.")
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, format, *args):
+            pass
+
+    ThreadingHTTPServer(("", int(os.environ.get("PORT") or 8080)), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

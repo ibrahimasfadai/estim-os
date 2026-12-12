@@ -21,12 +21,14 @@ to redo intake and ask every step again. The old records move to `calls-<time>/`
 `[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF whole, so
 the flag hides only the amounts of a DOCX or a spreadsheet.
 
-Gemini is reached through Vertex AI in the project `GOOGLE_CLOUD_PROJECT` and the location `GOOGLE_CLOUD_LOCATION`,
-each from the environment or from `$ESTIM_DATA/.env` (never in git). The location `eu` keeps the tender in the EU.
-Each request carries a token from `gcloud auth print-access-token`; the run keeps it and fetches a new one on HTTP
-401. Without `gcloud`, or signed out, the run stops and says to run `gcloud auth login`.
-A request that meets HTTP 429, a 5xx or a network error is tried again for about 18 minutes, each wait the delay
-Google's answer names or a doubling wait from 15 s to 300 s, before the run stops.
+Gemini is reached through the AI gateway (`ai_gateway/README.md`) at `AI_GATEWAY_URL` with the token `AI_GATEWAY_TOKEN`,
+each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gateway calls Vertex AI in the location
+`eu`, which keeps the tender in the EU. Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
+gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at once with its words, and `--run-id`
+continues it later. Its plain 429 with `Retry-After` says that requests under way hold the room: the request waits that
+long and asks again, four hours at most in all, without counting a try. A request that meets HTTP 429, a 5xx or a
+network error is tried again for about 18 minutes, each wait the delay Google's answer names or a doubling wait from
+15 s to 300 s, before the run stops.
 
 Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
 

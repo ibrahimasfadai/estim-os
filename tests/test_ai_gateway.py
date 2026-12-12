@@ -196,23 +196,25 @@ def side_by_side_posts(vertex: read.Vertex, body: dict, n: int) -> list:
     return got
 
 
-def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int) -> list:
-    """n readers ask gateway d at once. Firestore answers each reader's first read of today's counts only when all n
-    have asked for it, so all decide on the same counts. The model holds each answer until a reader is told to wait, so
-    the holds of the first requests are in place when the others ask. What each reader got, an answer or its Stop."""
+def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_together: str = TODAY) -> list:
+    """n readers ask gateway d at once. Firestore gives each reader its first read of the counts in read_together only
+    once all n have read them, so all decide on the same counts. The model holds each answer until a reader is told to
+    wait, so the holds of the first requests are in place when the others ask. What each reader got, an answer or its
+    Stop."""
     gate, got, used = threading.Event(), [], []
     together, arrived, handle = threading.Barrier(n), set(), cloud.handle
     answer = cloud.model
 
     def arriving(method, url, body):
-        if method == "GET" and url.endswith(TODAY) and threading.get_ident() not in arrived:
+        out = handle(method, url, body)
+        if method == "GET" and url.endswith(read_together) and threading.get_ident() not in arrived:
             arrived.add(threading.get_ident())
             with contextlib.suppress(threading.BrokenBarrierError):
                 together.wait(5)
-        return handle(method, url, body)
+        return out
 
     def held(body):
-        used.append(counted(cloud))
+        used.append((counted(cloud), counted(cloud, MONTH)))
         gate.wait(5)
         return answer(body)
 
@@ -237,7 +239,8 @@ def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int) -> list:
         t.start()
     for t in threads:
         t.join()
-    assert gate.is_set() and max(used) <= d.day       # some waited, and no hold let in passed the limit
+    assert gate.is_set()                                                  # some waited
+    assert max(u[0] for u in used) <= d.day and max(u[1] for u in used) <= d.month   # and no hold let in passed a limit
     return got
 
 
@@ -416,6 +419,16 @@ def test_requests_side_by_side_that_all_fit_are_all_answered_while_firestore_tak
     for t in threads:
         t.join()
     assert got == [200] * 16 and kept(cloud)["spent"] == pytest.approx(4 * WORST) == pytest.approx(counted(cloud))
+
+
+def test_side_by_side_requests_on_either_side_of_midnight_still_cannot_both_pass_the_month_limit(cloud, monkeypatch):
+    """Two requests at once, a second before and a second after midnight in Stockholm, count against two days and one
+    month, with room for one worst case. Both read the month's counts before either writes; one is answered first, and
+    the other waits until it is."""
+    first = iter([datetime(2026, 12, 12, 22, 59, 59, tzinfo=UTC)])
+    d = gateway(month=1.5, clock=lambda: next(first, datetime(2026, 12, 12, 23, 0, 1, tzinfo=UTC)))
+    got = side_by_side(cloud, d, monkeypatch, 2, read_together=MONTH)
+    assert len(got) == 2 and all(isinstance(g, dict) for g in got)
 
 
 def test_each_kind_of_token_is_counted_at_its_own_price(cloud):

@@ -48,7 +48,8 @@ def post(nr, q, lvl, qty=None):
 
 POSTS = [post("1.1", 3, "R", ref("D2", 1, "LB")), post("1.2", 2, "R", ref("D2", 1, "SK")),
          post("1.3", 3, "B", ref("D2", 1, "SK")), post("1.4", 4, "R", ref("D2", 1, "Plan 1")),
-         post("1.5", 5, "B"), post("1.6", 2, "B"), post("1.7", 3, "B"), post("1.8", 4, "A", ref("D2", 1, "SK"))]
+         post("1.5", 5, "B"), post("1.6", 2, "B"), post("1.7", 3, "B"), post("1.8", 4, "A", ref("D2", 1, "SK")),
+         post("1.9", 3, "A", ref("D2", 1, "LB"))]
 
 
 @pytest.fixture(scope="module")
@@ -109,6 +110,7 @@ def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
     pytest.param("1.6", "B", id="a count of the table with another number leaves the post"),
     pytest.param("1.7", "B", id="a stated post no count holds stays stated"),
     pytest.param("1.8", "A", id="an assumed post stays assumed"),
+    pytest.param("1.9", "A", id="an assumed post stays assumed where code gets its number"),
 ])
 def test_a_post_never_shows_a_surer_mark_than_holds_for_its_number(built, nr, lvl):
     bundle, _ = built
@@ -123,5 +125,5 @@ def test_the_flags_are_the_readings_own(built):
 
 def test_the_hours_by_mark_follow_the_lowered_marks(built):
     _, report = built
-    assert report["hours"] == 26.0
-    assert report["hours_by_lvl"] == {"R": 3.0, "A": 18.0, "B": 5.0}
+    assert report["hours"] == 29.0
+    assert report["hours_by_lvl"] == {"R": 3.0, "A": 21.0, "B": 5.0}

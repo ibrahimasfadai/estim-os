@@ -67,7 +67,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import cited_lines, digits, is_open, quote_span, verify_refs  # noqa: E402
+from pipeline.check import (  # noqa: E402
+    cited_lines,
+    code_count,
+    digits,
+    drawing_counts,
+    is_open,
+    label_index,
+    quote_span,
+    verify_refs,
+)
 from pipeline.read import records, step_of  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
@@ -147,35 +156,6 @@ def tender_enr(lines: dict) -> set:
                     after = ENR.findall(text[label.end():]) or ENR.findall(texts[i + 1] if i + 1 < len(texts) else "")
                     found.update(digits(n) for n in after)
     return found
-
-
-def label_index(run: Path) -> dict:
-    """{(doc, page): {label: [[x, y], ...]}} of each drawing page, as intake stored it. A page whose text is drawn as
-    curves has no label."""
-    intake = json.loads((run / "intake.json").read_text())
-    return {(f["id"], pg["p"]): pg.get("labels") or {} for f in intake["files"] if f.get("id")
-            for pg in f["pages"] if pg.get("drawing")}
-
-
-def drawing_counts(post: dict, index: dict, dup: dict) -> dict:
-    """The drawing pages the line's quantity quotes, {(doc, page): {label: hits}}, a duplicate page as its original. A
-    quote names a label when each of its words is that one label of the page's index. A page where no quote names one
-    is empty: code has no count there. The rules of countOf in app/src/lib/marks.ts."""
-    out = {}
-    for r in post.get("qtyRefs") or []:
-        key = dup.get((r["d"], r["p"]), (r["d"], r["p"]))
-        if key not in index:
-            continue
-        found = out.setdefault(key, {})
-        words = set(str(r.get("q") or "").split())
-        if len(words) == 1 and (w := words.pop()) in index[key]:
-            found[w] = len(index[key][w])
-    return out
-
-
-def code_count(sheets: dict) -> int | None:
-    """What code counts over every page, or None when it has no count on one of them."""
-    return sum(sum(s.values()) for s in sheets.values()) if sheets and all(sheets.values()) else None
 
 
 def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list) -> list:
@@ -351,8 +331,8 @@ def main(argv=None):
         if lacking:
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"]}
-        index, dup = label_index(run), duplicates(bundle)
-        drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p, index, dup))}
+        index, dup = label_index(json.loads((run / "intake.json").read_text())), duplicates(bundle)
+        drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p.get("qtyRefs") or [], index, dup))}
         code = {nr: code_count(s) for nr, (_, s) in drawn.items()}
         differ = [f"{nr} code {code[nr]}, result {p['q']}" for nr, (p, _) in drawn.items()
                   if code[nr] is not None and code[nr] != p["q"]]

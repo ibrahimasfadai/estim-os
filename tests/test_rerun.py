@@ -336,7 +336,7 @@ def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
         ("Produktblad", 1, "A", ["Laddbox 11 kW, 3-fas"], None),
         ("Lastbalanseringar", None, "SM", [], None)]
     report = json.loads((first / "report.json").read_text())
-    assert report["counts"] == {"stated": 1, "worked_out": 4, "unknown": 1}
+    assert report["counts"] == {"stated": 1, "counted": 0, "worked_out": 4, "unknown": 1}
     assert [(d["kind"], d["ref"]["q"]) for d in report["dropped"] if d["kind"] == "tallies"] == [
         ("tallies", "2 st mätare")]
 

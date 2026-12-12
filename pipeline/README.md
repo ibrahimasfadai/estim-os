@@ -131,9 +131,12 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    `value`, `valueSrc`) unless it is a price or a percentage, which are the bidder's offer; every other field is the
    estimator's to fill. A product keeps its E-nummer (`enr`) only when its digits stand in a checked quote of the
    product; `report.json` lists the ones dropped. The counts become the first table, `counts`, each row marked: stated
-   (`B`) only when its `src` checked and prints its number in digits, unknown (`SM`) without a number, and otherwise
-   the reading's own (`A`), for the client or the site visit to confirm. A `src` of `null` is removed and not counted
-   as dropped. Nothing here fails a run.
+   (`B`) only when its `src` checked and prints its number in digits, counted (`R`) only when code counts the drawing
+   labels its quotes name, with the label index intake stored, and gets its number, unknown (`SM`) without a number,
+   and otherwise the reading's own (`A`), for the client or the site visit to confirm. Where code gets another number,
+   the row shows it in a column `drawn`. A quote names a label when each of its words is that one label, and a drawing
+   page where no quote names one leaves the count without code's number; `eval/scorecard.py` counts a post's quantity
+   by the same rule. A `src` of `null` is removed and not counted as dropped. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -145,7 +148,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, worked out, unknown) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
 
 ## Context caching
 

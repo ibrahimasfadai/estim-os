@@ -27,10 +27,10 @@ names its run and step in `X-Run` and `X-Step`. The reader (`pipeline/read.py`) 
    "gs://<bucket>/<sha256>"}}`, the form Vertex AI's generateContent and countTokens take for a file in Cloud Storage.
 3. countTokens gives the prompt's tokens. The worst case is those tokens at the input price plus the request's
    `maxOutputTokens` at the output price. The answer's thinking counts within `maxOutputTokens`.
-4. The worst case is added to today's and this month's `used`, and the same commit returns `spent`. If `spent` plus
-   the worst case passes a limit, the request can never fit there: the AI gateway takes the hold back and refuses. If
-   only the holds of requests under way make `used` pass, it takes the hold back and answers a plain 429 with
-   `Retry-After`: the request fits once those are answered.
+4. Each hold 30 minutes old lapses (see The counts). Then the AI gateway reads today's and this month's counts. If
+   `spent` plus the worst case passes a limit, the request can never fit there: it refuses. If only the room `held`
+   for requests under way makes it pass, it answers a plain 429 with `Retry-After`: the request fits once those are
+   answered. Either way it writes no count. Otherwise it adds the worst case to `held` and writes the request's hold.
 5. Vertex AI answers. The real cost from `usageMetadata` replaces the hold: uncached input, cached input, and answer
    plus thinking, each at its own price. The answer goes back unchanged.
 
@@ -77,19 +77,29 @@ Firestore, the database `ai-gateway`:
 
 | Document | Fields |
 | --- | --- |
-| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `used` (spent plus holds), `spent`, and for a day `raised` |
+| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent`, `held` (worst cases under way), and for a day `raised` |
+| `holds/<id>` | one per request under way: its line, its worst case, its day and its month |
 | `gateway/control` | `paused` |
-| `lines/<id>` | one per request: time, model, run, step, status, tokens by kind, cost, and `refused` |
+| `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost, `refused`, `lapsed` |
 | `notices/<key>` | that the phone was told this level today or this month |
 
-Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and changes a count
-by an increment it applies itself. A commit returns the value after the increment, so of two holds made side by
-side, the one that passes the limit sees that. No count is read and then written back. Sixteen holds sent at once to
-the Firestore emulator each saw a different total, 1 to 16. The counts hold no request body and no answer.
+Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and refuses a commit
+whose precondition fails. A request holds room only on the counts it has just read: the commit carries the update time
+of today's and this month's document, and Firestore refuses it when another commit has changed either since. The AI
+gateway then reads again, up to 100 times, and else answers the wait. So each hold is decided on counts that hold every
+hold before it, and two requests side by side cannot both pass a limit. Sixteen requests sent at once to the Firestore
+emulator, with room for four, held four and were told to wait twelve; with room for all, all held, and Firestore refused
+at most 28 tries of one. A request told to wait or refused writes no count, so a failed write cannot leave room held for
+it.
 
-A hold whose request never settles stays in `used` for the rest of the day and of the month. That happens only when the
-AI gateway stops while a request is in flight; requests that need its room then wait, and the reader stops after four
-hours.
+The real cost replaces a hold in one commit that also deletes the hold, and that commit holds only while the hold is
+there. Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout 1800`), so a hold that old has no
+request left: its handler stopped between the hold and the count, as when the caller went away and the instance was
+stopped. Each request first lapses such holds: it counts each as spent at its worst case, since its request may have
+reached Vertex AI, and writes its line with `lapsed`, so the count is never under the bill and a day can be set against
+it line by line. Of all who find one hold, one counts it, and an answer that comes after its hold lapsed is not counted
+again. So room that no request holds keeps callers waiting 30 minutes at most. The counts hold no request body and no
+answer.
 
 ## The page
 

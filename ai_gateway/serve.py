@@ -4,9 +4,11 @@ after the answer it counts the real cost from usageMetadata and the price table.
 beside what is spent, or the owner's pause, answers 429 with the header X-AI-Gateway: refused and a text that tells the
 caller to stop. A request that fits once the requests under way are answered answers a plain 429 with Retry-After.
 
-The counts live in Firestore and change only by increments that Firestore applies itself and whose result the commit
-returns, so of two requests side by side the one whose hold passes a limit sees it. The AI gateway keeps counts and one
-line per request, never a request body or an answer.
+The counts live in Firestore. A request holds room only on counts it has just read, in a commit that Firestore refuses
+when another commit changed them since, so two requests side by side cannot both pass a limit, and a request told to
+wait or refused writes nothing. A hold as old as the longest a request can take has no request left: the next request
+counts it as spent at its worst case. The AI gateway keeps counts and one line per request, never a request body or an
+answer.
 
 A request names each file of the tender by the sha256 of its bytes. The caller hands each file over once at
 /files/<sha256>; the AI gateway keeps it in the bucket FILES_BUCKET only under the sha256 of its bytes, and puts it in
@@ -38,6 +40,12 @@ ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count
 MAX_OUT = 65536                         # the answer's token limit when a request names none
 TOLD_AT = 0.8                           # the share of the day's limit at which the owner's phone is told
 WAIT = 30                               # seconds a request that fits waits while requests under way hold the rest
+LAPSE = 1800                            # seconds from a request's start after which its hold lapses: Cloud Run has
+                                        # ended the request by then (golive.sh: --timeout 1800)
+RACES = 100                             # tries to hold: a try fails only when another request's hold or count is
+                                        # written between this one's read and its write, two at most per request
+                                        # side by side; of sixteen at once on the Firestore emulator, 28 at most failed
+CONFLICT = ("ALREADY_EXISTS", "FAILED_PRECONDITION", "NOT_FOUND", "ABORTED")    # a commit's precondition failed
 CONTROL = "gateway/control"
 WHY = {"paused": "The owner has paused model requests.",
        "day": "Model requests are closed for today.",
@@ -118,26 +126,44 @@ class Store:
         return data
 
     def read(self, doc: str) -> dict:
+        return self.snapshot(doc)[0]
+
+    def snapshot(self, doc: str) -> tuple[dict, dict]:
+        """The document's fields, and the precondition under which a write to it holds only while no commit has changed
+        it since."""
         status, data = self.call("GET", f"/{doc}")
         if status == 404:
-            return {}
+            return {}, {"exists": False}
         if status != 200 or not isinstance(data, dict):
             raise StoreError(f"Firestore answered {status}: {data}")
-        return {k: decode(v) for k, v in data.get("fields", {}).items()}
+        return {k: decode(v) for k, v in data.get("fields", {}).items()}, {"updateTime": data["updateTime"]}
 
     def write(self, doc: str, fields: dict) -> dict:
         return {"update": {"name": f"{self.root}/{doc}", "fields": {k: encode(v) for k, v in fields.items()}}}
 
-    def add(self, counts: dict[str, dict[str, float]], *also: dict) -> dict[str, dict[str, float]]:
-        """Adds each amount to its field, creating what is missing, in one commit with the writes in `also`. Returns
-        every field's value after the commit."""
-        writes = [{"update": {"name": f"{self.root}/{doc}", "fields": {}}, "updateMask": {"fieldPaths": []},
-                   "updateTransforms": [{"fieldPath": f, "increment": {"doubleValue": float(n)}}
-                                        for f, n in fields.items()]}
-                  for doc, fields in counts.items()]
-        done = self.ok("POST", ":commit", {"writes": writes + list(also)})["writeResults"]
-        return {doc: dict(zip(fields, map(decode, r["transformResults"]), strict=True))
-                for (doc, fields), r in zip(counts.items(), done, strict=False)}
+    def bump(self, doc: str, amounts: dict[str, float], unchanged: dict | None = None) -> dict:
+        """A write that adds each amount to its field, creating what is missing; with `unchanged` from snapshot, it
+        holds only while the document is as read."""
+        return ({"update": {"name": f"{self.root}/{doc}", "fields": {}}, "updateMask": {"fieldPaths": []},
+                 "updateTransforms": [{"fieldPath": f, "increment": {"doubleValue": float(n)}}
+                                      for f, n in amounts.items()]}
+                | ({"currentDocument": unchanged} if unchanged else {}))
+
+    def remove(self, doc: str) -> dict:
+        """A write that deletes doc and holds only while doc is there: of all who remove one doc, one does."""
+        return {"delete": f"{self.root}/{doc}", "currentDocument": {"exists": True}}
+
+    def commit(self, writes: list[dict]) -> list[dict] | None:
+        """Applies the writes together or not at all. Each write's fields after its increments, or None when a
+        precondition failed: another commit changed what this one holds on."""
+        status, data = self.call("POST", ":commit", {"writes": writes})
+        if status == 200:
+            return [dict(zip([t["fieldPath"] for t in w.get("updateTransforms", [])],
+                             map(decode, r.get("transformResults", [])), strict=True))
+                    for w, r in zip(writes, data["writeResults"], strict=True)]
+        if isinstance(data, dict) and (data.get("error") or {}).get("status") in CONFLICT:
+            return None
+        raise StoreError(f"Firestore answered {status}: {data}")
 
     def put(self, doc: str, fields: dict) -> None:
         """Sets these fields and keeps the document's others."""
@@ -145,23 +171,18 @@ class Store:
 
     def claim(self, doc: str, at: str) -> bool:
         """Creates doc. False when it exists: of all who claim one doc, one gets True."""
-        status, data = self.call("POST", ":commit", {"writes": [self.write(doc, {"at": at})
-                                                                | {"currentDocument": {"exists": False}}]})
-        if status == 200:
-            return True
-        if isinstance(data, dict) and (data.get("error") or {}).get("status") in ("ALREADY_EXISTS",
-                                                                                 "FAILED_PRECONDITION"):
-            return False
-        raise StoreError(f"Firestore answered {status}: {data}")
+        return self.commit([self.write(doc, {"at": at}) | {"currentDocument": {"exists": False}}]) is not None
 
     def drop(self, doc: str) -> None:
         self.ok("POST", ":commit", {"writes": [{"delete": f"{self.root}/{doc}"}]})
 
-    def since(self, collection: str, at: str) -> list[dict]:
-        """The documents of collection whose field at is at or after `at`."""
+    def query(self, collection: str, op: str, at: str) -> list[tuple[str, dict]]:
+        """The documents of collection whose field at compares to `at` by op, GREATER_THAN_OR_EQUAL or
+        LESS_THAN_OR_EQUAL: each one's id and fields."""
         q = {"structuredQuery": {"from": [{"collectionId": collection}], "where": {"fieldFilter": {
-            "field": {"fieldPath": "at"}, "op": "GREATER_THAN_OR_EQUAL", "value": {"stringValue": at}}}}}
-        return [{k: decode(v) for k, v in r["document"].get("fields", {}).items()}
+            "field": {"fieldPath": "at"}, "op": op, "value": {"stringValue": at}}}}}
+        return [(r["document"]["name"].rsplit("/", 1)[1],
+                 {k: decode(v) for k, v in r["document"].get("fields", {}).items()})
                 for r in self.ok("POST", ":runQuery", q) if "document" in r]
 
 
@@ -268,7 +289,6 @@ class Gateway:
         day, month = self.periods(now)
         line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "run": run[:200],
                 "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "kr": 0.0}
-        raised = bool(self.store.read(day).get("raised"))
         if self.store.read(CONTROL).get("paused"):
             return self.refuse("paused", line)
         req = json.loads(body)
@@ -291,27 +311,34 @@ class Gateway:
             return status, {"Content-Type": kind}, got
         most = int((req.get("generationConfig") or {}).get("maxOutputTokens") or MAX_OUT)
         worst = self.rate * (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
-        limit, periods = self.limits(raised), (("day", day), ("month", month))
-        held = self.store.add({day: {"used": worst, "spent": 0.0}, month: {"used": worst, "spent": 0.0}})
-        over = next((k for k, doc in periods if held[doc]["spent"] + worst > limit[k]), None)   # never fits
-        busy = any(held[doc]["used"] > limit[k] for k, doc in periods)     # fits once the requests under way end
-        if over or busy:
-            self.store.add({day: {"used": -worst}, month: {"used": -worst}})
-        if over:
-            key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
-            self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
-            return self.refuse(over, line)
-        if busy:
+        self.lapse(now)
+        name = uuid.uuid4().hex
+        for _ in range(RACES):
+            (d, d_at), (m, m_at) = self.store.snapshot(day), self.store.snapshot(month)
+            raised = bool(d.get("raised"))
+            limit, counts = self.limits(raised), {"day": d, "month": m}
+            if over := next((k for k, c in counts.items() if c.get("spent", 0.0) + worst > limit[k]), None):
+                key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
+                self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
+                return self.refuse(over, line)
+            if any(c.get("spent", 0.0) + c.get("held", 0.0) + worst > limit[k] for k, c in counts.items()):
+                return text(429, BUSY, **{"Retry-After": str(WAIT)})     # fits once the requests under way end
+            if self.store.commit([self.store.bump(day, {"held": worst}, d_at),
+                                  self.store.bump(month, {"held": worst}, m_at),
+                                  self.store.write(f"holds/{name}", line | {"kr": worst, "day": day,
+                                                                            "month": month})]) is not None:
+                break
+        else:
             return text(429, BUSY, **{"Retry-After": str(WAIT)})
         try:
             status, kind, got = http("POST", f"{self.vertex}/{model}:generateContent", body, google, 900)
         except OSError as e:     # no answer: whether Google counted it is unknown, so the hold stays counted
-            self.settle(day, month, worst, worst, line | {"status": 0, "kr": worst})
+            self.settle(name, day, month, worst, worst, line | {"status": 0, "kr": worst})
             return text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again.")
         tokens, usd = cost(p, json.loads(got).get("usageMetadata") or {}) if status == 200 else ({}, 0.0)
-        after = self.settle(day, month, worst, self.rate * usd, line | tokens | {"status": status,
-                                                                                  "kr": self.rate * usd})
-        if after and status == 200 and after[day]["spent"] >= TOLD_AT * limit["day"]:
+        spent = self.settle(name, day, month, worst, self.rate * usd, line | tokens | {"status": status,
+                                                                                        "kr": self.rate * usd})
+        if spent is not None and status == 200 and spent >= TOLD_AT * limit["day"]:
             self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", line["at"])
         return status, {"Content-Type": kind}, got
 
@@ -343,15 +370,32 @@ class Gateway:
         self.bucket.join(sha, pieces)
         return text(201, f"The AI gateway has the file {sha}.")
 
-    def settle(self, day: str, month: str, worst: float, kr: float, line: dict) -> dict | None:
-        """Puts the real cost in place of the hold and writes the request's line. A store that fails here keeps the
-        hold counted, which is never less than the real cost, and the answer still goes back."""
+    def count(self, name: str, day: str, month: str, worst: float, kr: float, line: dict) -> list[dict]:
+        """The writes that put the cost kr in place of the hold `name` and write the request's line under the same
+        name: a commit of them fails when the hold is already gone, so a request is counted once."""
+        return [self.store.remove(f"holds/{name}"), self.store.bump(day, {"held": -worst, "spent": kr}),
+                self.store.bump(month, {"held": -worst, "spent": kr}), self.store.write(f"lines/{name}", line)]
+
+    def settle(self, name: str, day: str, month: str, worst: float, kr: float, line: dict) -> float | None:
+        """Puts the real cost in place of the hold and writes the request's line. When the hold lapsed meanwhile, or the
+        store fails here, the worst case is counted when the hold lapses, never less than the real cost, and the answer
+        still goes back. Today's spent after, or None."""
         try:
-            return self.store.add({day: {"used": kr - worst, "spent": kr}, month: {"used": kr - worst, "spent": kr}},
-                                  self.store.write(f"lines/{uuid.uuid4().hex}", line))
+            if done := self.store.commit(self.count(name, day, month, worst, kr, line)):
+                return done[1]["spent"]
+            why = "its hold had lapsed, or Firestore refused the commit"
         except (StoreError, OSError) as e:
-            print(f"the count of a request was not settled: {e}", file=sys.stderr, flush=True)
-            return None
+            why = str(e)
+        print(f"a request's real cost was not counted, its worst case is: {why}", file=sys.stderr, flush=True)
+        return None
+
+    def lapse(self, now: datetime) -> None:
+        """Counts each hold as old as LAPSE as spent at its worst case, with a line that says it lapsed: no request
+        holds it any more, and its request may have reached Vertex AI."""
+        start = (now - timedelta(seconds=LAPSE)).astimezone(UTC).isoformat(timespec="seconds")
+        for name, hold in self.store.query("holds", "LESS_THAN_OR_EQUAL", start):
+            line = {k: v for k, v in hold.items() if k not in ("day", "month")} | {"status": 0, "lapsed": True}
+            self.store.commit(self.count(name, hold["day"], hold["month"], hold["kr"], hold["kr"], line))
 
     def refuse(self, why: str, line: dict) -> Reply:
         try:
@@ -383,7 +427,7 @@ class Gateway:
         limit = self.limits(bool(d.get("raised")))
         runs: dict[str, dict[str, list]] = {}     # run -> step -> [asked, refused, kronor], in the order first seen
         since = (now - timedelta(minutes=15)).astimezone(UTC).isoformat(timespec="seconds")
-        for x in sorted(self.store.since("lines", since), key=lambda x: x.get("at", "")):
+        for _, x in sorted(self.store.query("lines", "GREATER_THAN_OR_EQUAL", since), key=lambda x: x[1].get("at", "")):
             s = runs.setdefault(x.get("run", ""), {}).setdefault(x.get("step", ""), [0, 0, 0.0])
             s[1 if x.get("refused") else 0] += 1
             s[2] += x.get("kr", 0.0)
@@ -397,7 +441,7 @@ class Gateway:
             return (f"<h2>{name}</h2><p class=big>{kronor(spent)} <span>of {kronor(lim)}</span></p>"
                     f"<meter min=0 max={lim} high={TOLD_AT * lim} value={spent}></meter>")
 
-        held = d.get("used", 0.0) - d.get("spent", 0.0)
+        held = d.get("held", 0.0)
 
         raise_form = ("<p>Today's limit is raised once.</p>" if d.get("raised") else
                       f"<form method=post action=/raise><button>Raise today's limit by {kronor(self.step)}</button>"

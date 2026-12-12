@@ -37,6 +37,8 @@ class Cloud:
         self.model = model
         self.tokens: Callable[[dict], int] = lambda counted: len(json.dumps(counted.get("contents"))) // 4
         self.docs: dict[str, dict] = {}      # Firestore: document name -> fields as Firestore values
+        self.times: dict[str, str] = {}      # Firestore: document name -> the time a commit last changed it
+        self.commits = 0
         self.told: list[dict] = []           # the inputs of each workflow GitHub was asked to dispatch
         self.objects: dict[str, bytes] = {}  # Cloud Storage: <bucket>/<object> -> its bytes
         self.asked: list[dict] = []          # each generateContent body as Vertex AI got it
@@ -64,15 +66,17 @@ class Cloud:
             if path.endswith(":commit"):
                 return self.commit(json.loads(body or b"{}")["writes"])
             if path.endswith(":runQuery"):
-                f = json.loads(body or b"{}")["structuredQuery"]["where"]["fieldFilter"]
-                coll = json.loads(body or b"{}")["structuredQuery"]["from"][0]["collectionId"]
+                q = json.loads(body or b"{}")["structuredQuery"]
+                f, coll = q["where"]["fieldFilter"], q["from"][0]["collectionId"]
+                field, value = f["field"]["fieldPath"], f["value"]["stringValue"]
+                within = {"GREATER_THAN_OR_EQUAL": str.__ge__, "LESS_THAN_OR_EQUAL": str.__le__}[f["op"]]
                 root = name.removesuffix(":runQuery")
-                found = [{"document": {"name": n, "fields": d}} for n, d in self.docs.items()
-                         if n.startswith(f"{root}/{coll}/") and d.get("at", {}).get("stringValue", "")
-                         >= f["value"]["stringValue"]]
+                found = [{"document": {"name": n, "fields": d, "updateTime": self.times[n]}}
+                         for n, d in self.docs.items()
+                         if n.startswith(f"{root}/{coll}/") and field in d and within(d[field]["stringValue"], value)]
                 return 200, found or [{"readTime": "now"}]
             if name in self.docs:
-                return 200, {"name": name, "fields": self.docs[name]}
+                return 200, {"name": name, "fields": self.docs[name], "updateTime": self.times[name]}
             return 404, {"error": {"code": 404, "status": "NOT_FOUND"}}
 
     def storage(self, method: str, url: str, body: bytes) -> tuple[int, dict | bytes]:
@@ -110,16 +114,28 @@ class Cloud:
         return ""
 
     def commit(self, writes: list[dict]) -> tuple[int, dict]:
+        """Every write's precondition is checked before any write is applied, and a failed one fails the whole commit
+        with the status the Firestore emulator gives it. A document's update time moves only when a write changes it."""
         for w in writes:
-            if w.get("currentDocument", {}).get("exists") is False and w["update"]["name"] in self.docs:
+            name, pre = w.get("delete") or w["update"]["name"], w.get("currentDocument", {})
+            if pre.get("exists") is False and name in self.docs:
                 return 409, {"error": {"code": 409, "status": "ALREADY_EXISTS"}}
+            if pre.get("exists") is True and name not in self.docs:
+                return 404, {"error": {"code": 404, "status": "NOT_FOUND"}}
+            if "updateTime" in pre and self.times.get(name) != pre["updateTime"]:
+                return 400, {"error": {"code": 400, "status": "FAILED_PRECONDITION"}}
+        self.commits += 1
+        now = f"2026-01-01T00:00:00.{self.commits:06d}Z"
         results = []
         for w in writes:
             if "delete" in w:
                 self.docs.pop(w["delete"], None)
+                self.times.pop(w["delete"], None)
                 results.append({})
                 continue
-            doc = self.docs.setdefault(w["update"]["name"], {})
+            name = w["update"]["name"]
+            before = json.dumps(self.docs.get(name), sort_keys=True)
+            doc = self.docs.setdefault(name, {})
             fields = w["update"].get("fields", {})
             if "updateMask" in w:
                 for f in w["updateMask"]["fieldPaths"]:
@@ -134,7 +150,9 @@ class Cloud:
                 doc[t["fieldPath"]] = {"doubleValue": float(next(iter(old.values())))
                                        + t["increment"]["doubleValue"]}
                 done.append(doc[t["fieldPath"]])
-            results.append({"transformResults": done} if done else {})
+            if json.dumps(doc, sort_keys=True) != before:
+                self.times[name] = now
+            results.append({"updateTime": self.times[name]} | ({"transformResults": done} if done else {}))
         return 200, {"writeResults": results}
 
     def urlopen(self, req: urllib.request.Request, timeout: float | None = None):

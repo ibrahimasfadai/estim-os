@@ -247,7 +247,7 @@ def test_requests_held_back_only_by_each_others_holds_all_get_through_and_nobody
     d = gateway(day=2.5)
     got = side_by_side(cloud, d, monkeypatch, 4)
     assert all(isinstance(g, dict) for g in got) and len(got) == 4 and cloud.told == []
-    assert kept(cloud)["spent"] == pytest.approx(WORST) == kept(cloud)["used"]      # four answers of a quarter
+    assert kept(cloud)["spent"] == pytest.approx(WORST) == pytest.approx(counted(cloud))   # four answers of a quarter
     assert not any(kept(cloud, n).get("refused") for n in cloud.docs if "/lines/" in n)
 
 
@@ -259,15 +259,25 @@ def test_a_request_that_cannot_fit_beside_what_is_spent_is_refused_and_the_limit
     got = side_by_side(cloud, gateway(day=2.4), monkeypatch, 3)
     assert sum(isinstance(g, dict) for g in got) == 2
     assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
-    assert kept(cloud)["spent"] == pytest.approx(2 * WORST) and kept(cloud)["used"] == pytest.approx(2 * WORST)
+    assert kept(cloud)["spent"] == pytest.approx(2 * WORST) == pytest.approx(counted(cloud))
     assert sorted(t["level"] for t in cloud.told) == ["day-100", "day-80"]
 
 
 def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(cloud, monkeypatch):
     """The AI gateway's wait is a plain 429 with Retry-After and no number but that. The reader waits it out without
-    counting tries, gets through when the room is free, and stops when a stuck hold never frees it."""
-    d = gateway(day=1.5)
-    d.store.add({"days/2026-12-12": {"used": WORST}})                     # a request under way
+    counting tries, gets through when the request under way is answered, and stops when a hold never frees."""
+    d, inside, release, answer = gateway(day=1.6), threading.Event(), threading.Event(), cloud.model
+
+    def under_way(body):
+        inside.set()
+        release.wait(5)
+        return answer(body)
+
+    cloud.model = under_way
+    first = threading.Thread(target=ask, args=(d,), kwargs={"step": "under way"})
+    first.start()
+    inside.wait(5)
+    cloud.model = answer
     status, headers, said = ask(d)
     assert status == 429 and "X-AI-Gateway" not in headers and headers["Retry-After"] == str(serve.WAIT)
     assert not any(ch.isdigit() for ch in said.decode()) and cloud.told == []
@@ -275,12 +285,13 @@ def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(clo
 
     def wait(seconds):
         slept.append(seconds)
-        if len(slept) == read.TRIES + 2:                                   # more waits than tries, then it ends
-            d.store.add({"days/2026-12-12": {"used": -WORST}})
+        if len(slept) == read.TRIES + 2:                 # more waits than tries, then the request under way is answered
+            release.set()
+            first.join()
 
     vertex, sent = reader(cloud, d, monkeypatch, wait)
     assert vertex.post(BODY, "frame")["usageMetadata"] == usage(100) and len(sent) == read.TRIES + 3
-    d.store.add({"days/2026-12-12": {"used": WORST}})                     # stuck: its request never ends
+    dead_hold(cloud, d)                                  # the gateway's clock stands still, so it never lapses
     slept.clear()
 
     def endless(seconds):
@@ -392,6 +403,21 @@ def test_side_by_side_requests_still_cannot_both_pass_a_limit_when_they_find_a_l
     assert kept(cloud)["spent"] == pytest.approx(WORST + 3 * WORST / 4) == pytest.approx(counted(cloud))
 
 
+def test_requests_side_by_side_that_all_fit_are_all_answered_while_firestore_takes_its_time(cloud, monkeypatch):
+    """Sixteen requests at once, with room for all. Firestore takes a moment per call, so a request's try to hold fails
+    whenever another request's hold or count is written between its read and its write; it reads again until it holds,
+    and none is told to wait."""
+    handle = cloud.handle
+    monkeypatch.setattr(cloud, "handle", lambda method, url, body: PAUSE(0.002) or handle(method, url, body))
+    d, got = gateway(day=100), []
+    threads = [threading.Thread(target=lambda: got.append(ask(d)[0])) for _ in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert got == [200] * 16 and kept(cloud)["spent"] == pytest.approx(4 * WORST) == pytest.approx(counted(cloud))
+
+
 def test_each_kind_of_token_is_counted_at_its_own_price(cloud):
     """Of the prompt, the cached part is priced as cached input and the rest as input; the answer and the thinking
     are priced as output. The request's line keeps the tokens by kind."""
@@ -399,7 +425,7 @@ def test_each_kind_of_token_is_counted_at_its_own_price(cloud):
     status, _, _ = ask(gateway())
     assert status == 200
     real = RATE * (400 * PRICE["input"] + 600 * PRICE["cached_input"] + 400 * PRICE["output"]) / 1e6
-    assert kept(cloud)["spent"] == pytest.approx(real) and kept(cloud)["used"] == pytest.approx(real)
+    assert kept(cloud)["spent"] == pytest.approx(real) == pytest.approx(counted(cloud))
     [line] = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
     assert {k: line[k] for k in ("input", "cached", "answer", "thinking")} == {
         "input": 400, "cached": 600, "answer": 100, "thinking": 300}
@@ -490,7 +516,7 @@ def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud)
     """The hold counts the request's own maxOutputTokens, and the model's largest answer when it names none."""
     seen = []
     answer = cloud.model
-    cloud.model = lambda body: seen.append(kept(cloud)["used"] - kept(cloud).get("spent", 0.0)) or answer(body)
+    cloud.model = lambda body: seen.append(kept(cloud)["held"]) or answer(body)
     d = gateway(day=100)
     ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": 3 * MOST}})
     ask(d, body={"contents": BODY["contents"]})
@@ -506,7 +532,7 @@ def test_no_answer_from_google_keeps_the_hold_counted(cloud):
     cloud.model = silent
     status, headers, _ = ask(gateway())
     assert status == 502 and "X-AI-Gateway" not in headers
-    assert kept(cloud)["spent"] == pytest.approx(WORST) and kept(cloud)["used"] == pytest.approx(WORST)
+    assert kept(cloud)["spent"] == pytest.approx(WORST) == pytest.approx(counted(cloud))
 
 
 def test_a_price_that_starts_later_is_not_used_before_it_starts():
@@ -525,7 +551,7 @@ def test_a_google_429_passes_through_unchanged_and_holds_nothing(cloud):
     cloud.model = lambda body: (429, busy)
     status, headers, got = ask(gateway())
     assert status == 429 and "X-AI-Gateway" not in headers and json.loads(got) == busy
-    assert kept(cloud)["used"] == pytest.approx(0) and kept(cloud)["spent"] == 0
+    assert counted(cloud) == pytest.approx(0) and kept(cloud)["spent"] == 0
 
 
 def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
@@ -661,10 +687,10 @@ def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_ins
         {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(p.read_bytes()).decode()}}
         for p in files.values()]}], "generationConfig": BODY["generationConfig"]}
 
-    def counted(body: dict, handed: dict[str, Path]) -> tuple:
+    def asked(body: dict, handed: dict[str, Path]) -> tuple:
         c, held = Cloud(), []
         answer = c.model
-        c.model = lambda b: held.append(kept(c)["used"]) or answer(b)
+        c.model = lambda b: held.append(kept(c)["held"]) or answer(b)
         monkeypatch.setattr(urllib.request, "urlopen", c.urlopen)
         d = gateway(day=1e6, month=1e6)
         for s, p in handed.items():
@@ -673,8 +699,8 @@ def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_ins
         [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
         return held, kept(c)["spent"], {k: line[k] for k in ("input", "cached", "answer", "thinking")}
 
-    by_name = counted(naming(files), files)
-    assert by_name == counted(inside, {}) and by_name[2]["input"] > 3000 * 4 // 3 // 4
+    by_name = asked(naming(files), files)
+    assert by_name == asked(inside, {}) and by_name[2]["input"] > 3000 * 4 // 3 // 4
 
 
 def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over_and_asks_again_once(

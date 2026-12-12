@@ -49,7 +49,9 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
    list (`arbete`, `material`, `villkor`, `annans`, `produktdata`, `ritningsnot`). A second request, given the list,
-   adds each contract term that is not yet a row of its own, also one addressed to the main contractor, as `villkor`.
+   adds each contract term that is not yet a row of its own, also one addressed to the main contractor, as `villkor`;
+   a term the tender itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a
+   term that needs an amount, percentage or date the tender gives nowhere.
    Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as `{nr, sec, name, krav}` where
    `krav` names the entries the post takes, so the parallel section requests cannot both write the same work. It also
    writes `aside`, `{id, why}` for each entry of work or material that no post takes. Then the posts of each section in

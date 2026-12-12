@@ -126,10 +126,11 @@ def tender(folder: Path, *sizes: int) -> dict[str, Path]:
     return files
 
 
-def naming(files: dict[str, Path]) -> dict:
-    """BODY with each of files named by its sha256, as the reader sends it."""
-    parts = BODY["contents"][0]["parts"] + [{"inline_data": {"mime_type": "application/pdf", "sha256": s}}
-                                            for s in files]
+def naming(files: dict[str, Path], types: tuple[str, ...] = ()) -> dict:
+    """BODY with each of files named by its sha256, as the reader sends it: of the types given, then PDFs."""
+    kinds = [*types, *["application/pdf"] * len(files)]
+    parts = BODY["contents"][0]["parts"] + [{"inline_data": {"mime_type": t, "sha256": s}}
+                                            for s, t in zip(files, kinds, strict=False)]
     return {"contents": [{"role": "user", "parts": parts}], "generationConfig": BODY["generationConfig"]}
 
 
@@ -451,6 +452,24 @@ def test_bytes_that_do_not_hash_to_their_name_are_refused(cloud):
     assert cloud.objects[f"b/{sha(one + other)}"] == one + other
 
 
+def test_a_name_that_is_not_a_sha256_is_refused_and_reaches_neither_the_bucket_nor_the_model(cloud, monkeypatch):
+    """A file is named by the sha256 of its bytes, 64 lowercase hex digits. Any other name, also one with a slash or a
+    query in it, is refused on each files route and in a request, and the AI gateway asks Cloud Storage nothing about
+    it."""
+    raw = b"a tender file"
+    s, d, asked = sha(raw), gateway(), []
+    assert file_route(d, "PUT", s, raw)[0] == 201
+    call = d.bucket.call
+    monkeypatch.setattr(d.bucket, "call", lambda *a, **k: asked.append(a[:2]) or call(*a, **k))
+    names = [s.upper(), "g" * 64, s[:63], s + "0", f"../{s}", f"{s}/x", f"{s}%3Falt=media", f"{s}%2F..%2Fx"]
+    pieces = json.dumps({"pieces": [s, s]}).encode()
+    assert [file_route(d, m, n, raw if m == "PUT" else pieces)[0] for n in names for m in ("GET", "PUT", "POST")] == [
+        404] * 3 * len(names)
+    named = [*names, f"{s}?alt=media", f"{s}&name=x"]
+    assert [ask(d, body=naming({n: Path()}))[0] for n in named] == [400] * len(named)
+    assert asked == [] and cloud.asked == [] and kept(cloud) == {}
+
+
 def test_a_caller_without_the_token_can_neither_hand_over_nor_ask(cloud):
     """Without AI_GATEWAY_TOKEN, also with the page's key, a caller cannot ask whether the AI gateway has a file, hand
     one over, join pieces, or ask the model about a file it has."""
@@ -465,14 +484,14 @@ def test_a_caller_without_the_token_can_neither_hand_over_nor_ask(cloud):
 
 
 def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_bytes(cloud, monkeypatch, tmp_path):
-    """Vertex AI gets each file as a Cloud Storage reference to the bucket, in the place the request names it, and none
-    of its bytes."""
-    files = tender(tmp_path, 3000, 4000)
+    """Vertex AI gets each file, a PDF and a picture, as a Cloud Storage reference to the bucket with the file's own
+    type, in the place the request names it, and none of its bytes."""
+    files, types = tender(tmp_path, 3000, 4000), ("application/pdf", "image/webp")
     vertex, _ = reader(cloud, gateway(), monkeypatch, PAUSE, files)
-    vertex.post(naming(files), "krav")
+    vertex.post(naming(files, types), "krav")
     [asked] = cloud.asked
     assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
-        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{s}"}} for s in files]
+        {"fileData": {"mimeType": t, "fileUri": f"gs://b/{s}"}} for s, t in zip(files, types, strict=True)]
     assert not any(base64.b64encode(p.read_bytes()).decode()[:100] in json.dumps(asked) for p in files.values())
 
 
@@ -506,17 +525,18 @@ def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over
     reader hands those over and asks again. When the bucket's 7-day rule has deleted every file, a reading continued
     later does the same. When a file is still missing after it was handed over, the reader asks again once and stops
     with the AI gateway's words."""
-    files = tender(tmp_path, 100, 200)
-    a, b = files
+    files = tender(tmp_path, 100, 200, 300)
+    a, b, c = files
     d = gateway()
     file_route(d, "PUT", a, files[a].read_bytes())
     status, headers, said = ask(d, body=naming(files))
-    assert status == 409 and headers["X-AI-Gateway"] == "missing" and b in said.decode() and a not in said.decode()
+    assert status == 409 and headers["X-AI-Gateway"] == "missing"
+    assert b in said.decode() and c in said.decode() and a not in said.decode()
     assert kept(cloud) == {} and cloud.asked == []
     vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
     vertex.post(naming(files), "frame")
-    assert sent == ["frame", f"GET /files/{a}", f"GET /files/{b}", f"PUT /files/{b}", "frame"]
-    handed = ["posts-1", f"GET /files/{a}", f"PUT /files/{a}", f"GET /files/{b}", f"PUT /files/{b}", "posts-1"]
+    assert sent == ["frame", f"GET /files/{a}", *[f"{m} /files/{x}" for x in (b, c) for m in ("GET", "PUT")], "frame"]
+    handed = ["posts-1", *[f"{m} /files/{x}" for x in files for m in ("GET", "PUT")], "posts-1"]
     cloud.objects.clear()
     sent.clear()
     vertex.post(naming(files), "posts-1")
@@ -532,10 +552,12 @@ def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over
 def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, monkeypatch, tmp_path):
     """Cloud Run takes 32 MiB a request. The tender whose requests carried 71.3 MiB of base64 got HTTP 413. Its 53.5 MiB
     of files, one of them 20 MiB, now go in requests that each name every file and stay under 1 MiB; each file is
-    handed over once, at most PIECE bytes a request, and the AI gateway joins the larger one from its pieces."""
-    sizes = [20 * 2 ** 20] + [int(33.5 * 2 ** 20) // 30] * 30
+    handed over once, at most PIECE bytes a request, and the AI gateway joins the larger one from its pieces in
+    order."""
+    big = b"".join(bytes([k]) * 2 ** 20 for k in range(20))          # each MiB its own byte, so its pieces differ
+    sizes = [len(big)] + [int(33.5 * 2 ** 20) // 30] * 30
     for i, n in enumerate(sizes):
-        (tmp_path / f"D{i + 1}.pdf").write_bytes(bytes([i]) * n)
+        (tmp_path / f"D{i + 1}.pdf").write_bytes(big if i == 0 else bytes([i]) * n)
     intake = {"files": [{"id": f"D{i + 1}", "name": f"D{i + 1}.pdf", "kind": "pdf", "pages": [{"p": 1, "text": "sida"}],
                          "path": str(tmp_path / f"D{i + 1}.pdf")} for i in range(len(sizes))]}
     assert 4 * sum(sizes) / 3 >= 71.3 * 2 ** 20
@@ -549,4 +571,4 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
     assert max(n for _, _, n in seen) <= read.PIECE <= 32 * 2 ** 20 // 2
     assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
     assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
-    assert sorted(len(v) for v in cloud.objects.values())[-1] == sizes[0]
+    assert cloud.objects[f"b/{sha(big)}"] == big

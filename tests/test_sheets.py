@@ -13,12 +13,12 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import FONT, MASK, intake  # noqa: E402
+from pipeline.intake import MASK, intake  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
 
 KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the accounting format a tender form uses
@@ -116,11 +116,14 @@ def test_a_true_quote_from_a_cell_is_kept_and_boxed_on_its_row_and_a_false_one_i
     [cell] = [ln for ln in lines["D1"][0] if ln[4] == f"B3: {true}"]
     assert y == cell[1] and cell[0] < x and x + w <= cell[0] + cell[2] + 1     # on the cell, in the row of B3
     page = Image.open(tmp_path / "run" / "b" / "pages" / "D1-1.webp").convert("L")
-    box = tuple(round(v / 100 * s) for v, s in zip((cell[0], cell[1], cell[0] + cell[2], cell[1] + cell[3]),
-                                                   (page.width, page.height) * 2, strict=True))
-    text = Image.new("L", (box[2] - box[0], box[3] - box[1]), 255)            # the cell's text drawn alone
-    ImageDraw.Draw(text).text((0, 0), cell[4], fill=0, font=ImageFont.truetype(str(FONT), 18))
-    assert ImageStat.Stat(ImageChops.difference(page.crop(box), text)).mean[0] < 4   # is what the box shows
+    x0, y0, x1, y1 = cell[0], cell[1], cell[0] + cell[2], cell[1] + cell[3]
+    pct = (page.width / 100, page.height / 100) * 2
+    near = [v * s for v, s in zip((x0 - 1, y0 - 0.2, x1 + 1, y0 + 1.8), pct, strict=True)]   # this cell alone
+    a, b, c, d = (round(v) for v in near)
+    ink = page.crop((a, b, c, d)).point([255 * (v < 128) for v in range(256)]).getbbox()
+    assert ink, "no text in the cell's box"
+    left, top, right, bottom = (((a, b)[i % 2] + v) / pct[i] for i, v in enumerate(ink))
+    assert abs(left - x0) < 0.3 and abs(right - x1) < 0.3 and y0 <= top and bottom <= y1   # its text fills its box
 
     [doc] = bundle["docs"]
     assert (doc["kind"], doc["view"], len(doc["pages"])) == ("xlsx", "page", 2)

@@ -311,19 +311,22 @@ def hours(posts):
 
 def _docs(intake, model_docs):
     """One Doc per readable file: what code knows (kind, file, page count, view) from intake, the rest from the
-    model's entry with the same id."""
-    by_id = {d.get("id"): d for d in model_docs if isinstance(d, dict)}
+    model's first entry with the same id, and each page's summary from the entry that names its page number. A
+    document whose pages were summarised by two requests has an entry from each."""
+    entries = [d for d in model_docs if isinstance(d, dict)]
     out = []
     for f in intake["files"]:
         if f["kind"] not in ("pdf", "docx"):
             continue
-        m = by_id.get(f["id"], {})
-        summaries = [p.get("summary", "") if isinstance(p, dict) else "" for p in m.get("pages") or []]
+        mine = [d for d in entries if d.get("id") == f["id"]]
+        m = mine[0] if mine else {}
+        summaries = {p.get("p"): p.get("summary", "") for d in mine for p in d.get("pages") or []
+                     if isinstance(p, dict)}
         doc = {"id": f["id"], "name": m.get("name") or f["name"].rsplit("/", 1)[-1], "short": m.get("short") or f["id"],
                "group": m.get("group") or "Övriga", "type": m.get("type") or "", "file": f["name"].rsplit("/", 1)[-1],
                "kind": f["kind"], "view": "page", "relevant": m.get("relevant", True),
                "pages": [{"status": "read" if p["text"].strip() else "none",
-                          "summary": summaries[i] if i < len(summaries) else ""} for i, p in enumerate(f["pages"])]}
+                          "summary": summaries.get(p["p"], "")} for p in f["pages"]]}
         if isinstance(m.get("sheet"), dict):
             doc["sheet"] = m["sheet"]
         out.append(doc)

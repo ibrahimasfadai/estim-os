@@ -1,8 +1,11 @@
 """One tender, end to end: answer-key guard, intake, read, check -> runs/<slug>/<run_id>/ (see pipeline/README.md).
 
-Run: .venv/bin/python -I pipeline/run.py <tender dir> <slug> [--run-id ID] [--fresh] [--mask-amounts]
-Without --run-id a new run starts. With it, the run continues where it stopped: intake and every step whose call
-record exists are reused, so rerunning a finished run makes no model request and writes the same bundle.json.
+Run: .venv/bin/python -I pipeline/run.py <tender dir> <slug> [--run-id ID | --from RUN] [--plan | --only STEP]
+     [--fresh] [--mask-amounts]
+Without --run-id or --from a new run starts. With --run-id the run continues: intake and every step whose request is
+the one its record holds are kept, so rerunning a finished run with unchanged code makes no model request and writes
+the same bundle.json. --from starts a new run as a copy of a stored one. --plan says which steps would be asked and
+asks nothing. --only asks one step and builds no result.
 """
 import argparse
 import shutil
@@ -17,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from pipeline import data_dir, load, save  # noqa: E402
 from pipeline.check import build  # noqa: E402
 from pipeline.intake import READ, guard, intake, summary  # noqa: E402
-from pipeline.read import Reader, Stop, read  # noqa: E402
+from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
 
 
 def now() -> str:
@@ -30,6 +33,13 @@ def main(argv=None) -> Path:
     ap.add_argument("tender", type=Path, help="the tender folder as received")
     ap.add_argument("slug", help="the project slug; the bundle's meta.id")
     ap.add_argument("--run-id", help="continue or rerun this run instead of starting a new one")
+    ap.add_argument("--from", dest="source", type=Path, metavar="RUN",
+                    help="start the run as a copy of this stored run folder; the source is not changed")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true", help="print each step that would be asked and the first part of "
+                      "its request that differs from the stored one; ask nothing and write nothing")
+    mode.add_argument("--only", metavar="STEP", help="ask this one step when its request differs, keep its answer in "
+                      "calls/ (the old record moves aside) and stop: no result is built")
     ap.add_argument("--fresh", action="store_true", help="redo intake and ask every step again (old records are "
                     "moved to calls-<time>/)")
     ap.add_argument("--mask-amounts", action="store_true",
@@ -40,15 +50,29 @@ def main(argv=None) -> Path:
     ap.add_argument("--keys", type=Path, default=data / "MANIFEST.json",
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
     ap.add_argument("--runs", type=Path, default=data / "runs")
-    ap.add_argument("--budget-usd", type=float, default=float("inf"),
-                    help="optional cap: no new request once the ledger <runs>/spend.jsonl holds this much")
     a = ap.parse_args(argv)
     t0 = time.time()
     tender = a.tender.expanduser().resolve()
     guard(tender, a.keys.expanduser())
+    source = a.source.expanduser().resolve() if a.source else None
+    settings = {"tender": str(tender), "model": a.model, "thinking": a.thinking, "mask_amounts": a.mask_amounts}
+    if (a.plan or a.only) and not (source or a.run_id):
+        raise SystemExit(f"--{'plan' if a.plan else 'only'} needs a stored run: pass --run-id or --from")
+    if source and not (source / "run.json").is_file():
+        raise SystemExit(f"refused: {source} is not a run folder (it has no run.json)")
+    if source and (made := load(source / "run.json")["settings"]) != settings:
+        raise SystemExit(f"refused: {source} was made with {made}; pass the same flags")
+    if a.plan:
+        return plan(source or a.runs / a.slug / a.run_id, settings, a.fresh)
     run_id = a.run_id or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     run = a.runs / a.slug / run_id
-    settings = {"tender": str(tender), "model": a.model, "thinking": a.thinking, "mask_amounts": a.mask_amounts}
+    if source:
+        if run.exists():
+            raise SystemExit(f"refused: {run} exists; --from starts a new run")
+        shutil.copytree(source, run)
+        meta = load(run / "run.json")
+        save(run / "run.json", {**meta, "run_id": run_id, "from": str(source)})
+        print(f"copied {source} to {run}", flush=True)
     if (run / "run.json").is_file():
         meta = load(run / "run.json")
         if meta["settings"] != settings:
@@ -58,12 +82,12 @@ def main(argv=None) -> Path:
         meta = {"slug": a.slug, "run_id": run_id, "created": now(), "settings": settings, "invocations": []}
         save(run / "run.json", meta)
     if a.fresh and (run / "calls").is_dir():
-        shutil.move(run / "calls", run / f"calls-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}")
+        shutil.move(run / "calls", aside(run))
     did_intake = a.fresh or not (run / "intake.json").is_file()
     data = intake(tender, run, a.mask_amounts) if did_intake else load(run / "intake.json")
     if did_intake:
         print(summary(data), flush=True)
-    reader = Reader(run, data, a.model, a.thinking, a.fresh, a.runs / "spend.jsonl", a.budget_usd)
+    reader = Reader(run, data, a.model, a.thinking, only=a.only)
 
     def log_invocation(outcome):
         meta["invocations"].append({"started": datetime.fromtimestamp(t0, UTC).isoformat(timespec="seconds"),
@@ -73,25 +97,52 @@ def main(argv=None) -> Path:
 
     try:
         draft = read(reader)
+    except Only as e:
+        log_invocation(f"only {e}")
+        print(f"only {e}" + (f"\nno result was built: continue with --run-id {run_id} to ask the steps that take "
+                             "its answer" if reader.live else ""), flush=True)
+        return run
     except Stop as e:
         log_invocation(f"stopped: {e}")
         raise SystemExit(f"stopped: {e}\nrerun with --run-id {run_id} to continue") from None
+    if a.only:
+        log_invocation(f"only {a.only}: no such step")
+        raise SystemExit(f"--only {a.only}: this reading has no such step; its steps are "
+                         + ", ".join(step_of(name) for name in records(run)))
+    reader.put_aside_unused()
     lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json")
              for f in data["files"] if f["kind"] in READ}
     bundle, checked = build(draft, data, lines, a.slug, meta["created"])
     save(run / "bundle.json", bundle)
     log_invocation("done")
-    calls = [load(p) for p in sorted((run / "calls").glob("*.json"))]
+    calls = [load(run / "calls" / name) for name in records(run)]
     report = {"slug": a.slug, "run_id": run_id, "model": a.model, "thinking": a.thinking,
               "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
-              "requests": len(calls), "usd": round(sum(c["usd"] for c in calls), 4),
+              "requests": len(calls), "calls": records(run),
               "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output")}, **checked}
     save(run / "report.json", report)
     q = report["quotes"]
     print(f"done: {run}\n  this invocation: {reader.live} requests, {time.time() - t0:.0f} s"
-          f"\n  run: {report['requests']} requests, {report['usd']:.2f} USD, wall {report['wall_seconds']:.0f} s; "
+          f"\n  run: {report['requests']} requests, wall {report['wall_seconds']:.0f} s; "
           f"quotes verified {q['verified']}, moved {q['moved']}, dropped {q['dropped']}; "
           f"{report['posts']} posts, {report['hours']} h", flush=True)
+    return run
+
+
+def plan(run: Path, settings: dict, fresh: bool) -> Path:
+    """Print each step a continued run would ask and why, from its stored intake and records; write nothing."""
+    if not (run / "run.json").is_file():
+        raise SystemExit(f"--plan: {run} is not a run folder (it has no run.json)")
+    if (made := load(run / "run.json")["settings"]) != settings:
+        raise SystemExit(f"refused: {run} was made with {made}; pass the same flags")
+    if fresh or not (run / "intake.json").is_file():
+        print(f"{run}: intake and every step are asked: " + ("--fresh" if fresh else "it has no intake.json"))
+        return run
+    reader = Reader(run, load(run / "intake.json"), settings["model"], settings["thinking"], plan=True)
+    read(reader)
+    lines = [line for _, line in sorted(reader.planned)]
+    print("\n".join([f"{run}: {len(lines)} steps would be asked", *lines]) if lines else
+          f"{run}: nothing is asked; every step's request is the one its record holds", flush=True)
     return run
 
 

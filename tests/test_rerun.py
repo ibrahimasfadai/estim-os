@@ -1,12 +1,13 @@
-"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the
-tender asks first and builds the calculation from it. Vertex AI and gcloud are faked at their edges, so the tests
-spend nothing: urlopen answers with canned JSON, and gcloud is a script on PATH that prints a new
-token each time it is called. ESTIM_DATA points at a scratch folder without a manifest, so the runs also show the
-defaults: runs/ and .env come from there."""
+"""A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the tender
+asks first and builds the calculation from it. The AI gateway (ai_gateway/) is faked at its edge, so the tests spend
+nothing: urlopen answers with canned JSON. ESTIM_DATA points at a scratch folder without a manifest, so the runs also
+show the defaults: runs/ and .env come from there."""
 import email.message
 import hashlib
 import io
 import json
+import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -18,6 +19,7 @@ from docx import Document
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from eval import scorecard  # noqa: E402
 from pipeline import read, run  # noqa: E402
 
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",
@@ -55,10 +57,10 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
            "form": ('{"form": [...]}', {"form": []}),
            "docs": ("för dessa sidor", summaries)}
-URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-file/locations/eu/publishers/google/"
-       "models/gemini-4-neon:generateContent")
-# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
-# byte of the body; changing what a request asks changes its hash here.
+URL = "https://ai-gateway.test/generate/gemini-4-neon"
+TOKEN = "gateway-token-from-env-file"
+# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the AI gateway must not change
+# one byte of the body; changing what a request asks changes its hash here.
 WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba841",
         "villkor": "29acb023927d5f21d844229521d3f91e620abc9531cc1a2cf419ac3a0903ac37",
         "frame": "7d597ff8f727c46cab292e0410e6970b9466f5534656c267f553c6b2501cac41",
@@ -68,11 +70,13 @@ WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba84
         "form": "58a1b0d166f50012b2fe55479663231e3f539f6d91d4baf6467cd641b1b699f7",
         "docs": "a713a221cfd82ca7c06d4b6cd55235cf3d494d237d23ef006778c54ef08a8f1a"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
+TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
         '"status": "RESOURCE_EXHAUSTED"}}')
 BUSY_42S = ('{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [{"@type": '
             '"type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "42s"}]}}')
-GCLOUD = '#!/bin/sh\nn=0; [ -f "$0.n" ] && read n < "$0.n"; n=$((n+1)); echo $n > "$0.n"; echo "ya29.fake-$n"\n'
+REFUSED = ("Model requests are closed for today. Stop the work that needs the model now. Do not try again, do not "
+           "wait for the AI gateway to open, and do not look for another way to reach the model.")
 
 
 def pdf(lines) -> bytes:
@@ -93,26 +97,26 @@ def pdf(lines) -> bytes:
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
-def http_error(code: int, body: str) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(URL, code, "error", email.message.Message(), io.BytesIO(body.encode()))
+def http_error(code: int, body: str, **headers: str) -> urllib.error.HTTPError:
+    message = email.message.Message()
+    for k, v in headers.items():
+        message[k] = v
+    return urllib.error.HTTPError(URL, code, "error", message, io.BytesIO(body.encode()))
 
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """The invented tender, $ESTIM_DATA with .env, a fake gcloud alone on PATH, and a fake Vertex AI. `sent` lists
-    each request as (step, token, sha256 of the wire bytes); `texts` keeps the parts of each step's request after
-    the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
+    """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
+    sha256 of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request
+    after the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
     or None. A wait is recorded in `slept` instead of slept."""
-    data, bin_, tender = tmp_path / "data", tmp_path / "bin", tmp_path / "tender"
-    for d in (data, bin_, tender):
+    data, tender = tmp_path / "data", tmp_path / "tender"
+    for d in (data, tender):
         d.mkdir()
-    (data / ".env").write_text("GOOGLE_CLOUD_PROJECT=project-from-env-file\nGOOGLE_CLOUD_LOCATION=eu\n")
+    (data / ".env").write_text(f"AI_GATEWAY_URL=https://ai-gateway.test/\nAI_GATEWAY_TOKEN={TOKEN}\n")
     monkeypatch.setenv("ESTIM_DATA", str(data))
-    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
-    monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
-    (bin_ / "gcloud").write_text(GCLOUD)
-    (bin_ / "gcloud").chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_))
+    monkeypatch.delenv("AI_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("AI_GATEWAY_TOKEN", raising=False)
     doc = Document()
     doc.add_paragraph("Arbetet omfattar komplett installation av 14 st Hager Witty Pro laddboxar (11 kW, 3-fas) "
                       "till ett pris av 12 500 kr per plats. Entreprenören ska även installera lastbalansering. "
@@ -120,8 +124,8 @@ def world(tmp_path, monkeypatch):
     doc.add_paragraph("Garantitiden är fem år.")
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
-    w: dict[str, Any] = {"data": data, "gcloud": bin_ / "gcloud", "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "texts": {}, "slept": [], "fail": lambda n: None}
+    w: dict[str, Any] = {"data": data, "args": [str(tender), "brf-test", "--mask-amounts"],
+                         "sent": [], "named": [], "texts": {}, "slept": [], "fail": lambda n: None}
 
     def urlopen(req, timeout):
         assert req.full_url == URL
@@ -129,6 +133,7 @@ def world(tmp_path, monkeypatch):
         step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in parts[-1]["text"])
         answer = answer(parts[-1]["text"]) if callable(answer) else answer
         w["texts"][step] = [p.get("text") for p in parts[-2:]]
+        w["named"].append((req.get_header("X-run"), req.get_header("X-step")))
         token = (req.get_header("Authorization") or "").removeprefix("Bearer ")
         w["sent"].append((step, token, hashlib.sha256(req.data).hexdigest()))
         if error := w["fail"](len(w["sent"])):
@@ -144,13 +149,14 @@ def world(tmp_path, monkeypatch):
 
 
 def leaks(data: Path) -> list:
-    return [p for p in data.rglob("*") if p.is_file() and b"ya29.fake" in p.read_bytes()]
+    return [p for p in data.rglob("*") if p.is_file() and p.name != ".env" and TOKEN.encode() in p.read_bytes()]
 
 
 def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     """The list is asked first, then the contract terms it lacks, and the frame is asked with both, numbered. An entry
     no post takes is open, one a post takes is not, one the frame set aside keeps its reason, and a term is not open.
-    Rerunning a finished run makes no model request and writes a byte-identical bundle.json."""
+    Rerunning a finished run makes no model request and writes a byte-identical bundle.json. The reader counts no
+    money: the AI gateway does."""
     first = run.main(world["args"])
     assert first.parent == world["data"] / "runs" / "brf-test"
     assert "guard: nothing to check" in capsys.readouterr().out
@@ -170,6 +176,8 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
         "entries": 5, "taken": 1, "set_aside": 1, "open": 1}
     assert {json.loads(p.read_text())["version"] for p in (first / "calls").glob("*.json")} == {"gemini-4-neon"}
     assert b["anbud"]["sections"] == [] and report["form"] == {"fields": 0, "filled": 0, "dropped": 0}
+    assert "usd" not in report and not any("usd" in json.loads(p.read_text()) for p in (first / "calls").iterdir())
+    assert [p.name for p in (world["data"] / "runs").iterdir()] == ["brf-test"]
     second = run.main([*world["args"], "--run-id", first.name])
     assert second == first and len(world["sent"]) == 8
     assert (second / "bundle.json").read_bytes() == bundle
@@ -287,18 +295,37 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     assert (second / "bundle.json").read_bytes() == bundle
 
 
-def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
-    """The body on the wire is byte for byte the one this branch built before the door moved. One token serves the
-    run; a 401 fetches a new one. No token lands in a file of the run, the ledger or the output."""
+def test_body_is_as_before_the_gateway_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
+    """The body on the wire is byte for byte the one this branch built before the AI gateway moved. Every request
+    carries the AI gateway's token and names its run and step. No token lands in a file of the data home or the
+    output."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
     monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
-    world["fail"] = lambda n: http_error(401, '{"error": {"code": 401}}') if n == 1 else None
-    run.main(world["args"])
+    first = run.main(world["args"])
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
-    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 8
+    assert {token for _, token, _ in sent} == {TOKEN}
+    assert {r for r, _ in world["named"]} == {f"brf-test/{first.name}"}
+    assert sorted(s for _, s in world["named"]) == sorted(["krav", "villkor", "frame", "posts-1", "review-a",
+                                                           "review-b", "form", "docs-1"])
     out = capsys.readouterr()
-    assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
+    assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
+
+
+def test_the_ai_gateways_refusal_stops_the_run_at_once_and_it_continues_later(world, capsys):
+    """The AI gateway refuses the section request with its own 429. The run stops at once with the AI gateway's words,
+    tries nothing again and waits for nothing, and --run-id continues it once the AI gateway lets requests through."""
+    world["fail"] = lambda n: http_error(429, REFUSED, **{"X-AI-Gateway": "refused"}) if n == 4 else None
+    with pytest.raises(SystemExit) as stopped:
+        run.main(world["args"])
+    [stopped_run] = (world["data"] / "runs" / "brf-test").iterdir()
+    assert str(stopped.value) == f"stopped: {REFUSED}\nrerun with --run-id {stopped_run.name} to continue"
+    assert [step for step, _, _ in world["sent"]] == ["krav", "villkor", "frame", "posts"] and world["slept"] == []
+    world["fail"] = lambda n: None
+    run.main([*world["args"], "--run-id", stopped_run.name])
+    assert sorted(step for step, _, _ in world["sent"][4:]) == ["docs", "form", "posts", "review-a", "review-b"]
+    assert [i["outcome"] for i in json.loads((stopped_run / "run.json").read_text())["invocations"]] == [
+        f"stopped: {REFUSED}", "done"]
 
 
 def test_a_busy_vertex_is_waited_out(world):
@@ -311,10 +338,15 @@ def test_a_busy_vertex_is_waited_out(world):
 
 
 def test_a_token_refused_on_every_try_stops_the_run_and_it_continues(world):
-    """Vertex AI refuses the token on all TRIES tries of the section request, and each 401 fetches a new one. The run
-    stops with the plain message of any stop, and --run-id continues it without asking a step that has a record. Once
-    the last 401 ended the tries with no answer and the reading crashed on it."""
-    world["fail"] = lambda n: http_error(401, '{"error": {"code": 401}}') if 4 <= n < 4 + read.TRIES else None
+    """The AI gateway refuses the token on all TRIES tries of the section request, and the token in .env has changed
+    after each 401. The run stops with the plain message of any stop, and --run-id continues it without asking a step
+    that has a record. Once the last 401 ended the tries with no answer and the reading crashed on it."""
+    def refused(n):
+        if not 4 <= n < 4 + read.TRIES:
+            return None
+        (world["data"] / ".env").write_text(f"AI_GATEWAY_URL=https://ai-gateway.test/\nAI_GATEWAY_TOKEN={TOKEN}-{n}\n")
+        return http_error(401, '{"error": {"code": 401}}')
+    world["fail"] = refused
     with pytest.raises(SystemExit) as stopped:
         run.main(world["args"])
     [stopped_run] = (world["data"] / "runs" / "brf-test").iterdir()
@@ -339,22 +371,261 @@ def test_a_vertex_busy_on_every_try_stops_the_run(world):
     assert len(world["sent"]) == read.TRIES and len(world["slept"]) == read.TRIES - 1
 
 
-@pytest.mark.parametrize(("gcloud", "fail", "says"), [
-    (None, lambda n: None, "gcloud is not installed: install the Google Cloud CLI, then run `gcloud auth login`"),
-    ("#!/bin/sh\necho 'ERROR: You do not currently have an active account selected.' >&2\nexit 1\n", lambda n: None,
-     "gcloud gave no access token: run `gcloud auth login`"),
-    (GCLOUD, lambda n: http_error(400, '{"error": "bad request from ya29.fake-1"}') if n == 1 else None, "HTTP 400"),
-], ids=["no gcloud", "signed out", "an error echoes the token"])
-def test_door_failure_says_what_to_do(world, capsys, gcloud, fail, says):
-    """A missing gcloud or a signed-out account stops the run with one sentence that says what to run. An error
+@pytest.mark.parametrize(("env", "fail", "says"), [
+    ("AI_GATEWAY_TOKEN=x\n", lambda n: None, "no AI_GATEWAY_URL in the environment or "),
+    ("AI_GATEWAY_URL=https://ai-gateway.test\n", lambda n: None, "no AI_GATEWAY_TOKEN in the environment or "),
+    (None, lambda n: http_error(400, f'{{"error": "bad request from {TOKEN}"}}') if n == 1 else None, "HTTP 400"),
+], ids=["no gateway", "no token", "an error echoes the token"])
+def test_gateway_failure_says_what_to_do(world, capsys, env, fail, says):
+    """Without the AI gateway's address or token the run stops with one sentence that names what is missing. An error
     message that echoes the token is kept without it."""
-    if gcloud is None:
-        world["gcloud"].unlink()
-    else:
-        world["gcloud"].write_text(gcloud)
+    if env is not None:
+        (world["data"] / ".env").write_text(env)
     world["fail"] = fail
     with pytest.raises(SystemExit) as stopped:
         run.main(world["args"])
-    assert says in str(stopped.value) and "ya29.fake" not in str(stopped.value)
+    assert says in str(stopped.value) and TOKEN not in str(stopped.value)
     out = capsys.readouterr()
-    assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
+    assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
+
+
+def files(folder: Path) -> dict:
+    """{path: bytes} of every file under folder."""
+    return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def reword_frame(monkeypatch, aside=None):
+    """Change the frame's closing instruction; with aside, its answer sets aside those entries instead."""
+    monkeypatch.setattr(read, "FRAME", (read.FRAME[0], read.FRAME[1] + " Var noggrann."))
+    if aside is not None:
+        key, frame = ANSWERS["frame"]
+        monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "aside": aside}))
+
+
+def steps(world) -> list:
+    return sorted(step for step, _, _ in world["sent"])
+
+
+def test_a_changed_wording_asks_that_step_and_each_later_step_whose_request_changed(world, monkeypatch):
+    """With the frame's wording changed, continuing a finished run asks the frame. When its new answer differs, the
+    section and the two reviews, whose requests carry it, are asked too; when it is the same, nothing else is. The
+    list, the terms and the form, whose requests are as before, are never asked again."""
+    first = run.main(world["args"])
+    world["sent"].clear()
+    reword_frame(monkeypatch, aside=[])
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["frame", "posts", "review-a", "review-b"]
+    world["sent"].clear()
+    monkeypatch.setattr(read, "FRAME", (read.FRAME[0], read.FRAME[1] + " Var noggrann igen."))
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["frame"]
+
+
+def test_a_replaced_record_is_moved_aside_and_kept(world, monkeypatch):
+    """The record a new answer replaces is moved to calls-<time>/ as it was, never removed."""
+    first = run.main(world["args"])
+    before = (first / "calls" / "03-frame.json").read_bytes()
+    reword_frame(monkeypatch)
+    run.main([*world["args"], "--run-id", first.name])
+    [moved] = first.glob("calls-*")
+    assert [p.name for p in moved.iterdir()] == ["03-frame.json"]
+    assert (moved / "03-frame.json").read_bytes() == before
+    assert (first / "calls" / "03-frame.json").read_bytes() != before
+
+
+def test_a_record_written_before_requests_were_compared_is_kept_when_its_request_is_the_same(world):
+    """A record written before this change also holds what its request cost, and its report lists no records.
+    Continuing such a reading with unchanged code asks nothing and leaves the records as they were."""
+    first = run.main(world["args"])
+    for p in (first / "calls").glob("*.json"):
+        p.write_text(json.dumps({**json.loads(p.read_text()), "usd": 0.0123}, ensure_ascii=False, indent=1))
+    report = json.loads((first / "report.json").read_text())
+    (first / "report.json").write_text(json.dumps({k: v for k, v in report.items() if k != "calls"}))
+    old = files(first / "calls")
+    world["sent"].clear()
+    run.main([*world["args"], "--run-id", first.name])
+    assert world["sent"] == [] and files(first / "calls") == old
+
+
+def test_plan_asks_nothing_writes_nothing_and_names_the_step_and_the_part(world, monkeypatch, capsys):
+    """--plan on an unchanged reading says nothing is asked. With the frame's wording changed it names the frame and
+    the part of its request that differs, and each later step that takes its answer, and asks and writes nothing."""
+    first = run.main(world["args"])
+    world["sent"].clear()
+    before = files(world["data"])
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    assert "nothing is asked; every step's request is the one its record holds" in capsys.readouterr().out
+    reword_frame(monkeypatch)
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    out = capsys.readouterr().out.splitlines()
+    assert world["sent"] == [] and files(world["data"]) == before
+    assert out[2].startswith("frame: asked, the closing instruction from character ")
+    assert out[2].endswith(': stored "skrivs i nästa steg.", now "skrivs i nästa steg. Var noggrann."')
+    assert out[3:] == [f"{s}: asked when the new answer of frame differs from the stored one"
+                       for s in ("posts-1", "review-a", "review-b")]
+
+
+def test_from_copies_a_reading_and_leaves_its_source_byte_for_byte(world, monkeypatch, tmp_path):
+    """--from starts a run in --runs as a copy of a stored one and continues it there; the source is not changed."""
+    source = run.main(world["args"])
+    before = files(source)
+    world["sent"].clear()
+    reword_frame(monkeypatch)
+    copy = run.main([*world["args"], "--from", str(source), "--runs", str(tmp_path / "copies")])
+    assert copy.parent == tmp_path / "copies" / "brf-test" and steps(world) == ["frame"]
+    assert files(source) == before
+    assert json.loads((copy / "run.json").read_text())["from"] == str(source)
+    assert (copy / "bundle.json").is_file()
+
+
+def test_only_asks_one_step_and_leaves_the_result_the_report_and_the_other_records(world, monkeypatch, capsys):
+    """--only asks the one step whose wording changed, keeps its answer in calls/ and builds no result: the other
+    records, bundle.json and report.json are as they were, and the scorecard does not judge the run. --plan then names
+    the part of each later request that carries the new answer. Continuing the run asks those steps, once, and the run
+    is judged again."""
+    first = run.main(world["args"])
+    before = files(first)
+    world["sent"].clear()
+    reword_frame(monkeypatch, aside=[])
+    run.main([*world["args"], "--run-id", first.name, "--only", "frame"])
+    assert steps(world) == ["frame"]
+    after = files(first)
+    changed = {p.relative_to(first).as_posix() for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+    assert {"calls-" if c.startswith("calls-") else c for c in changed} == {
+        "calls/03-frame.json", "calls-", "run.json"}
+    assert scorecard.mixed(first) == "step frame was asked again after its result was built"
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    assert [line.split(", which carries ")[0] for line in capsys.readouterr().out.splitlines()[2:]] == [
+        "posts-1: asked, the part RAM", "review-a: asked, the part KALKYL", "review-b: asked, the part KALKYL"]
+    world["sent"].clear()
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["posts", "review-a", "review-b"] and scorecard.mixed(first) is None
+
+
+def test_only_asks_nothing_when_the_steps_request_is_unchanged(world, capsys):
+    """--only on a step whose request is the one its record holds asks nothing and changes no record."""
+    first = run.main(world["args"])
+    before = files(first)
+    world["sent"].clear()
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--only", "krav"])
+    assert world["sent"] == []
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "only krav: its request is the one its record holds, so nothing was asked")
+    after = files(first)
+    assert [p.name for p in before.keys() | after.keys() if before.get(p) != after.get(p)] == ["run.json"]
+
+
+def ask_terms_again(world, monkeypatch, first: Path, n: int, *quotes: str) -> None:
+    """--only villkor with its wording changed for the n-th time, the new answer's term quoting quotes."""
+    monkeypatch.setitem(ANSWERS, "villkor", (ANSWERS["villkor"][0], {"villkor": [
+        {**TERM, "refs": [{"d": "D1", "p": 1, "q": q} for q in quotes]}]}))
+    monkeypatch.setattr(read, "TERMS", (TERMS[0], TERMS[1] + " Var noggrann." * n))
+    run.main([*world["args"], "--run-id", first.name, "--only", "villkor"])
+
+
+def compare(world, first: Path) -> list:
+    """What eval/compare.py prints for the terms of first after the header, with one known miss of the tender, the
+    term's sentence, and one of another tender."""
+    (world["data"] / "eval").mkdir(exist_ok=True)
+    (world["data"] / "eval" / "misses.json").write_text(json.dumps([
+        {"id": "m1", "slug": "brf-test", "kind": "contract term", "where": [
+            {"file": "Beskrivning.docx", "p": 1, "q": "Garantitiden är fem år."}]},
+        {"id": "m2", "slug": "another tender", "kind": "contract term", "where": []}]))
+    out = subprocess.run([sys.executable, "-I", str(ROOT / "eval" / "compare.py"), str(first), "villkor"],
+                         capture_output=True, text=True, env={**os.environ, "ESTIM_DATA": str(world["data"])})
+    assert out.returncode == 0, out.stderr
+    return out.stdout.splitlines()[3:]
+
+
+def test_compare_says_which_answer_quotes_each_known_miss_and_how_many_quotes_fail(world, monkeypatch):
+    """After --only asks the terms again, eval/compare.py says for the tender's known miss whether the old and the new
+    answer quote its line, and how many quotes of each fail the quote check."""
+    first = run.main(world["args"])
+    ask_terms_again(world, monkeypatch, first, 1, "står inte där")
+    assert compare(world, first) == [
+        "  m1 (contract term): old quotes its line, new does not quote its line",
+        "  quotes that fail the check: old 0, new 1",
+        "  of 1 known misses of brf-test the new answer loses 1 and gains 0"]
+
+
+def test_compare_takes_the_answer_the_last_only_replaced(world, monkeypatch):
+    """Asked twice with --only, the terms have two records moved aside. eval/compare.py compares the answer in calls/
+    with the one the second --only replaced, the answer of the first, not with the reading's first answer."""
+    first = run.main(world["args"])
+    ask_terms_again(world, monkeypatch, first, 1, "står inte där")
+    ask_terms_again(world, monkeypatch, first, 2, "står inte där", "inte heller detta")
+    assert len(list(first.glob("calls-*"))) == 2
+    assert compare(world, first) == [
+        "  m1 (contract term): old does not quote its line, new does not quote its line",
+        "  quotes that fail the check: old 1, new 2",
+        "  of 1 known misses of brf-test the new answer loses 0 and gains 0"]
+
+
+def test_a_record_no_step_uses_any_more_is_moved_aside_so_the_result_comes_from_every_record(world, monkeypatch):
+    """When the frame's new answer has no section, the section's record is used by no step: it is moved aside with the
+    records the frame and the reviews replaced, and the result is built from every record left in calls/."""
+    first = run.main(world["args"])
+    reword_frame(monkeypatch)
+    key, frame = ANSWERS["frame"]
+    monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "sections": [], "outline": []}))
+    run.main([*world["args"], "--run-id", first.name])
+    [moved] = first.glob("calls-*")
+    assert sorted(p.name for p in moved.iterdir()) == [
+        "03-frame.json", "04-posts-1.json", "05-review-a.json", "06-review-b.json"]
+    assert "04-posts-1.json" not in scorecard.records(first) and scorecard.mixed(first) is None
+
+
+def tender_text(world, first: Path) -> None:
+    intake = json.loads((first / "intake.json").read_text())
+    intake["files"][0]["pages"][0]["text"] += "\nEn ny rad."
+    (first / "intake.json").write_text(json.dumps(intake, ensure_ascii=False))
+
+
+@pytest.mark.parametrize(("change", "part"), [
+    (lambda world, first, mp: mp.setattr(read, "TASK", read.TASK + " Var noggrann."),
+     "the instructions and the result format from character "),
+    (lambda world, first, mp: tender_text(world, first), "the tender text from character "),
+    (lambda world, first, mp: (Path(world["args"][0]) / "Witty Pro.pdf").write_bytes(
+        pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas", "En ny rad"])),
+     "the tender part [bifogad PDF: D2 | Witty Pro.pdf], its file"),
+    (lambda world, first, mp: mp.setattr(read, "MAX_OUT", 1000), "the output settings (thinking level, output limit)"),
+], ids=["the instructions", "the tender text", "an attached file", "the output settings"])
+def test_a_change_to_what_every_request_shares_asks_every_step(world, monkeypatch, capsys, change, part):
+    """The instructions, the tender text, an attached file and the output settings are in every request. A change to
+    one of them makes --plan name that part for every step, and continuing the run asks every step again."""
+    first = run.main(world["args"])
+    change(world, first, monkeypatch)
+    world["sent"].clear()
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    planned = [line.split(": asked, ") for line in capsys.readouterr().out.splitlines()[2:]]
+    assert [step for step, _ in planned] == ["krav", "villkor", "frame", "posts-1", "review-a", "review-b", "form",
+                                             "docs-1"]
+    assert all(why.startswith(part) for _, why in planned)
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["docs", "form", "frame", "krav", "posts", "review-a", "review-b", "villkor"]
+
+
+def test_plan_says_the_reviews_are_asked_when_a_sections_lines_change(world, monkeypatch, capsys):
+    """With the section request's wording changed, --plan names the section, and the two reviews, which carry its
+    lines, as asked when its new answer differs."""
+    first = run.main(world["args"])
+    monkeypatch.setattr(read, "POSTS", (read.POSTS[0], read.POSTS[1] + " Var noggrann."))
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    out = capsys.readouterr().out.splitlines()[2:]
+    assert out[0].startswith("posts-1: asked, the closing instruction from character ")
+    assert out[1:] == [f"{s}: asked when the new answer of posts-1 differs from the stored one"
+                       for s in ("review-a", "review-b")]
+
+
+def test_from_refuses_a_run_made_with_other_flags_and_copies_nothing(world, tmp_path):
+    """--from with flags other than the ones the stored run was made with is refused before anything is copied."""
+    source = run.main(world["args"])
+    with pytest.raises(SystemExit) as refused:
+        run.main([world["args"][0], "brf-test", "--from", str(source), "--runs", str(tmp_path / "copies")])
+    assert str(refused.value).startswith(f"refused: {source} was made with ")
+    assert not (tmp_path / "copies").exists()

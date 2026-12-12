@@ -13,23 +13,63 @@ From the repository root:
 ```
 
 Each command starts a new run in `$ESTIM_DATA/runs/<slug>/<run_id>/` (`--runs` sets another folder). To continue a
-stopped run, or to rerun a finished one, repeat the same command with `--run-id <run_id>`. A step whose call record
-exists is not asked again, so a finished run makes no model request and writes the same `bundle.json`. Add `--fresh`
-to redo intake and ask every step again. The old records move to `calls-<time>/`.
+stopped run, or to rerun a finished one, repeat the same command with `--run-id <run_id>`. A step keeps its answer when
+the request it would send now is the one its call record holds. Otherwise the step is asked again, and the record it
+replaces moves to `calls-<time>/`. The model and the thinking level stay the run's, because `--run-id` and `--from`
+refuse other flags. A request carries the answers of the steps it takes, so each step that takes a changed answer is
+asked again too. A finished run with unchanged code makes no model request and writes the
+same `bundle.json`. A record that no step uses any more also moves aside, so the result is built from every record in
+`calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo intake and ask every step again.
+The old records move to `calls-<time>/`.
+
+Three flags work on a stored run:
+
+- `--from <run folder>` starts the run as a copy of the stored one, in `--runs`, and continues it. The source is not
+  changed.
+- `--plan` prints each step that a continued run would ask, the first part of its request that differs from the
+  stored one, and each later step that takes its answer. It asks nothing and writes nothing. With `--from`, it reads the
+  source.
+- `--only <step>` asks that one step when its request differs, keeps the new answer in `calls/`, moves the old record
+  aside, and stops. The other records, `bundle.json` and `report.json` stay as they were, so `eval/scorecard.py` does
+  not judge the run until it is continued.
 
 `--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices. It writes
 `[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF whole, so
 the flag hides only the amounts of a DOCX or a spreadsheet.
 
-Gemini is reached through Vertex AI in the project `GOOGLE_CLOUD_PROJECT` and the location `GOOGLE_CLOUD_LOCATION`,
-each from the environment or from `$ESTIM_DATA/.env` (never in git). The location `eu` keeps the tender in the EU.
-Each request carries a token from `gcloud auth print-access-token`; the run keeps it and fetches a new one on HTTP
-401. Without `gcloud`, or signed out, the run stops and says to run `gcloud auth login`.
-A request is tried 8 times. One that meets HTTP 429, a 5xx or a network error waits before the next try, the delay
-Google's answer names or a doubling wait from 15 s to 300 s, about 18 minutes in all; a 401 that fetched a new token
-tries again at once. When the tries are used up, the run stops on the last failure.
+Gemini is reached through the AI gateway (`ai_gateway/README.md`) at `AI_GATEWAY_URL` with the token `AI_GATEWAY_TOKEN`,
+each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gateway calls Vertex AI in the location
+`eu`, which keeps the tender in the EU. Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
+gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at once with its words, and `--run-id`
+continues it later. Its plain 429 with `Retry-After` says that requests under way hold the room: the request waits that
+long and asks again, four hours at most in all, without counting a try. A request is tried 8 times. One that meets
+HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a doubling wait from
+15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When the tries are
+used up, the run stops on the last failure.
 
-Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by default; `--budget-usd` sets one.
+The AI gateway counts what each request costs. A run keeps only the token counts of each request.
+
+## Measure a change
+
+Measure a change to a request on stored readings. For each test tender in `$ESTIM_DATA/eval/jobs.json` that the change
+can touch, use the job's tender, slug and args, the newest run in `$ESTIM_DATA/runs/<slug>/`, and a runs folder of your
+own:
+
+1. Run `pipeline/run.py <tender> <slug> <args> --from <newest run> --runs <your runs> --plan`. It names each step that
+   the change asks again and the first part of its request that differs.
+2. Run `pipeline/run.py <tender> <slug> <args> --from <newest run> --runs <your runs> --only <step>`. It copies the
+   reading and asks that one step.
+3. Run `eval/compare.py <the copy> <step>`. For each known miss of the tender, it says whether the old and the new
+   answer quote the miss's line. For each answer, it says how many quotes fail the quote check.
+4. Judge the wording. A wording is better when, on every test tender that the change can touch, the new answer loses
+   no known miss, adds no failed quote, and gains the miss that the change is for. If it is not better, change the
+   wording and start again at step 1.
+5. Run `pipeline/run.py <tender> <slug> <args> --run-id <the copy's run id> --runs <your runs>`. It asks each later
+   step that takes the new answer, once, and builds the result.
+6. Run `eval/label.py <slug> --runs <your runs>`, then `eval/scorecard.py --check --runs <your runs>`. The check must
+   exit 0.
+
+Make a whole new reading of a test tender only when the orchestrator says so.
 
 ## Steps
 
@@ -97,13 +137,12 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
-| `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
+| `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped) and `form` (fields, filled, dropped) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped) and `form` (fields, filled, dropped) |
 
 ## Context caching
 
 Gemini 4 models do not support explicit context caches. The API answers
 `Explicit caching is not supported for models/gemini-4-neon.` The shared part of every request comes first and is
-identical, so implicit caching can serve it. Each call record shows `usage.cached`, and cached tokens are priced
-at the cached rate.
+identical, so implicit caching can serve it. Each call record shows `usage.cached`.

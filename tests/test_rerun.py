@@ -265,7 +265,7 @@ def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
     quantity table, each row marked. A count is stated (B) only when the line the reading names as printing it checked
     and prints its number; a count whose number only another quote prints, whose line prints no number, or whose line
     is not on the page is the reading's own (A), and one with no number is unknown (SM). On a tender with an AF a count
-    of 9 risers quoted the riser labels 1 to 9 and read as stated. A null line is no ref and no dropped quote."""
+    of risers quoted the risers' labels and read as stated. A null line is no ref and no dropped quote."""
     monkeypatch.setitem(ANSWERS, "antal", (ANSWERS["antal"][0], {"tallies": TALLIES}))
     frame = {**ANSWERS["frame"][1], "tables": [{"id": "rum", "title": "Rum", "cols": [], "rows": []}]}
     monkeypatch.setitem(ANSWERS, "frame", (ANSWERS["frame"][0], frame))

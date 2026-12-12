@@ -1,10 +1,13 @@
 """The cloud around the AI gateway, faked for the tests and a local run: the Firestore calls the AI gateway makes, as
-the Firestore emulator answers them; the metadata server's token; Vertex AI's countTokens and generateContent; GitHub's
-workflow dispatch. Cloud.handle answers every request. The tests route urlopen to it, and
+the Firestore emulator answers them; the metadata server's token; the Cloud Storage bucket of the files; Vertex AI's
+countTokens and generateContent, which read a file named by a gs:// URI from that bucket; GitHub's workflow dispatch.
+Cloud.handle answers every request. The tests route urlopen to it, and
 
     python ai_gateway/fake.py 8799
 
-serves it, for an AI gateway started with FIRESTORE_HOST, VERTEX_HOST, TOKEN_URL and GITHUB_API pointing there."""
+serves it, for an AI gateway started with FIRESTORE_HOST, STORAGE_HOST, VERTEX_HOST, TOKEN_URL and GITHUB_API pointing
+there."""
+import base64
 import email.message
 import io
 import json
@@ -35,16 +38,24 @@ class Cloud:
         self.tokens: Callable[[dict], int] = lambda counted: len(json.dumps(counted.get("contents"))) // 4
         self.docs: dict[str, dict] = {}      # Firestore: document name -> fields as Firestore values
         self.told: list[dict] = []           # the inputs of each workflow GitHub was asked to dispatch
+        self.objects: dict[str, bytes] = {}  # Cloud Storage: <bucket>/<object> -> its bytes
+        self.asked: list[dict] = []          # each generateContent body as Vertex AI got it
         self.lock = threading.Lock()
 
     def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict | list | bytes]:
         path = urllib.parse.urlsplit(url).path
         if "/computeMetadata/" in path:
             return 200, {"access_token": "fake-google-token", "expires_in": 3600}
-        if path.endswith(":countTokens"):
-            return 200, {"totalTokens": self.tokens(json.loads(body or b"{}"))}
-        if path.endswith(":generateContent"):
-            return self.model(json.loads(body or b"{}"))
+        if "/storage/v1/b/" in path:
+            with self.lock:
+                return self.storage(method, url, body or b"")
+        if path.endswith((":countTokens", ":generateContent")):
+            req = json.loads(body or b"{}")
+            if path.endswith(":generateContent"):
+                self.asked.append(json.loads(body or b"{}"))
+            if lacking := self.read_files(req):
+                return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": f"No {lacking}."}}
+            return (200, {"totalTokens": self.tokens(req)}) if path.endswith(":countTokens") else self.model(req)
         if path.endswith("/dispatches"):
             self.told.append(json.loads(body or b"{}")["inputs"])
             return 204, b""
@@ -63,6 +74,40 @@ class Cloud:
             if name in self.docs:
                 return 200, {"name": name, "fields": self.docs[name]}
             return 404, {"error": {"code": 404, "status": "NOT_FOUND"}}
+
+    def storage(self, method: str, url: str, body: bytes) -> tuple[int, dict | bytes]:
+        """The Cloud Storage JSON API calls the AI gateway makes: an object's metadata or bytes, a simple upload, and
+        compose."""
+        parts = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(parts.query)
+        bucket, _, name = parts.path.split("/storage/v1/b/", 1)[1].partition("/o")
+        name = name.removeprefix("/")
+        if parts.path.startswith("/upload/"):
+            self.objects[f"{bucket}/{query['name'][0]}"] = body
+            return 200, {"name": query["name"][0], "size": str(len(body))}
+        if method == "POST" and name.endswith("/compose"):
+            sources = [f"{bucket}/{s['name']}" for s in json.loads(body)["sourceObjects"]]
+            if any(s not in self.objects for s in sources):
+                return 404, {"error": {"code": 404, "message": "No such object."}}
+            self.objects[f"{bucket}/{name.removesuffix('/compose')}"] = b"".join(self.objects[s] for s in sources)
+            return 200, {"name": name.removesuffix("/compose")}
+        if f"{bucket}/{name}" not in self.objects:
+            return 404, {"error": {"code": 404, "message": "No such object."}}
+        raw = self.objects[f"{bucket}/{name}"]
+        return (200, raw) if query.get("alt") == ["media"] else (200, {"name": name, "size": str(len(raw))})
+
+    def read_files(self, req: dict) -> str:
+        """Puts each file the request names by a gs:// URI in as the bytes the bucket holds, as Vertex AI reads it.
+        The URI of a file the bucket lacks, or ""."""
+        for c in req.get("contents") or []:
+            for p in c.get("parts") or []:
+                if "fileData" in p:
+                    uri = p["fileData"]["fileUri"]
+                    if uri.removeprefix("gs://") not in self.objects:
+                        return uri
+                    p["inline_data"] = {"mime_type": p.pop("fileData")["mimeType"],
+                                        "data": base64.b64encode(self.objects[uri.removeprefix("gs://")]).decode()}
+        return ""
 
     def commit(self, writes: list[dict]) -> tuple[int, dict]:
         for w in writes:
@@ -116,7 +161,7 @@ def serve(cloud: Cloud, port: int) -> None:
             self.end_headers()
             self.wfile.write(raw)
 
-        do_GET = do_POST = answer
+        do_GET = do_POST = do_PUT = answer
 
         def log_message(self, format, *args):
             print(f"{time.strftime('%H:%M:%S')} fake cloud: {self.requestline}", flush=True)

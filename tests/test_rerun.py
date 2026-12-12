@@ -60,17 +60,20 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "antal": ('{"tallies": [...]}', {"tallies": []})}
 URL = "https://ai-gateway.test/generate/gemini-4-neon"
 TOKEN = "gateway-token-from-env-file"
-# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the AI gateway must not change
-# one byte of the body; changing what a request asks changes its hash here.
-WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba841",
-        "villkor": "29acb023927d5f21d844229521d3f91e620abc9531cc1a2cf419ac3a0903ac37",
-        "frame": "7d597ff8f727c46cab292e0410e6970b9466f5534656c267f553c6b2501cac41",
-        "posts": "66200feb8af18f5be6811f05d1973466ad5c5397d18688562835496dd15dbf4f",
-        "review-a": "77e27f93db6062aefc28e9c69be6883d77e214a54aa24390d939a40d2ace98af",
-        "review-b": "7ba25193d84058a22959c80090372dcc07e4c5fb2c79f1b1915324d0a2734dd1",
-        "form": "58a1b0d166f50012b2fe55479663231e3f539f6d91d4baf6467cd641b1b699f7",
-        "docs": "a713a221cfd82ca7c06d4b6cd55235cf3d494d237d23ef006778c54ef08a8f1a",
-        "antal": "74eb1d370d73a82dc972d9b23635c7799abfe525c5c80cd6b7f1d8cecf62f1d6"}
+# sha256 of each request's bytes on the wire for this tender and CONTRACT_TS, which is also the sha256 of the request
+# its record holds. These are the hashes of the records written before the AI gateway kept the files: since then a
+# request names each file by its sha256 instead of carrying it as base64, so the body is the recorded form and these
+# changed once. A stored reading's requests hash the same, so it asks nothing again. Changing what a request asks
+# changes its hash here.
+WIRE = {"krav": "89cd1364fbed3b8663fd5574349884c215b8066e8bc4c6341ced20e436ee9eb7",
+        "villkor": "5c01377be595db28c3c2f7a0fa0165f1bec9b1082ba530c135d4606fec3b77a7",
+        "frame": "bd0d1f93badde993bbae7f105f2106d8d1abe7f68bacc244586b8bf8c78c90af",
+        "posts": "b907482c9cd4ffe21d033e1fbcd0056074f803e0d21e3ba192a5dfeac273dc85",
+        "review-a": "76e4d95efd52ab5805c86b7fe65b4a8309006d0c89f73132781044dcee3721ea",
+        "review-b": "0f1a0291f00a8e3529880e26208d20f0afe176a38303dbcd27ac7211482a3b67",
+        "form": "000cc7bf99538e430caf89312860a20f986905d772f1969808d5dc6e8f011ae9",
+        "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b",
+        "antal": "2cf63a84ae7ca39d5f45b72d6c2a218bc31097bcc96886600b3da057dc8c6edd"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -341,8 +344,8 @@ def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
         ("tallies", "2 st mätare")]
 
 
-def test_body_is_as_before_the_gateway_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
-    """The body on the wire is byte for byte the one this branch built before the AI gateway moved. Every request
+def test_the_body_is_the_request_in_recorded_form_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
+    """The body on the wire is byte for byte the request in recorded form, each file named by its sha256. Every request
     carries the AI gateway's token and names its run and step. No token lands in a file of the data home or the
     output."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
@@ -356,6 +359,24 @@ def test_body_is_as_before_the_gateway_moved_and_no_token_is_kept(world, monkeyp
                                                            "review-b", "form", "docs-1", "antal"])
     out = capsys.readouterr()
     assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
+
+
+def test_plan_on_a_reading_stored_before_the_ai_gateway_kept_the_files_asks_nothing(world, monkeypatch, tmp_path,
+                                                                                   capsys):
+    """Each record holds its request as the records of readings stored before the AI gateway kept the files hold it
+    (WIRE), so --plan on such a reading says nothing is asked, and continuing it asks nothing."""
+    (tmp_path / "contract.ts").write_text(CONTRACT_TS)
+    monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
+    first = run.main(world["args"])
+    held = [json.loads(p.read_text()) for p in (first / "calls").glob("*.json")]
+    assert {r["step"].split("-")[0] if r["step"][:4] in ("post", "docs") else r["step"]:
+            hashlib.sha256(json.dumps(r["request"]).encode()).hexdigest() for r in held} == WIRE
+    world["sent"].clear()
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    assert "nothing is asked; every step's request is the one its record holds" in capsys.readouterr().out
+    run.main([*world["args"], "--run-id", first.name])
+    assert world["sent"] == []
 
 
 def test_the_ai_gateways_refusal_stops_the_run_at_once_and_it_continues_later(world, capsys):

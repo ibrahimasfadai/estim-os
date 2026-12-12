@@ -215,7 +215,7 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path)
     answers = {"01-krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
                                                                            {"d": "D1", "p": 1, "q": false}]}]},
                "02-villkor": {"villkor": []}, "03-frame": {"sections": []}, "04-review-a": {"flags": []},
-               "05-review-b": {"checklist": [], "products": []}, "06-form": {"form": []}}
+               "05-review-b": {"checklist": [], "products": []}, "06-form": {"form": []}, "07-docs-1": {"docs": []}}
     for step, answer in answers.items():
         save(runs / "test" / "r1" / "calls" / f"{step}.json",
              {"answer": json.dumps(answer), "usd": 0, "usage": {"prompt": 0, "cached": 0, "output": 0}})

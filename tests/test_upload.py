@@ -2,11 +2,13 @@
 and the AI gateway as a stand-in on this machine whose model answers {} to every step (ai_gateway/fake.py). The
 stand-in can hold a step's request until it is let go, or refuse it as the AI gateway refuses. Every file here is
 invented."""
+import contextlib
 import hashlib
 import http.client
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -21,7 +23,7 @@ from test_rerun import pdf  # noqa: E402
 
 from ai_gateway import fake  # noqa: E402
 from ai_gateway.serve import STOP, WHY  # noqa: E402
-from api import reading, serve  # noqa: E402
+from api import serve  # noqa: E402
 from api.store import Store  # noqa: E402
 
 SPEC = pdf(["Arbetet omfattar 14 laddboxar."])
@@ -128,9 +130,10 @@ def files(folder: Path) -> dict:
 
 
 def stop_readings(data: Path) -> None:
-    """Kill each process that still reads a run of data, so a failed test leaves none behind."""
-    for lock in (data / "runs").glob("*/*/lock"):
-        if pid := reading.holder(lock.parent):
+    """Kill each process the API started on data, reading or waiting to, so a failed test leaves none behind."""
+    found = subprocess.run(["pgrep", "-f", "--", f"--runs {data / 'runs'}"], capture_output=True, text=True).stdout
+    for pid in map(int, found.split()):
+        with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
 
 
@@ -228,6 +231,48 @@ def test_a_file_name_that_would_leave_the_tender_folder_is_refused_and_nothing_i
     assert [p.name for p in (data / "projects").iterdir()] == []
 
 
+@pytest.mark.parametrize("slug", ["%2e%2e%2fute", ".ute", "Brf%20Test"])
+def test_a_project_name_that_is_not_a_plain_slug_is_refused_and_nothing_is_stored(world, tmp_path, slug):
+    api, gw, _ = world
+    before = files(tmp_path)
+    status, said = api.upload(slug, [("Beskrivning.pdf", SPEC)])
+    assert status == 400 and "slug" in said["error"]
+    assert files(tmp_path) == before and gw.asked == []
+
+
+def test_an_upload_with_no_file_is_refused_and_makes_no_project(world, tmp_path):
+    api, gw, data = world
+    before = files(tmp_path)
+    status, said = api.upload("brf-test", [])
+    assert status == 400 and said["error"] == "the upload holds no file"
+    assert files(tmp_path) == before and not (data / "projects" / "brf-test").exists() and gw.asked == []
+
+
+@pytest.mark.parametrize(("slug", "run_id"), [("brf-test", ".."), ("brf-test", "%2e%2e"), ("brf-test", "."),
+                                              ("..", "runs"), ("%2e%2e", "projects")])
+def test_a_path_that_is_not_a_run_folder_is_not_found_for_status_cancel_or_retry(world, tmp_path, slug, run_id):
+    api, gw, data = world
+    (data / "projects" / "brf-test" / "tender").mkdir(parents=True)
+    (data / "projects" / "brf-test" / "tender" / "Beskrivning.pdf").write_bytes(SPEC)
+    (data / "runs" / "brf-test" / "20260101-120000").mkdir(parents=True)
+    before = files(tmp_path)
+    for method, tail in [("GET", ""), ("POST", "/cancel"), ("POST", "/retry")]:
+        status, said = api.call(method, f"/api/projects/{slug}/runs/{run_id}{tail}")
+        assert status == 404 and said["error"].startswith("no run "), method + tail
+    assert files(tmp_path) == before and gw.asked == []
+
+
+def test_the_events_leave_out_a_line_the_pipeline_is_still_writing(world):
+    api, _, data = world
+    run = data / "runs" / "brf-test" / "20260101-120000"
+    run.mkdir(parents=True)
+    written = [{"at": "2026-01-01T12:00:00+00:00", "step": "run", "event": "start"},
+               {"at": "2026-01-01T12:00:00+00:00", "step": "guard", "event": "start"}]
+    (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in written) + '{"at": "2026-01-01T1')
+    assert api.status("brf-test", run.name) == {"run_id": run.name, "running": False, "files": None,
+                                                 "events": written}
+
+
 @pytest.mark.parametrize("taken", ["projects/brf-test/tender/Beskrivning.pdf",
                                    "runs/brf-test/20260101-120000/run.json"])
 def test_an_upload_to_a_project_that_exists_is_refused_and_changes_nothing(world, tmp_path, taken):
@@ -265,6 +310,19 @@ def test_cancel_stops_the_process_and_leaves_the_run_folder_as_it_was_and_retry_
     assert "frame" in gw.steps(asked) and not {"krav", "villkor"} & set(gw.steps(asked))
 
 
+def test_retry_while_the_run_is_being_read_is_refused_and_starts_no_second_reading(world):
+    api, gw, _ = world
+    gw.hold.add("frame")
+    _, made = api.upload("brf-test", TENDER)
+    until(lambda: "frame" in gw.steps())
+    status, said = api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")
+    assert (status, said) == (409, {"error": "a process reads this run now"})
+    gw.go.set()
+    events = api.ended("brf-test", made["run_id"])["events"]
+    assert [e for e in events if e["step"] == "run"] == [events[0], events[-1]] and events[-1]["outcome"] == "done"
+    assert gw.steps().count("frame") == 1
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -286,6 +344,15 @@ def test_a_reading_the_ai_gateway_refuses_ends_with_an_event_that_says_so_and_re
     assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")[0] == 202
     assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
     assert gw.steps(asked)[0] == "frame" and not {"krav", "villkor"} & set(gw.steps(asked))
+
+
+def test_a_zip_that_cannot_be_unpacked_is_listed_as_unread_with_why_and_the_reading_goes_on(world):
+    api, _, _ = world
+    _, made = api.upload("brf-test", [*TENDER, ("Ritningar.zip", b"PK not a zip")])
+    ended = api.ended("brf-test", made["run_id"])
+    assert {"name": "Ritningar.zip", "bytes": 12, "kind": "unread", "pages": 0,
+            "why": "the zip file cannot be unpacked"} in ended["files"]
+    assert ended["events"][-1]["outcome"] == "done"
 
 
 def test_a_step_the_ai_gateway_keeps_waiting_says_once_that_it_waits_and_why_and_then_ends(world):

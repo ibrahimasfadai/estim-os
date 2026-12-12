@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from eval.scorecard import to_label  # noqa: E402
 from pipeline.check import build  # noqa: E402
+from pipeline.read import records  # noqa: E402
 
 NAME = "Beskrivning Ålgården.pdf"
 PAGES = [["Arbetet omfattar laddplatser i garaget.",
@@ -39,9 +40,9 @@ ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 
 
 def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(),
              qty="Plan 2, källare", labels=None) -> Path:
-    """A finished run of the invented tender, 19 h in 2 posts. Post 1.1, 6 st, cites the (page, quote) places in cites,
-    by default page 1 line 1, and takes its quantity from the quote qty on page 2, by default line 0. Page 2 is a
-    drawing when labels is its label index. The list has an entry K1, K2 ... per item of
+    """A finished run of the invented tender, 19 h in 2 posts, built from no call record. Post 1.1, 6 st, cites the
+    (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the quote qty on page 2, by
+    default line 0. Page 2 is a drawing when labels is its label index. The list has an entry K1, K2 ... per item of
     entries; by default K1 cites page 1 line 1 and the outline row of post 1.1 takes it, and K2 cites page 1 line 2
     and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1 line 2 again, are cited by nothing.
     The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit, has two quotes the check step drops,
@@ -66,14 +67,17 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
     (run / "intake.json").write_text(json.dumps(intake))
     (run / "b" / "lines" / "D1.json").write_text(json.dumps(LINES))
     (run / "bundle.json").write_text(json.dumps(bundle))
-    (run / "report.json").write_text(json.dumps(checked))
+    (run / "report.json").write_text(json.dumps({**checked, "calls": records(run)}))
     return run
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None):
+              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None, change=None):
+    """The scorecard's output on make_run's run, which change, when given, is called with first."""
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
                    labels=index)
+    if change:
+        change(run)
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
@@ -425,3 +429,32 @@ def test_an_offer_row_that_is_off_shows_what_code_counts(tmp_path, count, index,
     key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}     # post 1.1 is 6 st
     out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare", index=index)
     assert f"brf-test: offer row r1 off: offer {count}, result 6 (1.1), {says}" in out.stdout
+
+
+def built_from_a_frame(run: Path) -> Path:
+    """Give run a record of the frame and a report that lists it, as pipeline/run.py writes them."""
+    record = run / "calls" / "03-frame.json"
+    record.parent.mkdir()
+    record.write_text(json.dumps({"step": "frame", "answer": "{}"}))
+    report = json.loads((run / "report.json").read_text())
+    (run / "report.json").write_text(json.dumps({**report, "calls": records(run)}))
+    return record
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    (lambda run, record: record.write_text(json.dumps({"step": "frame", "answer": '{"aside": []}'})),
+     "step frame was asked again after its result was built"),
+    (lambda run, record: record.unlink(), "step frame lacks the record its result was built from"),
+    (lambda run, record: (run / "calls" / "04-posts-1.json").write_text("{}"),
+     "step posts-1 has a record in calls/ that its result was not built from"),
+    (lambda run, record: (run / "report.json").write_text(json.dumps(
+        {k: v for k, v in json.loads((run / "report.json").read_text()).items() if k != "calls"})),
+     "its report.json lists no records, so what its result was built from is unknown"),
+], ids=["a step asked again", "a record taken away", "a record added", "a report from before"])
+def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_records(tmp_path, change, says):
+    """A run whose records changed after its result was built, or whose report does not say what it was built from,
+    is not judged: --check fails with a line that names the run and the step, and says how to continue it."""
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=lambda run: change(run, built_from_a_frame(run)))
+    assert out.returncode == 1 and cell(out, "run") == "no finished run"
+    assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Continue it" in out.stdout
+    assert "--run-id 20260101-000000" in out.stdout and "no finished run in" not in out.stdout

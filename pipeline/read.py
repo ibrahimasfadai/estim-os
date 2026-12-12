@@ -6,17 +6,20 @@ the list it takes), then the posts of each section in parallel, then the review 
 checklist and products) and beside them the fields of the tender form. Code numbers the entries K1, K2 ... in the order
 answered.
 
-Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
-run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
-calls/<nn>-<step>.incomplete.json and stops the run. The shared part of every request (instructions, contract,
-tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not
-offered for Gemini 4 models.
+Each request leaves a record in calls/<nn>-<step>.json with the request in recorded form (each file by its sha256). A
+step is kept when the request it would send now, with the model, equals the one its record holds; otherwise it is asked
+again and the record it replaces is moved aside to calls-<time>/. A step's request carries the answers of the steps it
+takes, so a changed answer makes each step that takes it ask again. An answer that ends with a finish reason other than
+STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run. The shared part of every request
+(instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit
+caches are not offered for Gemini 4 models.
 """
 import base64
 import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.error
@@ -171,13 +174,30 @@ def setting(name: str) -> str:
     raise Stop(f"no {name} in the environment or {env}")
 
 
-def price(model: str) -> dict:
-    today = datetime.now(UTC).date().isoformat()
-    prices = load(HERE.parent / "ai_gateway" / "model_prices.json")["prices"]
-    rows = [r for r in prices if r["model"] == model and r["starts_on"] <= today]
-    if not rows:
-        raise Stop(f"no price for {model} in model_prices.json")
-    return max(rows, key=lambda r: r["starts_on"])
+class Only(Exception):
+    """The step --only names was handled and the reading stops there; the message says what was done."""
+
+
+def records(run: Path) -> dict:
+    """{file name: sha256 of its bytes} of each record in run's calls/, an incomplete answer left out. report.json keeps
+    this for the records its result was built from."""
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((run / "calls").glob("*.json"))
+            if not p.name.endswith(".incomplete.json")}
+
+
+def step_of(name: str) -> str:
+    """The step a record's file name, <nn>-<step>.json, names."""
+    return name.split("-", 1)[1].removesuffix(".json")
+
+
+def first_difference(a, b) -> int:
+    """The first index where the sequences a and b differ, or the length of the shorter when one begins the other."""
+    return next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
+
+
+def aside(run: Path) -> Path:
+    """A new folder calls-<time> in run, where records that are replaced or no longer used are moved."""
+    return run / f"calls-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')}"
 
 
 def tender_parts(intake: dict, pages: Path):
@@ -290,36 +310,93 @@ class Vertex:
 
 
 class Reader:
-    def __init__(self, run: Path, intake: dict, model: str, thinking: str, fresh: bool, ledger: Path, budget: float):
-        self.run, self.model, self.thinking, self.fresh = run, model, thinking, fresh
-        self.ledger, self.budget = ledger, budget
+    """Asks each step whose request differs from the one its record holds. With plan it asks nothing: it notes each
+    such step and the first part of its request that differs, and goes on with the stored answers. With only it gives
+    every other step its stored answer, asks that one step when its request differs, and stops the reading there."""
+
+    def __init__(self, run: Path, intake: dict, model: str, thinking: str, plan: bool = False,
+                 only: str | None = None):
+        self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
         self.sent, self.kept = tender_parts(intake, run / "b" / "pages")
+        self.found = {step_of(name): run / "calls" / name for name in records(run)}
+        self.used: set[Path] = set()           # the records this reading keeps or writes
+        self.planned: list[tuple[int, str]] = []
+        self.changing: set[str] = set()        # with plan: the steps whose answer would be asked again
+        self.moved: Path | None = None
         self.gateway: Vertex | None = None
         self.live = 0
         self.lock = threading.Lock()
 
-    def _spend(self, step: str, usd: float) -> None:
-        with self.lock, self.ledger.open("a") as f:
-            f.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"),
-                                "run": str(self.run), "step": step, "usd": usd}) + "\n")
-
-    def spent(self) -> float:
-        lines = self.ledger.read_text().splitlines() if self.ledger.is_file() else []
-        return sum(json.loads(x)["usd"] for x in lines)
-
-    def ask(self, nn: int, step: str, extra: list, spec) -> dict:
+    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = ()) -> dict:
+        """The answer of step, whose request ends with extra, the parts that carry the answers of the steps in takes,
+        and the closing instruction of spec."""
         keys, label = spec
-        path = self.run / "calls" / f"{nn:02d}-{step}.json"
-        if path.is_file() and not self.fresh:
-            return self._keys(json.loads(load(path)["answer"]), keys)
-        if self.spent() >= self.budget:
-            raise Stop(f"budget reached: {self.spent():.2f} USD of {self.budget:.2f} in {self.ledger}")
-        with self.lock:
-            gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}")
+        old = self.found.get(step)
+        record = load(old) if old else None
+        if self.only not in (None, step):
+            if record is None:
+                raise Stop(f"--only {self.only}: step {step} before it has no record to give its answer")
+            return self._keys(json.loads(record["answer"]), keys)
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
         tail = [*extra, {"text": label}]
+        request = {"contents": [{"role": "user", "parts": self.head + self.kept + tail}], "generationConfig": gen}
+        differs = self.differs(record, request, len(extra))
+        if self.plan:
+            with self.lock:
+                after = next((s for s in takes if s in self.changing), None)
+                if differs or after:
+                    self.changing.add(step)
+                    self.planned.append((nn, f"{step}: asked, {differs}" if differs else
+                                         f"{step}: asked when the new answer of {after} differs from the stored one"))
+            return self._keys(json.loads(record["answer"]), keys) if record else {}
+        if not differs:
+            assert old and record
+            if self.only:
+                raise Only(f"{step}: its request is the one its record holds, so nothing was asked")
+            with self.lock:
+                self.used.add(old)
+            return self._keys(json.loads(record["answer"]), keys)
+        path = self.run / "calls" / f"{nn:02d}-{step}.json"
+        answer = self._post(nn, step, request, tail, gen, path, old)
+        if self.only:
+            raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
+                       + (f", the one it replaced in {self.moved}" if old else ""))
+        return self._keys(answer, keys)
+
+    def differs(self, record: dict | None, request: dict, extra: int) -> str:
+        """The first part of request that differs from the one record holds, in words, or "" when none does."""
+        if record is None:
+            return "no record"
+        if record["model"] != self.model:
+            return f"the model, {record['model']} in the record"
+        old, new = record["request"]["contents"][0]["parts"], request["contents"][0]["parts"]
+        i = first_difference(old, new)
+        if i == len(old) == len(new):
+            return "" if record["request"] == request else "the output settings (thinking level, output limit)"
+        if i == len(new):
+            return "the parts after the closing instruction, which the request now lacks"
+        tender, closing = len(self.head), len(new) - 1
+        part = ("the instructions and the result format" if i < tender else
+                "the tender text" if i == tender else
+                f"the tender part {self.kept[i - tender - 1]['text']}" if "inline_data" in new[i] else
+                f"the tender part {new[i]['text']}" if i < closing - extra else
+                "the closing instruction" if i == closing else
+                f"the part {new[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it")
+        if i >= len(old):
+            return f"{part}, which the record lacks"
+        a, b = old[i].get("text"), new[i].get("text")
+        if a is None or b is None:
+            return f"{part}, its file"
+        c = first_difference(a, b)
+        return (f"{part} from character {c}: stored {json.dumps(a[max(0, c - 20):c + 40], ensure_ascii=False)}, now "
+                f"{json.dumps(b[max(0, c - 20):c + 40], ensure_ascii=False)}")
+
+    def _post(self, nn: int, step: str, request: dict, tail: list, gen: dict, path: Path, old: Path | None):
+        """Ask the model, then keep the record in path and move the one it replaces, old, aside."""
+        with self.lock:
+            gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}")
         body = {"contents": [{"role": "user", "parts": self.head + self.sent + tail}], "generationConfig": gen}
         print(f"{step}: asking {self.model}", flush=True)
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
@@ -333,19 +410,14 @@ class Reader:
         prompt, cached = int(usage.get("promptTokenCount") or 0), int(usage.get("cachedContentTokenCount") or 0)
         output = max(int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0),
                      int(usage.get("totalTokenCount") or 0) - prompt)
-        pr = price(self.model)
-        usd = round(((prompt - cached) * pr["input"] + cached * pr["cached_input"] + output * pr["output"]) / 1e6, 4)
         finish = cand.get("finishReason") or f"none ({out.get('promptFeedback')})"
         record = {"step": step, "model": self.model, "version": out.get("modelVersion"), "thinking": self.thinking,
                   "started": started, "seconds": round(time.time() - t0, 1), "finish": finish,
                   "usage": {"prompt": prompt, "cached": cached, "output": output,
                             "thoughts": int(usage.get("thoughtsTokenCount") or 0)},
-                  "usd": usd, "answer": text,
-                  "request": {"contents": [{"role": "user", "parts": self.head + self.kept + tail}],
-                              "generationConfig": gen}}
-        self._spend(step, usd)
-        print(f"  {step}: {record['seconds']} s, {finish}, prompt {prompt} (cached {cached}), output {output}, "
-              f"{usd} USD", flush=True)
+                  "answer": text, "request": request}
+        print(f"  {step}: {record['seconds']} s, {finish}, prompt {prompt} (cached {cached}), output {output}",
+              flush=True)
         try:
             answer = json.loads(text) if finish == "STOP" else None
         except json.JSONDecodeError:
@@ -354,8 +426,26 @@ class Reader:
             bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
             save(bad, record)
             raise Stop(f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
+        if old:
+            self.put_aside(old)
         save(path, record)
-        return self._keys(answer, keys)
+        with self.lock:
+            self.used.add(path)
+        return answer
+
+    def put_aside(self, record: Path) -> None:
+        """Move a record to this invocation's calls-<time>/."""
+        with self.lock:
+            self.moved = self.moved or aside(self.run)
+            self.moved.mkdir(parents=True, exist_ok=True)
+            shutil.move(record, self.moved / record.name)
+
+    def put_aside_unused(self) -> None:
+        """Move aside each record in calls/ that this reading neither kept nor wrote, so its result is built from
+        every record there."""
+        for name in records(self.run):
+            if self.run / "calls" / name not in self.used:
+                self.put_aside(self.run / "calls" / name)
 
     @staticmethod
     def _keys(answer, keys) -> dict:
@@ -373,24 +463,27 @@ def read(reader: Reader) -> dict:
             k["id"] = f"K{n}"
         return [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
 
+    # Each ask names, last, the steps whose answers its request carries.
     krav = [k for k in reader.ask(1, "krav", [], LIST).get("krav") or [] if isinstance(k, dict)]
-    krav += [k for k in reader.ask(2, "villkor", listed(), TERMS).get("villkor") or [] if isinstance(k, dict)]
-    draft = {"krav": krav, **reader.ask(3, "frame", listed(), FRAME)}
+    krav += [k for k in reader.ask(2, "villkor", listed(), TERMS, ("krav",)).get("villkor") or []
+             if isinstance(k, dict)]
+    draft = {"krav": krav, **reader.ask(3, "frame", listed(), FRAME, ("krav", "villkor"))}
     secs = [s for s in draft.get("sections") or [] if isinstance(s, dict)]
     ram = [{"text": "RAM\n" + json.dumps(draft, ensure_ascii=False)}]
+    steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
 
-    def posts(i_s):
-        i, s = i_s
-        step = "posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k")))
-        return reader.ask(4 + i, step, ram, (POSTS[0], POSTS[1].format(k=s.get("k"), name=s.get("name"))))
+    def posts(i):
+        spec = (POSTS[0], POSTS[1].format(k=secs[i].get("k"), name=secs[i].get("name")))
+        return reader.ask(4 + i, steps[i], ram, spec, ("krav", "villkor", "frame"))
 
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
-        draft["posts"] = [p for a in pool.map(posts, enumerate(secs)) for p in a.get("posts") or []]
+        draft["posts"] = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    last = [(step, kalkyl, spec) for step, spec in REVIEW.items()] + [("form", [], FORM)]
+    last = [(step, kalkyl, spec, ("krav", "villkor", "frame", *steps)) for step, spec in REVIEW.items()]
+    last += [("form", [], FORM, ())]
     n = 4 + len(secs)
     with ThreadPoolExecutor(len(last)) as pool:
-        jobs = [pool.submit(reader.ask, n + i, step, extra, spec) for i, (step, extra, spec) in enumerate(last)]
+        jobs = [pool.submit(reader.ask, n + i, *job) for i, job in enumerate(last)]
         for j in jobs:
             draft.update(j.result())
     return draft

@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import FONT, intake  # noqa: E402
+from pipeline.intake import FONT, file_check, intake  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
 
 TEXT = ["Elcentralen placeras i förrådet på entréplan.", "Kabelstegar monteras ovan undertak i korridoren.",
@@ -252,9 +252,10 @@ def test_a_picture_pil_refuses_makes_its_file_unread_and_the_rest_is_read(tmp_pa
     data = intake(tender, tmp_path / "run", False)
     assert [(f["name"], f["kind"], len(f["pages"])) for f in data["files"]] == [("Plan 1.png", "image", 1),
                                                                               ("Plan 2.png", "unread", 0)]
+    assert [(f["name"], f.get("reason")) for f in file_check(data)] == [("Plan 1.png", None), ("Plan 2.png", "broken")]
     bundle, _ = build({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())},
                       "test", "2026-01-01T00:00:00+00:00")
-    assert [(u["label"], u["files"]) for u in bundle["unrendered"]] == [("PNG", 1)]
+    assert "unrendered" not in bundle      # the file check names it, and the result says nothing of its own
 
 
 def test_a_file_of_two_pictures_reads_the_first_and_lists_the_second_as_not_read(tmp_path):

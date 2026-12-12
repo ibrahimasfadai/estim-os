@@ -4,7 +4,6 @@
   "docs": [{ "id": "D1", "name": "Beskrivning", "short": "Beskr.", "group": "EL", "type": "Teknisk beskrivning el", "file": "Beskrivning.pdf", "kind": "pdf", "view": "page", "relevant": true, "pages": [
     { "status": "read", "summary": "Sex laddplatser i garaget.", "lines": 14, "used": 13, "by": { "posts": 7, "krav": 4, "flags": 4, "other": 5 } },
     { "status": "none", "summary": "", "lines": 0, "used": 0, "by": { "posts": 0, "krav": 0, "flags": 0, "other": 0 } }] }],
-  "unrendered": [{ "label": "DWG", "files": 1, "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen." }],
   "sections": [{ "k": "1", "name": "Laddplatser" }],
   "posts": [
     { "nr": "1.1", "sec": "1", "name": "Laddbox med fast kabel, på vägg", "q": 6, "unit": "st", "t": 1.5, "lvl": "B", "refs": [{ "d": "D1", "p": 1, "q": "6 st laddboxar monteras på vägg" }] },

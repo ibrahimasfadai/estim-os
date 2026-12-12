@@ -52,7 +52,7 @@ function useGoUnderlag() {
 }
 
 export function ReadCard() {
-  const { b, st, sym, calc } = useProject()
+  const { b, files, st, sym, calc } = useProject()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const go = useGoTab()
   const toUnderlag = useGoUnderlag()
@@ -78,7 +78,7 @@ export function ReadCard() {
   }, [b])
   const reviewed = Object.keys(st.pageReviewed).length
   const kravBy = KRAV_ORDER.map((s) => [s, b.krav.filter((k) => kravKey(k) === s).length] as const)
-  const head = readHeadline(b)
+  const head = readHeadline(b, files)
   const note = { fontSize: 15, fontWeight: 300, letterSpacing: 0 } as const
   const symBoxes = Object.values(sym).reduce((a, f) => a + f.boxes.length, 0)
   const symSheets = Object.values(sym).filter((f) => f.boxes.length > 0).length

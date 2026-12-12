@@ -5,8 +5,9 @@ declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unkno
 import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
+import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline,
+  FIELD_FILL, anbudLists, assumedNote, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -171,11 +172,32 @@ describe('a page read from its picture', () => {
 describe('headline numbers', () => {
   const b = { docs: [doc(['read', 'none', 'read']), doc(['read'])], unrendered: [{ label: 'DWG', files: 7, note: '' }] }
   test('pages read, pages without text, files not read', () => {
-    expect(readFacts(b)).toEqual({ read: 3, noText: 1, unreadFiles: 7, unreadKinds: 'DWG' })
-    expect(readHeadline(b, true)).toEqual({ n: 3, unit: 'sidor lästa', noText: '1 sida utan text', unread: '7 filer inte lästa (DWG)' })
-    expect(readHeadline({ docs: [doc(['read'])], unrendered: [{ label: 'DWG', files: 1, note: '' }] }, true)).toEqual({ n: 1, unit: 'sida läst', noText: null, unread: '1 fil inte läst (DWG)' })
-    expect(readHeadline({ docs: [doc(['read'])] }, true)?.unread).toBeNull()
-    expect(readHeadline(b, false)).toBeNull()
+    expect(readFacts(b, null)).toEqual({ read: 3, noText: 1, unreadFiles: 7, unreadKinds: 'DWG' })
+    expect(readHeadline(b, null, true)).toEqual({ n: 3, unit: 'sidor lästa', noText: '1 sida utan text', unread: '7 filer inte lästa (DWG)' })
+    expect(readHeadline({ docs: [doc(['read'])], unrendered: [{ label: 'DWG', files: 1, note: '' }] }, null, true)).toEqual({ n: 1, unit: 'sida läst', noText: null, unread: '1 fil inte läst (DWG)' })
+    expect(readHeadline({ docs: [doc(['read'])] }, null, true)?.unread).toBeNull()
+    expect(readHeadline(b, null, false)).toBeNull()
+  })
+
+  const check: FileCheck[] = [
+    { name: 'Beskrivning.pdf', bytes: 9, kind: 'pdf', pages: 3 },
+    { name: 'Ritningar.zip/E-20-1.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
+    { name: 'Ritningar.zip/E-20-2.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
+    { name: 'kopia/Beskrivning.pdf', bytes: 9, kind: 'duplicate', pages: 0, duplicate_of: 'Beskrivning.pdf' },
+  ]
+  test('the files the file check did not read count, by their extension', () => {
+    expect(readHeadline({ docs: [doc(['read'])] }, check, true)?.unread).toBe('2 filer inte lästa (DWG)')
+    const picture = { label: 'TIF, bild 2 och följande', files: 1, note: '' }
+    expect(readHeadline({ docs: [doc(['read'])], unrendered: [picture] }, [...check, { name: 'Gammal', bytes: 9, kind: 'unread', pages: 0, reason: 'type' }], true)?.unread)
+      .toBe('4 filer inte lästa (DWG, TIF, bild 2 och följande)')
+  })
+  test('beside the hours total, the drawings or files that were not read', () => {
+    expect(unreadNote(check, true)).toBe('utan 2 ritningar som inte kunde läsas')
+    expect(unreadNote(check.slice(0, 2), true)).toBe('utan 1 ritning som inte kunde läsas')
+    expect(unreadNote([...check, { name: 'Trasig.pdf', bytes: 9, kind: 'unread', pages: 0, reason: 'broken' }], true)).toBe('utan 3 filer som inte kunde läsas')
+    expect(unreadNote(check.slice(0, 1), true)).toBeNull()
+    expect(unreadNote(null, true)).toBeNull()
+    expect(unreadNote(check, false)).toBeNull()
   })
 
   const posts = [

@@ -6,7 +6,8 @@ import type { Doc, Krav, PageInfo, ProjectBundle, Ref } from '../../../types/bun
 import { useProject } from '../../context'
 import { reportMissing, type Missing } from '../../../state/store'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
-import { kravKey, machineRead } from '../../../lib/truth'
+import { kravKey, machineRead, unreadFiles } from '../../../lib/truth'
+import { fileRows } from '../../../app/reading'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 const GRID = '52px minmax(0,1fr) 120px 170px'
@@ -33,7 +34,9 @@ export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string,
 }
 
 export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void }) {
-  const { id, st, doc } = useProject()
+  const { id, files, st, doc } = useProject()
+  const unread = fileRows(unreadFiles(files)), groups = b.unrendered ?? []
+  const nUnread = unread.length + groups.reduce((a, u) => a + u.files, 0)
   const reports = Object.entries(st.missing ?? {})
   // a requirement row signed "Stämmer inte" on Leveranskrav says what is missing too
   const wrong = b.krav.flatMap((k) => { const v = st.signoff?.[k.id]; return v && !v.ok ? [{ k, text: v.text }] : [] })
@@ -61,9 +64,15 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
         ))}
       </>}
 
-      {(b.unrendered ?? []).length > 0 && <div id="ul-unread" style={{ scrollMarginTop: 16 }}>
-        <SubHead title="Filer som inte kunde läsas" count={plural(b.unrendered!.reduce((a, u) => a + u.files, 0), 'fil', 'filer')} />
-        {b.unrendered!.map((u, i) => (
+      {nUnread > 0 && <div id="ul-unread" style={{ scrollMarginTop: 16 }}>
+        <SubHead title="Filer som inte kunde läsas" count={plural(nUnread, 'fil', 'filer')} />
+        {unread.map((r) => (
+          <div key={r.name} data-testid="ul-unread-file" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.4fr)', gap: 14, alignItems: 'baseline', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
+            <span style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{r.name}</span>
+            <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'baseline', fontSize: 13, lineHeight: 1.45 }}><StatusGlyph kind="x" />{r.text}</span>
+          </div>
+        ))}
+        {groups.map((u, i) => (
           <div key={i} data-testid="ul-unread-row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 120px minmax(0,2fr)', gap: 14, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
             <span style={{ fontSize: 14 }}>{u.label}</span>
             <span className="num" style={{ fontSize: 13 }}>{plural(u.files, 'fil', 'filer')}</span>

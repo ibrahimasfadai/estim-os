@@ -160,23 +160,27 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(read).toContainText('1kopplade till kalkylen')
 })
 
-test('Översikt counts the pages read and the file that was not read', async ({ page }) => {
+test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
   const read = page.getByRole('region', { name: 'Underlaget' })
   await expect(read).toContainText(/1\s*sida läst/) // the number and its unit are apart by a margin, not a space
   await expect(read).toContainText('1 sida utan text')
-  await expect(read.getByRole('button', { name: '1 fil inte läst (DWG)' })).toBeVisible()
+  // the hours rest on counts, and a drawing that was not read is not in them
+  await expect(page.getByTestId('ov-total-unread')).toHaveText('utan 1 ritning som inte kunde läsas')
   await read.getByRole('button', { name: '1 fil inte läst (DWG)' }).click()
   await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
-  await expect(page.locator('#ul-unread')).toContainText('DWG')
+  const file = page.locator('#ul-unread').getByTestId('ul-unread-file')
+  await expect(file).toHaveCount(1)
+  await expect(file).toContainText('Plan garage.dwg')
+  await expect(file).toContainText('Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.')
 })
 
 test('Underlag lists the unread files, then every page with what it gave', async ({ page }) => {
   await page.goto(`${P}/underlag`)
-  const order = page.locator('[data-testid="ul-unread-row"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
+  const order = page.locator('[data-testid="ul-unread-file"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
   await expect(order.first()).toBeVisible()
-  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-row', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
-  await expect(page.getByTestId('ul-unread-row')).toContainText('DWG')
+  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-file', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
+  await expect(page.getByTestId('ul-unread-file')).toContainText('Plan garage.dwg')
   const p1 = page.getByTestId('ul-page-D1-1')
   await expect(p1).toContainText('Sex laddplatser i garaget.')
   await expect(p1).toContainText('13 av 14')

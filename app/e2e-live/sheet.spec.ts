@@ -35,5 +35,5 @@ for (const [nr, { q, cell }] of Object.entries(ROWS)) {
 test('Underlag counts the spreadsheet as read, with its page', async ({ page }) => {
   await page.goto(`${P}/underlag`)
   await expect(page.getByTestId('ul-page-D1-1')).toBeVisible()
-  await expect(page.getByTestId('ul-unread-row')).toHaveCount(0)
+  await expect(page.locator('#ul-unread')).toHaveCount(0)
 })

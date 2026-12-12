@@ -17,7 +17,9 @@ sent again with the same id. `bun run e2e:live` checks this against a backend it
 Nytt projekt sends a dropped tender folder to `POST /api/projects/<slug>` and opens the project on its wait screen,
 which reads `GET /api/projects/<slug>/runs/<run_id>` each second until the result opens. A project being read or
 stopped is listed by the API, so it is found again after the tab is closed. `src/app/reading.ts` turns the run's
-events and file check into the Swedish the screen says. Without `VITE_ESTIM_API` nothing is uploaded.
+events and file check into the Swedish the screen says. A result reads the file check of its run from the same address,
+and Översikt and Underlag say which files were not read, why and what to do, in the words of the wait screen. Without
+`VITE_ESTIM_API` nothing is uploaded.
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 

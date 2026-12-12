@@ -8,7 +8,8 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useSearchParams } from 'react-router'
 import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import { API, asset, loadBundle, loadManifest } from '../projects'
+import { API, asset, loadBundle, loadManifest, runOf, runStatus } from '../projects'
+import type { FileCheck } from '../app/reading'
 import { computeCalc } from '../lib/calc'
 import { distinct } from '../lib/refs'
 import { useProj, useStore, type ProjState } from '../state/store'
@@ -18,6 +19,8 @@ export interface ProjectCtx {
   id: ProjectId
   b: ProjectBundle
   m: Manifest
+  /** The pinned run's file check (files.json): null without the backend, or for a run stored before it. */
+  files: FileCheck[] | null
   st: ProjState
   calc: CalcResult
   sym: Record<string, SymFile>                 // loaded sym files by doc id
@@ -60,6 +63,7 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
 export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
   const [b, setB] = useState<ProjectBundle | null>(null)
   const [m, setM] = useState<Manifest | null>(null)
+  const [files, setFiles] = useState<FileCheck[] | null>(null)
   const [sym, setSym] = useState<Record<string, SymFile>>({})
   const [params, setParams] = useSearchParams()
   const [chosen, setChosen] = useState<Ref | null>(null)
@@ -67,12 +71,13 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
 
   useEffect(() => {
     let live = true
-    setB(null); setM(null); setSym({})
+    setB(null); setM(null); setFiles(null); setSym({})
+    const check = loadBundle(id).then(() => (API ? runStatus(id, runOf(id) ?? '').then((s) => s.files, () => null) : null), () => null)
     // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
-    Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null]).then(async ([bb, mm, server]) => {
+    Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null, check]).then(async ([bb, mm, server, ff]) => {
       if (!live) return
       if (server) useStore.getState().setServer(id, server)
-      setB(bb); setM(mm)
+      setB(bb); setM(mm); setFiles(ff)
       const entries = await Promise.all(Object.entries(mm.docs).filter(([, d]) => d.sym).map(async ([doc]) => {
         try { return [doc, (await (await fetch(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
       }))
@@ -97,7 +102,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     const calc = computeCalc(b, st, symCounts)
     const first = refsOf(b, sel)[0] ?? null
     return {
-      id, b, m, st, calc, sym, symCounts,
+      id, b, m, files, st, calc, sym, symCounts,
       doc: (d) => b.docs.find((x) => x.id === d),
       sel,
       select: (s, ref) => {
@@ -107,7 +112,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
       target: chosen ?? first,
       openRef: (ref) => setChosen(ref),
     }
-  }, [b, m, st, symCounts, sym, sel, chosen, id, setParams])
+  }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams])
 
   if (!value) return <>{fallback ?? null}</>
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

@@ -8,7 +8,12 @@ The counts live in Firestore and change only by increments that Firestore applie
 returns, so of two requests side by side the one whose hold passes a limit sees it. The AI gateway keeps counts and one
 line per request, never a request body or an answer.
 
+A request names each file of the tender by the sha256 of its bytes. The caller hands each file over once at
+/files/<sha256>; the AI gateway keeps it in the bucket FILES_BUCKET only under the sha256 of its bytes, and puts it in
+each request as a Cloud Storage reference. The bucket deletes each file 7 days after it was put there.
+
 Callers hold AI_GATEWAY_TOKEN. The page at / shows the counts to the owner, who signs in with PAGE_KEY."""
+import hashlib
 import hmac
 import html
 import json
@@ -43,7 +48,7 @@ STOP = ("Stop the work that needs the model now. Do not try again, do not wait f
 BUSY = ("Requests under way hold what is left of the limit. This request fits once they are answered: try it again "
         "after the seconds in Retry-After.")
 NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD", "GOOGLE_CLOUD_PROJECT",
-         "GITHUB_REPO", "GITHUB_TOKEN")
+         "GITHUB_REPO", "GITHUB_TOKEN", "FILES_BUCKET")
 
 Reply = tuple[int, dict[str, str], bytes]
 
@@ -160,6 +165,49 @@ class Store:
                 for r in self.ok("POST", ":runQuery", q) if "document" in r]
 
 
+class Bucket:
+    """The files callers hand over, in Cloud Storage over its JSON API as the service's identity, each object named by
+    the sha256 of its bytes."""
+
+    def __init__(self, host: str, name: str, token: Callable[[], str]):
+        self.name, self.token = name, token
+        self.objects, self.upload = f"{host}/storage/v1/b/{name}/o", f"{host}/upload/storage/v1/b/{name}/o"
+
+    def call(self, method: str, url: str, body: bytes | None = None, ok: tuple = (200,)) -> tuple[int, bytes]:
+        status, _, data = http(method, url, body, {"Authorization": f"Bearer {self.token()}",
+                                                    "Content-Type": "application/octet-stream"}, 600)
+        if status not in ok:
+            raise StoreError(f"Cloud Storage answered {status}: {data[:300]!r}")
+        return status, data
+
+    def has(self, sha: str) -> bool:
+        return self.call("GET", f"{self.objects}/{sha}?fields=name", ok=(200, 404))[0] == 200
+
+    def read(self, sha: str) -> bytes | None:
+        status, data = self.call("GET", f"{self.objects}/{sha}?alt=media", ok=(200, 404))
+        return data if status == 200 else None
+
+    def put(self, sha: str, raw: bytes) -> None:
+        self.call("POST", f"{self.upload}?uploadType=media&name={sha}", raw)
+
+    def join(self, sha: str, pieces: list[str]) -> None:
+        self.call("POST", f"{self.objects}/{sha}/compose", json.dumps({
+            "sourceObjects": [{"name": p} for p in pieces],
+            "destination": {"contentType": "application/octet-stream"}}).encode())
+
+    def uri(self, sha: str) -> str:
+        return f"gs://{self.name}/{sha}"
+
+
+def is_sha(name: str) -> bool:
+    return len(name) == 64 and set(name) <= set("0123456789abcdef")
+
+
+def missing(shas: list[str]) -> Reply:
+    return text(409, f"The AI gateway does not have the files {', '.join(shas)}. Hand each over with PUT "
+                "/files/<sha256> and ask again.", **{"X-AI-Gateway": "missing"})
+
+
 def text(status: int, says: str, **headers: str) -> Reply:
     return status, {"Content-Type": "text/plain; charset=utf-8", **headers}, says.encode()
 
@@ -190,6 +238,8 @@ class Gateway:
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
                            env.get("FIRESTORE_DATABASE") or "ai-gateway", self.google)
+        self.bucket = Bucket(env.get("STORAGE_HOST") or "https://storage.googleapis.com", env["FILES_BUCKET"],
+                             self.google)
 
     def google(self) -> str:
         """The service's own access token, from the metadata server, kept until a minute before it expires."""
@@ -222,6 +272,17 @@ class Gateway:
         if self.store.read(CONTROL).get("paused"):
             return self.refuse("paused", line)
         req = json.loads(body)
+        files = [part for c in req.get("contents") or [] for part in c.get("parts") or []
+                 if "sha256" in (part.get("inline_data") or {})]
+        named = list(dict.fromkeys(part["inline_data"]["sha256"] for part in files))
+        if not all(map(is_sha, named)):
+            return text(400, "A request names each file by the sha256 of its bytes, 64 lowercase hex digits.")
+        if lacking := [sha for sha in named if not self.bucket.has(sha)]:
+            return missing(lacking)
+        for part in files:
+            ref = part.pop("inline_data")
+            part["fileData"] = {"mimeType": ref["mime_type"], "fileUri": self.bucket.uri(ref["sha256"])}
+        body = json.dumps(req).encode()
         google = {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
         counted = {k: req[k] for k in ("contents", "systemInstruction", "tools") if k in req}
         status, kind, got = http("POST", f"{self.vertex}/{model}:countTokens", json.dumps(counted).encode(), google,
@@ -253,6 +314,34 @@ class Gateway:
         if after and status == 200 and after[day]["spent"] >= TOLD_AT * limit["day"]:
             self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", line["at"])
         return status, {"Content-Type": kind}, got
+
+    def files(self, method: str, sha: str, body: bytes) -> Reply:
+        """GET says whether the AI gateway has the file sha. PUT hands its bytes over. POST {"pieces": [sha256, ...]}
+        joins files it has, in that order, into it. A file is kept only under the sha256 of its bytes."""
+        if not is_sha(sha):
+            return text(404, "Not here.")
+        if method == "GET":
+            has = self.bucket.has(sha)
+            return text(200 if has else 404, f"The AI gateway {'has' if has else 'does not have'} the file {sha}.")
+        if method == "PUT":
+            if (got := hashlib.sha256(body).hexdigest()) != sha:
+                return text(400, f"These bytes hash to {got}, not to {sha}: a file is kept only under its own sha256.")
+            self.bucket.put(sha, body)
+            return text(201, f"The AI gateway has the file {sha}.")
+        try:
+            pieces = json.loads(body)["pieces"]
+        except (ValueError, KeyError, TypeError):
+            return text(400, 'POST /files/<sha256> takes {"pieces": [sha256, ...]}.')
+        whole = hashlib.sha256()
+        for piece in pieces:
+            raw = self.bucket.read(piece) if isinstance(piece, str) and is_sha(piece) else None
+            if raw is None:
+                return missing([str(piece)])
+            whole.update(raw)
+        if (got := whole.hexdigest()) != sha:
+            return text(400, f"The pieces hash to {got}, not to {sha}: a file is kept only under its own sha256.")
+        self.bucket.join(sha, pieces)
+        return text(201, f"The AI gateway has the file {sha}.")
 
     def settle(self, day: str, month: str, worst: float, kr: float, line: dict) -> dict | None:
         """Puts the real cost in place of the hold and writes the request's line. A store that fails here keeps the
@@ -330,10 +419,13 @@ class Gateway:
         with PAGE_KEY."""
         h = {k.lower(): v for k, v in headers.items()}
         path = urllib.parse.urlsplit(path).path
-        if method == "POST" and path.startswith("/generate/"):
+        if path.startswith(("/generate/", "/files/")):
             if not hmac.compare_digest(h.get("authorization", "").encode(), f"Bearer {self.caller}".encode()):
                 return text(401, "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token.")
-            return self.generate(path.removeprefix("/generate/"), body, h.get("x-run", ""), h.get("x-step", ""))
+            if method == "POST" and path.startswith("/generate/"):
+                return self.generate(path.removeprefix("/generate/"), body, h.get("x-run", ""), h.get("x-step", ""))
+            if method in ("GET", "PUT", "POST") and path.startswith("/files/"):
+                return self.files(method, path.removeprefix("/files/"), body)
         if method == "POST" and path == "/login":
             given = urllib.parse.parse_qs(body.decode()).get("key", [""])[0]
             if not hmac.compare_digest(given.encode(), self.key.encode()):
@@ -386,7 +478,7 @@ def main() -> None:
             self.end_headers()
             self.wfile.write(out)
 
-        do_GET = do_POST = answer
+        do_GET = do_POST = do_PUT = answer
 
         def log_message(self, format, *args):
             pass

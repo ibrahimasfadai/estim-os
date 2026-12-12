@@ -10,7 +10,7 @@ estimator's changes. The app shows the result and every source.
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
-| `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit. See `ai_gateway/README.md`. |
+| `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
 | `tests/` | the Python tests |

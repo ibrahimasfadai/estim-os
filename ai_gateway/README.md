@@ -3,14 +3,15 @@
 Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on
 Cloud Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is
 reached or the owner has paused it. It calls Vertex AI as its own identity, so no Google login is needed where the
-agents work.
+agents work. It keeps the files of the tenders it is asked about for 7 days, so a request names them and does not carry
+them.
 
 | File | What it is |
 | --- | --- |
-| `serve.py` | the service: the model route, the page, the counts |
+| `serve.py` | the service: the model route, the files, the page, the counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
-| `fake.py` | Firestore, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
-| `golive.sh` | go-live, run once by the owner |
+| `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
+| `golive.sh` | go-live, and new code on the live AI gateway |
 | `Dockerfile` | the image Cloud Run builds from this folder |
 
 ## How a request goes
@@ -20,13 +21,17 @@ names its run and step in `X-Run` and `X-Step`. The reader (`pipeline/read.py`) 
 `AI_GATEWAY_TOKEN` from `$ESTIM_DATA/.env`.
 
 1. Paused: refuse.
-2. countTokens gives the prompt's tokens. The worst case is those tokens at the input price plus the request's
+2. The request names each file of the tender as `{"inline_data": {"mime_type", "sha256"}}`. If the AI gateway lacks one
+   (see The files), it answers HTTP 409 with the header `X-AI-Gateway: missing` and a text that names each it lacks;
+   it asks nothing and counts nothing. Otherwise it puts each in as `{"fileData": {"mimeType", "fileUri":
+   "gs://<bucket>/<sha256>"}}`, the form Vertex AI's generateContent and countTokens take for a file in Cloud Storage.
+3. countTokens gives the prompt's tokens. The worst case is those tokens at the input price plus the request's
    `maxOutputTokens` at the output price. The answer's thinking counts within `maxOutputTokens`.
-3. The worst case is added to today's and this month's `used`, and the same commit returns `spent`. If `spent` plus
+4. The worst case is added to today's and this month's `used`, and the same commit returns `spent`. If `spent` plus
    the worst case passes a limit, the request can never fit there: the AI gateway takes the hold back and refuses. If
    only the holds of requests under way make `used` pass, it takes the hold back and answers a plain 429 with
    `Retry-After`: the request fits once those are answered.
-4. Vertex AI answers. The real cost from `usageMetadata` replaces the hold: uncached input, cached input, and answer
+5. Vertex AI answers. The real cost from `usageMetadata` replaces the hold: uncached input, cached input, and answer
    plus thinking, each at its own price. The answer goes back unchanged.
 
 A refusal is HTTP 429 with the header `X-AI-Gateway: refused` and a text that tells the caller to stop. It holds no
@@ -36,6 +41,35 @@ reaches the caller as Google gave it, without the header, and the reader tries i
 at most in all, and no notice is sent.
 
 The day and the month are Stockholm's. Today's limit resets at midnight by itself.
+
+## The files
+
+The reader hands each file of a reading over once, the first time the AI gateway says it lacks it, and asks again,
+once. It asks first whether the AI gateway has the file, so a file is not handed over twice, also by requests side by
+side. Callers present `AI_GATEWAY_TOKEN` on these routes as on the model route:
+
+| Route | What it does |
+| --- | --- |
+| `GET /files/<sha256>` | 200 when the AI gateway has the file, 404 when not |
+| `PUT /files/<sha256>` | takes the file's bytes, and refuses them with 400 unless they hash to the name |
+| `POST /files/<sha256>` | takes `{"pieces": [<sha256>, ...]}`, files it has, and joins them in that order into the file; 400 unless the joined bytes hash to the name |
+
+Cloud Run takes 32 MiB a request, and the largest file of any tender here was 115.9 MiB (12 Dec 2026). So the reader
+hands a file over in pieces of at most 16 MiB, each kept under its own sha256, and the AI gateway joins them.
+
+What it keeps: each PDF of a tender, and each picture as intake drew it, under the sha256 of its bytes, and the pieces
+of a file larger than 16 MiB. A request body and an answer are still never kept.
+
+Where: the Cloud Storage bucket `<project>-ai-gateway-files` in the AI gateway's project, in the EU (multi-region),
+private: uniform bucket-level access, public access prevention enforced, no soft delete.
+
+How long: a lifecycle rule deletes each file 7 days after it was put there; Google may apply the rule up to a day
+later. A reading continued after that hands its files over again.
+
+Who can read them: the AI gateway's identity (Storage Object User on the bucket), Vertex AI's service agent
+`service-<project number>@gcp-sa-aiplatform.iam.gserviceaccount.com` (Storage Object Viewer on the bucket, since it
+reads the files a request names), and the project's owners. A caller with `AI_GATEWAY_TOKEN` can hand a file over and
+ask whether the AI gateway has it, but cannot read one back.
 
 ## The counts
 
@@ -51,7 +85,7 @@ Firestore, the database `ai-gateway`:
 Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and changes a count
 by an increment it applies itself. A commit returns the value after the increment, so of two holds made side by
 side, the one that passes the limit sees that. No count is read and then written back. Sixteen holds sent at once to
-the Firestore emulator each saw a different total, 1 to 16. The AI gateway keeps no request body and no answer.
+the Firestore emulator each saw a different total, 1 to 16. The counts hold no request body and no answer.
 
 A hold whose request never settles stays in `used` for the rest of the day and of the month. That happens only when the
 AI gateway stops while a request is in flight; requests that need its room then wait, and the reader stops after four
@@ -75,36 +109,42 @@ Raising today's limit makes its 80 % and its refusal new levels.
 
 All are Cloud Run environment variables, set by `golive.sh`: `AI_GATEWAY_TOKEN`, `PAGE_KEY`, `DAY_LIMIT`, `MONTH_LIMIT`,
 `DAY_STEP` (kronor), `SEK_PER_USD`, `GOOGLE_CLOUD_PROJECT`, `VERTEX_LOCATION` (default `eu`), `GITHUB_REPO`,
-`GITHUB_TOKEN` (fine-grained, this repository, Actions: read and write). To change one later:
+`GITHUB_TOKEN` (fine-grained, this repository, Actions: read and write), `FILES_BUCKET`. To change one later:
 
 ```
 gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT=<kronor>
 ```
 
-`FIRESTORE_HOST`, `VERTEX_HOST`, `TOKEN_URL` and `GITHUB_API` point the AI gateway elsewhere, for a local run.
+`FIRESTORE_HOST`, `STORAGE_HOST`, `VERTEX_HOST`, `TOKEN_URL` and `GITHUB_API` point the AI gateway elsewhere, for a
+local run.
 
 ## Run it locally
 
 ```
 .venv/bin/python -I ai_gateway/fake.py 8812 &
-FIRESTORE_HOST=http://127.0.0.1:8812 VERTEX_HOST=http://127.0.0.1:8812 GITHUB_API=http://127.0.0.1:8812 \
-TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token AI_GATEWAY_TOKEN=caller PAGE_KEY=page-key-for-a-local-run \
+FIRESTORE_HOST=http://127.0.0.1:8812 STORAGE_HOST=http://127.0.0.1:8812 VERTEX_HOST=http://127.0.0.1:8812 \
+GITHUB_API=http://127.0.0.1:8812 TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token FILES_BUCKET=local \
+AI_GATEWAY_TOKEN=caller PAGE_KEY=page-key-for-a-local-run \
 DAY_LIMIT=<kr> MONTH_LIMIT=<kr> DAY_STEP=<kr> SEK_PER_USD=<rate> GOOGLE_CLOUD_PROJECT=local GITHUB_REPO=o/r GITHUB_TOKEN=x \
 PORT=8811 .venv/bin/python -I ai_gateway/serve.py
 ```
 
 Then `AI_GATEWAY_URL=http://127.0.0.1:8811 AI_GATEWAY_TOKEN=caller .venv/bin/python -I pipeline/run.py <tender> <slug>`,
-and open http://localhost:8811. The fake model answers `{}` to every step.
+and open http://localhost:8811. The fake model answers `{}` to every step, and the fake bucket keeps the files in
+memory.
 
 ## Go-live
 
 Merge first: the workflow must be on `main` before GitHub can start it. Stop every agent. Then:
 
 1. Make a fine-grained GitHub token: this repository only, Actions: read and write, nothing else.
-2. `ai_gateway/golive.sh`. It switches on Cloud Run, Cloud Build, Artifact Registry, Firestore and Vertex AI. It makes
-   the Firestore database `ai-gateway`, and the identity `ai-gateway@<project>` with a role that holds only
-   `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It deploys this folder, asks for the limits and the
-   keys, writes `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue.
+2. `ai_gateway/golive.sh`. It switches on Cloud Run, Cloud Build, Artifact Registry, Firestore, Cloud Storage and
+   Vertex AI. It makes the Firestore database `ai-gateway`, and the identity `ai-gateway@<project>` with a role that
+   holds only `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It gives the project's Compute Engine default
+   identity, which Cloud Build builds as, `roles/run.builder`. It makes the bucket of The files with its rule and its
+   rights. It asks for the limits and the keys and deploys this folder with Cloud Run's invoker check switched off,
+   since the organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It
+   writes `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue.
 3. Open the printed address on your phone, sign in, add it to the home screen.
 4. Check that a reading stops on the AI gateway's refusal. This also sends today's refusal notice to your phone, so it
    proves the phone too, and today it is not sent again:
@@ -132,3 +172,23 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
 
 If the deploy stops on a Cloud Build permission, grant the role the error names to the account it names, and run
 `golive.sh` again.
+
+## Deploy new code
+
+Merge first. In Cloud Shell, signed in as an owner of the project:
+
+```
+git clone https://github.com/<owner>/estim-os.git && cd estim-os
+GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive.sh
+```
+
+On the live AI gateway `golive.sh` asks nothing. It makes what is missing (an API, the bucket, its rule, a right),
+deploys this folder, and adds `FILES_BUCKET`; every other setting, the caller's token and `$ESTIM_DATA/.env` stay as
+they are. Then, from where the readings run:
+
+```
+. ~/estim-os-data/.env
+curl -s -o /dev/null -w '%{http_code}\n' "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"            # 401: no token
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
+  "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"                                                 # 404: the bucket answers
+```

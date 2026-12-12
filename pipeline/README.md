@@ -112,8 +112,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    grows with the tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached
    the output limit. Check takes each page's summary by its page number. And beside them, a request given the
    calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
-   sets of documents, each with its number or `null`, how it was had, `src` for the line that prints that number, and
-   the posts that rest on it.
+   sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
+   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), and the posts
+   that rest on it.
    An answer that ends with a finish reason other than `STOP`, or is not JSON, is kept in
    `calls/<nn>-<step>.incomplete.json` and stops the run.
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
@@ -130,13 +131,19 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    field keeps its checked label quote as `src` and is dropped without one. A checked answer fills a field (`readonly`,
    `value`, `valueSrc`) unless it is a price or a percentage, which are the bidder's offer; every other field is the
    estimator's to fill. A product keeps its E-nummer (`enr`) only when its digits stand in a checked quote of the
-   product; `report.json` lists the ones dropped. The counts become the first table, `counts`, each row marked: stated
-   (`B`) only when its `src` checked and prints its number in digits, counted (`R`) only when code counts the drawing
-   labels its quotes name, with the label index intake stored, and gets its number, unknown (`SM`) without a number,
-   and otherwise the reading's own (`A`), for the client or the site visit to confirm. Where code gets another number,
-   the row shows it in a column `drawn`. A quote names a label when each of its words is that one label, and a drawing
-   page where no quote names one leaves the count without code's number; `eval/scorecard.py` counts a post's quantity
-   by the same rule. A `src` of `null` is removed and not counted as dropped. Nothing here fails a run.
+   product; `report.json` lists the ones dropped. The counts become the first table, `counts`, each row marked:
+   unknown (`SM`) without a number; the reading's own (`A`) where code counts the drawing labels its quotes name, with
+   the label index intake stored, and gets another number, which the row shows in a column `drawn`; otherwise stated
+   (`B`) when its `src` checked, counted (`R`) when code gets its number, and `A`, for the client or the site visit to
+   confirm. A quote names a label when each of its words is that one label, and a drawing page where no quote names
+   one leaves the count without code's number; `eval/scorecard.py` counts a post's quantity by the same rule. A `src`
+   of `null` is removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
+   at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
+   and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
+   post's row. A product at `R` becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of
+   the reading's own tables at `R` that prints a number, stay `R` only when code's count of the labels their own refs
+   name is the product's quantity or one of the row's numbers. `B` is left alone. The hours are counted after. Nothing
+   here fails a run.
 ## Run folder
 
 | Path | Content |

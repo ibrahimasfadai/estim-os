@@ -11,9 +11,10 @@ is taken, and an entry of work or material that no post takes is open unless the
 product keeps its E-nummer only when a checked quote of it prints the digits. The tender form's fields become the
 sections of the Anbud tab: a field keeps the checked quote of its label, and it is filled only by an answer whose
 quote checked and never when it is a price or a percentage. The counts the calculation rests on become the first
-quantity table, and a count is marked stated only when the line the reading names as printing it checked and prints
-its number, and counted only when code's own count of the drawing labels its quotes name gets its number. Nothing here
-fails a run on content.
+quantity table, and a count is marked stated when the line the reading names as stating it checked, and counted when
+code's own count of the drawing labels its quotes name gets its number; where code gets another number it is assumed.
+No post, product or row of the reading's own tables shows a surer mark than holds for its number.
+Nothing here fails a run on content.
 """
 import re
 
@@ -255,18 +256,6 @@ def printed_enr(products):
 
 # ---- the counts the calculation rests on ----
 
-def numerals(s) -> set[int]:
-    """The whole numbers a text prints in digits 0 to 9: '4st våtrum' prints 4, and 'm²' prints none."""
-    out, run = set(), ""
-    for c in f"{s} ":
-        if c in "0123456789":
-            run += c
-        elif run:
-            out.add(int(run))
-            run = ""
-    return out
-
-
 def label_index(intake) -> dict:
     """{(doc, page): {label: [[x, y], ...]}} of each drawing page, as intake stored it. A page whose text is drawn as
     curves has no label."""
@@ -296,12 +285,12 @@ def code_count(sheets) -> int | None:
 
 
 def count_table(rows, nrs, index, dup):
-    """The counts the calculation rests on, as a table, and how many have each mark. A count is stated (lvl B) when its
-    src, the line the reading says prints it, checked and prints its number. It is counted (R) when code counts the
-    labels its quotes name on the drawing pages they quote, with drawing_counts, and gets its number. It is unknown
-    (SM) without a number, and otherwise the reading's own (A): on a tender with an AF the reading listed 10 risers, as
-    counted, where the sketch prints 11. A count where code gets another number shows code's number beside its own. A
-    count keeps the posts that exist. Run it after the refs are checked."""
+    """The counts the calculation rests on, as a table, and how many have each mark. A count is unknown (SM) without a
+    number. Where code counts the labels its quotes name on the drawing pages they quote, with drawing_counts, and gets
+    another number, it is the reading's own (A) and shows code's number beside its own. Otherwise it is stated (B) when
+    src, the line the reading says states it in digits or in words, checked, and counted (R) when code gets its number.
+    Every other count is A: on a tender with an AF the reading listed 10 risers, as counted, where the sketch prints 11.
+    A count keeps the posts that exist. Run it after the refs are checked."""
     out, marks = [], {"B": 0, "R": 0, "A": 0, "SM": 0}
     for r in rows:
         what = str(r.get("what") or "").strip() if isinstance(r, dict) else ""
@@ -311,8 +300,7 @@ def count_table(rows, nrs, index, dup):
         n = n if isinstance(n, int | float) and not isinstance(n, bool) else None
         refs = ([src] if src else []) + [x for x in r.get("refs") or [] if x != src]
         drawn = code_count(drawing_counts(refs, index, dup))
-        lvl = ("SM" if n is None else "B" if src and n == int(n) and int(n) in numerals(src["q"]) else
-               "R" if drawn == n else "A")
+        lvl = ("SM" if n is None else "A" if drawn not in (None, n) else "B" if src else "R" if drawn == n else "A")
         marks[lvl] += 1
         posts = [str(p) for p in r.get("posts") or [] if str(p) in nrs] if isinstance(r.get("posts"), list) else []
         cells = {"what": what, **({} if n is None else {"n": n}),
@@ -328,6 +316,51 @@ def count_table(rows, nrs, index, dup):
              "rows": out}
     return (table if out else None), {"stated": marks["B"], "counted": marks["R"], "worked_out": marks["A"],
                                       "unknown": marks["SM"]}
+
+
+def post_marks(posts, rows, index, dup):
+    """Lower each post that shows a surer mark than holds for its number. A post's quantity is counted (R) only when
+    code's count of the labels its quantity quotes, by the rule of count_table, gets its number. A post at B or R is
+    the reading's own (A) where code counts another number, where it is R and code has no count, and where the counts
+    table holds its number at A: on the school a post said 23 motion sensors, counted, while code counted 28 and the
+    table held 23 as assumed. The app shows code's number in the post's row."""
+    held = {}
+    for r in rows:
+        if r["lvl"] == "A":
+            for nr in r.get("posts") or []:
+                held.setdefault(nr, set()).add(r["cells"]["n"])
+    for p in posts:
+        q = p.get("q") if isinstance(p, dict) and p.get("lvl") in ("B", "R") else None
+        if not isinstance(q, int | float) or isinstance(q, bool) or p.get("unit") == "%":
+            continue
+        refs = p["qtyRefs"] if isinstance(p.get("qtyRefs"), list) else []
+        drawn = code_count(drawing_counts(refs, index, dup))
+        if drawn not in (None, q) or (p["lvl"] == "R" and drawn is None) or q in held.get(str(p.get("nr")), ()):
+            p["lvl"] = "A"
+
+
+
+def place_marks(products, tables, posts, index, dup):
+    """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
+    it. A product is no surer than the posts it names: it is A where one of them is A or SM after post_marks. A
+    product quotes the schedule, not the drawing, so its own refs judge it only where it names no post: on the school
+    25 products named posts code confirms and quoted only the schedule. That product, and a row that prints a number,
+    stay R only when code's count of the labels their own refs name, by the rule of count_table, is the product's
+    quantity or one of the row's numbers. Stated (B) is left alone, and so is a row that prints no number."""
+    lvl = {str(p.get("nr")): p.get("lvl") for p in posts if isinstance(p, dict)}
+
+    def drawn(item):
+        return code_count(drawing_counts([r for r in item.get("refs") or [] if isinstance(r, dict)], index, dup))
+    for pr in products:
+        if not isinstance(pr, dict) or pr.get("lvl") != "R":
+            continue
+        named = [lvl[str(n)] for n in pr["posts"] if str(n) in lvl] if isinstance(pr.get("posts"), list) else []
+        if (any(m in ("A", "SM") for m in named) if named else (c := drawn(pr)) is None or c != pr.get("q")):
+            pr["lvl"] = "A"
+    for r in (r for t in tables if isinstance(t, dict) for r in t.get("rows") or [] if isinstance(r, dict)):
+        nums = [v for v in (r.get("cells") or {}).values() if isinstance(v, int | float) and not isinstance(v, bool)]
+        if r.get("lvl") == "R" and nums and drawn(r) not in nums:
+            r["lvl"] = "A"
 
 
 # ---- the tender form ----
@@ -432,7 +465,6 @@ def build(draft, intake, lines, slug, added_at):
     unread = [f for f in intake["files"] if f["kind"] == "unread"]
     kinds = sorted({f["name"].rsplit(".", 1)[-1].upper() for f in unread})
     posts = bundle.get("posts") or []
-    total, by_lvl, by_sec = hours(posts)
     bundle["meta"] = {**(bundle.get("meta") or {}), "id": slug, "addedAt": added_at}
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(bundle["meta"].get("deadline") or "")):
         bundle["meta"]["deadline"] = ""   # the contract wants an ISO date; the app shows a dash for none
@@ -454,10 +486,14 @@ def build(draft, intake, lines, slug, added_at):
         bundle["unrendered"] = unrendered
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
-    counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts},
-                                   label_index(intake), dup)
+    index = label_index(intake)
+    counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index, dup)
+    rows = counted["rows"] if counted else []
+    post_marks(posts, rows, index, dup)
+    place_marks(bundle["products"], bundle["tables"], posts, index, dup)
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]
+    total, by_lvl, by_sec = hours(posts)
     enr = printed_enr(bundle["products"])
     bundle.setdefault("crew", {"mont": 2, "hoursPerWeek": 40})
     bundle.setdefault("overview", {"scopeIn": [], "scopeOut": [], "lead": ""})

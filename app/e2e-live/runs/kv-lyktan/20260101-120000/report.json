@@ -9,7 +9,8 @@
  "posts": 3,
  "hours": 12.4,
  "hours_by_lvl": {
-  "R": 12.4
+  "A": 10.4,
+  "R": 2
  },
  "hours_by_section": {
   "1": 12.4

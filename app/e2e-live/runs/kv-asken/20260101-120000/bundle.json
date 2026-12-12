@@ -1,0 +1,152 @@
+{
+ "meta": {
+  "name": "Kv. Asken – El",
+  "client": "Fastighets AB Asken",
+  "kind": "Ombyggnad",
+  "deadline": "2026-03-01",
+  "contract": "Totalentreprenad",
+  "role": "Underentreprenör el",
+  "status": "Under kalkyl",
+  "kpi": {
+   "label": "blad",
+   "count": 1
+  },
+  "id": "kv-asken",
+  "addedAt": "2026-01-01T12:00:00+00:00"
+ },
+ "docs": [
+  {
+   "id": "D1",
+   "name": "Mängdförteckning el",
+   "short": "Mängder",
+   "group": "EL",
+   "type": "Mängdförteckning",
+   "file": "Mängdförteckning el.xlsx",
+   "kind": "xlsx",
+   "view": "page",
+   "relevant": true,
+   "pages": [
+    {
+     "status": "read",
+     "summary": "Mängder för uttag, kabelstege, nödbelysning och rökdetektorer.",
+     "lines": 22,
+     "used": 3,
+     "by": {
+      "posts": 3,
+      "krav": 0,
+      "flags": 0,
+      "other": 0
+     }
+    }
+   ]
+  }
+ ],
+ "sections": [
+  {
+   "k": "1",
+   "name": "Installationer"
+  }
+ ],
+ "posts": [
+  {
+   "nr": "1.1",
+   "sec": "1",
+   "name": "Vägguttag 2-vägs infällt",
+   "q": 48,
+   "unit": "st",
+   "t": 0.5,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Vägguttag 2-vägs infällt"
+    }
+   ]
+  },
+  {
+   "nr": "1.2",
+   "sec": "1",
+   "name": "Kabelstege 300 mm",
+   "q": 120,
+   "unit": "m",
+   "t": 0.3,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Kabelstege 300 mm"
+    }
+   ]
+  },
+  {
+   "nr": "1.3",
+   "sec": "1",
+   "name": "Nödbelysning trapphus",
+   "q": 12,
+   "unit": "st",
+   "t": 1.0,
+   "lvl": "B",
+   "refs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "Nödbelysningsarmatur i trapphus"
+    }
+   ]
+  }
+ ],
+ "overview": {
+  "scopeIn": [
+   "Installationer"
+  ],
+  "scopeOut": [],
+  "lead": "Mängder ur en mängdförteckning i Excel."
+ },
+ "files": [
+  {
+   "name": "Mängdförteckning el.xlsx",
+   "pages": 1,
+   "doc": "D1"
+  }
+ ],
+ "krav": [],
+ "settings": [],
+ "flags": [],
+ "checklist": [],
+ "tables": [],
+ "products": [],
+ "fill": [],
+ "crew": {
+  "mont": 2,
+  "hoursPerWeek": 40
+ },
+ "reading": {
+  "rows": [
+   {
+    "label": "Mängdförteckning el.xlsx",
+    "pages": 1
+   }
+  ],
+  "steps": [
+   "Läser 1 filer",
+   "Bygger kalkylen · 3 poster i 1 moment"
+  ],
+  "summary": [
+   "72 h i 3 poster",
+   "0 flaggor"
+  ]
+ },
+ "anbud": {
+  "title": "Anbudsformulär",
+  "docTitle": "Anbudsformulär",
+  "recipient": "",
+  "sections": [],
+  "exports": []
+ },
+ "copy": {},
+ "search": {
+  "suggest": []
+ }
+}

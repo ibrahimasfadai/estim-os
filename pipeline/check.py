@@ -14,7 +14,7 @@ quote checked and never when it is a price or a percentage. Nothing here fails a
 """
 import re
 
-from pipeline.intake import AMOUNT, MASK
+from pipeline.intake import AMOUNT, MASK, READ
 
 _WS = re.compile(r"[\t\n\v\f\r    -     　﻿]+")   # JS \s
 _QUOTES = re.compile(r"[“”\"'‘’]")
@@ -309,19 +309,22 @@ def hours(posts):
 
 # ---- the bundle ----
 
+SHOWN_AS = {"csv": "xlsx", "image": "pdf"}    # the result names three kinds of file: a CSV is a sheet, a picture a page
+
+
 def _docs(intake, model_docs):
     """One Doc per readable file: what code knows (kind, file, page count, view) from intake, the rest from the
     model's entry with the same id."""
     by_id = {d.get("id"): d for d in model_docs if isinstance(d, dict)}
     out = []
     for f in intake["files"]:
-        if f["kind"] not in ("pdf", "docx"):
+        if f["kind"] not in READ:
             continue
         m = by_id.get(f["id"], {})
         summaries = [p.get("summary", "") if isinstance(p, dict) else "" for p in m.get("pages") or []]
         doc = {"id": f["id"], "name": m.get("name") or f["name"].rsplit("/", 1)[-1], "short": m.get("short") or f["id"],
                "group": m.get("group") or "Övriga", "type": m.get("type") or "", "file": f["name"].rsplit("/", 1)[-1],
-               "kind": f["kind"], "view": "page", "relevant": m.get("relevant", True),
+               "kind": SHOWN_AS.get(f["kind"], f["kind"]), "view": "page", "relevant": m.get("relevant", True),
                "pages": [{"status": "read" if p["text"].strip() else "none",
                           "summary": summaries[i] if i < len(summaries) else ""} for i, p in enumerate(f["pages"])]}
         if isinstance(m.get("sheet"), dict):
@@ -342,7 +345,7 @@ def build(draft, intake, lines, slug, added_at):
         folder, _, name = f["name"].rpartition("/")
         orig = by_sha[f["sha256"]]
         files.append({"name": name, **({"folder": folder} if folder else {}), "pages": len(orig["pages"]),
-                      **({"doc": orig["id"]} if orig["kind"] in ("pdf", "docx") and not f.get("duplicate_of") else {})})
+                      **({"doc": orig["id"]} if orig["kind"] in READ and not f.get("duplicate_of") else {})})
     unread = [f for f in intake["files"] if f["kind"] == "unread"]
     kinds = sorted({f["name"].rsplit(".", 1)[-1].upper() for f in unread})
     posts = bundle.get("posts") or []
@@ -357,15 +360,21 @@ def build(draft, intake, lines, slug, added_at):
     covered = coverage(bundle["docs"], lines, cited, dup)
     asked = take(bundle.setdefault("krav", []), posts, bundle.pop("outline", None) or [],
                  bundle.pop("aside", None) or [])
-    if unread:
-        bundle["unrendered"] = [{"label": "/".join(kinds), "files": len(unread),
-                                 "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}]
+    more = [f for f in intake["files"] if f["kind"] == "image" and f["pages"][0].get("pictures")]
+    unrendered = [{"label": "/".join(kinds), "files": len(unread),
+                   "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}] if unread else []
+    if more:
+        unrendered.append({"label": "/".join(sorted({f["name"].rsplit(".", 1)[-1].upper() for f in more}))
+                           + ", bild 2 och följande", "files": len(more),
+                           "note": "Filen har fler bilder än den första; bara den första är läst och med i kalkylen."})
+    if unrendered:
+        bundle["unrendered"] = unrendered
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
     enr = printed_enr(bundle["products"])
     bundle.setdefault("crew", {"mont": 2, "hoursPerWeek": 40})
     bundle.setdefault("overview", {"scopeIn": [], "scopeOut": [], "lead": ""})
-    readable = [f for f in intake["files"] if f["kind"] in ("pdf", "docx")]
+    readable = [f for f in intake["files"] if f["kind"] in READ]
     bundle["reading"] = {"rows": [{"label": f["name"].rsplit("/", 1)[-1], "pages": len(f["pages"])} for f in readable],
                          "steps": [f"Läser {len(intake['files'])} filer",
                                    f"Bygger kalkylen · {len(posts)} poster i {len(bundle['sections'])} moment"],

@@ -1,6 +1,7 @@
 """Serve each project's pinned run to the app and keep the estimator's changes (see api/README.md).
 
-Run: .venv/bin/python -I api/serve.py [--runs runs] [--state state] [--port 8787] [--host 127.0.0.1]
+Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--state state] [--port 8787]
+     [--host 127.0.0.1]
      .venv/bin/python -I api/serve.py pin <slug> <run_id>
 """
 import argparse
@@ -16,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from api import reading  # noqa: E402
 from api.store import Invalid, Stale, Store, fold  # noqa: E402
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
@@ -24,6 +26,7 @@ MAX_BODY = 1 << 20
 
 class Server(ThreadingHTTPServer):
     store: Store
+    projects: Path
     loopback: bool
 
 
@@ -68,6 +71,20 @@ class Handler(BaseHTTPRequestHandler):
             case "GET", ["api", "projects", slug]:
                 if run := self.pinned(slug):
                     self.send(200, (store.runs / slug / run / "bundle.json").read_bytes(), headers=[("X-Run-Id", run)])
+            case "POST", ["api", "projects", slug]:
+                n = self.headers.get("Content-Length", "")
+                self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
+                    self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""),
+                    int(n) if n.isdigit() else None, self.rfile)})
+            case "GET", ["api", "projects", slug, "runs", run_id]:
+                if run := self.run(slug, run_id):
+                    self.reply(200, reading.status(run))
+            case "POST", ["api", "projects", slug, "runs", run_id, "cancel"]:
+                if run := self.run(slug, run_id):
+                    self.answer(202, lambda: reading.cancel(run) or {"run_id": run_id})
+            case "POST", ["api", "projects", slug, "runs", run_id, "retry"]:
+                if run := self.run(slug, run_id):
+                    self.answer(202, lambda: reading.retry(self.server.projects, store.runs, run) or {"run_id": run_id})
             case "GET", ["api", "projects", slug, "labels"]:
                 if run := self.pinned(slug):
                     self.reply(200, labels(store.runs / slug / run / "intake.json"))
@@ -87,6 +104,18 @@ class Handler(BaseHTTPRequestHandler):
         if not (run := self.server.store.pinned(slug)):
             self.reply(404, {"error": f"no finished run for {slug!r}"})
         return run
+
+    def run(self, slug: str, run_id: str) -> Path | None:
+        if not (run := reading.folder(self.server.store.runs, slug, run_id)):
+            self.reply(404, {"error": f"no run {slug}/{run_id}"})
+        return run
+
+    def answer(self, status: int, do):
+        """Reply status with what do returns, or the status and words it was refused with."""
+        try:
+            self.reply(status, do())
+        except reading.Refused as e:
+            self.reply(e.status, {"error": str(e)})
 
     def add(self, slug: str, run: str):
         n = int(self.headers.get("Content-Length") or 0)
@@ -122,9 +151,9 @@ def labels(intake: Path) -> dict:
     return out
 
 
-def server(store: Store, host="127.0.0.1", port=0) -> Server:
+def server(store: Store, projects: Path, host="127.0.0.1", port=0) -> Server:
     srv = Server((host, port), Handler)
-    srv.store, srv.loopback = store, host in ("127.0.0.1", "localhost")
+    srv.store, srv.projects, srv.loopback = store, projects, host in ("127.0.0.1", "localhost")
     return srv
 
 
@@ -133,6 +162,8 @@ def main(argv=None):
     ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id>: show that run for the project from now on")
     data = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
     ap.add_argument("--runs", type=Path, default=data / "runs")
+    ap.add_argument("--projects", type=Path, default=data / "projects", help="an upload's tender goes to "
+                    "<projects>/<slug>/tender/")
     ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db, the log of changes")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
@@ -149,7 +180,7 @@ def main(argv=None):
             raise SystemExit(f"refused: {e}") from None
         print(f"{a.cmd[1]}: {old} -> {a.cmd[2]}")
         return
-    srv = server(store, a.host, a.port)
+    srv = server(store, a.projects, a.host, a.port)
     if not srv.loopback:
         print(f"warning: {a.host} serves firm data to anyone who reaches this port, without login", file=sys.stderr)
     print(f"serving {a.runs} on http://{a.host}:{srv.server_address[1]}, changes in {store.db}", flush=True)

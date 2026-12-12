@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from itertools import groupby
 from pathlib import Path
 
-from pipeline import data_dir, load, save
+from pipeline import data_dir, event, load, save, step_events
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
@@ -295,10 +295,15 @@ class Vertex:
     try. A request names the files in `files` by their sha256; when the AI gateway answers that it lacks one, the
     reader hands it over and asks again, once."""
 
-    def __init__(self, model: str, run: str, files: dict[str, Path] | None = None):
+    def __init__(self, model: str, run: str, files: dict[str, Path] | None = None, events: Path | None = None):
         self.root = setting("AI_GATEWAY_URL").rstrip("/")
-        self.url, self.run, self.files = f"{self.root}/generate/{model}", run, files or {}
+        self.url, self.run, self.files, self.events = f"{self.root}/generate/{model}", run, files or {}, events
         self.lock = threading.Lock()
+
+    def waits(self, step: str, why: str) -> None:
+        """Tell the run's events that step waits before it asks again, and why."""
+        if self.events:
+            event(self.events, step, "wait", why=why)
 
     def token(self, stale: str = "") -> str:
         """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
@@ -314,7 +319,7 @@ class Vertex:
                                                                        "Content-Type": "application/json",
                                                                        "X-Run": self.run, "X-Step": step})
             try:
-                return self.answer(req)
+                return self.answer(req, step)
             except urllib.error.HTTPError as e:
                 if e.headers.get("X-AI-Gateway") == "refused":    # never tried again: it says to stop
                     raise Stop(e.read().decode(errors="ignore")) from None
@@ -329,9 +334,12 @@ class Vertex:
                     continue
                 if e.code not in (429, 500, 502, 503, 504):
                     raise Stop(failed) from None
+                why = f"the AI gateway answered HTTP {e.code}; the request is tried again"
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 failed, named = f"network: {str(e).replace(token, '***')}", None
+                why = "the AI gateway did not answer; the request is tried again"
             if attempt < TRIES - 1:
+                self.waits(step, why)
                 time.sleep(named or min(15 * 2 ** attempt, 300))
         raise Stop(failed)
 
@@ -366,8 +374,7 @@ class Vertex:
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             raise Stop(f"handing over the file {sha}: network: {str(e).replace(token, '***')}") from None
 
-    @staticmethod
-    def answer(req: urllib.request.Request) -> dict:
+    def answer(self, req: urllib.request.Request, step: str) -> dict:
         """The answer to req, after waiting out the AI gateway's Retry-After, WAITING seconds at most in all."""
         waited = 0.0
         while True:
@@ -381,6 +388,8 @@ class Vertex:
                     raise Stop(f"The AI gateway kept this request waiting {WAITING // 60} minutes for requests under "
                                "way, so a hold may be stuck. Report it: the owner sees what is held on the AI "
                                "gateway's page. A reading continues later with --run-id.") from None
+            if not waited:
+                self.waits(step, "requests under way hold what is left of the AI gateway's limit")
             time.sleep(after)
             waited += after
 
@@ -436,7 +445,8 @@ class Reader:
                 self.used.add(old)
             return self._keys(json.loads(record["answer"]), keys)
         path = self.run / "calls" / f"{nn:02d}-{step}.json"
-        answer = self._post(nn, step, request, path, old)
+        with step_events(self.run, step):
+            answer = self._post(nn, step, request, path, old)
         if self.only:
             raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
                        + (f", the one it replaced in {self.moved}" if old else ""))
@@ -468,7 +478,7 @@ class Reader:
         """Ask the model, then keep the record in path and move the one it replaces, old, aside."""
         with self.lock:
             gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}",
-                                                            self.files)
+                                                            self.files, self.run)
         print(f"{step}: asking {self.model}", flush=True)
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:

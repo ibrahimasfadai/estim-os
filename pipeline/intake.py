@@ -13,6 +13,8 @@ draws (text drawn as outlines under a short printed title), is read from its pic
 (tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
 added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
 `ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
+A file that intake does not read, or cannot open, is listed as unread with why. The file check (file_check) is what
+code knows of each file before the model reads anything.
 """
 import csv
 import ctypes
@@ -29,6 +31,7 @@ import openpyxl
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import tesserocr
+from docx.opc.exceptions import PackageNotFoundError
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -46,6 +49,7 @@ TESSDATA = Path(__file__).parent / "tessdata"
 PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the lines it holds
 NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
+OPEN_ERRORS = (pdfium.PdfiumError, zipfile.BadZipFile, PackageNotFoundError)
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
@@ -440,7 +444,7 @@ def _collect(root: Path, work: Path, out, prefix=""):
         if not path.is_file() or path.name.startswith("."):
             continue
         rel = prefix + str(path.relative_to(root))
-        if path.suffix.lower() == ".zip":
+        if path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
             dest = work / "unzipped" / hashlib.sha256(rel.encode()).hexdigest()[:12]
             with zipfile.ZipFile(path) as z:
                 for info in z.infolist():
@@ -465,6 +469,17 @@ def _reader(path: Path):
             ".tiff": ("image", image_pages)}.get(suffix, ("unread", None))
 
 
+def _unread(path: Path) -> str:
+    """Why intake does not read a file of this kind."""
+    suffix = path.suffix.lower()
+    if suffix == ".zip":
+        return "the zip file cannot be unpacked"
+    if suffix == ".xls":
+        return "an Excel file in the old binary format is not read; saved as .xlsx it is"
+    return (f"{suffix} files are not read" if suffix else "files without an extension are not read") + \
+        "; intake reads PDF, DOCX, XLSX, CSV and pictures"
+
+
 def intake(root: Path, run: Path, mask: bool) -> dict:
     b = run / "b"
     found = []
@@ -481,13 +496,14 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
         f["id"] = seen_file[sha] = f"D{len(seen_file) + 1}"
         kind, reader = _reader(path)
         if reader is None:
-            f["kind"], f["pages"] = "unread", []
+            f["kind"], f["pages"], f["why"] = "unread", [], _unread(path)
             continue
         f["kind"] = kind
         try:
             f["pages"], lines, approx = reader(path, f["id"], b)
-        except Unreadable:
+        except (Unreadable, *OPEN_ERRORS) as e:
             f["kind"], f["pages"] = "unread", []
+            f["why"] = "the file cannot be opened: " + str(e).replace(str(path), path.name)
             continue
         save(b / "lines" / f"{f['id']}.json", lines)
         ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
@@ -505,8 +521,18 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                 earlier.append(page)
     data = {"root": str(root), "masked": mask, "files": files}
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
+    save(run / "files.json", file_check(data))
     save(run / "intake.json", data)
     return data
+
+
+def file_check(data: dict) -> list[dict]:
+    """What code knows of each file before the model reads anything: its name, size, kind and pages, the name of the
+    file it repeats byte for byte, and why a file is not read."""
+    names = {f["id"]: f["name"] for f in data["files"] if "id" in f}
+    return [{"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
+             **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),
+             **({"why": f["why"]} if f["kind"] == "unread" else {})} for f in data["files"]]
 
 
 def summary(data: dict) -> str:

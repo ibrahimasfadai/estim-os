@@ -66,7 +66,10 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    parallel, each post as the outline names it, then two review requests in parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
-   itself states what goes in the field. A tender without a form gets `[]`.
+   itself states what goes in the field. A tender without a form gets `[]`. Beside them too, a request given the
+   calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
+   sets of documents, each with its number or `null`, how it was had, `src` for the line that prints that number, and
+   the posts that rest on it.
    An answer that ends with a finish reason other than `STOP`, or is not JSON, is kept in
    `calls/<nn>-<step>.incomplete.json` and stops the run.
 4. Check (`check.py`). `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
@@ -83,7 +86,10 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
    field keeps its checked label quote as `src` and is dropped without one. A checked answer fills a field (`readonly`,
    `value`, `valueSrc`) unless it is a price or a percentage, which are the bidder's offer; every other field is the
    estimator's to fill. A product keeps its E-nummer (`enr`) only when its digits stand in a checked quote of the
-   product; `report.json` lists the ones dropped. Nothing here fails a run.
+   product; `report.json` lists the ones dropped. The counts become the first table, `counts`, each row marked: stated
+   (`B`) only when its `src` checked and prints its number in digits, unknown (`SM`) without a number, and otherwise
+   the reading's own (`A`), for the client or the site visit to confirm. A `src` of `null` is removed and not counted
+   as dropped. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -95,7 +101,7 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, USD, finish reason, the answer text, and the request with each PDF given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped) and `form` (fields, filled, dropped) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, USD, requests, `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, worked out, unknown) |
 
 ## Context caching
 

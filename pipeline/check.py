@@ -10,7 +10,9 @@ cover. It joins the list of what the tender asks with the posts by id: an entry 
 is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
 product keeps its E-nummer only when a checked quote of it prints the digits. The tender form's fields become the
 sections of the Anbud tab: a field keeps the checked quote of its label, and it is filled only by an answer whose
-quote checked and never when it is a price or a percentage. Nothing here fails a run on content.
+quote checked and never when it is a price or a percentage. The counts the calculation rests on become the first
+quantity table, and a count is marked stated only when the line the reading names as printing it checked and prints
+its number. Nothing here fails a run on content.
 """
 import re
 
@@ -110,7 +112,7 @@ def _place(ref, lines):
 
 def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
     """Keep each ref under refs, qtyRefs or src that resolves (moved to the page it resolves on) and list it in cited
-    as (kind, doc, page, quote); drop the rest."""
+    as (kind, doc, page, quote); drop the rest. A src of null is no ref: it goes without a note."""
     if isinstance(node, list):
         for x in node:
             verify_refs(x, lines, tally, dropped, cited, kind, item)
@@ -134,7 +136,7 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
     for key in ("refs", "qtyRefs"):
         if isinstance(node.get(key), list):
             node[key] = [r for r in node[key] if keep(r)]
-    if "src" in node and not keep(node["src"]):
+    if "src" in node and (node["src"] is None or not keep(node["src"])):
         del node["src"]
     for key, value in node.items():
         if key not in ("refs", "qtyRefs", "src"):
@@ -248,6 +250,48 @@ def printed_enr(products):
         else:
             dropped.append({"item": p.get("id"), "enr": p.pop("enr")})
     return {"kept": kept, "dropped": dropped}
+
+
+# ---- the counts the calculation rests on ----
+
+def numerals(s) -> set[int]:
+    """The whole numbers a text prints in digits: '4st våtrum' prints 4."""
+    out, run = set(), ""
+    for c in f"{s} ":
+        if c.isdigit():
+            run += c
+        elif run:
+            out.add(int(run))
+            run = ""
+    return out
+
+
+def count_table(rows, nrs):
+    """The counts the calculation rests on, as a table, and how many have each mark. A count is stated (lvl B) when its
+    src, the line the reading says prints it, checked and prints its number; it is unknown (SM) without a number, and
+    otherwise the reading's own (A): on a tender with an AF the reading listed 10 risers, as counted, where the sketch
+    prints 11. A count keeps the posts that exist. Run it after the refs are checked."""
+    out, marks = [], {"B": 0, "A": 0, "SM": 0}
+    for r in rows:
+        what = str(r.get("what") or "").strip() if isinstance(r, dict) else ""
+        if not what:
+            continue
+        n, src = r.get("n"), r.get("src") if isinstance(r.get("src"), dict) else None
+        n = n if isinstance(n, int | float) and not isinstance(n, bool) else None
+        refs = ([src] if src else []) + [x for x in r.get("refs") or [] if x != src]
+        lvl = "SM" if n is None else "B" if src and n == int(n) and int(n) in numerals(src["q"]) else "A"
+        marks[lvl] += 1
+        posts = [str(p) for p in r.get("posts") or [] if str(p) in nrs] if isinstance(r.get("posts"), list) else []
+        cells = {"what": what, **({} if n is None else {"n": n}), "how": str(r.get("how") or "").strip()}
+        out.append({"id": f"n{len(out) + 1}", "cells": cells, "lvl": lvl, "refs": refs,
+                    **({"posts": posts} if posts else {})})
+    table = {"id": "counts", "title": "Antal som kalkylen bygger på",
+             "note": "Mängd angiven: raden som citeras först trycker antalet. Mängd antagen: läsningen har räknat "
+                     "eller bedömt antalet, och det ska bekräftas.",
+             "cols": [{"k": "what", "label": "Vad"}, {"k": "n", "label": "Antal", "num": True},
+                      {"k": "how", "label": "Hur"}],
+             "rows": out}
+    return (table if out else None), {"stated": marks["B"], "worked_out": marks["A"], "unknown": marks["SM"]}
 
 
 # ---- the tender form ----
@@ -371,6 +415,9 @@ def build(draft, intake, lines, slug, added_at):
         bundle["unrendered"] = unrendered
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
+    counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts})
+    if counted:
+        bundle["tables"] = [counted, *bundle["tables"]]
     enr = printed_enr(bundle["products"])
     bundle.setdefault("crew", {"mont": 2, "hoursPerWeek": 40})
     bundle.setdefault("overview", {"scopeIn": [], "scopeOut": [], "lead": ""})
@@ -391,5 +438,5 @@ def build(draft, intake, lines, slug, added_at):
               "hours_by_lvl": {str(k): round(v, 1) for k, v in by_lvl.items()},
               "hours_by_section": {str(k): round(v, 1) for k, v in by_sec.items()},
               **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered,
-              "requirements": asked, "enr": enr, "form": fields}
+              "requirements": asked, "enr": enr, "form": fields, "counts": tallied}
     return bundle, report

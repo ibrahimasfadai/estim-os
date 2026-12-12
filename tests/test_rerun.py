@@ -40,7 +40,8 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "posts": ('{"posts": [...]}', {"posts": [POST]}),
            "review-a": ("nyckeln: flags", {"flags": []}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
-           "form": ('{"form": [...]}', {"form": []})}
+           "form": ('{"form": [...]}', {"form": []}),
+           "antal": ('{"tallies": [...]}', {"tallies": []})}
 URL = ("https://aiplatform.eu.rep.googleapis.com/v1/projects/project-from-env-file/locations/eu/publishers/google/"
        "models/gemini-4-neon:generateContent")
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS. Changing the door must not change one
@@ -51,7 +52,8 @@ WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba84
         "posts": "11410fffe84d641a26f8b2b4923985321ea40fb30d0b5b37c08d6ab4cbe47dfc",
         "review-a": "5ab3811893685b3d48ebf40e2d06d63a9d20a97e3afe053268a42683bf6163d4",
         "review-b": "ee453da43b040b031a13cd6844b54bb591c0ff084b23bcc5cf5dff430838d69a",
-        "form": "58a1b0d166f50012b2fe55479663231e3f539f6d91d4baf6467cd641b1b699f7"}
+        "form": "58a1b0d166f50012b2fe55479663231e3f539f6d91d4baf6467cd641b1b699f7",
+        "antal": "c223bcea4bd2a59b9031c1670c036a265a8a8d95a3ebea77aa16168889900b59"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
         '"status": "RESOURCE_EXHAUSTED"}}')
@@ -139,7 +141,7 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert first.parent == world["data"] / "runs" / "brf-test"
     assert "guard: nothing to check" in capsys.readouterr().out
     assert [step for step, _, _ in world["sent"][:3]] == ["krav", "villkor", "frame"]
-    assert len(world["sent"]) == 7          # the list, the terms, the frame, one section, two review requests, the form
+    assert len(world["sent"]) == 8          # the list, the terms, the frame, a section, the review in two, form, counts
     listed = world["texts"]["frame"][0]
     assert listed.startswith("KRAV\n") and [k["id"] for k in json.loads(listed[5:])] == ["K1", "K2", "K3", "K4", "K5"]
     bundle = (first / "bundle.json").read_bytes()
@@ -155,7 +157,7 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert {json.loads(p.read_text())["version"] for p in (first / "calls").glob("*.json")} == {"gemini-4-neon"}
     assert b["anbud"]["sections"] == [] and report["form"] == {"fields": 0, "filled": 0, "dropped": 0}
     second = run.main([*world["args"], "--run-id", first.name])
-    assert second == first and len(world["sent"]) == 7
+    assert second == first and len(world["sent"]) == 8
     assert (second / "bundle.json").read_bytes() == bundle
 
 
@@ -217,7 +219,7 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     monkeypatch.setitem(ANSWERS, "form", (ANSWERS["form"][0], {"form": FORM}))
     first = run.main(world["args"])
     sent = len(world["sent"])
-    assert sorted(step for step, _, _ in world["sent"][-3:]) == ["form", "review-a", "review-b"]
+    assert sorted(step for step, _, _ in world["sent"][-4:]) == ["antal", "form", "review-a", "review-b"]
     assert (first / "calls" / "07-form.json").is_file()
     before, asked = world["texts"]["form"]
     assert before is None and "fälten i anbudsformuläret" in asked     # the tender's last PDF, no list or calculation
@@ -245,6 +247,49 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     assert (second / "bundle.json").read_bytes() == bundle
 
 
+TALLIES = [{"what": "Laddboxar", "n": 14, "how": "Står i beskrivningen.",
+            "src": {"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"}, "refs": [], "posts": ["1.1", "9.9"]},
+           {"what": "Laddplatser", "n": 14, "how": "En per laddbox.", "src": None,
+            "refs": [{"d": "D1", "p": 1, "q": "komplett installation av 14 st"}], "posts": ["1.1"]},
+           {"what": "Skyltar", "n": 14, "how": "En per plats.",
+            "src": {"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}, "refs": []},
+           {"what": "Mätare", "n": 2, "how": "Antaget.", "src": {"d": "D1", "p": 1, "q": "2 st mätare"}, "refs": []},
+           {"what": "Produktblad", "n": 1, "how": "Ett blad.", "src": {"d": "D2", "p": 1, "q": "Laddbox 11 kW, 3-fas"},
+            "refs": []},
+           {"what": "Lastbalanseringar", "n": None, "how": "Anges inte.", "src": None, "refs": []},
+           {"what": "", "n": 3, "how": "", "src": None, "refs": []}]
+
+
+def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
+    """The counts the calculation rests on are asked beside the review, given the calculation, and become the first
+    quantity table, each row marked. A count is stated (B) only when the line the reading names as printing it checked
+    and prints its number; a count whose number only another quote prints, whose line prints no number, or whose line
+    is not on the page is the reading's own (A), and one with no number is unknown (SM). On a tender with an AF a count
+    of 9 risers quoted the riser labels 1 to 9 and read as stated. A null line is no ref and no dropped quote."""
+    monkeypatch.setitem(ANSWERS, "antal", (ANSWERS["antal"][0], {"tallies": TALLIES}))
+    frame = {**ANSWERS["frame"][1], "tables": [{"id": "rum", "title": "Rum", "cols": [], "rows": []}]}
+    monkeypatch.setitem(ANSWERS, "frame", (ANSWERS["frame"][0], frame))
+    first = run.main(world["args"])
+    calc, asked = world["texts"]["antal"]
+    assert calc.startswith("KALKYL\n") and "raden där underlaget trycker just detta antal med siffror" in asked
+    b = json.loads((first / "bundle.json").read_text())
+    table = b["tables"][0]
+    assert [t["id"] for t in b["tables"]] == ["counts", "rum"]
+    assert [c["k"] for c in table["cols"]] == ["what", "n", "how"]
+    assert [(r["cells"]["what"], r["cells"].get("n"), r["lvl"], [x["q"] for x in r["refs"]], r.get("posts"))
+            for r in table["rows"]] == [
+        ("Laddboxar", 14, "B", ["14 st Hager Witty Pro laddboxar"], ["1.1"]),
+        ("Laddplatser", 14, "A", ["komplett installation av 14 st"], ["1.1"]),
+        ("Skyltar", 14, "A", ["Laddplatserna skyltas."], None),
+        ("Mätare", 2, "A", [], None),
+        ("Produktblad", 1, "A", ["Laddbox 11 kW, 3-fas"], None),
+        ("Lastbalanseringar", None, "SM", [], None)]
+    report = json.loads((first / "report.json").read_text())
+    assert report["counts"] == {"stated": 1, "worked_out": 4, "unknown": 1}
+    assert [(d["kind"], d["ref"]["q"]) for d in report["dropped"] if d["kind"] == "tallies"] == [
+        ("tallies", "2 st mätare")]
+
+
 def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
     """The body on the wire is byte for byte the one this branch built before the door moved. One token serves the
     run; a 401 fetches a new one. No token lands in a file of the run, the ledger or the output."""
@@ -254,7 +299,7 @@ def test_body_is_as_before_the_door_moved_and_no_token_is_kept(world, monkeypatc
     run.main(world["args"])
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
-    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 7
+    assert [token for _, token, _ in sent] == ["ya29.fake-1"] + ["ya29.fake-2"] * 8
     out = capsys.readouterr()
     assert leaks(world["data"]) == [] and "ya29.fake" not in out.out + out.err
 

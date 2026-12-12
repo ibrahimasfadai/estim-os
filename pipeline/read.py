@@ -3,8 +3,8 @@ to fit a whole bundle inside the model's output limit. First the list of what th
 any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
 frame (project facts, documents, sections, quantity tables, and the outline that names every post and the entries of
 the list it takes), then the posts of each section in parallel, then the review as two parallel requests (flags;
-checklist and products) and beside them the fields of the tender form. Code numbers the entries K1, K2 ... in the order
-answered.
+checklist and products) and beside them the fields of the tender form and the counts the calculation rests on. Code
+numbers the entries K1, K2 ... in the order answered.
 
 Each request leaves a record in calls/<nn>-<step>.json. A step whose record exists is not asked again unless the
 run is fresh. An answer that ends with a finish reason other than STOP, or is not JSON, is kept in
@@ -154,6 +154,23 @@ REVIEW = {"review-a": (("flags",),
                        "är inköpslistan: en produkt per artikel som elentreprenören köper, med antal. Trycker "
                        "handlingarna ett E-nummer för artikeln står det i enr, och raden som trycker det citeras i "
                        "refs.")}
+# The counts the calculation rests on get a request of their own, given the calculation, beside the review. On a tender
+# with an AF the readings stated 2 or 3 of the 20 counts an auditor listed wrong with nothing to say so, and left out
+# 1 or 2: a riser count from a sketch as counted, a laundry count only in prose, the WCs of the premises nowhere. Code
+# marks each count by the one line the reading says prints it (check.py count_table): any quote that held the digits
+# was too weak, as a count of 9 risers quoted the riser labels 1 to 9 and "4 option rooms on riser 4A" quoted "4A".
+TALLY = (("tallies",),
+         "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med {\"tallies\": [...]}: antalen som kalkylen "
+         "bygger på. Ta med antalet av varje sak som underlaget nämner för arbetet, till exempel lägenheter, lokaler, "
+         "allmänna utrymmen, rum av varje slag, stammar, etapper, apparater och uppsättningar av handlingar, också "
+         "när underlaget inte anger antalet. Varje rad är {\"what\": vad som räknas, \"n\": antalet som ett tal, "
+         "eller null när det inte går att få fram, \"how\": hur antalet fås fram, \"src\": raden där underlaget "
+         "trycker just detta antal med siffror, eller null, \"refs\": [det du räknade eller det antalet bygger på], "
+         "\"posts\": nr för posterna som bygger på antalet}. src och varje ref är {\"d\": dokument-id, \"p\": sida, "
+         "\"q\": ordagrant citat kopierat exakt ur den sidans text (inom en rad)}. Har du räknat, säg i how vad du "
+         "räknade och på vilka sidor. Säg i how om du har lämnat något som står där utanför räkningen och varför, och "
+         "om två ställen ger olika antal, med båda. Koden visar ett antal som angivet bara när src trycker siffran; "
+         "varje annat antal visas som antaget, för beställaren eller platsbesöket att bekräfta.")
 
 
 class Stop(Exception):
@@ -355,7 +372,7 @@ class Reader:
 
 def read(reader: Reader) -> dict:
     """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section,
-    review and the tender form's fields."""
+    review, the tender form's fields and the counts the calculation rests on."""
     def listed():
         """The list numbered K1, K2 ... in the order answered, as a request part."""
         for n, k in enumerate(krav, 1):
@@ -376,7 +393,7 @@ def read(reader: Reader) -> dict:
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         draft["posts"] = [p for a in pool.map(posts, enumerate(secs)) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    last = [(step, kalkyl, spec) for step, spec in REVIEW.items()] + [("form", [], FORM)]
+    last = [(step, kalkyl, spec) for step, spec in REVIEW.items()] + [("form", [], FORM), ("antal", kalkyl, TALLY)]
     n = 4 + len(secs)
     with ThreadPoolExecutor(len(last)) as pool:
         jobs = [pool.submit(reader.ask, n + i, step, extra, spec) for i, (step, extra, spec) in enumerate(last)]

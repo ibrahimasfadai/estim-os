@@ -84,8 +84,10 @@ LIST = (("krav",),
         "material.")
 # The contract terms get a request of their own, given the list: asked inside the list, they came out on one reading
 # of a tender with an AF and not on the next. Its rows join the list as kind villkor; no post has to take them. A term
-# whose amount, time or scope the tender leaves open is a row that says so: on that tender the result named a
-# security without saying its amount was not given, and left out the completion date the contract was to set.
+# the tender itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a term
+# that needs an amount, percentage or date the tender gives nowhere: on that tender the result named a security
+# without saying its amount was not given. Asked to say so of any term whose amount, time or scope was not given, the
+# request said it of general duties too: 17 to 26 of 26 to 33 such rows a reading were empty and up to 2 were false.
 TERMS = (("villkor",),
          "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Svara nu ENDAST med "
          "{\"villkor\": [...]}: varje avtalsvillkor i underlaget som inte redan står som en egen rad i KRAV. Ett "
@@ -93,8 +95,12 @@ TERMS = (("villkor",),
          "entreprenören pengar eller tid eller lägga en risk på den, också när underlaget riktar det till "
          "entreprenören i allmänhet, totalentreprenören eller underentreprenörer. Gå igenom varje sida av avtalet, "
          "de administrativa föreskrifterna och anbudsformuläret, och varje annat ställe där ett villkor står. Ett "
-         "villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Ta också med ett villkor vars belopp, "
-         "tid eller omfattning underlaget inte anger, och säg då i text att det inte är angivet. Varje rad är "
+         "villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Ta också med ett villkor som underlaget "
+         "självt lämnar öppet, med en mening som säger att det bestäms senare, enligt överenskommelse eller senare "
+         "besked, som lämnar en uppgift tom eller som hänvisar till en handling som inte finns i underlaget: säg i "
+         "text vad som är öppet och citera den meningen. Säg också i text när ett villkor behöver ett belopp, en "
+         "procentsats eller ett datum för att kunna prissättas eller uppfyllas och underlaget inte anger det "
+         "någonstans. Skriv inte att något saknas om ett allmänt åtagande som aldrig anger sådant. Varje rad är "
          "{\"text\": kort vad "
          "villkoret säger, \"cat\": \"villkor\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": hela den mening "
          "där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går över flera rader}]}.")

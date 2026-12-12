@@ -255,10 +255,10 @@ def printed_enr(products):
 # ---- the counts the calculation rests on ----
 
 def numerals(s) -> set[int]:
-    """The whole numbers a text prints in digits: '4st våtrum' prints 4."""
+    """The whole numbers a text prints in digits 0 to 9: '4st våtrum' prints 4, and 'm²' prints none."""
     out, run = set(), ""
     for c in f"{s} ":
-        if c.isdigit():
+        if c in "0123456789":
             run += c
         elif run:
             out.add(int(run))

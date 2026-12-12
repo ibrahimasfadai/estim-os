@@ -14,7 +14,7 @@ draws (text drawn as outlines under a short printed title), is read from its pic
 added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
 `ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
 A file that intake does not read, or cannot open, is listed as unread with why. The file check (file_check) is what
-code knows of each file before the model reads anything.
+code knows of each file before the model reads anything; run.py writes it at every invocation.
 """
 import csv
 import ctypes
@@ -482,14 +482,19 @@ def _reader(path: Path):
             ".tiff": ("image", image_pages)}.get(suffix, ("unread", None))
 
 
+# The formats that are not read and have a reason of their own, for what the estimator can do about them: a DWG is a
+# drawing the client can send as a PDF.
+UNREAD = {".xls": ("xls", "an Excel file in the old binary format is not read; saved as .xlsx it is"),
+          ".dwg": ("dwg", "a DWG drawing is not read; as a PDF it is")}
+
+
 def _unread(path: Path) -> tuple[str, str]:
-    """Why intake does not read a file of this kind: the reason in one word an app can name (xls or type), and in
-    English. Why a zip is not unpacked comes from _collect."""
+    """Why intake does not read a file of this kind: the reason in one word an app can name (xls, dwg or type), and
+    in English. Why a zip is not unpacked comes from _collect."""
     suffix = path.suffix.lower()
-    if suffix == ".xls":
-        return "xls", "an Excel file in the old binary format is not read; saved as .xlsx it is"
-    return "type", (f"{suffix} files are not read" if suffix else "files without an extension are not read") + \
-        "; intake reads PDF, DOCX, XLSX, CSV and pictures"
+    return UNREAD.get(suffix) or ("type", (f"{suffix} files are not read" if suffix else
+                                           "files without an extension are not read")
+                                  + "; intake reads PDF, DOCX, XLSX, CSV and pictures")
 
 
 def intake(root: Path, run: Path, mask: bool) -> dict:
@@ -534,19 +539,23 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                 earlier.append(page)
     data = {"root": str(root), "masked": mask, "files": files}
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
-    save(run / "files.json", file_check(data))
     save(run / "intake.json", data)
     return data
 
 
 def file_check(data: dict) -> list[dict]:
     """What code knows of each file before the model reads anything: its name, size, kind and pages, the name of the
-    file it repeats byte for byte, and why a file is not read with its reason (zip, zip-empty, zip-large, xls, type
-    or broken)."""
+    file it repeats byte for byte, and why a file is not read with its reason (zip, zip-empty, zip-large, xls, dwg,
+    type or broken). An intake made before it kept why has a file unread only for its kind, so its reason is the
+    kind's."""
     names = {f["id"]: f["name"] for f in data["files"] if "id" in f}
-    return [{"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
-             **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),
-             **({"why": f["why"], "reason": f["reason"]} if f["kind"] == "unread" else {})} for f in data["files"]]
+    out = []
+    for f in data["files"]:
+        unread = (f["reason"], f["why"]) if "reason" in f else _unread(Path(f["name"]))
+        out.append({"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
+                    **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),
+                    **({"why": unread[1], "reason": unread[0]} if f["kind"] == "unread" else {})})
+    return out
 
 
 def summary(data: dict) -> str:

@@ -549,6 +549,23 @@ def test_from_copies_a_reading_and_leaves_its_source_byte_for_byte(world, monkey
     assert (copy / "bundle.json").is_file()
 
 
+def test_a_reading_stored_before_the_file_check_gets_one_naming_its_drawing_when_continued(world):
+    """An intake made before the file check kept why lists a DWG as unread and nothing more. Continued, the run writes
+    files.json with the DWG as a drawing not read, and asks nothing."""
+    tender = Path(world["args"][0])
+    (tender / "Plan.dwg").write_bytes(b"AC1032")
+    first = run.main(world["args"])
+    stored = json.loads((first / "intake.json").read_text())
+    stored["files"] = [{k: v for k, v in f.items() if k not in ("why", "reason")} for f in stored["files"]]
+    (first / "intake.json").write_text(json.dumps(stored))
+    (first / "files.json").unlink()
+    world["sent"].clear()
+    run.main([*world["args"], "--run-id", first.name])
+    assert world["sent"] == []
+    assert [(f["name"], f["kind"], f.get("reason")) for f in json.loads((first / "files.json").read_text())] == [
+        ("Beskrivning.docx", "docx", None), ("Plan.dwg", "unread", "dwg"), ("Witty Pro.pdf", "pdf", None)]
+
+
 def test_only_asks_one_step_and_leaves_the_result_the_report_and_the_other_records(world, monkeypatch, capsys):
     """--only asks the one step whose wording changed, keeps its answer in calls/ and builds no result: the other
     records, bundle.json and report.json are as they were, and the scorecard does not judge the run. --plan then names

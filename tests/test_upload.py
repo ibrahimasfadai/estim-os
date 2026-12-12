@@ -138,7 +138,7 @@ def test_the_check_names_each_file_with_its_kind_and_pages_a_duplicate_and_why_a
     assert api.ended("brf-test", run_id)["files"] == [
         {"name": "Beskrivning.pdf", "bytes": len(SPEC), "kind": "pdf", "pages": 1},
         {"name": "Plan garage.dwg", "bytes": 4, "kind": "unread", "pages": 0,
-         "why": ".dwg files are not read; intake reads PDF, DOCX, XLSX, CSV and pictures", "reason": "type"},
+         "why": "a DWG drawing is not read; as a PDF it is", "reason": "dwg"},
         {"name": "Trasig.pdf", "bytes": 9, "kind": "unread", "pages": 0,
          "why": "the file cannot be opened: Failed to load document (PDFium: Data format error).", "reason": "broken"},
         {"name": "kopia/Beskrivning.pdf", "bytes": len(SPEC), "kind": "duplicate", "pages": 0,

@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 from pipeline import Refused, data_dir, event, load, save, step_events, why  # noqa: E402
 from pipeline.check import build  # noqa: E402
-from pipeline.intake import READ, guard, intake, summary  # noqa: E402
+from pipeline.intake import READ, file_check, guard, intake, summary  # noqa: E402
 from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
 
 INVOCATION_FILES = ("lock", "events.jsonl", "log.txt")
@@ -155,6 +155,7 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
         print(summary(data), flush=True)
     else:
         data = load(run / "intake.json")
+    save(run / "files.json", file_check(data))
     reader = Reader(run, data, a.model, a.thinking, only=a.only)
 
     def log_invocation(outcome):

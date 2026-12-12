@@ -101,8 +101,10 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
    pages. A zip is unpacked a file at a time, and a file of it that would land outside the zip's folder is left out.
    A file of another kind, or one that does not open (a broken PDF, DOCX, XLSX or zip), a zip that holds no file, or
-   one that would take the tender's zips past 4 GiB unpacked, is `unread` with `why`, and the rest is read. Last,
-   intake writes the file check, `files.json`, before any model request.
+   one that would take the tender's zips past 4 GiB unpacked, is `unread` with `why`, and the rest is read. Every
+   invocation writes the file check, `files.json`, from `intake.json` before any model request, so a reading stored
+   before the file check gets one when it is continued; there a file is unread only for its kind, and its reason is
+   the kind's.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
@@ -176,7 +178,7 @@ An app tells the estimator why in its own words from `reason`, never from the En
 
 | Where | `reason` |
 | --- | --- |
-| an unread file in `files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `type` (a kind intake does not read, or no extension), `broken` (it does not open) |
+| an unread file in `files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open) |
 | a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
 | a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags) |

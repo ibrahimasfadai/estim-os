@@ -9,7 +9,7 @@ estimator's changes. The app shows the result and every source.
 | Path | What it holds |
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
-| `api/` | serves stored runs and saves estimator changes: `serve.py`, `store.py`. See `api/README.md`. |
+| `api/` | serves stored runs, saves estimator changes, takes a tender's upload and starts its reading: `serve.py`, `store.py`, `reading.py`. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
@@ -53,7 +53,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 
 | Path in `$ESTIM_DATA` | Written by | Read by |
 | --- | --- | --- |
-| `projects/<slug>/tender/` | you | `pipeline/run.py` |
+| `projects/<slug>/tender/` | you, or an upload to `api/serve.py` (`--projects`) | `pipeline/run.py` |
 | `projects/<slug>/estimate/` (the firm's offer) | you | no code: the answer key in `eval/keys/` is made from it |
 | `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |

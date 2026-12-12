@@ -56,7 +56,8 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "review-a": ("nyckeln: flags", {"flags": []}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
            "form": ('{"form": [...]}', {"form": []}),
-           "docs": ("för dessa sidor", summaries)}
+           "docs": ("för dessa sidor", summaries),
+           "antal": ('{"tallies": [...]}', {"tallies": []})}
 URL = "https://ai-gateway.test/generate/gemini-4-neon"
 TOKEN = "gateway-token-from-env-file"
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS, which is also the sha256 of the request
@@ -71,7 +72,8 @@ WIRE = {"krav": "89cd1364fbed3b8663fd5574349884c215b8066e8bc4c6341ced20e436ee9eb
         "review-a": "76e4d95efd52ab5805c86b7fe65b4a8309006d0c89f73132781044dcee3721ea",
         "review-b": "0f1a0291f00a8e3529880e26208d20f0afe176a38303dbcd27ac7211482a3b67",
         "form": "000cc7bf99538e430caf89312860a20f986905d772f1969808d5dc6e8f011ae9",
-        "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b"}
+        "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b",
+        "antal": "2cf63a84ae7ca39d5f45b72d6c2a218bc31097bcc96886600b3da057dc8c6edd"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -164,7 +166,7 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert first.parent == world["data"] / "runs" / "brf-test"
     assert "guard: nothing to check" in capsys.readouterr().out
     assert [step for step, _, _ in world["sent"][:3]] == ["krav", "villkor", "frame"]
-    assert len(world["sent"]) == 8   # the list, the terms, the frame, a section, two reviews, the form, the pages
+    assert len(world["sent"]) == 9   # list, terms, frame, a section, two reviews, the form, the pages, the counts
     listed = world["texts"]["frame"][0]
     assert listed.startswith("KRAV\n") and [k["id"] for k in json.loads(listed[5:])] == ["K1", "K2", "K3", "K4", "K5"]
     bundle = (first / "bundle.json").read_bytes()
@@ -182,7 +184,7 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert "usd" not in report and not any("usd" in json.loads(p.read_text()) for p in (first / "calls").iterdir())
     assert [p.name for p in (world["data"] / "runs").iterdir()] == ["brf-test"]
     second = run.main([*world["args"], "--run-id", first.name])
-    assert second == first and len(world["sent"]) == 8
+    assert second == first and len(world["sent"]) == 9
     assert (second / "bundle.json").read_bytes() == bundle
 
 
@@ -271,7 +273,7 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     monkeypatch.setitem(ANSWERS, "form", (ANSWERS["form"][0], {"form": FORM}))
     first = run.main(world["args"])
     sent = len(world["sent"])
-    assert sorted(step for step, _, _ in world["sent"][-4:]) == ["docs", "form", "review-a", "review-b"]
+    assert sorted(step for step, _, _ in world["sent"][-5:]) == ["antal", "docs", "form", "review-a", "review-b"]
     assert (first / "calls" / "07-form.json").is_file()
     before, asked = world["texts"]["form"]
     assert before is None and "fälten i anbudsformuläret" in asked     # the tender's last PDF, no list or calculation
@@ -299,6 +301,49 @@ def test_the_form_fields_keep_their_source_and_only_a_checked_answer_fills_one(w
     assert (second / "bundle.json").read_bytes() == bundle
 
 
+TALLIES = [{"what": "Laddboxar", "n": 14, "how": "Står i beskrivningen.",
+            "src": {"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"}, "refs": [], "posts": ["1.1", "9.9"]},
+           {"what": "Laddplatser", "n": 14, "how": "En per laddbox.", "src": None,
+            "refs": [{"d": "D1", "p": 1, "q": "komplett installation av 14 st"}], "posts": ["1.1"]},
+           {"what": "Skyltar", "n": 14, "how": "En per plats.",
+            "src": {"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}, "refs": []},
+           {"what": "Mätare", "n": 2, "how": "Antaget.", "src": {"d": "D1", "p": 1, "q": "2 st mätare"}, "refs": []},
+           {"what": "Produktblad", "n": 1, "how": "Ett blad.", "src": {"d": "D2", "p": 1, "q": "Laddbox 11 kW, 3-fas"},
+            "refs": []},
+           {"what": "Lastbalanseringar", "n": None, "how": "Anges inte.", "src": None, "refs": []},
+           {"what": "", "n": 3, "how": "", "src": None, "refs": []}]
+
+
+def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
+    """The counts the calculation rests on are asked beside the review, given the calculation, and become the first
+    quantity table, each row marked. A count is stated (B) only when the line the reading names as printing it checked
+    and prints its number; a count whose number only another quote prints, whose line prints no number, or whose line
+    is not on the page is the reading's own (A), and one with no number is unknown (SM). On a tender with an AF a count
+    of risers quoted the risers' labels and read as stated. A null line is no ref and no dropped quote."""
+    monkeypatch.setitem(ANSWERS, "antal", (ANSWERS["antal"][0], {"tallies": TALLIES}))
+    frame = {**ANSWERS["frame"][1], "tables": [{"id": "rum", "title": "Rum", "cols": [], "rows": []}]}
+    monkeypatch.setitem(ANSWERS, "frame", (ANSWERS["frame"][0], frame))
+    first = run.main(world["args"])
+    calc, asked = world["texts"]["antal"]
+    assert calc.startswith("KALKYL\n") and "raden där underlaget trycker just detta antal med siffror" in asked
+    b = json.loads((first / "bundle.json").read_text())
+    table = b["tables"][0]
+    assert [t["id"] for t in b["tables"]] == ["counts", "rum"]
+    assert [c["k"] for c in table["cols"]] == ["what", "n", "how"]
+    assert [(r["cells"]["what"], r["cells"].get("n"), r["lvl"], [x["q"] for x in r["refs"]], r.get("posts"))
+            for r in table["rows"]] == [
+        ("Laddboxar", 14, "B", ["14 st Hager Witty Pro laddboxar"], ["1.1"]),
+        ("Laddplatser", 14, "A", ["komplett installation av 14 st"], ["1.1"]),
+        ("Skyltar", 14, "A", ["Laddplatserna skyltas."], None),
+        ("Mätare", 2, "A", [], None),
+        ("Produktblad", 1, "A", ["Laddbox 11 kW, 3-fas"], None),
+        ("Lastbalanseringar", None, "SM", [], None)]
+    report = json.loads((first / "report.json").read_text())
+    assert report["counts"] == {"stated": 1, "counted": 0, "worked_out": 4, "unknown": 1}
+    assert [(d["kind"], d["ref"]["q"]) for d in report["dropped"] if d["kind"] == "tallies"] == [
+        ("tallies", "2 st mätare")]
+
+
 def test_the_body_is_the_request_in_recorded_form_and_no_token_is_kept(world, monkeypatch, tmp_path, capsys):
     """The body on the wire is byte for byte the request in recorded form, each file named by its sha256. Every request
     carries the AI gateway's token and names its run and step. No token lands in a file of the data home or the
@@ -311,7 +356,7 @@ def test_the_body_is_the_request_in_recorded_form_and_no_token_is_kept(world, mo
     assert {token for _, token, _ in sent} == {TOKEN}
     assert {r for r, _ in world["named"]} == {f"brf-test/{first.name}"}
     assert sorted(s for _, s in world["named"]) == sorted(["krav", "villkor", "frame", "posts-1", "review-a",
-                                                           "review-b", "form", "docs-1"])
+                                                           "review-b", "form", "docs-1", "antal"])
     out = capsys.readouterr()
     assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
 
@@ -345,7 +390,8 @@ def test_the_ai_gateways_refusal_stops_the_run_at_once_and_it_continues_later(wo
     assert [step for step, _, _ in world["sent"]] == ["krav", "villkor", "frame", "posts"] and world["slept"] == []
     world["fail"] = lambda n: None
     run.main([*world["args"], "--run-id", stopped_run.name])
-    assert sorted(step for step, _, _ in world["sent"][4:]) == ["docs", "form", "posts", "review-a", "review-b"]
+    assert sorted(step for step, _, _ in world["sent"][4:]) == ["antal", "docs", "form", "posts", "review-a",
+                                                                 "review-b"]
     assert [i["outcome"] for i in json.loads((stopped_run / "run.json").read_text())["invocations"]] == [
         f"stopped: {REFUSED}", "done"]
 
@@ -378,7 +424,7 @@ def test_a_token_refused_on_every_try_stops_the_run_and_it_continues(world):
     assert world["slept"] == []
     run.main([*world["args"], "--run-id", stopped_run.name])
     assert sorted(step for step, _, _ in world["sent"][3 + read.TRIES:]) == [
-        "docs", "form", "posts", "review-a", "review-b"]
+        "antal", "docs", "form", "posts", "review-a", "review-b"]
     assert [i["outcome"][:17] for i in json.loads((stopped_run / "run.json").read_text())["invocations"]] == [
         "stopped: HTTP 401", "done"]
 
@@ -430,13 +476,13 @@ def steps(world) -> list:
 
 def test_a_changed_wording_asks_that_step_and_each_later_step_whose_request_changed(world, monkeypatch):
     """With the frame's wording changed, continuing a finished run asks the frame. When its new answer differs, the
-    section and the two reviews, whose requests carry it, are asked too; when it is the same, nothing else is. The
-    list, the terms and the form, whose requests are as before, are never asked again."""
+    section, the two reviews and the counts, whose requests carry it, are asked too; when it is the same, nothing else
+    is. The list, the terms and the form, whose requests are as before, are never asked again."""
     first = run.main(world["args"])
     world["sent"].clear()
     reword_frame(monkeypatch, aside=[])
     run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == ["frame", "posts", "review-a", "review-b"]
+    assert steps(world) == ["antal", "frame", "posts", "review-a", "review-b"]
     world["sent"].clear()
     monkeypatch.setattr(read, "FRAME", (read.FRAME[0], read.FRAME[1] + " Var noggrann igen."))
     run.main([*world["args"], "--run-id", first.name])
@@ -485,7 +531,7 @@ def test_plan_asks_nothing_writes_nothing_and_names_the_step_and_the_part(world,
     assert out[2].startswith("frame: asked, the closing instruction from character ")
     assert out[2].endswith(': stored "skrivs i nästa steg.", now "skrivs i nästa steg. Var noggrann."')
     assert out[3:] == [f"{s}: asked when the new answer of frame differs from the stored one"
-                       for s in ("posts-1", "review-a", "review-b")]
+                       for s in ("posts-1", "review-a", "review-b", "antal")]
 
 
 def test_from_copies_a_reading_and_leaves_its_source_byte_for_byte(world, monkeypatch, tmp_path):
@@ -520,10 +566,11 @@ def test_only_asks_one_step_and_leaves_the_result_the_report_and_the_other_recor
     capsys.readouterr()
     run.main([*world["args"], "--run-id", first.name, "--plan"])
     assert [line.split(", which carries ")[0] for line in capsys.readouterr().out.splitlines()[2:]] == [
-        "posts-1: asked, the part RAM", "review-a: asked, the part KALKYL", "review-b: asked, the part KALKYL"]
+        "posts-1: asked, the part RAM", "review-a: asked, the part KALKYL", "review-b: asked, the part KALKYL",
+        "antal: asked, the part KALKYL"]
     world["sent"].clear()
     run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == ["posts", "review-a", "review-b"] and scorecard.mixed(first) is None
+    assert steps(world) == ["antal", "posts", "review-a", "review-b"] and scorecard.mixed(first) is None
 
 
 def test_only_asks_nothing_when_the_steps_request_is_unchanged(world, capsys):
@@ -588,7 +635,8 @@ def test_compare_takes_the_answer_the_last_only_replaced(world, monkeypatch):
 
 def test_a_record_no_step_uses_any_more_is_moved_aside_so_the_result_comes_from_every_record(world, monkeypatch):
     """When the frame's new answer has no section, the section's record is used by no step: it is moved aside with the
-    records the frame and the reviews replaced, and the result is built from every record left in calls/."""
+    records the frame, the reviews and the counts replaced, and the result is built from every record left in
+    calls/."""
     first = run.main(world["args"])
     reword_frame(monkeypatch)
     key, frame = ANSWERS["frame"]
@@ -596,7 +644,7 @@ def test_a_record_no_step_uses_any_more_is_moved_aside_so_the_result_comes_from_
     run.main([*world["args"], "--run-id", first.name])
     [moved] = first.glob("calls-*")
     assert sorted(p.name for p in moved.iterdir()) == [
-        "03-frame.json", "04-posts-1.json", "05-review-a.json", "06-review-b.json"]
+        "03-frame.json", "04-posts-1.json", "05-review-a.json", "06-review-b.json", "09-antal.json"]
     assert "04-posts-1.json" not in scorecard.records(first) and scorecard.mixed(first) is None
 
 
@@ -625,15 +673,15 @@ def test_a_change_to_what_every_request_shares_asks_every_step(world, monkeypatc
     run.main([*world["args"], "--run-id", first.name, "--plan"])
     planned = [line.split(": asked, ") for line in capsys.readouterr().out.splitlines()[2:]]
     assert [step for step, _ in planned] == ["krav", "villkor", "frame", "posts-1", "review-a", "review-b", "form",
-                                             "docs-1"]
+                                             "docs-1", "antal"]
     assert all(why.startswith(part) for _, why in planned)
     run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == ["docs", "form", "frame", "krav", "posts", "review-a", "review-b", "villkor"]
+    assert steps(world) == ["antal", "docs", "form", "frame", "krav", "posts", "review-a", "review-b", "villkor"]
 
 
 def test_plan_says_the_reviews_are_asked_when_a_sections_lines_change(world, monkeypatch, capsys):
-    """With the section request's wording changed, --plan names the section, and the two reviews, which carry its
-    lines, as asked when its new answer differs."""
+    """With the section request's wording changed, --plan names the section, and the two reviews and the counts,
+    which carry its lines, as asked when its new answer differs."""
     first = run.main(world["args"])
     monkeypatch.setattr(read, "POSTS", (read.POSTS[0], read.POSTS[1] + " Var noggrann."))
     capsys.readouterr()
@@ -641,7 +689,7 @@ def test_plan_says_the_reviews_are_asked_when_a_sections_lines_change(world, mon
     out = capsys.readouterr().out.splitlines()[2:]
     assert out[0].startswith("posts-1: asked, the closing instruction from character ")
     assert out[1:] == [f"{s}: asked when the new answer of posts-1 differs from the stored one"
-                       for s in ("review-a", "review-b")]
+                       for s in ("review-a", "review-b", "antal")]
 
 
 def test_a_reading_whose_frame_wrote_the_page_summaries_asks_the_frame_its_takers_and_the_pages(
@@ -667,11 +715,11 @@ def test_a_reading_whose_frame_wrote_the_page_summaries_asks_the_frame_its_taker
     assert out[0].startswith("frame: asked, the closing instruction from character ")
     assert [line.split(", which carries ")[0] for line in out[1:]] == [
         "posts-1: asked, the part RAM", "review-a: asked, the part KALKYL", "review-b: asked, the part KALKYL",
-        "docs-1: asked, no record"]
+        "docs-1: asked, no record", "antal: asked, the part KALKYL"]
     assert all('\\"docs\\"' in line.split("stored ")[1].split(", now ")[0] for line in out[1:4])
     run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == ["docs", "frame", "posts", "review-a", "review-b"]
-    for step, part in (("posts", "RAM\n"), ("review-a", "KALKYL\n"), ("review-b", "KALKYL\n")):
+    assert steps(world) == ["antal", "docs", "frame", "posts", "review-a", "review-b"]
+    for step, part in (("posts", "RAM\n"), ("review-a", "KALKYL\n"), ("review-b", "KALKYL\n"), ("antal", "KALKYL\n")):
         assert "docs" not in json.loads(world["texts"][step][0].removeprefix(part)), step
     b = json.loads((first / "bundle.json").read_text())
     assert [(d["id"], [pg["summary"] for pg in d["pages"]]) for d in b["docs"]] == [

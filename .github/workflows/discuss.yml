@@ -4,7 +4,7 @@ name: discuss
 # answer fails. The owner decides in a comment of their own. The issue is the record of why.
 #
 # Only text by the owner and the two bots reaches a model (.github/scripts/discuss.py). The second opinion goes
-# through the AI gateway (door/), so it runs once AI_GATEWAY_URL and AI_GATEWAY_TOKEN are set here; until then Claude answers alone.
+# through the AI gateway (ai_gateway/), so it runs once AI_GATEWAY_URL and AI_GATEWAY_TOKEN are set here; until then Claude answers alone.
 on:
   issue_comment:
     types: [created]

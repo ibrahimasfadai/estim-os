@@ -194,6 +194,7 @@ def test_every_page_is_summarised_by_a_request_of_a_bounded_number_of_pages(worl
             drawings.add_page_break()
         drawings.add_paragraph(f"Planritning plan {i}")
     drawings.save(str(Path(world["args"][0]) / "Ritningar.docx"))
+    assert read.pieces([("D1", p) for p in range(1, 202)]) == ["D1 sida 1–100", "D1 sida 101–200", "D1 sida 201"]
     monkeypatch.setattr(read, "PAGES", 2)
     first = run.main(world["args"])
     assert "docs" not in world["texts"]["frame"][1]
@@ -620,6 +621,40 @@ def test_plan_says_the_reviews_are_asked_when_a_sections_lines_change(world, mon
     assert out[0].startswith("posts-1: asked, the closing instruction from character ")
     assert out[1:] == [f"{s}: asked when the new answer of posts-1 differs from the stored one"
                        for s in ("review-a", "review-b")]
+
+
+def test_a_reading_whose_frame_wrote_the_page_summaries_asks_the_frame_its_takers_and_the_pages(
+        world, monkeypatch, capsys):
+    """A reading made while the frame wrote the page summaries holds them in the frame's answer and has no record of a
+    docs-N step. --plan names the frame by its closing instruction, the steps that take its answer, and each docs-N
+    step as having no record. The stored summaries are no longer passed on, so the part that carries the frame's
+    answer differs whatever the frame answers now. Continuing asks those steps and no other, and no later request
+    carries the frame's summaries."""
+    frame, pieces, (key, answer) = read.FRAME, read.pieces, ANSWERS["frame"]
+    monkeypatch.setattr(read, "FRAME", (("meta", "docs", *frame[0][1:]),
+                                        frame[1].replace("nycklarna: meta, ", "nycklarna: meta, docs, ")))
+    monkeypatch.setattr(read, "pieces", lambda pages: [])
+    monkeypatch.setitem(ANSWERS, "frame", (key, {**answer, "docs": [
+        {"id": "D1", "name": "Beskrivning", "pages": [{"p": 1, "summary": "Ramens sammanfattning"}]}]}))
+    first = run.main(world["args"])
+    monkeypatch.setattr(read, "FRAME", frame)
+    monkeypatch.setattr(read, "pieces", pieces)
+    world["sent"].clear()
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    out = capsys.readouterr().out.splitlines()[2:]
+    assert out[0].startswith("frame: asked, the closing instruction from character ")
+    assert [line.split(", which carries ")[0] for line in out[1:]] == [
+        "posts-1: asked, the part RAM", "review-a: asked, the part KALKYL", "review-b: asked, the part KALKYL",
+        "docs-1: asked, no record"]
+    assert all('\\"docs\\"' in line.split("stored ")[1].split(", now ")[0] for line in out[1:4])
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["docs", "frame", "posts", "review-a", "review-b"]
+    for step, part in (("posts", "RAM\n"), ("review-a", "KALKYL\n"), ("review-b", "KALKYL\n")):
+        assert "docs" not in json.loads(world["texts"][step][0].removeprefix(part)), step
+    b = json.loads((first / "bundle.json").read_text())
+    assert [(d["id"], [pg["summary"] for pg in d["pages"]]) for d in b["docs"]] == [
+        ("D1", ["D1 sida 1"]), ("D2", ["D2 sida 1"])]
 
 
 def test_from_refuses_a_run_made_with_other_flags_and_copies_nothing(world, tmp_path):

@@ -509,6 +509,20 @@ def test_the_phone_is_told_once_per_level_and_not_below_eighty_percent(cloud):
     assert cloud.told == [{"level": "day-80"}, {"level": "day-100"}, {"level": "month-100"}]
 
 
+def test_on_a_day_after_earlier_spend_the_phone_is_told_at_eighty_percent_by_what_is_spent_today_and_not_before(cloud):
+    """The month already holds what an earlier day spent. Today's notice at 80 % counts what is spent today: the first
+    answer today tells nothing, though the month is past 80 % of today's limit, and the answer that takes today past it
+    tells day-80."""
+    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
+    clock = Clock()
+    d = gateway(day=2, clock=clock)
+    assert ask(d)[0] == 200
+    clock.at = NOON + timedelta(days=1)
+    assert ask(d)[0] == 200 and cloud.told == []
+    assert kept(cloud, MONTH)["spent"] >= serve.TOLD_AT * d.day
+    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
+
+
 def test_a_failed_notice_is_sent_again_later_and_never_fails_the_request(cloud, monkeypatch):
     """When GitHub does not take the notice, the level is not marked as told, so the next refusal tells it. When the
     store fails while the notice is claimed, the answer that crossed 80 % still reaches the caller."""

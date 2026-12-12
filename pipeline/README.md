@@ -35,11 +35,16 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 1. Guard. Before anything is read, `run.py` hashes every file in the folder and in its zips. If one matches a
    `role: "estimate"` entry in `$ESTIM_DATA/MANIFEST.json` (`--keys`), the run is refused. Without that file the
    guard says in one line that it had nothing to check, and the run goes on.
-2. Intake (`intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer, rotation
-   applied. DOCX pages come from the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails
-   on a file, the text is stacked on plain pages and the manifest marks the doc `"approx": true`. A page is marked
-   `duplicate_of` an earlier page when its text is the same and the two look the same drawn small: two drawings
-   that share only their legend are two pages.
+2. Intake (`intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer, rotation applied. A
+   PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector paths it draws (text
+   drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on this machine
+   (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`). Its printed lines stay; each read line that they
+   do not cover by half is added after them, and the page is marked `"ocr": true`. `b/manifest.json` lists such pages
+   under the doc's `ocr`, and the app says under a quote from one that its text is machine-read. DOCX pages come from
+   the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails on a file, the text is stacked on
+   plain pages and the manifest marks the doc `"approx": true`. A page is marked `duplicate_of` an earlier page when
+   its text is the same and the two look the same drawn small: two drawings that share only their legend are two
+   pages.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
@@ -76,7 +81,7 @@ Every request appends its cost to `<runs>/spend.jsonl`. There is no cap by defau
 | Path | Content |
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
-| `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, and per page `w`, `h`, `text`, `duplicate_of`, `drawing`, `labels` |
+| `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |

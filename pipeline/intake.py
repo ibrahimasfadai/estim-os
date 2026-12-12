@@ -6,6 +6,11 @@ that looks the same drawn small is marked as a duplicate. Pages larger than A3 a
 every short text run with a letter and a digit, with its position in percent of the page. Code only counts identical
 strings; what a label means is the model's job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md);
 when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the doc `approx`.
+A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
+draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
+(tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
+added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
+`ocr` so the app can say its text is machine-read.
 """
 import ctypes
 import hashlib
@@ -16,6 +21,7 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
+import tesserocr
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from pipeline import load, save
@@ -27,6 +33,8 @@ MASK = "[belopp maskerat]"
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
 COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
 FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.ttf"
+OCR_BELOW, OCR_PATHS, OCR_DPI = 20, 100, 300     # see the docstring; the page is read drawn at OCR_DPI
+TESSDATA = Path(__file__).parent / "tessdata"
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
@@ -133,6 +141,32 @@ def _pdf_lines(tp, frame: _Frame):
     return out
 
 
+def _ocr_lines(page):
+    """The page as displayed, drawn at OCR_DPI and read by Tesseract with the Swedish model, as sparse text: its lines
+    as [x, y, w, h, text] in percent, in the order Tesseract reads them."""
+    img = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()
+    w, h = img.size
+    out = []
+    with tesserocr.PyTessBaseAPI(path=str(TESSDATA), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
+        api.SetImage(img)
+        api.Recognize()
+        level = tesserocr.RIL.TEXTLINE
+        for line in tesserocr.iterate_level(api.GetIterator(), level):
+            text, box = (line.GetUTF8Text(level) or "").strip(), line.BoundingBox(level)
+            if text and box:
+                x0, y0, x1, y1 = box
+                out.append([round(100 * x0 / w, 3), round(100 * y0 / h, 3), round(100 * (x1 - x0) / w, 3),
+                            round(100 * (y1 - y0) / h, 3), text])
+    return out
+
+
+def _under(line, printed) -> float:
+    """How much of the line's box, in square percent, lies under the boxes of the printed lines."""
+    x, y, w, h, _ = line
+    return sum(max(0, min(x + w, a + c) - max(x, a)) * max(0, min(y + h, b + d) - max(y, b))
+               for a, b, c, d, _ in printed)
+
+
 def _labels(tp, frame: _Frame):
     labels = {}
     for r in range(tp.count_rects()):
@@ -157,7 +191,14 @@ def pdf_pages(path: Path, doc: str, b: Path):
         if drawing:
             entry["drawing"] = True
             entry["labels"] = _labels(tp, frame)
-        lines.append(_pdf_lines(tp, frame))
+        chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
+        if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
+            lines.append(printed)
+        else:
+            read = [ln for ln in _ocr_lines(page) if 2 * _under(ln, printed) < ln[2] * ln[3]]
+            lines.append(printed + read)
+            head = [entry["text"]] if chars else []
+            entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in read]), True
         scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
         _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
         pages.append(entry)
@@ -262,8 +303,9 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
         f["kind"] = path.suffix.lower()[1:]
         f["pages"], lines, approx = reader(path, f["id"], b)
         save(b / "lines" / f"{f['id']}.json", lines)
+        ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
         manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
-                             "lines": True, **({"approx": True} if approx else {})}
+                             "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
         for pg in f["pages"]:
             if mask:
                 pg["text"] = AMOUNT.sub(MASK, pg["text"])
@@ -286,7 +328,7 @@ def summary(data: dict) -> str:
         pages = f["pages"]
         rows.append(f"{f.get('id', '--'):4} {f['kind']:9} pages {len(pages):3} drawings "
                     f"{sum(1 for p in pages if p.get('drawing')):2} dup pages "
-                    f"{sum(1 for p in pages if p.get('duplicate_of')):2}"
+                    f"{sum(1 for p in pages if p.get('duplicate_of')):2} ocr {sum(1 for p in pages if p.get('ocr')):2}"
                     f" chars {sum(len(p['text']) for p in pages):7}  {f['name']}"
                     + (f"  (same file as {f['duplicate_of']})" if f.get("duplicate_of") else ""))
     return "\n".join(rows)

@@ -1,0 +1,22 @@
+{
+ "id": "kv-graniten",
+ "docs": {
+  "D1": {
+   "pages": 1,
+   "ar": [
+    1.4151
+   ],
+   "lines": true,
+   "ocr": [
+    1
+   ]
+  },
+  "D2": {
+   "pages": 1,
+   "ar": [
+    1.4151
+   ],
+   "lines": true
+  }
+ }
+}

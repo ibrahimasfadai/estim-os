@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -423,7 +423,7 @@ function Related({ items, title }: { items: { kind: string; color: string; text:
 
 /** Both sides of a contradiction, each opens its page. */
 function Sides({ refs, shown, name, onPulse }: { refs: Ref[]; shown: Ref | null; name: (r: Ref) => string; onPulse: (on: boolean) => void }) {
-  const { openRef } = useProject()
+  const { m, openRef } = useProject()
   return (
     <div style={{ display: 'grid', gridTemplateColumns: refs.length > 1 ? '1fr 1fr' : '1fr', gap: 8, marginTop: 12 }}>
       {refs.map((r, i) => {
@@ -433,6 +433,7 @@ function Sides({ refs, shown, name, onPulse }: { refs: Ref[]; shown: Ref | null;
             style={{ display: 'block', padding: '10px 12px', borderRadius: 12, background: on ? 'rgba(94,125,87,.08)' : 'var(--soft)', boxShadow: on ? 'inset 0 0 0 1.5px #5E8A70' : 'none', minWidth: 0 }}>
             <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: on ? '#3F5A38' : 'var(--ink-2)' }}>{name(r)}</span>
             {r.q && <span style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, marginTop: 4, lineHeight: 1.45 }}>”{r.q}”</span>}
+            {r.q && machineRead(m, r.d, r.p) && <span style={{ display: 'block', fontSize: 12, marginTop: 4, lineHeight: 1.4, color: 'var(--ink-2)' }}>{machineRead(m, r.d, r.p)}</span>}
           </button>
         )
       })}

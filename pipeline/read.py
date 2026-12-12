@@ -158,7 +158,7 @@ REVIEW = {"review-a": (("flags",),
 # with an AF the readings stated 2 or 3 of the 20 counts an auditor listed wrong with nothing to say so, and left out
 # 1 or 2: a riser count from a sketch as counted, a laundry count only in prose, the WCs of the premises nowhere. Code
 # marks each count by the one line the reading says prints it (check.py count_table): any quote that held the digits
-# was too weak, as a count of 9 risers quoted the riser labels 1 to 9 and "4 option rooms on riser 4A" quoted "4A".
+# was too weak, as a count of risers quoted the risers' labels and a count of option rooms a label holding its digit.
 TALLY = (("tallies",),
          "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med {\"tallies\": [...]}: antalen som kalkylen "
          "bygger på. Ta med antalet av varje sak som underlaget nämner för arbetet, till exempel lägenheter, lokaler, "

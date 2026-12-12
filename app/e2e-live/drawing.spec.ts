@@ -1,6 +1,7 @@
 // A line counted from a drawing: a mark on every label code counts for it, the sum per sheet, and code's count beside
 // the reading's. The run in runs/kv-lyktan is invented: one drawing of three sheets. Post 1.1, 8 st, quotes label A1 on
-// sheets 1 (4 printed) and 2 (3 printed); post 1.3 quotes only the title of sheet 3, whose symbols carry no text.
+// sheets 1 (4 printed) and 2 (3 printed); post 1.2, 2 st, quotes A2 (2 printed); post 1.3 quotes only the title of
+// sheet 3, whose symbols carry no text. Check marks 1.1 and 1.3 assumed and writes a note for 1.1.
 import { test, expect } from '@playwright/test'
 
 const P = '/p/kv-lyktan'
@@ -36,4 +37,13 @@ test('on a sheet where code finds no label, the line says code could not count',
   await expect(panel.getByTestId('drawing-total')).toHaveText('Koden kunde inte räkna · läsningen 5')
   await expect(panel.getByText(/^Sida 3 av 3/)).toBeVisible()
   await expect(panel.getByTestId('source-page').locator('[data-mark]')).toHaveCount(0)
+})
+
+test('a line where code counts another number shows code\'s number in its row and a note to confirm it', async ({ page }) => {
+  await page.goto(`${P}/moment`)
+  await expect(page.getByTestId('drawn-1.1')).toHaveText('ritningen 7')
+  await expect(page.getByTestId('drawn-1.2')).toHaveCount(0)
+  await expect(page.getByTestId('drawn-1.3')).toHaveCount(0)
+  await page.getByTestId('post-1.1').click()
+  await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Notering Antal att bekräfta: Armatur A1, infälld LED' })).toBeVisible()
 })

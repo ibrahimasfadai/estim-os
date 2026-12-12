@@ -9,12 +9,13 @@
  "posts": 3,
  "hours": 12.4,
  "hours_by_lvl": {
-  "R": 12.4
+  "A": 10.4,
+  "R": 2
  },
  "hours_by_section": {
   "1": 12.4
  },
- "flags": 0,
+ "flags": 1,
  "krav": 0,
  "checklist": 0,
  "products": 0,

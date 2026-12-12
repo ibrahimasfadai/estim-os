@@ -70,7 +70,7 @@ WIRE = {"krav": "4b659b48def913cbe57a89aee318ca9032d6f33b390240895d1892d82dcba84
         "review-b": "7ba25193d84058a22959c80090372dcc07e4c5fb2c79f1b1915324d0a2734dd1",
         "form": "58a1b0d166f50012b2fe55479663231e3f539f6d91d4baf6467cd641b1b699f7",
         "docs": "a713a221cfd82ca7c06d4b6cd55235cf3d494d237d23ef006778c54ef08a8f1a",
-        "antal": "74eb1d370d73a82dc972d9b23635c7799abfe525c5c80cd6b7f1d8cecf62f1d6"}
+        "antal": "09fa36736476b6ca54c016f7d5fb3e551787f2b3825c1c18be7162d20bd384b9"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -311,18 +311,20 @@ TALLIES = [{"what": "Laddboxar", "n": 14, "how": "Står i beskrivningen.",
            {"what": "", "n": 3, "how": "", "src": None, "refs": []}]
 
 
-def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
+def test_a_count_is_stated_only_when_the_line_the_reading_names_checked(world, monkeypatch):
     """The counts the calculation rests on are asked beside the review, given the calculation, and become the first
-    quantity table, each row marked. A count is stated (B) only when the line the reading names as printing it checked
-    and prints its number; a count whose number only another quote prints, whose line prints no number, or whose line
-    is not on the page is the reading's own (A), and one with no number is unknown (SM). On a tender with an AF a count
-    of risers quoted the risers' labels and read as stated. A null line is no ref and no dropped quote."""
+    quantity table, each row marked. A count is stated (B) when the line the reading names as stating it, in digits or
+    in words, checked; a count whose number only another quote holds, or whose line is not on the page, is the
+    reading's own (A), and one with no number is unknown (SM). On a tender with an AF a count of risers quoted the
+    risers' labels and read as stated, so a quote of refs never states a count. A null line is no ref and no dropped
+    quote."""
     monkeypatch.setitem(ANSWERS, "antal", (ANSWERS["antal"][0], {"tallies": TALLIES}))
     frame = {**ANSWERS["frame"][1], "tables": [{"id": "rum", "title": "Rum", "cols": [], "rows": []}]}
     monkeypatch.setitem(ANSWERS, "frame", (ANSWERS["frame"][0], frame))
     first = run.main(world["args"])
     calc, asked = world["texts"]["antal"]
-    assert calc.startswith("KALKYL\n") and "raden där underlaget trycker just detta antal med siffror" in asked
+    assert calc.startswith("KALKYL\n") and "raden där underlaget anger just detta antal" in asked
+    assert "i singular" in asked
     b = json.loads((first / "bundle.json").read_text())
     table = b["tables"][0]
     assert [t["id"] for t in b["tables"]] == ["counts", "rum"]
@@ -331,12 +333,12 @@ def test_a_count_is_stated_only_when_its_own_line_prints_it(world, monkeypatch):
             for r in table["rows"]] == [
         ("Laddboxar", 14, "B", ["14 st Hager Witty Pro laddboxar"], ["1.1"]),
         ("Laddplatser", 14, "A", ["komplett installation av 14 st"], ["1.1"]),
-        ("Skyltar", 14, "A", ["Laddplatserna skyltas."], None),
+        ("Skyltar", 14, "B", ["Laddplatserna skyltas."], None),
         ("Mätare", 2, "A", [], None),
-        ("Produktblad", 1, "A", ["Laddbox 11 kW, 3-fas"], None),
+        ("Produktblad", 1, "B", ["Laddbox 11 kW, 3-fas"], None),
         ("Lastbalanseringar", None, "SM", [], None)]
     report = json.loads((first / "report.json").read_text())
-    assert report["counts"] == {"stated": 1, "counted": 0, "worked_out": 4, "unknown": 1}
+    assert report["counts"] == {"stated": 3, "counted": 0, "worked_out": 2, "unknown": 1}
     assert [(d["kind"], d["ref"]["q"]) for d in report["dropped"] if d["kind"] == "tallies"] == [
         ("tallies", "2 st mätare")]
 

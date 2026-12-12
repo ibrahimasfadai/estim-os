@@ -1,0 +1,76 @@
+name: discuss
+# The owner writes a comment that starts with /discuss on an issue they opened. Claude answers from the repository.
+# Then the second opinion, another vendor's model that sees the thread and Claude's answer but no code, says where the
+# answer fails. The owner decides in a comment of their own. The issue is the record of why.
+#
+# Only text by the owner and the two bots reaches a model (.github/scripts/discuss.py). The second opinion goes
+# through the door, so it runs once DOOR_URL and DOOR_TOKEN are set here; until then Claude answers alone.
+on:
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: discuss-${{ github.event.issue.number }}
+
+jobs:
+  discuss:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.sender.type == 'User' &&
+      github.event.comment.user.login == github.repository_owner &&
+      github.event.issue.user.login == github.repository_owner &&
+      startsWith(github.event.comment.body, '/discuss')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      id-token: write    # the Claude app signs in with it, and the answer is a comment by claude[bot]
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+      - name: The thread, as the owner and the bots wrote it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          SECOND: ${{ vars.SECOND_OPINION_BOT }}
+        run: python3 .github/scripts/discuss.py thread
+      - name: Claude answers
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            The owner of this repository asked for a discussion on issue ${{ github.event.issue.number }}.
+            Read .discussion/thread.md. It holds the issue and its comments. The owner's last comment that starts
+            with /discuss is the question.
+
+            Answer it from the files of this repository. Lead with what you would do. Say what you are unsure of and
+            what you did not check. Change no file of the repository.
+
+            A model from another vendor will then attack your answer without seeing the code, and the owner decides.
+            So name the files and the facts your answer rests on.
+
+            Write the answer to .discussion/answer.md, then post it once with:
+            gh issue comment ${{ github.event.issue.number }} --body-file .discussion/answer.md
+          claude_args: |
+            --permission-mode default
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep,Write,Bash(gh issue comment:*)"
+      - name: The second opinion attacks the answer
+        if: vars.DOOR_URL != ''
+        env:
+          DOOR_URL: ${{ vars.DOOR_URL }}
+          DOOR_TOKEN: ${{ secrets.DOOR_TOKEN }}
+          MODEL: ${{ vars.SECOND_OPINION_MODEL }}
+        run: python3 .github/scripts/discuss.py attack
+      - id: app
+        if: vars.DOOR_URL != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc    # v3
+        with:
+          client-id: ${{ vars.SECOND_OPINION_CLIENT_ID }}
+          private-key: ${{ secrets.SECOND_OPINION_KEY }}
+      - name: Its comment, under its own name
+        if: vars.DOOR_URL != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file .discussion/attack.md

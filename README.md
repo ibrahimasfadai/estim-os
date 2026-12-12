@@ -15,6 +15,7 @@ estimator's changes. The app shows the result and every source.
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `.github/workflows/check.yml` | the check on every pull request |
+| `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
 ## Commands
 

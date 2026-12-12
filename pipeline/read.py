@@ -7,8 +7,9 @@ checklist and products) and beside them the fields of the tender form. Code numb
 answered.
 
 Each request leaves a record in calls/<nn>-<step>.json with the request in recorded form (each file by its sha256). A
-step is kept when the request it would send now, with the model, equals the one its record holds; otherwise it is asked
-again and the record it replaces is moved aside to calls-<time>/. A step's request carries the answers of the steps it
+step is kept when the request it would send now equals the one its record holds; otherwise it is asked again and the
+record it replaces is moved aside to calls-<time>/. The model and the thinking level are the run's: run.py refuses
+other flags. A step's request carries the answers of the steps it
 takes, so a changed answer makes each step that takes it ask again. An answer that ends with a finish reason other than
 STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run. The shared part of every request
 (instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit
@@ -369,14 +370,10 @@ class Reader:
         """The first part of request that differs from the one record holds, in words, or "" when none does."""
         if record is None:
             return "no record"
-        if record["model"] != self.model:
-            return f"the model, {record['model']} in the record"
         old, new = record["request"]["contents"][0]["parts"], request["contents"][0]["parts"]
         i = first_difference(old, new)
         if i == len(old) == len(new):
             return "" if record["request"] == request else "the output settings (thinking level, output limit)"
-        if i == len(new):
-            return "the parts after the closing instruction, which the request now lacks"
         tender, closing = len(self.head), len(new) - 1
         part = ("the instructions and the result format" if i < tender else
                 "the tender text" if i == tender else
@@ -384,8 +381,6 @@ class Reader:
                 f"the tender part {new[i]['text']}" if i < closing - extra else
                 "the closing instruction" if i == closing else
                 f"the part {new[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it")
-        if i >= len(old):
-            return f"{part}, which the record lacks"
         a, b = old[i].get("text"), new[i].get("text")
         if a is None or b is None:
             return f"{part}, its file"

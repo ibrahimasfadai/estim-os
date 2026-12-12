@@ -14,9 +14,10 @@ From the repository root:
 
 Each command starts a new run in `$ESTIM_DATA/runs/<slug>/<run_id>/` (`--runs` sets another folder). To continue a
 stopped run, or to rerun a finished one, repeat the same command with `--run-id <run_id>`. A step keeps its answer when
-the request it would send now, with the model, is the one its call record holds. Otherwise the step is asked again, and
-the record it replaces moves to `calls-<time>/`. A request carries the answers of the steps it takes, so each step that
-takes a changed answer is asked again too. A finished run with unchanged code makes no model request and writes the
+the request it would send now is the one its call record holds. Otherwise the step is asked again, and the record it
+replaces moves to `calls-<time>/`. The model and the thinking level stay the run's, because `--run-id` and `--from`
+refuse other flags. A request carries the answers of the steps it takes, so each step that takes a changed answer is
+asked again too. A finished run with unchanged code makes no model request and writes the
 same `bundle.json`. A record that no step uses any more also moves aside, so the result is built from every record in
 `calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo intake and ask every step again.
 The old records move to `calls-<time>/`.

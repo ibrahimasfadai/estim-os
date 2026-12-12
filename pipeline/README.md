@@ -139,10 +139,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    one leaves the count without code's number; `eval/scorecard.py` counts a post's quantity by the same rule. A `src`
    of `null` is removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
-   and code has no count, and where a count at `A` names it and holds its number. Each count at `A` or `SM`, and each
-   post where code counts another number that no such count holds, gets a flag of kind `notering` that names its
-   posts and says why, so that every place that states the count is marked; the hours are counted after. Nothing here
-   fails a run.
+   and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
+   post's row. The hours are counted after. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |

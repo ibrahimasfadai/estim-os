@@ -115,28 +115,10 @@ def test_a_post_never_shows_a_surer_mark_than_holds_for_its_number(built, nr, lv
     assert next(p for p in bundle["posts"] if p["nr"] == nr)["lvl"] == lvl
 
 
-def test_each_count_to_confirm_gets_a_note_naming_its_posts_and_codes_number(built):
+def test_the_flags_are_the_readings_own(built):
+    """A count to confirm is no reservation in the offer: the post's mark, the counts table and its row say it."""
     bundle, _ = built
-    mine = {f["id"]: f for f in bundle["flags"] if f["id"] != "F1"}
-    assert sorted(mine) == ["F-1.3", "F-1.8", "F-n10", "F-n2", "F-n3", "F-n4", "F-n6", "F-n9"]
-    assert {f["kind"] for f in mine.values()} == {"notering"}
-    assert mine["F-n2"]["posts"] == ["1.2"]
-    assert "Skyltar" in mine["F-n2"]["title"]
-    assert "2" in mine["F-n2"]["desc"] and "koden räknar 1" in mine["F-n2"]["desc"]
-    assert mine["F-n4"]["posts"] == ["1.5", "1.6"]
-    assert "inget antal" in mine["F-n10"]["desc"] and "Underlaget anger inte antalet grupper." in mine["F-n10"]["desc"]
-
-
-def test_a_post_where_code_counts_another_number_shows_codes_number_once(built):
-    """1.2 says 2 skyltar where code counts 1, and the count Skyltar holds that number, so its note is the count's.
-    1.3 and 1.8 say 3 and 4 where code counts 1, and no count holds them, so each gets a note of its own."""
-    bundle, _ = built
-    named = [f["id"] for f in bundle["flags"] if "1.2" in f["posts"]]
-    assert named == ["F-n2"]
-    own = next(f for f in bundle["flags"] if f["id"] == "F-1.3")
-    assert own["posts"] == ["1.3"]
-    assert own["desc"] == "Posten säger 3 st, koden räknar 1 på ritningen."
-    assert own["refs"] == [ref("D2", 1, "SK")]
+    assert [f["id"] for f in bundle["flags"]] == ["F1"]
 
 
 def test_the_hours_by_mark_follow_the_lowered_marks(built):

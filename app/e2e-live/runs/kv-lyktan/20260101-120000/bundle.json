@@ -142,29 +142,7 @@
   }
  ],
  "krav": [],
- "flags": [
-  {
-   "id": "F-1.1",
-   "kind": "notering",
-   "title": "Antal att bekräfta: Armatur A1, infälld LED",
-   "desc": "Posten säger 8 st, koden räknar 7 på ritningen.",
-   "refs": [
-    {
-     "d": "D1",
-     "p": 1,
-     "q": "A1"
-    },
-    {
-     "d": "D1",
-     "p": 2,
-     "q": "A1 A1"
-    }
-   ],
-   "posts": [
-    "1.1"
-   ]
-  }
- ],
+ "flags": [],
  "overview": {
   "scopeIn": [
    "Belysning plan 1–3"

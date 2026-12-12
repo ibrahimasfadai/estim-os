@@ -13,7 +13,7 @@ sections of the Anbud tab: a field keeps the checked quote of its label, and it 
 quote checked and never when it is a price or a percentage. The counts the calculation rests on become the first
 quantity table, and a count is marked stated when the line the reading names as stating it checked, and counted when
 code's own count of the drawing labels its quotes name gets its number; where code gets another number it is assumed.
-No post shows a surer mark than holds for its number, and each count to confirm gets a note that names its posts.
+No post shows a surer mark than holds for its number.
 Nothing here fails a run on content.
 """
 import re
@@ -318,61 +318,25 @@ def count_table(rows, nrs, index, dup):
                                       "unknown": marks["SM"]}
 
 
-def post_marks(posts, rows, index, dup) -> dict:
-    """Lower each post that shows a surer mark than holds for its number, and return {nr: code's count} for each post
-    where code counts another number. A post's quantity is counted (R) only when code's count of the labels its
-    quantity quotes, by the rule of count_table, gets its number. A post at B or R is the reading's own (A) where code
-    counts another number, where it is R and code has no count, and where the counts table holds its number at A: on
-    the school a post said 23 motion sensors, counted, while code counted 28 and the table held 23 as assumed."""
+def post_marks(posts, rows, index, dup):
+    """Lower each post that shows a surer mark than holds for its number. A post's quantity is counted (R) only when
+    code's count of the labels its quantity quotes, by the rule of count_table, gets its number. A post at B or R is
+    the reading's own (A) where code counts another number, where it is R and code has no count, and where the counts
+    table holds its number at A: on the school a post said 23 motion sensors, counted, while code counted 28 and the
+    table held 23 as assumed. The app shows code's number in the post's row."""
     held = {}
     for r in rows:
         if r["lvl"] == "A":
             for nr in r.get("posts") or []:
                 held.setdefault(nr, set()).add(r["cells"]["n"])
-    other = {}
     for p in posts:
-        q = p.get("q") if isinstance(p, dict) else None
+        q = p.get("q") if isinstance(p, dict) and p.get("lvl") in ("B", "R") else None
         if not isinstance(q, int | float) or isinstance(q, bool) or p.get("unit") == "%":
             continue
         refs = p["qtyRefs"] if isinstance(p.get("qtyRefs"), list) else []
         drawn = code_count(drawing_counts(refs, index, dup))
-        if drawn not in (None, q):
-            other[str(p.get("nr"))] = drawn
-        if p.get("lvl") in ("B", "R") and (drawn not in (None, q) or (p["lvl"] == "R" and drawn is None)
-                                           or q in held.get(str(p.get("nr")), ())):
+        if drawn not in (None, q) or (p["lvl"] == "R" and drawn is None) or q in held.get(str(p.get("nr")), ()):
             p["lvl"] = "A"
-    return other
-
-
-def _num(x) -> str:
-    """A number as the table shows it: 23, not 23.0."""
-    return str(int(x)) if float(x).is_integer() else str(x)
-
-
-def count_flags(rows, posts, other) -> list:
-    """A note for each count the estimator should confirm, naming its posts, so that every place that states the
-    count says so: on a tender with an AF a checklist row said 9 risers with nothing beside it while the table held
-    them as assumed. One per count that is A or SM, and one per post where code counts another number that no such
-    count holds."""
-    flags, held = [], set()
-    for r in rows:
-        if r["lvl"] not in ("A", "SM"):
-            continue
-        c = r["cells"]
-        why = ("Underlaget anger inget antal." if "n" not in c else
-               f"Läsningen säger {_num(c['n'])}, koden räknar {c['drawn']} på ritningen." if "drawn" in c else
-               f"Läsningen säger {_num(c['n'])}, men ingen rad i underlaget anger det och koden har inte räknat det.")
-        flags.append({"id": f"F-{r['id']}", "kind": "notering", "title": f"Antal att bekräfta: {c['what']}",
-                      "desc": f"{why} {c['how']}".strip(), "refs": r["refs"], "posts": r.get("posts") or []})
-        held |= {(nr, c.get("n")) for nr in r.get("posts") or []}
-    for p in posts:
-        nr = str(p.get("nr")) if isinstance(p, dict) else ""
-        if nr in other and (nr, p["q"]) not in held:
-            flags.append({"id": f"F-{nr}", "kind": "notering", "title": f"Antal att bekräfta: {p.get('name') or nr}",
-                          "desc": f"Posten säger {' '.join(filter(None, (_num(p['q']), p.get('unit'))))}, koden "
-                                  f"räknar {other[nr]} på ritningen.",
-                          "refs": p.get("qtyRefs") or [], "posts": [nr]})
-    return flags
 
 
 # ---- the tender form ----
@@ -501,8 +465,7 @@ def build(draft, intake, lines, slug, added_at):
     index = label_index(intake)
     counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index, dup)
     rows = counted["rows"] if counted else []
-    other = post_marks(posts, rows, index, dup)
-    bundle["flags"] += count_flags(rows, posts, other)
+    post_marks(posts, rows, index, dup)
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]
     total, by_lvl, by_sec = hours(posts)

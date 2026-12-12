@@ -77,7 +77,8 @@ def test_an_issue_someone_else_opened_is_refused():
 
 @pytest.fixture
 def gateway():
-    """An AI gateway on a free port. It keeps what it was asked and answers what `answer` holds."""
+    """An AI gateway on a free port. It keeps what it was asked and answers what `answer` holds, after the statuses and
+    headers queued in `answer["first"]`."""
     seen, answer = [], {"status": 200, "body": {"candidates": [{"content": {"parts": [
         {"text": "thinking aloud", "thought": True}, {"text": "The disk fails on a second machine."}]}}]}}
 
@@ -85,7 +86,10 @@ def gateway():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append({"path": self.path, "headers": dict(self.headers), "body": body})
-            self.send_response(answer["status"])
+            status, headers = answer["first"].pop(0) if answer.get("first") else (answer["status"], {})
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(json.dumps(answer["body"]).encode())
 
@@ -104,7 +108,7 @@ def test_the_attack_asks_the_gateway_and_keeps_the_answer_without_its_thoughts(g
     asked = seen[0]
     assert asked["path"] == "/generate/model-x"
     assert asked["headers"]["Authorization"] == "Bearer token-1"
-    assert (asked["headers"]["X-Run"], asked["headers"]["X-Step"]) == ("discuss/7", "attack")
+    assert (asked["headers"]["X-Run"], asked["headers"]["X-Step"]) == ("discuss/7", "second-opinion")
     sent = asked["body"]["contents"][0]["parts"][0]["text"]
     assert "the thread" in sent and "A bucket." in sent
     assert out.startswith("The disk fails on a second machine.") and "thinking aloud" not in out
@@ -117,3 +121,26 @@ def test_a_refusal_of_the_gateway_ends_the_step_without_showing_the_token(gatewa
     with pytest.raises(SystemExit) as stop:
         discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
     assert "HTTP 429" in str(stop.value) and "token-1" not in str(stop.value)
+
+
+def test_the_wait_answer_is_waited_out_and_asked_again(gateway):
+    url, seen, answer = gateway
+    answer["first"] = [(429, {"Retry-After": "0"}), (429, {"Retry-After": "0"})]
+    out = discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
+    assert len(seen) == 3 and out.startswith("The disk fails on a second machine.")
+
+
+def test_a_wait_longer_than_the_patience_ends_the_step(gateway):
+    url, seen, answer = gateway
+    answer["first"] = [(429, {"Retry-After": "120"})]
+    with pytest.raises(SystemExit, match="HTTP 429"):
+        discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7", patience=60)
+    assert len(seen) == 1
+
+
+def test_the_gateways_own_refusal_is_never_asked_again(gateway):
+    url, seen, answer = gateway
+    answer["first"] = [(429, {"Retry-After": "0", "X-AI-Gateway": "refused"})]
+    with pytest.raises(SystemExit, match="HTTP 429"):
+        discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
+    assert len(seen) == 1

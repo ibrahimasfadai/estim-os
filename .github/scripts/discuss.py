@@ -1,12 +1,13 @@
 """The two plain steps of .github/workflows/discuss.yml, around Claude's answer.
 
 thread: writes .discussion/thread.md, the issue and its comments, keeping only what the owner and the two bots wrote.
-attack: sends that thread and Claude's answer to the second opinion through the AI gateway (door/README.md) and writes
-.discussion/attack.md. The second opinion sees no code, on purpose: it judges the answer, not the repository."""
+attack: sends that thread and Claude's answer to the second opinion through the AI gateway (ai_gateway/README.md) and
+writes .discussion/attack.md. The second opinion sees no code, on purpose: it judges the answer, not the repository."""
 import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -33,19 +34,29 @@ def thread(issue: dict, comments: list[dict], authors: set[str]) -> str:
     return "\n\n".join(said) + "\n"
 
 
-def attack(told: str, answer: str, url: str, token: str, model: str, run: str) -> str:
-    """One request through the AI gateway. Its refusal and every other failure end the step with its own text."""
+def attack(told: str, answer: str, url: str, token: str, model: str, run: str, patience: float = 3600) -> str:
+    """One request through the AI gateway. Its plain 429 with Retry-After means requests under way hold the room: wait
+    that long and ask again, for up to `patience` seconds in all. Its refusal and every other failure end the step with
+    its own text."""
     body = {"contents": [{"role": "user", "parts": [{"text": f"{ASK}\n\nTHE DISCUSSION\n\n{told}\n\nTHE ANSWER\n\n"
                                                            f"{answer}"}]}],
             "generationConfig": {"maxOutputTokens": 32768, "thinkingConfig": {"thinkingLevel": "high"}}}
     req = urllib.request.Request(f"{url.rstrip('/')}/generate/{model}", data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
-                                          "X-Run": run, "X-Step": "attack"})
-    try:
-        with urllib.request.urlopen(req, timeout=900) as r:
-            out = json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        raise SystemExit(f"HTTP {e.code}: {e.read().decode(errors='ignore').replace(token, '***')[:400]}") from None
+                                          "X-Run": run, "X-Step": "second-opinion"})
+    waited = 0.0
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                out = json.loads(r.read().decode())
+            break
+        except urllib.error.HTTPError as e:
+            said = e.read().decode(errors="ignore").replace(token, "***")[:400]
+            wait = e.headers.get("Retry-After") or ""
+            if e.code != 429 or e.headers.get("X-AI-Gateway") or not wait.isdigit() or waited + int(wait) > patience:
+                raise SystemExit(f"HTTP {e.code}: {said}") from None
+            time.sleep(int(wait))
+            waited += int(wait)
     parts = ((out.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
     text = "".join(p.get("text") or "" for p in parts if not p.get("thought")).strip()
     if not text:

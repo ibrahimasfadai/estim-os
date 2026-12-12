@@ -217,17 +217,26 @@ def pdf_pages(path: Path, doc: str, b: Path):
     return pages, lines, False
 
 
+class Unreadable(Exception):
+    """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest."""
+
+
 def image_pages(path: Path, doc: str, b: Path):
-    """An image file as one page: the picture as it is, read by Tesseract as a scanned page is, and marked `ocr`. Its
-    size in points comes from the resolution the file states, 72 dpi when it states none, and past A3 it is a
-    drawing. A file of several pictures gives its first."""
-    with Image.open(path) as im:
-        im.seek(0)
-        dpi = float((im.info.get("dpi") or (72, 72))[0]) or 72.0
-        picture = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im.convert("RGBA")).convert("RGB")
+    """An image file as one page: the picture as it is, laid on white, read by Tesseract as a scanned page is, and
+    marked `ocr`. Its size in points comes from the resolution the file states, 72 dpi when it states none, and past
+    A3 it is a drawing. A file of several pictures gives its first, and its page says how many the file holds, so
+    the rest are listed as not read. A picture PIL refuses, too large or broken, is Unreadable."""
+    try:
+        with Image.open(path) as im:
+            count = getattr(im, "n_frames", 1)
+            dpi = float((im.info.get("dpi") or (72, 72))[0]) or 72.0
+            picture = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im.convert("RGBA")).convert("RGB")
+    except (OSError, Image.DecompressionBombError) as e:
+        raise Unreadable(str(e)) from None
     w, h = picture.width * 72 / dpi, picture.height * 72 / dpi
     lines = _ocr_lines(picture.convert("L"))
-    entry = {"p": 1, "w": round(w), "h": round(h), "text": "\n".join(ln[4] for ln in lines), "ocr": True}
+    entry = {"p": 1, "w": round(w), "h": round(h), "text": "\n".join(ln[4] for ln in lines), "ocr": True,
+             **({"pictures": count} if count > 1 else {})}
     drawing = max(w, h) > A3_LONG_SIDE_PT
     if drawing:
         entry["drawing"] = True
@@ -475,7 +484,11 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
             f["kind"], f["pages"] = "unread", []
             continue
         f["kind"] = kind
-        f["pages"], lines, approx = reader(path, f["id"], b)
+        try:
+            f["pages"], lines, approx = reader(path, f["id"], b)
+        except Unreadable:
+            f["kind"], f["pages"] = "unread", []
+            continue
         save(b / "lines" / f"{f['id']}.json", lines)
         ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
         manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],

@@ -360,9 +360,15 @@ def build(draft, intake, lines, slug, added_at):
     covered = coverage(bundle["docs"], lines, cited, dup)
     asked = take(bundle.setdefault("krav", []), posts, bundle.pop("outline", None) or [],
                  bundle.pop("aside", None) or [])
-    if unread:
-        bundle["unrendered"] = [{"label": "/".join(kinds), "files": len(unread),
-                                 "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}]
+    more = [f for f in intake["files"] if f["kind"] == "image" and f["pages"][0].get("pictures")]
+    unrendered = [{"label": "/".join(kinds), "files": len(unread),
+                   "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}] if unread else []
+    if more:
+        unrendered.append({"label": "/".join(sorted({f["name"].rsplit(".", 1)[-1].upper() for f in more}))
+                           + ", bild 2 och följande", "files": len(more),
+                           "note": "Filen har fler bilder än den första; bara den första är läst och med i kalkylen."})
+    if unrendered:
+        bundle["unrendered"] = unrendered
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
     enr = printed_enr(bundle["products"])

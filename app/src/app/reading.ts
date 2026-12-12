@@ -185,6 +185,8 @@ const UNREAD: Record<string, string> = {
   type: 'Den här filtypen läses inte',
   xls: 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.',
   zip: 'Zip-filen går inte att packa upp',
+  'zip-empty': 'Zip-filen innehåller inga filer',
+  'zip-large': 'Zip-filen blir för stor när den packas upp',
   broken: 'Filen går inte att öppna',
 }
 

@@ -729,6 +729,14 @@ def test_a_reading_whose_frame_wrote_the_page_summaries_asks_the_frame_its_taker
         ("D1", ["D1 sida 1"]), ("D2", ["D2 sida 1"])]
 
 
+def test_plan_refuses_a_run_made_with_another_model(world):
+    """--plan with another --model than the stored run was made with is refused, as continuing it is."""
+    first = run.main(world["args"])
+    with pytest.raises(SystemExit) as refused:
+        run.main([*world["args"], "--run-id", first.name, "--plan", "--model", "gemini-other"])
+    assert str(refused.value).startswith(f"refused: {first} was made with ")
+
+
 def test_from_refuses_a_run_made_with_other_flags_and_copies_nothing(world, tmp_path):
     """--from with flags other than the ones the stored run was made with is refused before anything is copied."""
     source = run.main(world["args"])

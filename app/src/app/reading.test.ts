@@ -107,12 +107,15 @@ test('a step the app does not know is read, not named', () => {
 test('the file check names each file, a copy by the file it repeats, and a file not read by why, first', () => {
   const more: FileCheck[] = [...FILES, { name: 'Gammal.xls', bytes: 9, kind: 'unread', pages: 0, reason: 'xls' },
     { name: 'Trasig.pdf', bytes: 9, kind: 'unread', pages: 0, reason: 'broken' }, { name: 'R.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip' },
+    { name: 'Tom.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-empty' }, { name: 'Stor.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-large' },
     { name: 'Foto.jpg', bytes: 9, kind: 'image', pages: 1 }, { name: 'Lista.xlsx', bytes: 9, kind: 'xlsx', pages: 1 }, { name: 'Äldre', bytes: 9, kind: 'unread', pages: 0 }]
   expect(fileRows(more).map((r) => [r.name, r.text, r.trouble])).toEqual([
     ['Plan garage.dwg', 'Den här filtypen läses inte', true],
     ['Gammal.xls', 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.', true],
     ['Trasig.pdf', 'Filen går inte att öppna', true],
     ['R.zip', 'Zip-filen går inte att packa upp', true],
+    ['Tom.zip', 'Zip-filen innehåller inga filer', true],
+    ['Stor.zip', 'Zip-filen blir för stor när den packas upp', true],
     ['Äldre', 'Filen läses inte', true],
     ['äldre/Beskrivning.pdf', 'Samma fil som Beskrivning.pdf', false],
     ['Beskrivning.pdf', 'PDF · 2 sidor', false],

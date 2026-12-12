@@ -286,8 +286,6 @@ def count_table(rows, nrs):
         out.append({"id": f"n{len(out) + 1}", "cells": cells, "lvl": lvl, "refs": refs,
                     **({"posts": posts} if posts else {})})
     table = {"id": "counts", "title": "Antal som kalkylen bygger på",
-             "note": "Mängd angiven: raden som citeras först trycker antalet. Mängd antagen: läsningen har räknat "
-                     "eller bedömt antalet, och det ska bekräftas.",
              "cols": [{"k": "what", "label": "Vad"}, {"k": "n", "label": "Antal", "num": True},
                       {"k": "how", "label": "Hur"}],
              "rows": out}

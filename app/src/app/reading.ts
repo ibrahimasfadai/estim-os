@@ -12,6 +12,8 @@ export interface RunEvent {
   reason?: string
   outcome?: 'done' | 'stopped' | 'refused' | 'failed' | 'cancelled'
 }
+/** Why the pipeline did not read a file (pipeline/README.md, Reasons). */
+export type UnreadReason = 'dwg' | 'type' | 'xls' | 'zip' | 'zip-empty' | 'zip-large' | 'broken'
 /** One file of the run's file check, files.json. */
 export interface FileCheck {
   name: string
@@ -19,7 +21,7 @@ export interface FileCheck {
   kind: 'pdf' | 'docx' | 'xlsx' | 'csv' | 'image' | 'duplicate' | 'unread'
   pages: number
   duplicate_of?: string
-  reason?: string
+  reason?: UnreadReason
 }
 export interface RunStatus { run_id: string; running: boolean; files: FileCheck[] | null; events: RunEvent[] }
 /** How a reading stands: whether a process reads it now, and the run event its last invocation ended with. */
@@ -181,13 +183,15 @@ const intakeDone = (files: FileCheck[]) =>
 const filesPages = (files: FileCheck[]) =>
   [plural(files.length, 'fil', 'filer'), pagesOf(files) ? plural(pagesOf(files), 'sida', 'sidor') : ''].filter(Boolean).join(', ')
 const KIND_WORD: Record<FileCheck['kind'], string> = { pdf: 'PDF', docx: 'Word', xlsx: 'Excel', csv: 'CSV', image: 'Bild', duplicate: '', unread: '' }
-const UNREAD: Record<string, string> = {
-  type: 'Den här filtypen läses inte',
+/** Why a file is not read and what to do about it, on the wait screen and in the result. */
+const UNREAD: Record<UnreadReason, string> = {
+  dwg: 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.',
+  type: 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.',
   xls: 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.',
-  zip: 'Zip-filen går inte att packa upp',
-  'zip-empty': 'Zip-filen innehåller inga filer',
-  'zip-large': 'Zip-filen blir för stor när den packas upp',
-  broken: 'Filen går inte att öppna',
+  zip: 'Zip-filen går inte att packa upp. Be beställaren om den igen.',
+  'zip-empty': 'Zip-filen innehåller inga filer. Be beställaren om den igen.',
+  'zip-large': 'Zip-filen blir för stor när den packas upp. Packa upp den och ladda upp de filer som behövs.',
+  broken: 'Filen går inte att öppna. Be beställaren om den igen.',
 }
 
 export interface FileRow { name: string; text: string; trouble: boolean; kind: FileCheck['kind'] }
@@ -199,7 +203,7 @@ export function fileRows(files: FileCheck[]): FileRow[] {
     name: f.name,
     kind: f.kind,
     trouble: f.kind === 'unread',
-    text: f.kind === 'unread' ? UNREAD[f.reason ?? ''] ?? 'Filen läses inte'
+    text: f.kind === 'unread' ? (f.reason && UNREAD[f.reason]) || 'Filen läses inte'
       : f.kind === 'duplicate' ? `Samma fil som ${f.duplicate_of ?? 'en annan'}`
         : f.kind === 'image' ? KIND_WORD.image : `${KIND_WORD[f.kind]} · ${plural(f.pages, 'sida', 'sidor')}`,
   }))

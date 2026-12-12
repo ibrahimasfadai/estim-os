@@ -31,7 +31,7 @@ def test_no_file_of_a_zip_lands_outside_its_folder_whatever_its_name(tmp_path):
     folder = hashlib.sha256(b"Bilagor.zip").hexdigest()[:12]           # where intake unpacks the zip
     zipped(tender / "Bilagor.zip", {"Plan.dwg": b"inne", f"../{folder}x/Plan.dwg": b"granne", "../Ute.dwg": b"ute",
                                     "a/../../Ute 2.dwg": b"ute", str(tmp_path / "Rot.dwg"): b"rot"})
-    assert checked(tender, run) == [("Bilagor.zip/Plan.dwg", "unread", "type")]
+    assert checked(tender, run) == [("Bilagor.zip/Plan.dwg", "unread", "dwg")]
     assert [p.relative_to(tmp_path) for p in tmp_path.rglob("*.dwg")] == [Path("run/unzipped", folder, "Plan.dwg")]
 
 
@@ -43,7 +43,7 @@ def test_the_zips_of_a_tender_unpack_to_at_most_what_an_upload_may_hold(tmp_path
     tender.mkdir()
     zipped(tender / "A.zip", {"Plan A.dwg": bytes(600 << 10)})
     zipped(tender / "B.zip", {"Plan B.dwg": bytes(600 << 10)})
-    assert checked(tender, run) == [("A.zip/Plan A.dwg", "unread", "type"), ("B.zip", "unread", "zip-large")]
+    assert checked(tender, run) == [("A.zip/Plan A.dwg", "unread", "dwg"), ("B.zip", "unread", "zip-large")]
     assert [p.name for p in (run / "unzipped").rglob("*") if p.is_file()] == ["Plan A.dwg"]
     assert room == reading.MAX_UPLOAD
 

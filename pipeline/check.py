@@ -462,8 +462,6 @@ def build(draft, intake, lines, slug, added_at):
         orig = by_sha[f["sha256"]]
         files.append({"name": name, **({"folder": folder} if folder else {}), "pages": len(orig["pages"]),
                       **({"doc": orig["id"]} if orig["kind"] in READ and not f.get("duplicate_of") else {})})
-    unread = [f for f in intake["files"] if f["kind"] == "unread"]
-    kinds = sorted({f["name"].rsplit(".", 1)[-1].upper() for f in unread})
     posts = bundle.get("posts") or []
     bundle["meta"] = {**(bundle.get("meta") or {}), "id": slug, "addedAt": added_at}
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(bundle["meta"].get("deadline") or "")):
@@ -476,14 +474,11 @@ def build(draft, intake, lines, slug, added_at):
     asked = take(bundle.setdefault("krav", []), posts, bundle.pop("outline", None) or [],
                  bundle.pop("aside", None) or [])
     more = [f for f in intake["files"] if f["kind"] == "image" and f["pages"][0].get("pictures")]
-    unrendered = [{"label": "/".join(kinds), "files": len(unread),
-                   "note": "Filformatet kan inte läsas; innehållet är inte med i kalkylen."}] if unread else []
-    if more:
-        unrendered.append({"label": "/".join(sorted({f["name"].rsplit(".", 1)[-1].upper() for f in more}))
-                           + ", bild 2 och följande", "files": len(more),
-                           "note": "Filen har fler bilder än den första; bara den första är läst och med i kalkylen."})
-    if unrendered:
-        bundle["unrendered"] = unrendered
+    if more:     # a file that is not read at all is in the file check, files.json
+        bundle["unrendered"] = [{"label": "/".join(sorted({f["name"].rsplit(".", 1)[-1].upper() for f in more}))
+                                 + ", bild 2 och följande", "files": len(more),
+                                 "note": "Filen har fler bilder än den första; bara den första är läst och med i "
+                                         "kalkylen."}]
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
     index = label_index(intake)

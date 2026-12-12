@@ -1,5 +1,5 @@
 // Owner: U2. Översikt: hours hero and crew card (Main.dc.html tabOv 389–436).
-import { assumedNote, kravKey, leftOutNote, tSource, tabShown, unknownPosts, unknownText } from '../../../lib/truth'
+import { assumedNote, kravKey, leftOutNote, tSource, tabShown, unknownPosts, unknownText, unreadNote } from '../../../lib/truth'
 import { useProject } from '../../context'
 import { setSetting } from '../../../state/store'
 import { fmtH, plural } from '../../../lib/format'
@@ -7,7 +7,7 @@ import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, k
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
-  const { b, calc, st } = useProject()
+  const { b, calc, files, st } = useProject()
   const go = useGoTab()
   const legend = SEG_ORDER.filter((k) => calc.seg[k] > 0.05)
   const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
@@ -20,18 +20,19 @@ export function HoursCard() {
   const kpi = b.meta.kpi
   const tLine = `Tider per enhet: ${tSource()} för ${nT} poster` + (ser ? (ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : ` · ingen serieeffekt${kpi && kpiUnit(kpi.label) === 'lgh' ? ` för ${kpi.count} lika lägenheter` : ''}`) : '')
   const unknown = unknownPosts(b, calc)
-  const assumed = assumedNote(calc), leftOut = leftOutNote(b, calc)
+  const assumed = assumedNote(calc), leftOut = leftOutNote(b, calc), unread = unreadNote(files)
   const total = <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
   const optTxt = optLetters.length ? (optLetters.length === 1 ? `Option ${optLetters[0]}` : `Optioner ${optLetters.slice(0, -1).join(', ')} och ${optLetters[optLetters.length - 1]}`) : plural(opts.length, 'post', 'poster')
 
   return (
     <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
-      {assumed || leftOut ? (
+      {assumed || leftOut || unread ? (
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px 28px', flexWrap: 'wrap' }}>
           {total}
           <span data-testid="ov-total-notes" className="num" style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 14, fontSize: 14, color: 'var(--ink-2)' }}>
             {assumed && <span>{assumed}</span>}
             {leftOut && <span>{leftOut}</span>}
+            {unread && <span data-testid="ov-total-unread">{unread}</span>}
           </span>
         </div>
       ) : total}

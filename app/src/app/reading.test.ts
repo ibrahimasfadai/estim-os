@@ -8,7 +8,7 @@ const ev = (step: string, event: RunEvent['event'], more: Partial<RunEvent> = {}
 const steps = (...names: string[]) => names.flatMap((s) => [ev(s, 'start'), ev(s, 'end')])
 const FILES: FileCheck[] = [
   { name: 'Beskrivning.pdf', bytes: 1339, kind: 'pdf', pages: 2 },
-  { name: 'Plan garage.dwg', bytes: 23, kind: 'unread', pages: 0, reason: 'type' },
+  { name: 'Plan garage.dwg', bytes: 23, kind: 'unread', pages: 0, reason: 'dwg' },
   { name: 'äldre/Beskrivning.pdf', bytes: 1339, kind: 'duplicate', pages: 0, duplicate_of: 'Beskrivning.pdf' },
 ]
 const status = (events: RunEvent[], running = true, files: FileCheck[] | null = FILES): RunStatus => ({ run_id: '20261212-161317', running, files, events })
@@ -108,14 +108,16 @@ test('the file check names each file, a copy by the file it repeats, and a file 
   const more: FileCheck[] = [...FILES, { name: 'Gammal.xls', bytes: 9, kind: 'unread', pages: 0, reason: 'xls' },
     { name: 'Trasig.pdf', bytes: 9, kind: 'unread', pages: 0, reason: 'broken' }, { name: 'R.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip' },
     { name: 'Tom.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-empty' }, { name: 'Stor.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-large' },
+    { name: 'Modell.ifc', bytes: 9, kind: 'unread', pages: 0, reason: 'type' },
     { name: 'Foto.jpg', bytes: 9, kind: 'image', pages: 1 }, { name: 'Lista.xlsx', bytes: 9, kind: 'xlsx', pages: 1 }, { name: 'Äldre', bytes: 9, kind: 'unread', pages: 0 }]
   expect(fileRows(more).map((r) => [r.name, r.text, r.trouble])).toEqual([
-    ['Plan garage.dwg', 'Den här filtypen läses inte', true],
+    ['Plan garage.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.', true],
     ['Gammal.xls', 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.', true],
-    ['Trasig.pdf', 'Filen går inte att öppna', true],
-    ['R.zip', 'Zip-filen går inte att packa upp', true],
-    ['Tom.zip', 'Zip-filen innehåller inga filer', true],
-    ['Stor.zip', 'Zip-filen blir för stor när den packas upp', true],
+    ['Trasig.pdf', 'Filen går inte att öppna. Be beställaren om den igen.', true],
+    ['R.zip', 'Zip-filen går inte att packa upp. Be beställaren om den igen.', true],
+    ['Tom.zip', 'Zip-filen innehåller inga filer. Be beställaren om den igen.', true],
+    ['Stor.zip', 'Zip-filen blir för stor när den packas upp. Packa upp den och ladda upp de filer som behövs.', true],
+    ['Modell.ifc', 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.', true],
     ['Äldre', 'Filen läses inte', true],
     ['äldre/Beskrivning.pdf', 'Samma fil som Beskrivning.pdf', false],
     ['Beskrivning.pdf', 'PDF · 2 sidor', false],

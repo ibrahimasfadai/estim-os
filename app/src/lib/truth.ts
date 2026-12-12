@@ -9,6 +9,7 @@ import { API } from '../projects'
 import type { AnbudField, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
+import type { FileCheck } from '../app/reading'
 import type { Signoff } from '../state/store'
 import { fmtNum, plural } from './format'
 
@@ -206,23 +207,32 @@ export const hasCoverage = (b: Pick<ProjectBundle, 'docs'>) =>
 
 /* ---------------------------------------------------------------- headline numbers */
 
+/** The files of the result's file check that were not read; none without one. */
+export const unreadFiles = (files: FileCheck[] | null) => (files ?? []).filter((f) => f.kind === 'unread')
+/** "DWG" for "Ritningar/Plan.dwg"; empty for a name without an extension. */
+const extension = (name: string) => {
+  const base = name.slice(name.lastIndexOf('/') + 1)
+  return base.includes('.') ? base.slice(base.lastIndexOf('.') + 1).toUpperCase() : ''
+}
+
 export interface ReadFacts { read: number; noText: number; unreadFiles: number; unreadKinds: string }
-/** Pages read and pages without text (status 'none') of the documents, and the files no reader opened. */
-export function readFacts(b: Pick<ProjectBundle, 'docs' | 'unrendered'>): ReadFacts {
+/** Pages read and pages without text (status 'none') of the documents, and the files not read: those of the file
+ * check, and the result's own groups (unrendered). */
+export function readFacts(b: Pick<ProjectBundle, 'docs' | 'unrendered'>, files: FileCheck[] | null): ReadFacts {
   const pages = b.docs.flatMap((d) => d.pages)
   const noText = pages.filter((p) => p.status === 'none').length
-  const unread = b.unrendered ?? []
+  const unread = unreadFiles(files), groups = b.unrendered ?? []
   return {
     read: pages.length - noText, noText,
-    unreadFiles: unread.reduce((a, u) => a + u.files, 0),
-    unreadKinds: [...new Set(unread.map((u) => u.label))].join(', '),
+    unreadFiles: unread.length + groups.reduce((a, u) => a + u.files, 0),
+    unreadKinds: [...new Set([...unread.map((f) => extension(f.name)), ...groups.map((u) => u.label)].filter(Boolean))].join(', '),
   }
 }
 export interface ReadHeadline { n: number; unit: string; noText: string | null; unread: string | null }
 /** Översikt's reading headline with the backend; null keeps the card's own. */
-export function readHeadline(b: Pick<ProjectBundle, 'docs' | 'unrendered'>, live = LIVE): ReadHeadline | null {
+export function readHeadline(b: Pick<ProjectBundle, 'docs' | 'unrendered'>, files: FileCheck[] | null, live = LIVE): ReadHeadline | null {
   if (!live) return null
-  const f = readFacts(b)
+  const f = readFacts(b, files)
   const m = f.unreadFiles
   return {
     n: f.read,
@@ -245,6 +255,13 @@ export function leftOutNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, l
   if (!live) return null
   const n = unknownPosts(b, calc, live).length
   return n ? `utan ${unknownText(n, live)}` : null
+}
+/** Beside the hours total with the backend, when files were not read: the total has nothing that is only in them. */
+export function unreadNote(files: FileCheck[] | null, live = LIVE): string | null {
+  const unread = live ? unreadFiles(files) : []
+  if (!unread.length) return null
+  const drawings = unread.every((f) => f.reason === 'dwg')
+  return `utan ${drawings ? plural(unread.length, 'ritning', 'ritningar') : plural(unread.length, 'fil', 'filer')} som inte kunde läsas`
 }
 /** Share of the total's hours on posts of level A, in whole percent; null without hours. */
 export function assumedPct(calc: CalcResult): number | null {

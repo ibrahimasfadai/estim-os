@@ -1,6 +1,8 @@
 // The standing rules with the backend on: an estimator's edit is stored by the backend, not only in the browser, and
 // nothing on screen is false or invented. The run in runs/brf-lonnen is invented and holds one of each hard case.
 import { test, expect, type Page } from '@playwright/test'
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { API } from './env'
 
 const P = '/p/brf-lonnen'
@@ -160,23 +162,55 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(read).toContainText('1kopplade till kalkylen')
 })
 
-test('Översikt counts the pages read and the file that was not read', async ({ page }) => {
+test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
   const read = page.getByRole('region', { name: 'Underlaget' })
   await expect(read).toContainText(/1\s*sida läst/) // the number and its unit are apart by a margin, not a space
   await expect(read).toContainText('1 sida utan text')
-  await expect(read.getByRole('button', { name: '1 fil inte läst (DWG)' })).toBeVisible()
+  // the hours rest on counts, and a drawing that was not read is not in them
+  await expect(page.getByTestId('ov-total-unread')).toHaveText('utan 1 ritning som inte kunde läsas')
   await read.getByRole('button', { name: '1 fil inte läst (DWG)' }).click()
   await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
-  await expect(page.locator('#ul-unread')).toContainText('DWG')
+  const file = page.locator('#ul-unread').getByTestId('ul-unread-file')
+  await expect(file).toHaveCount(1)
+  await expect(file).toContainText('Plan garage.dwg')
+  await expect(file).toContainText('Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.')
+})
+
+test('a result built before the file check counts its unread file once, with the reading\'s file check beside it', async ({ page }) => {
+  // a reading stored before the file check, as --only or a continue that stops before the result leaves it: the old
+  // result, which names the unread file in a group of its own, and beside it the reading's files.json
+  const runs = join(process.env.ESTIM_LIVE_STATE!, 'runs')
+  const run = join(runs, 'brf-lonnen-fore', '20260101-120000')
+  cpSync(join(runs, 'brf-lonnen', '20260101-120000'), run, { recursive: true })
+  rmSync(join(run, 'b', 'files.json'), { force: true })
+  const b = JSON.parse(readFileSync(join(run, 'bundle.json'), 'utf8'))
+  writeFileSync(join(run, 'bundle.json'), JSON.stringify({
+    ...b, meta: { ...b.meta, id: 'brf-lonnen-fore', name: 'Brf Lönnen – före filkontrollen' },
+    unrendered: [{ label: 'DWG', files: 1, note: 'Filformatet kan inte läsas; innehållet är inte med i kalkylen.' }],
+  }))
+  writeFileSync(join(run, 'files.json'), JSON.stringify([
+    { name: 'Beskrivning.pdf', bytes: 0, kind: 'pdf', pages: 2 },
+    { name: 'Plan garage.dwg', bytes: 0, kind: 'unread', pages: 0, why: 'a DWG drawing is not read; as a PDF it is', reason: 'dwg' },
+  ]))
+  try {
+    await page.goto('/p/brf-lonnen-fore/oversikt')
+    await expect(page.getByRole('region', { name: 'Underlaget' }).getByRole('button', { name: '1 fil inte läst (DWG)' })).toBeVisible()
+    await page.goto('/p/brf-lonnen-fore/underlag')
+    await expect(page.locator('#ul-unread')).toContainText('1 fil')
+    await expect(page.getByTestId('ul-unread-row')).toHaveCount(1)
+    await expect(page.getByTestId('ul-unread-file')).toHaveCount(0)
+  } finally {
+    rmSync(join(runs, 'brf-lonnen-fore'), { recursive: true, force: true })
+  }
 })
 
 test('Underlag lists the unread files, then every page with what it gave', async ({ page }) => {
   await page.goto(`${P}/underlag`)
-  const order = page.locator('[data-testid="ul-unread-row"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
+  const order = page.locator('[data-testid="ul-unread-file"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
   await expect(order.first()).toBeVisible()
-  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-row', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
-  await expect(page.getByTestId('ul-unread-row')).toContainText('DWG')
+  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-file', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
+  await expect(page.getByTestId('ul-unread-file')).toContainText('Plan garage.dwg')
   const p1 = page.getByTestId('ul-page-D1-1')
   await expect(p1).toContainText('Sex laddplatser i garaget.')
   await expect(p1).toContainText('13 av 14')

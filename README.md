@@ -89,9 +89,9 @@ cd app && bun run typecheck && bun run lint && bun run unused && bun run test &&
 
 The check also scans every commit of the pull request for secrets.
 
-`vulture` and `bun run unused` (knip) fail on code that nothing uses. Delete it, or give it an exception with its reason
-in `pyproject.toml` or `app/knip.jsonc`. `tests/test_readme.py` fails on a command in a README's code block that names
-a file, a `bun run` script, an option or a command that does not exist.
+vulture and knip fail on code that nothing uses. Delete it, or give it an exception with its reason in `pyproject.toml`
+or `app/knip.jsonc`. `tests/test_readme.py` fails on a command in a README that names a file, a `bun run` script, an
+option or a command that does not exist.
 
 No regular expression or word list may decide what tender text means. `tests/test_patterns.py` fails on any pattern
 in `pipeline/`, `eval/` or `app/src` that is not in `tests/patterns.toml`, and on any entry there that matches nothing.

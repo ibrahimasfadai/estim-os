@@ -1,12 +1,15 @@
 # api
 
-Serves stored runs to the app, keeps the estimator's changes, takes a new tender and starts its reading. It knows the
-run folder (see `pipeline/README.md`) and imports no pipeline code.
+Serves stored runs and the built app to the firm's named accounts, keeps the estimator's changes, takes a new tender
+and starts its reading. It knows the run folder (see `pipeline/README.md`) and imports no pipeline code.
 
 ```
 .venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]
-                                 [--port 8787]
+                                 [--app app/dist] [--port 8787]
 .venv/bin/python -I api/serve.py pin <slug> <run_id>
+.venv/bin/python -I api/serve.py user add <email> <name> [--url http://127.0.0.1:8787]
+.venv/bin/python -I api/serve.py user remove <email>
+.venv/bin/python -I api/serve.py routes
 ```
 
 `serve.py` gives the app one pinned run per project and keeps the estimator's changes. The first time it sees a
@@ -16,17 +19,22 @@ answer it picks out of a stored file.
 
 | Request | Answer |
 | --- | --- |
+| `POST /api/login` | `{email, password}`. 200 `{email, name}` with the session cookie, 401 for a wrong email or password, 429 while guessing is held back (see Accounts) |
+| `POST /api/password` | `{token, password}`, the token from the owner's link. 200 `{email, name}` with the session cookie, 400 for a password under 12 characters, 410 for a link that is spent or past its time |
+| `POST /api/logout` | 204, and the session ends on the server |
+| `GET /api/me` | `{email, name}` of the person logged in |
 | `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug |
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
 | `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's `intake.json` holds for each drawing page, `{}` for a page whose text is drawn as curves |
-| `GET /api/projects/<slug>/state` | `{run_id, state}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`. |
-| `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, who?}`. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
+| `GET /api/projects/<slug>/state` | `{run_id, state, by}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`; `by` gives, in the same shape, the name of who made the last change of each key that is set |
+| `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value}`, stored as made by the person logged in; a `who` in the body is ignored. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
 | `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender |
+| `GET /<path>` | a file of the built app (`--app`), or its `index.html` for any other path outside `/api/` and `/b/`, which the app's router reads |
 
 `kind` is `override`, `settings`, `reviewed`, `pageReviewed`, `accepted`, `anbud`, `checklist`, `note`, `missing` or
 `signoff`.
@@ -40,14 +48,61 @@ the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines t
 `{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400.
 
 Changes live in `$ESTIM_DATA/state/estim.db`, which is SQLite and not in git. The table `changes` has one row per
-change with the server time `at`, and no row is updated or deleted. The table `pins` holds the pinned run of each
-project.
+change with the server time `at` and `who`, the email of the account that made it, and no row is updated or deleted.
+The table `pins` holds the pinned run of each project. The accounts are in the same file (see Accounts).
+
+## Accounts
+
+The pilot is one firm. Every account sees and changes every project; there are no firms, roles or sharing.
+
+The owner makes an account on the machine that holds the data:
+
+```
+.venv/bin/python -I api/serve.py user add estimator@example.com "Förnamn Efternamn" --url https://<where the app is opened>
+```
+
+It prints a link to `/losenord#<token>`, good once and for 24 hours, which the owner gives the person. There the person
+chooses their own password, of at least 12 characters, and is logged in. The token is after `#`, so the browser never
+sends it in a request line or a referrer. The same command for an existing email prints a new link for someone who
+forgot their password; their earlier links stop working, and the old password works until the new one is set.
+`user remove <email>` deletes the account and ends its sessions; its changes keep its email.
+
+A session is a random token in the cookie `estim_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` unless
+the request is addressed to `localhost` or `127.0.0.1`. It ends after 14 days, at log-out, and when the person sets a
+new password, which ends all their sessions. `estim.db` keeps only what cannot log anyone in: the table `accounts`
+holds each email, name and scrypt hash of the password, and `links` and `sessions` hold the sha256 of each token with
+its end. No password or token is written to a log.
+
+`ROUTES` in `serve.py` is the one table of routes, and every request goes through one gate: without a session, every
+route answers 401, whatever the method or path, but the three in `OPEN`, which a browser that is not logged in needs:
+
+| Open route | Why |
+| --- | --- |
+| `POST /api/login` | starts a session |
+| `POST /api/password` | sets a password from the owner's link, and starts a session |
+| `GET /<path>` outside `/api/` and `/b/` | the app's own files, so it can show the log-in screen; the built app holds no project |
+
+A route added to `ROUTES` is closed unless it is added to `OPEN`. `serve.py routes` prints the table, and
+`tests/test_login.py` and `app/e2e-live/session.spec.ts` walk it and fail on a route outside `OPEN` that answers
+without a session. A request that changes anything, any method but GET and HEAD, is refused with 403 unless its
+`Origin` is the address it was sent to, so another site cannot post to the API in a logged-in browser, or log it in.
+
+Guessing is held back. After 5 wrong passwords for one email within 15 minutes, or 20 from one address, a log-in is
+refused with 429 and no password is checked, until the oldest is 15 minutes old. A right password starts the email's
+count again. An email with no account takes the same answer and the same time as a wrong password.
+
+Not built: firms, roles, a second factor, mail. The owner hands each link over. The guess counts are kept in memory, so
+a restart clears them, and behind a proxy every request would come from the proxy's address.
+
+A first start of this server on a `estim.db` made before adds the three empty tables and changes nothing in `changes`
+and `pins`.
 
 ## Upload
 
 An upload makes a new project: its files go to `<projects>/<slug>/tender/` (`--projects`, default
 `$ESTIM_DATA/projects`) as the pipeline expects a tender folder, a part's filename `ritningar/E-01.pdf` in the folder
-`ritningar`, and `name` to `<projects>/<slug>/upload.json`. The files land in a folder `<projects>/.upload-*` first, which becomes `<projects>/<slug>` only when every
+`ritningar`, and `{by, at, name}`, the email of who uploaded it, when, and the name the upload gave or `null`, to
+`<projects>/<slug>/upload.json`. The files land in a folder `<projects>/.upload-*` first, which becomes `<projects>/<slug>` only when every
 file is in, so a refused upload leaves nothing. It takes at most 4 GiB in all, about twice the largest tender here
 (2.1 GiB on 12 Dec 2026), and a file of any size within that. It refuses:
 
@@ -75,8 +130,7 @@ starts the same command again, and `--run-id` continues the run: a step whose an
 
 The server has two limits:
 
-- It binds 127.0.0.1 and answers only requests addressed to `localhost` or `127.0.0.1`. CORS allows the origins
-  `http://localhost:*` and `http://127.0.0.1:*`, and a POST from any other origin gets 403. `--host` serves firm data
-  without login to anyone who reaches the port, and the server prints a warning.
+- It binds 127.0.0.1 and answers only requests addressed to `localhost` or `127.0.0.1`. With `--host` it answers any
+  address; the session cookie is then `Secure`, so log-in works only behind https.
 - Changes belong to the run they were made on. After `pin`, the new run starts with no changes, and the old changes
   stay in the log with their own `run_id`.

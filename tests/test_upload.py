@@ -4,7 +4,6 @@ stand-in can hold a step's request until it is let go, or refuse it as the AI ga
 invented."""
 import contextlib
 import hashlib
-import http.client
 import json
 import os
 import signal
@@ -18,6 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from client import logged_in  # noqa: E402
 from standin import REFUSED, Gateway  # noqa: E402
 from test_rerun import pdf  # noqa: E402
 
@@ -30,20 +30,17 @@ TENDER = [("Beskrivning.pdf", SPEC), ("kopia/Beskrivning.pdf", SPEC), ("Plan gar
 
 
 class Api:
-    """The API on a data folder, over HTTP."""
+    """The API on a data folder, over HTTP, logged in as an invented account."""
 
-    def __init__(self, data: Path):
+    def __init__(self, data: Path, email: str = "testa@example.com"):
         self.data = data
         self.srv = serve.server(Store(data / "runs", data / "state"), data / "projects")
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.client = logged_in(self.srv, email)[0]
 
     def call(self, method: str, path: str, body: bytes | None = None, ctype: str = "") -> tuple[int, dict]:
-        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=30)
-        conn.request(method, path, body, {"Content-Type": ctype} if ctype else {})
-        r = conn.getresponse()
-        data = r.read()
-        conn.close()
-        return r.status, json.loads(data)
+        status, _, data = self.client.raw(method, path, body, {"Content-Type": ctype or None})
+        return status, json.loads(data)
 
     def upload(self, slug: str, files: list[tuple[str, bytes]], query: str = "") -> tuple[int, dict]:
         boundary = "estim-test-boundary"
@@ -124,7 +121,7 @@ def read_through_a_restart(tmp_path_factory):
         until(lambda: "frame" in gw.steps())
         before = first.status("brf-test", made["run_id"])
         first.close()
-        api = Api(data)
+        api = Api(data, "andra@example.com")
         gw.go.set()
         yield api, gw, data, made["run_id"], before
     stop_readings(data)
@@ -264,10 +261,12 @@ def test_cancel_stops_the_process_and_leaves_the_run_folder_as_it_was_and_retry_
 
 def test_the_list_shows_a_project_being_read_then_stopped_then_finished_by_the_name_it_was_uploaded_with(world):
     """A reading is listed before it has a result, with how its last invocation ended; once finished, it is listed as
-    a result. The stand-in's result has no project name, so the list keeps the name the upload gave."""
+    a result. The stand-in's result has no project name, so the list keeps the name the upload gave. The upload keeps
+    who made it."""
     api, gw, data = world
     gw.hold.add("frame")
     _, made = api.upload("brf-test", TENDER, "?name=Brf%20L%C3%B6nnen")
+    assert json.loads((data / "projects" / "brf-test" / "upload.json").read_text())["by"] == "testa@example.com"
     until(lambda: "frame" in gw.steps())
     run_id = made["run_id"]
     created = json.loads((data / "runs" / "brf-test" / run_id / "run.json").read_text())["created"]

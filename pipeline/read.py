@@ -199,10 +199,10 @@ TALLY = (("tallies",),
 
 class Stop(Exception):
     """The run cannot go on; the message says why and what was kept. reason names why in one word an app can name:
-    setting (no address or token for the AI gateway), gateway (the AI gateway refused), held (it kept the request
-    waiting too long), request (it answered with an error that is not tried again), tries (every try failed), handover
-    (a file could not be handed over), incomplete (the answer is cut off or no JSON) or only (--only met a step with no
-    record)."""
+    setting (no address or token for the AI gateway), gateway (the AI gateway refused), provider (Google refused the AI
+    gateway's account or its permission), held (it kept the request waiting too long), request (it answered with an
+    error that is not tried again), tries (every try failed), handover (a file could not be handed over), incomplete
+    (the answer is cut off or no JSON) or only (--only met a step with no record)."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -294,11 +294,26 @@ def retry_delay(answer: str) -> float | None:
         return None
 
 
+# Google's status for each HTTP code by which it refuses an account or its permission
+REFUSES = {401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED"}
+
+
+def provider_refused(code: int, answer: str) -> bool:
+    """Whether Google refused the AI gateway's account or its permission: a 401 or 403 that the AI gateway passed on,
+    holding Google's error with the status that code carries. The AI gateway's own 401 is plain text."""
+    try:
+        status = json.loads(answer)["error"]["status"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return code in REFUSES and status == REFUSES[code]
+
+
 class Vertex:
     """The way to the model is the AI gateway (ai_gateway/README.md): it counts each request against the owner's limits
     and asks Vertex AI as its own identity. Its address and this caller's token are AI_GATEWAY_URL and AI_GATEWAY_TOKEN,
     each from the environment or $ESTIM_DATA/.env. Each request names its run and step in the headers X-Run and X-Step.
-    The AI gateway's own refusal, a 429 with the header X-AI-Gateway, stops the run at once. Its 429 with Retry-After
+    The AI gateway's own refusal, a 429 with the header X-AI-Gateway, stops the run at once, and so does Google's
+    refusal of the AI gateway's account or its permission, which the AI gateway passes on. Its 429 with Retry-After
     says that requests under way hold what is left of a limit: the request waits for them and does not count it as a
     try. A request names the files in `files` by their sha256; when the AI gateway answers that it lacks one, the
     reader hands it over and asks again, once."""
@@ -338,6 +353,8 @@ class Vertex:
                     self.hand_over(token)
                     handed = True
                     continue
+                if provider_refused(e.code, answer):
+                    raise Stop("provider", f"Google refused the AI gateway's account: {failed}") from None
                 if e.code == 401 and (fresh := self.token(stale=token)) != token:
                     token = fresh
                     continue

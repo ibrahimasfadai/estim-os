@@ -2,7 +2,7 @@ name: review
 # pull_request, as GitHub blocks pull_request_target on a public repository unless the owner allows it. The job runs
 # only for a branch of this repository, so a fork's pull request starts no step. The Claude app refuses a workflow file
 # that differs from main's, so a pull request that changes this file is not reviewed, and its review is red.
-# The session reads the checkout and the diff, writes only review.md and posts inline comments; it has no gh, so the
+# The session reads the checkout and the diff, writes only review.md, and posts inline comments; it has no gh, so the
 # most a diff can make it post is text from the checkout. The head is checked out into head/ and only read.
 # Its shape is in tests/test_workflows.py: a change other than to a comment or the prompt's words is made there too.
 on:

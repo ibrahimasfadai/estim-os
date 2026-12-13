@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root, after
 # deploy/machine.sh --rehearse. Through https://localhost it proves what README's Deploy says of the server, then
-# deploys again, once while a reading runs, which must change nothing, and once after it. Each proof prints a line; the
-# first that fails ends it.
+# deploys again, while a reading starts and while one runs, which must change nothing, and once after it. Each proof
+# prints a line; the first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
@@ -70,7 +70,7 @@ grep -qi '^set-cookie: __Host-estim_session=' "$JAR/head" || fail "the log-in se
 ok "the log-in works with the __Host- cookie, and the invented runs are listed"
 
 as_estim sh -c "printf 'AI_GATEWAY_URL=$STANDIN\nAI_GATEWAY_TOKEN=rehearsal\n' > $DATA/.env"
-(cd / && as_estim "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
+(cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
 for _ in $(seq 30); do curl -sS -o /dev/null "$STANDIN/" 2>/dev/null && break; sleep 1; done
 run=$(upload rehearsal-1)
 [ "$(ended rehearsal-1 "$run")" = done ] || fail "the reading of an upload did not end done: $(state rehearsal-1 "$run")"
@@ -110,6 +110,15 @@ print(sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM accounts WHERE 
   "$copy/estim.db" "$EMAIL")" = 1 ] || fail "the backup restored onto a copy lacks the account"
 rm -rf "$copy"
 ok "the backup timer is enabled, one run of it leaves a backup, and that backup restores onto a copy"
+
+as_estim sleep 600 &    # a reading the server has just started, which holds no lock yet
+starting=$!
+if "$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1; then fail "a deploy went on while a reading started"; fi
+grep -q 'a reading runs' "$JAR/deploy" || { cat "$JAR/deploy"; fail "the deploy failed for another reason"; }
+pkill -u estim -x sleep
+wait "$starting" || true
+ready
+ok "a deploy while a reading starts, before it holds its lock, changes nothing, and the server goes on"
 
 curl -sS -o /dev/null -d '{"hold": ["frame"]}' "$STANDIN/standin"
 run=$(upload rehearsal-2)

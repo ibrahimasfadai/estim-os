@@ -40,9 +40,9 @@ if [ -n "$INSTALLED" ]; then
   echo "1/8 A backup before the code moves, and the server stopped while no reading runs."
   systemctl start estim-backup.service
   systemctl stop estim.service
-  busy=$(for lock in "$DATA"/runs/*/*/lock; do
-    [ -e "$lock" ] && ! flock --nonblock --shared "$lock" true && echo "${lock%/lock}"
-  done || true)
+  # A reading is a process the server started that outlives it, and it takes its lock only once it is running, so a
+  # process of estim's left now is a reading, with its lock or not yet.
+  busy=$(pgrep -a -u estim || true)
   if [ -n "$busy" ]; then
     systemctl start estim.service
     die "a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it has ended."

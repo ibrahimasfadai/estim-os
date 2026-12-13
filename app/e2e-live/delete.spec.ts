@@ -128,3 +128,32 @@ test('a project being read is not removed, and the screen says to cancel the rea
   await expect(page.getByTestId(`list-row-${slug}`)).toHaveCount(0)
   expect((await page.request.get(`/api/projects/${slug}/runs/x`)).status()).toBe(404)
 })
+
+test('a delete the server fails or does not answer says so, keeps the project, and works once the fault is gone', async ({ page }) => {
+  const slug = await drop(page)
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+  const url = `**/api/projects/${slug}`
+  for (const fault of ['500', 'no answer']) {
+    await page.route(url, (r) => r.request().method() !== 'DELETE' ? r.continue()
+      : fault === '500' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error": "disk full"}' }) : r.abort())
+    await askToRemove(page, slug)
+    await page.getByTestId('delete-name').fill(NAME)
+    await page.getByTestId('delete-confirm').click()
+    await expect(page.getByTestId('delete-why'), fault).toHaveText('Det gick inte att ta bort projektet. Försök igen.')
+    await expect(page.getByTestId('delete-dialog')).toBeVisible()
+    await expect(page.getByText('är borttaget')).toHaveCount(0)
+    await page.unroute(url)
+
+    await page.reload()
+    await expect(page.getByTestId(`list-row-${slug}`), fault).toBeVisible()
+    await page.getByTestId(`list-row-${slug}`).click()
+    await expect(page.getByTestId('ov-total'), fault).toBeVisible()
+  }
+
+  await askToRemove(page, slug)
+  await page.getByTestId('delete-name').fill(NAME)
+  await page.getByTestId('delete-confirm').click()
+  await expect(page.getByRole('status').filter({ hasText: 'är borttaget' })).toHaveText(`${NAME} är borttaget.`)
+  await expect(page.getByTestId(`list-row-${slug}`)).toHaveCount(0)
+  expect((await page.request.get(`/api/projects/${slug}`)).status()).toBe(404)
+})

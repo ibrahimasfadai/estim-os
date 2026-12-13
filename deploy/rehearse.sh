@@ -80,7 +80,8 @@ ok "an upload is read to its end by the service user, on the code it cannot writ
 ! curl -sS --max-time 3 -o /dev/null "http://$(hostname -I | awk '{print $1}'):8787/" 2>/dev/null ||
   fail "8787 answers on the machine's own address"
 ok "port 8787 listens on 127.0.0.1 only"
-[ -z "$(as_estim find "$CODE" -writable -print -quit)" ] || fail "estim can write $(as_estim find "$CODE" -writable -print -quit)"
+writable=$(as_estim find "$CODE" -writable -print -quit)
+[ -z "$writable" ] || fail "estim can write $writable: $(stat -c '%U:%G %A' "$writable"), $(ls -ld "$(dirname "$writable")")"
 ok "the service user cannot write the code"
 [ "$(stat -c '%U %a' "$DATA")" = "estim 700" ] || fail "$DATA is $(stat -c '%U %a' "$DATA")"
 ! runuser -u nobody -- ls "$DATA" >/dev/null 2>&1 || fail "another user lists $DATA"

@@ -101,7 +101,7 @@ chown estim:estim "$DATA"
 chmod 700 "$DATA"
 for d in runs projects state backups; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
 
-echo "4/8 The code at $COMMIT in $CODE, owned by root."
+echo "4/8 The code at $COMMIT in $CODE, which only root can write."
 [ -d "$CODE/.git" ] || git init --quiet "$CODE"
 git -C "$CODE" -c safe.directory='*' fetch --quiet --depth 1 "$SOURCE" "$COMMIT"
 git -C "$CODE" checkout --quiet --force --detach "$COMMIT"
@@ -112,6 +112,7 @@ fi
 echo "5/8 ./setup and the app built."
 (cd "$CODE" && ./setup >/dev/null)
 (cd "$CODE/app" && VITE_ESTIM_API=/ bun run build >/dev/null)
+chmod -R go-w "$CODE"    # whatever the folder above or a package's own modes would let others write
 
 if [ -z "$REHEARSE" ]; then
   echo "6/8 The AI gateway's address and token in $DATA/.env, the token from Secret Manager."

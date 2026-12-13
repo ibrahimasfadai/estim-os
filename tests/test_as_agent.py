@@ -54,7 +54,7 @@ class Agent:
 
     def run(self, *argv: str, cwd: Path | None = None, stdin: str | None = None, **env: str):
         return subprocess.run([TOOL, *argv], cwd=cwd or self.tmp, env=self.env | env, input=stdin,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, umask=0o022)
 
     def git(self, *argv: str, cwd: Path) -> str:
         """Plain git, as the owner."""
@@ -136,6 +136,11 @@ def test_the_sign_in_is_signed_by_the_key_names_the_app_and_lives_ten_minutes_at
 def test_the_command_gets_the_token_for_gh(agent):
     out = agent.run("sh", "-c", 'printf %s "$GH_TOKEN"')
     assert (out.returncode, out.stdout) == (0, agent.token)
+
+
+def test_the_command_writes_files_with_the_umask_it_was_given(agent):
+    assert agent.run("touch", "made").returncode == 0
+    assert (agent.tmp / "made").stat().st_mode & 0o777 == 0o644
 
 
 def test_git_gives_github_the_token_and_another_host_nothing_whatever_helper_the_machine_has(agent):

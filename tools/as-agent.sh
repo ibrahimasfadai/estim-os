@@ -2,7 +2,6 @@
 # tools/as-agent.sh <command> [args...] runs the command as the GitHub App estim-os-agent: gh and git over https with
 # a fresh installation token, and commits by the app's bot. See "Act as the agent" in README.md.
 set +o xtrace -o nounset -o pipefail    # a trace would print the token
-umask 077
 
 APP_ID=6198563
 INSTALLATION=192469874

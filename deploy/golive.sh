@@ -18,8 +18,9 @@ HOST=$1
 [[ $HOST =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "not a host name: $HOST"
 REGION=europe-north1
 ZONE=$REGION-a
-# Intake of the largest tender here peaked at <measured> (README, Deploy); a reading and the server fit with room.
-MACHINE=e2-medium
+# Measured 13 Dec 2026: intake peaked at 0.4 GiB on the largest test tender and 2.1 GiB on a 485 MiB tender, so two
+# readings at once and the server fit in 8 GB and not in 4.
+MACHINE=e2-standard-2
 IAP=35.235.240.0/20    # the addresses Google's IAP connects from, so SSH comes only through gcloud compute ssh
 COMMIT=$(git rev-parse HEAD)
 

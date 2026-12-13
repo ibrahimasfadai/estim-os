@@ -1,7 +1,7 @@
 // A tender dropped in the app is read by the real API and pipeline, asking the stand-in AI gateway (tests/standin.py),
 // which each test tells what to hold or refuse. The tender in tender/Brf Lönnen is invented: a description, a
-// drawing in a format that is not read, and a copy of the description in a folder. The project brf-lonnen exists, so
-// each upload is made brf-lonnen-2, -3 ... by the app.
+// drawing in a format that is not read, and a copy of the description in a folder whose name is too long for a phone's
+// line. The project brf-lonnen exists, so each upload is made brf-lonnen-2, -3 ... by the app.
 import { test, expect, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { GATEWAY } from './env'
@@ -103,4 +103,53 @@ test('a reading the AI gateway stops is paused, and can be continued later', asy
   for (const s of ['gräns', 'limit', 'kronor', ' kr', 'kostnad', 'AI-', 'Model requests']) expect(text, s).not.toContain(s)
   await page.goto('/projekt')
   await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Pausad')
+})
+
+test('a reading Google refuses for the AI gateway\'s account is paused, says the files are not the cause and that the firm is told, on the screen and in the list', async ({ page }) => {
+  await standin({ provider: ['krav'] })
+  const slug = await drop(page)
+  await expect(now(page)).toHaveText('Läsningen är pausad', { timeout: 20_000 })
+  await expect(page.getByTestId('reading-note')).toHaveText('Läsningen ligger nere just nu, och det beror inte på filerna. Allt som redan är läst finns kvar. De som driver Estim har fått veta det. Du kan fortsätta läsa senare.')
+  await expect(page.getByTestId('reading-retry')).toHaveText('Fortsätt läsa')
+  await expect(page.getByTestId('reading-record')).toContainText('Gick igenom 3 filer och läste in 2 sidor')
+  const rows = page.getByTestId('file-check').getByTestId('file-row')
+  await expect(rows.first()).toHaveAttribute('data-kind', 'unread')
+  // a file that is not read looks like every other file, and nothing on the screen is in the colour of an error
+  const looks = await rows.evaluateAll((els) => els.map((el) => {
+    const [name, line] = [...el.querySelectorAll(':scope > div > div')].map((x) => getComputedStyle(x))
+    return [getComputedStyle(el.querySelector('svg')!).stroke, name.color, name.fontWeight, line.color, line.fontWeight].join()
+  }))
+  expect(looks).toHaveLength(3)
+  expect(new Set(looks).size).toBe(1)
+  const red = await page.getByTestId('reading').evaluate((root) => {
+    const probe = document.body.appendChild(Object.assign(document.createElement('i'), { style: 'color: var(--danger)' }))
+    const danger = getComputedStyle(probe).color
+    probe.remove()
+    return [root, ...root.querySelectorAll('*')].filter((el) => {
+      const c = getComputedStyle(el)
+      return [c.color, c.stroke, c.fill, c.backgroundColor, c.borderTopColor].includes(danger)
+    }).length
+  })
+  expect(red).toBe(0)
+  const text = await page.locator('body').innerText()
+  for (const s of ['Något gick fel', 'tjänsten', '403', 'Google', 'billing', 'PERMISSION', 'projects/']) expect(text, s).not.toContain(s)
+  await page.screenshot({ path: test.info().outputPath('paused-1440.png'), fullPage: true, animations: 'disabled' })
+
+  // opened at phone width, each file keeps its whole name on screen
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await expect(page.getByTestId('reading-note')).toContainText('det beror inte på filerna')
+  await expect(rows.first()).toContainText('Plan garage.dwg')
+  expect(await page.getByRole('heading', { level: 1 }).evaluate((h) => h.scrollWidth <= h.clientWidth), 'the project name is cut').toBe(true)
+  const cut = await rows.evaluateAll((els) => els.filter((el) => {
+    const name = el.querySelector(':scope > div > div')!
+    return name.scrollWidth > name.clientWidth || name.getBoundingClientRect().right > window.innerWidth
+  }).length)
+  expect(cut).toBe(0)
+  await page.screenshot({ path: test.info().outputPath('paused-390.png'), fullPage: true, animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  await page.goto('/projekt')
+  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Läsningen ligger nere')
+  await page.screenshot({ path: test.info().outputPath('list-1440.png'), animations: 'disabled' })
 })

@@ -164,9 +164,11 @@ def holder(run: Path) -> int | None:
 
 
 def events(run: Path) -> list[dict]:
-    """The run's events, oldest first, but a last line the pipeline is still writing."""
+    """The run's events, oldest first, but a last line the pipeline is still writing, each without its why: that is
+    English for the owner and can hold Google's whole answer, and the app says why from reason."""
     raw = (run / "events.jsonl").read_bytes() if (run / "events.jsonl").is_file() else b""
-    return [json.loads(line) for line in raw[:raw.rfind(b"\n") + 1].splitlines()]
+    lines = raw[:raw.rfind(b"\n") + 1].splitlines()
+    return [{k: v for k, v in json.loads(line).items() if k != "why"} for line in lines]
 
 
 def status(run: Path) -> dict:

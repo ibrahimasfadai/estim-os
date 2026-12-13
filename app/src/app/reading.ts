@@ -1,6 +1,6 @@
 // A reading as the API tells it (GET /api/projects/<slug>/runs/<run_id>, see api/README.md and the run folder in
-// pipeline/README.md) and what the wait screen says of it, in the estimator's words. The pipeline's `why` is English
-// for a person; every sentence here comes from a step's id or a typed `reason`, never from `why`.
+// pipeline/README.md) and what the wait screen says of it, in the estimator's words. Every sentence here comes from a
+// step's id or a typed `reason`; the API sends no event's English `why`.
 import { fmtNum } from '../lib/format'
 
 /** One line of the run's events.jsonl. */
@@ -8,7 +8,6 @@ export interface RunEvent {
   at: string
   step: string
   event: 'start' | 'end' | 'wait' | 'fail'
-  why?: string
   reason?: string
   outcome?: 'done' | 'stopped' | 'refused' | 'failed' | 'cancelled'
 }
@@ -27,7 +26,7 @@ export interface RunStatus { run_id: string; running: boolean; files: FileCheck[
 /** How a reading stands: whether a process reads it now, and the run event its last invocation ended with. */
 export interface RunState { running: boolean; end: RunEvent | null }
 
-export type Phase = 'uploading' | 'upload-failed' | 'reading' | 'done' | 'cancelled' | 'paused' | 'failed' | 'gone' | 'refused'
+export type Phase = 'uploading' | 'upload-failed' | 'reading' | 'done' | 'cancelled' | 'paused' | 'down' | 'failed' | 'gone' | 'refused'
 export type Action = 'cancel' | 'retry' | 'upload'
 
 export function runState(s: Pick<RunStatus, 'running' | 'events'>): RunState {
@@ -36,15 +35,17 @@ export function runState(s: Pick<RunStatus, 'running' | 'events'>): RunState {
   return { running: s.running, end: last?.event === 'end' ? last : null }
 }
 
-/** A run that stopped for one of these reasons can go on later by itself: the AI gateway held or refused it. */
-const PAUSED: Record<string, true> = { gateway: true, held: true }
+/** A run that stopped for one of these reasons can go on later, and nothing the estimator does is the cause: the AI
+ * gateway held or refused it (paused), or Google refused the AI gateway's account (down). Any other stop failed. */
+const STOPPED: Record<string, Phase> = { gateway: 'paused', held: 'paused', provider: 'down' }
 
 /** While a process reads the run it is being read, also in the moment its last event is written. */
 export function phaseOf({ running, end }: RunState): Phase {
   if (running) return 'reading'
   if (!end) return 'gone'
   if (end.outcome === 'done' || end.outcome === 'cancelled' || end.outcome === 'refused') return end.outcome
-  return end.outcome === 'stopped' && PAUSED[end.reason ?? ''] ? 'paused' : 'failed'
+  const reason = end.reason ?? ''
+  return end.outcome === 'stopped' && Object.hasOwn(STOPPED, reason) ? STOPPED[reason] : 'failed'
 }
 
 /** What each phase is called and offers. `title` of a reading is the step that runs; see view(). */
@@ -55,6 +56,13 @@ export const PHASE: Record<Phase, { title: string; note: string; short: string; 
   done: { title: 'Underlaget är läst', note: 'Öppnar resultatet.', short: 'Läst', act: null, actText: '' },
   cancelled: { title: 'Läsningen är avbruten', note: 'Det som redan är läst finns kvar. Du kan fortsätta där den slutade.', short: 'Avbruten', act: 'retry', actText: 'Fortsätt läsa' },
   paused: { title: 'Läsningen är pausad', note: 'Den kan fortsätta senare. Det som redan är läst finns kvar.', short: 'Pausad', act: 'retry', actText: 'Fortsätt läsa' },
+  down: {
+    title: 'Läsningen är pausad',
+    note: 'Läsningen ligger nere just nu, och det beror inte på filerna. Allt som redan är läst finns kvar. De som driver Estim har fått veta det. Du kan fortsätta läsa senare.',
+    short: 'Läsningen ligger nere',
+    act: 'retry',
+    actText: 'Fortsätt läsa',
+  },
   failed: { title: 'Läsningen stannade', note: 'Något gick fel. Det som redan är läst finns kvar, och du kan försöka igen.', short: 'Stannade', act: 'retry', actText: 'Försök igen' },
   gone: { title: 'Läsningen avbröts oväntat', note: 'Det som redan är läst finns kvar. Du kan fortsätta där den slutade.', short: 'Avbröts', act: 'retry', actText: 'Fortsätt läsa' },
   refused: { title: 'Underlaget läses inte', note: 'Läsningen kunde inte börja.', short: 'Läses inte', act: null, actText: '' },
@@ -194,15 +202,18 @@ const UNREAD: Record<UnreadReason, string> = {
   broken: 'Filen går inte att öppna. Be beställaren om den igen.',
 }
 
-export interface FileRow { name: string; text: string; trouble: boolean; kind: FileCheck['kind'] }
+/** A file's path in the tender folder, its folder (empty at the top) and its own name: the name stays readable where
+ * the path is too long for a line. */
+export interface FileRow { name: string; folder: string; file: string; text: string; kind: FileCheck['kind'] }
 /** Each file as the check found it: what it is and its pages, the file it repeats, or why it is not read. A file that
  * is not read comes first, then a copy, then the rest in the check's order. */
 export function fileRows(files: FileCheck[]): FileRow[] {
   const rank = (f: FileCheck) => (f.kind === 'unread' ? 0 : f.kind === 'duplicate' ? 1 : 2)
   return [...files].sort((a, b) => rank(a) - rank(b)).map((f) => ({
     name: f.name,
+    folder: f.name.slice(0, Math.max(0, f.name.lastIndexOf('/'))),
+    file: f.name.slice(f.name.lastIndexOf('/') + 1),
     kind: f.kind,
-    trouble: f.kind === 'unread',
     text: f.kind === 'unread' ? (f.reason && UNREAD[f.reason]) || 'Filen läses inte'
       : f.kind === 'duplicate' ? `Samma fil som ${f.duplicate_of ?? 'en annan'}`
         : f.kind === 'image' ? KIND_WORD.image : `${KIND_WORD[f.kind]} · ${plural(f.pages, 'sida', 'sidor')}`,

@@ -1,13 +1,13 @@
 """The AI gateway as the reader meets it, on this machine, with the stand-in model of ai_gateway/fake.py, which answers
 {} to every step. It can hold a step's request until it is let go, tell a step to wait for requests under way, fail
-it with HTTP 503, or refuse it as the AI gateway refuses. tests/test_upload.py drives it in Python, and app/e2e-live
-over HTTP:
+it with HTTP 503, refuse it as the AI gateway refuses, or pass on Google's refusal of the AI gateway's account as the
+live AI gateway does (HTTP 403, billing). tests/test_upload.py drives it in Python, and app/e2e-live over HTTP:
 
     .venv/bin/python -I tests/standin.py <port>
-    POST /standin {"hold": [step], "busy": {step: n}, "fail": {step: n}, "refuse": [step]}   from now on
-    POST /standin {"go": true}                                                              lets held requests go
+    POST /standin {"hold": [step], "busy": {step: n}, "fail": {step: n}, "refuse": [step], "provider": [step]}
+    POST /standin {"go": true}
 
-A step is the request's X-Step header."""
+The first says what to do from now on, the second lets held requests go. A step is the request's X-Step header."""
 import json
 import sys
 import threading
@@ -21,15 +21,20 @@ from ai_gateway import fake  # noqa: E402
 from ai_gateway.serve import STOP, WHY  # noqa: E402
 
 REFUSED = f"{WHY['day']} {STOP}"
+# Google's answer when it refuses the AI gateway's account, as on 13 Dec 2026, its project number invented
+PROVIDER = {"error": {"code": 403, "message": "There are issues with your billing account, please resolve / pay your "
+                      "outstanding balance for project: projects/111122223333", "status": "PERMISSION_DENIED"}}
 
 
 class Gateway:
     """`asked` keeps each request's step and whether the run's file check was stored when it came. A step in `hold`
     waits until `go` is set; a step in `busy` is told to wait for requests under way, and one in `fail` gets HTTP 503
-    with a retry delay of 0.05 s, as many times as it holds; a step in `refuse` is refused."""
+    with a retry delay of 0.05 s, as many times as it holds; a step in `refuse` is refused, and one in `provider` gets
+    Google's refusal of the AI gateway's account."""
 
     def __init__(self, runs: Path | None = None, port: int = 0):
         self.runs, self.asked, self.hold, self.refuse, self.go = runs, [], set(), set(), threading.Event()
+        self.provider: set[str] = set()
         self.busy: dict[str, int] = {}
         self.fail: dict[str, int] = {}
         gw = self
@@ -53,6 +58,8 @@ class Gateway:
                     self.reply(503, json.dumps({"error": {"details": [{"retryDelay": "0.05s"}]}}).encode(), {})
                 elif step in gw.refuse:
                     self.reply(429, REFUSED.encode(), {"X-AI-Gateway": "refused"})
+                elif step in gw.provider:
+                    self.reply(403, json.dumps(PROVIDER).encode(), {"Content-Type": "application/json"})
                 else:
                     self.reply(200, json.dumps(fake.answer(body)[1]).encode(), {})
 
@@ -71,13 +78,14 @@ class Gateway:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def set(self, what: dict) -> None:
-        """Let held requests go, or say what to hold, keep busy, fail and refuse from now on."""
+        """Let held requests go, or say what to hold, keep busy, fail, refuse and refuse as Google from now on."""
         if what.get("go"):
             self.go.set()
             return
         self.go.set()
         self.go = threading.Event()
         self.hold, self.refuse = set(what.get("hold", [])), set(what.get("refuse", []))
+        self.provider = set(what.get("provider", []))
         self.busy, self.fail = dict(what.get("busy", {})), dict(what.get("fail", {}))
 
     def steps(self, since: int = 0) -> list[str]:

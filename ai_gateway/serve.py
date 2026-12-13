@@ -308,6 +308,7 @@ class Gateway:
         status, kind, got = http("POST", f"{self.vertex}/{model}:countTokens", json.dumps(counted).encode(), google,
                                  120)
         if status != 200:
+            self.refused_by_google(day, line["at"], status)
             return status, {"Content-Type": kind}, got
         most = int((req.get("generationConfig") or {}).get("maxOutputTokens") or MAX_OUT)
         worst = self.rate * (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
@@ -340,7 +341,14 @@ class Gateway:
                                                                                         "kr": self.rate * usd})
         if spent is not None and status == 200 and spent >= TOLD_AT * limit["day"]:
             self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", line["at"])
+        self.refused_by_google(day, line["at"], status)
         return status, {"Content-Type": kind}, got
+
+    def refused_by_google(self, day: str, at: str, status: int) -> None:
+        """Vertex AI's 401 or 403 is Google refusing the AI gateway's account or its permission, which every request
+        meets until the owner acts: the phone is told once a day. The answer still goes back to the caller unchanged."""
+        if status in (401, 403):
+            self.tell(f"{day}-provider".replace("/", "-"), "provider", at)
 
     def files(self, method: str, sha: str, body: bytes) -> Reply:
         """GET says whether the AI gateway has the file sha. PUT hands its bytes over. POST {"pieces": [sha256, ...]}

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { ProjectBundle, ProjectId, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import { asset, isProjectId, loadBundle, loadManifest } from '../projects'
+import { api, asset, isProjectId, loadBundle, loadManifest } from '../projects'
 import { computeCalc } from '../lib/calc'
 import { emptyProj, type ProjState } from '../state/store'
 
@@ -46,7 +46,7 @@ export function loadSymCounts(id: ProjectId) {
       const out: Record<string, Record<string, number>> = {}
       await Promise.all(Object.entries(m.docs ?? {}).filter(([, d]) => d.sym).map(async ([doc]) => {
         try {
-          const f = (await (await fetch(asset.sym(id, doc))).json()) as SymFile
+          const f = (await (await api(asset.sym(id, doc))).json()) as SymFile
           const c: Record<string, number> = {}
           for (const bx of f.boxes) { const code = f.legend[bx[4]]?.code; if (code) c[code] = (c[code] ?? 0) + 1 }
           out[doc] = c

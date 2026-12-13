@@ -2,16 +2,22 @@
 
 ## Pipeline results from the backend
 
-Set `VITE_ESTIM_API` to the address of `api/serve.py` at the repository root. The app then lists and opens only the
-backend's projects, in place of the three compiled-in ones:
+Set `VITE_ESTIM_API=/` to have the app's own origin serve `api/serve.py` at the repository root. The app then lists
+and opens only the backend's projects, to a person logged in to a named account, in place of the three compiled-in
+ones, which a build for the backend leaves out. In a deploy `serve.py` serves the built app (`--app dist`); in
+development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev` does:
 
 ```
-VITE_ESTIM_API=http://127.0.0.1:8787 bun run dev
+VITE_ESTIM_API=/ ESTIM_API=http://127.0.0.1:8787 bun run dev
 ```
+
+A 401 from the backend takes the person to `/logga-in` and back to the page after. The owner's link opens
+`/losenord`, where the person chooses a password. The sidebar shows who is logged in, with Logga ut, and a sign-off
+on Leveranskrav shows the name of who made it. See Accounts in `api/README.md`.
 
 Each change to overrides, settings, reviewed, pageReviewed, accepted, anbud, checklist or missing goes to
-`POST /api/projects/<id>/changes`. A change the server has not stored waits in localStorage (`estim:sync`) and is
-sent again with the same id. `bun run e2e:live` checks this against a backend it starts on the invented runs in
+`POST /api/projects/<id>/changes`, which stores it as made by the person logged in. A change the server has not stored
+waits in localStorage (`estim:sync`) and is sent again with the same id, also after a new log-in. `bun run e2e:live` checks this against a backend it starts on the invented runs in
 `e2e-live/runs`.
 
 Nytt projekt sends a dropped tender folder to `POST /api/projects/<slug>` and opens the project on its wait screen,

@@ -2,14 +2,30 @@ import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import type { RunState, RunStatus } from '../app/reading'
 
 /**
- * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API, e.g. http://127.0.0.1:8787.
- * Set, the app lists and opens only the backend's projects. Unset, the three compiled-in projects.
+ * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
+ * it, as serve.py does in a deploy and vite's proxy does in ./dev. Set, the app lists and opens only the backend's
+ * projects, to a logged-in person. Unset, the three compiled-in projects.
  */
-export const API: string | null = import.meta.env.VITE_ESTIM_API?.replace(/\/+$/, '') || null
+export const API: string | null = import.meta.env.VITE_ESTIM_API
+  ? new URL(import.meta.env.VITE_ESTIM_API, location.origin).href.replace(/\/+$/, '')
+  : null
 const B = API ?? ''
 
-/** Lazy-loaded bundles, one chunk per project. Each module default-exports a ProjectBundle. */
-const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = {
+/** The screens a person who is not logged in reaches: log in, and set a password from the owner's link. */
+export const SIGNED_OUT = ['/logga-in', '/losenord']
+
+/** fetch for the backend: a 401 takes the person to log in, and back to this page after. */
+export async function api(url: string, init?: RequestInit): Promise<Response> {
+  const r = await fetch(url, init)
+  if (r.status === 401 && !SIGNED_OUT.includes(location.pathname)) {
+    location.assign(`/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
+  }
+  return r
+}
+
+/** Lazy-loaded bundles, one chunk per project. Each module default-exports a ProjectBundle. A build for the backend
+ * has none: its files are served to anyone, and only the backend gives out a project, to a logged-in person. */
+const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = import.meta.env.VITE_ESTIM_API ? {} : {
   kolven: () => import('./kolven'),
   ekorren: () => import('./ekorren'),
   fageln: () => import('./fageln'),
@@ -30,7 +46,7 @@ export async function uploadTender(slug: string, name: string, files: { path: st
   const body = new FormData()
   for (const f of files) body.append('file', f.file, f.path)
   try {
-    const r = await fetch(`${API}/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`, { method: 'POST', body })
+    const r = await api(`${API}/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`, { method: 'POST', body })
     return { status: r.status, run_id: r.status === 202 ? ((await r.json()) as { run_id: string }).run_id : undefined }
   } catch {
     return { status: 0 }
@@ -39,14 +55,14 @@ export async function uploadTender(slug: string, name: string, files: { path: st
 export const runStatus = (slug: string, run: string): Promise<RunStatus> => getJson(runPath(slug, run))
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */
 export const runAction = (slug: string, run: string, act: 'cancel' | 'retry'): Promise<number> =>
-  fetch(`${runPath(slug, run)}/${act}`, { method: 'POST' }).then((r) => r.status, () => 0)
+  api(`${runPath(slug, run)}/${act}`, { method: 'POST' }).then((r) => r.status, () => 0)
 
 const runs = new Map<ProjectId, string>()
 /** The run a backend bundle came from (X-Run-Id). Every change names it. */
 export const runOf = (id: ProjectId) => runs.get(id)
 
 async function getJson<T>(url: string, onOk?: (r: Response) => void): Promise<T> {
-  const r = await fetch(url)
+  const r = await api(url)
   if (!r.ok) throw new Error(`${r.status} ${url}`)
   onOk?.(r)
   return r.json()

@@ -108,13 +108,14 @@ max-age=31536000`, so a browser that has opened the app goes to it only by https
 `Content-Length` is not a whole number of bytes gets 400, and one over 1 MiB 413, before it is read; an upload has its
 own limit, below. A request the server cannot read, or with a method it has not, gets one line with the same headers.
 
-Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one
-address, a log-in is refused with 429 and no password is checked, until the oldest is 15 minutes old. So wrong
-passwords from another address never keep the email's owner out. A right password starts the count of the email from
-that address again, and an email is counted as one however it is typed. It does not stop many addresses that each
-guess one email fewer than five times in 15 minutes. An email with no account takes the same answer and
-the same time as a wrong password. An email over 254 characters gets 400. The server holds the wrong tries of the last
-15 minutes only, so what it holds is bounded by the tries the limits let through.
+Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one address,
+a log-in is refused with 429 and no password is checked, until the oldest is 15 minutes old. So wrong passwords from
+another address never keep the email's owner out. A right password starts the count of the email from that address
+again, and an email is counted as one however it is typed. An IPv6 address is counted by its /64, which one home or
+mobile line owns whole, and an IPv4 address as itself, also when written as IPv6. It does not stop many addresses that
+each guess one email fewer than five times in 15 minutes. An email with no account takes the same answer and the same
+time as a wrong password. An email over 254 characters gets 400. The server holds the wrong tries of the last 15 minutes
+only, so what it holds is bounded by the tries the limits let through.
 
 Not built: firms, roles, a second factor, mail. The owner hands each link over. The guess counts are kept in memory, so
 a restart clears them.

@@ -209,6 +209,18 @@ def test_the_address_is_the_one_the_proxy_wrote_last_and_not_one_the_browser_wro
     assert browser(port, f"{HERE}, {THERE}").login(EMAIL, password) == 200     # another browser
 
 
+def test_of_two_header_lines_the_address_is_the_last_entry_of_the_proxy_s_line_after_the_browser_s(public):
+    port, accounts = public
+    _, password = person(port, accounts)
+    for i in range(5):                                        # the browser's own line first, a new address each time
+        lines = (f"X-Forwarded-For: 10.0.{i}.1", f"X-Forwarded-For: {HERE}")
+        assert by_hand(port, log_in(HOST, PUBLIC, EMAIL, secrets.token_urlsafe(16), *lines).decode())[0] == 401, i
+    lines = ("X-Forwarded-For: 10.0.99.1", f"X-Forwarded-For: {HERE}")
+    assert by_hand(port, log_in(HOST, PUBLIC, EMAIL, password, *lines).decode())[0] == 429
+    lines = (f"X-Forwarded-For: {HERE}", f"X-Forwarded-For: {THERE}")
+    assert by_hand(port, log_in(HOST, PUBLIC, EMAIL, password, *lines).decode())[0] == 200
+
+
 def test_five_wrong_passwords_stop_that_email_from_that_address_only(public):
     port, accounts = public
     _, password = person(port, accounts)
@@ -220,6 +232,33 @@ def test_five_wrong_passwords_stop_that_email_from_that_address_only(public):
     assert browser(port, HERE).login(EMAIL, password) == 429
     assert browser(port, THERE).login(EMAIL, password) == 200
     assert browser(port, HERE).login(OTHER[0], other) == 200                  # the address, to another account
+
+
+def test_an_ipv6_line_that_takes_a_new_address_for_every_try_is_counted_as_its_64(public):
+    port, accounts = public
+    _, password = person(port, accounts)
+    for i in range(1, 6):                                                     # a home or mobile line owns its /64
+        assert browser(port, f"2001:db8:1:1::{i}").login(EMAIL, secrets.token_urlsafe(16)) == 401, i
+    assert browser(port, "2001:db8:1:1:ffff::6").login(EMAIL, password) == 429
+    assert browser(port, "2001:DB8:1:1:0:0:0:7").login(EMAIL, password) == 429  # however it is written
+    assert browser(port, "2001:db8:1:2::1").login(EMAIL, password) == 200     # another line
+    for i in range(1, 21):
+        assert browser(port, f"2001:db8:2:2::{i:x}").login(f"n{i}@example.com", secrets.token_urlsafe(16)) == 401, i
+    assert browser(port, "2001:db8:2:2::99").login(EMAIL, password) == 429
+    assert browser(port, "2001:db8:2:3::99").login(EMAIL, password) == 200
+
+
+def test_an_ipv4_address_written_as_ipv6_is_that_address_and_an_entry_that_is_no_address_is_counted_too(public):
+    port, accounts = public
+    _, password = person(port, accounts)
+    for addr in ["::ffff:203.0.113.5", "203.0.113.5", "::ffff:cb00:7105", "::FFFF:203.0.113.5", "203.0.113.5"]:
+        assert browser(port, addr).login(EMAIL, secrets.token_urlsafe(16)) == 401, addr
+    assert browser(port, "203.0.113.5").login(EMAIL, password) == 429
+    assert browser(port, "::ffff:203.0.113.5").login(EMAIL, password) == 429
+    assert browser(port, "::ffff:203.0.113.6").login(EMAIL, password) == 200  # another IPv4 address, not one /64
+    for _ in range(5):
+        assert browser(port, "unknown").login(EMAIL, secrets.token_urlsafe(16)) == 401
+    assert browser(port, "unknown").login(EMAIL, password) == 429
 
 
 @pytest.fixture
@@ -256,6 +295,10 @@ def test_without_public_five_wrong_passwords_stop_that_email_from_that_address_o
             assert from_afar(srv, HERE, log_in(local, f"http://{local}", EMAIL, "wrong"))[0] == 401
         assert from_afar(srv, HERE, log_in(local, f"http://{local}", EMAIL, password))[0] == 429
         assert from_afar(srv, THERE, log_in(local, f"http://{local}", EMAIL, password))[0] == 200
+        for i in range(5):                          # from this machine, a new address named each time: no proxy here
+            named = Client(port, headers={"X-Forwarded-For": f"10.0.{i}.1"})
+            assert named.login(EMAIL, secrets.token_urlsafe(16)) == 401, i
+        assert Client(port, headers={"X-Forwarded-For": "10.0.99.1"}).login(EMAIL, password) == 429
     finally:
         srv.shutdown()
         srv.server_close()

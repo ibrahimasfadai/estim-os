@@ -53,7 +53,11 @@ const KEY = API ? 'estim:live' : 'estim:v1'
 export const useStore = create<Store>()(persist((set, get) => ({
   ...initial(),
   addProject: (id) => set((s) => ({ added: [id, ...s.added.filter((x) => x !== id)] })),
-  removeProject: (id) => set((s) => ({ added: s.added.filter((x) => x !== id) })),
+  removeProject: (id) => set((s) => {
+    const proj = { ...s.proj }
+    delete proj[id]
+    return { added: s.added.filter((x) => x !== id), proj }
+  }),
   patch: (id, fn) => {
     const prev = get().proj[id] ?? emptyProj()
     const cur: ProjState = structuredClone(prev)

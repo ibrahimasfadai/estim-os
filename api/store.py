@@ -2,6 +2,7 @@
 See api/README.md."""
 import json
 import math
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -54,7 +55,9 @@ CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TE
   slug TEXT NOT NULL, run_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL,
   value TEXT NOT NULL, who TEXT, post TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pins (slug TEXT PRIMARY KEY, run_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS removed (slug TEXT NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (slug, at));
 """
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 
 class Invalid(ValueError):
@@ -137,7 +140,7 @@ class Store:
     def finished(self, slug: str) -> list[str]:
         """Run ids of slug that have bundle.json and report.json, oldest first. A slug must be a folder in runs/."""
         d = self.runs / slug
-        if slug not in [r.name for r in self.runs.iterdir()] or not d.is_dir():
+        if not SLUG.fullmatch(slug) or slug not in [r.name for r in self.runs.iterdir()] or not d.is_dir():
             return []
         return sorted(r.name for r in d.iterdir() if (r / "bundle.json").is_file() and (r / "report.json").is_file())
 
@@ -197,3 +200,17 @@ class Store:
             rows = db.execute(f"{SELECT} WHERE (? IS NULL OR slug = ?) AND (? IS NULL OR run_id = ?) ORDER BY seq",
                               (slug, slug, run_id, run_id)).fetchall()
         return [_row(t) for t in rows]
+
+    def holds(self, slug: str) -> bool:
+        with self.tx() as db:
+            return any(db.execute(f"SELECT 1 FROM {t} WHERE slug = ? LIMIT 1", (slug,)).fetchone()
+                       for t in ("changes", "pins"))
+
+    def forget(self, slug: str, at: str, who: str) -> None:
+        """Delete every change and the pin of slug, their bytes overwritten in the file, and keep one line that who
+        removed the project at `at`. Repeated with the same at, it changes nothing."""
+        with self.tx() as db:
+            db.execute("PRAGMA secure_delete = ON")
+            db.execute("INSERT OR IGNORE INTO removed VALUES (?, ?, ?)", (slug, at, who))
+            db.execute("DELETE FROM changes WHERE slug = ?", (slug,))
+            db.execute("DELETE FROM pins WHERE slug = ?", (slug,))

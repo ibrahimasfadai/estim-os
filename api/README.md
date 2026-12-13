@@ -9,6 +9,9 @@ and starts its reading. It knows the run folder (see `pipeline/README.md`) and i
 .venv/bin/python -I api/serve.py pin <slug> <run_id>
 .venv/bin/python -I api/serve.py user add <email> <name> [--url http://127.0.0.1:8787]
 .venv/bin/python -I api/serve.py user remove <email>
+.venv/bin/python -I api/serve.py project remove <slug>
+.venv/bin/python -I api/serve.py backup <folder>
+.venv/bin/python -I api/serve.py restore <backup file>
 .venv/bin/python -I api/serve.py routes
 ```
 
@@ -23,14 +26,15 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | `POST /api/password` | `{token, password}`, the token from the owner's link. 200 `{email, name}` with the session cookie, 400 for a password under 12 characters, 410 for a link that is spent or past its time |
 | `POST /api/logout` | 204, and the session ends on the server |
 | `GET /api/me` | `{email, name}` of the person logged in |
-| `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug |
+| `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug. Each entry has `removable`: whether the app uploaded it, so that `DELETE` removes it |
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
 | `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's result was built with: its `b/labels.json`, or for a result built before that file, the labels its `intake.json` holds for each drawing page. `{}` for a page whose text is drawn as curves |
 | `GET /api/projects/<slug>/state` | `{run_id, state, by}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`; `by` gives, in the same shape, the name of who made the last change of each key that is set |
-| `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value}`, stored as made by the person logged in; a `who` in the body is ignored. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 409 with the pinned `run_id` when `run_id` is another run |
+| `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, by}`, `by` the email of who made it, stored as made by the person logged in; a `who` in the body is ignored. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 401 when `by` is not the email of the person logged in, 409 with the pinned `run_id` when `run_id` is another run, 410 when the project is not there, so the app drops the changes that wait for it |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
+| `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 403 for a project the app did not upload, 409 while a process reads one of its runs, 400 for a name that is no slug |
 | `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first, each without its `why` |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender |
@@ -47,9 +51,14 @@ page it was reported from. A `signoff` change is the estimator's answer on one r
 the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines that take the row cover it, or
 `{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400.
 
+`by` is there for one browser used by two people in turn: a tab that still shows the first person sends their change
+with the second person's cookie, and the server refuses it rather than store it as the second's. The app then goes to
+log in, and the change waits for the person who made it.
+
 Changes live in `$ESTIM_DATA/state/estim.db`, which is SQLite and not in git. The table `changes` has one row per
-change with the server time `at` and `who`, the email of the account that made it, and no row is updated or deleted.
-The table `pins` holds the pinned run of each project. The accounts are in the same file (see Accounts).
+change with the server time `at` and `who`, the email of the account that made it; no row is updated, and rows are
+deleted only with their project (see Removal). The table `pins` holds the pinned run of each project, and `removed` one
+line per removed project. The accounts are in the same file (see Accounts).
 
 ## Accounts
 
@@ -103,7 +112,7 @@ the same time as a wrong password. An email over 254 characters gets 400. The se
 Not built: firms, roles, a second factor, mail. The owner hands each link over. The guess counts are kept in memory, so
 a restart clears them, and behind a proxy every request would come from the proxy's address.
 
-A first start of this server on a `estim.db` made before adds the three empty tables and changes nothing in `changes`
+A first start of this server on a `estim.db` made before adds the empty tables it lacks and changes nothing in `changes`
 and `pins`.
 
 ## Upload
@@ -121,7 +130,7 @@ file is in, so a refused upload leaves nothing. It takes at most 4 GiB in all, a
 | 400 | a body that is not `multipart/form-data`, a part without a filename, or no part |
 | 400 | a filename that is not a path inside the tender folder: empty, starting with `/`, holding `\` or NUL, or with an empty, `.` or `..` part |
 | 400 | two files at the same path, or a file the disk will not take |
-| 409 | a slug that has `<projects>/<slug>` or `<runs>/<slug>`: an upload never writes into a project that exists |
+| 409 | a slug that has `<projects>/<slug>` or `<runs>/<slug>`, or whose removal has not finished: an upload never writes into a project that exists |
 | 411 | no `Content-Length` |
 | 413 | more than 4 GiB |
 
@@ -138,6 +147,76 @@ starts the same command again, and `--run-id` continues the run: a step whose an
 No event the API sends carries its `why`, in the run's status and in the list alike. `why` is English for the owner
 and can hold Google's whole answer, its project number among it; the app says why from `reason`. The run folder's
 `events.jsonl` and `log.txt` keep it.
+
+## Removal
+
+A person logged in removes a project from the list in the app, after typing its name; the owner does it with
+`serve.py project remove <slug>`, which also removes an upload that was never read. It deletes
+everything this server keeps of the project: `<projects>/<slug>` (the uploaded files), `<runs>/<slug>` (every run:
+page images, page text, the model's answers, events, logs), its rows in `changes` and its row in `pins`. Deleted rows
+are overwritten in the file (`secure_delete`). No route then answers with anything of it, `GET /api/projects` does not
+list it, and the slug can be used again.
+
+It keeps one line in `removed`: the slug, when, and who (the email, or `owner` from the command line). No name or
+content of the tender.
+
+Only a project the app uploaded is removed: one with `<projects>/<slug>/upload.json`. Any other is refused with 403
+and nothing is changed, so the test tenders, whose folders hold the firm's offer in `estimate/` and the readings the
+scorecard rests on, are never removed this way. The app shows the delete button only on a project listed `removable`.
+A removal already begun is finished at the next start whatever its project, since the check comes before its note.
+
+It is refused with 409 while a process reads one of the project's runs: cancel the reading first. It removes only the
+project's own two folders: a name that is no slug (a path, `.upload-*`, anything with a dot first) is 400, and a slug
+must match a folder exactly. A link is deleted as a link, so a file it points at outside the folders stays.
+
+A removal is done in this order, so one cut off after any step is finished by the next removal of the slug or the next
+start of the server, and is never a project that is listed but half gone:
+
+1. A note of who and when, `<runs>/.removing-<slug>.json`. Cut off here, the project is whole and listed.
+2. `<runs>/<slug>`, then `<projects>/<slug>`, moved to `.removing-<slug>` beside them. From the first move the project is
+   listed by no route and served by none, and an upload of the slug gets 409.
+3. Its changes and pin deleted and the line written, in one transaction.
+4. The moved folders deleted, then the note.
+
+Beyond this server's reach:
+
+- The AI gateway keeps each file it was given for a reading in its bucket and deletes it 7 days after it was put there,
+  by its own rule (`ai_gateway/README.md`); a removal does not reach it.
+- A backup made before the removal still holds the project's changes until that backup is itself deleted. A restore
+  of it drops them again, while the database it replaces still holds the line (see Backup).
+- A browser keeps nothing of a project once its person logs out, but a tab left open shows what it loaded until it
+  asks the server again.
+
+## Backup
+
+```
+.venv/bin/python -I api/serve.py backup <folder>
+.venv/bin/python -I api/serve.py restore <backup file>
+```
+
+`backup` writes `<folder>/estim-<UTC time>.db`, one file in rollback-journal mode. It reads `estim.db` in one read
+transaction, so it waits for a write under way and copies what was committed. It copies through SQLite's own backup,
+so it also holds changes that are committed but still in `estim.db-wal`, should the database ever be put in WAL mode;
+a copy of the file alone misses those. It checks the copy with `PRAGMA integrity_check` and compares its row counts
+with the database's before it prints them, and it is linked to its name only then, so a file under that name is
+always a whole, checked backup. A copy that fails the check is deleted. It never writes over a file.
+
+`restore` puts a backup in place of `estim.db`. It is refused while a server uses the database (each server holds
+`state/server.lock`, and no server starts during a restore). It first copies the database it replaces to
+`state/estim-<UTC time>-replaced.db`, and deletes nothing. The backup is put in place in one transaction. After it:
+
+- No one is logged in: sessions and the links that set a password are not brought back. Accounts and their password
+  hashes are, as the backup holds them, so an account made after the backup is gone and one removed after it is back:
+  remove it again with `user remove`.
+- A project removed after the backup stays removed: each line in `removed` that the replaced database holds and the
+  backup does not is carried over, and that project's changes and pin are deleted again. A project removed before the
+  backup and made again keeps its new changes.
+- Changes made after the backup are gone from `estim.db`; they are in the replaced database.
+
+The deploy slice must add: a backup on a schedule, at least daily and before each deploy, to a place off the server's
+disk that only the owner reaches, since a backup holds the firm's changes and the accounts' password hashes; a rule
+that deletes backups after a set time, which is how long a removed project's changes outlive it there; and a restore
+tried on a copy after each change to this file's format. Nothing here schedules, sends or deletes a backup.
 
 ## Limits
 

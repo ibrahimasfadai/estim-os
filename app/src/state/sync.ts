@@ -86,9 +86,11 @@ async function send() {
     if (!p) break
     const id = p.change.id
     const status = await api(`${API}/api/projects/${encodeURIComponent(p.slug)}/changes`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p.change),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...p.change, by: p.by }),
     }).then((r) => r.status, () => 0)
-    if (status === 200 || status === 201) {
+    if (status === 410) {
+      dropProject(p.slug)
+    } else if (status === 200 || status === 201) {
       wait = 1000
       useSync.setState((s) => ({ failing: false, saved: true, outbox: s.outbox.filter((x) => x.change.id !== id) }))
     } else if (status === 409) {
@@ -101,6 +103,11 @@ async function send() {
     }
   }
   useSync.setState({ failing: false })
+}
+
+/** Drop every change that waits for a removed project, whoever made it: the server answers 410 for it. */
+export function dropProject(slug: ProjectId) {
+  useSync.setState((s) => ({ outbox: s.outbox.filter((x) => x.slug !== slug) }))
 }
 
 /** Drop the person's changes made on a run the server no longer shows. Only they do this, from the status line. */

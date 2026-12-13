@@ -1,6 +1,7 @@
 """The server keeps every change in its run's log and folds it into the app's ProjState. Driven over real HTTP against
 a small runs folder in a temp dir, logged in as an invented account."""
 import json
+import subprocess
 import sys
 import threading
 import uuid
@@ -52,7 +53,8 @@ def api(tmp_path):
 
 
 def change(kind, key, value, run=NEW, **kw):
-    return {"id": str(uuid.uuid4()), "run_id": run, "kind": kind, "key": key, "value": value, **kw}
+    return {"id": str(uuid.uuid4()), "run_id": run, "kind": kind, "key": key, "value": value, "by": "testa@example.com",
+            **kw}
 
 
 def post(api, body):
@@ -168,6 +170,20 @@ def test_labels_are_the_index_the_pinned_runs_result_was_built_with(api, tmp_pat
     status, _, body = api("GET", "/api/projects/demo/labels")
     assert (status, json.loads(body)) == (200, index)
     assert api("GET", "/api/projects/other/labels")[0] == 404
+
+
+def test_a_second_server_on_a_taken_port_says_so_in_one_line_and_exits_non_zero(tmp_path):
+    save(tmp_path / "runs" / "spend.jsonl", "")
+    first = serve.server(Store(tmp_path / "runs", tmp_path / "state"), tmp_path / "projects")
+    port = first.server_address[1]
+    try:
+        flags = ["--runs", str(tmp_path / "runs"), "--projects", str(tmp_path / "projects"), "--state",
+                 str(tmp_path / "state"), "--port", str(port)]
+        second = subprocess.run([sys.executable, "-I", str(ROOT / "api" / "serve.py"), *flags],
+                                capture_output=True, text=True, timeout=60)
+    finally:
+        first.server_close()
+    assert (second.returncode, second.stdout, second.stderr) == (1, "", f"refused: port {port} on 127.0.0.1 is taken\n")
 
 
 def test_a_result_built_before_its_label_index_was_kept_shows_the_labels_intake_stored(api, tmp_path):

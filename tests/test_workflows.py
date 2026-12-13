@@ -4,8 +4,9 @@ here: an action is used at one commit, never at a tag that can move; what an eve
 shell command; a workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only
 for a branch of this repository; the review, and any workflow on pull_request_target, is line for line the shape
 written here, so a change to what it runs or may do is made in this test too; and a pull request's head is checked out
-only into a folder of its own, without the token. The review's last step is red unless the summary of the head was
-posted. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
+only into a folder of its own, without the token. The review puts only Claude's line comments on a pull request; its
+last step writes the review of the head into the job's summary and is red without one. The discussion's two plain
+steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
 import http.server
 import importlib.util
 import json
@@ -99,7 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read    # to read the line comments; Claude's own token posts them
       id-token: write
     env:
       PR: ${{ github.event.pull_request.number }}
@@ -118,6 +119,14 @@ jobs:
           persist-credentials: false
       - name: the whole diff of the head
         run: git -C head diff --no-ext-diff --no-textconv "$BASE_SHA...$HEAD_SHA" > review.diff
+      - name: the line comments Claude posted on earlier heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Only claude[bot]'s, as anyone can comment on a public pull request. With them the session comments a fault
+        # once, not on every head.
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" --paginate
+          --jq '.[] | select(.user.login == "claude[bot]") | {path, line, body}' > review.comments.jsonl
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -133,13 +142,11 @@ jobs:
           prompt: ${{ github.event.pull_request.number }}
           prompt: ${{ github.repository }}
           prompt: ${{ github.workspace }}
-      - name: post the review of this head, red when there is none
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # A posted summary said each finding a second time, under a second bot.
+      - name: the review of this head in the job's summary, red when there is none
         run: |
           [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
-          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } |
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } >> "$GITHUB_STEP_SUMMARY"
 """}
 
 
@@ -176,38 +183,38 @@ def test_a_pull_requests_head_is_checked_out_only_into_a_folder_without_credenti
             assert re.search(r"^\s*path: \S+", step, re.M) and re.search(r"^\s*persist-credentials: false", step, re.M)
 
 
-def post_step() -> str:
-    """The shell of the step after the session, which posts its summary."""
+def summary_step() -> str:
+    """The shell of the review's last step, after the session."""
     text = REVIEW.read_text()
-    found = [r for r in runs(text) if "gh pr comment" in r]
-    assert len(found) == 1 and text.index("claude-code-action@") < text.index(found[0])
-    return re.sub(r"^\|\n", "", found[0])
+    last = runs(text)[-1]
+    assert text.index("claude-code-action@") < text.index(last)
+    return re.sub(r"^\|\n", "", last)
 
 
-@pytest.mark.parametrize("summary, github_takes, posted", [
-    ("api/x.py:3 a fault\n", True, True),
-    ("No faults found.\n", True, True),
-    (None, True, False),
-    ("", True, False),
-    ("No faults found.\n", False, False),
-], ids=["a-fault", "nothing-found", "no-summary", "an-empty-summary", "github-refuses"])
-def test_the_review_posts_its_summary_under_the_head_and_is_red_without_one(tmp_path, summary, github_takes, posted):
+@pytest.mark.parametrize("summary, shown", [
+    ("api/x.py:3 a fault\n", True),
+    ("No faults found.\n", True),
+    (None, False),
+    ("", False),
+], ids=["a-fault", "nothing-found", "no-summary", "an-empty-summary"])
+def test_the_review_of_the_head_goes_to_the_jobs_summary_and_is_red_without_one(tmp_path, summary, shown):
     if summary is not None:
         (tmp_path / "review.md").write_text(summary)
-    gh = tmp_path / "bin" / "gh"    # keeps what the step posts, and takes it or refuses it as GitHub would
+    gh = tmp_path / "bin" / "gh"    # keeps anything the step would post on the pull request
     gh.parent.mkdir()
-    gh.write_text(f'#!/bin/bash\necho "$@" > {tmp_path}/args\ncat > {tmp_path}/posted\n'
-                  f'exit {0 if github_takes else 1}\n')
+    gh.write_text(f'#!/bin/bash\necho "$@" >> {tmp_path}/posted\n')
     gh.chmod(0o755)
-    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PR": "69", "HEAD_SHA": "b" * 40, "GITHUB_REPOSITORY": "o/r"}
+    job = tmp_path / "job-summary"
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PR": "69", "HEAD_SHA": "b" * 40, "GITHUB_REPOSITORY": "o/r",
+           "GITHUB_STEP_SUMMARY": str(job), "GH_TOKEN": "not-a-token"}
     shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]    # as a run step's shell on GitHub
-    done = subprocess.run([*shell, post_step()], cwd=tmp_path, env=env, capture_output=True, text=True)
-    assert (done.returncode == 0) is posted
-    if posted:
-        assert (tmp_path / "posted").read_text() == f"Reviewed {'b' * 40}\n\n{summary}"
-        assert (tmp_path / "args").read_text().split() == ["pr", "comment", "69", "--repo", "o/r", "--body-file", "-"]
-    elif github_takes:
-        assert not (tmp_path / "posted").exists() and "wrote no summary" in done.stdout
+    done = subprocess.run([*shell, summary_step()], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert (done.returncode == 0) is shown
+    assert not (tmp_path / "posted").exists()
+    if shown:
+        assert job.read_text() == f"Reviewed {'b' * 40}\n\n{summary}"
+    else:
+        assert not job.exists() and "wrote no summary" in done.stdout
 
 
 ISSUE = {"title": "Where do uploads go", "body": "A bucket or the disk?", "user": {"login": "owner"}}

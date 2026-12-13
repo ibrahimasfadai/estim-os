@@ -20,7 +20,7 @@ CODE=/opt/estim
 DATA=/srv/estim
 BUN_VERSION=1.4.5
 BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb    # bun-linux-x64.zip of that release
-CADDY_KEY_SHA256=783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00    # Caddy's apt signing key
+CADDY_SIGNER_SHA256=783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00    # Caddy's apt signing key
 CADDY_REPO=https://dl.cloudsmith.io/public/caddy/stable
 
 die() { echo "machine.sh: $*" >&2; exit 1; }
@@ -56,7 +56,7 @@ apt-get update -qq
 apt-get install -qq -y git curl unzip python3.12 python3.12-venv unattended-upgrades >/dev/null
 install -d -m 755 /etc/apt/keyrings
 curl -fsSL -o /etc/apt/keyrings/caddy.asc.new "$CADDY_REPO/gpg.key"
-echo "$CADDY_KEY_SHA256  /etc/apt/keyrings/caddy.asc.new" | sha256sum -c --quiet ||
+echo "$CADDY_SIGNER_SHA256  /etc/apt/keyrings/caddy.asc.new" | sha256sum -c --quiet ||
   die "Caddy's signing key is not the one this script knows"
 mv /etc/apt/keyrings/caddy.asc.new /etc/apt/keyrings/caddy.asc
 echo "deb [signed-by=/etc/apt/keyrings/caddy.asc] $CADDY_REPO/deb/debian any-version main" \
@@ -81,6 +81,7 @@ if [ "$(bun --version 2>/dev/null)" != "$BUN_VERSION" ]; then
   install -m 755 "$tmp/bun-linux-x64/bun" /usr/local/bin/bun
   rm -rf "$tmp"
 fi
+ln -sf bun /usr/local/bin/bunx    # ./setup runs bunx; bun's installer makes this link, its zip does not
 
 echo "3/8 The service user estim, and the data in $DATA that only it reaches."
 id estim >/dev/null 2>&1 ||

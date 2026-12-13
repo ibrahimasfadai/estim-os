@@ -1,9 +1,11 @@
-"""The workflows in .github/workflows hold a token that can write to the repository, and one of them starts on a
-comment. Four things keep that safe, and each fails a test here: an action is used at one commit, never at a tag that
-can move; what an event carries never becomes part of a shell command; a workflow that starts on a comment runs only
-for the owner; and a pull request's head is checked out only into a folder of its own, without the token. The review
-runs main's review.yml on each new head and is red unless claude[bot] posted a review of that head. The discussion's
-two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
+"""The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment
+and one starts with the secrets for a pull request from anyone's fork. Five things keep that safe, and each fails a test
+here: an action is used at one commit, never at a tag that can move; what an event carries never becomes part of a
+shell command; a workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only
+for a branch of this repository; and a pull request's head is checked out only into a folder of its own, without the
+token. The review runs main's review.yml on each new head, its session may only comment inline and write its summary,
+and the job is red unless the summary of that head was posted. The discussion's two plain steps
+(.github/scripts/discuss.py) are tested with an AI gateway made here."""
 import http.server
 import importlib.util
 import json
@@ -61,6 +63,23 @@ def test_a_workflow_that_starts_on_a_comment_runs_only_for_the_owner(flow):
 
 
 REVIEW = ROOT / ".github" / "workflows" / "review.yml"
+GUARD = "github.event.pull_request.head.repo.full_name == github.repository"
+
+
+def jobs(text: str) -> dict[str, str]:
+    """Each job's text under jobs:, by its name."""
+    blocks = re.split(r"^  ([\w-]+):[ \t]*\n", text.split("\njobs:\n", 1)[1], flags=re.M)
+    return dict(zip(blocks[1::2], blocks[2::2], strict=True))
+
+
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
+def test_a_workflow_on_pull_request_target_runs_only_for_a_branch_of_this_repository(flow):
+    """pull_request_target starts for a pull request from anyone's fork, with the secrets. Each job's if lets through
+    only a branch of this repository, which only those who can write here can push, and nothing else."""
+    text = flow.read_text()
+    if "pull_request_target" in text:
+        ifs = [re.findall(r"^    if:\s*(.*?)\s*$", job, re.M) for job in jobs(text).values()]
+        assert ifs and all(found == [GUARD] for found in ifs)
 
 
 def test_the_review_runs_for_the_agents_app_and_no_other_bot():
@@ -72,11 +91,24 @@ def test_the_review_runs_mains_file_on_every_new_head():
     assert on and {"opened", "synchronize", "reopened"} <= {t.strip() for t in on[1].split(",")}
 
 
+def claude_args() -> str:
+    found = re.search(r"claude_args:(.*?)\n\s+\w+:", REVIEW.read_text(), re.S)
+    assert found
+    return found[1]
+
+
 def test_the_review_starts_no_subagent():
     """The action stops at the session's first result, and a subagent runs in the background, so a review that starts
     one ends before it reports."""
-    args = re.search(r"claude_args:(.*?)\n\s+\w+:", REVIEW.read_text(), re.S)
-    assert args and re.search(r'--disallowedTools "Agent,Task"', args[1])
+    assert '--disallowedTools "Agent,Task"' in claude_args()
+
+
+def test_the_review_session_may_only_comment_inline_and_write_its_summary():
+    """With gh pr comment allowed, a session posts any file the runner holds (--body-file). A relative path in an Edit
+    rule follows the session's cd, so the summary is named by its absolute path."""
+    allowed = re.search(r'--allowedTools "([^"]*)"', claude_args())
+    assert allowed and allowed[1].split(",") == ["mcp__github_inline_comment__create_inline_comment",
+                                                 "Edit(/${{ github.workspace }}/review.md)"]
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
@@ -86,31 +118,38 @@ def test_a_pull_requests_head_is_checked_out_only_into_a_folder_without_credenti
             assert re.search(r"^\s*path: \S+", step, re.M) and re.search(r"^\s*persist-credentials: false", step, re.M)
 
 
-def posted_check():
-    """The shell of the review's last step, which fails unless claude[bot] posted a review of the head."""
+def post_step() -> str:
+    """The shell of the step after the session, which posts its summary."""
     text = REVIEW.read_text()
-    found = [r for r in runs(text) if "claude[bot]" in r]
+    found = [r for r in runs(text) if "gh pr comment" in r]
     assert len(found) == 1 and text.index("claude-code-action@") < text.index(found[0])
     return re.sub(r"^\|\n", "", found[0])
 
 
-@pytest.mark.parametrize("comments, posted", [
-    ([{"user": {"login": "claude[bot]"}, "body": "Reviewed " + "b" * 40 + "\nNo faults found."}], True),
-    ([{"user": {"login": "claude[bot]"}, "body": "Reviewed " + "b" * 40 + "\napi/x.py:3 a fault"}], True),
-    ([], False),
-    ([{"user": {"login": "claude[bot]"}, "body": "Reviewed " + "a" * 40 + "\nNo faults found."}], False),
-    ([{"user": {"login": "someone"}, "body": "Reviewed " + "b" * 40}], False),
-], ids=["nothing-found", "a-fault", "none", "an-older-head", "not-claude"])
-def test_the_review_is_red_unless_claude_posted_a_review_of_the_head(tmp_path, comments, posted):
-    (tmp_path / "comments.json").write_text(json.dumps(comments))
-    gh = tmp_path / "gh"    # answers the page of comments through the --jq filter the step gives it
-    gh.write_text('#!/bin/bash\nwhile [ "$1" != --jq ]; do shift; done\n'
-                  'exec jq -r "$2" "$(dirname "$0")/comments.json"\n')
+@pytest.mark.parametrize("summary, github_takes, posted", [
+    ("api/x.py:3 a fault\n", True, True),
+    ("No faults found.\n", True, True),
+    (None, True, False),
+    ("", True, False),
+    ("No faults found.\n", False, False),
+], ids=["a-fault", "nothing-found", "no-summary", "an-empty-summary", "github-refuses"])
+def test_the_review_posts_its_summary_under_the_head_and_is_red_without_one(tmp_path, summary, github_takes, posted):
+    if summary is not None:
+        (tmp_path / "review.md").write_text(summary)
+    gh = tmp_path / "bin" / "gh"    # keeps what the step posts, and takes it or refuses it as GitHub would
+    gh.parent.mkdir()
+    gh.write_text(f'#!/bin/bash\necho "$@" > {tmp_path}/args\ncat > {tmp_path}/posted\n'
+                  f'exit {0 if github_takes else 1}\n')
     gh.chmod(0o755)
-    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "PR": "69", "HEAD_SHA": "b" * 40, "GITHUB_REPOSITORY": "o/r"}
-    done = subprocess.run(["bash", "-e", "-c", posted_check()], env=env, capture_output=True, text=True)
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PR": "69", "HEAD_SHA": "b" * 40, "GITHUB_REPOSITORY": "o/r"}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]    # as a run step's shell on GitHub
+    done = subprocess.run([*shell, post_step()], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert (done.returncode == 0) is posted
-    assert posted or "claude[bot] posted no review of " + "b" * 40 in done.stdout
+    if posted:
+        assert (tmp_path / "posted").read_text() == f"Reviewed {'b' * 40}\n\n{summary}"
+        assert (tmp_path / "args").read_text().split() == ["pr", "comment", "69", "--repo", "o/r", "--body-file", "-"]
+    elif github_takes:
+        assert not (tmp_path / "posted").exists() and "wrote no summary" in done.stdout
 
 
 ISSUE = {"title": "Where do uploads go", "body": "A bucket or the disk?", "user": {"login": "owner"}}

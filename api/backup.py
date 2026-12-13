@@ -19,7 +19,8 @@ class Refused(Exception):
 
 
 def stamp() -> str:
-    return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    """The UTC time to the microsecond: two backups in one second, the day's and a deploy's, are two files."""
+    return datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
 
 
 @contextmanager

@@ -1,11 +1,11 @@
-"""The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment
-and one starts with the secrets for a pull request from anyone's fork. Five things keep that safe, and each fails a test
+"""The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment,
+and the review runs Claude with a secret on what a pull request brings. These keep that safe, and each fails a test
 here: an action is used at one commit, never at a tag that can move; what an event carries never becomes part of a
 shell command; a workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only
-for a branch of this repository and is line for line the shape written here, so a change to what it runs or may do is
-made in this test too; and a pull request's head is checked out only into a folder of its own, without the token. The
-review's last step is red unless the summary of the head was posted. The discussion's two plain steps
-(.github/scripts/discuss.py) are tested with an AI gateway made here."""
+for a branch of this repository; the review, and any workflow on pull_request_target, is line for line the shape
+written here, so a change to what it runs or may do is made in this test too; and a pull request's head is checked out
+only into a folder of its own, without the token. The review's last step is red unless the summary of the head was
+posted. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
 import http.server
 import importlib.util
 import json
@@ -86,13 +86,13 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# Each workflow that starts on pull_request_target, as it must be. Comments are left out of the comparison, and a prompt
-# is compared by the expressions it holds, so its words can change here without a change of this test.
+# The review, and each workflow that starts on pull_request_target, as it must be. Comments are left out of the
+# comparison, and a prompt is compared by the expressions it holds, so its words can change without a change here.
 SHAPES = {"review.yml": """
 name: review
 on:
-  pull_request_target:
-    types: [opened, synchronize, ready_for_review, reopened]    # every new head, with main's file
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]    # every new head
 jobs:
   review:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -108,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -160,11 +161,11 @@ def shape(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
-def test_a_workflow_on_pull_request_target_is_the_shape_written_here(flow):
-    """It runs with the secrets and a token that writes, on what a pull request brings: a step that runs the head's
+def test_the_review_and_a_workflow_on_pull_request_target_are_the_shape_written_here(flow):
+    """They run with the secrets and a token that writes, on what a pull request brings: a step that runs the head's
     code, a wider permission, a secret in another step or the prompt, or another model is a change made here too."""
     text = flow.read_text()
-    if "pull_request_target" in text:
+    if flow.name in SHAPES or "pull_request_target" in text:
         assert shape(text) == shape(SHAPES.get(flow.name, ""))
 
 

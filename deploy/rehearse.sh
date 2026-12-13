@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root, after
+# deploy/machine.sh --rehearse. Through https://localhost it proves what README's Deploy says of the server, then
+# deploys again, once while a reading runs, which must change nothing, and once after it. Each proof prints a line; the
+# first that fails ends it.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+CODE=/opt/estim DATA=/srv/estim URL=https://localhost
+CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+TENDER="$CODE/app/e2e-live/tender/Brf Lönnen/Beskrivning.pdf"
+STANDIN=http://127.0.0.1:8796
+EMAIL=rehearsal@example.com PASSWORD=rehearsal-password
+JAR=$(mktemp -d)
+trap 'pkill -f tests/standin.py || true; rm -rf "$JAR"' EXIT
+
+ok() { echo "ok: $*"; }
+fail() { echo "FAILED: $*" >&2; exit 1; }
+web() { curl -4 -sS --cacert "$CA" "$@"; }
+post() { local path=$1; shift; web -H "Origin: $URL" "$@" "$URL$path"; }
+json() { python3 -c "import json, sys; d = json.load(sys.stdin); print($1)"; }
+as_estim() { runuser -u estim -- "$@"; }
+log_in() {  # into the cookie jar $JAR/session; prints the status
+  post /api/login -c "$JAR/session" -D "$JAR/head" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+    -d "{\"email\": \"$EMAIL\", \"password\": \"$PASSWORD\"}"
+}
+upload() {  # the invented tender's description as the new project $1; prints its run id
+  post "/api/projects/$1?name=Rehearsal" -b "$JAR/session" -F "f=@$TENDER;filename=Beskrivning.pdf" | json 'd["run_id"]'
+}
+state() {  # how the run $2 of the project $1 is: running, or the outcome its last end gave
+  web -b "$JAR/session" "$URL/api/projects/$1/runs/$2" |
+    json '"running" if d["running"] else [e.get("outcome") for e in d["events"] if e["event"] == "end"][-1]'
+}
+ended() {  # waits until no process reads the run $2 of the project $1, 5 minutes at most; prints how it ended
+  for _ in $(seq 300); do
+    s=$(state "$1" "$2")
+    [ "$s" = running ] || { echo "$s"; return; }
+    sleep 1
+  done
+  echo running
+}
+backups() { find "$DATA/backups" -name 'estim-*.db' | wc -l; }
+ready() {  # waits until the app answers through Caddy, a minute at most
+  for _ in $(seq 60); do [ -f "$CA" ] && web -f -o /dev/null "$URL/" 2>/dev/null && return; sleep 1; done
+  fail "$URL/ does not answer"
+}
+
+ready
+
+head=$(web -D - -o /dev/null "$URL/")
+grep -qi '^strict-transport-security: max-age=31536000' <<< "$head" || fail "$URL/ says no Strict-Transport-Security"
+ok "the app answers at $URL with Strict-Transport-Security, on Caddy's own certificate"
+[ "$(curl -4 -sS -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "308 $URL/" ] ||
+  fail "http://localhost/ does not send the browser to $URL/"
+ok "http://localhost/ sends the browser to $URL/"
+! curl -4 -sS --max-time 3 -o /dev/null http://127.0.0.1:2019/config/ 2>/dev/null || fail "Caddy's admin endpoint answers"
+ok "Caddy has no admin endpoint"
+
+said=$(estim user add "$EMAIL" "Rehearsal Person")
+link=$(grep -o "$URL/losenord#[^[:space:]]*" <<< "$said") || fail "user add printed no link at $URL: $said"
+ok "user add prints a link at $URL"
+status=$(post /api/password -o /dev/null -D "$JAR/head" -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"token\": \"${link#*#}\", \"password\": \"$PASSWORD\"}")
+[ "$status" = 200 ] || fail "setting the password gave $status"
+grep -qi '^set-cookie: __Host-estim_session=' "$JAR/head" || fail "setting the password set no __Host- cookie"
+ok "the link sets the password and starts a session in the __Host- cookie"
+[ "$(log_in)" = 200 ] || fail "the log-in was refused"
+grep -qi '^set-cookie: __Host-estim_session=' "$JAR/head" || fail "the log-in set no __Host- cookie"
+[ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "/api/me does not know the session"
+[ "$(web -b "$JAR/session" "$URL/api/projects" | json 'len(d)')" -ge 5 ] || fail "the invented runs are not listed"
+ok "the log-in works with the __Host- cookie, and the invented runs are listed"
+
+as_estim sh -c "printf 'AI_GATEWAY_URL=$STANDIN\nAI_GATEWAY_TOKEN=rehearsal\n' > $DATA/.env"
+(cd / && as_estim "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
+for _ in $(seq 30); do curl -sS -o /dev/null "$STANDIN/" 2>/dev/null && break; sleep 1; done
+run=$(upload rehearsal-1)
+[ "$(ended rehearsal-1 "$run")" = done ] || fail "the reading of an upload did not end done: $(state rehearsal-1 "$run")"
+ok "an upload is read to its end by the service user, on the code it cannot write, asking the stand-in AI gateway"
+
+[ "$(ss -Hltn 'sport = :8787' | awk '{print $4}' | sort -u)" = 127.0.0.1:8787 ] || fail "8787 listens beyond 127.0.0.1"
+! curl -sS --max-time 3 -o /dev/null "http://$(hostname -I | awk '{print $1}'):8787/" 2>/dev/null ||
+  fail "8787 answers on the machine's own address"
+ok "port 8787 listens on 127.0.0.1 only"
+[ -z "$(as_estim find "$CODE" -writable -print -quit)" ] || fail "estim can write $(as_estim find "$CODE" -writable -print -quit)"
+ok "the service user cannot write the code"
+[ "$(stat -c '%U %a' "$DATA")" = "estim 700" ] || fail "$DATA is $(stat -c '%U %a' "$DATA")"
+! runuser -u nobody -- ls "$DATA" >/dev/null 2>&1 || fail "another user lists $DATA"
+ok "only the service user reaches $DATA"
+
+pid=$(systemctl show -p MainPID --value estim)
+kill -KILL "$pid"
+sleep 3
+ready
+[ "$(systemctl show -p MainPID --value estim)" != "$pid" ] || fail "the server was not started again after it died"
+[ "$(systemctl is-enabled estim)" = enabled ] || fail "the server does not start at boot"
+ok "the server starts again when it dies, and at boot"
+
+[ "$(systemctl is-enabled estim-backup.timer) $(systemctl is-active estim-backup.timer)" = "enabled active" ] ||
+  fail "the backup timer is not enabled and running"
+before=$(backups)
+systemctl start estim-backup.service
+[ "$(backups)" = $((before + 1)) ] || fail "a run of the backup left no backup"
+newest=$(ls -t "$DATA"/backups/estim-*.db | head -1)
+copy=$DATA/rehearsal-copy
+as_estim mkdir -p "$copy"
+as_estim cp "$DATA/state/estim.db" "$copy/"
+estim restore "$newest" --state "$copy" >/dev/null
+[ "$(as_estim "$CODE/.venv/bin/python" -I -c 'import sqlite3, sys
+print(sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM accounts WHERE email = ?", sys.argv[2:]).fetchone()[0])' \
+  "$copy/estim.db" "$EMAIL")" = 1 ] || fail "the backup restored onto a copy lacks the account"
+rm -rf "$copy"
+ok "the backup timer is enabled, one run of it leaves a backup, and that backup restores onto a copy"
+
+curl -sS -o /dev/null -d '{"hold": ["frame"]}' "$STANDIN/standin"
+run=$(upload rehearsal-2)
+if "$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1; then fail "a deploy went on while a reading ran"; fi
+grep -q 'a reading runs' "$JAR/deploy" || { cat "$JAR/deploy"; fail "the deploy failed for another reason"; }
+ready
+[ "$(state rehearsal-2 "$run")" = running ] || fail "the reading did not outlive the server's stop and start"
+[ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the server is not back"
+ok "a deploy while a reading runs changes nothing, and the reading and the server go on"
+curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
+curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
+[ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
+before=$(backups)
+"$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1 || { cat "$JAR/deploy"; fail "the deploy after the reading failed"; }
+[ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
+ready
+[ "$(log_in)" = 200 ] || fail "the account does not log in after the deploy"
+ok "a deploy once the reading has ended backs up first, and the accounts stay"
+
+for i in $(seq 20); do
+  status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \
+    -H 'Content-Type: application/json' -d "{\"email\": \"guess$i@example.com\", \"password\": \"wrong-password\"}")
+  [ "$status" = 401 ] || fail "wrong password $i gave $status"
+done
+status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.21" \
+  -H 'Content-Type: application/json' -d '{"email": "guess21@example.com", "password": "wrong-password"}')
+[ "$status" = 429 ] || fail "the 21st wrong password, each from another X-Forwarded-For, gave $status, not 429"
+ok "Caddy writes the connection's address last in X-Forwarded-For: a forged one does not escape the guess limit"

@@ -1,0 +1,20 @@
+name: rehearse
+# A pull request that changes the deploy makes the server on a fresh Ubuntu machine, the runner, and proves it through
+# https://localhost (deploy/rehearse.sh). No Google: Caddy's own certificate, the invented runs, the stand-in AI gateway.
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - ".github/workflows/rehearse.yml"
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04    # the release deploy/golive.sh gives the machine
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+      - run: sudo deploy/machine.sh --rehearse
+      - run: sudo deploy/rehearse.sh
+      - if: failure()
+        run: sudo journalctl -u estim -u estim-backup -u caddy --no-pager -n 200

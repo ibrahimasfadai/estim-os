@@ -9,7 +9,7 @@ estimator's changes. The app shows the result and every source.
 | Path | What it holds |
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
-| `api/` | serves stored runs and the app to named accounts, saves estimator changes, takes a tender's upload and starts its reading: `serve.py`, `store.py`, `reading.py`, `accounts.py`. See `api/README.md`. |
+| `api/` | serves stored runs and the app to named accounts, saves estimator changes, takes a tender's upload and starts its reading, removes a project, backs up and restores the change log: `serve.py`, `store.py`, `reading.py`, `accounts.py`, `backup.py`. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
@@ -63,7 +63,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
 | `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
-| `state/estim.db`: the change log, the pins and the accounts | `api/serve.py` (`--state`) | `api/serve.py` |
+| `state/estim.db`: the change log, the pins, the accounts and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
 
 The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
 nothing to check, and the run goes on.

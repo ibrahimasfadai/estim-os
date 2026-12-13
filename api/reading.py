@@ -1,11 +1,10 @@
-"""A tender's upload and its reading (see api/README.md). The API starts pipeline/run.py as a process of its own and
-tells the app only what the run folder holds, so it can stop and start again without losing a reading."""
+"""A tender's upload, its reading and its removal (see api/README.md). The API starts pipeline/run.py as a process of
+its own and tells the app only what the run folder holds, so it can stop and start again without losing a reading."""
 import email.message
 import email.parser
 import fcntl
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -13,14 +12,18 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+
+from api.store import SLUG, Store
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_UPLOAD = 4 << 30
 CHUNK = 1 << 20
 MAX_PART_HEAD = 16 << 10
-SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+GONE = ".removing-"
 
 
 class Refused(Exception):
@@ -32,7 +35,9 @@ class Refused(Exception):
 def folder(runs: Path, slug: str, run_id: str) -> Path | None:
     """runs/<slug>/<run_id>, when both names are folders there; a name never leaves runs/."""
     d = runs / slug
-    if d in runs.iterdir() and d.is_dir() and d / run_id in d.iterdir() and (d / run_id).is_dir():
+    if not SLUG.fullmatch(slug) or d not in runs.iterdir() or not d.is_dir():
+        return None
+    if d / run_id in d.iterdir() and (d / run_id).is_dir():
         return d / run_id
     return None
 
@@ -54,7 +59,7 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
     boundary = head.get_param("boundary")
     if head.get_content_type() != "multipart/form-data" or not isinstance(boundary, str):
         raise Refused(400, "an upload is multipart/form-data, one part per file")
-    if (projects / slug).exists() or (runs / slug).exists():
+    if taken(projects, runs, slug):
         raise Refused(409, f"project {slug} exists; an upload makes a new project")
     projects.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".upload-", dir=projects))
@@ -63,18 +68,30 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
             raise Refused(400, "the upload holds no file")
         made = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds"), "name": name.strip() or None}
         (staging / "upload.json").write_text(json.dumps(made, ensure_ascii=False))
-        if (runs / slug).exists():
-            raise Refused(409, f"project {slug} exists; an upload makes a new project")
-        try:
+        with locked(runs):
+            if taken(projects, runs, slug):
+                raise Refused(409, f"project {slug} exists; an upload makes a new project")
             staging.rename(projects / slug)
-        except OSError:
-            raise Refused(409, f"project {slug} exists; an upload makes a new project") from None
+            run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+            start(projects, runs, slug, run_id)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    start(projects, runs, slug, run_id)
     return run_id
+
+
+def taken(projects: Path, runs: Path, slug: str) -> bool:
+    return any(os.path.lexists(p) for p in (projects / slug, runs / slug, *removal_paths(projects, runs, slug)))
+
+
+@contextmanager
+def locked(runs: Path) -> Iterator[None]:
+    fd = os.open(runs, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def receive(body, length: int, boundary: bytes, tender: Path) -> list[str]:
@@ -178,6 +195,12 @@ def status(run: Path) -> dict:
             "files": json.loads(check.read_bytes()) if check.is_file() else None, "events": events(run)}
 
 
+def uploaded(projects: Path, slug: str) -> bool:
+    """Whether the app's upload made the project. Only such a project is removed: the others are the test tenders,
+    whose folders hold the firm's offer and the readings the scorecard rests on."""
+    return (projects / slug / "upload.json").is_file()
+
+
 def name(projects: Path, slug: str) -> str:
     """The name the upload gave the project, or its slug."""
     path = projects / slug / "upload.json"
@@ -189,7 +212,8 @@ def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
     whether a process reads it now, and the event its last invocation ended with (null while none has)."""
     out = []
     for d in runs.iterdir():
-        ids = sorted(r.name for r in d.iterdir() if r.is_dir()) if d.is_dir() and d.name not in finished else []
+        project = SLUG.fullmatch(d.name) and d.is_dir() and d.name not in finished
+        ids = sorted(r.name for r in d.iterdir() if r.is_dir()) if project else []
         if not ids:
             continue
         run = d / ids[-1]
@@ -219,10 +243,74 @@ def cancel(run: Path) -> None:
 
 def retry(projects: Path, runs: Path, run: Path) -> None:
     """Continue a stopped run where it stopped: run.py --run-id asks no step that was answered."""
-    if holder(run) is not None:
-        raise Refused(409, "a process reads this run now")
-    if (run / "bundle.json").is_file() and (run / "report.json").is_file():
-        raise Refused(409, "this run is finished")
-    if not (projects / run.parent.name / "tender").is_dir():
-        raise Refused(404, f"no tender in {projects / run.parent.name}")
-    start(projects, runs, run.parent.name, run.name)
+    with locked(runs):
+        if not run.is_dir():
+            raise Refused(404, f"no run {run.parent.name}/{run.name}")
+        if holder(run) is not None:
+            raise Refused(409, "a process reads this run now")
+        if (run / "bundle.json").is_file() and (run / "report.json").is_file():
+            raise Refused(409, "this run is finished")
+        if not (projects / run.parent.name / "tender").is_dir():
+            raise Refused(404, f"no tender in {projects / run.parent.name}")
+        start(projects, runs, run.parent.name, run.name)
+
+
+def removal_paths(projects: Path, runs: Path, slug: str) -> tuple[Path, Path, Path]:
+    return runs / f"{GONE}{slug}.json", runs / f"{GONE}{slug}", projects / f"{GONE}{slug}"
+
+
+def remove(projects: Path, store: Store, slug: str, who: str) -> bool:
+    """Delete everything this server keeps of the project slug: projects/<slug>, runs/<slug>, its changes and its pin,
+    and keep one line that who removed it, and when. False when nothing of slug is kept. Raises Refused for a name
+    that is no slug (400), for a project the app did not upload (403) and while a process reads one of its runs (409).
+    A removal already begun is finished whatever its project."""
+    if not SLUG.fullmatch(slug):
+        raise Refused(400, f"no project is named {slug!r}")
+    runs = store.runs
+    note, *moved = removal_paths(projects, runs, slug)
+    with locked(runs):
+        here = [p for p in (runs / slug, projects / slug) if os.path.lexists(p)]
+        if not (here or os.path.lexists(note) or any(os.path.lexists(p) for p in moved) or store.holds(slug)):
+            return False
+        if not os.path.lexists(note) and not uploaded(projects, slug):
+            raise Refused(403, f"{slug} was not uploaded in the app, so it is not removed")
+        with ExitStack() as held:
+            for lock in sorted((runs / slug).glob("*/lock")) if (runs / slug).is_dir() else []:
+                f = held.enter_context(lock.open("rb"))
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Refused(409, "the project is being read; cancel the reading first") from None
+            if not note.exists():
+                made = {"who": who, "at": datetime.now(UTC).isoformat(timespec="milliseconds")}
+                part = note.with_suffix(".part")
+                part.write_text(json.dumps(made))
+                part.replace(note)
+            for p, to in zip((runs / slug, projects / slug), moved, strict=True):
+                if os.path.lexists(p):
+                    drop(to)
+                    p.rename(to)
+        made = json.loads(note.read_text())
+        store.forget(slug, made["at"], made["who"])
+        for p in reversed(moved):
+            drop(p)
+        note.unlink()
+    return True
+
+
+def drop(p: Path) -> None:
+    if p.is_symlink() or p.is_file():
+        p.unlink()
+    elif p.exists():
+        shutil.rmtree(p)
+
+
+def finish_removals(projects: Path, store: Store) -> list[str]:
+    left = []
+    for note in sorted(store.runs.glob(f"{GONE}*.json")):
+        slug = note.name[len(GONE):-len(".json")]
+        try:
+            remove(projects, store, slug, json.loads(note.read_text())["who"])
+        except Refused:
+            left.append(slug)
+    return left

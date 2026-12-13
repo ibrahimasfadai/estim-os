@@ -1,11 +1,8 @@
 name: rehearse
-# A pull request that changes the deploy makes the server on a fresh Ubuntu machine, the runner, and proves it through
-# https://localhost (deploy/rehearse.sh). No Google: Caddy's own certificate, the invented runs, the stand-in AI gateway.
-on:
-  pull_request:
-    paths:
-      - "deploy/**"
-      - ".github/workflows/rehearse.yml"
+# Each pull request makes the server on a fresh Ubuntu machine, the runner, and proves it through https://localhost
+# (deploy/rehearse.sh): the server rests on more than deploy/, on api/, the reader, setup and the app's build. No Google:
+# Caddy's own certificate, the invented runs, the stand-in AI gateway.
+on: pull_request
 
 jobs:
   rehearse:

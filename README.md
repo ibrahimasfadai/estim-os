@@ -18,7 +18,7 @@ estimator's changes. The app shows the result and every source.
 | `deploy/` | puts the app on its own machine in Google Cloud behind https, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `.github/workflows/check.yml` | the check on every pull request |
-| `.github/workflows/rehearse.yml` | on a pull request that changes `deploy/`, makes the server on the runner and proves it |
+| `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository; the job is red unless it posted a review of that head, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
@@ -150,7 +150,8 @@ file deleted after 30 days; the network `estim` with two rules, 80 and 443 from 
 `35.235.240.0/20`; a fixed address; the disk `estim-data`; and the machine `estim`. Then it runs `deploy/machine.sh` on
 the machine, which installs the commit it is run from, and prints the address. Point the host name at it with an A
 record; once the name resolves, Caddy gets the certificate. Run it again from a newer clone to move the machine to that
-commit. It backs up first, and while a reading runs it changes nothing and says so.
+commit. It backs up first, and while a reading runs it changes nothing and says so. It stops the server only to move
+the code, so a failure there, such as a download in `./setup`, leaves the server stopped until it is run again.
 
 Accounts are made on the machine; `estim` runs `api/serve.py` as the service user with `--public`, so the link is at
 the firm's address:
@@ -170,7 +171,7 @@ sudo install -o estim -m 600 estim-<time>.db /srv/estim/backups/ && sudo systemc
 sudo estim restore /srv/estim/backups/estim-<time>.db && sudo systemctl start estim
 ```
 
-A pull request that changes `deploy/` rehearses the machine on the check's runner, a fresh Ubuntu machine:
+Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu machine:
 `.github/workflows/rehearse.yml` runs `deploy/machine.sh --rehearse`, which uses Caddy's own certificate for
 `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` proves the server through `https://localhost`.
 

@@ -12,7 +12,8 @@
 # The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts; it reads the code in
 # /opt/estim, which root owns, and only it reaches the data in /srv/estim. Caddy takes https on 80 and 443. Run again,
 # it first does all that leaves the server running, then backs up, stops the server, and moves the code only when no
-# reading runs; else it starts the server again as it was and fails.
+# reading runs; else it starts the server again as it was and fails. A failure once the code moves leaves the server
+# stopped: run it again.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive

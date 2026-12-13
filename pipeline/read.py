@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from itertools import groupby
 from pathlib import Path
 
-from pipeline import data_dir, event, load, save, step_events
+from pipeline import Refused, data_dir, event, load, save, step_events
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
@@ -247,7 +247,8 @@ def aside(run: Path) -> Path:
 
 def tender_parts(intake: dict, pages: Path) -> tuple[list[dict], dict[str, Path]]:
     """The tender as request parts, each file by the sha256 of its bytes, and the file each sha256 names. Each PDF goes
-    whole, and each picture as the page intake drew of it in `pages`."""
+    whole, from the path intake.json holds, and each picture as the page intake drew of it in `pages`. A PDF that is no
+    longer at its path refuses the run before anything is asked."""
     text, files = [], []
     for f in intake["files"]:
         if "id" not in f:
@@ -277,6 +278,9 @@ def tender_parts(intake: dict, pages: Path) -> tuple[list[dict], dict[str, Path]
     for f in files:
         pdf = f["kind"] == "pdf"
         path = Path(f["path"]) if pdf else pages / f"{f['id']}-1.webp"
+        if pdf and not path.is_file():
+            raise Refused("missing", f"refused: {f['name']} is no longer at {path}, where this run's intake.json has "
+                          "it: put it back there, or read the tender again with --fresh")
         with path.open("rb") as fh:
             sha = hashlib.file_digest(fh, "sha256").hexdigest()
         parts += [{"text": f"[bifogad {'PDF' if pdf else 'bild'}: {f['id']} | {f['name']}]"},

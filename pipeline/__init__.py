@@ -38,7 +38,8 @@ def event(run: Path, step: str, kind: str, **more) -> None:
 
 class Refused(SystemExit):
     """The run is refused before anything is read. reason names why in one word an app can name: answer-key (the
-    folder holds an answer key) or settings (the run was made with other flags)."""
+    folder holds an answer key), settings (the run was made with other flags) or missing (a PDF is no longer at the path
+    intake.json holds)."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)

@@ -154,12 +154,23 @@ def test_assets_come_from_the_pinned_run_and_nothing_outside_b(api):
     assert api("GET", "/b/demo/pages/D9-1.webp")[0] == 404
 
 
-def test_labels_are_the_index_of_each_drawing_page_of_the_pinned_run(api, tmp_path):
-    save(tmp_path / "runs" / "demo" / NEW / "intake.json", {"files": [
-        {"id": "D1", "kind": "pdf", "pages": [{"p": 1, "text": "Beskrivning"}]},
-        {"id": "D2", "kind": "pdf", "pages": [{"p": 1, "drawing": True, "labels": {"A1": [[10.5, 20], [30, 20]]}},
-                                              {"p": 2, "drawing": True, "labels": {}}]},
-        {"name": "Plan.dwg", "kind": "unread", "pages": []}]})
+INTAKE = {"files": [
+    {"id": "D1", "kind": "pdf", "pages": [{"p": 1, "text": "Beskrivning"}]},
+    {"id": "D2", "kind": "pdf", "pages": [{"p": 1, "drawing": True, "labels": {"A1": [[10.5, 20], [30, 20], [90, 5]]}},
+                                          {"p": 2, "drawing": True, "labels": {}}]},
+    {"name": "Plan.dwg", "kind": "unread", "pages": []}]}
+
+
+def test_labels_are_the_index_the_pinned_runs_result_was_built_with(api, tmp_path):
+    index = {"D2": {"1": {"A1": [[10.5, 20], [30, 20]]}, "2": {}}, "D3": {"1": {"K2": [[40, 40]]}}}
+    save(tmp_path / "runs" / "demo" / NEW / "intake.json", INTAKE)
+    save(tmp_path / "runs" / "demo" / NEW / "b" / "labels.json", index)
     status, _, body = api("GET", "/api/projects/demo/labels")
-    assert (status, json.loads(body)) == (200, {"D2": {"1": {"A1": [[10.5, 20], [30, 20]]}, "2": {}}})
+    assert (status, json.loads(body)) == (200, index)
     assert api("GET", "/api/projects/other/labels")[0] == 404
+
+
+def test_a_result_built_before_its_label_index_was_kept_shows_the_labels_intake_stored(api, tmp_path):
+    save(tmp_path / "runs" / "demo" / NEW / "intake.json", INTAKE)
+    status, _, body = api("GET", "/api/projects/demo/labels")
+    assert (status, json.loads(body)) == (200, {"D2": {"1": {"A1": [[10.5, 20], [30, 20], [90, 5]]}, "2": {}}})

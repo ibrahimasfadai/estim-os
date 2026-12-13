@@ -23,7 +23,7 @@ INTAKE = {"files": [{"id": "D1", "name": "Kalkyl.docx", "sha256": "a", "kind": "
 def check(q):
     draft = {"flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [],
                         "refs": [{"d": "D1", "p": 1, "q": q}]}]}
-    bundle, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    bundle, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {})
     return bundle["flags"][0]["refs"], report
 
 

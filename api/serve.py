@@ -189,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def labels(self, slug: str):
         if run := self.pinned(slug):
-            self.reply(200, label_index(self.server.store.runs / slug / run / "intake.json"))
+            self.reply(200, label_index(self.server.store.runs / slug / run))
 
     def state(self, slug: str):
         if run := self.pinned(slug):
@@ -295,11 +295,14 @@ def cookie(header: str) -> str | None:
     return None
 
 
-def label_index(intake: Path) -> dict:
-    """The label index intake stored for each drawing page, {doc: {page: {label: [[x, y], ...]}}}. A drawing page whose
-    text is drawn as curves has no label."""
+def label_index(run: Path) -> dict:
+    """The label index the run's result was built with, {doc: {page: {label: [[x, y], ...]}}}: b/labels.json, code's
+    index of each page of A3 or larger without its legend's rows. A result built before it was built with the labels
+    intake stored for each drawing page, legend and all. A page whose text is drawn as curves has no label."""
+    if (run / "b" / "labels.json").is_file():
+        return json.loads((run / "b" / "labels.json").read_text())
     out = {}
-    for f in json.loads(intake.read_text())["files"]:
+    for f in json.loads((run / "intake.json").read_text())["files"]:
         for pg in f["pages"]:
             if pg.get("drawing"):
                 out.setdefault(f["id"], {})[str(pg["p"])] = pg.get("labels") or {}

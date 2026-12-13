@@ -18,9 +18,8 @@ LINES = {"D1": [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(TEXT)]],
 INTAKE = {"files": [
     {"id": "D1", "name": "Beskrivning.pdf", "sha256": "a", "kind": "pdf", "pages": [{"p": 1, "text": "\n".join(TEXT)}]},
     {"id": "D2", "name": "Plan.pdf", "sha256": "b", "kind": "pdf",
-     "pages": [{"p": 1, "text": "\n".join(DRAWING), "drawing": True,
-                "labels": {"LB": [[10, 13], [10, 16], [10, 19]], "SK": [[10, 22]]}},
-               {"p": 2, "text": "\n".join(DRAWING), "duplicate_of": "D2 p1"}]}]}
+     "pages": [{"p": 1, "text": "\n".join(DRAWING)}, {"p": 2, "text": "\n".join(DRAWING), "duplicate_of": "D2 p1"}]}]}
+LABELS = {"D2": {"1": {"LB": [[10, 13], [10, 16], [10, 19]], "SK": [[10, 22]]}, "2": {}}}   # as b/labels.json
 
 
 def ref(d, p, q):
@@ -83,7 +82,7 @@ def built():
              "products": [dict(p) for p in PRODUCTS], "tables": [dict(PLAN, rows=[dict(r) for r in PLAN["rows"]])],
              "flags": [{"id": "F1", "kind": "saknas", "title": "Elritningar saknas", "desc": "", "refs": [],
                         "posts": []}]}
-    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", LABELS)
 
 
 def row(bundle, what):

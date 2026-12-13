@@ -115,7 +115,7 @@ def test_a_true_quote_from_a_cell_is_kept_and_boxed_on_its_row_and_a_false_one_i
     true, false, hidden = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt", "Reservkraft ingår inte"
     draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [
         {"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 1, "q": false}, {"d": "D1", "p": 1, "q": hidden}]}]}
-    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00")
+    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00", {})
     assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 2, "q": hidden}]
     assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false, "quote not found")]
     [(x, y, w, _)] = resolve_quote(lines["D1"], 1, true) or [[]]
@@ -142,7 +142,7 @@ def test_with_mask_amounts_an_amount_in_a_cell_is_masked_and_its_quote_kept_as_p
     assert "A8: Avtalssumma\tC8: [belopp maskerat] kr" in rows(data["files"][0]["pages"][0])
     draft = {"krav": [{"id": "K1", "kind": "villkor", "text": "", "refs": [
         {"d": "D1", "p": 1, "q": f"Avtalssumma C8: {MASK} kr"}]}]}
-    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00")
+    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00", {})
     assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": "Avtalssumma C8: 48 500 kr"}]
     assert report["dropped"] == []
 
@@ -156,7 +156,7 @@ def test_a_csv_is_one_sheet_whose_cells_are_addressed_as_in_excel(tmp_path):
         "A3: E-10-2.pdf"]
     draft = {"flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": [
         {"d": "D1", "p": 1, "q": "Plan 1, kraft och belysning"}, {"d": "D1", "p": 1, "q": "Plan 2, kraft"}]}]}
-    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00")
+    bundle, report = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00", {})
     assert [r["q"] for r in bundle["flags"][0]["refs"]] == ["Plan 1, kraft och belysning"]
     assert len(report["dropped"]) == 1 and bundle["docs"][0]["kind"] == "xlsx"
 

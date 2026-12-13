@@ -4,6 +4,7 @@ name: review
 # secrets, so the job runs only for a branch of this repository, which only those who can write here can push.
 # The session reads the checkout and the diff, writes only review.md and posts inline comments; it has no gh, so the
 # most a diff can make it post is text from the checkout. The head is checked out into head/ and only read.
+# Its shape is in tests/test_workflows.py: a change other than to a comment or the prompt's words is made there too.
 on:
   pull_request_target:
     types: [opened, synchronize, ready_for_review, reopened]
@@ -65,4 +66,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
-          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } | gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } |
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -

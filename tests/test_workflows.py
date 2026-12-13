@@ -2,9 +2,9 @@
 and one starts with the secrets for a pull request from anyone's fork. Five things keep that safe, and each fails a test
 here: an action is used at one commit, never at a tag that can move; what an event carries never becomes part of a
 shell command; a workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only
-for a branch of this repository; and a pull request's head is checked out only into a folder of its own, without the
-token. The review runs main's review.yml on each new head, its session may only comment inline and write its summary,
-and the job is red unless the summary of that head was posted. The discussion's two plain steps
+for a branch of this repository and is line for line the shape written here, so a change to what it runs or may do is
+made in this test too; and a pull request's head is checked out only into a folder of its own, without the token. The
+review's last step is red unless the summary of the head was posted. The discussion's two plain steps
 (.github/scripts/discuss.py) are tested with an AI gateway made here."""
 import http.server
 import importlib.util
@@ -86,29 +86,86 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-def test_the_review_runs_mains_file_on_every_new_head():
-    on = re.search(r"^on:\n\s+pull_request_target:\n\s+types:\s*\[(.*)\]", REVIEW.read_text(), re.M)
-    assert on and {"opened", "synchronize", "reopened"} <= {t.strip() for t in on[1].split(",")}
+# Each workflow that starts on pull_request_target, as it must be. Comments are left out of the comparison, and a prompt
+# is compared by the expressions it holds, so its words can change here without a change of this test.
+SHAPES = {"review.yml": """
+name: review
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review, reopened]    # every new head, with main's file
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the whole diff of the head
+        run: git -C head diff --no-ext-diff --no-textconv "$BASE_SHA...$HEAD_SHA" > review.diff
+      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A subagent runs in the background, and the action stops at the session's first result. With gh pr comment
+          # allowed, a session posts any file the runner holds (--body-file). A relative path in an Edit rule follows
+          # the session's cd. Opus named the IPv6 /64 fault of #68 in 4 of 5 replays, Sonnet in 0 of 1.
+          claude_args: >-
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Edit(/${{ github.workspace }}/review.md)"
+            --disallowedTools "Agent,Task"
+            --model opus
+          allowed_bots: "estim-os-agent[bot]"
+          prompt: ${{ github.event.pull_request.head.sha }}
+          prompt: ${{ github.event.pull_request.number }}
+          prompt: ${{ github.repository }}
+          prompt: ${{ github.workspace }}
+      - name: post the review of this head, red when there is none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
+          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } |
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+"""}
 
 
-def claude_args() -> str:
-    found = re.search(r"claude_args:(.*?)\n\s+\w+:", REVIEW.read_text(), re.S)
-    assert found
-    return found[1]
+def shape(text: str) -> list[str]:
+    """A workflow's lines without comments or blank lines, with each prompt as one line per expression it holds."""
+    lines, prompt, held = [], "", []
+    for line in text.splitlines():
+        if held and (not line.strip() or len(line) - len(line.lstrip()) > len(prompt)):
+            held += re.findall(r"\$\{\{[^}]*\}\}", line)
+            continue
+        lines += [f"{prompt}prompt: {e}" for e in sorted(set(held[1:]))]
+        held = []
+        line = re.sub(r"(^|\s+)#( .*)?$", "", line)
+        if found := re.fullmatch(r"(\s*)prompt: \|", line):
+            prompt, held = found[1], [line]
+        elif line.strip():
+            lines.append(line)
+    return lines + [f"{prompt}prompt: {e}" for e in sorted(set(held[1:]))]
 
 
-def test_the_review_starts_no_subagent():
-    """The action stops at the session's first result, and a subagent runs in the background, so a review that starts
-    one ends before it reports."""
-    assert '--disallowedTools "Agent,Task"' in claude_args()
-
-
-def test_the_review_session_may_only_comment_inline_and_write_its_summary():
-    """With gh pr comment allowed, a session posts any file the runner holds (--body-file). A relative path in an Edit
-    rule follows the session's cd, so the summary is named by its absolute path."""
-    allowed = re.search(r'--allowedTools "([^"]*)"', claude_args())
-    assert allowed and allowed[1].split(",") == ["mcp__github_inline_comment__create_inline_comment",
-                                                 "Edit(/${{ github.workspace }}/review.md)"]
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
+def test_a_workflow_on_pull_request_target_is_the_shape_written_here(flow):
+    """It runs with the secrets and a token that writes, on what a pull request brings: a step that runs the head's
+    code, a wider permission, a secret in another step or the prompt, or another model is a change made here too."""
+    text = flow.read_text()
+    if "pull_request_target" in text:
+        assert shape(text) == shape(SHAPES.get(flow.name, ""))
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)

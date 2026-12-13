@@ -1,7 +1,7 @@
 # api
 
 Serves stored runs and the built app to the firm's named accounts, keeps the estimator's changes, takes a new tender
-and starts its reading. It knows the run folder (see `pipeline/README.md`) and imports no pipeline code.
+and starts its reading. It knows the run folder (see `pipeline/README.md`), and it imports no pipeline code.
 
 ```
 .venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]

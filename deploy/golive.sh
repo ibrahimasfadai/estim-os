@@ -120,7 +120,6 @@ machine() {    # makes the machine in the zone $1; fails when the zone has none 
   [ -z "$err" ] || echo "$err" >&2
   [ -n "$made" ] && return
   [[ $err == *ZONE_RESOURCE_POOL_EXHAUSTED* ]] || exit 1
-  echo "$1 has no $MACHINE to give now; the disk estim-data there stays, unused."
   return 1
 }
 
@@ -128,13 +127,20 @@ echo "7/8 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own id
 ZONE=
 for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
 if [ -z "$ZONE" ]; then
+  USED=    # the zones whose disk estim-data was attached to a machine once, so it may hold the data
   for z in "${ZONES[@]}"; do
+    [ -z "$PRINT" ] && [ -n "$(gcloud compute disks describe estim-data --zone="$z" \
+      --format='value(lastAttachTimestamp)' "${P[@]}" 2>/dev/null)" ] && USED="${USED:+$USED }$z"
+  done
+  [[ $USED != *' '* ]] || die "the disk estim-data was in use in $USED, and no machine is there: keep one of them"
+  for z in ${USED:-${ZONES[*]}}; do
     has gcloud compute disks describe estim-data --zone="$z" "${P[@]}" ||
       quiet gcloud compute disks create estim-data --zone="$z" --size=50GB --type=pd-balanced \
         --resource-policies=estim-data-daily "${P[@]}"
     if machine "$z"; then ZONE=$z; break; fi
+    [ -n "$USED" ] || echo "$z has no $MACHINE to give now; its blank disk estim-data stays there, unused."
   done
-  [ -n "$ZONE" ] || die "no zone of $REGION has a $MACHINE to give now; run it again later"
+  [ -n "$ZONE" ] || die "no zone it may go to (${USED:-${ZONES[*]}}) has a $MACHINE to give now; run it again later"
 fi
 SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
 

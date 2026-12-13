@@ -6,6 +6,7 @@ the same name in a zone, and SSH to a zone the machine is not in. The project:
 
 made      the identity, bucket, secret, network, rules, address and snapshot schedule are there
 disks     {zone: the resource policies of the disk estim-data in that zone}
+used      the zones whose disk estim-data was attached to a machine once
 machines  {zone: the disk attached to the machine estim in that zone}
 full      the zones that have no machine to give
 refuse    an error every machine create fails with, or null
@@ -55,7 +56,10 @@ def main(args: list[str]) -> int:
         case ["compute", "addresses", "describe", "estim"] if "format" in opts:
             print("203.0.113.5")
         case ["compute", "disks", "describe", "estim-data"]:
-            return 0 if zone in disks else missing(f"zones/{zone}/disks/estim-data")
+            if zone not in disks:
+                return missing(f"zones/{zone}/disks/estim-data")
+            if opts.get("format") == "value(lastAttachTimestamp)":
+                print("2026-12-13T14:00:00.000-08:00" if zone in project["used"] else "")
         case ["compute", "instances", "describe", "estim"]:
             return 0 if zone in machines else missing(f"zones/{zone}/instances/estim")
         case ["compute", "disks", "create", "estim-data"]:
@@ -74,6 +78,7 @@ def main(args: list[str]) -> int:
             if disk != "estim-data" or zone not in disks:
                 return missing(f"zones/{zone}/disks/{disk}")
             machines[zone] = disk
+            project["used"] = sorted({*project["used"], zone})
             (HERE / "project.json").write_text(json.dumps(project))
         case ["compute", "ssh" | "scp", *_]:
             return 0 if zone in machines else missing(f"zones/{zone}/instances/estim")

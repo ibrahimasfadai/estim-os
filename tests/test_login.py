@@ -194,6 +194,19 @@ def test_a_link_sent_sixteen_times_at_once_sets_one_password(world):
     assert Client(port).login(EMAIL, passwords[got.index(200)]) == 200
 
 
+def test_a_hundred_connections_at_once_are_each_answered_within_a_second(world):
+    port, together = world.server_address[1], threading.Barrier(100)
+
+    def knock(_) -> tuple[int, float]:
+        together.wait()
+        t = time.perf_counter()
+        return Client(port)("GET", "/api/me")[0], time.perf_counter() - t
+    with ThreadPoolExecutor(100) as pool:
+        got = list(pool.map(knock, range(100)))
+    assert [s for s, _ in got] == [401] * 100
+    assert max(t for _, t in got) < 1                       # a connection the kernel dropped is tried again after 1 s
+
+
 def test_a_session_ends_at_log_out_at_its_end_and_when_the_password_is_set_again(world, monkeypatch):
     port = world.server_address[1]
     a, password = logged_in(world)

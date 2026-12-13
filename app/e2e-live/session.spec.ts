@@ -162,6 +162,21 @@ test('one browser, two people: a change that waits is sent only by who made it, 
   expect((await stored(page, 'estim:sync')).outbox).toEqual([])
 })
 
+test('without a session, a project\'s address draws nothing of the app before the log-in screen', async ({ page }) => {
+  // in the project's page, note anything drawn; the log-in screen is held back, so the page has time to draw
+  await page.addInitScript(() => {
+    if (location.pathname === '/logga-in') return
+    new MutationObserver(() => {
+      const root = document.getElementById('root')
+      if (root?.childNodes.length) sessionStorage.setItem('drawn', root.textContent || root.innerHTML.slice(0, 200))
+    }).observe(document, { childList: true, subtree: true })
+  })
+  await page.route((url) => url.pathname === '/logga-in', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue() })
+  await page.goto(`${P}/krav`)
+  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('drawn'))).toBeNull()
+})
+
 test('when the server does not end the session, the person stays logged in and is told to try again', async ({ page }) => {
   const person = await newPerson(page, 'kvar@example.com', 'Kvar Kvarsson')
   await page.goto(`${P}/krav`)

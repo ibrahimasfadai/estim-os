@@ -33,6 +33,9 @@ COOKIE = "estim_session"
 
 
 class Server(ThreadingHTTPServer):
+    # connections the kernel holds until the server takes them. With socketserver's 5, Linux reset part of a burst of 16
+    # (its SYN cookies failed), as twenty people opening a project at once would be. The kernel caps it at somaxconn.
+    request_queue_size = 1024
     store: Store
     accounts: Accounts
     projects: Path

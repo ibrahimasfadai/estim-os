@@ -132,9 +132,14 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9
    characters, in a column of two or more such rows whose labels and texts start at the same place. On the school each
-   sheet printed every motion sensor's label once more in its legend, and code counted one too many. It reads the PDFs
-   again, so a continued run gets the index of the code that builds its result; the request is made from
-   `intake.json`, which lists every label of each page larger than A3, its legend's too, as every request so far has.
+   sheet printed every motion sensor's label once more in its legend, and code counted one too many. A label printed
+   over other text, as one sensor's label over a room name, is a run of more than one line, so code reads that run's
+   own line from its characters and keeps it where it stands when the whole line is a label, does not run on into a
+   letter or digit, and each of its characters shows when the page is drawn. It reads the PDFs again, so a continued
+   run gets the index of the code that builds its result; the request is made from `intake.json`, which lists every
+   label of each page larger than A3, its legend's too, but no label printed over other text, as every request so far
+   has. Building a result reads each tender PDF again at the path `intake.json` holds, and a run whose PDF is no longer
+   there is refused (`missing`) before anything is asked.
    `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
    against this run's `b/lines/`, the entries' quotes as every other. A quote found on another page of the same doc
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
@@ -190,7 +195,7 @@ An app tells the estimator why in its own words from `reason`, never from the En
 | an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open) |
 | a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
 | a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
-| the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags) |
+| the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags), `missing` (a PDF is no longer at the path `intake.json` holds) |
 
 A run that `failed` stopped on an error in the code and has no `reason`.
 

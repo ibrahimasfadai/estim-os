@@ -779,3 +779,21 @@ def test_from_refuses_a_run_made_with_other_flags_and_copies_nothing(world, tmp_
         run.main([world["args"][0], "brf-test", "--from", str(source), "--runs", str(tmp_path / "copies")])
     assert str(refused.value).startswith(f"refused: {source} was made with ")
     assert not (tmp_path / "copies").exists()
+
+
+def test_a_continue_whose_pdf_is_gone_is_refused_plainly_and_asks_nothing(world):
+    """Building a result reads each PDF again at the path intake.json holds. When one is no longer there, a continue
+    and --plan are refused with a plain message that names it, the run's end says why in one word, and nothing is
+    asked."""
+    first = run.main(world["args"])
+    sent = len(world["sent"])
+    pdf = Path(world["args"][0]) / "Witty Pro.pdf"
+    pdf.rename(pdf.with_name("moved.pdf"))
+    for extra in ([], ["--plan"]):
+        with pytest.raises(SystemExit) as refused:
+            run.main([*world["args"], "--run-id", first.name, *extra])
+        assert str(refused.value) == (f"refused: Witty Pro.pdf is no longer at {pdf.resolve()}, where this run's "
+                                      "intake.json has it: put it back there, or read the tender again with --fresh")
+    end = json.loads((first / "events.jsonl").read_text().splitlines()[-1])
+    assert (end["outcome"], end["reason"]) == ("refused", "missing")
+    assert len(world["sent"]) == sent

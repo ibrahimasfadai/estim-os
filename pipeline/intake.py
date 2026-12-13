@@ -4,11 +4,11 @@ Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF, DOCX
 line boxes (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier
 page and that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings, and the request
 carries every short text run of each with a letter and a digit, with its position in percent of the page. Code counts
-with its own index of such runs (labels): on every page of A3 or larger, without the rows of a legend. Code only counts
-identical strings; what a label means is the model's job. DOCX pages come from the vendored renderer
-(docx_render/VENDORED.md); when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the
-doc `approx`. A spreadsheet is drawn on plain pages as its sheets' rows, each cell as its address and the text Excel
-shows (sheet_pages).
+with its own index of such runs (labels): on every page of A3 or larger, without the rows of a legend, and with a label
+printed over other text read from its own line. Code only counts identical strings; what a label means is the model's
+job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md); when it cannot lay a file out, the text is
+stacked on plain pages and the manifest marks the doc `approx`. A spreadsheet is drawn on plain pages as its sheets'
+rows, each cell as its address and the text Excel shows (sheet_pages).
 A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
 (tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
@@ -17,6 +17,7 @@ added after them, to the lines and to the page text. The page is marked `ocr`, a
 A file that intake does not read, or cannot open, is listed as unread with why. The file check (file_check) is what
 code knows of each file before the model reads anything; run.py writes it again beside the result.
 """
+import bisect
 import csv
 import ctypes
 import datetime as dt
@@ -185,6 +186,79 @@ def _runs(tp, frame: _Frame):
     return [(frame.box(*rect), tp.get_text_bounded(*rect).strip()) for rect in rects]
 
 
+def _overprinted(page, tp, frame: _Frame, runs) -> dict:
+    """{run index: (box, label)} of the labels printed over other text, decided by layout. pdfium gives a run the text
+    of every character inside its box, so a label printed over other text reads as the label and the letters under it,
+    on two lines, and fits no label: on the school one motion sensor's label stands over a room name. A run whose text
+    holds more than one line is read again from its characters: those inside its box, cut where a line breaks or the
+    character order skips a character outside. Its own line is the piece whose box best covers the run's box. It is a
+    label when it fits LABEL as a whole, does not run on into a letter or digit outside the box (a piece of a longer
+    tag), and each of its characters is drawn: where two texts share a place one often covers the other, as two scale
+    bars' captions do on the third test tender."""
+    if not any("\n" in text for _, text in runs):
+        return {}
+    chars = [chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i) or 32) for i in range(tp.count_chars())]
+    boxes = {i: frame.box(*tp.get_charbox(i)) for i, ch in enumerate(chars) if ch > " "}
+    by_x = sorted(((x0 + x1) / 2, i) for i, (x0, _, x1, _) in boxes.items())
+    out = {}
+    for k, (box, text) in enumerate(runs):
+        if "\n" not in text:
+            continue
+        x0, y0, x1, y1 = box
+        near = by_x[bisect.bisect_left(by_x, (x0, -1)):bisect.bisect_right(by_x, (x1, len(chars)))]
+        pieces = []
+        for i in sorted(i for _, i in near if y0 <= (boxes[i][1] + boxes[i][3]) / 2 <= y1):
+            if pieces and all(c.isspace() and c not in "\r\n" for c in chars[pieces[-1][-1] + 1:i]):
+                pieces[-1].append(i)
+            else:
+                pieces.append([i])
+        if not pieces:
+            continue
+        own = max(pieces, key=lambda piece: _overlap(box, _union([boxes[i] for i in piece])))
+        label = "".join(chars[own[0]:own[-1] + 1])
+        ends = chars[own[0] - 1:own[0]] + chars[own[-1] + 1:own[-1] + 2]
+        if LABEL.match(label) and not any(c.isalnum() for c in ends) and _drawn(page, tp, frame, own, boxes):
+            out[k] = (_union([boxes[i] for i in own]), label)
+    return out
+
+
+def _drawn(page, tp, frame: _Frame, chars, boxes, scale=4) -> bool:
+    """Whether each of the characters is drawn: their box rendered with their text objects as they are, and again with
+    those set invisible, differs inside each character's box."""
+    objs = {}
+    for i in chars:
+        if obj := pdfium_c.FPDFText_GetTextObject(tp.raw, i):
+            objs[ctypes.addressof(obj.contents)] = obj
+    x0, y0, x1, y1 = (v / 100 for v in _union([boxes[i] for i in chars]))
+    w, h = frame.sx / 100, frame.sy / 100
+    left, top = max(0, x0 - 1), max(0, y0 - 1)
+    crop = (left, max(0, h - y1 - 1), max(0, w - x1 - 1), top)
+    shown = page.render(scale=scale, crop=crop, may_draw_forms=False).to_pil()
+    modes = [(obj, pdfium_c.FPDFTextObj_GetTextRenderMode(obj)) for obj in objs.values()]
+    for obj, _ in modes:
+        pdfium_c.FPDFTextObj_SetTextRenderMode(obj, pdfium_c.FPDF_TEXTRENDERMODE_INVISIBLE)
+    hidden = page.render(scale=scale, crop=crop, may_draw_forms=False).to_pil()
+    for obj, mode in modes:
+        pdfium_c.FPDFTextObj_SetTextRenderMode(obj, mode)
+    diff = ImageChops.difference(shown.convert("RGB"), hidden.convert("RGB"))
+
+    def pixels(b):
+        return (round((b[0] / 100 - left) * scale), round((b[1] / 100 - top) * scale),
+                round((b[2] / 100 - left) * scale), round((b[3] / 100 - top) * scale))
+    return all(diff.crop(pixels(boxes[i])).getbbox() for i in chars)
+
+
+def _union(boxes):
+    return tuple(f(b[k] for b in boxes) for k, f in enumerate((min, min, max, max)))
+
+
+def _overlap(a, b) -> float:
+    """How much two boxes overlap: the area they share over the area they cover together."""
+    shared = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    covered = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - shared
+    return shared / covered if covered > 0 else 0
+
+
 def _labels(runs, frame: _Frame, leave_out: Collection[int] = ()):
     """{label: [[x, y], ...]}: each run with a letter and a digit, at its top left in percent of the page."""
     labels = {}
@@ -219,9 +293,10 @@ def _legend(runs) -> set[int]:
 
 def labels(data: dict) -> dict:
     """Code's label index, {doc: {page: {label: [[x, y], ...]}}}, as b/labels.json holds it: on each page of A3 or
-    larger, the runs _labels finds but the rows of a legend. A page of A3 or larger that is no PDF page has none. It
-    reads each PDF again, so a stored run gets the index of the code that builds its result; the request is made from
-    intake.json and does not change."""
+    larger, the runs _labels finds but the rows of a legend, with a label printed over other text in place of its run
+    (_overprinted). A page of A3 or larger that is no PDF page has none. It reads each PDF again at the path intake.json
+    holds, so a stored run gets the index of the code that builds its result; the request is made from intake.json
+    and does not change."""
     out = {}
     for f in data["files"]:
         pages = [pg for pg in f["pages"] if max(pg["w"], pg["h"]) >= INDEX_FROM_PT]
@@ -234,8 +309,10 @@ def labels(data: dict) -> dict:
             if pdf:
                 page = pdf[pg["p"] - 1]
                 frame = _Frame(page, *page.get_size())
-                runs = _runs(page.get_textpage(), frame)
-                found = _labels(runs, frame, _legend(runs))
+                tp = page.get_textpage()
+                runs = _runs(tp, frame)
+                over = _overprinted(page, tp, frame, runs)
+                found = _labels([over.get(k, run) for k, run in enumerate(runs)], frame, _legend(runs))
             doc[str(pg["p"])] = found
         if pdf:
             pdf.close()

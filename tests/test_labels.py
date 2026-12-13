@@ -1,7 +1,7 @@
 """Code's label index (intake.labels, b/labels.json) holds the labels printed on each plan: not the labels a legend
-prints beside their explanation, and on every sheet of A3 or larger but on no page of text. The request is made as
-before. Driven through intake() on invented PDFs: an A1 sheet with a legend beside its plan, an A3 plan and an A4 page
-of text."""
+prints beside their explanation, a label printed over other text too, and on every sheet of A3 or larger but on no page
+of text. The request is made as before. Driven through intake() on invented PDFs: an A1 sheet with a legend beside its
+plan, an A1 sheet with text printed over text, an A3 plan and an A4 page of text."""
 import sys
 from pathlib import Path
 
@@ -22,14 +22,26 @@ PLAN = [(400, 800, 8, "RV1"), (700, 900, 8, "RV1"), (1000, 700, 8, "RV2"),
         (1300, 1000, 8, "RV2"), (1318, 1000, 8, "placeras vid dorren")]           # one label with a long note
 WALLS = [(250, 250, 1500, 900), (250, 650, 700, 500), (950, 250, 800, 400)]
 TEXT = ["Bilaga 4 avser ljusstyrningen", "Kablar dras i kanal KK7 och schakt S12", "Armatur Q5A placeras i vagg"]
+OVER = [(500, 500, 14, "KONTORSRUM"), (540, 498, 6, "RV4"),                    # a label printed over a room name
+        (800, 500, 8, "Matas fran C3 via K12"), (800, 495, 8, "se not 4B nedan"),    # a two-line note, set tight
+        (1100, 505, 8, "Q1"), ("white", 1098, 497, 16, 18), (1100, 500, 8, "Q2"),    # a label covered by another
+        (1300, 500, 8, "REI"), (1313.336, 500, 8, "60-M"), (1318, 504, 8, "+")]    # a tag in two parts, touched
+
+
+def draw(item) -> str:
+    """A text at (x, y, size) in Helvetica, written up the page when it has a fifth item, or ("white", x, y, w, h): a
+    white box over what is drawn before it."""
+    if item[0] == "white":
+        _, x, y, w, h = item
+        return f"1 1 1 rg {x} {y} {w} {h} re f 0 0 0 rg"
+    x, y, size, text, *up = item
+    return f"BT /F1 {size} Tf {'0 1 -1 0' if up else '1 0 0 1'} {x} {y} Tm ({text}) Tj ET"
 
 
 def pdf(size, texts, walls=()) -> bytes:
-    """A one-page PDF in Helvetica: each text at (x, y, size), written up the page when it has a fifth item, and
-    each wall a rectangle drawn as lines."""
+    """A one-page PDF: each text drawn in order, and each wall a rectangle drawn as lines."""
     w, h = size
-    content = " ".join([f"BT /F1 {s} Tf {'0 1 -1 0' if rest else '1 0 0 1'} {x} {y} Tm ({t}) Tj ET"
-                        for x, y, s, t, *rest in texts] + [f"{x} {y} {a} {b} re S" for x, y, a, b in walls])
+    content = " ".join([draw(item) for item in texts] + [f"{x} {y} {a} {b} re S" for x, y, a, b in walls])
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << /Font << /F1 4 0 R >> >> "
             "/Contents 5 0 R >>",
@@ -89,3 +101,26 @@ def test_the_request_is_made_as_before(tmp_path):
     text = tender_parts(data, tmp_path / "run" / "b" / "pages")[0][0]["text"]
     assert "--- D1 sida 1 (ritning) ---" in text and "RV1: 4 st @ " in text and "RV2: 3 st @ " in text
     assert "--- D2 sida 1 ---" in text and "etikettlista D2" not in text
+
+
+def overprint(tmp_path) -> dict:
+    return labels(read(tmp_path, {"Plan.pdf": pdf(A1, OVER, WALLS)}))["D1"]["1"]
+
+
+def test_a_label_printed_over_other_text_is_counted_where_it_stands(tmp_path):
+    index = overprint(tmp_path)
+    assert len(index["RV4"]) == 1
+    assert abs(index["RV4"][0][0] - 100 * 540 / A1[0]) < 0.2
+
+
+def test_the_lines_of_a_two_line_note_are_no_labels(tmp_path):
+    assert not {"C3", "K12", "4B"} & set(overprint(tmp_path))
+
+
+def test_a_label_another_covers_is_not_counted(tmp_path):
+    index = overprint(tmp_path)
+    assert "Q1" not in index and len(index["Q2"]) == 1
+
+
+def test_a_piece_of_a_longer_tag_is_not_counted(tmp_path):
+    assert "60-M" not in overprint(tmp_path)

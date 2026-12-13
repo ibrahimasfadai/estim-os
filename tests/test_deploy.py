@@ -186,7 +186,8 @@ def test_each_download_of_the_machine_is_checked_against_a_hash_it_holds():
 
 ZONES = ["europe-north1-a", "europe-north1-b", "europe-north1-c"]
 TOKEN = "standin-token-5b1e"
-NEW = {"made": False, "disks": {}, "used": [], "machines": {}, "full": [], "refuse": None, "token": TOKEN}
+NEW = {"made": False, "disks": {}, "used": [], "machines": {}, "full": [], "refuse": None, "outage": None,
+       "token": TOKEN}
 # As the first run left the real project on 13 Dec 2026: all but the machine, which zone a had none of.
 STUCK = NEW | {"made": True, "disks": {"europe-north1-a": ["estim-data-daily"]}, "full": ["europe-north1-a"]}
 QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - Quota 'CPUS' exceeded.  Limit: 0.0"
@@ -283,6 +284,7 @@ LOST = STUCK | {"disks": {z: ["estim-data-daily"] for z in ZONES[:2]}, "used": Z
     (STUCK | {"full": ZONES}, ZONES),
     (LOST | {"full": ZONES[1:2]}, ZONES[1:2]),
     (LOST | {"used": ZONES[:2]}, []),
+    (LOST | {"outage": "ERROR: (gcloud.compute.disks.list) Some requests did not succeed:\n - Backend Error"}, []),
 ])
 def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does_the_last_zone_it_may_go_to(
         clone, tmp_path, start, tried):
@@ -293,4 +295,4 @@ def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does
     assert set(project["disks"]) == set(start["disks"]) | set(tried)
     assert zones(calls, "compute", "ssh") + zones(calls, "compute", "scp") == []
     assert [c for c in calls if "delete" in c] == []
-    assert (start["refuse"] or "golive.sh: ") in run.stderr
+    assert (start["refuse"] or start["outage"] or "golive.sh: ") in run.stderr

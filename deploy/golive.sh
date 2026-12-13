@@ -128,10 +128,8 @@ ZONE=
 for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
 if [ -z "$ZONE" ]; then
   USED=    # the zones whose disk estim-data was attached to a machine once, so it may hold the data
-  for z in "${ZONES[@]}"; do
-    [ -z "$PRINT" ] && [ -n "$(gcloud compute disks describe estim-data --zone="$z" \
-      --format='value(lastAttachTimestamp)' "${P[@]}" 2>/dev/null)" ] && USED="${USED:+$USED }$z"
-  done
+  [ -n "$PRINT" ] || USED=$(gcloud compute disks list --format='value(name,zone.basename(),lastAttachTimestamp)' \
+    "${P[@]}" | awk '$1 == "estim-data" && $3 {printf "%s%s", s, $2; s = " "}')
   [[ $USED != *' '* ]] || die "the disk estim-data was in use in $USED, and no machine is there: keep one of them"
   for z in ${USED:-${ZONES[*]}}; do
     has gcloud compute disks describe estim-data --zone="$z" "${P[@]}" ||

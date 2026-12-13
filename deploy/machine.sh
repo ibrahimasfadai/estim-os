@@ -66,6 +66,7 @@ Unattended-Upgrade::Origins-Pattern { "origin=cloudsmith/caddy/stable"; };
 // An update keeps a config file changed here, such as the Caddyfile; without this it would not be installed at all.
 DPkg::Options { "--force-confdef"; "--force-confold"; };
 EOF
+systemctl enable --quiet apt-daily.timer apt-daily-upgrade.timer    # on in Ubuntu's image; said here, not assumed
 if [ "$(bun --version 2>/dev/null)" != "$BUN_VERSION" ]; then
   tmp=$(mktemp -d)
   curl -fsSL -o "$tmp/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION/bun-linux-x64.zip"
@@ -92,7 +93,7 @@ if [ -z "$REHEARSE" ]; then
 fi
 chown estim:estim "$DATA"
 chmod 700 "$DATA"
-for d in runs projects state backups; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
+for d in runs projects state backups tmp; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
 
 if [ -z "$REHEARSE" ]; then
   echo "3/8 The AI gateway's address and token in $DATA/.env, the token from Secret Manager."
@@ -156,6 +157,13 @@ WorkingDirectory=$DATA
 ExecStart=$CODE/.venv/bin/python -I $CODE/api/serve.py --public https://$HOST
 Restart=always
 RestartSec=2
+# It reads files strangers made with native libraries, so it writes only its data, its temporary files there too; a
+# private /tmp would go when the unit stops, under a reading that outlives it. It sees no home and gains no privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$DATA
+Environment=TMPDIR=$DATA/tmp
+ProtectHome=yes
 # A reading is a process of its own that outlives the server (api/README.md, Reading), also when the server restarts.
 KillMode=process
 
@@ -175,6 +183,13 @@ UMask=0077
 Environment=ESTIM_DATA=$DATA ESTIM_BUCKET=$BUCKET
 WorkingDirectory=$DATA
 ExecStart=$CODE/deploy/backup.sh
+# It reads files strangers made with native libraries, so it writes only its data, its temporary files there too; a
+# private /tmp would go when the unit stops, under a reading that outlives it. It sees no home and gains no privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$DATA
+Environment=TMPDIR=$DATA/tmp
+ProtectHome=yes
 EOF
 cat > /etc/systemd/system/estim-backup.timer <<'EOF'
 [Unit]

@@ -134,8 +134,8 @@ refuses a key that others can read. The key never goes into the repository, a Gi
 
 The firm opens the app on one machine in Google Cloud, in the AI gateway's project and region (`europe-north1`). There
 `api/serve.py --public` listens on 127.0.0.1:8787 as the user `estim`, which cannot write the code, and starts the
-readings; Caddy takes https on 80 and 443 with a certificate it gets by itself; the data is on a disk of its own and
-only `estim` reaches it. In Cloud Shell, signed in as an owner of the project, with the host name the firm will use:
+readings, and writes nothing but its data; Caddy takes https on 80 and 443 with a certificate it gets by itself; the
+data is on a disk of its own and only `estim` reaches it. In Cloud Shell, signed in as an owner of the project, with the host name the firm will use:
 
 ```
 git clone https://github.com/<owner>/estim-os.git && cd estim-os
@@ -147,7 +147,8 @@ deploy/golive.sh estim.example.se
 `estim-server`, which may read the secret `ai-gateway-token` (the AI gateway's caller token, copied from the AI gateway
 once) and add a file to the bucket `<project>-estim-backups`, and nothing else; that bucket, in the EU, private, each
 file deleted after 30 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
-`35.235.240.0/20`; a fixed address; the disk `estim-data`; and the machine `estim`. Then it runs `deploy/machine.sh` on
+`35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
+the machine `estim`. Then it runs `deploy/machine.sh` on
 the machine, which installs the commit it is run from, and prints the address. Point the host name at it with an A
 record; once the name resolves, Caddy gets the certificate. Run it again from a newer clone to move the machine to that
 commit. It backs up first, and while a reading runs it changes nothing and says so. It stops the server only to move
@@ -162,7 +163,11 @@ sudo estim user add <email> "<name>"
 ```
 
 Every day, and before each deploy, `estim-backup.timer` runs `deploy/backup.sh`: a backup in `/srv/estim/backups` and a
-copy in the bucket, each deleted after 30 days. To restore one from the bucket, in Cloud Shell and then on the machine:
+copy in the bucket, each deleted after 30 days. The bucket's copy brings back `estim.db` as it was that day, the accounts
+and every change the estimators made, for 30 days and even with the machine and its disk gone, but not the uploaded
+tenders or their readings. The disk's snapshot brings back the whole disk as it was that night, the tenders, the
+readings and `estim.db` together, for 14 days: make a disk from it (`gcloud compute disks create`, `--source-snapshot`)
+and put it in place of `estim-data`. To restore `estim.db` from the bucket, in Cloud Shell and then on the machine:
 
 ```
 gcloud storage cp gs://<project>-estim-backups/estim-<time>.db .

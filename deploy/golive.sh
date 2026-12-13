@@ -24,10 +24,19 @@ MACHINE=e2-standard-2
 IAP=35.235.240.0/20    # the addresses Google's IAP connects from, so SSH comes only through gcloud compute ssh
 COMMIT=$(git rev-parse HEAD)
 
-run() {    # prints the command with --print, else runs it
-  if [ -n "$PRINT" ]; then printf '%q ' "$@" | sed 's/ $//'; echo; else "$@"; fi
+run() {    # prints the words with --print, else runs them; a word | joins two commands into a pipeline
+  local w i line=
+  if [ -n "$PRINT" ]; then
+    for w in "$@"; do if [ "$w" = '|' ]; then line+='| '; else line+="$(printf '%q' "$w") "; fi; done
+    echo "${line% }"
+    return
+  fi
+  for ((i = 1; i <= $#; i++)); do
+    if [ "${!i}" = '|' ]; then "${@:1:i-1}" | run "${@:i+1}"; return; fi
+  done
+  "$@"
 }
-quiet() { if [ -n "$PRINT" ]; then run "$@"; else "$@" >/dev/null; fi; }
+quiet() { if [ -n "$PRINT" ]; then run "$@"; else run "$@" >/dev/null; fi; }
 has() { [ -z "$PRINT" ] && "$@" >/dev/null 2>&1; }    # with --print nothing exists
 
 if [ -n "$PRINT" ]; then
@@ -62,26 +71,17 @@ echo "3/8 The backups' store: the bucket $BUCKET in the EU, private, each backup
 has gcloud storage buckets describe "gs://$BUCKET" "${P[@]}" ||
   quiet gcloud storage buckets create "gs://$BUCKET" --location=EU --uniform-bucket-level-access \
     --public-access-prevention "${P[@]}"
-RULE=$(mktemp)
-trap 'rm -f "$RULE"' EXIT
-echo '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}' > "$RULE"
-quiet gcloud storage buckets update "gs://$BUCKET" --lifecycle-file="$RULE" --uniform-bucket-level-access \
-  --public-access-prevention --clear-soft-delete "${P[@]}"
+quiet gcloud storage buckets update "gs://$BUCKET" --lifecycle-file=deploy/backup-lifecycle.json \
+  --uniform-bucket-level-access --public-access-prevention --clear-soft-delete "${P[@]}"
 quiet gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
   --role=roles/storage.objectCreator "${P[@]}"
 
 echo "4/8 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
-TOKEN_OF='import json, sys
-env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]
-print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
-if [ -n "$PRINT" ]; then
-  echo "$(run gcloud run services describe ai-gateway --region="$REGION" --format=json "${P[@]}") |" \
-    "$(run python3 -c "$TOKEN_OF") |" \
-    "$(run gcloud secrets create "$SECRET" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}")"
-elif ! has gcloud secrets describe "$SECRET" "${P[@]}"; then
-  gcloud run services describe ai-gateway --region="$REGION" --format=json "${P[@]}" | python3 -c "$TOKEN_OF" |
-    gcloud secrets create "$SECRET" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
-fi
+TOKEN_OF='import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '\
+'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
+has gcloud secrets describe "$SECRET" "${P[@]}" ||
+  quiet gcloud run services describe ai-gateway --region="$REGION" --format=json "${P[@]}" '|' python3 -c "$TOKEN_OF" \
+    '|' gcloud secrets create "$SECRET" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
 quiet gcloud secrets add-iam-policy-binding "$SECRET" --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor "${P[@]}"
 
@@ -97,11 +97,16 @@ has gcloud compute firewall-rules describe estim-ssh-iap "${P[@]}" ||
   quiet gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW \
     --rules=tcp:22 --source-ranges="$IAP" "${P[@]}"
 
-echo "6/8 The fixed outside address estim, and the data disk estim-data."
+echo "6/8 The fixed outside address estim, and the data disk estim-data with a snapshot each day, kept 14 days."
 has gcloud compute addresses describe estim --region="$REGION" "${P[@]}" ||
   quiet gcloud compute addresses create estim --region="$REGION" "${P[@]}"
+has gcloud compute resource-policies describe estim-data-daily --region="$REGION" "${P[@]}" ||
+  quiet gcloud compute resource-policies create snapshot-schedule estim-data-daily --region="$REGION" \
+    --daily-schedule --start-time=02:00 --max-retention-days=14 --storage-location="$REGION" \
+    --on-source-disk-delete=keep-auto-snapshots "${P[@]}"
 has gcloud compute disks describe estim-data --zone="$ZONE" "${P[@]}" ||
-  quiet gcloud compute disks create estim-data --zone="$ZONE" --size=50GB --type=pd-balanced "${P[@]}"
+  quiet gcloud compute disks create estim-data --zone="$ZONE" --size=50GB --type=pd-balanced \
+    --resource-policies=estim-data-daily "${P[@]}"
 if [ -n "$PRINT" ]; then
   ADDRESS=ADDRESS
 else
@@ -122,7 +127,7 @@ if [ -z "$PRINT" ]; then
 fi
 run gcloud compute scp deploy/machine.sh estim:estim-machine.sh "${SSH[@]}"
 run gcloud compute ssh estim "${SSH[@]}" \
-  --command="sudo bash estim-machine.sh $HOST $COMMIT $REPO $BUCKET $GATEWAY"
+  --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
 
 echo "Done. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a certificate for it by itself"
 echo "and https://$HOST answers. Then make the accounts as README, Deploy, says."

@@ -88,6 +88,33 @@ ok "the service user cannot write the code"
 ok "only the service user reaches $DATA"
 
 pid=$(systemctl show -p MainPID --value estim)
+inside() { nsenter --target "$pid" --mount --setuid "$(id -u estim)" --setgid "$(id -g estim)" -- "$@"; }    # its view
+inside sh -c ": > $DATA/tmp/sandbox && rm $DATA/tmp/sandbox" || fail "the server cannot write its own data"
+for d in /tmp /var/tmp /run/lock; do
+  as_estim sh -c ": > $d/estim-sandbox && rm $d/estim-sandbox" || fail "estim cannot write $d even outside the server"
+  ! inside sh -c ": > $d/estim-sandbox" 2>/dev/null || fail "the server can write $d, outside its data"
+done
+! inside ls /home >/dev/null 2>&1 || fail "the server sees /home"
+grep -q '^NoNewPrivs:[[:space:]]*1$' "/proc/$pid/status" || fail "the server may gain privileges"
+ok "the server writes only its data, not /tmp, /var/tmp or /run/lock as estim can outside it; it sees no home and \
+gains no privileges"
+
+settings=$(apt-config dump)
+for want in 'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";' \
+  'Unattended-Upgrade::Origins-Pattern:: "origin=cloudsmith/caddy/stable";' 'DPkg::Options:: "--force-confold";'; do
+  grep -qixF "$want" <<< "$settings" || fail "apt's settings lack $want"
+done
+said=$(unattended-upgrade --dry-run --debug 2>&1) || true
+origins=$(grep -m1 'Allowed origins are:' <<< "$said") ||
+  fail "unattended-upgrade names no origins: $(tail -3 <<< "$said")"
+codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+[[ $origins == *"$codename-security"* && $origins == *origin=cloudsmith/caddy/stable* ]] ||
+  fail "unattended-upgrade does not take Ubuntu's security updates and Caddy's: $origins"
+[ "$(systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer | sort -u)" = enabled ] ||
+  fail "apt's daily timers are not enabled"
+ok "security updates are on: apt's daily timers are enabled, and unattended-upgrade takes Ubuntu's and Caddy's"
+
+pid=$(systemctl show -p MainPID --value estim)
 kill -KILL "$pid"
 sleep 3
 ready

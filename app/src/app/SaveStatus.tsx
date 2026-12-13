@@ -1,17 +1,16 @@
-// With the backend: whether the estimator's changes are stored, and once, the name they are stored under.
-import { useState } from 'react'
+// With the backend: whether the estimator's changes are stored.
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { runOf } from '../projects'
-import { discardReplaced, useSync } from '../state/sync'
+import { discardReplaced, mine, useSync } from '../state/sync'
+import { useMe } from './me'
 
 const changes = (n: number) => `${n} ${n === 1 ? 'ändring' : 'ändringar'}`
 
 export function SaveStatus() {
-  const outbox = useSync((s) => s.outbox)
+  const me = useMe((s) => s.me?.email)
+  const outbox = mine(useSync((s) => s.outbox), me)
   const failing = useSync((s) => s.failing)
-  const who = useSync((s) => s.who)
   const saved = useSync((s) => s.saved)
-  const [name, setName] = useState('')
   const replaced = outbox.filter((x) => x.replaced)
   const waiting = outbox.length - replaced.length
   const onOldRun = replaced.some((x) => x.change.run_id === runOf(x.slug))
@@ -20,13 +19,6 @@ export function SaveStatus() {
   const link = { color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3, fontSize: 13 } as const
   return (
     <>
-      {who == null && (
-        <form onSubmit={(e) => { e.preventDefault(); useSync.setState({ who: name.trim() }) }} style={line} title="Sparas med varje ändring du gör. Kan lämnas tomt.">
-          <label htmlFor="who">Ditt namn</label>
-          <input id="who" className="in" value={name} onChange={(e) => setName(e.target.value)} style={{ height: 32, width: 140, fontSize: 13.5 }} />
-          <button className="btn" type="submit" style={{ height: 32, padding: '0 12px', fontSize: 13 }}>OK</button>
-        </form>
-      )}
       <span role="status" data-testid="save-status" style={line}>
         {replaced.length > 0 ? (
           <>

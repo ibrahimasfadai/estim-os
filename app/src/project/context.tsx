@@ -8,7 +8,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useSearchParams } from 'react-router'
 import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import { API, asset, loadBundle, loadManifest } from '../projects'
+import { API, api, asset, loadBundle, loadManifest } from '../projects'
 import type { FileCheck } from '../app/reading'
 import { computeCalc } from '../lib/calc'
 import { distinct } from '../lib/refs'
@@ -72,14 +72,14 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
   useEffect(() => {
     let live = true
     setB(null); setM(null); setFiles(null); setSym({})
-    const check = API ? fetch(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null)).catch(() => null) : null
+    const check = API ? api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null)).catch(() => null) : null
     // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
     Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null, check]).then(async ([bb, mm, server, ff]) => {
       if (!live) return
       if (server) useStore.getState().setServer(id, server)
       setB(bb); setM(mm); setFiles(ff)
       const entries = await Promise.all(Object.entries(mm.docs).filter(([, d]) => d.sym).map(async ([doc]) => {
-        try { return [doc, (await (await fetch(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
+        try { return [doc, (await (await api(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
       }))
       if (live) setSym(Object.fromEntries(entries.filter(Boolean) as (readonly [string, SymFile])[]))
     })

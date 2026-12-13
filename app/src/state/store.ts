@@ -8,6 +8,7 @@ import { persist } from 'zustand/middleware'
 import type { CheckItem, ProjectId } from '../types/bundle'
 import { API } from '../projects'
 import { record, type Synced } from './sync'
+import { useMe } from '../app/me'
 
 export interface ProjState {
   overrides: Record<string, { q?: number; t?: number }>   // per post nr (t = rate for % posts)
@@ -21,6 +22,7 @@ export interface ProjState {
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
+  by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> name of who set it last
 }
 /** Something the estimator says the result misses, and the document and page it was reported from. */
 export interface Missing { text: string; d?: string; p?: number }
@@ -35,8 +37,8 @@ interface Store {
   addProject(id: ProjectId): void
   removeProject(id: ProjectId): void
   patch(id: ProjectId, fn: (s: ProjState) => void): void
-  /** The synced fields as the backend has them; pl and ex stay as they are here. Sends nothing. */
-  setServer(id: ProjectId, st: Pick<ProjState, Synced>): void
+  /** The synced fields, and who set them, as the backend has them; pl and ex stay as they are here. Sends nothing. */
+  setServer(id: ProjectId, st: Pick<ProjState, Synced | 'by'>): void
   setUi(p: Partial<Store['ui']>): void
   reset(): void
 }
@@ -72,6 +74,9 @@ export const useStore = create<Store>()(persist((set, get) => ({
 export const useProj = (id: ProjectId): ProjState => useStore((s) => s.proj[id]) ?? EMPTY
 const EMPTY = emptyProj()
 
+/** Forget what this browser holds of projects, as when no one is logged in. Changes that wait to be sent stay (sync.ts). */
+export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
+
 /** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
 export function installReset(go: (path: string) => void) {
   const doReset = () => { useStore.getState().reset(); localStorage.removeItem(KEY); go('/') }
@@ -98,4 +103,9 @@ export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s
 /** Keep a report of something missing under a new id. */
 export const reportMissing = (id: ProjectId, m: Missing) => P(id, (s) => { s.missing = { ...s.missing, [crypto.randomUUID()]: m } })
 /** Sign a requirement row off, or undo its sign-off with null. */
-export const signOff = (id: ProjectId, krav: string, v: Signoff | null) => P(id, (s) => { s.signoff ??= {}; if (v) s.signoff[krav] = v; else delete s.signoff[krav] })
+export const signOff = (id: ProjectId, krav: string, v: Signoff | null) => P(id, (s) => {
+  s.signoff ??= {}
+  if (v) s.signoff[krav] = v; else delete s.signoff[krav]
+  const me = useMe.getState().me
+  if (me) s.by = { ...s.by, signoff: { ...s.by?.signoff, [krav]: me.name } }
+})

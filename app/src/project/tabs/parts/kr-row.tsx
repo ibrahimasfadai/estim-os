@@ -64,6 +64,7 @@ const Fact = ({ label, children }: { label: string; children: React.ReactNode })
 function SignOff({ k }: { k: Krav }) {
   const { id, st } = useProject()
   const v = st.signoff?.[k.id]
+  const by = st.by?.signoff?.[k.id]
   const [writing, setWriting] = useState(false)
   const [text, setText] = useState('')
   const set = (x: Signoff | null) => { signOff(id, k.id, x); setWriting(false); setText('') }
@@ -75,6 +76,7 @@ function SignOff({ k }: { k: Krav }) {
         <StatusGlyph kind={v.ok ? 'check' : 'x'} />
         <span style={{ fontWeight: 500, flex: 'none' }}>{v.ok ? 'Stämmer' : 'Stämmer inte'}</span>
         {!v.ok && <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{v.text}</span>}
+        {by && <span data-testid={`signoff-by-${k.id}`} style={{ ...quiet, flex: 'none' }}>{by}</span>}
         <button className="b" onClick={() => set(null)} style={{ marginLeft: 'auto', fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3 }}>Ångra</button>
       </div>
     )

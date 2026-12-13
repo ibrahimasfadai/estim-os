@@ -1,8 +1,12 @@
-"""Serve each project's pinned run to the app and keep the estimator's changes (see api/README.md).
+"""Serve each project's pinned run and the app to the firm's named accounts and keep the estimator's changes (see
+api/README.md). Every route in ROUTES answers 401 without a session but the ones in OPEN.
 
-Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--state state] [--port 8787]
-     [--host 127.0.0.1]
+Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--state state] [--app app/dist]
+     [--port 8787] [--host 127.0.0.1]
      .venv/bin/python -I api/serve.py pin <slug> <run_id>
+     .venv/bin/python -I api/serve.py user add <email> <name> [--url http://127.0.0.1:8787]
+     .venv/bin/python -I api/serve.py user remove <email>
+     .venv/bin/python -I api/serve.py routes
 """
 import argparse
 import json
@@ -10,6 +14,8 @@ import mimetypes
 import os
 import re
 import sys
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -18,89 +24,209 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from api import reading  # noqa: E402
-from api.store import Invalid, Stale, Store, fold  # noqa: E402
+from api.accounts import LINK_TTL, SESSION_TTL, Accounts, Throttled  # noqa: E402
+from api.store import Invalid, Stale, Store, authors, fold  # noqa: E402
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
+COOKIE = "estim_session"
 
 
 class Server(ThreadingHTTPServer):
+    # connections the kernel holds until the server takes them. With socketserver's 5, Linux reset part of a burst of 16
+    # (its SYN cookies failed), as twenty people opening a project at once would be. The kernel caps it at somaxconn.
+    request_queue_size = 1024
     store: Store
+    accounts: Accounts
     projects: Path
+    app: Path
     loopback: bool
 
 
 class Handler(BaseHTTPRequestHandler):
     server: Server
+    who: dict
+    query: dict[str, list[str]]
 
-    def send(self, status: int, body: bytes, ctype="application/json; charset=utf-8", headers=()):
+    def send(self, status: int, body: bytes, ctype="application/json; charset=utf-8", headers=(), kept=False):
+        """Every reply is read only as its Content-Type and shown in no other site's frame; none but the app's own files
+        (kept) may be kept by a browser or a proxy, so nothing of a project is given to the next person on the way."""
         self.send_response(status)
-        for k, v in [("Content-Type", ctype), ("Content-Length", str(len(body))), *headers]:
+        always = [("Content-Type", ctype), ("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
+                  ("Content-Security-Policy", "frame-ancestors 'none'")]
+        for k, v in [*always, *([] if kept else [("Cache-Control", "no-store")]), *headers]:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
-    def reply(self, status: int, obj):
-        self.send(status, json.dumps(obj, ensure_ascii=False).encode())
+    def reply(self, status: int, obj, headers=()):
+        self.send(status, json.dumps(obj, ensure_ascii=False).encode(), headers=headers)
 
-    def end_headers(self):
-        if re.fullmatch("http://" + LOCAL, origin := self.headers.get("Origin", "")):
-            for k, v in [("Allow-Origin", origin), ("Allow-Methods", "GET, POST, OPTIONS"),
-                         ("Allow-Headers", "Content-Type"), ("Expose-Headers", "X-Run-Id")]:
-                self.send_header("Access-Control-" + k, v)
-        self.send_header("Vary", "Origin")
-        super().end_headers()
-
-    def do_OPTIONS(self):
-        self.send(204, b"")
-
-    def do_GET(self):
-        origin, method = self.headers.get("Origin"), self.command
-        if self.server.loopback and not re.fullmatch(LOCAL, self.headers.get("Host", "")):
+    def dispatch(self):
+        """The one way into a route: a request without a session gets 401 unless its route is in OPEN, and a request
+        that changes anything is refused unless the app's own page sent it."""
+        url, host = urlsplit(self.path), self.headers.get("Host", "")
+        if self.server.loopback and not re.fullmatch(LOCAL, host):
             return self.reply(403, {"error": "this server answers only to localhost and 127.0.0.1"})
-        if method == "POST" and origin and not re.fullmatch("http://" + LOCAL, origin):
-            return self.reply(403, {"error": f"origin {origin} may not write"})
-        store, url = self.server.store, urlsplit(self.path)
-        match method, [unquote(p) for p in url.path.split("/")[1:]]:
-            case "GET", ["api", "projects"]:
-                done = [{**p, "name": p["name"] or reading.name(self.server.projects, p["id"])}
-                        for p in store.projects()]
-                self.reply(200, reading.unfinished(store.runs, self.server.projects, {p["id"] for p in done}) + done)
-            case "GET", ["api", "changes"]:
-                slug = parse_qs(url.query).get("slug", [None])[0]
-                lines = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in store.changes(slug))
-                self.send(200, lines.encode(), "application/x-ndjson; charset=utf-8")
-            case "GET", ["api", "projects", slug]:
-                if run := self.pinned(slug):
-                    self.send(200, (store.runs / slug / run / "bundle.json").read_bytes(), headers=[("X-Run-Id", run)])
-            case "POST", ["api", "projects", slug]:
-                n = self.headers.get("Content-Length", "")
-                self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
-                    self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""),
-                    int(n) if n.isdigit() else None, self.rfile, parse_qs(url.query).get("name", [""])[0])})
-            case "GET", ["api", "projects", slug, "runs", run_id]:
-                if run := self.run(slug, run_id):
-                    self.reply(200, reading.status(run))
-            case "POST", ["api", "projects", slug, "runs", run_id, "cancel"]:
-                if run := self.run(slug, run_id):
-                    self.answer(202, lambda: reading.cancel(run) or {"run_id": run_id})
-            case "POST", ["api", "projects", slug, "runs", run_id, "retry"]:
-                if run := self.run(slug, run_id):
-                    self.answer(202, lambda: reading.retry(self.server.projects, store.runs, run) or {"run_id": run_id})
-            case "GET", ["api", "projects", slug, "labels"]:
-                if run := self.pinned(slug):
-                    self.reply(200, labels(store.runs / slug / run))
-            case "GET", ["api", "projects", slug, "state"]:
-                if run := self.pinned(slug):
-                    self.reply(200, {"run_id": run, "state": fold(store.changes(slug, run))})
-            case "POST", ["api", "projects", slug, "changes"]:
-                if run := self.pinned(slug):
-                    self.add(slug, run)
-            case "GET", ["b", slug, *rest] if rest:
-                if run := self.pinned(slug):
-                    self.asset((store.runs / slug / run / "b").resolve(), rest)
-            case _:
-                self.reply(404, {"error": f"no route {method} {url.path}"})
+        found = route(self.command, [unquote(p) for p in url.path.split("/")[1:]])
+        who = self.server.accounts.session(cookie(self.headers.get("Cookie", "")))
+        if who is None and not (found and (self.command, found[0]) in OPEN):
+            return self.reply(401, {"error": "log in first"})
+        origin = urlsplit(self.headers.get("Origin", "")).netloc
+        if self.command not in ("GET", "HEAD") and not (host and origin == host):
+            return self.reply(403, {"error": "a change is taken only from the app's own page"})
+        if found is None:
+            return self.reply(404, {"error": f"no route {self.command} {url.path}"})
+        self.who, self.query = who or {}, parse_qs(url.query)
+        found[1](self, **found[2])
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = dispatch
+
+    def length(self) -> int | None:
+        """The body's length in bytes, None when the request does not give it. Raises Refused for a length that is not a
+        whole number of bytes, which would leave the request unread or unanswered."""
+        n = self.headers.get("Content-Length")
+        if n is not None and not (n.isascii() and n.isdigit()):
+            raise reading.Refused(400, "Content-Length is not a number of bytes")
+        return None if n is None else int(n)
+
+    def body(self):
+        n = self.length() or 0
+        if n > MAX_BODY:
+            raise reading.Refused(413, f"body over {MAX_BODY} bytes")
+        try:
+            return json.loads(self.rfile.read(n))
+        except ValueError:
+            raise reading.Refused(400, "the body is not JSON") from None
+
+    def fields(self, *names: str) -> list[str]:
+        """The named string fields of a JSON object body. Raises Refused."""
+        b = self.body()
+        if not (isinstance(b, dict) and all(isinstance(b.get(n), str) for n in names)):
+            raise reading.Refused(400, f"expected a JSON object with {', '.join(names)}")
+        return [b[n] for n in names]
+
+    def answer(self, status: int, do):
+        """Reply status with what do returns, or the status and words it was refused with."""
+        try:
+            self.reply(status, do())
+        except reading.Refused as e:
+            self.reply(e.status, {"error": str(e)})
+
+    def start(self, made: tuple[str, dict]):
+        token, person = made
+        secure = "" if re.fullmatch(LOCAL, self.headers.get("Host", "")) else "; Secure"
+        self.reply(200, person, [("Set-Cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
+                                                f"Max-Age={SESSION_TTL}{secure}")])
+
+    def login(self):
+        try:
+            email, password = self.fields("email", "password")
+            made = self.server.accounts.login(email, password, self.client_address[0])
+        except reading.Refused as e:
+            return self.reply(e.status, {"error": str(e)})
+        except Throttled:
+            return self.reply(429, {"error": "too many wrong passwords; wait a quarter of an hour"})
+        except ValueError as e:
+            return self.reply(400, {"error": str(e)})
+        if made is None:
+            return self.reply(401, {"error": "wrong email or password"})
+        self.start(made)
+
+    def password(self):
+        try:
+            token, password = self.fields("token", "password")
+            made = self.server.accounts.set_password(token, password)
+        except reading.Refused as e:
+            return self.reply(e.status, {"error": str(e)})
+        except ValueError as e:
+            return self.reply(400, {"error": str(e)})
+        if made is None:
+            return self.reply(410, {"error": "this link is spent or past its time; ask for a new one"})
+        self.start(made)
+
+    def logout(self):
+        self.server.accounts.end(cookie(self.headers.get("Cookie", "")))
+        self.send(204, b"", headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")])
+
+    def me(self):
+        self.reply(200, self.who)
+
+    def projects(self):
+        store = self.server.store
+        done = [{**p, "name": p["name"] or reading.name(self.server.projects, p["id"])} for p in store.projects()]
+        self.reply(200, reading.unfinished(store.runs, self.server.projects, {p["id"] for p in done}) + done)
+
+    def changes(self):
+        cs = self.server.store.changes(self.query.get("slug", [None])[0])
+        self.send(200, "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cs).encode(),
+                  "application/x-ndjson; charset=utf-8")
+
+    def bundle(self, slug: str):
+        if run := self.pinned(slug):
+            bundle = (self.server.store.runs / slug / run / "bundle.json").read_bytes()
+            self.send(200, bundle, headers=[("X-Run-Id", run)])
+
+    def upload(self, slug: str):
+        store = self.server.store
+        self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
+            self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""), self.length(), self.rfile,
+            self.query.get("name", [""])[0], self.who["email"])})
+
+    def status(self, slug: str, run_id: str):
+        if run := self.run(slug, run_id):
+            self.reply(200, reading.status(run))
+
+    def cancel(self, slug: str, run_id: str):
+        if run := self.run(slug, run_id):
+            self.answer(202, lambda: reading.cancel(run) or {"run_id": run_id})
+
+    def retry(self, slug: str, run_id: str):
+        if run := self.run(slug, run_id):
+            self.answer(202, lambda: reading.retry(self.server.projects, self.server.store.runs, run)
+                        or {"run_id": run_id})
+
+    def labels(self, slug: str):
+        if run := self.pinned(slug):
+            self.reply(200, label_index(self.server.store.runs / slug / run))
+
+    def state(self, slug: str):
+        if run := self.pinned(slug):
+            cs, names = self.server.store.changes(slug, run), self.server.accounts.names()
+            by = {f: {k: names.get(w, w) for k, w in d.items()} for f, d in authors(cs).items()}
+            self.reply(200, {"run_id": run, "state": fold(cs), "by": by})
+
+    def add(self, slug: str):
+        if not (run := self.pinned(slug)):
+            return
+        try:
+            change, created = self.server.store.add(slug, run, self.body(), self.who["email"])
+        except reading.Refused as e:
+            return self.reply(e.status, {"error": str(e)})
+        except Stale as e:
+            return self.reply(409, {"error": f"this change was made on another run; {e}", "run_id": e.pinned})
+        except ValueError as e:
+            return self.reply(400, {"error": str(e)})
+        self.reply(201 if created else 200, change)
+
+    def asset(self, slug: str, path: list[str]):
+        if run := self.pinned(slug):
+            self.file((self.server.store.runs / slug / run / "b").resolve(), path, None, kept=False)
+
+    def app(self, path: list[str]):
+        """A file of the built app, or its index.html for any other path, which the app's router reads."""
+        self.file(self.server.app.resolve(), path, "index.html", kept=True)
+
+    def file(self, base: Path, parts: list[str], otherwise: str | None, kept: bool):
+        path = base.joinpath(*parts).resolve()
+        if not path.is_relative_to(base):
+            return self.reply(403, {"error": "path leaves its folder"})
+        if not path.is_file() and otherwise:
+            path = base / otherwise
+        if not path.is_file():
+            return self.reply(404, {"error": "no such file"})
+        self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream", kept=kept)
 
     def pinned(self, slug: str) -> str | None:
         if not (run := self.server.store.pinned(slug)):
@@ -112,37 +238,64 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": f"no run {slug}/{run_id}"})
         return run
 
-    def answer(self, status: int, do):
-        """Reply status with what do returns, or the status and words it was refused with."""
-        try:
-            self.reply(status, do())
-        except reading.Refused as e:
-            self.reply(e.status, {"error": str(e)})
 
-    def add(self, slug: str, run: str):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_BODY:
-            return self.reply(413, {"error": f"body over {MAX_BODY} bytes"})
-        try:
-            change, created = self.server.store.add(slug, run, json.loads(self.rfile.read(n)))
-        except Stale as e:
-            return self.reply(409, {"error": f"this change was made on another run; {e}", "run_id": e.pinned})
-        except ValueError as e:
-            return self.reply(400, {"error": str(e)})
-        self.reply(201 if created else 200, change)
-
-    def asset(self, base: Path, parts: list[str]):
-        path = base.joinpath(*parts).resolve()
-        if not path.is_relative_to(base):
-            return self.reply(403, {"error": "path leaves the run's b/ folder"})
-        if not path.is_file():
-            return self.reply(404, {"error": "no such file"})
-        self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
-
-    do_POST = do_GET
+# Every route the server has, tried in order. <name> takes one path segment, <*name> the rest of the path.
+ROUTES = [
+    ("POST", "/api/login", Handler.login),
+    ("POST", "/api/password", Handler.password),
+    ("POST", "/api/logout", Handler.logout),
+    ("GET", "/api/me", Handler.me),
+    ("GET", "/api/projects", Handler.projects),
+    ("GET", "/api/changes", Handler.changes),
+    ("GET", "/api/projects/<slug>", Handler.bundle),
+    ("POST", "/api/projects/<slug>", Handler.upload),
+    ("GET", "/api/projects/<slug>/runs/<run_id>", Handler.status),
+    ("POST", "/api/projects/<slug>/runs/<run_id>/cancel", Handler.cancel),
+    ("POST", "/api/projects/<slug>/runs/<run_id>/retry", Handler.retry),
+    ("GET", "/api/projects/<slug>/labels", Handler.labels),
+    ("GET", "/api/projects/<slug>/state", Handler.state),
+    ("POST", "/api/projects/<slug>/changes", Handler.add),
+    ("GET", "/b/<slug>/<*path>", Handler.asset),
+    ("GET", "/<*path>", Handler.app),
+]
+# The routes a browser with no session needs: the app's own files, and the two that start a session.
+OPEN = {("POST", "/api/login"), ("POST", "/api/password"), ("GET", "/<*path>")}
+# The first segments the API uses; the app's files are every other path.
+API_ROOTS = {p.split("/")[1] for _, p, _ in ROUTES if not p.startswith("/<")}
 
 
-def labels(run: Path) -> dict:
+def route(method: str, parts: list[str]) -> tuple[str, Callable[..., None], dict] | None:
+    """(pattern, handler, values of its placeholders) of the first route that takes the request, or None."""
+    for m, pattern, fn in ROUTES:
+        if m == method and (values := fit(pattern.split("/")[1:], parts)) is not None:
+            return pattern, fn, values
+    return None
+
+
+def fit(want: list[str], parts: list[str]) -> dict | None:
+    values: dict = {}
+    for i, w in enumerate(want):
+        if w.startswith("<*"):
+            if len(parts) <= i or (i == 0 and parts[0] in API_ROOTS):
+                return None
+            values[w[2:-1]] = parts[i:]
+            return values
+        if i >= len(parts) or not parts[i] or (not w.startswith("<") and w != parts[i]):
+            return None
+        if w.startswith("<"):
+            values[w[1:-1]] = parts[i]
+    return values if len(parts) == len(want) else None
+
+
+def cookie(header: str) -> str | None:
+    for part in header.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == COOKIE:
+            return v
+    return None
+
+
+def label_index(run: Path) -> dict:
     """The label index the run's result was built with, {doc: {page: {label: [[x, y], ...]}}}: b/labels.json, code's
     index of each page of A3 or larger without its legend's rows. A result built before it was built with the labels
     intake stored for each drawing page, legend and all. A page whose text is drawn as curves has no label."""
@@ -156,39 +309,69 @@ def labels(run: Path) -> dict:
     return out
 
 
-def server(store: Store, projects: Path, host="127.0.0.1", port=0) -> Server:
+def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist") -> Server:
     srv = Server((host, port), Handler)
-    srv.store, srv.projects, srv.loopback = store, projects, host in ("127.0.0.1", "localhost")
+    srv.store, srv.accounts, srv.projects, srv.app = store, Accounts(store.db), projects, app
+    srv.loopback = host in ("127.0.0.1", "localhost")
     return srv
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id>: show that run for the project from now on")
+    ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id> | user add <email> <name> | user remove <email> | "
+                    "routes")
     data = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
     ap.add_argument("--runs", type=Path, default=data / "runs")
     ap.add_argument("--projects", type=Path, default=data / "projects", help="an upload's tender goes to "
                     "<projects>/<slug>/tender/")
-    ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db, the log of changes")
+    ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db: the changes and the accounts")
+    ap.add_argument("--app", type=Path, default=ROOT / "app" / "dist", help="the built app, served at every path "
+                    "outside /api/ and /b/")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--url", help="where the app is opened, for the link `user add` prints (default "
+                    "http://127.0.0.1:<port>)")
     a = ap.parse_intermixed_args(argv)
+    match a.cmd:
+        case ["routes"]:
+            for method, pattern, _ in ROUTES:
+                print(method, pattern, "open" if (method, pattern) in OPEN else "session")
+            return
+        case ["user", "add", email, name]:
+            a.state.mkdir(parents=True, exist_ok=True)
+            try:
+                token = Accounts(a.state / "estim.db").add(email, name)
+            except ValueError as e:
+                raise SystemExit(f"refused: {e}") from None
+            until = (datetime.now(UTC) + timedelta(seconds=LINK_TTL)).strftime("%Y-%m-%d %H:%M UTC")
+            url = (a.url or f"http://127.0.0.1:{a.port}").rstrip("/")
+            print(f"{email.strip().lower()} sets a password once, before {until}, at\n{url}/losenord#{token}")
+            return
+        case ["user", "remove", email]:
+            a.state.mkdir(parents=True, exist_ok=True)
+            if not Accounts(a.state / "estim.db").remove(email):
+                raise SystemExit(f"refused: no account {email}")
+            print(f"{email}: removed, and logged out everywhere")
+            return
+        case ["pin", slug, run_id]:
+            if not a.runs.is_dir():
+                ap.error(f"no runs folder {a.runs}")
+            try:
+                old = Store(a.runs, a.state).pin(slug, run_id)
+            except Invalid as e:
+                raise SystemExit(f"refused: {e}") from None
+            print(f"{slug}: {old} -> {run_id}")
+            return
+        case [_, *_]:
+            ap.error("the commands are: pin <slug> <run_id>, user add <email> <name>, user remove <email>, routes")
     if not a.runs.is_dir():
         ap.error(f"no runs folder {a.runs}")
     store = Store(a.runs, a.state)
-    if a.cmd:
-        if len(a.cmd) != 3 or a.cmd[0] != "pin":
-            ap.error("the only command is: pin <slug> <run_id>")
-        try:
-            old = store.pin(*a.cmd[1:])
-        except Invalid as e:
-            raise SystemExit(f"refused: {e}") from None
-        print(f"{a.cmd[1]}: {old} -> {a.cmd[2]}")
-        return
-    srv = server(store, a.projects, a.host, a.port)
+    srv = server(store, a.projects, a.host, a.port, a.app)
     if not srv.loopback:
-        print(f"warning: {a.host} serves firm data to anyone who reaches this port, without login", file=sys.stderr)
-    print(f"serving {a.runs} on http://{a.host}:{srv.server_address[1]}, changes in {store.db}", flush=True)
+        print(f"note: the session cookie is Secure on {a.host}, so log-in works only behind https", file=sys.stderr)
+    print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}, "
+          f"changes and accounts in {store.db}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -1,6 +1,5 @@
 """The server keeps every change in its run's log and folds it into the app's ProjState. Driven over real HTTP against
-a small runs folder in a temp dir."""
-import http.client
+a small runs folder in a temp dir, logged in as an invented account."""
 import json
 import sys
 import threading
@@ -11,6 +10,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from client import logged_in  # noqa: E402
+
 from api import serve  # noqa: E402
 from api.store import Store  # noqa: E402
 from pipeline import save  # noqa: E402
@@ -26,18 +27,10 @@ EMPTY = {"overrides": {}, "settings": {}, "reviewed": {}, "pageReviewed": {}, "a
          "checklist": {}, "notes": {}, "missing": {}, "signoff": {}}
 
 
-def start(root: Path):
+def start(root: Path, email: str = "testa@example.com"):
     srv = serve.server(Store(root / "runs", root / "state"), root / "projects")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-
-    def api(method, path, body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
-        conn.request(method, path, None if body is None else json.dumps(body))
-        r = conn.getresponse()
-        data = r.read()
-        conn.close()
-        return r.status, r.headers, data
-    return srv, api
+    return srv, logged_in(srv, email)[0]
 
 
 @pytest.fixture
@@ -70,17 +63,18 @@ def test_state_folds_the_log_like_the_app_store(api, tmp_path):
     for c in [change("override", "1.1", {"q": 12}), change("override", "1.1", {"t": 2.5}),
               change("override", "1.1", {"q": None}), change("override", "1.2", {"q": 3}),
               change("override", "1.2", None), change("reviewed", "1", "2026-12-10T10:00:00Z"),
-              change("anbud", "f1", "12"), change("anbud", "f1", None), change("note", "1.1", "Kolla", who="E")]:
+              change("anbud", "f1", "12"), change("anbud", "f1", None), change("note", "1.1", "Kolla")]:
         assert post(api, c)[0] == 201
     state = {**EMPTY, "overrides": {"1.1": {"t": 2.5}}, "reviewed": {"1": "2026-12-10T10:00:00Z"},
              "notes": {"1.1": "Kolla"}}
-    assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {"run_id": NEW, "state": state}
-    _, restarted = start(tmp_path)
+    assert {k: v for k, v in json.loads(api("GET", "/api/projects/demo/state")[2]).items() if k != "by"} == {
+        "run_id": NEW, "state": state}
+    _, restarted = start(tmp_path, "andra@example.com")
     assert json.loads(restarted("GET", "/api/projects/demo/state")[2])["state"] == state
     log = [json.loads(line) for line in api("GET", "/api/changes?slug=demo")[2].splitlines()]
     assert len(log) == 9 and {c["run_id"] for c in log} == {NEW}
     assert log[0]["post"] == {"nr": "1.1", "name": "Laddbox", "sec": "1", "lvl": "B", "q": 14, "unit": "st", "t": 1.1}
-    assert log[5]["post"] is None and log[8]["post"]["nr"] == "1.1" and log[8]["who"] == "E"
+    assert log[5]["post"] is None and log[8]["post"]["nr"] == "1.1" and log[8]["who"] == "testa@example.com"
 
 
 def test_bad_changes_are_refused(api):
@@ -93,7 +87,7 @@ def test_bad_changes_are_refused(api):
 
 def test_a_missing_report_is_kept_and_a_bad_one_refused(api):
     on_page, plain = {"text": "Skyltning av laddplatser", "d": "D1", "p": 2}, {"text": "Ritning E-02 saknas"}
-    assert post(api, change("missing", "m1", on_page, who="E"))[0] == 201
+    assert post(api, change("missing", "m1", on_page))[0] == 201
     assert post(api, change("missing", "m2", plain))[0] == 201
     for bad in [{"text": ""}, {"text": "  "}, {"d": "D1", "p": 2}, {"text": "x", "p": 2}, {"text": "x", "d": ""},
                 {"text": "x", "d": "D1", "p": 0}, {"text": "x", "d": "D1", "p": "2"}, {"text": "x", "page": 2},
@@ -108,12 +102,10 @@ def test_a_missing_report_is_kept_and_a_bad_one_refused(api):
 
 def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api):
     wrong = {"ok": False, "text": "Kabel till två av platserna saknas"}
-    for c in [change("signoff", "K1", {"ok": True}, who="E"), change("signoff", "K2", wrong, who="E"),
-              change("signoff", "K3", {"ok": True}, who="E"), change("signoff", "K3", None, who="E"),
-              change("signoff", "K4", {"ok": True}, who="E")]:
-        assert post(api, c)[0] == 201
-    assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {
-        "run_id": NEW, "state": {**EMPTY, "signoff": {"K1": {"ok": True}, "K2": wrong, "K4": {"ok": True}}}}
+    for key, value in [("K1", {"ok": True}), ("K2", wrong), ("K3", {"ok": True}), ("K3", None), ("K4", {"ok": True})]:
+        assert post(api, change("signoff", key, value))[0] == 201
+    assert json.loads(api("GET", "/api/projects/demo/state")[2])["state"] == {
+        **EMPTY, "signoff": {"K1": {"ok": True}, "K2": wrong, "K4": {"ok": True}}}
     status, _, body = post(api, change("signoff", "K3", {"ok": True}, run=OLD))
     assert status == 409 and json.loads(body)["run_id"] == NEW
     for bad in [{"ok": True, "text": "x"}, {"ok": False}, {"ok": False, "text": " "}, {"ok": 1}, {"ok": "true"},
@@ -121,9 +113,10 @@ def test_a_signoff_is_kept_with_who_undone_and_refused_on_another_run(api):
         assert post(api, change("signoff", "K3", bad))[0] == 400, bad
     assert post(api, change("signoff", "K9", {"ok": True}))[0] == 400
     log = [json.loads(line) for line in api("GET", "/api/changes?slug=demo")[2].splitlines()]
+    who = "testa@example.com"
     assert [(c["key"], c["value"], c["who"], c["run_id"]) for c in log] == [
-        ("K1", {"ok": True}, "E", NEW), ("K2", wrong, "E", NEW), ("K3", {"ok": True}, "E", NEW), ("K3", None, "E", NEW),
-        ("K4", {"ok": True}, "E", NEW)]
+        ("K1", {"ok": True}, who, NEW), ("K2", wrong, who, NEW), ("K3", {"ok": True}, who, NEW), ("K3", None, who, NEW),
+        ("K4", {"ok": True}, who, NEW)]
 
 
 def test_a_repeated_id_is_stored_once(api):
@@ -144,7 +137,7 @@ def test_a_change_on_another_run_is_refused_and_changes_stay_with_their_run(api,
     assert post(api, on_new)[0] == 201
     serve.main(["pin", "demo", OLD, "--runs", str(tmp_path / "runs"), "--state", str(tmp_path / "state")])
     assert api("GET", "/api/projects/demo")[1]["X-Run-Id"] == OLD
-    assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {"run_id": OLD, "state": EMPTY}
+    assert json.loads(api("GET", "/api/projects/demo/state")[2]) == {"run_id": OLD, "state": EMPTY, "by": EMPTY}
     assert post(api, change("override", "1.1", {"q": 1}))[0] == 409
     assert post(api, on_new)[0] == 200                      # a retry of a stored change still succeeds
     assert [c["run_id"] for c in map(json.loads, api("GET", "/api/changes")[2].splitlines())] == [NEW]

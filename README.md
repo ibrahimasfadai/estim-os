@@ -9,7 +9,7 @@ estimator's changes. The app shows the result and every source.
 | Path | What it holds |
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
-| `api/` | serves stored runs, saves estimator changes, takes a tender's upload and starts its reading: `serve.py`, `store.py`, `reading.py`. See `api/README.md`. |
+| `api/` | serves stored runs and the app to named accounts, saves estimator changes, takes a tender's upload and starts its reading: `serve.py`, `store.py`, `reading.py`, `accounts.py`. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
@@ -33,8 +33,9 @@ A run asks Gemini through the AI gateway (`ai_gateway/README.md`), which counts 
 and calls Vertex AI as its own identity. Its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, come from
 `$ESTIM_DATA/.env` (see Data).
 
-`./dev` starts the API on `$ESTIM_DATA` and the app with `VITE_ESTIM_API` pointing at it, then prints the address
-to open. Ctrl-C stops both. `API_PORT` (default 8787) and `APP_PORT` (default 5173) change the ports.
+`./dev` starts the API on `$ESTIM_DATA` and the app, which sends `/api` and `/b` to it, then prints the address to
+open and how to make an account to log in with (Accounts in `api/README.md`). Ctrl-C stops both. `API_PORT` (default
+8787) and `APP_PORT` (default 5173) change the ports.
 
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 
@@ -62,7 +63,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
 | `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
-| `state/estim.db` | `api/serve.py` (`--state`) | `api/serve.py` |
+| `state/estim.db`: the change log, the pins and the accounts | `api/serve.py` (`--state`) | `api/serve.py` |
 
 The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
 nothing to check, and the run goes on.
@@ -94,9 +95,9 @@ Each entry is format (it reads layout or format) or debt (it decides meaning tod
 
 `main` is protected on GitHub: it changes only through a pull request whose check is green.
 
-The Python tests build their own invented tenders. `e2e:live` starts its own API on a copy of the invented runs in
-`app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py`, and uploads the invented tender in
-`app/e2e-live/tender`.
+The Python tests build their own invented tenders. `e2e:live` starts its own API, which serves the built app, on a
+copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py`, logs in an invented
+account, and uploads the invented tender in `app/e2e-live/tender`. `ESTIM_E2E_PORT` moves it off ports 8797 and 8796.
 
 ## Evaluate
 

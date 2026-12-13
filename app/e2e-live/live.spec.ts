@@ -3,7 +3,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { API } from './env'
+import { EMAIL } from './env'
 
 const P = '/p/brf-lonnen'
 /** What each remaining tab shows once its project has loaded. */
@@ -351,10 +351,10 @@ test.describe('a line\'s source at 1280×720', () => {
 test.describe('Anbud', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
   type Item = { id: string; title: string; desc?: string; text?: string; refs: { q: string }[] }
-  const bundle = async () => (await (await fetch(`${API}/api/projects/brf-lonnen`)).json()) as { flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
+  const bundle = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
 
   test('opens from the menu, and every flag is a question or a reservation with a source that opens', async ({ page }) => {
-    const b = await bundle()
+    const b = await bundle(page)
     expect(b.flags.map((f) => f.kind).sort()).toEqual(['motstrid', 'notering', 'saknas'])
     await page.goto(`${P}/oversikt`)
     await page.getByRole('navigation', { name: 'Projektets delar' }).getByTestId('ptab-anbud').click()
@@ -382,7 +382,7 @@ test.describe('Anbud', () => {
   })
 
   test('each list copies as text that holds every item with its source', async ({ page }) => {
-    const b = await bundle()
+    const b = await bundle(page)
     await page.goto(`${P}/anbud`)
     const copied = async (id: string) => {
       await page.getByTestId(`anbud-copy-${id}`).click()
@@ -418,10 +418,10 @@ test.describe('Anbud', () => {
 // product names.
 test.describe('Inköpslista', () => {
   type Product = { id: string; code: string; name: string; enr?: string; q: number | null; unit: string; lvl: string; refs: { q: string }[] }
-  const result = async () => (await (await fetch(`${API}/api/projects/brf-lonnen`)).json()) as { products: Product[]; posts: { nr: string; name: string }[] }
+  const result = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { products: Product[]; posts: { nr: string; name: string }[] }
 
   test('opens from the menu, and every product is a row with its count, its E-nummer and sources that open on the quote', async ({ page }) => {
-    const { products } = await result()
+    const { products } = await result(page)
     expect(products.map((p) => p.id)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5'])
     await page.goto(`${P}/oversikt`)
     await page.getByRole('navigation', { name: 'Projektets delar' }).getByTestId('ptab-inkop').click()
@@ -467,7 +467,7 @@ test.describe('Inköpslista', () => {
   })
 
   test('December review: a product whose post reads as labour is on the list with its E-nummer', async ({ page }) => {
-    const { posts } = await result()
+    const { posts } = await result(page)
     expect(posts.find((p) => p.nr === '1.5')?.name).toBe('Håltagning och montage av vägghållare')
     await page.goto(`${P}/inkop`)
     await expect(page.getByRole('heading', { name: 'Vad behöver köpas in' })).toBeVisible()
@@ -476,7 +476,7 @@ test.describe('Inköpslista', () => {
   })
 
   test('December review: no product is put in a group the result does not give, such as a charger under Kabel', async ({ page }) => {
-    const { posts } = await result()
+    const { posts } = await result(page)
     expect(posts.find((p) => p.nr === '1.1')?.name).toBe('Laddbox med fast kabel, på vägg')
     await page.goto(`${P}/inkop`)
     await expect(page.getByText('Laddbox Volta Home 11 kW med fast kabel', { exact: true })).toBeVisible()
@@ -485,7 +485,7 @@ test.describe('Inköpslista', () => {
   })
 
   test('December review: labour that no product names is not on the list', async ({ page }) => {
-    const { posts, products } = await result()
+    const { posts, products } = await result(page)
     expect(posts.find((p) => p.nr === '1.6')?.name).toBe('Driftsättning och konfigurering')
     expect(products.some((p) => p.name.includes('Driftsättning'))).toBe(false)
     await page.goto(`${P}/inkop`)
@@ -502,8 +502,6 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
 
   await page.goto(`${P}/moment`)
-  await page.locator('#who').fill('Testare')
-  await page.locator('#who').press('Enter')
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
@@ -512,9 +510,9 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByTestId('mo-total')).toContainText('33 h')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
-  const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
   expect(log).toEqual([expect.objectContaining({
-    slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: 'Testare',
+    slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL,
     post: expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 }),
   })])
   await first.close()
@@ -540,7 +538,7 @@ test('"Något saknas" saves a report, from the tab or from a page, and it is lis
   await page.getByRole('button', { name: 'Spara' }).click()
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
-  const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
   expect(log.filter((c) => c.kind === 'missing').map((c) => c.value)).toEqual([
     { text: 'Ritning över elcentralen saknas' }, { text: 'Kabelvägar till laddplatserna', d: 'D1', p: 1 }])
 
@@ -559,8 +557,6 @@ test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, 
   const first = await browser.newContext()
   const page = await first.newPage()
   await page.goto(`${P}/krav`)
-  await page.locator('#who').fill('Testare')
-  await page.locator('#who').press('Enter')
   await page.getByTestId('krav-flt-all').click()
   const count = page.getByTestId('krav-signed')
   await expect(count).toHaveText('Signerade 0 av 6 rader')
@@ -579,9 +575,9 @@ test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, 
   await expect(count).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
-  const log = (await (await fetch(`${API}/api/changes`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
   expect(log.filter((c) => c.kind === 'signoff').map((c) => [c.key, c.value, c.who])).toEqual([
-    ['K1', { ok: true }, 'Testare'], ['K3', { ok: false, text: 'Skyltning av de sex platserna' }, 'Testare']])
+    ['K1', { ok: true }, EMAIL], ['K3', { ok: false, text: 'Skyltning av de sex platserna' }, EMAIL]])
   await first.close()
 
   // a browser with nothing stored: the sign-offs come from the backend

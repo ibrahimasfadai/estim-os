@@ -37,11 +37,12 @@ def folder(runs: Path, slug: str, run_id: str) -> Path | None:
     return None
 
 
-def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None, body, name: str = "") -> str:
+def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None, body, name: str, by: str) -> str:
     """Store a multipart/form-data body of length bytes as the tender of the new project slug, start its reading and
-    return the run id. Each file part goes to projects/<slug>/tender/ at the path its filename names, and the name
-    the project is shown by, when given, to projects/<slug>/upload.json. The files land in a folder of their own
-    first, which becomes the project only when every file is in: a refused upload leaves nothing. Raises Refused."""
+    return the run id. Each file part goes to projects/<slug>/tender/ at the path its filename names; who uploaded it,
+    when, and the name the project is shown by, when given, to projects/<slug>/upload.json. The files land in a folder
+    of their own first, which becomes the project only when every file is in: a refused upload leaves nothing. Raises
+    Refused."""
     if not SLUG.fullmatch(slug):
         raise Refused(400, f"a project slug is 1 to 63 of a-z, 0-9 and -, starting with a letter or digit: {slug!r}")
     if length is None:
@@ -60,8 +61,8 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
     try:
         if not receive(body, length, boundary.encode(), staging / "tender"):
             raise Refused(400, "the upload holds no file")
-        if name.strip():
-            (staging / "upload.json").write_text(json.dumps({"name": name.strip()}, ensure_ascii=False))
+        made = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds"), "name": name.strip() or None}
+        (staging / "upload.json").write_text(json.dumps(made, ensure_ascii=False))
         if (runs / slug).exists():
             raise Refused(409, f"project {slug} exists; an upload makes a new project")
         try:

@@ -2,14 +2,14 @@
 import { useEffect, useState } from 'react'
 import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
 import type { LabelIndex } from '../lib/marks'
-import { API, asset } from '../projects'
+import { API, api, asset } from '../projects'
 
 const cache = new Map<string, Promise<unknown>>()
 const done = new Map<string, unknown>()
 
 function getJson<T>(url: string): Promise<T | null> {
   if (!cache.has(url)) {
-    cache.set(url, fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((v) => { done.set(url, v); return v }))
+    cache.set(url, api(url).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((v) => { done.set(url, v); return v }))
   }
   return cache.get(url) as Promise<T | null>
 }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SESSION } from './account'
-import { API, API_PORT, GATEWAY, GATEWAY_PORT } from './env'
+import { API, API_PORT, DIST, GATEWAY, GATEWAY_PORT } from './env'
 
 /**
  * The app against a real backend (api/serve.py at the repository root) on a copy of the invented runs in e2e-live/runs.
@@ -22,7 +22,6 @@ const scratch = (process.env.ESTIM_LIVE_STATE ??= mkdtempSync(join(tmpdir(), 'es
 const runs = join(scratch, 'runs')
 if (!existsSync(runs)) cpSync(join(here, 'runs'), runs, { recursive: true })
 const python = join(repo, '.venv/bin/python')
-const dist = join(here, 'out', 'dist')
 const q = JSON.stringify
 const state = join(scratch, 'state')
 
@@ -46,7 +45,7 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: `bunx vite build --outDir ${q(dist)} --emptyOutDir && ${q(python)} -I ${q(join(repo, 'api/serve.py'))} --runs ${q(runs)} --projects ${q(join(scratch, 'projects'))} --state ${q(state)} --app ${q(dist)} --port ${API_PORT}`,
+      command: `bunx vite build --outDir ${q(DIST)} --emptyOutDir && ${q(python)} -I ${q(join(repo, 'api/serve.py'))} --runs ${q(runs)} --projects ${q(join(scratch, 'projects'))} --state ${q(state)} --app ${q(DIST)} --port ${API_PORT}`,
       cwd: root,
       // a reading asks the stand-in, and no answer key or address of the owner's data is read
       env: { VITE_ESTIM_API: '/', ESTIM_DATA: scratch, AI_GATEWAY_URL: GATEWAY, AI_GATEWAY_TOKEN: 'e2e-live' },

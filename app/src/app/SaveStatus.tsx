@@ -1,12 +1,14 @@
 // With the backend: whether the estimator's changes are stored.
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { runOf } from '../projects'
-import { discardReplaced, useSync } from '../state/sync'
+import { discardReplaced, mine, useSync } from '../state/sync'
+import { useMe } from './me'
 
 const changes = (n: number) => `${n} ${n === 1 ? 'ändring' : 'ändringar'}`
 
 export function SaveStatus() {
-  const outbox = useSync((s) => s.outbox)
+  const me = useMe((s) => s.me?.email)
+  const outbox = mine(useSync((s) => s.outbox), me)
   const failing = useSync((s) => s.failing)
   const saved = useSync((s) => s.saved)
   const replaced = outbox.filter((x) => x.replaced)

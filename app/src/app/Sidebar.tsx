@@ -13,6 +13,7 @@ import type { ProjectId } from '../types/bundle'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
 import { SHOW, homePath, screenShown } from '../lib/truth'
 import { logOut, useMe } from './me'
+import { toast } from '../export/download'
 
 const SW = 1.6
 
@@ -126,7 +127,7 @@ function Person({ full }: { full: boolean }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: full ? 'space-between' : 'center', gap: 8, padding: full ? '12px 12px 0' : '12px 0 0', borderTop: '1px solid var(--head)', flex: 'none' }}>
       {full && <span data-testid="me" className="ell" title={me.email} style={{ fontSize: 14, color: 'var(--ink)' }}>{me.name}</span>}
-      <button className={full ? 'b' : 'ib'} data-testid="log-out" onClick={() => void logOut()} aria-label="Logga ut" title={full ? undefined : `Logga ut ${me.name}`}
+      <button className={full ? 'b' : 'ib'} data-testid="log-out" onClick={() => void logOut().then((out) => out || toast('Det gick inte att logga ut. Försök igen.'))} aria-label="Logga ut" title={full ? undefined : `Logga ut ${me.name}`}
         style={full ? { fontSize: 13.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3, flex: 'none' } : { width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
         {full ? 'Logga ut' : <LogOut size={17} strokeWidth={SW} />}
       </button>

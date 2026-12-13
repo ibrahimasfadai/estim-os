@@ -1,12 +1,17 @@
 // Starts logged out. An invented person gets a link from the owner, chooses a password, logs in, signs a row of the
-// invented tender and sees their own name on it, logs out, and is refused the project's page and its files. Every
-// route of the server's own table answers 401 to a browser without a session but the ones a log-in needs.
+// invented tender and sees their own name on it, logs out, and is refused the project's page and its files. Two
+// invented people use one browser in turn, and neither sends or sees what the other left in it. Every route of the
+// server's own table answers 401 to a browser without a session but the ones a log-in needs, and the built app the
+// server gives anyone holds no project. The browser keeps pages for Back, as a person's browser does: the full
+// Chromium, with Playwright's switch that turns it off left out (its default headless shell never keeps one).
 import { test, expect, type Page } from '@playwright/test'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addAccount, routes } from './account'
-import { API } from './env'
+import { API, DIST } from './env'
 
-test.use({ storageState: { cookies: [], origins: [] } })
+test.use({ storageState: { cookies: [], origins: [] }, channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] } })
 
 const P = '/p/brf-lonnen'
 const SHOTS = fileURLToPath(new URL('./out/screens/', import.meta.url))
@@ -23,6 +28,33 @@ async function logIn(page: Page, email: string, password: string) {
   await page.getByLabel('Lösenord', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Logga in' }).click()
 }
+
+/** A new invented account, logged in from its link in this browser. */
+async function newPerson(page: Page, email: string, name: string) {
+  const password = crypto.randomUUID()
+  await page.goto(addAccount(email, name))
+  await choose(page, password)
+  await expect(page.getByTestId('me')).toHaveText(name)
+  return { email, name, password }
+}
+
+async function signOff(page: Page, k: string) {
+  await page.getByTestId('krav-flt-all').click()
+  await page.getByTestId(`krav-${k}`).click()
+  await page.getByTestId(`krav-detail-${k}`).getByRole('button', { name: 'Stämmer', exact: true }).click()
+}
+
+const stored = (page: Page, key: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null')?.state, key)
+const signoffs = async (page: Page) => (await (await page.request.get('/api/changes?slug=brf-lonnen')).text())
+  .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === 'signoff').map((c) => [c.key, c.who])
+
+test('the built app the server gives anyone holds the app and none of the projects compiled into the demo', () => {
+  // each folder of public/b holds the pages of a project compiled into the demo app
+  const demo = readdirSync(fileURLToPath(new URL('../public/b', import.meta.url)))
+  expect(demo.length).toBeGreaterThan(0)
+  expect(readdirSync(DIST)).not.toContain('b')
+  expect(readdirSync(join(DIST, 'assets')).filter((f) => demo.some((id) => f.startsWith(`${id}-`)))).toEqual([])
+})
 
 test('every route answers 401 without a session but log-in, set password and the app\'s files', async ({ request }) => {
   const all = routes()
@@ -91,4 +123,66 @@ test('a person logs in, signs a row under their own name, logs out and is refuse
   expect((await page.goto('/api/projects/brf-lonnen'))!.status()).toBe(401)
   await page.context().addCookies([held])
   expect((await page.request.get('/b/brf-lonnen/manifest.json')).status()).toBe(401)
+})
+
+test('one browser, two people: a change that waits is sent only by who made it, and log-out leaves no project behind', async ({ page }) => {
+  const one = await newPerson(page, 'ett@example.com', 'Ett Ettsson')
+  await page.goto(`${P}/krav`)
+  await signOff(page, 'K6')
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+  await page.route('**/api/projects/*/changes', (r) => r.abort())
+  await signOff(page, 'K4')
+  await expect(page.getByTestId('save-status')).toContainText('Inte sparat')
+  await page.getByTestId('log-out').click()
+  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
+  expect(await stored(page, 'estim:live')).toEqual(expect.objectContaining({ added: [], proj: {} }))
+  const waiting = (await stored(page, 'estim:sync')).outbox
+  expect(waiting.map((x: { by: string; change: { key: string } }) => [x.change.key, x.by])).toEqual([['K4', one.email]])
+
+  // the next person sends their own change and not the one that waits, and sees the project as the server has it
+  await page.unroute('**/api/projects/*/changes')
+  const two = await newPerson(page, 'tva@example.com', 'Två Tvåsson')
+  await page.goto(`${P}/krav`)
+  await signOff(page, 'K5')
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+  await expect(page.getByTestId('signoff-by-K5')).toHaveText(two.name)
+  await page.getByTestId('krav-K6').click()
+  await expect(page.getByTestId('signoff-by-K6')).toHaveText(one.name)
+  await page.getByTestId('krav-K4').click()
+  await expect(page.getByTestId('krav-detail-K4').getByRole('button', { name: 'Stämmer', exact: true })).toBeVisible()
+  expect((await signoffs(page)).filter(([k]) => k === 'K4' || k === 'K5')).toEqual([['K5', two.email]])
+  expect((await stored(page, 'estim:sync')).outbox).toEqual(waiting)
+  await page.getByTestId('log-out').click()
+
+  // the first person logs in again, and their change is sent as theirs
+  await page.goto(`${P}/krav`)
+  await logIn(page, one.email, one.password)
+  await expect(page).toHaveURL(`${P}/krav`)
+  await expect.poll(async () => (await signoffs(page)).filter(([k]) => k === 'K4')).toEqual([['K4', one.email]])
+  expect((await stored(page, 'estim:sync')).outbox).toEqual([])
+})
+
+test('when the server does not end the session, the person stays logged in and is told to try again', async ({ page }) => {
+  const person = await newPerson(page, 'kvar@example.com', 'Kvar Kvarsson')
+  await page.goto(`${P}/krav`)
+  await page.route('**/api/logout', (r) => r.fulfill({ status: 503, body: '' }))
+  await page.getByTestId('log-out').click()
+  await expect(page.getByTestId('toast')).toContainText('Det gick inte att logga ut. Försök igen.')
+  await expect(page).toHaveURL(`${P}/krav`)
+  await expect(page.getByTestId('me')).toHaveText(person.name)
+  await page.unroute('**/api/logout')
+  await page.getByTestId('log-out').click()
+  await expect(page).toHaveURL('/logga-in')
+})
+
+test('after log-out, Back does not show the project the browser kept', async ({ page }) => {
+  await newPerson(page, 'bak@example.com', 'Bak Baksson')
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  await expect(page.getByTestId('krav-K1')).toBeVisible()
+  await page.getByTestId('log-out').click()
+  await expect(page).toHaveURL('/logga-in')
+  await page.goBack()
+  await expect(page).toHaveURL(`/logga-in?till=${encodeURIComponent(`${P}/krav`)}`)
+  await expect(page.getByTestId('krav-K1')).toHaveCount(0)
 })

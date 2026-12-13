@@ -74,6 +74,9 @@ export const useStore = create<Store>()(persist((set, get) => ({
 export const useProj = (id: ProjectId): ProjState => useStore((s) => s.proj[id]) ?? EMPTY
 const EMPTY = emptyProj()
 
+/** Forget what this browser holds of projects, as when no one is logged in. Changes that wait to be sent stay (sync.ts). */
+export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
+
 /** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
 export function installReset(go: (path: string) => void) {
   const doReset = () => { useStore.getState().reset(); localStorage.removeItem(KEY); go('/') }

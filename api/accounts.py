@@ -3,6 +3,7 @@ pins. A password is kept only as its scrypt hash, and a link or a session only a
 database holds nothing a person could log in with. See api/README.md."""
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import sqlite3
 import threading
@@ -14,7 +15,7 @@ LINK_TTL = 24 * 3600
 SESSION_TTL = 14 * 24 * 3600
 MIN_PASSWORD = 12
 MAX_EMAIL = 254
-# wrong passwords an account, or one address, may have within WINDOW before a try is refused unchecked
+# wrong passwords for one email from one address, and from one address, within WINDOW before a try is refused unchecked
 TRIES, TRIES_FROM, WINDOW = 5, 20, 15 * 60
 SCRYPT = {"n": 1 << 14, "r": 8, "p": 1}
 SCHEMA = """
@@ -48,11 +49,24 @@ def matches(password: str, stored: str) -> bool:
 NOBODY = hashed(secrets.token_urlsafe())
 
 
+def counted(addr: str) -> str:
+    """What the wrong tries from addr are counted under: an IPv6 address by its /64, which one home or mobile line owns
+    whole and can take a new address of for every try; an IPv4 address as itself, also when written as IPv6
+    (::ffff:a.b.c.d); and anything that is no address as the text it is."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if isinstance(ip, ipaddress.IPv4Address):
+        return str(ip)
+    return str(ip.ipv4_mapped or ipaddress.IPv6Network((ip, 64), strict=False))
+
+
 class Accounts:
     def __init__(self, db: Path):
         self.db = db
         self.lock = threading.Lock()
-        self.failed: dict[str, list[float]] = {}
+        self.failed: dict[tuple[str, ...], list[float]] = {}
         with self.tx() as c:
             c.executescript(SCHEMA)
 
@@ -109,14 +123,16 @@ class Accounts:
 
     def login(self, email: str, password: str, addr: str) -> tuple[str, dict] | None:
         """A new session's token and the person when the password is the account's. None for a wrong email or a wrong
-        password alike, in the same time. Raises Throttled, with no password checked, when the account has had TRIES
-        wrong passwords within WINDOW, or the address TRIES_FROM; a try counts as wrong until it is found right, so
-        tries sent at once are not all checked. Raises ValueError for an email over MAX_EMAIL characters. Only the
-        tries of the last WINDOW are held, so what is held is bounded by the tries the limits let through."""
-        email = email.strip().lower()
+        password alike, in the same time. Raises Throttled, with no password checked, when the email has had TRIES
+        wrong passwords from this address within WINDOW, or the address TRIES_FROM for any email, the address as
+        counted says; so someone else's wrong tries from another address never stop the email's owner. A try counts
+        as wrong until it is found right, so tries sent at once are not all checked. Raises ValueError for an email
+        over MAX_EMAIL characters. Only the tries of the last WINDOW are held, so what is held is bounded by the tries
+        the limits let through."""
+        email, addr = email.strip().lower(), counted(addr)
         if len(email) > MAX_EMAIL:
             raise ValueError(f"an email has at most {MAX_EMAIL} characters")
-        keys = {f"email:{email}": TRIES, f"addr:{addr}": TRIES_FROM}
+        keys = {("email", email, addr): TRIES, ("addr", addr): TRIES_FROM}
         with self.lock:
             now = time.monotonic()
             self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
@@ -130,8 +146,8 @@ class Accounts:
         if not (matches(password, stored or NOBODY) and stored):
             return None
         with self.lock:
-            self.failed.pop(f"email:{email}", None)
-            if now in (tries := self.failed.get(f"addr:{addr}", [])):
+            self.failed.pop(("email", email, addr), None)
+            if now in (tries := self.failed.get(("addr", addr), [])):
                 tries.remove(now)
         with self.tx() as c:
             c.execute("DELETE FROM sessions WHERE until <= ?", (time.time(),))

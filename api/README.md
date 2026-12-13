@@ -5,9 +5,9 @@ and starts its reading. It knows the run folder (see `pipeline/README.md`) and i
 
 ```
 .venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]
-                                 [--app app/dist] [--port 8787]
+                                 [--app app/dist] [--port 8787] [--public https://estim.example.se]
 .venv/bin/python -I api/serve.py pin <slug> <run_id>
-.venv/bin/python -I api/serve.py user add <email> <name> [--url http://127.0.0.1:8787]
+.venv/bin/python -I api/serve.py user add <email> <name> [--public https://estim.example.se] [--url <address>]
 .venv/bin/python -I api/serve.py user remove <email>
 .venv/bin/python -I api/serve.py project remove <slug>
 .venv/bin/python -I api/serve.py backup <folder>
@@ -67,22 +67,24 @@ The pilot is one firm. Every account sees and changes every project; there are n
 The owner makes an account on the machine that holds the data:
 
 ```
-.venv/bin/python -I api/serve.py user add estimator@example.com "Förnamn Efternamn" --url https://<where the app is opened>
+.venv/bin/python -I api/serve.py user add estimator@example.com "Förnamn Efternamn" --public https://<where the app is opened>
 ```
 
-It prints a link to `/losenord#<token>`, good once and for 24 hours, which the owner gives the person. There the person
-chooses their own password, of at least 12 characters, and is logged in. The token is after `#`, so the browser never
-sends it in a request line or a referrer. The same command for an existing email prints a new link for someone who
-forgot their password; their earlier links stop working, and the old password works until the new one is set. A link
-that is unknown, spent or past its time gets 410 before any password is hashed, and of requests sent at once with one
-link, one sets the password.
-`user remove <email>` deletes the account and ends its sessions; its changes keep its email.
+It prints a link to `/losenord#<token>` at that origin (without `--public`, at `--url`), good once and for 24 hours,
+which the owner gives the person. There the person chooses their own password, of at least 12 characters, and is logged
+in. The token is after `#`, so the browser never sends it in a request line or a referrer. The same command for an
+existing email prints a new link for someone who forgot their password; their earlier links stop working, and the old
+password works until the new one is set. A link that is unknown, spent or past its time gets 410 before any password is
+hashed, and of requests sent at once with one link, one sets the password. `user remove <email>` deletes the account and
+ends its sessions; its changes keep its email.
 
-A session is a random token in the cookie `estim_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` unless
-the request is addressed to `localhost` or `127.0.0.1`. It ends after 14 days, at log-out, and when the person sets a
-new password, which ends all their sessions. `estim.db` keeps only what cannot log anyone in: the table `accounts`
-holds each email, name and scrypt hash of the password, and `links` and `sessions` hold the sha256 of each token with
-its end. No password or token is written to a log.
+A session is a random token in the cookie `estim_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` unless the
+request is addressed to `localhost` or `127.0.0.1`. Behind the proxy the cookie is `__Host-estim_session`, always
+`Secure` and with no `Domain`, so a browser takes it only over https and from the public host itself, and no other host
+of the site can set it; a cookie under the other name is no session there. It ends after 14 days, at log-out, and when
+the person sets a new password, which ends all their sessions. `estim.db` keeps only what cannot log anyone in: the
+table `accounts` holds each email, name and scrypt hash of the password, and `links` and `sessions` hold the sha256 of
+each token with its end. No password or token is written to a log.
 
 `ROUTES` in `serve.py` is the one table of routes, and every request goes through one gate: without a session, every
 route answers 401, whatever the method or path, but the three in `OPEN`, which a browser that is not logged in needs:
@@ -96,33 +98,62 @@ route answers 401, whatever the method or path, but the three in `OPEN`, which a
 A route added to `ROUTES` is closed unless it is added to `OPEN`. `serve.py routes` prints the table, and
 `tests/test_login.py` and `app/e2e-live/session.spec.ts` walk it and fail on a route outside `OPEN` that answers
 without a session. A request that changes anything, any method but GET and HEAD, is refused with 403 unless its
-`Origin` is the address it was sent to, so another site cannot post to the API in a logged-in browser, or log it in.
+`Origin` is the address it was sent to, behind the proxy the public origin with its scheme, host and port, so another
+site cannot post to the API in a logged-in browser, or log it in.
 
 Every reply says `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, so no other
 site shows the app in a frame, and every reply but the app's own files says `Cache-Control: no-store`, so no browser or
-proxy keeps a project's page for the next person. A body whose `Content-Length` is not a whole number of bytes gets
-400, and one over 1 MiB 413, before it is read; an upload has its own limit, below.
+proxy keeps a project's page for the next person. Behind the proxy every reply also says `Strict-Transport-Security:
+max-age=31536000`, so a browser that has opened the app goes to it only by https for a year. A body whose
+`Content-Length` is not a whole number of bytes gets 400, and one over 1 MiB 413, before it is read; an upload has its
+own limit, below. A request the server cannot read, or with a method it has not, gets one line with the same headers.
 
-Guessing is held back. After 5 wrong passwords for one email within 15 minutes, or 20 from one address, a log-in is
-refused with 429 and no password is checked, until the oldest is 15 minutes old. A right password starts the email's
-count again, and an email is counted as one however it is typed. An email with no account takes the same answer and
-the same time as a wrong password. An email over 254 characters gets 400. The server holds the wrong tries of the last
-15 minutes only, so what it holds is bounded by the tries the limits let through.
+Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one address,
+a log-in is refused with 429 and no password is checked, until the oldest is 15 minutes old. So wrong passwords from
+another address never keep the email's owner out. A right password starts the count of the email from that address
+again, and an email is counted as one however it is typed. An IPv6 address is counted by its /64, which one home or
+mobile line owns whole, and an IPv4 address as itself, also when written as IPv6. It does not stop many addresses that
+each guess one email fewer than five times in 15 minutes. An email with no account takes the same answer and the same
+time as a wrong password. An email over 254 characters gets 400. The server holds the wrong tries of the last 15 minutes
+only, so what it holds is bounded by the tries the limits let through.
 
 Not built: firms, roles, a second factor, mail. The owner hands each link over. The guess counts are kept in memory, so
-a restart clears them, and behind a proxy every request would come from the proxy's address.
+a restart clears them.
 
 A first start of this server on a `estim.db` made before adds the empty tables it lacks and changes nothing in `changes`
 and `pins`.
+
+## Behind a proxy
+
+The firm opens the app at one public https origin. A proxy on the same machine takes the https and passes each request
+on to this server, which listens on 127.0.0.1 only and is told that origin:
+
+```
+.venv/bin/python -I api/serve.py --public https://estim.example.se
+```
+
+With `--public` the server takes a request only when its `Host` is the origin's host (`estim.example.se`, with its port
+unless 443), and answers any other, none or two with 403. Who a log-in is from, for the guess limit, is the last entry
+of `X-Forwarded-For`, the address the proxy wrote, and only on a connection from this machine; on any other connection
+it is the connection's address. The cookie is `__Host-estim_session` (see Accounts), every reply says
+`Strict-Transport-Security`, and `--host` cannot be given with it.
+
+The proxy must:
+
+- pass `Host` on as the browser sent it;
+- append the address its connection came from to `X-Forwarded-For` as its last entry, or set the header to it alone
+  (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). A proxy that passes the browser's header on
+  unchanged lets the browser choose the address it is counted as;
+- be the only way to the port from outside. Whatever runs on this machine reaches the port and can write the header.
 
 ## Upload
 
 An upload makes a new project: its files go to `<projects>/<slug>/tender/` (`--projects`, default
 `$ESTIM_DATA/projects`) as the pipeline expects a tender folder, a part's filename `ritningar/E-01.pdf` in the folder
 `ritningar`, and `{by, at, name}`, the email of who uploaded it, when, and the name the upload gave or `null`, to
-`<projects>/<slug>/upload.json`. The files land in a folder `<projects>/.upload-*` first, which becomes `<projects>/<slug>` only when every
-file is in, so a refused upload leaves nothing. It takes at most 4 GiB in all, about twice the largest tender here
-(2.1 GiB on 12 Dec 2026), and a file of any size within that. It refuses:
+`<projects>/<slug>/upload.json`. The files land in a folder `<projects>/.upload-*` first, which becomes
+`<projects>/<slug>` only when every file is in, so a refused upload leaves nothing. It takes at most 4 GiB in all, about
+twice the largest tender here (2.1 GiB on 12 Dec 2026), and a file of any size within that. It refuses:
 
 | Status | When |
 | --- | --- |
@@ -172,11 +203,10 @@ must match a folder exactly. A link is deleted as a link, so a file it points at
 A removal is done in this order, so one cut off after any step is finished by the next removal of the slug or the next
 start of the server, and is never a project that is listed but half gone:
 
-1. A note of who and when, `<runs>/.removing-<slug>.json`. Cut off here, the project is whole and listed.
-2. `<runs>/<slug>`, then `<projects>/<slug>`, moved to `.removing-<slug>` beside them. From the first move the project is
-   listed by no route and served by none, and an upload of the slug gets 409.
-3. Its changes and pin deleted and the line written, in one transaction.
-4. The moved folders deleted, then the note.
+1. A note of who and when, `<runs>/.removing-<slug>.json`. Cut off here, the project is whole and listed. 2.
+`<runs>/<slug>`, then `<projects>/<slug>`, moved to `.removing-<slug>` beside them. From the first move the project is
+listed by no route and served by none, and an upload of the slug gets 409. 3. Its changes and pin deleted and the line
+written, in one transaction. 4. The moved folders deleted, then the note.
 
 Beyond this server's reach:
 
@@ -222,7 +252,8 @@ tried on a copy after each change to this file's format. Nothing here schedules,
 
 The server has two limits:
 
-- It binds 127.0.0.1 and answers only requests addressed to `localhost` or `127.0.0.1`. With `--host` it answers any
-  address; the session cookie is then `Secure`, so log-in works only behind https.
+- It binds 127.0.0.1 and answers only requests addressed to `localhost` or `127.0.0.1`, or with `--public` only those
+  addressed to the public host (see Behind a proxy). With `--host` it answers any address; the session cookie is then
+  `Secure`, so log-in works only behind https.
 - Changes belong to the run they were made on. After `pin`, the new run starts with no changes, and the old changes
   stay in the log with their own `run_id`.

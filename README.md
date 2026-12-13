@@ -149,17 +149,22 @@ deploy/golive.sh estim.example.se
 once) and add a file to the bucket `<project>-estim-backups`, and nothing else; that bucket, in the EU, private, each
 file deleted after 30 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
 `35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
-the machine `estim`. Then it runs `deploy/machine.sh` on
-the machine, which installs the commit it is run from, and prints the address. Point the host name at it with an A
-record; once the name resolves, Caddy gets the certificate. Run it again from a newer clone to move the machine to that
-commit. It backs up first, and while a reading runs it changes nothing and says so. It stops the server only to move
-the code, so a failure there, such as a download in `./setup`, leaves the server stopped until it is run again.
+the machine `estim`. Then it runs `deploy/machine.sh` on the machine, which installs the commit it is run from, and
+prints the address and the machine's zone. Point the host name at it with an A record; once the name resolves, Caddy
+gets the certificate. Run it again from a newer clone to move the machine to that commit. It backs up first, and while
+a reading runs it changes nothing and says so. It stops the server only to move the code, so a failure there, such as a
+download in `./setup`, leaves the server stopped until it is run again.
 
-Accounts are made on the machine; `estim` runs `api/serve.py` as the service user with `--public`, so the link is at
-the firm's address:
+The machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give. When
+Google answers that a zone has none (`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the disk it made there
+unused, as it deletes nothing, and tries the next zone; any other failure stops it. Once the machine is made, every run
+goes to it in its zone.
+
+Accounts are made on the machine, in the zone `deploy/golive.sh` printed; `estim` runs `api/serve.py` as the service
+user with `--public`, so the link is at the firm's address:
 
 ```
-gcloud compute ssh estim --zone europe-north1-a --tunnel-through-iap
+gcloud compute ssh estim --zone <zone> --tunnel-through-iap
 sudo estim user add <email> "<name>"
 ```
 
@@ -173,7 +178,7 @@ then on the machine:
 
 ```
 gcloud storage cp gs://<project>-estim-backups/estim-<time>.db .
-gcloud compute scp estim-<time>.db estim:. --zone europe-north1-a --tunnel-through-iap
+gcloud compute scp estim-<time>.db estim:. --zone <zone> --tunnel-through-iap
 sudo install -o estim -m 600 estim-<time>.db /srv/estim/backups/ && sudo systemctl stop estim
 sudo estim restore /srv/estim/backups/estim-<time>.db && sudo systemctl start estim
 ```

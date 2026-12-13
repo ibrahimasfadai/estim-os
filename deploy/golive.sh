@@ -17,7 +17,7 @@ if [ "${1:-}" = --print ]; then PRINT=1; shift; fi
 HOST=$1
 [[ $HOST =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "not a host name: $HOST"
 REGION=europe-north1
-ZONE=$REGION-a
+ZONES=("$REGION-a" "$REGION-b" "$REGION-c")    # the machine and its disk go in the first that has a machine to give
 # Measured 13 Dec 2026: intake peaked at 0.4 GiB on the largest test tender and 2.1 GiB on a 485 MiB tender, so two
 # readings at once and the server fit in 8 GB and not in 4.
 MACHINE=e2-standard-2
@@ -57,7 +57,6 @@ P=(--project="$PROJECT" --quiet)
 SA=estim-server@$PROJECT.iam.gserviceaccount.com
 BUCKET=$PROJECT-estim-backups
 SECRET=ai-gateway-token
-SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
 
 echo "1/8 Switching on Compute Engine, Secret Manager, IAP and Cloud Storage."
 quiet gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
@@ -97,29 +96,47 @@ has gcloud compute firewall-rules describe estim-ssh-iap "${P[@]}" ||
   quiet gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW \
     --rules=tcp:22 --source-ranges="$IAP" "${P[@]}"
 
-echo "6/8 The fixed outside address estim, and the data disk estim-data with a snapshot each day, kept 14 days."
+echo "6/8 The fixed outside address estim, and a snapshot each day of the data disk, kept 14 days."
 has gcloud compute addresses describe estim --region="$REGION" "${P[@]}" ||
   quiet gcloud compute addresses create estim --region="$REGION" "${P[@]}"
 has gcloud compute resource-policies describe estim-data-daily --region="$REGION" "${P[@]}" ||
   quiet gcloud compute resource-policies create snapshot-schedule estim-data-daily --region="$REGION" \
     --daily-schedule --start-time=02:00 --max-retention-days=14 --storage-location="$REGION" \
     --on-source-disk-delete=keep-auto-snapshots "${P[@]}"
-has gcloud compute disks describe estim-data --zone="$ZONE" "${P[@]}" ||
-  quiet gcloud compute disks create estim-data --zone="$ZONE" --size=50GB --type=pd-balanced \
-    --resource-policies=estim-data-daily "${P[@]}"
 if [ -n "$PRINT" ]; then
   ADDRESS=ADDRESS
 else
   ADDRESS=$(gcloud compute addresses describe estim --region="$REGION" --format='value(address)' "${P[@]}")
 fi
 
-echo "7/8 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the data disk, the address, its own identity."
-has gcloud compute instances describe estim --zone="$ZONE" "${P[@]}" ||
-  quiet gcloud compute instances create estim --zone="$ZONE" --machine-type="$MACHINE" \
+machine() {    # makes the machine in the zone $1; fails when the zone has none to give, and ends on any other failure
+  local err made=
+  { err=$(quiet gcloud compute instances create estim --zone="$1" --machine-type="$MACHINE" \
     --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=20GB \
     --boot-disk-type=pd-balanced --disk=name=estim-data,device-name=estim-data,mode=rw,auto-delete=no \
     --subnet=estim --address="$ADDRESS" --service-account="$SA" --scopes=cloud-platform \
-    --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE "${P[@]}"
+    --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE \
+    "${P[@]}" 2>&1 >&3) && made=1; } 3>&1
+  [ -z "$err" ] || echo "$err" >&2
+  [ -n "$made" ] && return
+  [[ $err == *ZONE_RESOURCE_POOL_EXHAUSTED* ]] || exit 1
+  echo "$1 has no $MACHINE to give now; the disk estim-data there stays, unused."
+  return 1
+}
+
+echo "7/8 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own identity, the data disk in its zone."
+ZONE=
+for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
+if [ -z "$ZONE" ]; then
+  for z in "${ZONES[@]}"; do
+    has gcloud compute disks describe estim-data --zone="$z" "${P[@]}" ||
+      quiet gcloud compute disks create estim-data --zone="$z" --size=50GB --type=pd-balanced \
+        --resource-policies=estim-data-daily "${P[@]}"
+    if machine "$z"; then ZONE=$z; break; fi
+  done
+  [ -n "$ZONE" ] || die "no zone of $REGION has a $MACHINE to give now; run it again later"
+fi
+SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
 
 echo "8/8 This commit, $COMMIT, on the machine: deploy/machine.sh."
 if [ -z "$PRINT" ]; then
@@ -129,5 +146,5 @@ run gcloud compute scp deploy/machine.sh estim:estim-machine.sh "${SSH[@]}"
 run gcloud compute ssh estim "${SSH[@]}" \
   --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
 
-echo "Done. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a certificate for it by itself"
-echo "and https://$HOST answers. Then make the accounts as README, Deploy, says."
+echo "Done. The machine is in $ZONE. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a"
+echo "certificate for it by itself and https://$HOST answers. Then make the accounts as README, Deploy, says."

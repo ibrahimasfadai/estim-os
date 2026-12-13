@@ -64,7 +64,9 @@ The owner makes an account on the machine that holds the data:
 It prints a link to `/losenord#<token>`, good once and for 24 hours, which the owner gives the person. There the person
 chooses their own password, of at least 12 characters, and is logged in. The token is after `#`, so the browser never
 sends it in a request line or a referrer. The same command for an existing email prints a new link for someone who
-forgot their password; their earlier links stop working, and the old password works until the new one is set.
+forgot their password; their earlier links stop working, and the old password works until the new one is set. A link
+that is unknown, spent or past its time gets 410 before any password is hashed, and of requests sent at once with one
+link, one sets the password.
 `user remove <email>` deletes the account and ends its sessions; its changes keep its email.
 
 A session is a random token in the cookie `estim_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` unless
@@ -87,9 +89,16 @@ A route added to `ROUTES` is closed unless it is added to `OPEN`. `serve.py rout
 without a session. A request that changes anything, any method but GET and HEAD, is refused with 403 unless its
 `Origin` is the address it was sent to, so another site cannot post to the API in a logged-in browser, or log it in.
 
+Every reply says `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, so no other
+site shows the app in a frame, and every reply but the app's own files says `Cache-Control: no-store`, so no browser or
+proxy keeps a project's page for the next person. A body whose `Content-Length` is not a whole number of bytes gets
+400, and one over 1 MiB 413, before it is read; an upload has its own limit, below.
+
 Guessing is held back. After 5 wrong passwords for one email within 15 minutes, or 20 from one address, a log-in is
 refused with 429 and no password is checked, until the oldest is 15 minutes old. A right password starts the email's
-count again. An email with no account takes the same answer and the same time as a wrong password.
+count again, and an email is counted as one however it is typed. An email with no account takes the same answer and
+the same time as a wrong password. An email over 254 characters gets 400. The server holds the wrong tries of the last
+15 minutes only, so what it holds is bounded by the tries the limits let through.
 
 Not built: firms, roles, a second factor, mail. The owner hands each link over. The guess counts are kept in memory, so
 a restart clears them, and behind a proxy every request would come from the proxy's address.

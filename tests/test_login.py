@@ -8,7 +8,9 @@ import sqlite3
 import sys
 import threading
 import time
+import tracemalloc
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -42,6 +44,14 @@ def change(kind, key, value, **kw):
 
 def fresh() -> str:
     return secrets.token_urlsafe(16)
+
+
+def by_hand(port: int, request: str) -> bytes:
+    """The whole answer to a request written byte for byte, as a client that is not http.client may write it; a server
+    that holds the request unanswered fails it after 5 s."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+        raw.sendall(f"{request}\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode("latin-1"))
+        return b"".join(iter(lambda: raw.recv(65536), b""))
 
 
 @pytest.fixture
@@ -88,11 +98,21 @@ def test_any_method_on_any_path_but_the_app_s_files_gets_401_without_a_session(w
         status, _, body = anyone(method, path)
         assert (status, body) == (401, b'{"error": "log in first"}' if method != "HEAD" else b""), f"{method} {path}"
     if method == "HEAD":                                                    # http.client reads no body after HEAD
-        with socket.create_connection(("127.0.0.1", world.server_address[1])) as raw:
-            raw.sendall(f"HEAD /api/projects HTTP/1.0\r\nHost: 127.0.0.1:{world.server_address[1]}\r\n\r\n".encode())
-            answer = b"".join(iter(lambda: raw.recv(65536), b""))
+        answer = by_hand(world.server_address[1], "HEAD /api/projects HTTP/1.0")
         assert answer.startswith(b"HTTP/1.0 401") and answer.endswith(b"\r\n\r\n")
     assert not world.projects.exists()                                       # no upload was stored
+
+
+def test_no_reply_but_the_app_s_files_may_be_kept_and_none_is_sniffed_or_shown_in_a_frame(world):
+    anyone, (person, _) = Client(world.server_address[1]), logged_in(world)
+    for method, pattern, _ in sorted(serve.ROUTES, key=lambda r: r[1] == "/api/logout"):
+        for who in (anyone, person):
+            status, headers, _ = who(method, url(pattern))
+            said = (headers["X-Content-Type-Options"], headers["Content-Security-Policy"], headers["Cache-Control"])
+            app = (method, pattern) == ("GET", "/<*path>")
+            assert said == ("nosniff", "frame-ancestors 'none'", None if app else "no-store"), (method, pattern, status)
+    status, headers, _ = person("GET", "/api/projects", headers={"Host": "evil.example"})
+    assert (status, headers["Cache-Control"]) == (403, "no-store")
 
 
 def test_the_app_s_files_are_open_and_a_path_that_leaves_them_is_refused(world):
@@ -146,6 +166,34 @@ def test_a_link_sets_a_password_once_and_not_after_its_time_and_a_new_link_repla
     assert Client(port).set_password(newest, fresh()) == 200
 
 
+def test_a_link_that_is_not_good_is_refused_before_a_password_is_hashed(world):
+    port = world.server_address[1]
+
+    def took(token: str) -> tuple[int, float]:
+        t = time.perf_counter()
+        status = Client(port).set_password(token, fresh())
+        return status, time.perf_counter() - t
+    good = [took(world.accounts.add(f"n{i}@example.com", "Ny Nysson")) for i in range(3)]
+    spent = world.accounts.add(EMAIL, NAME)
+    assert took(spent)[0] == 200
+    refused = [took(t) for t in [secrets.token_urlsafe(32), secrets.token_urlsafe(32), "", spent]]
+    assert [s for s, _ in good + refused] == [200] * 3 + [410] * 4
+    assert max(t for _, t in refused) < min(t for _, t in good) / 3       # no password was hashed for them
+
+
+def test_a_link_sent_sixteen_times_at_once_sets_one_password(world):
+    token, port, passwords = world.accounts.add(EMAIL, NAME), world.server_address[1], [fresh() for _ in range(16)]
+    together = threading.Barrier(16)
+
+    def send(password: str) -> int:
+        together.wait()
+        return Client(port).set_password(token, password)
+    with ThreadPoolExecutor(16) as pool:
+        got = list(pool.map(send, passwords))
+    assert sorted(got) == [200] + [410] * 15
+    assert Client(port).login(EMAIL, passwords[got.index(200)]) == 200
+
+
 def test_a_session_ends_at_log_out_at_its_end_and_when_the_password_is_set_again(world, monkeypatch):
     port = world.server_address[1]
     a, password = logged_in(world)
@@ -165,6 +213,17 @@ def test_a_session_ends_at_log_out_at_its_end_and_when_the_password_is_set_again
     now = time.time()
     monkeypatch.setattr(accounts.time, "time", lambda: now + accounts.SESSION_TTL + 1)
     assert d("GET", "/api/me")[0] == 401
+
+
+def test_a_page_of_another_site_that_reaches_this_machine_by_a_name_of_its_own_is_refused(world):
+    a, _ = logged_in(world)
+    port = world.server_address[1]
+    for host in ["evil.example", f"evil.example:{port}", f"127.0.0.1.evil.example:{port}", "localhost.evil.example"]:
+        assert a("GET", "/api/projects", headers={"Host": host})[0] == 403, host
+        assert a("GET", "/p/demo", headers={"Host": host})[0] == 403, host
+        to, sent = "/api/projects/demo/changes", {"Host": host, "Origin": f"http://{host}"}
+        assert a("POST", to, change("override", "1.1", {"q": 3}), sent)[0] == 403, host
+    assert a("GET", "/api/changes")[:3:2] == (200, b"")                     # nothing stored
 
 
 def test_the_cookie_is_http_only_same_site_and_secure_off_this_machine(world):
@@ -210,7 +269,25 @@ def test_a_request_that_changes_anything_from_another_origin_is_refused(world, o
     assert not (world.projects / "brf-ny").exists()
 
 
-def test_the_sixth_wrong_password_in_a_row_is_refused_unchecked_for_an_account_and_for_an_email_with_none(world):
+@pytest.mark.parametrize("length", ["-1", "abc", "+2", "\xb2"])
+def test_a_body_whose_length_is_not_a_number_of_bytes_is_answered_400(world, length):
+    a, _ = logged_in(world)
+    for path in ["/api/login", "/api/password", "/api/projects/demo/changes", "/api/projects/brf-ny"]:
+        answer = by_hand(world.server_address[1], f"POST {path} HTTP/1.0\r\nOrigin: {a.origin}\r\n"
+                                                  f"Cookie: estim_session={a.cookie}\r\nContent-Length: {length}")
+        assert answer.startswith(b"HTTP/1.0 400 "), (path, answer[:60])
+    assert a("GET", "/api/changes")[:3:2] == (200, b"") and not world.projects.exists()
+
+
+def test_a_body_over_a_megabyte_is_refused_unread(world):
+    a, _ = logged_in(world)
+    for path in ["/api/login", "/api/password", "/api/projects/demo/changes"]:
+        answer = by_hand(world.server_address[1], f"POST {path} HTTP/1.0\r\nOrigin: {a.origin}\r\n"
+                                                  f"Cookie: estim_session={a.cookie}\r\nContent-Length: {2**20 + 1}")
+        assert answer.startswith(b"HTTP/1.0 413 "), (path, answer[:60])
+
+
+def test_the_sixth_wrong_password_in_a_row_is_refused_unchecked_for_a_quarter_of_an_hour(world, monkeypatch):
     _, password = logged_in(world)
     guess = Client(world.server_address[1])
 
@@ -218,19 +295,34 @@ def test_the_sixth_wrong_password_in_a_row_is_refused_unchecked_for_an_account_a
         t = time.perf_counter()
         status, _, body = guess("POST", "/api/login", {"email": email, "password": password})
         return status, body, time.perf_counter() - t
-    for email in [EMAIL, "ingen@example.com"]:
-        checked = [timed(email, fresh()) for _ in range(accounts.TRIES)]
-        assert [a[:2] for a in checked] == [(401, b'{"error": "wrong email or password"}')] * accounts.TRIES
+    for email in [EMAIL, "ingen@example.com"]:                              # an account, and an email with none
+        checked = [timed(email, fresh()) for _ in range(5)]
+        assert [a[:2] for a in checked] == [(401, b'{"error": "wrong email or password"}')] * 5
         status, body, took = timed(email, password)
         assert (status, body) == (429, b'{"error": "too many wrong passwords; wait a quarter of an hour"}')
         assert took < min(a[2] for a in checked) / 3                    # no password was hashed for it
+    now = time.monotonic()
+    monkeypatch.setattr(accounts.time, "monotonic", lambda: now + 14 * 60)
+    assert guess.login(EMAIL, password) == 429
+    monkeypatch.setattr(accounts.time, "monotonic", lambda: now + 15 * 60 + 1)
+    assert guess.login(EMAIL, password) == 200
+
+
+def test_an_email_is_one_account_however_it_is_typed_and_its_wrong_passwords_count_together(world):
+    _, password = logged_in(world)
+    guess = Client(world.server_address[1])
+    assert guess.login(" Testa@Example.COM ", password) == 200
+    assert json.loads(guess("GET", "/api/me")[2])["email"] == EMAIL
+    typed = ["testa@example.com", "TESTA@EXAMPLE.COM", " testa@example.com", "Testa@example.com", "testa@Example.com "]
+    assert [guess.login(t, fresh()) for t in typed] == [401] * 5
+    assert guess.login(EMAIL, password) == 429
 
 
 def test_a_right_password_starts_the_count_again(world):
     _, password = logged_in(world)
     guess = Client(world.server_address[1])
     for _ in range(3):
-        for _ in range(accounts.TRIES - 1):
+        for _ in range(4):
             assert guess.login(EMAIL, fresh()) == 401
         assert guess.login(EMAIL, password) == 200
 
@@ -238,9 +330,36 @@ def test_a_right_password_starts_the_count_again(world):
 def test_one_address_is_refused_after_its_wrong_passwords_whatever_the_emails(world):
     _, password = logged_in(world)
     guess = Client(world.server_address[1])
-    for i in range(accounts.TRIES_FROM):
+    for i in range(20):
         assert guess.login(f"n{i}@example.com", fresh()) == 401
     assert guess.login(EMAIL, password) == 429
+
+
+def test_the_server_holds_wrong_tries_of_the_last_quarter_of_an_hour_only_and_no_email_over_254_characters(
+        world, monkeypatch):
+    guess = Client(world.server_address[1])
+    status, _, body = guess("POST", "/api/login", {"email": "x" * 243 + "@example.com", "password": fresh()})
+    assert (status, body) == (400, b'{"error": "an email has at most 254 characters"}')
+
+    def held() -> int:
+        """Bytes still held that accounts.py took."""
+        kept = tracemalloc.take_snapshot().filter_traces([tracemalloc.Filter(True, accounts.__file__)])
+        return sum(s.size for s in kept.statistics("filename"))
+
+    def email(i: int) -> str:
+        return f"{i:04}".ljust(242, "x") + "@example.com"                  # 254 characters
+    tracemalloc.start()
+    try:
+        assert [guess.login(email(i), fresh()) for i in range(20)] == [401] * 20      # the address's twenty
+        full = held()
+        assert [guess.login(email(i), fresh()) for i in range(20, 300)] == [429] * 280
+        assert held() < full + 1000
+        now = time.monotonic()
+        monkeypatch.setattr(accounts.time, "monotonic", lambda: now + 15 * 60 + 1)
+        assert guess.login(EMAIL, fresh()) == 401
+        assert held() < full / 5
+    finally:
+        tracemalloc.stop()
 
 
 def test_a_wrong_email_takes_as_long_as_a_wrong_password(world):

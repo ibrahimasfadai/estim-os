@@ -13,6 +13,7 @@ from pathlib import Path
 LINK_TTL = 24 * 3600
 SESSION_TTL = 14 * 24 * 3600
 MIN_PASSWORD = 12
+MAX_EMAIL = 254
 # wrong passwords an account, or one address, may have within WINDOW before a try is refused unchecked
 TRIES, TRIES_FROM, WINDOW = 5, 20, 15 * 60
 SCRYPT = {"n": 1 << 14, "r": 8, "p": 1}
@@ -68,7 +69,7 @@ class Accounts:
         """Make the account, or keep it under this name, and return the token of a new link that sets its password once
         within LINK_TTL. Its earlier links stop working; its password works until the link sets another."""
         email, name = email.strip().lower(), name.strip()
-        if "@" not in email or any(ch.isspace() for ch in email) or not name:
+        if "@" not in email or any(ch.isspace() for ch in email) or len(email) > MAX_EMAIL or not name:
             raise ValueError("an account is an email address and a name")
         token = secrets.token_urlsafe(32)
         with self.tx() as c:
@@ -89,14 +90,18 @@ class Accounts:
     def set_password(self, token: str, password: str) -> tuple[str, dict] | None:
         """Spend the link and give its account this password: every session of the person ends and a new one starts.
         Returns the new session's token and the person, or None when the link is unknown, spent or past its time.
-        Raises ValueError for a password shorter than MIN_PASSWORD, and the link stays good."""
+        Raises ValueError for a password shorter than MIN_PASSWORD, and the link stays good. No password is hashed for a
+        link that is not good, so an open route spends no time or memory on a made-up one."""
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"a password has at least {MIN_PASSWORD} characters")
-        stored = hashed(password)
         with self.tx() as c:
             row = c.execute("SELECT email FROM links WHERE token = ? AND until > ?", (digest(token), time.time()))
             email = (row.fetchone() or [None])[0]
-            if email is None or c.execute("DELETE FROM links WHERE token = ?", (digest(token),)).rowcount != 1:
+        if email is None:
+            return None
+        stored = hashed(password)
+        with self.tx() as c:                                # of requests sent at once with one link, one spends it
+            if c.execute("DELETE FROM links WHERE token = ? AND until > ?", (digest(token), time.time())).rowcount != 1:
                 return None
             c.execute("UPDATE accounts SET password = ? WHERE email = ?", (stored, email))
             c.execute("DELETE FROM sessions WHERE email = ?", (email,))
@@ -106,17 +111,19 @@ class Accounts:
         """A new session's token and the person when the password is the account's. None for a wrong email or a wrong
         password alike, in the same time. Raises Throttled, with no password checked, when the account has had TRIES
         wrong passwords within WINDOW, or the address TRIES_FROM; a try counts as wrong until it is found right, so
-        tries sent at once are not all checked."""
+        tries sent at once are not all checked. Raises ValueError for an email over MAX_EMAIL characters. Only the
+        tries of the last WINDOW are held, so what is held is bounded by the tries the limits let through."""
         email = email.strip().lower()
+        if len(email) > MAX_EMAIL:
+            raise ValueError(f"an email has at most {MAX_EMAIL} characters")
         keys = {f"email:{email}": TRIES, f"addr:{addr}": TRIES_FROM}
         with self.lock:
             now = time.monotonic()
-            for k in keys:
-                self.failed[k] = [t for t in self.failed.get(k, []) if t > now - WINDOW]
-            if any(len(self.failed[k]) >= most for k, most in keys.items()):
+            self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
+            if any(len(self.failed.get(k, [])) >= most for k, most in keys.items()):
                 raise Throttled
             for k in keys:
-                self.failed[k].append(now)
+                self.failed.setdefault(k, []).append(now)
         with self.tx() as c:
             row = c.execute("SELECT password FROM accounts WHERE email = ?", (email,)).fetchone()
         stored = row[0] if row and row[0] else None

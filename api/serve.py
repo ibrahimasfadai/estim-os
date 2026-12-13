@@ -45,9 +45,13 @@ class Handler(BaseHTTPRequestHandler):
     who: dict
     query: dict[str, list[str]]
 
-    def send(self, status: int, body: bytes, ctype="application/json; charset=utf-8", headers=()):
+    def send(self, status: int, body: bytes, ctype="application/json; charset=utf-8", headers=(), kept=False):
+        """Every reply is read only as its Content-Type and shown in no other site's frame; none but the app's own files
+        (kept) may be kept by a browser or a proxy, so nothing of a project is given to the next person on the way."""
         self.send_response(status)
-        for k, v in [("Content-Type", ctype), ("Content-Length", str(len(body))), *headers]:
+        always = [("Content-Type", ctype), ("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
+                  ("Content-Security-Policy", "frame-ancestors 'none'")]
+        for k, v in [*always, *([] if kept else [("Cache-Control", "no-store")]), *headers]:
             self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
@@ -76,8 +80,16 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = dispatch
 
+    def length(self) -> int | None:
+        """The body's length in bytes, None when the request does not give it. Raises Refused for a length that is not a
+        whole number of bytes, which would leave the request unread or unanswered."""
+        n = self.headers.get("Content-Length")
+        if n is not None and not (n.isascii() and n.isdigit()):
+            raise reading.Refused(400, "Content-Length is not a number of bytes")
+        return None if n is None else int(n)
+
     def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
+        n = self.length() or 0
         if n > MAX_BODY:
             raise reading.Refused(413, f"body over {MAX_BODY} bytes")
         try:
@@ -113,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
             return self.reply(429, {"error": "too many wrong passwords; wait a quarter of an hour"})
+        except ValueError as e:
+            return self.reply(400, {"error": str(e)})
         if made is None:
             return self.reply(401, {"error": "wrong email or password"})
         self.start(made)
@@ -152,10 +166,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, bundle, headers=[("X-Run-Id", run)])
 
     def upload(self, slug: str):
-        n, store = self.headers.get("Content-Length", ""), self.server.store
+        store = self.server.store
         self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
-            self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""),
-            int(n) if n.isdigit() else None, self.rfile, self.query.get("name", [""])[0], self.who["email"])})
+            self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""), self.length(), self.rfile,
+            self.query.get("name", [""])[0], self.who["email"])})
 
     def status(self, slug: str, run_id: str):
         if run := self.run(slug, run_id):
@@ -195,13 +209,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def asset(self, slug: str, path: list[str]):
         if run := self.pinned(slug):
-            self.file((self.server.store.runs / slug / run / "b").resolve(), path, None)
+            self.file((self.server.store.runs / slug / run / "b").resolve(), path, None, kept=False)
 
     def app(self, path: list[str]):
         """A file of the built app, or its index.html for any other path, which the app's router reads."""
-        self.file(self.server.app.resolve(), path, "index.html")
+        self.file(self.server.app.resolve(), path, "index.html", kept=True)
 
-    def file(self, base: Path, parts: list[str], otherwise: str | None):
+    def file(self, base: Path, parts: list[str], otherwise: str | None, kept: bool):
         path = base.joinpath(*parts).resolve()
         if not path.is_relative_to(base):
             return self.reply(403, {"error": "path leaves its folder"})
@@ -209,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
             path = base / otherwise
         if not path.is_file():
             return self.reply(404, {"error": "no such file"})
-        self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+        self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream", kept=kept)
 
     def pinned(self, slug: str) -> str | None:
         if not (run := self.server.store.pinned(slug)):

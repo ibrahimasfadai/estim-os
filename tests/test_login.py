@@ -92,6 +92,7 @@ def test_any_method_on_any_path_but_the_app_s_files_gets_401_without_a_session(w
             raw.sendall(f"HEAD /api/projects HTTP/1.0\r\nHost: 127.0.0.1:{world.server_address[1]}\r\n\r\n".encode())
             answer = b"".join(iter(lambda: raw.recv(65536), b""))
         assert answer.startswith(b"HTTP/1.0 401") and answer.endswith(b"\r\n\r\n")
+    assert not world.projects.exists()                                       # no upload was stored
 
 
 def test_the_app_s_files_are_open_and_a_path_that_leaves_them_is_refused(world):

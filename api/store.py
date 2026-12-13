@@ -68,7 +68,7 @@ class Stale(Exception):
 
 
 def parse(body) -> dict:
-    """A POST body {id, run_id, kind, key, value, who?} as a change. Raises Invalid."""
+    """A POST body {id, run_id, kind, key, value} as a change; any other field is left out. Raises Invalid."""
     if not isinstance(body, dict):
         raise Invalid("expected a JSON object")
     if missing := [k for k in ("id", "run_id", "kind", "key", "value") if k not in body]:
@@ -81,11 +81,9 @@ def parse(body) -> dict:
         raise Invalid("id must be a uuid") from None
     if not all(isinstance(body[k], str) and body[k] for k in ("run_id", "key")):
         raise Invalid("run_id and key must be non-empty strings")
-    if not isinstance(body.get("who"), (str, type(None))):
-        raise Invalid("who must be a string")
     if body["value"] is not None and not KINDS[body["kind"]][1](body["value"]):
         raise Invalid(f"bad value for {body['kind']}")
-    return {k: body.get(k) for k in ("id", "run_id", "kind", "key", "value", "who")}
+    return {k: body[k] for k in ("id", "run_id", "kind", "key", "value")}
 
 
 def fold(changes) -> dict:
@@ -101,6 +99,12 @@ def fold(changes) -> dict:
         else:
             d[key] = value
     return state
+
+
+def authors(changes) -> dict:
+    """Who made the last change of each key that fold leaves set, {field: {key: who}}."""
+    last = {(KINDS[c["kind"]][0], c["key"]): c["who"] for c in changes}
+    return {f: {k: last[f, k] for k in d if last[f, k]} for f, d in fold(changes).items()}
 
 
 def load(path: Path):
@@ -165,9 +169,9 @@ class Store:
                             report["posts"], "hours": report["hours"], "changes": len(self.changes(slug, run))})
         return out
 
-    def add(self, slug: str, run: str, body) -> tuple[dict, bool]:
-        """Append one change to the log of slug's pinned run. Returns (change, created). A repeated id returns the
-        stored change, whatever run is pinned now, so a retry is safe. Raises Invalid or Stale."""
+    def add(self, slug: str, run: str, body, who: str) -> tuple[dict, bool]:
+        """Append one change, made by who, to the log of slug's pinned run. Returns (change, created). A repeated id
+        returns the stored change, whatever run is pinned now, so a retry is safe. Raises Invalid or Stale."""
         c = parse(body)
         with self.tx() as db:
             if old := db.execute(f"{SELECT} WHERE id = ?", (c["id"],)).fetchone():
@@ -183,7 +187,7 @@ class Store:
             snap = {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
             at = datetime.now(UTC).isoformat(timespec="milliseconds")
             value, snap = json.dumps(c["value"], ensure_ascii=False), json.dumps(snap, ensure_ascii=False)
-            row = (c["id"], slug, run, at, c["kind"], c["key"], value, c["who"], snap)
+            row = (c["id"], slug, run, at, c["kind"], c["key"], value, who, snap)
             created = db.execute(INSERT, row).rowcount == 1
             return _row(db.execute(f"{SELECT} WHERE id = ?", (c["id"],)).fetchone()), created
 

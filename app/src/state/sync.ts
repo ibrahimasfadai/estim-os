@@ -1,11 +1,13 @@
 /**
  * With the backend (VITE_ESTIM_API), every estimator change goes to POST /api/projects/<id>/changes, one change per key
- * (api/README.md). A change waits in the outbox, kept in localStorage, until the server has stored it.
- * The server keys changes by id, so a retry with the same id stores nothing twice.
+ * (api/README.md). A change waits in the outbox, kept in localStorage with the email of who made it, until the server
+ * has stored it. The server stores each as made by the person logged in, so only that person's session sends it: one
+ * browser may be used by two people in turn. The server keys changes by id, so a retry stores nothing twice.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { API, runOf } from '../projects'
+import { API, api, runOf } from '../projects'
+import { useMe } from '../app/me'
 import type { ProjectId } from '../types/bundle'
 import type { Missing, ProjState, Signoff } from './store'
 
@@ -19,9 +21,12 @@ export const SYNCED = Object.keys(KINDS) as Synced[]
 
 type Part = { q?: number | null; t?: number | null }
 export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | Missing | Signoff | null }
-export interface Change extends Edit { id: string; run_id: string; who: string | null }
-/** replaced: the server pinned another run before this change arrived (409). Kept until the estimator discards it. */
-export interface Pending { slug: ProjectId; change: Change; replaced?: boolean }
+export interface Change extends Edit { id: string; run_id: string }
+/** by: the email of who made it. replaced: the server pinned another run before this change arrived (409); kept until
+ * the estimator discards it. */
+export interface Pending { slug: ProjectId; change: Change; by: string; replaced?: boolean }
+/** The changes of the person logged in. */
+export const mine = (outbox: Pending[], me = useMe.getState().me?.email): Pending[] => outbox.filter((x) => x.by === me)
 
 /** One edit per key that differs between two states. A removed key is null. */
 export function diff(prev: ProjState, next: ProjState): Edit[] {
@@ -48,23 +53,21 @@ interface Sync {
   outbox: Pending[]
   /** The last send failed; the outbox is retried on a timer. */
   failing: boolean
-  /** Sent as who. null until asked; '' when left empty. */
-  who: string | null
   /** The server has stored a change from this page since it loaded. */
   saved: boolean
 }
-export const useSync = create<Sync>()(persist((): Sync => ({ outbox: [], failing: false, who: null, saved: false }), {
-  name: 'estim:sync', version: 1, partialize: (s) => ({ outbox: s.outbox, who: s.who }),
+export const useSync = create<Sync>()(persist((): Sync => ({ outbox: [], failing: false, saved: false }), {
+  name: 'estim:sync', version: 1, partialize: (s) => ({ outbox: s.outbox }),
 }))
 
 /** Queue the edits between two states of a project and send them. */
 export function record(slug: ProjectId, prev: ProjState, next: ProjState) {
   const edits = diff(prev, next)
   if (!edits.length) return
-  const run = runOf(slug)
+  const run = runOf(slug), by = useMe.getState().me?.email
   if (!run) throw new Error(`no run for ${slug}: a project is edited before its bundle came from the backend`)
-  const who = useSync.getState().who || null
-  const add = edits.map((e): Pending => ({ slug, change: { id: crypto.randomUUID(), run_id: run, who, ...e } }))
+  if (!by) throw new Error(`${slug} is edited before the app knows who is logged in`)
+  const add = edits.map((e): Pending => ({ slug, by, change: { id: crypto.randomUUID(), run_id: run, ...e } }))
   useSync.setState((s) => ({ outbox: [...s.outbox, ...add] }))
   void flush()
 }
@@ -72,17 +75,17 @@ export function record(slug: ProjectId, prev: ProjState, next: ProjState) {
 let sending: Promise<void> | null = null
 let timer: ReturnType<typeof setTimeout> | undefined
 let wait = 1000
-/** Send the outbox in order, one change at a time, so the server's log keeps the order they were made in. */
+/** Send the logged-in person's changes in order, one at a time, so the server's log keeps the order they were made in. */
 export function flush(): Promise<void> {
   return (sending ??= send().finally(() => { sending = null }))
 }
 async function send() {
   clearTimeout(timer)
   for (;;) {
-    const p = useSync.getState().outbox.find((x) => !x.replaced)
+    const p = mine(useSync.getState().outbox).find((x) => !x.replaced)
     if (!p) break
     const id = p.change.id
-    const status = await fetch(`${API}/api/projects/${encodeURIComponent(p.slug)}/changes`, {
+    const status = await api(`${API}/api/projects/${encodeURIComponent(p.slug)}/changes`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p.change),
     }).then((r) => r.status, () => 0)
     if (status === 200 || status === 201) {
@@ -100,21 +103,24 @@ async function send() {
   useSync.setState({ failing: false })
 }
 
-/** Drop the changes made on a run the server no longer shows. Only the estimator does this, from the status line. */
-export const discardReplaced = () => useSync.setState((s) => ({ outbox: s.outbox.filter((x) => !x.replaced) }))
+/** Drop the person's changes made on a run the server no longer shows. Only they do this, from the status line. */
+export function discardReplaced() {
+  const me = useMe.getState().me?.email
+  useSync.setState((s) => ({ outbox: s.outbox.filter((x) => !(x.replaced && x.by === me)) }))
+}
 
 /**
  * The project's state as the server has folded it, or null to keep this browser's copy:
- * the server is out of reach, or changes of this project still wait to be sent.
+ * the server is out of reach, or the person's changes of this project still wait to be sent.
  */
-export async function serverState(slug: ProjectId): Promise<Pick<ProjState, Synced> | null> {
+export async function serverState(slug: ProjectId): Promise<Pick<ProjState, Synced | 'by'> | null> {
   await flush()
-  if (useSync.getState().outbox.some((x) => x.slug === slug && !x.replaced)) return null
+  if (mine(useSync.getState().outbox).some((x) => x.slug === slug && !x.replaced)) return null
   try {
-    const r = await fetch(`${API}/api/projects/${encodeURIComponent(slug)}/state`)
+    const r = await api(`${API}/api/projects/${encodeURIComponent(slug)}/state`)
     if (!r.ok) return null
-    const { state } = await r.json()
-    return Object.fromEntries(SYNCED.map((f) => [f, state?.[f] ?? {}])) as Pick<ProjState, Synced>
+    const { state, by } = await r.json()
+    return { ...Object.fromEntries(SYNCED.map((f) => [f, state?.[f] ?? {}])), by: by ?? {} } as Pick<ProjState, Synced | 'by'>
   } catch {
     return null
   }

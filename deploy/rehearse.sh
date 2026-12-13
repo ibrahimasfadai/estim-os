@@ -132,11 +132,20 @@ curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
 curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
 before=$(backups)
+# apt's lists lock for 15 s and dpkg's for 40 s, as the machine's own apt runs hold them at first boot and each day
+/usr/bin/python3 -I -c 'import fcntl, sys, time
+lists, dpkg = open(sys.argv[1], "a"), open(sys.argv[2], "a")
+fcntl.lockf(lists, fcntl.LOCK_EX); fcntl.lockf(dpkg, fcntl.LOCK_EX)
+time.sleep(15); lists.close(); time.sleep(25)' /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend &
+apt_busy=$!
+sleep 1
 "$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1 || { cat "$JAR/deploy"; fail "the deploy after the reading failed"; }
+wait "$apt_busy"
+grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/deploy" || fail "the deploy did not meet apt's lock"
 [ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
 ready
 [ "$(log_in)" = 200 ] || fail "the account does not log in after the deploy"
-ok "a deploy once the reading has ended backs up first, and the accounts stay"
+ok "a deploy once the reading has ended waits for apt's locks, backs up first, and the accounts stay"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \

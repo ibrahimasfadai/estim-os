@@ -11,8 +11,8 @@
 #
 # The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts; it reads the code in
 # /opt/estim, which root owns, and only it reaches the data in /srv/estim. Caddy takes https on 80 and 443. Run again,
-# it backs up, stops the server, and moves the code only when no reading runs; else it starts the server again as it
-# was and fails.
+# it first does all that leaves the server running, then backs up, stops the server, and moves the code only when no
+# reading runs; else it starts the server again as it was and fails.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive
@@ -24,6 +24,13 @@ CADDY_SIGNER_SHA256=783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be57
 CADDY_REPO=https://dl.cloudsmith.io/public/caddy/stable
 
 die() { echo "machine.sh: $*" >&2; exit 1; }
+# The machine's own apt runs, at first boot and each day, hold apt's locks. apt-get install waits for dpkg's with
+# DPkg::Lock::Timeout; apt-get update fails at once on its lists lock (apt 2.8), so it is tried again for ten minutes.
+apt_update() {
+  for _ in $(seq 60); do apt-get -qq update && return; sleep 10; done
+  die "apt-get update failed for ten minutes"
+}
+apt_install() { apt-get -qq -y -o DPkg::Lock::Timeout=600 install "$@" >/dev/null; }
 if [ "${1:-}" = --rehearse ]; then
   REHEARSE=1 HOST=localhost SOURCE=$(cd "$(dirname "$0")/.." && pwd) BUCKET= GATEWAY=
   COMMIT=$(git -C "$SOURCE" -c safe.directory='*' rev-parse HEAD)
@@ -36,24 +43,9 @@ fi
 [ "$(id -u)" = 0 ] || die "run it as root"
 INSTALLED=$(systemctl cat estim.service >/dev/null 2>&1 && echo 1 || true)
 
-if [ -n "$INSTALLED" ]; then
-  echo "1/8 A backup before the code moves, and the server stopped while no reading runs."
-  systemctl start estim-backup.service
-  systemctl stop estim.service
-  # A reading is a process the server started that outlives it, and it takes its lock only once it is running, so a
-  # process of estim's left now is a reading, with its lock or not yet.
-  busy=$(pgrep -a -u estim || true)
-  if [ -n "$busy" ]; then
-    systemctl start estim.service
-    die "a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it has ended."
-  fi
-else
-  echo "1/8 A new machine: nothing to back up or stop."
-fi
-
-echo "2/8 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
-apt-get update -qq
-apt-get install -qq -y git curl unzip python3.12 python3.12-venv unattended-upgrades >/dev/null
+echo "1/8 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
+apt_update
+apt_install git curl unzip python3.12 python3.12-venv unattended-upgrades
 install -d -m 755 /etc/apt/keyrings
 curl -fsSL -o /etc/apt/keyrings/caddy.asc.new "$CADDY_REPO/gpg.key"
 echo "$CADDY_SIGNER_SHA256  /etc/apt/keyrings/caddy.asc.new" | sha256sum -c --quiet ||
@@ -61,8 +53,8 @@ echo "$CADDY_SIGNER_SHA256  /etc/apt/keyrings/caddy.asc.new" | sha256sum -c --qu
 mv /etc/apt/keyrings/caddy.asc.new /etc/apt/keyrings/caddy.asc
 echo "deb [signed-by=/etc/apt/keyrings/caddy.asc] $CADDY_REPO/deb/debian any-version main" \
   > /etc/apt/sources.list.d/caddy.list
-apt-get update -qq
-apt-get install -qq -y caddy >/dev/null
+apt_update
+apt_install caddy
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -83,7 +75,7 @@ if [ "$(bun --version 2>/dev/null)" != "$BUN_VERSION" ]; then
 fi
 ln -sf bun /usr/local/bin/bunx    # ./setup runs bunx; bun's installer makes this link, its zip does not
 
-echo "3/8 The service user estim, and the data in $DATA that only it reaches."
+echo "2/8 The service user estim, and the data in $DATA that only it reaches."
 id estim >/dev/null 2>&1 ||
   useradd --system --user-group --home-dir "$DATA" --no-create-home --shell /usr/sbin/nologin estim
 install -d -m 700 "$DATA"
@@ -101,21 +93,8 @@ chown estim:estim "$DATA"
 chmod 700 "$DATA"
 for d in runs projects state backups; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
 
-echo "4/8 The code at $COMMIT in $CODE, which only root can write."
-[ -d "$CODE/.git" ] || git init --quiet "$CODE"
-git -C "$CODE" -c safe.directory='*' fetch --quiet --depth 1 "$SOURCE" "$COMMIT"
-git -C "$CODE" checkout --quiet --force --detach "$COMMIT"
-if [ -n "$REHEARSE" ] && [ -z "$(ls -A "$DATA/runs")" ]; then
-  runuser -u estim -- cp -r "$CODE/app/e2e-live/runs/." "$DATA/runs/"
-fi
-
-echo "5/8 ./setup and the app built."
-(cd "$CODE" && ./setup >/dev/null)
-(cd "$CODE/app" && VITE_ESTIM_API=/ bun run build >/dev/null)
-chmod -R go-w "$CODE"    # whatever the folder above or a package's own modes would let others write
-
 if [ -z "$REHEARSE" ]; then
-  echo "6/8 The AI gateway's address and token in $DATA/.env, the token from Secret Manager."
+  echo "3/8 The AI gateway's address and token in $DATA/.env, the token from Secret Manager."
   meta() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1"; }
   field() { python3 -c "import base64, json, sys; d = json.load(sys.stdin); print($1)"; }
   access=$(meta instance/service-accounts/default/token | field 'd["access_token"]')
@@ -127,8 +106,37 @@ if [ -z "$REHEARSE" ]; then
   chown estim:estim "$DATA/.env.new"
   mv "$DATA/.env.new" "$DATA/.env"
 else
-  echo "6/8 A rehearsal: no AI gateway."
+  echo "3/8 A rehearsal: no AI gateway."
 fi
+
+echo "4/8 The commit $COMMIT fetched into $CODE, with the server still running."
+[ -d "$CODE/.git" ] || git init --quiet "$CODE"
+git -C "$CODE" -c safe.directory='*' fetch --quiet --depth 1 "$SOURCE" "$COMMIT"
+
+# Nothing above moves the server's code, so a failure up to here leaves it running as it was.
+if [ -n "$INSTALLED" ]; then
+  echo "5/8 A backup before the code moves, and the server stopped while no reading runs."
+  systemctl start estim-backup.service
+  systemctl stop estim.service
+  # A reading is a process the server started that outlives it, and it takes its lock only once it is running, so a
+  # process of estim's left now is a reading, with its lock or not yet.
+  busy=$(pgrep -a -u estim || true)
+  if [ -n "$busy" ]; then
+    systemctl start estim.service
+    die "a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it has ended."
+  fi
+else
+  echo "5/8 A new machine: nothing to back up or stop."
+fi
+
+echo "6/8 The code at $COMMIT in $CODE, which only root can write, ./setup, and the app built."
+git -C "$CODE" checkout --quiet --force --detach "$COMMIT"
+if [ -n "$REHEARSE" ] && [ -z "$(ls -A "$DATA/runs")" ]; then
+  runuser -u estim -- cp -r "$CODE/app/e2e-live/runs/." "$DATA/runs/"
+fi
+(cd "$CODE" && ./setup >/dev/null)
+(cd "$CODE/app" && VITE_ESTIM_API=/ bun run build >/dev/null)
+chmod -R go-w "$CODE"    # whatever the folder above or a package's own modes would let others write
 
 echo "7/8 The server, its daily backup, and the command estim."
 cat > /etc/systemd/system/estim.service <<EOF

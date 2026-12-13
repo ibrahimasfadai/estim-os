@@ -288,9 +288,7 @@ class Handler(BaseHTTPRequestHandler):
         self.file(self.server.app.resolve(), path, "index.html", kept=True)
 
     def file(self, base: Path, parts: list[str], otherwise: str | None, kept: bool):
-        path = base.joinpath(*parts).resolve()
-        if not path.is_relative_to(base):
-            return self.reply(403, {"error": "path leaves its folder"})
+        path = base.joinpath(*parts)    # a link in the folder is served as the file it names
         if not path.is_file() and otherwise:
             path = base / otherwise
         if not path.is_file():

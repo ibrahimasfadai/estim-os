@@ -1,14 +1,13 @@
 // The tender form on Anbud. The run in runs/kv-linden is invented: an AF page and a form page. The reading listed eight
 // fields: one the form does not print, whose quote the check dropped, and a price it answered, which is never filled.
 import { test, expect } from '@playwright/test'
-import { API } from './env'
 
 const P = '/p/kv-linden'
 type Src = { d: string; p: number; q: string }
 type Field = { id: string; label: string; kind: string; value?: string; src: Src; valueSrc?: Src }
 
 test('each field of the form is filled with its source or marked as the estimator\'s to fill', async ({ page }) => {
-  const b = (await (await fetch(`${API}/api/projects/kv-linden`)).json()) as { anbud: { sections: { fields: Field[] }[] } }
+  const b = (await (await page.request.get('/api/projects/kv-linden')).json()) as { anbud: { sections: { fields: Field[] }[] } }
   const fields = b.anbud.sections.flatMap((s) => s.fields)
   expect(fields.map((f) => [f.label, f.kind])).toEqual([
     ['Företagets namn', 'text'], ['Organisationsnummer', 'text'], ['Anbudssumma', 'price'], ['Timpris elektriker', 'price'],

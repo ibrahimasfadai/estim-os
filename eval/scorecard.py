@@ -35,10 +35,10 @@ the lines of its original; the quotes are found again from each run's bundle and
 misses. With one run this row says 1 run. It is not compared with the baseline either.
 
 For each line whose quantity quotes a page of a drawing, code counts the label the quote names, with the label
-index intake stored for the page: a quote names a label when each of its words is that one label. It prints how many
-such lines there are, on how many code counts every page, and on how many of those its count differs from the line's
-quantity; after the table it lists those lines, and for each offer row whose count is off the count code gets for its
-posts. None of these is compared with the baseline.
+index the run's result was built with: a quote names a label when each of its words is that one label. It prints how
+many such lines there are, on how many code counts every page, and on how many of those its count differs from the
+line's quantity; after the table it lists those lines, and for each offer row whose count is off the count code gets
+for its posts. None of these is compared with the baseline.
 
 A run is finished when its result was built from the records now in its calls/: report.json lists each record it was
 built from by its sha256, and pipeline/run.py builds a result only when each record's request carries the answers of
@@ -119,6 +119,15 @@ def refused(runs: Path, slug: str) -> str | None:
 def page_lines(run: Path, bundle: dict) -> dict:
     """{doc id: the run's LinesFile of the doc}."""
     return {d["id"]: json.loads((run / "b" / "lines" / f"{d['id']}.json").read_text()) for d in bundle["docs"]}
+
+
+def built_labels(run: Path) -> dict:
+    """The label index the run's result was built with, as b/labels.json holds it; a result built before that file
+    existed was built with the labels intake stored for each drawing page."""
+    if (run / "b" / "labels.json").is_file():
+        return json.loads((run / "b" / "labels.json").read_text())
+    return {f["id"]: {str(pg["p"]): pg.get("labels") or {} for pg in f["pages"] if pg.get("drawing")}
+            for f in json.loads((run / "intake.json").read_text())["files"] if f.get("id")}
 
 
 def duplicates(bundle: dict) -> dict:
@@ -331,7 +340,7 @@ def main(argv=None):
         if lacking:
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"]}
-        index, dup = label_index(json.loads((run / "intake.json").read_text())), duplicates(bundle)
+        index, dup = label_index(built_labels(run)), duplicates(bundle)
         drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p.get("qtyRefs") or [], index, dup))}
         code = {nr: code_count(s) for nr, (_, s) in drawn.items()}
         differ = [f"{nr} code {code[nr]}, result {p['q']}" for nr, (p, _) in drawn.items()

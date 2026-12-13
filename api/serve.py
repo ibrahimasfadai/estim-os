@@ -89,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.answer(202, lambda: reading.retry(self.server.projects, store.runs, run) or {"run_id": run_id})
             case "GET", ["api", "projects", slug, "labels"]:
                 if run := self.pinned(slug):
-                    self.reply(200, labels(store.runs / slug / run / "intake.json"))
+                    self.reply(200, labels(store.runs / slug / run))
             case "GET", ["api", "projects", slug, "state"]:
                 if run := self.pinned(slug):
                     self.reply(200, {"run_id": run, "state": fold(store.changes(slug, run))})
@@ -142,11 +142,14 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def labels(intake: Path) -> dict:
-    """The label index intake stored for each drawing page, {doc: {page: {label: [[x, y], ...]}}}. A drawing page whose
-    text is drawn as curves has no label."""
+def labels(run: Path) -> dict:
+    """The label index the run's result was built with, {doc: {page: {label: [[x, y], ...]}}}: b/labels.json, code's
+    index of each page of A3 or larger without its legend's rows. A result built before it was built with the labels
+    intake stored for each drawing page, legend and all. A page whose text is drawn as curves has no label."""
+    if (run / "b" / "labels.json").is_file():
+        return json.loads((run / "b" / "labels.json").read_text())
     out = {}
-    for f in json.loads(intake.read_text())["files"]:
+    for f in json.loads((run / "intake.json").read_text())["files"]:
         for pg in f["pages"]:
             if pg.get("drawing"):
                 out.setdefault(f["id"], {})[str(pg["p"])] = pg.get("labels") or {}

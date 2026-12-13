@@ -2,8 +2,9 @@
 
 Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF, DOCX or spreadsheet gets its text, its
 line boxes (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier
-page and that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings and get a label
-index: every short text run with a letter and a digit, with its position in percent of the page. Code only counts
+page and that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings, and the request
+carries every short text run of each with a letter and a digit, with its position in percent of the page. Code counts
+with its own index of such runs (labels): on every page of A3 or larger, without the rows of a legend. Code only counts
 identical strings; what a label means is the model's job. DOCX pages come from the vendored renderer
 (docx_render/VENDORED.md); when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the
 doc `approx`. A spreadsheet is drawn on plain pages as its sheets' rows, each cell as its address and the text Excel
@@ -26,6 +27,7 @@ import shutil
 import tempfile
 import warnings
 import zipfile
+from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -39,7 +41,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from pipeline import Refused, load, save
 
-A3_LONG_SIDE_PT = 1191
+A3_LONG_SIDE_PT = 1191   # a page larger than this is a drawing in the request; requests made so far carry it
+INDEX_FROM_PT = 1190     # code counts labels on each page of A3 or larger; A3, 1190.55 pt, is stored as 1190 or 1191
+LEGEND_GAP, LEGEND_TEXT = 3, 9   # see _legend
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
 AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)")
 MASK = "[belopp maskerat]"
@@ -175,15 +179,67 @@ def _under(line, printed) -> float:
                for a, b, c, d, _ in printed)
 
 
-def _labels(tp, frame: _Frame):
+def _runs(tp, frame: _Frame):
+    """Each text run pdfium finds on the page, as (box, text), the box in centipoints of the displayed page."""
+    rects = map(tp.get_rect, range(tp.count_rects()))
+    return [(frame.box(*rect), tp.get_text_bounded(*rect).strip()) for rect in rects]
+
+
+def _labels(runs, frame: _Frame, leave_out: Collection[int] = ()):
+    """{label: [[x, y], ...]}: each run with a letter and a digit, at its top left in percent of the page."""
     labels = {}
-    for r in range(tp.count_rects()):
-        rect = tp.get_rect(r)
-        tok = tp.get_text_bounded(*rect).strip()
-        if LABEL.match(tok):
-            x, y, _, _ = frame.pct(*frame.box(*rect))
+    for k, (box, tok) in enumerate(runs):
+        if k not in leave_out and LABEL.match(tok):
+            x, y, _, _ = frame.pct(*box)
             labels.setdefault(tok, []).append([round(x, 1), round(y, 1)])
     return labels
+
+
+def _legend(runs) -> set[int]:
+    """The label runs that are rows of a legend, decided by layout alone. A row is a label written along its line, its
+    box at least as wide as tall, whose next run on its line, starting within LEGEND_GAP label heights after it with
+    its middle on the label's line, is explaining text: no label, and at least LEGEND_TEXT characters, more than a
+    label can hold. A legend is a column of such rows: a row counts when another row's label and text start where its
+    own do, within a label height. On the school each sheet prints every motion sensor's label once more in such a
+    column, and code counted one too many on each sheet. A label on the plan with a note beside it stands alone, a
+    label written up the page beside a note is no row, and neither is a label whose tag goes on in a smaller run, as
+    two flat tags one above the other on a plan do."""
+    rows = {}
+    for k, ((x0, y0, x1, y1), tok) in enumerate(runs):
+        h = y1 - y0
+        if h <= 0 or x1 - x0 < h or not LABEL.match(tok):
+            continue
+        after = [(a0, text) for j, ((a0, b0, _, b1), text) in enumerate(runs)
+                 if j != k and text and x1 - h / 2 <= a0 <= x1 + LEGEND_GAP * h and y0 <= (b0 + b1) / 2 <= y1]
+        if after and len((nxt := min(after))[1]) >= LEGEND_TEXT and not LABEL.match(nxt[1]):
+            rows[k] = (x0, nxt[0], h)
+    return {k for k, (lx, tx, h) in rows.items()
+            if any(j != k and abs(lx - mx) <= h and abs(tx - nx) <= h for j, (mx, nx, _) in rows.items())}
+
+
+def labels(data: dict) -> dict:
+    """Code's label index, {doc: {page: {label: [[x, y], ...]}}}, as b/labels.json holds it: on each page of A3 or
+    larger, the runs _labels finds but the rows of a legend. A page of A3 or larger that is no PDF page has none. It
+    reads each PDF again, so a stored run gets the index of the code that builds its result; the request is made from
+    intake.json and does not change."""
+    out = {}
+    for f in data["files"]:
+        pages = [pg for pg in f["pages"] if max(pg["w"], pg["h"]) >= INDEX_FROM_PT]
+        if not pages:
+            continue
+        doc = out[f["id"]] = {}
+        pdf = pdfium.PdfDocument(f["path"]) if f["kind"] == "pdf" else None
+        for pg in pages:
+            found = {}
+            if pdf:
+                page = pdf[pg["p"] - 1]
+                frame = _Frame(page, *page.get_size())
+                runs = _runs(page.get_textpage(), frame)
+                found = _labels(runs, frame, _legend(runs))
+            doc[str(pg["p"])] = found
+        if pdf:
+            pdf.close()
+    return out
 
 
 def pdf_pages(path: Path, doc: str, b: Path):
@@ -198,7 +254,7 @@ def pdf_pages(path: Path, doc: str, b: Path):
         drawing = max(w, h) > A3_LONG_SIDE_PT
         if drawing:
             entry["drawing"] = True
-            entry["labels"] = _labels(tp, frame)
+            entry["labels"] = _labels(_runs(tp, frame), frame)
         chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
         if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
             lines.append(printed)

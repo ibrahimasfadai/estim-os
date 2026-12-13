@@ -326,7 +326,7 @@ patterns = [
 
 [[format]]
 file = "pipeline/intake.py"
-reason = "Finds short tokens with letters and digits (E-101) on drawing pages and records where they stand."
+reason = "Finds short tokens with letters and digits (E-101) on drawing pages and records where they stand; in code's label index a run it does not match, of 9 characters or more, after a label in a column of such rows marks a legend row, which the index leaves out."
 patterns = ['r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$"']
 
 [[format]]

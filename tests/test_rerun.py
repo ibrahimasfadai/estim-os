@@ -797,3 +797,23 @@ def test_a_continue_whose_pdf_is_gone_is_refused_plainly_and_asks_nothing(world)
     end = json.loads((first / "events.jsonl").read_text().splitlines()[-1])
     assert (end["outcome"], end["reason"]) == ("refused", "missing")
     assert len(world["sent"]) == sent
+
+
+def test_a_built_result_keeps_the_label_index_it_was_built_with(world, monkeypatch):
+    """Each run that builds a result writes b/labels.json, and it is the index build counted with, on a continue too:
+    the app's marks and the scorecard read that file, so they count with what the result was built with."""
+    built = []
+    real_build = run.build
+
+    def build(*args):
+        built.append(args[-1])
+        return real_build(*args)
+
+    monkeypatch.setattr(run, "build", build)
+    first = None
+    for index in ({"D2": {"1": {"Q7": [[12.5, 40.0]]}}}, {"D2": {"1": {"Q7": [[12.5, 40.0], [60, 8]]}}}):
+        monkeypatch.setattr(run, "labels", lambda data, index=index: index)
+        first = run.main([*world["args"], *(["--run-id", first.name] if first else [])])
+        assert built[-1] == index
+        assert json.loads((first / "b" / "labels.json").read_text()) == index
+        assert scorecard.built_labels(first) == index

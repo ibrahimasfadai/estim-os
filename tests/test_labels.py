@@ -19,7 +19,9 @@ PLAN = [(400, 800, 8, "RV1"), (700, 900, 8, "RV1"), (1000, 700, 8, "RV2"),
         (300, 400, 8, "T7"), (311, 403, 5, "3/4"), (318, 400, 8, "-X2-Y5-Z9"),
         (600, 300, 8, "VS14", "up"), (606, 305, 8, "niva +12,500 ok"),            # written up the page beside a note
         (600, 400, 8, "VS14", "up"), (606, 405, 8, "niva +12,500 ok"),
-        (1300, 1000, 8, "RV2"), (1318, 1000, 8, "placeras vid dorren")]           # one label with a long note
+        (1300, 1000, 8, "RV2"), (1318, 1000, 8, "placeras vid dorren"),           # one label with a long note
+        (1000, 1300, 8, "RV5"), (1050, 1300, 8, "kabelstege under taket"),        # a column of two labels, each with
+        (1000, 1250, 8, "RV5"), (1050, 1250, 8, "kabelstege under taket")]        # a long text far along its line
 WALLS = [(250, 250, 1500, 900), (250, 650, 700, 500), (950, 250, 800, 400)]
 TEXT = ["Bilaga 4 avser ljusstyrningen", "Kablar dras i kanal KK7 och schakt S12", "Armatur Q5A placeras i vagg"]
 OVER = [(500, 500, 14, "KONTORSRUM"), (540, 498, 6, "RV4"),                    # a label printed over a room name
@@ -78,8 +80,15 @@ def test_a_legends_labels_are_not_counted(tmp_path):
 
 def test_a_label_on_the_plan_beside_a_legend_or_a_note_is_counted(tmp_path):
     _, index = sheet(tmp_path)
-    assert {k: len(v) for k, v in index.items()} == {"RV1": 3, "RV2": 2, "T7": 2, "VS14": 2}
+    assert {k: len(v) for k, v in index.items()} == {"RV1": 3, "RV2": 2, "T7": 2, "VS14": 2, "RV5": 2}
     assert round(100 * 1900 / A1[0], 1) in [x for x, _ in index["RV1"]]
+
+
+def test_labels_in_a_column_whose_texts_stand_far_along_their_lines_are_counted(tmp_path):
+    """A legend's text starts within LEGEND_GAP label heights of its label; two labels on the plan, one above the other,
+    each with a long text about six label heights along its line, are no legend."""
+    _, index = sheet(tmp_path)
+    assert len(index["RV5"]) == 2
 
 
 def test_a_plan_on_an_a3_sheet_has_an_index(tmp_path):

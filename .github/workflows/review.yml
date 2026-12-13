@@ -2,8 +2,9 @@ name: review
 # pull_request, as GitHub blocks pull_request_target on a public repository unless the owner allows it. The job runs
 # only for a branch of this repository, so a fork's pull request starts no step. The Claude app refuses a workflow file
 # that differs from main's, so a pull request that changes this file is not reviewed, and its review is red.
-# The session reads the checkout and the diff, writes only review.md and posts inline comments; it has no gh, so the
-# most a diff can make it post is text from the checkout. The head is checked out into head/ and only read.
+# The session reads the checkout, the diff and its line comments on earlier heads, writes only review.md and posts line
+# comments, which are all the review puts on the pull request; review.md goes to the job's summary. The session has no
+# gh, so the most a diff can make it post is text from the checkout. The head is checked out into head/ and only read.
 # Its shape is in tests/test_workflows.py: a change other than to a comment or the prompt's words is made there too.
 on:
   pull_request:
@@ -15,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write    # the last step posts the summary
-      id-token: write    # the Claude app signs in with it, and the inline findings are comments by claude[bot]
+      pull-requests: read    # the line comments posted on earlier heads
+      id-token: write    # the Claude app signs in with it, and its token posts the line comments as claude[bot]
     env:
       PR: ${{ github.event.pull_request.number }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -34,6 +35,13 @@ jobs:
           persist-credentials: false
       - name: the whole diff of the head
         run: git -C head diff --no-ext-diff --no-textconv "$BASE_SHA...$HEAD_SHA" > review.diff
+      - name: the line comments Claude posted on earlier heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Only claude[bot]'s: anyone can comment on a public pull request, and their words would reach the session.
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/comments" --paginate
+          --jq '.[] | select(.user.login == "claude[bot]") | {path, line, body}' > review.comments.jsonl
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -56,16 +64,17 @@ jobs:
             refuse, a hole in security, a break of a rule in CLAUDE.md (quote the rule). Leave out style, taste, and
             what was wrong before this pull request.
 
-            For each fault, call mcp__github_inline_comment__create_inline_comment with confirmed true, commit_id
+            review.comments.jsonl holds the line comments you posted on earlier heads of this pull request, one JSON
+            object a line; its line is null where those lines have changed since. A fault one of them names that the
+            head still has gets no new line comment; list it in the summary only.
+
+            For each new fault, call mcp__github_inline_comment__create_inline_comment with confirmed true, commit_id
             ${{ github.event.pull_request.head.sha }}, the file's path, and the line in head/ with side RIGHT, or the
             line in the base with side LEFT for a fault in lines the diff removes. Say what goes wrong, and when.
 
             Last, write the summary with the Write tool to ${{ github.workspace }}/review.md: one line per fault, its
-            path:line and what goes wrong, or the line "No faults found." A later step posts it.
-      - name: post the review of this head, red when there is none
-        env:
-          GH_TOKEN: ${{ github.token }}
+            path:line and what goes wrong, or the line "No faults found." A later step puts it in the job's summary.
+      - name: the review of this head in the job's summary, red when there is none
         run: |
           [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
-          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } |
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } >> "$GITHUB_STEP_SUMMARY"

@@ -147,6 +147,15 @@ def test_a_copy_that_comes_out_damaged_or_short_is_refused_and_leaves_no_file(ro
     assert list((root / "backups").iterdir()) == []
 
 
+def test_two_backups_in_one_second_are_two_files(root):
+    db = root / "state" / "estim.db"
+    srv = start(root)
+    srv.server_close()
+    folder = root / "backups"
+    made = {backup.backup(db, folder)[0] for _ in range(2)}
+    assert len(made) == 2 and sorted(made) == sorted(folder.iterdir())
+
+
 def test_a_backup_never_writes_over_another(root, monkeypatch, capsys):
     srv = start(root)
     client, _ = logged_in(srv)

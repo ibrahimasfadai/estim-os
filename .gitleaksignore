@@ -1,0 +1,2 @@
+# A finding of gitleaks that is no secret, by its fingerprint: the sha256 of Caddy's public apt signing key.
+766f1430245a0a94b0b8fcf39cc0c3359730647f:deploy/machine.sh:generic-api-key:23

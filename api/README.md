@@ -243,10 +243,11 @@ always a whole, checked backup. A copy that fails the check is deleted. It never
   backup and made again keeps its new changes.
 - Changes made after the backup are gone from `estim.db`; they are in the replaced database.
 
-The deploy slice must add: a backup on a schedule, at least daily and before each deploy, to a place off the server's
-disk that only the owner reaches, since a backup holds the firm's changes and the accounts' password hashes; a rule
-that deletes backups after a set time, which is how long a removed project's changes outlive it there; and a restore
-tried on a copy after each change to this file's format. Nothing here schedules, sends or deletes a backup.
+On the server a backup is made every day and before each deploy, and sent to a bucket that only the owner reaches,
+since a backup holds the firm's changes and the accounts' password hashes; the server may add a file there and do
+nothing else. Each is deleted after 30 days, there and on the server, which is how long a removed project's changes
+outlive it in a backup (README, Deploy). A restore onto a copy is tried by `tests/test_backup.py` and by the rehearsal
+of the deploy.
 
 ## Limits
 

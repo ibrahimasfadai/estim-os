@@ -15,8 +15,10 @@ estimator's changes. The app shows the result and every source.
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
+| `deploy/` | puts the app on its own machine in Google Cloud behind https, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `.github/workflows/check.yml` | the check on every pull request |
+| `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
@@ -127,6 +129,58 @@ key.
 
 The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
 refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.
+
+## Deploy
+
+The firm opens the app on one machine in Google Cloud, in the AI gateway's project and region (`europe-north1`). There
+`api/serve.py --public` listens on 127.0.0.1:8787 as the user `estim`, which cannot write the code, and starts the
+readings; they write on disk nothing but their data. Caddy takes https on 80 and 443 with a certificate it gets by
+itself; the data is on a disk of its own and only `estim` reaches it. In Cloud Shell, signed in as an owner of the
+project, with the host name the firm will use:
+
+```
+git clone https://github.com/<owner>/estim-os.git && cd estim-os
+deploy/golive.sh --print estim.example.se    # the commands it would run, and it runs none
+deploy/golive.sh estim.example.se
+```
+
+`deploy/golive.sh` asks nothing. It makes what is missing and changes nothing that is right: the identity
+`estim-server`, which may read the secret `ai-gateway-token` (the AI gateway's caller token, copied from the AI gateway
+once) and add a file to the bucket `<project>-estim-backups`, and nothing else; that bucket, in the EU, private, each
+file deleted after 30 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
+`35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
+the machine `estim`. Then it runs `deploy/machine.sh` on
+the machine, which installs the commit it is run from, and prints the address. Point the host name at it with an A
+record; once the name resolves, Caddy gets the certificate. Run it again from a newer clone to move the machine to that
+commit. It backs up first, and while a reading runs it changes nothing and says so. It stops the server only to move
+the code, so a failure there, such as a download in `./setup`, leaves the server stopped until it is run again.
+
+Accounts are made on the machine; `estim` runs `api/serve.py` as the service user with `--public`, so the link is at
+the firm's address:
+
+```
+gcloud compute ssh estim --zone europe-north1-a --tunnel-through-iap
+sudo estim user add <email> "<name>"
+```
+
+Every day, and before each deploy, `estim-backup.timer` runs `deploy/backup.sh`: a backup in `/srv/estim/backups` and a
+copy in the bucket, each deleted after 30 days. The bucket's copy brings back `estim.db` as it was that day, the
+accounts and every change the estimators made, for 30 days and even with the machine and its disk gone, but not the
+uploaded tenders or their readings. The disk's snapshot brings back the whole disk as it was that night, the tenders,
+the readings and `estim.db` together, for 14 days: make a disk from it (`gcloud compute disks create`,
+`--source-snapshot`) and put it in place of `estim-data`. To restore `estim.db` from the bucket, in Cloud Shell and
+then on the machine:
+
+```
+gcloud storage cp gs://<project>-estim-backups/estim-<time>.db .
+gcloud compute scp estim-<time>.db estim:. --zone europe-north1-a --tunnel-through-iap
+sudo install -o estim -m 600 estim-<time>.db /srv/estim/backups/ && sudo systemctl stop estim
+sudo estim restore /srv/estim/backups/estim-<time>.db && sudo systemctl start estim
+```
+
+Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu machine:
+`.github/workflows/rehearse.yml` runs `deploy/machine.sh --rehearse`, which uses Caddy's own certificate for
+`localhost`, the invented runs and no Google, and `deploy/rehearse.sh` proves the server through `https://localhost`.
 
 ## Evaluate
 

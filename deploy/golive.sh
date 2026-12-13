@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Puts estim-os on a machine of its own in Google Cloud behind https, and moves it to this checkout's commit (README,
+# Deploy). Run it in Cloud Shell, signed in as an owner of the AI gateway's project, from a clone whose commit is on
+# GitHub:
+#
+#   deploy/golive.sh <host>           makes what is missing and changes nothing that is right, puts this commit on the
+#                                     machine with deploy/machine.sh, and prints the address to point <host> at
+#   deploy/golive.sh --print <host>   prints the commands it runs on a project that has none of it, and runs nothing
+#
+# It asks nothing and prints no token. Run again while a reading runs, it changes nothing on the machine and fails.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+die() { echo "golive.sh: $*" >&2; exit 1; }
+PRINT=
+if [ "${1:-}" = --print ]; then PRINT=1; shift; fi
+[ $# -eq 1 ] || die "usage: deploy/golive.sh [--print] <host>"
+HOST=$1
+[[ $HOST =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "not a host name: $HOST"
+REGION=europe-north1
+ZONE=$REGION-a
+# Measured 13 Dec 2026: intake peaked at 0.4 GiB on the largest test tender and 2.1 GiB on a 485 MiB tender, so two
+# readings at once and the server fit in 8 GB and not in 4.
+MACHINE=e2-standard-2
+IAP=35.235.240.0/20    # the addresses Google's IAP connects from, so SSH comes only through gcloud compute ssh
+COMMIT=$(git rev-parse HEAD)
+
+run() {    # prints the words with --print, else runs them; a word | joins two commands into a pipeline
+  local w i line=
+  if [ -n "$PRINT" ]; then
+    for w in "$@"; do if [ "$w" = '|' ]; then line+='| '; else line+="$(printf '%q' "$w") "; fi; done
+    echo "${line% }"
+    return
+  fi
+  for ((i = 1; i <= $#; i++)); do
+    if [ "${!i}" = '|' ]; then "${@:1:i-1}" | run "${@:i+1}"; return; fi
+  done
+  "$@"
+}
+quiet() { if [ -n "$PRINT" ]; then run "$@"; else run "$@" >/dev/null; fi; }
+has() { [ -z "$PRINT" ] && "$@" >/dev/null 2>&1; }    # with --print nothing exists
+
+if [ -n "$PRINT" ]; then
+  PROJECT=${GOOGLE_CLOUD_PROJECT:-PROJECT} REPO=REPOSITORY GATEWAY=AI_GATEWAY_URL
+else
+  git diff --quiet HEAD || die "the checkout has changes; the machine gets the commit, so commit or drop them first"
+  REPO=$(git remote get-url origin)
+  [[ $REPO =~ ^https://github\.com/ ]] || die "origin is not an https address on GitHub: $REPO"
+  git fetch --quiet origin
+  [ -n "$(git branch -r --contains "$COMMIT")" ] || die "$COMMIT is not on GitHub; push it first"
+  PROJECT=${GOOGLE_CLOUD_PROJECT:-$(gcloud config get-value project 2>/dev/null)}
+  [ -n "$PROJECT" ] || die "no GOOGLE_CLOUD_PROJECT and no project in gcloud's config"
+  GATEWAY=$(gcloud run services describe ai-gateway --region="$REGION" --format='value(status.url)' \
+    --project="$PROJECT" 2>/dev/null) || true
+  [ -n "$GATEWAY" ] || die "no AI gateway in $PROJECT: ai_gateway/golive.sh comes first"
+fi
+P=(--project="$PROJECT" --quiet)
+SA=estim-server@$PROJECT.iam.gserviceaccount.com
+BUCKET=$PROJECT-estim-backups
+SECRET=ai-gateway-token
+SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
+
+echo "1/8 Switching on Compute Engine, Secret Manager, IAP and Cloud Storage."
+quiet gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
+  storage.googleapis.com "${P[@]}"
+
+echo "2/8 The machine's identity $SA: it may read the AI gateway's token and add a backup, nothing else."
+has gcloud iam service-accounts describe "$SA" "${P[@]}" ||
+  quiet gcloud iam service-accounts create estim-server --display-name="estim-os server" "${P[@]}"
+
+echo "3/8 The backups' store: the bucket $BUCKET in the EU, private, each backup deleted 30 days after it came."
+has gcloud storage buckets describe "gs://$BUCKET" "${P[@]}" ||
+  quiet gcloud storage buckets create "gs://$BUCKET" --location=EU --uniform-bucket-level-access \
+    --public-access-prevention "${P[@]}"
+quiet gcloud storage buckets update "gs://$BUCKET" --lifecycle-file=deploy/backup-lifecycle.json \
+  --uniform-bucket-level-access --public-access-prevention --clear-soft-delete "${P[@]}"
+quiet gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
+  --role=roles/storage.objectCreator "${P[@]}"
+
+echo "4/8 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
+TOKEN_OF='import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '\
+'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
+has gcloud secrets describe "$SECRET" "${P[@]}" ||
+  quiet gcloud run services describe ai-gateway --region="$REGION" --format=json "${P[@]}" '|' python3 -c "$TOKEN_OF" \
+    '|' gcloud secrets create "$SECRET" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
+quiet gcloud secrets add-iam-policy-binding "$SECRET" --member="serviceAccount:$SA" \
+  --role=roles/secretmanager.secretAccessor "${P[@]}"
+
+echo "5/8 The network estim: https from anywhere, SSH only through IAP, nothing else."
+has gcloud compute networks describe estim "${P[@]}" ||
+  quiet gcloud compute networks create estim --subnet-mode=custom "${P[@]}"
+has gcloud compute networks subnets describe estim --region="$REGION" "${P[@]}" ||
+  quiet gcloud compute networks subnets create estim --network=estim --region="$REGION" --range=10.20.0.0/24 "${P[@]}"
+has gcloud compute firewall-rules describe estim-https "${P[@]}" ||
+  quiet gcloud compute firewall-rules create estim-https --network=estim --direction=INGRESS --action=ALLOW \
+    --rules=tcp:80,tcp:443 --source-ranges=0.0.0.0/0 "${P[@]}"
+has gcloud compute firewall-rules describe estim-ssh-iap "${P[@]}" ||
+  quiet gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW \
+    --rules=tcp:22 --source-ranges="$IAP" "${P[@]}"
+
+echo "6/8 The fixed outside address estim, and the data disk estim-data with a snapshot each day, kept 14 days."
+has gcloud compute addresses describe estim --region="$REGION" "${P[@]}" ||
+  quiet gcloud compute addresses create estim --region="$REGION" "${P[@]}"
+has gcloud compute resource-policies describe estim-data-daily --region="$REGION" "${P[@]}" ||
+  quiet gcloud compute resource-policies create snapshot-schedule estim-data-daily --region="$REGION" \
+    --daily-schedule --start-time=02:00 --max-retention-days=14 --storage-location="$REGION" \
+    --on-source-disk-delete=keep-auto-snapshots "${P[@]}"
+has gcloud compute disks describe estim-data --zone="$ZONE" "${P[@]}" ||
+  quiet gcloud compute disks create estim-data --zone="$ZONE" --size=50GB --type=pd-balanced \
+    --resource-policies=estim-data-daily "${P[@]}"
+if [ -n "$PRINT" ]; then
+  ADDRESS=ADDRESS
+else
+  ADDRESS=$(gcloud compute addresses describe estim --region="$REGION" --format='value(address)' "${P[@]}")
+fi
+
+echo "7/8 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the data disk, the address, its own identity."
+has gcloud compute instances describe estim --zone="$ZONE" "${P[@]}" ||
+  quiet gcloud compute instances create estim --zone="$ZONE" --machine-type="$MACHINE" \
+    --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=20GB \
+    --boot-disk-type=pd-balanced --disk=name=estim-data,device-name=estim-data,mode=rw,auto-delete=no \
+    --subnet=estim --address="$ADDRESS" --service-account="$SA" --scopes=cloud-platform \
+    --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE "${P[@]}"
+
+echo "8/8 This commit, $COMMIT, on the machine: deploy/machine.sh."
+if [ -z "$PRINT" ]; then
+  for _ in $(seq 30); do gcloud compute ssh estim "${SSH[@]}" --command=true >/dev/null 2>&1 && break; sleep 10; done
+fi
+run gcloud compute scp deploy/machine.sh estim:estim-machine.sh "${SSH[@]}"
+run gcloud compute ssh estim "${SSH[@]}" \
+  --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
+
+echo "Done. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a certificate for it by itself"
+echo "and https://$HOST answers. Then make the accounts as README, Deploy, says."

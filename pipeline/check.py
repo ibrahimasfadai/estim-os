@@ -188,6 +188,7 @@ def coverage(docs, lines, cited, dup):
 # ---- the list of what the tender asks, joined with the posts ----
 
 PRICED = ("arbete", "material")     # the kinds of entry that a post takes, or that is set aside with a reason
+LEFT_OUT = ("ingår ej", "ingår inte", "utgår", "option", "befintlig")    # an entry the tender itself leaves out
 
 
 def is_open(entry) -> bool:
@@ -200,8 +201,8 @@ def take(krav, posts, outline, aside):
     """Join the entries with the posts by id and return the counts. The frame's outline row with a post's nr names the
     entries the post takes; they get that post. A krav key the posts request wrote on a post is dropped, as the post
     has no such field. An entry a post takes is 'kalkyl'. One that no post takes gets the frame's reason from aside as
-    why: 'ej', and it is set aside. Without a reason, an entry of a PRICED kind is open ('fraga'), another party's is
-    'ej' and every other is 'info'."""
+    why: 'ej', and it is set aside. Without a reason, an entry whose text says the tender leaves it out is set aside
+    too, an entry of a PRICED kind is open ('fraga'), another party's is 'ej' and every other is 'info'."""
     ids, nrs = {k["id"] for k in krav}, {str(p.get("nr")) for p in posts}
     for p in posts:
         p.pop("krav", None)
@@ -224,6 +225,9 @@ def take(krav, posts, outline, aside):
             counts["taken"] += 1
         elif k["id"] in why:
             k["status"], k["why"] = "ej", str(why[k["id"]])
+            counts["set_aside"] += 1
+        elif any(w in str(k.get("text") or "").lower() for w in LEFT_OUT):
+            k["status"], k["why"] = "ej", "the tender leaves it out"
             counts["set_aside"] += 1
         elif kind in PRICED:
             k["status"] = "fraga"

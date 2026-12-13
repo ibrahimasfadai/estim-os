@@ -19,9 +19,8 @@ stop() {
 [ "$api" = https://api.github.com ] || [[ $api =~ ^http://127\.0\.0\.1:[0-9]+$ ]] ||
     stop "ESTIM_AGENT_API is $api; the sign-in goes only to https://api.github.com or a stand-in on 127.0.0.1"
 [ -f "$key" ] && [ -r "$key" ] || stop "no key at $key: put the app's private key there, or set ESTIM_AGENT_KEY"
-mode=$(stat -L -c %a "$key" 2>/dev/null || stat -L -f %Lp "$key" 2>/dev/null)
-[[ $mode =~ ^[0-7]+$ ]] || stop "could not read the mode of $key, so it may be readable by others"
-(((8#$mode & 8#177) == 0)) || stop "$key can be read by others (mode $mode): chmod 600 it"
+mode=$(stat -L -c %a "$key" 2>/dev/null || stat -L -f %Lp "$key")
+((8#$mode & 8#177)) && stop "$key can be read by others (mode $mode): chmod 600 it"
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)

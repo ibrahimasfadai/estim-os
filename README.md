@@ -107,7 +107,8 @@ account, and uploads the invented tender in `app/e2e-live/tender`. `ESTIM_E2E_PO
 ## Act as the agent
 
 Agents commit, push and open pull requests as the GitHub App `estim-os-agent`, not as the owner. Put the command
-after `tools/as-agent.sh`:
+after `tools/as-agent.sh`. The command holds the token in `GH_TOKEN`, so a command that prints its environment
+prints the token.
 
 ```
 tools/as-agent.sh git commit -m "fix(scope): subject"
@@ -121,7 +122,7 @@ The tool signs the app's sign-in, which lasts ten minutes, with `openssl` and th
 GitHub for an installation token that lasts an hour. The command runs with that token: `gh` acts as the app, and
 commits and merges are by `estim-os-agent[bot]`. Git gives the token to `https://github.com` and to no other host, and
 asks no credential helper of the machine. Git refuses a remote that is not https. The tool prints no sign-in, token or
-key. The command holds the token in `GH_TOKEN`, so a command that prints its environment prints the token.
+key.
 
 The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
 refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.

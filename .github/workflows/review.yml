@@ -1,12 +1,12 @@
 name: review
-# pull_request_target runs main's version of this file, so a pull request that changes it is reviewed too: the Claude
-# app refuses a workflow file that differs from main's. It starts for a pull request from anyone's fork, with the
-# secrets, so the job runs only for a branch of this repository, which only those who can write here can push.
+# pull_request, as GitHub blocks pull_request_target on a public repository unless the owner allows it. The job runs
+# only for a branch of this repository, so a fork's pull request starts no step. The Claude app refuses a workflow file
+# that differs from main's, so a pull request that changes this file is not reviewed, and its review is red.
 # The session reads the checkout and the diff, writes only review.md and posts inline comments; it has no gh, so the
 # most a diff can make it post is text from the checkout. The head is checked out into head/ and only read.
 # Its shape is in tests/test_workflows.py: a change other than to a comment or the prompt's words is made there too.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
 
 jobs:
@@ -24,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
         with:
+          ref: ${{ github.event.pull_request.base.sha }}    # main, with its CLAUDE.md
           fetch-depth: 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
         with:

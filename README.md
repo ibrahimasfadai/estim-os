@@ -15,6 +15,7 @@ estimator's changes. The app shows the result and every source.
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
+| `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `.github/workflows/check.yml` | the check on every pull request |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
@@ -98,6 +99,28 @@ Each entry is format (it reads layout or format) or debt (it decides meaning tod
 The Python tests build their own invented tenders. `e2e:live` starts its own API, which serves the built app, on a
 copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py`, logs in an invented
 account, and uploads the invented tender in `app/e2e-live/tender`. `ESTIM_E2E_PORT` moves it off ports 8797 and 8796.
+
+## Act as the agent
+
+Agents commit, push and open pull requests as the GitHub App `estim-os-agent`, not as the owner. Put the command
+after `tools/as-agent.sh`:
+
+```
+tools/as-agent.sh git commit -m "fix(scope): subject"
+tools/as-agent.sh git fetch origin
+tools/as-agent.sh git merge origin/main
+tools/as-agent.sh git push -u origin HEAD
+tools/as-agent.sh gh pr create --title "fix(scope): subject" --body-file <body file>
+```
+
+The tool signs the app's sign-in, which lasts ten minutes, with `openssl` and the app's private key, and trades it at
+GitHub for an installation token that lasts an hour. The command runs with that token: `gh` acts as the app, and
+commits and merges are by `estim-os-agent[bot]`. Git gives the token to `https://github.com` and to no other host, and
+asks no credential helper of the machine. Git refuses a remote that is not https. The tool prints no sign-in, token or
+key. The command holds the token in `GH_TOKEN`, so a command that prints its environment prints the token.
+
+The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
+refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.
 
 ## Evaluate
 

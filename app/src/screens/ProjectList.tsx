@@ -7,9 +7,10 @@ import { useStore } from '../state/store'
 import { useBundles, useSymCounts, calcOf } from '../app/data'
 import { refreshProjects, useReadings } from '../app/readings'
 import { PHASE, phaseOf } from '../app/reading'
-import { API } from '../projects'
+import { API, deleteProject, forgetLoaded } from '../projects'
+import { dropProject } from '../state/sync'
 import { useNarrow } from '../app/ui'
-import { fmtDate, fmtH } from '../lib/format'
+import { fmtDate, fmtH, sameName } from '../lib/format'
 import type { ProjectBundle, ProjectId } from '../types/bundle'
 import { kravOpen, leftOutNote, noOpenText, screenShown, statusOf } from '../lib/truth'
 
@@ -23,23 +24,47 @@ export default function ProjectList() {
   const narrow = useNarrow() // the table is wider than a phone: a reading's state goes under its name
   const added = useStore((s) => s.added)
   const readings = useReadings((s) => s.list)
+  const names = useReadings((s) => s.names)
   const proj = useStore((s) => s.proj)
   const removeProject = useStore((s) => s.removeProject)
   const bundles = useBundles(added)
   const sym = useSymCounts(added)
   const [ask, setAsk] = useState<{ id: string; name: string } | null>(null)
+  const [typed, setTyped] = useState('')
+  const [why, setWhy] = useState('')
+  const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState('')
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4000); return () => clearTimeout(t) }, [toast])
   // a reading may have ended or begun in another tab since the list was read
   useEffect(() => { if (API) refreshProjects().catch(() => {}) }, [])
 
-  const confirmDelete = () => {
-    if (!ask) return
-    removeProject(ask.id as ProjectId)
+  const askDelete = (id: string, name: string) => { setAsk({ id, name }); setTyped(''); setWhy('') }
+  const named = !!ask && sameName(typed, ask.name)
+  const confirmDelete = async () => {
+    if (!ask || !named || busy) return
+    const id = ask.id as ProjectId
+    if (API) {
+      setBusy(true)
+      const status = await deleteProject(id)
+      setBusy(false)
+      if (status === 409) return setWhy('Projektet läses just nu. Avbryt läsningen först, sedan kan du ta bort det.')
+      if (status !== 204 && status !== 404) return setWhy('Det gick inte att ta bort projektet. Försök igen.')
+      dropProject(id)
+      forgetLoaded(id)
+      await refreshProjects().catch(() => {})
+    }
+    removeProject(id)
     setToast(`${ask.name} är borttaget.`)
     setAsk(null)
   }
+  const trash = (id: string, name: string) => (
+    <button className={narrow ? 'ib' : 'ib hov-show'} data-testid={`delete-${id}`} aria-label={`Ta bort ${name}`} title="Ta bort projekt"
+      onClick={(e) => { e.stopPropagation(); askDelete(id, name) }}
+      style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
+      <Trash2 size={15} strokeWidth={1.6} />
+    </button>
+  )
 
   const empty = added.length === 0 && readings.length === 0
   const head = { fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)' } as const
@@ -64,7 +89,7 @@ export default function ProjectList() {
               </span>
               <span />
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={phase === 'reading' ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
-              <span /><span /><span /><span />
+              <span /><span /><span />{trash(r.id, r.name)}
             </div>
           )
         })}
@@ -78,7 +103,7 @@ export default function ProjectList() {
               style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
               {b ? <>
                 <span style={{ minWidth: 0 }}>
-                  <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{b.meta.name}</span>
+                  <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{b.meta.name || names[id]}</span>
                   <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{b.meta.kind}{b.meta.place ? ` · ${b.meta.place}` : ''}</span>
                 </span>
                 <span className="ell" style={{ fontSize: 14.5 }}>{b.meta.client}</span>
@@ -94,10 +119,7 @@ export default function ProjectList() {
                 </span>
                 <span className="num" style={{ fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
               </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={110} /><Skel w={56} right /><Skel w={80} /></>}
-              <button className="ib hov-show" aria-label={`Ta bort ${b?.meta.name ?? ''}`} title="Ta bort projekt" onClick={(e) => { e.stopPropagation(); if (b) setAsk({ id, name: b.meta.name }) }}
-                style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
-                <Trash2 size={15} strokeWidth={1.6} />
-              </button>
+              {b ? trash(id, b.meta.name || names[id] || id) : <span />}
             </div>
           )
         })}
@@ -110,14 +132,25 @@ export default function ProjectList() {
 
       {ask && (
         <div onClick={() => setAsk(null)} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(23,22,43,.28)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', animation: 'fadeIn .15s ease both' }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="del-title" onClick={(e) => e.stopPropagation()} style={{ width: 420, background: '#fff', borderRadius: 18, padding: 26, boxShadow: '0 24px 64px rgba(16,24,40,.22)' }}>
+          <form role="alertdialog" aria-modal="true" aria-labelledby="del-title" aria-describedby="del-what" data-testid="delete-dialog" onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => { e.preventDefault(); void confirmDelete() }}
+            style={{ width: 'min(440px, calc(100vw - 32px))', background: '#fff', borderRadius: 18, padding: 26, boxShadow: '0 24px 64px rgba(16,24,40,.22)' }}>
             <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--danger-bg)', color: 'var(--danger)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Trash2 size={17} strokeWidth={1.6} /></span>
-            <h2 id="del-title" style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 500 }}>Ta bort {ask.name}?</h2>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 20 }}>
-              <button className="btn" onClick={() => setAsk(null)} autoFocus>Avbryt</button>
-              <button className="b" onClick={confirmDelete} style={{ height: 42, padding: '0 18px', borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 14.5, fontWeight: 500 }}>Ta bort projekt</button>
+            <h2 id="del-title" style={{ margin: '14px 0 0', fontSize: 17, fontWeight: 500, overflowWrap: 'anywhere' }}>Ta bort {ask.name}?</h2>
+            <p id="del-what" data-testid="delete-what" style={{ margin: '10px 0 0', fontSize: 14.5, lineHeight: 1.5 }}>Underlaget, resultatet och alla ändringar i projektet tas bort för gott. Det går inte att ångra.</p>
+            {API && <p data-testid="delete-beyond" style={{ margin: '8px 0 0', fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>Läsningens kopior av filerna raderas 7 dagar efter att de skickades. En säkerhetskopia gjord före borttagningen har kvar ändringarna tills den själv raderas.</p>}
+            <label style={{ display: 'block', margin: '16px 0 0', fontSize: 13.5, color: 'var(--ink-2)' }}>
+              Skriv <b style={{ color: 'var(--ink)', fontWeight: 500, overflowWrap: 'anywhere' }}>{ask.name}</b> för att ta bort projektet
+              <input className="in" data-testid="delete-name" aria-label="Projektets namn" value={typed} onChange={(e) => { setTyped(e.target.value); setWhy('') }} autoFocus autoComplete="off" spellCheck={false}
+                style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 6 }} />
+            </label>
+            {why && <p role="alert" data-testid="delete-why" style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.5, color: 'var(--danger)' }}>{why}</p>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 20, flexWrap: 'wrap' }}>
+              <button type="button" className="btn" onClick={() => setAsk(null)}>Avbryt</button>
+              <button type="submit" className="b" data-testid="delete-confirm" disabled={!named || busy}
+                style={{ height: 42, padding: '0 18px', borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 14.5, fontWeight: 500, opacity: named && !busy ? 1 : 0.45, cursor: named && !busy ? 'pointer' : 'not-allowed' }}>Ta bort projekt</button>
             </div>
-          </div>
+          </form>
         </div>
       )}
       {toast && (

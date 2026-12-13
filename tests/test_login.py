@@ -39,7 +39,7 @@ def url(pattern: str) -> str:
 
 
 def change(kind, key, value, **kw):
-    return {"id": str(uuid.uuid4()), "run_id": RUN, "kind": kind, "key": key, "value": value, **kw}
+    return {"id": str(uuid.uuid4()), "run_id": RUN, "kind": kind, "key": key, "value": value, "by": EMAIL, **kw}
 
 
 def fresh() -> str:
@@ -94,13 +94,15 @@ def test_any_method_on_any_path_but_the_app_s_files_gets_401_without_a_session(w
     for path in ["/api/projects", "/api/changes?slug=demo", "/api/nothing", "/b", "/b/demo/pages/D1-1.webp",
                  "/b/demo/../run.json", "/b/demo/%2e%2e/%2e%2e/%2e%2e/state/estim.db", "/api/projects/demo/state",
                  f"/api/projects/demo/runs/{RUN}", f"/api/projects/demo/runs/{RUN}/cancel",
-                 f"/api/projects/demo/runs/{RUN}/retry", "/api/projects/brf-ny", "/api/me", "/api/logout"]:
+                 f"/api/projects/demo/runs/{RUN}/retry", "/api/projects/brf-ny", "/api/projects/demo", "/api/me",
+                 "/api/logout"]:
         status, _, body = anyone(method, path)
         assert (status, body) == (401, b'{"error": "log in first"}' if method != "HEAD" else b""), f"{method} {path}"
     if method == "HEAD":                                                    # http.client reads no body after HEAD
         answer = by_hand(world.server_address[1], "HEAD /api/projects HTTP/1.0")
         assert answer.startswith(b"HTTP/1.0 401") and answer.endswith(b"\r\n\r\n")
     assert not world.projects.exists()                                       # no upload was stored
+    assert (world.store.runs / "demo" / RUN / "bundle.json").is_file()
 
 
 def test_no_reply_but_the_app_s_files_may_be_kept_and_none_is_sniffed_or_shown_in_a_frame(world):
@@ -256,11 +258,26 @@ def test_a_change_and_an_upload_are_the_session_s_whatever_the_body_says(world, 
     b, _ = logged_in(world, "prova@example.com", "Prova Provsson")
     to = "/api/projects/demo/changes"
     assert a("POST", to, change("signoff", "K1", {"ok": True}, who="Prova Provsson"))[0] == 201
-    assert b("POST", to, change("override", "1.1", {"q": 3}, who=EMAIL))[0] == 201
+    assert b("POST", to, change("override", "1.1", {"q": 3}, who=EMAIL, by="prova@example.com"))[0] == 201
     log = [json.loads(line) for line in a("GET", "/api/changes")[2].splitlines()]
     assert [(c["key"], c["who"]) for c in log] == [("K1", EMAIL), ("1.1", "prova@example.com")]
     by = json.loads(b("GET", "/api/projects/demo/state")[2])["by"]
     assert (by["signoff"], by["overrides"]) == ({"K1": NAME}, {"1.1": "Prova Provsson"})
+
+
+def test_a_change_made_by_someone_else_than_the_session_s_person_is_refused_and_not_stored(world):
+    a, _ = logged_in(world)
+    b, _ = logged_in(world, "prova@example.com", "Prova Provsson")
+    to = "/api/projects/demo/changes"
+    made = change("signoff", "K1", {"ok": True})
+    unsigned = {k: v for k, v in made.items() if k != "by"}
+    for body in [made, unsigned, {**made, "by": EMAIL.upper()}, {**made, "by": None}]:
+        status, _, said = b("POST", to, body)
+        assert (status, json.loads(said)["error"]) == (401, "this change was made by someone else than who is logged "
+                                                            "in here; log in as them to save it"), body
+    assert a("GET", "/api/changes")[:3:2] == (200, b"")
+    assert a("POST", to, made)[0] == 201
+    assert [json.loads(line)["who"] for line in a("GET", "/api/changes")[2].splitlines()] == [EMAIL]
 
 
 @pytest.mark.parametrize("origin", ["http://evil.example", "null", None, "http://127.0.0.1:1", "http://localhost:{port}"])
@@ -269,17 +286,19 @@ def test_a_request_that_changes_anything_from_another_origin_is_refused(world, o
     a, password = logged_in(world)
     sent = {"Origin": origin.format(port=port) if origin else None}
     form = b"--x\r\nContent-Disposition: form-data; name=file; filename=a.pdf\r\n\r\n%PDF\r\n--x--\r\n"
-    for path, body, ctype in [("/api/projects/demo/changes", json.dumps(change("override", "1.1", {"q": 3})), None),
-                              ("/api/projects/brf-ny", form, "multipart/form-data; boundary=x"),
-                              (f"/api/projects/demo/runs/{RUN}/retry", b"", None),
-                              ("/api/logout", b"", None)]:
-        status, _, _ = a.raw("POST", path, body if isinstance(body, bytes) else body.encode(),
+    for method, path, body, ctype in [
+            ("POST", "/api/projects/demo/changes", json.dumps(change("override", "1.1", {"q": 3})), None),
+            ("POST", "/api/projects/brf-ny", form, "multipart/form-data; boundary=x"),
+            ("POST", f"/api/projects/demo/runs/{RUN}/retry", b"", None),
+            ("DELETE", "/api/projects/demo", b"", None),
+            ("POST", "/api/logout", b"", None)]:
+        status, _, _ = a.raw(method, path, body if isinstance(body, bytes) else body.encode(),
                              {**sent, "Content-Type": ctype})
         assert status == 403, path
     status, _, _ = Client(port)("POST", "/api/login", {"email": EMAIL, "password": password}, sent)
     assert status == 403
     assert a("GET", "/api/changes")[:3:2] == (200, b"")                     # nothing stored, and still logged in
-    assert not (world.projects / "brf-ny").exists()
+    assert not (world.projects / "brf-ny").exists() and (world.store.runs / "demo" / RUN / "bundle.json").is_file()
 
 
 @pytest.mark.parametrize("length", ["-1", "abc", "+2", "\xb2"])

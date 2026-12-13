@@ -6,6 +6,9 @@ Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--sta
      .venv/bin/python -I api/serve.py pin <slug> <run_id>
      .venv/bin/python -I api/serve.py user add <email> <name> [--url http://127.0.0.1:8787]
      .venv/bin/python -I api/serve.py user remove <email>
+     .venv/bin/python -I api/serve.py project remove <slug>
+     .venv/bin/python -I api/serve.py backup <folder>
+     .venv/bin/python -I api/serve.py restore <backup file>
      .venv/bin/python -I api/serve.py routes
 """
 import argparse
@@ -15,6 +18,7 @@ import os
 import re
 import sys
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,7 +27,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from api import reading  # noqa: E402
+from api import backup, reading  # noqa: E402
 from api.accounts import LINK_TTL, SESSION_TTL, Accounts, Throttled  # noqa: E402
 from api.store import Invalid, Stale, Store, authors, fold  # noqa: E402
 
@@ -41,6 +45,11 @@ class Server(ThreadingHTTPServer):
     projects: Path
     app: Path
     loopback: bool
+    held: ExitStack
+
+    def server_close(self):
+        super().server_close()
+        self.held.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -198,10 +207,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {"run_id": run, "state": fold(cs), "by": by})
 
     def add(self, slug: str):
+        if not reading.taken(self.server.projects, self.server.store.runs, slug):
+            return self.reply(410, {"error": f"no project {slug}"})
         if not (run := self.pinned(slug)):
             return
         try:
-            change, created = self.server.store.add(slug, run, self.body(), self.who["email"])
+            body = self.body()
+            if isinstance(body, dict) and body.get("by") != self.who["email"]:
+                return self.reply(401, {"error": "this change was made by someone else than who is logged in here; "
+                                                 "log in as them to save it"})
+            change, created = self.server.store.add(slug, run, body, self.who["email"])
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Stale as e:
@@ -209,6 +224,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.reply(400, {"error": str(e)})
         self.reply(201 if created else 200, change)
+
+    def remove(self, slug: str):
+        try:
+            if not reading.remove(self.server.projects, self.server.store, slug, self.who["email"]):
+                return self.reply(404, {"error": f"no project {slug}"})
+        except reading.Refused as e:
+            return self.reply(e.status, {"error": str(e)})
+        self.send(204, b"")
 
     def asset(self, slug: str, path: list[str]):
         if run := self.pinned(slug):
@@ -249,6 +272,7 @@ ROUTES = [
     ("GET", "/api/changes", Handler.changes),
     ("GET", "/api/projects/<slug>", Handler.bundle),
     ("POST", "/api/projects/<slug>", Handler.upload),
+    ("DELETE", "/api/projects/<slug>", Handler.remove),
     ("GET", "/api/projects/<slug>/runs/<run_id>", Handler.status),
     ("POST", "/api/projects/<slug>/runs/<run_id>/cancel", Handler.cancel),
     ("POST", "/api/projects/<slug>/runs/<run_id>/retry", Handler.retry),
@@ -307,8 +331,14 @@ def label_index(intake: Path) -> dict:
 
 
 def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist") -> Server:
+    """A server on the store, which it holds from a restore until server_close. It first finishes each removal of a
+    project that was cut off. Raises backup.Refused during a restore."""
+    held = ExitStack()
+    held.enter_context(backup.using(store.db.parent))
+    for slug in reading.finish_removals(projects, store):
+        print(f"note: {slug} is being read, so its removal is finished at the next start", file=sys.stderr)
     srv = Server((host, port), Handler)
-    srv.store, srv.accounts, srv.projects, srv.app = store, Accounts(store.db), projects, app
+    srv.store, srv.accounts, srv.projects, srv.app, srv.held = store, Accounts(store.db), projects, app, held
     srv.loopback = host in ("127.0.0.1", "localhost")
     return srv
 
@@ -316,7 +346,7 @@ def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = R
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id> | user add <email> <name> | user remove <email> | "
-                    "routes")
+                    "project remove <slug> | backup <folder> | restore <backup file> | routes")
     data = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
     ap.add_argument("--runs", type=Path, default=data / "runs")
     ap.add_argument("--projects", type=Path, default=data / "projects", help="an upload's tender goes to "
@@ -359,12 +389,41 @@ def main(argv=None):
                 raise SystemExit(f"refused: {e}") from None
             print(f"{slug}: {old} -> {run_id}")
             return
+        case ["project", "remove", slug]:
+            if not a.runs.is_dir():
+                ap.error(f"no runs folder {a.runs}")
+            try:
+                if not reading.remove(a.projects, Store(a.runs, a.state), slug, "owner"):
+                    raise SystemExit(f"refused: no project {slug}")
+            except reading.Refused as e:
+                raise SystemExit(f"refused: {e}") from None
+            print(f"{slug}: removed from {a.projects}, {a.runs} and {a.state / 'estim.db'}")
+            return
+        case ["backup", folder]:
+            try:
+                to, n = backup.backup(a.state / "estim.db", Path(folder).expanduser())
+            except backup.Refused as e:
+                raise SystemExit(f"refused: {e}") from None
+            print(f"{to}: whole, {', '.join(f'{v} {k}' for k, v in n.items())}")
+            return
+        case ["restore", source]:
+            try:
+                kept, n = backup.restore(a.state / "estim.db", Path(source).expanduser())
+            except backup.Refused as e:
+                raise SystemExit(f"refused: {e}") from None
+            print(f"{a.state / 'estim.db'} is {source}: {', '.join(f'{v} {k}' for k, v in n.items())}; no one is "
+                  f"logged in" + (f"; the database it replaced is {kept}" if kept else ""))
+            return
         case [_, *_]:
-            ap.error("the commands are: pin <slug> <run_id>, user add <email> <name>, user remove <email>, routes")
+            ap.error("the commands are: pin <slug> <run_id>, user add <email> <name>, user remove <email>, "
+                     "project remove <slug>, backup <folder>, restore <backup file>, routes")
     if not a.runs.is_dir():
         ap.error(f"no runs folder {a.runs}")
     store = Store(a.runs, a.state)
-    srv = server(store, a.projects, a.host, a.port, a.app)
+    try:
+        srv = server(store, a.projects, a.host, a.port, a.app)
+    except backup.Refused as e:
+        raise SystemExit(f"refused: {e}") from None
     if not srv.loopback:
         print(f"note: the session cookie is Secure on {a.host}, so log-in works only behind https", file=sys.stderr)
     print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}, "

@@ -52,7 +52,8 @@ def api(tmp_path):
 
 
 def change(kind, key, value, run=NEW, **kw):
-    return {"id": str(uuid.uuid4()), "run_id": run, "kind": kind, "key": key, "value": value, **kw}
+    return {"id": str(uuid.uuid4()), "run_id": run, "kind": kind, "key": key, "value": value, "by": "testa@example.com",
+            **kw}
 
 
 def post(api, body):

@@ -12,14 +12,15 @@ interface Readings {
   loaded: boolean
   list: Unfinished[]
   sending: Record<string, Sending>
+  names: Record<string, string>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {}, names: {} }))
 
 /** The project list from the API: finished projects to the store's `added`, the others here. */
 export async function refreshProjects(): Promise<void> {
   const ps = await listProjects()
   useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
-  useReadings.setState({ loaded: true, list: ps.filter(isUnfinished) })
+  useReadings.setState({ loaded: true, list: ps.filter(isUnfinished), names: Object.fromEntries(ps.map((p) => [p.id, p.name])) })
 }
 
 /** How a reading of this tab or of the list stands now, as the wait screen last read it. */

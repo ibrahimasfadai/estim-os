@@ -11,6 +11,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+      - name: the runner's own apt sources go, as a fresh Ubuntu machine has only Ubuntu's
+        run: sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -print -delete
       - run: sudo deploy/machine.sh --rehearse
       - run: sudo deploy/rehearse.sh
       - if: failure()

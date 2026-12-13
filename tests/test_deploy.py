@@ -54,6 +54,7 @@ gcloud compute instances create estim --zone=europe-north1-a --machine-type=e2-s
   --boot-disk-type=pd-balanced --disk=name=estim-data,device-name=estim-data,mode=rw,auto-delete=no --subnet=estim \
   --address=ADDRESS --service-account={SA} --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm \
   --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE {P}
+gcloud compute disks add-labels estim-data --zone=europe-north1-a --labels=estim=data {P}
 gcloud compute scp deploy/machine.sh estim:estim-machine.sh {SSH}
 gcloud compute ssh estim {SSH} \
   '--command=sudo bash estim-machine.sh estim.example.se HEAD REPOSITORY PROJECT-estim-backups AI_GATEWAY_URL'
@@ -186,10 +187,13 @@ def test_each_download_of_the_machine_is_checked_against_a_hash_it_holds():
 
 ZONES = ["europe-north1-a", "europe-north1-b", "europe-north1-c"]
 TOKEN = "standin-token-5b1e"
-NEW = {"made": False, "disks": {}, "used": [], "machines": {}, "full": [], "refuse": None, "outage": None,
-       "token": TOKEN}
-# As the first run left the real project on 13 Dec 2026: all but the machine, which zone a had none of.
-STUCK = NEW | {"made": True, "disks": {"europe-north1-a": ["estim-data-daily"]}, "full": ["europe-north1-a"]}
+BLANK = {"policies": ["estim-data-daily"], "stamped": False, "labels": {}}
+STAMPED = BLANK | {"stamped": True}    # a machine create named it, made or refused
+MARKED = STAMPED | {"labels": {"estim": "data"}}    # a machine was made with it
+NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN}
+# The real project at 22:55 on 13 Dec 2026: all but the machine, which zone a had none of, and zone a's blank disk
+# stamped by the refused creates.
+STUCK = NEW | {"made": True, "disks": {ZONES[0]: STAMPED}, "full": ZONES[:1]}
 QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - Quota 'CPUS' exceeded.  Limit: 0.0"
 
 
@@ -238,8 +242,7 @@ def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_only_in_th
     run, calls, project = golive(clone, tmp_path / "run", NEW)
     assert run.returncode == 0, run.stderr
     assert project["machines"] == {ZONES[0]: "estim-data"}
-    assert project["disks"] == {ZONES[0]: ["estim-data-daily"]}
-    assert project["used"] == ZONES[:1]
+    assert project["disks"] == {ZONES[0]: MARKED}
     assert (tmp_path / "run" / "secret").read_text() == TOKEN
     assert TOKEN not in run.stdout + run.stderr
     assert [c for c in calls if any(TOKEN in w for w in c)] == []
@@ -247,11 +250,12 @@ def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_only_in_th
 
 def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_next_and_a_later_run_stays(
         clone, tmp_path):
-    """And once the machine is lost, it comes back in the zone of the disk that holds the data."""
+    """From the real project, where zone a's blank disk is stamped; and once the machine is lost, it comes back in
+    the zone of the disk that holds the data."""
     run, calls, project = golive(clone, tmp_path / "first", STUCK)
     assert run.returncode == 0, run.stderr
     assert project["machines"] == {ZONES[1]: "estim-data"}
-    assert project["disks"] == {ZONES[0]: ["estim-data-daily"], ZONES[1]: ["estim-data-daily"]}
+    assert project["disks"] == {ZONES[0]: STAMPED, ZONES[1]: MARKED}
     assert zones(calls, "compute", "instances", "create") == ZONES[:2]
     assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
     assert [c for c in calls if "delete" in c] == []
@@ -267,7 +271,7 @@ def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_n
     assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
     assert any(options(c).get("--command", "").startswith("sudo bash estim-machine.sh ") for c in calls)
 
-    # The machine is gone, its disk with the data stays (auto-delete=no), and zone a's blank disk is first in order.
+    # The machine is gone, its disk with the data stays (auto-delete=no), and zone a's stamped blank is first in order.
     lost = project | {"machines": {}}
     run, calls, project = golive(clone, tmp_path / "third", lost)
     assert run.returncode == 0, run.stderr
@@ -275,15 +279,36 @@ def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_n
     assert zones(calls, "compute", "instances", "create") == ZONES[1:2]
 
 
+def test_a_run_with_every_zone_full_leaves_no_mark_and_a_later_run_gets_the_machine_up(clone, tmp_path):
+    run, calls, project = golive(clone, tmp_path / "full", STUCK | {"full": ZONES})
+    assert run.returncode != 0
+    assert project["machines"] == {}
+    assert project["disks"] == dict.fromkeys(ZONES, STAMPED)
+
+    run, calls, project = golive(clone, tmp_path / "b", project | {"full": [ZONES[0], ZONES[2]]})
+    assert run.returncode == 0, run.stderr
+    assert project["machines"] == {ZONES[1]: "estim-data"}
+    assert project["disks"] == {ZONES[0]: STAMPED, ZONES[1]: MARKED, ZONES[2]: STAMPED}
+    assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
+
+
+def test_a_machine_whose_disk_has_no_mark_gets_it_on_the_next_run(clone, tmp_path):
+    """The script died between making the machine and marking its disk."""
+    start = STUCK | {"machines": {ZONES[1]: "estim-data"}, "disks": {ZONES[0]: STAMPED, ZONES[1]: STAMPED}}
+    run, calls, project = golive(clone, tmp_path / "run", start)
+    assert run.returncode == 0, run.stderr
+    assert [c for c in calls if "create" in c] == []
+    assert project == start | {"disks": {ZONES[0]: STAMPED, ZONES[1]: MARKED}}
+
+
 # The machine is gone and its disk held the data in zone b: it goes nowhere else, and two such disks stop it.
-LOST = STUCK | {"disks": {z: ["estim-data-daily"] for z in ZONES[:2]}, "used": ZONES[1:2], "full": []}
+LOST = STUCK | {"disks": {ZONES[0]: STAMPED, ZONES[1]: MARKED}, "full": []}
 
 
 @pytest.mark.parametrize(("start", "tried"), [
     (STUCK | {"refuse": QUOTA, "full": []}, ZONES[:1]),
-    (STUCK | {"full": ZONES}, ZONES),
     (LOST | {"full": ZONES[1:2]}, ZONES[1:2]),
-    (LOST | {"used": ZONES[:2]}, []),
+    (LOST | {"disks": dict.fromkeys(ZONES[:2], MARKED)}, []),
     (LOST | {"outage": "ERROR: (gcloud.compute.disks.list) Some requests did not succeed:\n - Backend Error"}, []),
 ])
 def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does_the_last_zone_it_may_go_to(
@@ -292,7 +317,7 @@ def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does
     assert run.returncode != 0
     assert zones(calls, "compute", "instances", "create") == tried
     assert project["machines"] == {}
-    assert set(project["disks"]) == set(start["disks"]) | set(tried)
+    assert {z: d["labels"] for z, d in project["disks"].items()} == {z: d["labels"] for z, d in start["disks"].items()}
     assert zones(calls, "compute", "ssh") + zones(calls, "compute", "scp") == []
     assert [c for c in calls if "delete" in c] == []
     assert (start["refuse"] or start["outage"] or "golive.sh: ") in run.stderr

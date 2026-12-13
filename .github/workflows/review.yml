@@ -21,3 +21,4 @@ jobs:
           plugins: "code-review@claude-plugins-official"
           prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
           claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
+          allowed_bots: "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, and no other bot

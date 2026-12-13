@@ -194,10 +194,12 @@ Beyond this server's reach:
 .venv/bin/python -I api/serve.py restore <backup file>
 ```
 
-`backup` writes `<folder>/estim-<UTC time>.db`, a copy of `estim.db` through SQLite's own backup, so it is whole while
-a server writes: it waits for a write under way and copies what was committed. It checks the copy with `PRAGMA
-integrity_check` and compares its row counts with the database's before it prints them, and it is linked to its name
-only then, so a file under that name is always a whole, checked backup. It never writes over a file.
+`backup` writes `<folder>/estim-<UTC time>.db`, one file in rollback-journal mode. It reads `estim.db` in one read
+transaction, so it waits for a write under way and copies what was committed. It copies through SQLite's own backup,
+so it also holds changes that are committed but still in `estim.db-wal`, should the database ever be put in WAL mode;
+a copy of the file alone misses those. It checks the copy with `PRAGMA integrity_check` and compares its row counts
+with the database's before it prints them, and it is linked to its name only then, so a file under that name is
+always a whole, checked backup. A copy that fails the check is deleted. It never writes over a file.
 
 `restore` puts a backup in place of `estim.db`. It is refused while a server uses the database (each server holds
 `state/server.lock`, and no server starts during a restore). It first copies the database it replaces to

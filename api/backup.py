@@ -1,6 +1,6 @@
 """A backup of estim.db, the change log with the pins and the accounts, and its restore (see api/README.md). Both go
-through SQLite's own backup, so a copy is whole while a server writes, and a restore replaces the database in one
-transaction."""
+through SQLite's own backup, so a copy holds what was committed, also what still waits in a WAL file, and a restore
+replaces the database in one transaction."""
 import fcntl
 import os
 import secrets
@@ -67,6 +67,7 @@ def copy(db: Path, to: Path) -> dict[str, int]:
             made = counts(src)
             src.backup(dst)
             src.rollback()
+            dst.execute("PRAGMA journal_mode = DELETE")          # one file, also when estim.db is in WAL mode
         if (got := checked_counts(part)) != made:
             raise Refused(f"the copy holds {got}, the database {made}")
         try:

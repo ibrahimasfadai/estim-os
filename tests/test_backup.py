@@ -1,10 +1,12 @@
 import json
+import shutil
 import sqlite3
 import sys
 import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,6 +78,73 @@ def test_a_backup_is_whole_while_a_change_is_being_written(root):
     [copy] = (root / "backups").iterdir()
     assert table(copy, "PRAGMA integrity_check") == [("ok",)]
     assert table(copy, "SELECT * FROM changes ORDER BY seq") == before
+
+
+def test_a_backup_holds_the_changes_a_server_committed_that_are_still_in_the_wal_file(root):
+    """In WAL mode a commit lands in estim.db-wal and reaches estim.db only at a checkpoint, so a copy of the file alone
+    misses it. SQLite's backup reads it."""
+    db = root / "state" / "estim.db"
+    srv = start(root)
+    with sqlite3.connect(db) as c:
+        assert c.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+    held = sqlite3.connect(db)
+    held.execute("SELECT count(*) FROM changes").fetchone()     # an open connection: no close checkpoints the WAL
+    client, _ = logged_in(srv)
+    made = {note(client, "demo", f"Kolla {i}") for i in range(3)}
+    alone = root / "file-alone.db"
+    shutil.copyfile(db, alone)
+    with sqlite3.connect(f"{alone.as_uri()}?immutable=1", uri=True) as c:
+        assert c.execute("SELECT count(*) FROM changes").fetchone() == (0,)
+    owner(root, "backup", str(root / "backups"))
+    held.close()
+    srv.shutdown()
+    srv.server_close()
+    [copy] = (root / "backups").iterdir()
+    assert table(copy, "PRAGMA integrity_check") == [("ok",)]
+    assert {i for (i,) in table(copy, "SELECT id FROM changes")} == made
+
+
+class Faulty:
+    """The database's connection: SQLite's backup lands, then `then` changes the copy, as a failing disk would."""
+
+    def __init__(self, c: sqlite3.Connection, then):
+        self.c, self.then = c, then
+
+    def __getattr__(self, name: str):
+        return getattr(self.c, name)
+
+    def backup(self, target: sqlite3.Connection, **kw):
+        self.c.backup(target, **kw)
+        self.then(target)
+
+
+def damage(copy: sqlite3.Connection) -> None:
+    path, size = copy.execute("PRAGMA database_list").fetchone()[2], copy.execute("PRAGMA page_size").fetchone()[0]
+    with Path(path).open("r+b") as f:
+        f.seek(2 * size)
+        f.write(b"\xff" * size)
+
+
+def shorten(copy: sqlite3.Connection) -> None:
+    copy.execute("DELETE FROM changes WHERE seq = (SELECT max(seq) FROM changes)")
+    copy.commit()
+
+
+@pytest.mark.parametrize(("then", "said"), [(damage, "is damaged|is no database"), (shorten, "the copy holds")])
+def test_a_copy_that_comes_out_damaged_or_short_is_refused_and_leaves_no_file(root, monkeypatch, then, said):
+    db = root / "state" / "estim.db"
+    srv = start(root)
+    note(logged_in(srv)[0], "demo", "Kolla")
+    srv.shutdown()
+    srv.server_close()
+
+    def connect(path, *args, **kwargs):
+        c = sqlite3.connect(path, *args, **kwargs)
+        return Faulty(c, then) if str(path) == str(db) else c
+    monkeypatch.setattr(backup, "sqlite3", SimpleNamespace(connect=connect, DatabaseError=sqlite3.DatabaseError))
+    with pytest.raises(backup.Refused, match=said):
+        backup.backup(db, root / "backups")
+    assert list((root / "backups").iterdir()) == []
 
 
 def test_a_backup_never_writes_over_another(root, monkeypatch, capsys):

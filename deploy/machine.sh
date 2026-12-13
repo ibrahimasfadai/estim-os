@@ -157,7 +157,7 @@ WorkingDirectory=$DATA
 ExecStart=$CODE/.venv/bin/python -I $CODE/api/serve.py --public https://$HOST
 Restart=always
 RestartSec=2
-# It reads files strangers made with native libraries, so it writes only its data, its temporary files there too; a
+# It reads files strangers made with native libraries, so on disk it writes only its data, its temporary files too; a
 # private /tmp would go when the unit stops, under a reading that outlives it. It sees no home and gains no privileges.
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -183,7 +183,7 @@ UMask=0077
 Environment=ESTIM_DATA=$DATA ESTIM_BUCKET=$BUCKET
 WorkingDirectory=$DATA
 ExecStart=$CODE/deploy/backup.sh
-# It reads files strangers made with native libraries, so it writes only its data, its temporary files there too; a
+# It reads files strangers made with native libraries, so on disk it writes only its data, its temporary files too; a
 # private /tmp would go when the unit stops, under a reading that outlives it. It sees no home and gains no privileges.
 NoNewPrivileges=yes
 ProtectSystem=strict

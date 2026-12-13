@@ -76,6 +76,17 @@ test('a project is removed by typing its name, its result, files and changes are
   expect((await page.request.delete(`/api/projects/${slug}`, { headers: { Origin: new URL(page.url()).origin } })).status()).toBe(404)
 })
 
+test('a project that was not uploaded in the app has no delete button, and the server keeps it', async ({ page }) => {
+  await page.goto('/projekt')
+  for (const slug of ['brf-lonnen', 'kv-asken', 'kv-linden']) {
+    await expect(page.getByTestId(`list-row-${slug}`)).toBeVisible()
+    await expect(page.getByTestId(`delete-${slug}`)).toHaveCount(0)
+  }
+  const refused = await page.request.delete('/api/projects/brf-lonnen', { headers: { Origin: new URL(page.url()).origin } })
+  expect([refused.status(), await refused.json()]).toEqual([403, { error: 'brf-lonnen was not uploaded in the app, so it is not removed' }])
+  expect((await page.request.get('/b/brf-lonnen/manifest.json')).status()).toBe(200)
+})
+
 test('a wrong name removes nothing', async ({ page }) => {
   const slug = await drop(page)
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })

@@ -13,14 +13,18 @@ interface Readings {
   list: Unfinished[]
   sending: Record<string, Sending>
   names: Record<string, string>
+  removable: Record<string, boolean>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {}, names: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {}, names: {}, removable: {} }))
 
 /** The project list from the API: finished projects to the store's `added`, the others here. */
 export async function refreshProjects(): Promise<void> {
   const ps = await listProjects()
   useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
-  useReadings.setState({ loaded: true, list: ps.filter(isUnfinished), names: Object.fromEntries(ps.map((p) => [p.id, p.name])) })
+  useReadings.setState({
+    loaded: true, list: ps.filter(isUnfinished),
+    names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
+  })
 }
 
 /** How a reading of this tab or of the list stands now, as the wait screen last read it. */
@@ -57,7 +61,7 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
   for (let tries = 0; ; tries++) {
     const { status, run_id } = await uploadTender(slug, own.name, own.drop.files)
     if (status === 202 && run_id) {
-      const entry: Unfinished = { id: slug, name: own.name, run_id, addedAt: new Date().toISOString(), reading: { running: true, end: null } }
+      const entry: Unfinished = { id: slug, name: own.name, run_id, addedAt: new Date().toISOString(), removable: true, reading: { running: true, end: null } }
       useReadings.setState((r) => ({ list: [entry, ...r.list.filter((x) => x.id !== slug)] }))
       mark(slug, null)
       return

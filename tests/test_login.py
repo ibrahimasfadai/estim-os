@@ -1,6 +1,7 @@
 """Without a session the server gives out nothing but the app's own files, and with one a person is only themselves.
 Driven over real HTTP: every route of the server's own table, the set-password link, log-in and log-out, the guess
 limit and who a change is from. The accounts are invented, and each password is made fresh by the test."""
+import gc
 import json
 import secrets
 import socket
@@ -374,7 +375,9 @@ def test_the_server_holds_wrong_tries_of_the_last_quarter_of_an_hour_only_and_no
     assert (status, body) == (400, b'{"error": "an email has at most 254 characters"}')
 
     def held() -> int:
-        """Bytes still held that accounts.py took."""
+        """Bytes still held that accounts.py took. A full collection first empties CPython's free lists, whose parked
+        floats and lists tracemalloc counts where they were made, so the count is what is in use."""
+        gc.collect()
         kept = tracemalloc.take_snapshot().filter_traces([tracemalloc.Filter(True, accounts.__file__)])
         return sum(s.size for s in kept.statistics("filename"))
 

@@ -153,6 +153,7 @@ test('one browser, two people: a change that waits is sent only by who made it, 
   expect((await signoffs(page)).filter(([k]) => k === 'K4' || k === 'K5')).toEqual([['K5', two.email]])
   expect((await stored(page, 'estim:sync')).outbox).toEqual(waiting)
   await page.getByTestId('log-out').click()
+  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
 
   // the first person logs in again, and their change is sent as theirs
   await page.goto(`${P}/krav`)

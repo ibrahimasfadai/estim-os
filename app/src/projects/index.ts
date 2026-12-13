@@ -32,9 +32,10 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. */
-export interface Finished { id: ProjectId; name: string; run_id: string; addedAt: string; posts: number; hours: number; changes: number }
-export interface Unfinished { id: ProjectId; name: string; run_id: string; addedAt: string; reading: RunState }
+/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. `removable`:
+ * the app uploaded it, so the server removes it. */
+export interface Finished { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
+export interface Unfinished { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export type Listed = Finished | Unfinished
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`)

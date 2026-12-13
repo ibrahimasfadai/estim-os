@@ -195,6 +195,12 @@ def status(run: Path) -> dict:
             "files": json.loads(check.read_bytes()) if check.is_file() else None, "events": events(run)}
 
 
+def uploaded(projects: Path, slug: str) -> bool:
+    """Whether the app's upload made the project. Only such a project is removed: the others are the test tenders,
+    whose folders hold the firm's offer and the readings the scorecard rests on."""
+    return (projects / slug / "upload.json").is_file()
+
+
 def name(projects: Path, slug: str) -> str:
     """The name the upload gave the project, or its slug."""
     path = projects / slug / "upload.json"
@@ -256,7 +262,8 @@ def removal_paths(projects: Path, runs: Path, slug: str) -> tuple[Path, Path, Pa
 def remove(projects: Path, store: Store, slug: str, who: str) -> bool:
     """Delete everything this server keeps of the project slug: projects/<slug>, runs/<slug>, its changes and its pin,
     and keep one line that who removed it, and when. False when nothing of slug is kept. Raises Refused for a name
-    that is no slug (400) and while a process reads one of its runs (409)."""
+    that is no slug (400), for a project the app did not upload (403) and while a process reads one of its runs (409).
+    A removal already begun is finished whatever its project."""
     if not SLUG.fullmatch(slug):
         raise Refused(400, f"no project is named {slug!r}")
     runs = store.runs
@@ -265,6 +272,8 @@ def remove(projects: Path, store: Store, slug: str, who: str) -> bool:
         here = [p for p in (runs / slug, projects / slug) if os.path.lexists(p)]
         if not (here or os.path.lexists(note) or any(os.path.lexists(p) for p in moved) or store.holds(slug)):
             return False
+        if not os.path.lexists(note) and not uploaded(projects, slug):
+            raise Refused(403, f"{slug} was not uploaded in the app, so it is not removed")
         with ExitStack() as held:
             for lock in sorted((runs / slug).glob("*/lock")) if (runs / slug).is_dir() else []:
                 f = held.enter_context(lock.open("rb"))

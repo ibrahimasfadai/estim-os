@@ -26,7 +26,7 @@ answer it picks out of a stored file.
 | `POST /api/password` | `{token, password}`, the token from the owner's link. 200 `{email, name}` with the session cookie, 400 for a password under 12 characters, 410 for a link that is spent or past its time |
 | `POST /api/logout` | 204, and the session ends on the server |
 | `GET /api/me` | `{email, name}` of the person logged in |
-| `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug |
+| `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug. Each entry has `removable`: whether the app uploaded it, so that `DELETE` removes it |
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
 | `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's `intake.json` holds for each drawing page, `{}` for a page whose text is drawn as curves |
@@ -34,7 +34,7 @@ answer it picks out of a stored file.
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, by}`, `by` the email of who made it, stored as made by the person logged in; a `who` in the body is ignored. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 401 when `by` is not the email of the person logged in, 409 with the pinned `run_id` when `run_id` is another run, 410 when the project is not there, so the app drops the changes that wait for it |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
-| `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 409 while a process reads one of its runs, 400 for a name that is no slug |
+| `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 403 for a project the app did not upload, 409 while a process reads one of its runs, 400 for a name that is no slug |
 | `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first, each without its `why` |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender |
@@ -151,7 +151,7 @@ and can hold Google's whole answer, its project number among it; the app says wh
 ## Removal
 
 A person logged in removes a project from the list in the app, after typing its name; the owner does it with
-`serve.py project remove <slug>`, which also removes a tender in `<projects>` that was never read. It deletes
+`serve.py project remove <slug>`, which also removes an upload that was never read. It deletes
 everything this server keeps of the project: `<projects>/<slug>` (the uploaded files), `<runs>/<slug>` (every run:
 page images, page text, the model's answers, events, logs), its rows in `changes` and its row in `pins`. Deleted rows
 are overwritten in the file (`secure_delete`). No route then answers with anything of it, `GET /api/projects` does not
@@ -159,6 +159,11 @@ list it, and the slug can be used again.
 
 It keeps one line in `removed`: the slug, when, and who (the email, or `owner` from the command line). No name or
 content of the tender.
+
+Only a project the app uploaded is removed: one with `<projects>/<slug>/upload.json`. Any other is refused with 403
+and nothing is changed, so the test tenders, whose folders hold the firm's offer in `estimate/` and the readings the
+scorecard rests on, are never removed this way. The app shows the delete button only on a project listed `removable`.
+A removal already begun is finished at the next start whatever its project, since the check comes before its note.
 
 It is refused with 409 while a process reads one of the project's runs: cancel the reading first. It removes only the
 project's own two folders: a name that is no slug (a path, `.upload-*`, anything with a dot first) is 400, and a slug

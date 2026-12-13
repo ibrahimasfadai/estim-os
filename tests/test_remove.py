@@ -192,8 +192,30 @@ def test_the_owner_removes_a_project_with_a_command_and_a_project_with_no_run(wo
     with pytest.raises(SystemExit, match="refused: no project demo"):
         serve.main(["project", "remove", "demo", *flags])
     save(root / "projects" / "only-tender" / "tender" / "a.pdf", b"%PDF")
+    save(root / "projects" / "only-tender" / "upload.json", {"by": EMAIL, "at": "2026-12-13T10:00:00+00:00"})
     serve.main(["project", "remove", "only-tender", *flags])
     assert not (root / "projects" / "only-tender").exists()
+
+
+def test_a_project_the_app_did_not_upload_is_not_offered_and_not_removed_by_the_route_or_the_command(world):
+    root, srv, client, _ = world
+    project(root, "kv-test", "Kv Test", "kv-test")
+    (root / "projects" / "kv-test" / "upload.json").unlink()
+    save(root / "projects" / "kv-test" / "estimate" / "offer.txt", "Anbud: 1 240 000 kr")
+    note = {"id": str(uuid.uuid4()), "run_id": RUN, "kind": "note", "key": "1.1", "value": "Kolla", "by": EMAIL}
+    assert client("POST", "/api/projects/kv-test/changes", note)[0] == 201
+    listed = json.loads(client("GET", "/api/projects")[2])
+    assert {p["id"]: p["removable"] for p in listed} == {"demo": True, "demo-2": True, "kv-test": False}
+    before, db = files(root), srv.store.db.read_bytes()
+
+    status, _, body = client("DELETE", "/api/projects/kv-test")
+    said = "kv-test was not uploaded in the app, so it is not removed"
+    assert (status, json.loads(body)) == (403, {"error": said})
+    flags = ["--runs", str(root / "runs"), "--projects", str(root / "projects"), "--state", str(root / "state")]
+    with pytest.raises(SystemExit, match=f"refused: {said}"):
+        serve.main(["project", "remove", "kv-test", *flags])
+    assert files(root) == before and srv.store.db.read_bytes() == db
+    assert (root / "projects" / "kv-test" / "estimate" / "offer.txt").read_text() == "Anbud: 1 240 000 kr"
 
 
 class Cut(Exception):

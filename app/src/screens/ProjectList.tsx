@@ -25,6 +25,7 @@ export default function ProjectList() {
   const added = useStore((s) => s.added)
   const readings = useReadings((s) => s.list)
   const names = useReadings((s) => s.names)
+  const removable = useReadings((s) => s.removable)
   const proj = useStore((s) => s.proj)
   const removeProject = useStore((s) => s.removeProject)
   const bundles = useBundles(added)
@@ -58,7 +59,8 @@ export default function ProjectList() {
     setToast(`${ask.name} är borttaget.`)
     setAsk(null)
   }
-  const trash = (id: string, name: string) => (
+  // with the backend only a project the app uploaded is removed; without it, a project is removed from this browser
+  const trash = (id: string, name: string, can: boolean) => API && !can ? <span /> : (
     <button className={narrow ? 'ib' : 'ib hov-show'} data-testid={`delete-${id}`} aria-label={`Ta bort ${name}`} title="Ta bort projekt"
       onClick={(e) => { e.stopPropagation(); askDelete(id, name) }}
       style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
@@ -89,7 +91,7 @@ export default function ProjectList() {
               </span>
               <span />
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={phase === 'reading' ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
-              <span /><span /><span />{trash(r.id, r.name)}
+              <span /><span /><span />{trash(r.id, r.name, r.removable)}
             </div>
           )
         })}
@@ -119,7 +121,7 @@ export default function ProjectList() {
                 </span>
                 <span className="num" style={{ fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
               </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={110} /><Skel w={56} right /><Skel w={80} /></>}
-              {b ? trash(id, b.meta.name || names[id] || id) : <span />}
+              {b ? trash(id, b.meta.name || names[id] || id, !!removable[id]) : <span />}
             </div>
           )
         })}

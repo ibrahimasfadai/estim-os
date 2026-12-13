@@ -280,7 +280,7 @@ def test_the_list_shows_a_project_being_read_then_stopped_then_finished_by_the_n
     until(lambda: "frame" in gw.steps())
     run_id = made["run_id"]
     created = json.loads((data / "runs" / "brf-test" / run_id / "run.json").read_text())["created"]
-    reading = {"id": "brf-test", "name": "Brf Lönnen", "run_id": run_id, "addedAt": created}
+    reading = {"id": "brf-test", "name": "Brf Lönnen", "run_id": run_id, "addedAt": created, "removable": True}
     assert api.call("GET", "/api/projects") == (200, [{**reading, "reading": {"running": True, "end": None}}])
     api.call("POST", f"/api/projects/brf-test/runs/{run_id}/cancel")
     end = api.ended("brf-test", run_id)["events"][-1]
@@ -317,7 +317,7 @@ def test_a_project_read_twice_without_a_result_is_listed_by_its_latest_reading(w
         (run / "events.jsonl").write_text(json.dumps(ends[run_id]) + "\n")
     assert api.call("GET", "/api/projects") == (200, [
         {"id": "brf-test", "name": "brf-test", "run_id": "20260102-120000", "addedAt": "2026-01-02T12:00:00+00:00",
-         "reading": {"running": False, "end": ends["20260102-120000"]}}])
+         "reading": {"running": False, "end": ends["20260102-120000"]}, "removable": False}])
 
 
 def test_retry_while_the_run_is_being_read_is_refused_and_starts_no_second_reading(world):

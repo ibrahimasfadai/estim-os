@@ -12,6 +12,7 @@ Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--sta
      .venv/bin/python -I api/serve.py routes
 """
 import argparse
+import errno
 import json
 import mimetypes
 import os
@@ -45,7 +46,10 @@ class Server(ThreadingHTTPServer):
     projects: Path
     app: Path
     loopback: bool
-    held: ExitStack
+
+    def __init__(self, address: tuple[str, int], held: ExitStack):
+        self.held = held  # before the bind, whose failure calls server_close
+        super().__init__(address, Handler)
 
     def server_close(self):
         super().server_close()
@@ -165,7 +169,8 @@ class Handler(BaseHTTPRequestHandler):
     def projects(self):
         store = self.server.store
         done = [{**p, "name": p["name"] or reading.name(self.server.projects, p["id"])} for p in store.projects()]
-        self.reply(200, reading.unfinished(store.runs, self.server.projects, {p["id"] for p in done}) + done)
+        listed = reading.unfinished(store.runs, self.server.projects, {p["id"] for p in done}) + done
+        self.reply(200, [{**p, "removable": reading.uploaded(self.server.projects, p["id"])} for p in listed])
 
     def changes(self):
         cs = self.server.store.changes(self.query.get("slug", [None])[0])
@@ -337,8 +342,8 @@ def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = R
     held.enter_context(backup.using(store.db.parent))
     for slug in reading.finish_removals(projects, store):
         print(f"note: {slug} is being read, so its removal is finished at the next start", file=sys.stderr)
-    srv = Server((host, port), Handler)
-    srv.store, srv.accounts, srv.projects, srv.app, srv.held = store, Accounts(store.db), projects, app, held
+    srv = Server((host, port), held)
+    srv.store, srv.accounts, srv.projects, srv.app = store, Accounts(store.db), projects, app
     srv.loopback = host in ("127.0.0.1", "localhost")
     return srv
 
@@ -424,6 +429,10 @@ def main(argv=None):
         srv = server(store, a.projects, a.host, a.port, a.app)
     except backup.Refused as e:
         raise SystemExit(f"refused: {e}") from None
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        raise SystemExit(f"refused: port {a.port} on {a.host} is taken") from None
     if not srv.loopback:
         print(f"note: the session cookie is Secure on {a.host}, so log-in works only behind https", file=sys.stderr)
     print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}, "

@@ -29,10 +29,13 @@ jobs:
         working-directory: app
       - run: .venv/bin/ruff check .
       - run: .venv/bin/pyright
+      - run: .venv/bin/vulture
       - run: .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
       - run: bun run typecheck
         working-directory: app
       - run: bun run lint
+        working-directory: app
+      - run: bun run unused
         working-directory: app
       - run: bun run test
         working-directory: app

@@ -21,24 +21,15 @@ export function fmtT(n: number): string {
   for (let d = 1; d < dp; d++) if (Math.round(r * 10 ** d) / 10 ** d === r) return fmtNum(r, d)
   return fmtNum(r, dp)
 }
-export function fmtRange(lo: number, hi: number): string {
-  const s = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtNum(Math.abs(Math.round(v)))
-  return lo === hi ? `${s(lo)} h` : `${s(lo)}–${fmtNum(Math.abs(Math.round(hi)))} h`
-}
 const MON = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
 export function fmtDate(iso: string, withYear = true): string {
   const d = new Date(iso + (iso.length === 10 ? 'T12:00:00' : ''))
   if (!iso || isNaN(d.getTime())) return '–' // the documents give no date
   return `${d.getDate()} ${MON[d.getMonth()]}` + (withYear ? ` ${d.getFullYear()}` : '')
 }
-/** "idag", "imorgon", "om 14 dagar", "för 3 dagar sedan" relative to now. */
-export function fmtRel(iso: string, now = new Date()): string {
-  const a = new Date(iso + (iso.length === 10 ? 'T12:00:00' : ''))
-  const day = (x: Date) => Math.floor(new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime() / 864e5)
-  const diff = day(a) - day(now)
-  if (diff === 0) return 'idag'
-  if (diff === 1) return 'imorgon'
-  if (diff === -1) return 'igår'
-  return diff > 0 ? `om ${diff} dagar` : `för ${-diff} dagar sedan`
-}
 export const plural = (n: number, one: string, many: string) => `${fmtNum(n)} ${n === 1 ? one : many}`
+const DASHES = '‐‑‒–—―−'
+/** A name as a keyboard types it: any dash as -, and the spaces between words as one (NFKC makes a no-break space a space). */
+const typable = (s: string) => [...s.normalize('NFKC')].map((c) => (DASHES.includes(c) ? '-' : c)).join('').split(' ').filter(Boolean).join(' ')
+/** Whether what was typed is the name; case counts, so a careless guess does not pass. */
+export const sameName = (typed: string, name: string) => typable(name) !== '' && typable(typed) === typable(name)

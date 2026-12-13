@@ -32,9 +32,10 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. */
-export interface Finished { id: ProjectId; name: string; run_id: string; addedAt: string; posts: number; hours: number; changes: number }
-export interface Unfinished { id: ProjectId; name: string; run_id: string; addedAt: string; reading: RunState }
+/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. `removable`:
+ * the app uploaded it, so the server removes it. */
+export interface Finished { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
+export interface Unfinished { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export type Listed = Finished | Unfinished
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`)
@@ -56,6 +57,11 @@ export const runStatus = (slug: string, run: string): Promise<RunStatus> => getJ
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */
 export const runAction = (slug: string, run: string, act: 'cancel' | 'retry'): Promise<number> =>
   api(`${runPath(slug, run)}/${act}`, { method: 'POST' }).then((r) => r.status, () => 0)
+
+/** Remove a project and all the server keeps of it (DELETE /api/projects/<slug>): 204 when removed, 404 when there was
+ * nothing, 409 while it is read; 0 when nothing answered. */
+export const deleteProject = (slug: string): Promise<number> =>
+  api(`${API}/api/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' }).then((r) => r.status, () => 0)
 
 const runs = new Map<ProjectId, string>()
 /** The run a backend bundle came from (X-Run-Id). Every change names it. */
@@ -81,6 +87,12 @@ export function loadBundle(id: ProjectId): Promise<ProjectBundle> {
 const mcache = new Map<ProjectId, Promise<Manifest>>()
 export function loadManifest(id: ProjectId): Promise<Manifest> {
   return cached(mcache, id, () => getJson(`${B}/b/${id}/manifest.json`))
+}
+/** Forget what this tab loaded of a removed project, so a new project of the same slug is loaded anew. */
+export function forgetLoaded(id: ProjectId) {
+  cache.delete(id)
+  mcache.delete(id)
+  runs.delete(id)
 }
 /** Asset URLs by convention (pipeline output). Pages are 1-based. */
 export const asset = {

@@ -45,7 +45,7 @@ async function signOff(page: Page, k: string) {
 }
 
 const stored = (page: Page, key: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null')?.state, key)
-const signoffs = async (page: Page) => (await (await page.request.get('/api/changes?slug=brf-lonnen')).text())
+const signoffs = async (page: Page, slug = 'brf-lonnen') => (await (await page.request.get(`/api/changes?slug=${slug}`)).text())
   .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === 'signoff').map((c) => [c.key, c.who])
 
 test('the built app the server gives anyone holds the app and none of the projects compiled into the demo', () => {
@@ -153,6 +153,7 @@ test('one browser, two people: a change that waits is sent only by who made it, 
   expect((await signoffs(page)).filter(([k]) => k === 'K4' || k === 'K5')).toEqual([['K5', two.email]])
   expect((await stored(page, 'estim:sync')).outbox).toEqual(waiting)
   await page.getByTestId('log-out').click()
+  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
 
   // the first person logs in again, and their change is sent as theirs
   await page.goto(`${P}/krav`)
@@ -160,6 +161,26 @@ test('one browser, two people: a change that waits is sent only by who made it, 
   await expect(page).toHaveURL(`${P}/krav`)
   await expect.poll(async () => (await signoffs(page)).filter(([k]) => k === 'K4')).toEqual([['K4', one.email]])
   expect((await stored(page, 'estim:sync')).outbox).toEqual([])
+})
+
+test('two tabs, two people: a change made in the tab that still shows the first is not stored as the second\'s; it waits for the first to log in', async ({ page }) => {
+  const one = await newPerson(page, 'flik@example.com', 'Flik Fliksson')
+  await page.goto('/p/kv-linden/krav')
+  await expect(page.getByTestId('me')).toHaveText(one.name)
+  const other = await page.context().newPage()
+  const two = await newPerson(other, 'flik2@example.com', 'Flik Tvåsson')            // the browser's cookie is now theirs
+
+  await signOff(page, 'K1')
+  await expect(page).toHaveURL(/\/logga-in\?till=%2Fp%2Fkv-linden%2Fkrav/)
+  expect(await signoffs(other, 'kv-linden')).toEqual([])
+  const waiting = (await stored(page, 'estim:sync')).outbox
+  expect(waiting.map((x: { by: string; change: { key: string } }) => [x.change.key, x.by])).toEqual([['K1', one.email]])
+  expect(two.email).not.toBe(one.email)
+
+  await logIn(page, one.email, one.password)
+  await expect(page).toHaveURL(/\/p\/kv-linden\/krav/)
+  await expect.poll(async () => signoffs(page, 'kv-linden')).toEqual([['K1', one.email]])
+  await other.close()
 })
 
 test('without a session, a project\'s address draws nothing of the app before the log-in screen', async ({ page }) => {

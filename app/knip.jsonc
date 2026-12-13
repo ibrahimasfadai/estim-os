@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  "entry": [
+    "middleware.ts", // Vercel runs it before every request of the demo: its password gate (vercel.json)
+    "scripts/patterns.ts", // tests/test_patterns.py runs it
+    "scripts/el-ord.ts", // run by hand: it writes src/projects/*/gen/el-ord.json
+    "src/projects/*/check.ts" // run by hand: it checks a compiled-in project's quotes and totals
+  ],
+  "playwright": {
+    "config": ["e2e-live/playwright.config.ts"],
+    "entry": ["e2e-live/*.{spec,setup}.ts"] // the config's login project runs login.setup.ts before the specs
+  },
+  "ignoreBinaries": ["pdftotext"], // poppler's, installed on the machine and not from npm
+  "ignoreDependencies": ["@fontsource-variable/outfit"], // src/styles/global.css imports it, and knip reads no CSS
+  "ignoreExportsUsedInFile": true // an export its own file uses is not dead code
+}

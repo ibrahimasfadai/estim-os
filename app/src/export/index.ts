@@ -7,7 +7,7 @@ import type { ProjState } from '../state/store'
 import { anbudModel, type ExportKind } from './model'
 import { download, toast } from './download'
 
-export { EXPORT_LABEL, type ExportKind } from './model'
+export type { ExportKind } from './model'
 
 export async function runExport(kind: ExportKind, b: ProjectBundle, calc: CalcResult, st: ProjState): Promise<void> {
   const m = anbudModel(b, calc, st)

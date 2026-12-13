@@ -15,7 +15,6 @@ function getJson<T>(url: string): Promise<T | null> {
 }
 
 export const loadLines = (id: ProjectId, doc: string) => getJson<LinesFile>(asset.lines(id, doc))
-export const loadTable = (id: ProjectId, doc: string) => getJson<TableFile>(asset.table(id, doc))
 
 function useJson<T>(url: string | null): T | null {
   const [v, setV] = useState<T | null>(() => (url ? ((done.get(url) as T) ?? null) : null))

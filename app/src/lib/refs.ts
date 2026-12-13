@@ -79,11 +79,3 @@ export function chipNames(refs: Ref[], name: (r: Ref) => string): Map<string, st
     return [k, `${n} · ${i}`]
   }))
 }
-
-/** Union of rects (percent space). */
-export function unionRect(rs: Rect[]): Rect | null {
-  if (!rs.length) return null
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-  for (const [x, y, w, h] of rs) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h) }
-  return [x0, y0, x1 - x0, y1 - y0]
-}

@@ -7,6 +7,16 @@ extend-exclude = ["pipeline/docx_render", "app"]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PTH"]
 ignore = ["RUF001", "RUF002", "RUF003"]    # Swedish text and typographic characters are on purpose
 
+[tool.vulture]
+paths = ["ai_gateway", "api", "eval", "pipeline", "tests", ".github/scripts"]
+exclude = ["pipeline/docx_render/"]    # vendored unchanged, see its VENDORED.md
+ignore_decorators = ["@pytest.fixture"]    # pytest calls a fixture by its name
+ignore_names = [
+  "do_*",    # http.server calls do_<METHOD> for each request
+  "log_message",    # http.server calls it to log each request
+  "request_queue_size",    # socketserver reads it as the listen backlog
+]
+
 [tool.pyright]
 include = ["api", "ai_gateway", "eval", "pipeline", "tests"]
 exclude = ["pipeline/docx_render"]

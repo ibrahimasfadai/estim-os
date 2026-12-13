@@ -256,11 +256,10 @@ def printed_enr(products):
 
 # ---- the counts the calculation rests on ----
 
-def label_index(intake) -> dict:
-    """{(doc, page): {label: [[x, y], ...]}} of each drawing page, as intake stored it. A page whose text is drawn as
-    curves has no label."""
-    return {(f["id"], pg["p"]): pg.get("labels") or {} for f in intake["files"] if f.get("id")
-            for pg in f["pages"] if pg.get("drawing")}
+def label_index(labels) -> dict:
+    """{(doc, page): {label: [[x, y], ...]}} of code's label index as b/labels.json holds it ({doc: {page: ...}}): each
+    page of A3 or larger, without the rows of its legend. A page whose text is drawn as curves has no label."""
+    return {(doc, int(p)): found for doc, pages in labels.items() for p, found in pages.items()}
 
 
 def drawing_counts(refs, index, dup) -> dict:
@@ -449,8 +448,8 @@ def _docs(intake, model_docs):
     return out
 
 
-def build(draft, intake, lines, slug, added_at):
-    """The bundle and the report's content part."""
+def build(draft, intake, lines, slug, added_at, labels):
+    """The bundle and the report's content part. labels is code's label index (intake.labels, b/labels.json)."""
     bundle = dict(draft)
     tally, dropped, cited = {"verified": 0, "moved": 0}, [], []
     for kind, value in bundle.items():
@@ -481,7 +480,7 @@ def build(draft, intake, lines, slug, added_at):
                                          "kalkylen."}]
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
-    index = label_index(intake)
+    index = label_index(labels)
     counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index, dup)
     rows = counted["rows"] if counted else []
     post_marks(posts, rows, index, dup)

@@ -42,11 +42,11 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
              qty="Plan 2, källare", labels=None) -> Path:
     """A finished run of the invented tender, 19 h in 2 posts, built from no call record. Post 1.1, 6 st, cites the
     (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the quote qty on page 2, by
-    default line 0. Page 2 is a drawing when labels is its label index. The list has an entry K1, K2 ... per item of
-    entries; by default K1 cites page 1 line 1 and the outline row of post 1.1 takes it, and K2 cites page 1 line 2
-    and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1 line 2 again, are cited by nothing.
-    The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit, has two quotes the check step drops,
-    so it has only the one for its quantity, on page 1 line 0."""
+    default line 0. Page 2 is a drawing when labels is its label index, in b/labels.json. The list has an entry K1,
+    K2 ... per item of entries; by default K1 cites page 1 line 1 and the outline row of post 1.1 takes it, and K2
+    cites page 1 line 2 and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1 line 2 again,
+    are cited by nothing. The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit, has two quotes
+    the check step drops, so it has only the one for its quantity, on page 1 line 0."""
     missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
     krav = [{"id": f"K{n}", "text": "", "cat": cat, "refs": [{"d": "D1", "p": p, "q": c} for p, c in places]}
             for n, (cat, _, places) in enumerate(entries, 1)]
@@ -58,13 +58,12 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
                         "qtyRefs": [{"d": "D1", "p": 2, "q": qty}]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
                         "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
-    bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00")
+    index = {} if labels is None else {"D1": {"2": labels}}
+    bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00", index)
     run = runs / "brf-test" / run_id
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
-    intake = json.loads(json.dumps(INTAKE))
-    if labels is not None:
-        intake["files"][0]["pages"][1].update(drawing=True, labels=labels)
-    (run / "intake.json").write_text(json.dumps(intake))
+    (run / "b" / "labels.json").write_text(json.dumps(index))
+    (run / "intake.json").write_text(json.dumps(INTAKE))
     (run / "b" / "lines" / "D1.json").write_text(json.dumps(LINES))
     (run / "bundle.json").write_text(json.dumps(bundle))
     (run / "report.json").write_text(json.dumps({**checked, "calls": records(run)}))
@@ -417,6 +416,16 @@ def test_code_counts_the_label_a_drawing_line_quotes(tmp_path, qty, index, row):
             cell(out, "drawing lines code differs")) == row
     listed = "1.1 code 3, result 6" if row[2] == "1" else "none"
     assert f"brf-test: drawing lines where code's count differs from the result's: {listed}" in out.stdout
+
+
+def test_a_result_built_before_its_label_index_was_kept_counts_with_the_labels_intake_stored(tmp_path):
+    def before(run):
+        (run / "b" / "labels.json").unlink()
+        intake = json.loads((run / "intake.json").read_text())
+        intake["files"][0]["pages"][1].update(drawing=True, labels={"källare": SPOTS})
+        (run / "intake.json").write_text(json.dumps(intake))
+    out = scorecard(tmp_path, {}, qty="källare", index={}, change=before)
+    assert (cell(out, "drawing lines code counts"), cell(out, "drawing lines code differs")) == ("1", "1")
 
 
 @pytest.mark.parametrize(("count", "index", "says"), [

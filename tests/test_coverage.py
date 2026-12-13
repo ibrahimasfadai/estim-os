@@ -43,7 +43,7 @@ def run(posts=(), krav=(), flags=(), takes=(), entries=None, aside=None):
              "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": list(flags)}]}
     if aside is not None:
         draft["aside"] = aside
-    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {})
 
 
 # ---- quotes and hours ----
@@ -60,7 +60,7 @@ def test_a_post_of_unknown_quantity_outside_hours_or_proposed_adds_no_hours(lvl)
     post = {"sec": "1", "unit": "st", "refs": []}
     draft = {"posts": [{**post, "nr": "1.1", "name": "Laddbox", "q": 2, "t": 1.5, "lvl": "B"},
                        {**post, "nr": "1.2", "name": "Kabel", "q": 4, "t": 2, "lvl": lvl}]}
-    _, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    _, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {})
     assert (report["hours"], report["hours_by_section"]) == (3.0, {"1": 3.0})     # 2 st × 1.5 h of post 1.1 only
 
 
@@ -136,7 +136,7 @@ def test_an_entry_two_posts_take_names_both():
                        for n in ("1.1", "1.2")],
              "outline": [{"nr": n, "krav": ["K1"]} for n in ("1.1", "1.2")],
              "krav": [entry("K1", "arbete", "ska montera sex laddboxar")]}
-    bundle, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    bundle, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {})
     assert bundle["krav"][0]["posts"] == ["1.1", "1.2"]
 
 
@@ -147,7 +147,7 @@ def test_only_the_outline_row_of_a_post_that_was_written_takes():
                         "krav": ["K2"]}],
              "outline": [{"nr": "1.1", "krav": ["K1"]}, {"nr": "1.2", "krav": ["K3"]}],
              "krav": [entry(f"K{n}", "arbete", "ska montera sex laddboxar") for n in (1, 2, 3)]}
-    bundle, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00")
+    bundle, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {})
     assert [(k["id"], k["status"], k["posts"]) for k in bundle["krav"]] == [
         ("K1", "kalkyl", ["1.1"]), ("K2", "fraga", []), ("K3", "fraga", [])]
     assert "krav" not in bundle["posts"][0] and report["requirements"]["open"] == 2
@@ -163,7 +163,7 @@ def test_a_product_keeps_its_e_nummer_only_where_a_checked_quote_prints_it():
     draft = {"products": [{**product, "id": "P1", "enr": "1842207", "refs": [ref("E-nr 18 422 07")]},
                           {**product, "id": "P2", "enr": "18 422 11", "refs": [ref("Vägghållare Volta VH 2")]},
                           {**product, "id": "P3", "enr": "18 422 07", "refs": [ref("Står inte på sidan")]}]}
-    bundle, report = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00")
+    bundle, report = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00", {})
     assert [p.get("enr") for p in bundle["products"]] == ["1842207", None, None]
     assert report["enr"] == {"kept": 1, "dropped": [{"item": "P2", "enr": "18 422 11"},
                                                     {"item": "P3", "enr": "18 422 07"}]}

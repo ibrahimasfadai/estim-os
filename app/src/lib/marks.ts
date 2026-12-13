@@ -1,12 +1,13 @@
 /**
- * What code counts on a drawing for a line, from the label index intake stored: every label the line's quantity
- * quotes, on each sheet, with every place it is printed. Code only compares identical strings; which label a line
- * counts is what the reading quoted. eval/scorecard.py counts by the same rules (drawing_counts).
+ * What code counts on a drawing for a line, from code's label index (b/labels.json, see pipeline/README.md): every
+ * label the line's quantity quotes, on each sheet, with every place it is printed. Code only compares identical strings;
+ * which label a line counts is what the reading quoted. eval/scorecard.py counts by the same rules (drawing_counts).
  */
 import type { Doc, Post, Rect } from '../types/bundle'
 
-/** GET /api/projects/<id>/labels: for each drawing page, by doc and page, each short text run with a letter and a digit
- * and every place it is printed, [x, y] in percent of the page. A drawing page whose text is drawn as curves has none. */
+/** GET /api/projects/<id>/labels: for each page of A3 or larger, by doc and page, each short text run with a letter and
+ * a digit but the rows of a legend, and every place it is printed, [x, y] in percent of the page. A page whose text is
+ * drawn as curves has none. */
 export type LabelIndex = Record<string, Record<string, Record<string, [number, number][]>>>
 
 /** A drawing page that a line's quantity quotes, as its original when it is a copy, with the labels its quotes name

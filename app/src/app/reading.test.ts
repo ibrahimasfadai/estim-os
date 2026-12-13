@@ -1,7 +1,7 @@
 // bun test src/app/reading.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { fileRows, filesLine, phaseOf, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
+import { PHASE, fileRows, filesLine, phaseOf, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
 
 let t = 0
 const ev = (step: string, event: RunEvent['event'], more: Partial<RunEvent> = {}): RunEvent => ({ at: `2026-12-12T16:13:${String(t++ % 60).padStart(2, '0')}+00:00`, step, event, ...more })
@@ -52,10 +52,10 @@ test('the sections of the calculation are said as sections, and one alone by its
 })
 
 test('a step that waits says why by its reason, and the reading goes on by itself', () => {
-  const held = view(status([...upToFrame, ev('frame', 'wait', { why: 'requests under way hold what is left', reason: 'held' })]))
+  const held = view(status([...upToFrame, ev('frame', 'wait', { reason: 'held' })]))
   expect(held.title).toBe('Lägger upp kalkylens poster')
   expect(held.note).toBe('Väntar på sin tur. Läsningen fortsätter av sig själv.')
-  const retry = view(status([...upToFrame, ev('frame', 'wait', { why: 'the AI gateway answered HTTP 503', reason: 'retry' })]))
+  const retry = view(status([...upToFrame, ev('frame', 'wait', { reason: 'retry' })]))
   expect(retry.note).toBe('Frågar igen om en stund. Läsningen fortsätter av sig själv.')
   expect(view(status([...upToFrame, ev('frame', 'wait', { reason: 'held' }), ev('frame', 'start')])).note).toBe(view(status(upToFrame)).note)
 })
@@ -64,10 +64,21 @@ test('each way a reading ends has its own state, and only those that can go on o
   const end = (more: Partial<RunEvent>) => view(status([...upToFrame, ev('run', 'end', more)], false))
   expect(end({ outcome: 'done' }).phase).toBe('done')
   expect(end({ outcome: 'cancelled' })).toMatchObject({ phase: 'cancelled', title: 'Läsningen är avbruten' })
-  expect(end({ outcome: 'stopped', reason: 'gateway', why: 'Model requests are closed for today.' })).toMatchObject({ phase: 'paused', title: 'Läsningen är pausad', note: 'Den kan fortsätta senare. Det som redan är läst finns kvar.' })
+  expect(end({ outcome: 'stopped', reason: 'gateway' })).toMatchObject({ phase: 'paused', title: 'Läsningen är pausad', note: 'Den kan fortsätta senare. Det som redan är läst finns kvar.' })
   expect(end({ outcome: 'stopped', reason: 'held' }).phase).toBe('paused')
+  // Google refused the AI gateway's account: paused, the files not the cause, the owner told, go on later
+  expect(end({ outcome: 'stopped', reason: 'provider' })).toMatchObject({
+    phase: 'down',
+    title: 'Läsningen är pausad',
+    note: 'Läsningen ligger nere just nu, och det beror inte på filerna. Allt som redan är läst finns kvar. De som driver Estim har fått veta det. Du kan fortsätta läsa senare.',
+    record: RECORD,
+  })
+  expect(PHASE.down).toMatchObject({ short: 'Läsningen ligger nere', act: 'retry', actText: 'Fortsätt läsa' })
+  // a reading stored before the reason existed, its refusal filed as request, still says it stopped
+  expect(end({ outcome: 'stopped', reason: 'request' })).toMatchObject({ phase: 'failed', title: 'Läsningen stannade' })
+  expect(end({ outcome: 'stopped', reason: 'constructor' }).phase).toBe('failed')
   expect(end({ outcome: 'stopped', reason: 'tries' })).toMatchObject({ phase: 'failed', title: 'Läsningen stannade' })
-  expect(end({ outcome: 'failed', why: 'KeyError' }).phase).toBe('failed')
+  expect(end({ outcome: 'failed' }).phase).toBe('failed')
   expect(end({ outcome: 'refused', reason: 'answer-key' })).toMatchObject({ phase: 'refused', title: 'Underlaget läses inte', note: 'En av filerna är ett av firmans egna anbud. Ladda upp mappen igen utan den filen.' })
   expect(end({ outcome: 'refused', reason: 'settings' }).note).toBe('Läsningen kunde inte börja.')
   expect(view(status(upToFrame, false))).toMatchObject({ phase: 'gone', title: 'Läsningen avbröts oväntat' })
@@ -94,12 +105,6 @@ test('a retry that has begun is being read, even before its first event, and ask
   expect(v.record).toEqual(RECORD)
 })
 
-test('the screen reads no why: other English gives the same screen', () => {
-  const events = [...upToFrame, ev('frame', 'wait', { why: 'a', reason: 'held' }), ev('frame', 'fail', { why: 'b', reason: 'gateway' }), ev('run', 'end', { outcome: 'stopped', why: 'b', reason: 'gateway' })]
-  const other = events.map((e) => (e.why ? { ...e, why: 'something else entirely' } : e))
-  expect(view(status(other, false))).toEqual(view(status(events, false)))
-})
-
 test('a step the app does not know is read, not named', () => {
   expect(view(status([ev('run', 'start'), ev('summera', 'start')])).title).toBe('Läser underlaget')
 })
@@ -110,19 +115,25 @@ test('the file check names each file, a copy by the file it repeats, and a file 
     { name: 'Tom.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-empty' }, { name: 'Stor.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-large' },
     { name: 'Modell.ifc', bytes: 9, kind: 'unread', pages: 0, reason: 'type' },
     { name: 'Foto.jpg', bytes: 9, kind: 'image', pages: 1 }, { name: 'Lista.xlsx', bytes: 9, kind: 'xlsx', pages: 1 }, { name: 'Äldre', bytes: 9, kind: 'unread', pages: 0 }]
-  expect(fileRows(more).map((r) => [r.name, r.text, r.trouble])).toEqual([
-    ['Plan garage.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.', true],
-    ['Gammal.xls', 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.', true],
-    ['Trasig.pdf', 'Filen går inte att öppna. Be beställaren om den igen.', true],
-    ['R.zip', 'Zip-filen går inte att packa upp. Be beställaren om den igen.', true],
-    ['Tom.zip', 'Zip-filen innehåller inga filer. Be beställaren om den igen.', true],
-    ['Stor.zip', 'Zip-filen blir för stor när den packas upp. Packa upp den och ladda upp de filer som behövs.', true],
-    ['Modell.ifc', 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.', true],
-    ['Äldre', 'Filen läses inte', true],
-    ['äldre/Beskrivning.pdf', 'Samma fil som Beskrivning.pdf', false],
-    ['Beskrivning.pdf', 'PDF · 2 sidor', false],
-    ['Foto.jpg', 'Bild', false],
-    ['Lista.xlsx', 'Excel · 1 sida', false],
+  expect(fileRows(more).map((r) => [r.name, r.text])).toEqual([
+    ['Plan garage.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.'],
+    ['Gammal.xls', 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.'],
+    ['Trasig.pdf', 'Filen går inte att öppna. Be beställaren om den igen.'],
+    ['R.zip', 'Zip-filen går inte att packa upp. Be beställaren om den igen.'],
+    ['Tom.zip', 'Zip-filen innehåller inga filer. Be beställaren om den igen.'],
+    ['Stor.zip', 'Zip-filen blir för stor när den packas upp. Packa upp den och ladda upp de filer som behövs.'],
+    ['Modell.ifc', 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.'],
+    ['Äldre', 'Filen läses inte'],
+    ['äldre/Beskrivning.pdf', 'Samma fil som Beskrivning.pdf'],
+    ['Beskrivning.pdf', 'PDF · 2 sidor'],
+    ['Foto.jpg', 'Bild'],
+    ['Lista.xlsx', 'Excel · 1 sida'],
   ])
   expect(filesLine(FILES)).toBe('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
+})
+
+test('a file in a folder keeps its own name apart from its folder, so two in the same folder read apart', () => {
+  const rows = fileRows([{ name: '07 Övriga Handlingar/7 Relation/A-40.1-012.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
+    { name: '07 Övriga Handlingar/7 Relation/V57_p12.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }, { name: 'Beskrivning.pdf', bytes: 9, kind: 'pdf', pages: 1 }])
+  expect(rows.map((r) => [r.folder, r.file])).toEqual([['07 Övriga Handlingar/7 Relation', 'A-40.1-012.dwg'], ['07 Övriga Handlingar/7 Relation', 'V57_p12.dwg'], ['', 'Beskrivning.pdf']])
 })

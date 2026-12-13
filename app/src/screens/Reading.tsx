@@ -4,7 +4,7 @@
 // reload.
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { Ban, Check, Copy, FileText, FileX, Image, Pause, Sheet, X } from 'lucide-react'
+import { Ban, Check, ChevronDown, ChevronUp, Copy, FileText, FileX, Image, Pause, Sheet, X } from 'lucide-react'
 import { runAction, runStatus } from '../projects'
 import { PHASE, fileRows, filesLine, phaseOf, runState, view, type FileRow, type Phase, type RunStatus, type View } from '../app/reading'
 import { refreshProjects, send, setRunState, useReadings } from '../app/readings'
@@ -129,7 +129,7 @@ function PhaseMark({ phase }: { phase: Phase }) {
   switch (phase) {
     case 'uploading': case 'reading': return <span style={{ width: 22, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><Spinner /></span>
     case 'done': return box('var(--B-bg)', <Check size={13} strokeWidth={2.4} color="var(--B-fg)" />)
-    case 'paused': return box('var(--A-bg)', <Pause size={11} strokeWidth={2.4} color="var(--A-fg)" />)
+    case 'paused': case 'down': return box('var(--A-bg)', <Pause size={11} strokeWidth={2.4} color="var(--A-fg)" />)
     case 'refused': return box('var(--danger-bg)', <Ban size={12} strokeWidth={2.2} color="var(--danger)" />)
     default: return box('var(--chip)', <X size={12} strokeWidth={2.4} color="var(--ink-2)" />)
   }
@@ -148,8 +148,9 @@ function FileCheck({ files }: { files: RunStatus['files'] & object }) {
       <div style={{ marginTop: 8 }}>
         {shown.map((r, i) => <FileLine key={`${i}:${r.name}`} r={r} />)}
         {rows.length > SHOW && (
-          <button className="b" onClick={() => setMore(!more)} style={{ fontSize: 13.5, color: 'var(--ink-2)', minHeight: 40 }}>
-            {more ? 'Visa färre' : `${fmtNum(rows.length - SHOW)} ${rows.length - SHOW === 1 ? 'fil' : 'filer'} till`}
+          <button data-testid="file-check-more" className="btn" aria-expanded={more} onClick={() => setMore(!more)} style={{ marginTop: 14, height: 36, fontSize: 13.5 }}>
+            {more ? 'Visa färre' : `Visa ${fmtNum(rows.length - SHOW)} ${rows.length - SHOW === 1 ? 'fil' : 'filer'} till`}
+            {more ? <ChevronUp size={15} strokeWidth={1.8} /> : <ChevronDown size={15} strokeWidth={1.8} />}
           </button>
         )}
       </div>
@@ -157,14 +158,16 @@ function FileCheck({ files }: { files: RunStatus['files'] & object }) {
   )
 }
 
+/** A file of the check. A file that is not read looks like every other file, so that on a stopped screen it does not
+ * read as the cause; its line says why and what to do. The name wraps rather than being cut, its folder quieter. */
 function FileLine({ r }: { r: FileRow }) {
   const I = KIND_ICON[r.kind]
   return (
-    <div data-testid="file-row" style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
-      <I size={17} strokeWidth={1.6} color={r.trouble ? 'var(--danger)' : 'var(--ink-2)'} style={{ flex: 'none', marginTop: 2 }} />
+    <div data-testid="file-row" data-kind={r.kind} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
+      <I size={17} strokeWidth={1.6} color="var(--ink-2)" style={{ flex: 'none', marginTop: 2 }} />
       <div style={{ minWidth: 0, flex: 1 }}>
-        <div className="ell" style={{ fontSize: 14, color: 'var(--ink)' }}>{r.name}</div>
-        <div style={{ fontSize: 13, lineHeight: 1.45, color: r.trouble ? 'var(--ink)' : 'var(--ink-2)', marginTop: 2 }}>{r.text}</div>
+        <div style={{ fontSize: 14, color: 'var(--ink)', overflowWrap: 'anywhere' }}>{r.folder && <span style={{ color: 'var(--ink-2)' }}>{r.folder}/</span>}{r.file}</div>
+        <div style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--ink-2)', marginTop: 2 }}>{r.text}</div>
       </div>
     </div>
   )

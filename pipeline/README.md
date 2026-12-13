@@ -41,11 +41,13 @@ Gemini is reached through the AI gateway (`ai_gateway/README.md`) at `AI_GATEWAY
 each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gateway calls Vertex AI in the location
 `eu`, which keeps the tender in the EU. Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
 gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at once with its words, and `--run-id`
-continues it later. Its plain 429 with `Retry-After` says that requests under way hold the room: the request waits that
-long and asks again, four hours at most in all, without counting a try. A request is tried 8 times. One that meets
-HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a doubling wait from
-15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When the tries are
-used up, the run stops on the last failure.
+continues it later. So does Google's refusal of the AI gateway's account or its permission, which the AI gateway passes
+on: a 401 or 403 that carries Google's error object, JSON with `error`; the AI gateway's own 401 is plain text. The
+words of Google's answer decide nothing. Its plain 429 with `Retry-After` says that requests under way hold the room:
+the request waits that long and asks again, four hours at most in all, without counting a try. A request is tried 8
+times. One that meets HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a
+doubling wait from 15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When
+the tries are used up, the run stops on the last failure.
 
 The AI gateway counts what each request costs. A run keeps only the token counts of each request.
 
@@ -179,7 +181,7 @@ An app tells the estimator why in its own words from `reason`, never from the En
 | --- | --- |
 | an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open) |
 | a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
-| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
+| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags) |
 
 A run that `failed` stopped on an error in the code and has no `reason`.

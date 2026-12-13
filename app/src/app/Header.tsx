@@ -53,7 +53,7 @@ export default function Header() {
   return (
     <header style={{ padding: '24px 28px 0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
-        <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, minHeight: 40 }}>
+        <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 6, minHeight: 40 }}>
           {title ? (
             <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
           ) : (

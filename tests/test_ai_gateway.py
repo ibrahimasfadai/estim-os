@@ -92,6 +92,30 @@ def ask(d: serve.Gateway, step: str = "krav", token: str = "caller-token", body:
                                                    "X-Step": step}, json.dumps(body).encode())
 
 
+# Google's answer when it refuses the AI gateway's account or its permission; 403 as it was on 13 Dec 2026 (billing),
+# its project number invented
+REFUSAL = {401: {"error": {"code": 401, "message": "Request had invalid authentication credentials.",
+                           "status": "UNAUTHENTICATED"}},
+           403: {"error": {"code": 403, "message": "There are issues with your billing account, please resolve / pay "
+                           "your outstanding balance for project: projects/111122223333",
+                           "status": "PERMISSION_DENIED"}}}
+
+
+def google_refuses(cloud: Cloud, monkeypatch) -> dict[str, int]:
+    """Vertex AI refuses the AI gateway's account at each method ("countTokens", "generateContent") the returned dict
+    names, with the HTTP code it maps to and Google's answer for it."""
+    refuses: dict[str, int] = {}
+    handle = cloud.handle
+
+    def answer(method, url, body):
+        how = url.rsplit(":", 1)[-1]
+        return (refuses[how], REFUSAL[refuses[how]]) if "/publishers/" in url and how in refuses else handle(method,
+                                                                                                             url, body)
+
+    monkeypatch.setattr(cloud, "handle", answer)
+    return refuses
+
+
 def owner(d: serve.Gateway, method: str, path: str, key: str = "owner-key") -> serve.Reply:
     return d.handle(method, path, {"Cookie": f"gateway={key}"}, b"")
 
@@ -539,6 +563,34 @@ def test_a_failed_notice_is_sent_again_later_and_never_fails_the_request(cloud, 
     assert status == 200 and json.loads(got)["usageMetadata"] == usage(900)
 
 
+def test_the_phone_is_told_once_a_day_that_google_refuses_the_ai_gateways_account(cloud, monkeypatch):
+    """The first refusal of the AI gateway's account by Google today, at countTokens or at generateContent, tells the
+    phone provider once: not again that day, also from an AI gateway that started again, and again the next day.
+    Google's answer reaches the caller unchanged and without the AI gateway's mark, and GitHub gets the level and
+    nothing else."""
+    refuses, clock = google_refuses(cloud, monkeypatch), Clock()
+    refuses["countTokens"] = 403
+    status, headers, got = ask(gateway(clock=clock))
+    assert (status, json.loads(got)) == (403, REFUSAL[403]) and "X-AI-Gateway" not in headers
+    assert cloud.told == [{"level": "provider"}]
+    assert [ask(gateway(clock=clock))[0], ask(gateway(clock=clock))[0]] == [403, 403]
+    refuses.clear()
+    refuses["generateContent"] = 401
+    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == [{"level": "provider"}]
+    clock.at = NOON + timedelta(days=1)
+    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == [{"level": "provider"}] * 2
+    refuses.clear()
+    assert ask(gateway(clock=clock))[0] == 200 and cloud.told == [{"level": "provider"}] * 2
+
+
+def test_no_other_answer_of_google_tells_the_phone_of_its_account(cloud):
+    """Google's 400, 429 and 500 are not about the AI gateway's account: they tell the phone nothing."""
+    for code in (400, 429, 500):
+        cloud.model = lambda body, code=code: (code, {"error": {"code": code, "status": "OTHER"}})
+        assert ask(gateway())[0] == code
+    assert cloud.told == []
+
+
 def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud):
     """The hold counts the request's own maxOutputTokens, and the model's largest answer when it names none."""
     seen = []
@@ -630,6 +682,37 @@ def test_the_reader_stops_on_the_ai_gateways_own_refusal_and_tries_googles_429_a
     cloud.model = lambda body: next(busy, None) or answer(body)
     assert vertex.post(BODY, "frame")["usageMetadata"] == usage(100)
     assert sent == ["krav", "frame", "frame"] and len(slept) == 1
+
+
+@pytest.mark.parametrize("how", ["countTokens", "generateContent"])
+@pytest.mark.parametrize("code", [401, 403])
+def test_googles_refusal_of_the_ai_gateways_account_stops_the_reader_as_the_providers_not_as_a_bad_request(
+        cloud, monkeypatch, code, how):
+    """Google refuses the AI gateway's account, and the AI gateway passes its answer on unchanged, as the live one does:
+    the reader stops after one request with the reason provider, apart from a bad request of its own, and its message
+    keeps Google's answer for the owner."""
+    google_refuses(cloud, monkeypatch)[how] = code
+    d, slept = gateway(), []
+    vertex, sent = reader(cloud, d, monkeypatch, slept.append)
+    with pytest.raises(read.Stop) as stopped:
+        vertex.post(BODY, "krav")
+    assert stopped.value.reason == "provider" and sent == ["krav"] and slept == []
+    assert REFUSAL[code]["error"]["message"] in str(stopped.value)
+
+
+@pytest.mark.parametrize("own, reason", [("caller token", "request"), ("pause", "gateway"), ("day's limit", "gateway")])
+def test_the_ai_gateways_own_refusal_is_never_filed_as_the_providers(cloud, monkeypatch, own, reason):
+    """A caller token the AI gateway does not take (its own 401), the owner's pause and a reached limit are the AI
+    gateway's refusals, not Google's: the reader names each by its own reason and never provider."""
+    d = gateway(day=0.5 if own == "day's limit" else 10)
+    vertex, sent = reader(cloud, d, monkeypatch, lambda s: None)
+    if own == "caller token":
+        monkeypatch.setenv("AI_GATEWAY_TOKEN", "not-the-callers")
+    if own == "pause":
+        owner(d, "POST", "/pause")
+    with pytest.raises(read.Stop) as stopped:
+        vertex.post(BODY, "krav")
+    assert stopped.value.reason == reason and sent == ["krav"]
 
 
 def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):

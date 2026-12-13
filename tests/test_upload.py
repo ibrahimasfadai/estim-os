@@ -1,7 +1,7 @@
 """An upload and its reading, driven over real HTTP: the API in a thread, pipeline/run.py as the process the API starts,
 and the AI gateway as a stand-in on this machine whose model answers {} to every step (tests/standin.py). The
-stand-in can hold a step's request until it is let go, or refuse it as the AI gateway refuses. Every file here is
-invented."""
+stand-in can hold a step's request until it is let go, refuse it as the AI gateway refuses, or pass on Google's refusal
+of the AI gateway's account. Every file here is invented."""
 import contextlib
 import hashlib
 import http.client
@@ -18,7 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from standin import REFUSED, Gateway  # noqa: E402
+from standin import PROVIDER, REFUSED, Gateway  # noqa: E402
 from test_rerun import pdf  # noqa: E402
 
 from api import serve  # noqa: E402
@@ -37,13 +37,17 @@ class Api:
         self.srv = serve.server(Store(data / "runs", data / "state"), data / "projects")
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
-    def call(self, method: str, path: str, body: bytes | None = None, ctype: str = "") -> tuple[int, dict]:
+    def raw(self, method: str, path: str, body: bytes | None = None, ctype: str = "") -> tuple[int, bytes]:
         conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=30)
         conn.request(method, path, body, {"Content-Type": ctype} if ctype else {})
         r = conn.getresponse()
         data = r.read()
         conn.close()
-        return r.status, json.loads(data)
+        return r.status, data
+
+    def call(self, method: str, path: str, body: bytes | None = None, ctype: str = "") -> tuple[int, dict]:
+        status, data = self.raw(method, path, body, ctype)
+        return status, json.loads(data)
 
     def upload(self, slug: str, files: list[tuple[str, bytes]], query: str = "") -> tuple[int, dict]:
         boundary = "estim-test-boundary"
@@ -67,6 +71,11 @@ class Api:
     def close(self):
         self.srv.shutdown()
         self.srv.server_close()
+
+
+def written(data: Path, slug: str, run_id: str) -> list[dict]:
+    """The events as the pipeline wrote them in the run folder, each with its why."""
+    return [json.loads(line) for line in (data / "runs" / slug / run_id / "events.jsonl").read_text().splitlines()]
 
 
 def until(check, seconds: float = 30):
@@ -158,7 +167,8 @@ def test_the_events_are_the_ones_the_pipeline_wrote_in_order_after_the_api_was_r
     api, _, data, run_id, before = read_through_a_restart
     after = api.ended("brf-test", run_id)
     run = data / "runs" / "brf-test" / run_id
-    assert after["events"] == [json.loads(line) for line in (run / "events.jsonl").read_text().splitlines()]
+    assert after["events"] == [{k: v for k, v in json.loads(line).items() if k != "why"}
+                               for line in (run / "events.jsonl").read_text().splitlines()]
     assert after["events"][:len(before["events"])] == before["events"] and before["running"]
     told = [(e["step"], e["event"]) for e in after["events"]]
     assert told[:11] == [("run", "start"), ("guard", "start"), ("guard", "end"), ("intake", "start"),
@@ -333,18 +343,40 @@ def alive(pid: int) -> bool:
 
 
 def test_a_reading_the_ai_gateway_refuses_ends_with_an_event_that_says_so_and_retry_continues_it(world):
-    api, gw, _ = world
+    api, gw, data = world
     gw.refuse.add("frame")
     _, made = api.upload("brf-test", TENDER)
     stopped = api.ended("brf-test", made["run_id"])["events"]
-    assert [(e["step"], e["event"], e.get("outcome"), e.get("why"), e.get("reason")) for e in stopped[-2:]] == [
-        ("frame", "fail", None, REFUSED, "gateway"), ("run", "end", "stopped", REFUSED, "gateway")]
+    assert [(e["step"], e["event"], e.get("outcome"), e.get("reason")) for e in stopped[-2:]] == [
+        ("frame", "fail", None, "gateway"), ("run", "end", "stopped", "gateway")]
+    assert [e.get("why") for e in written(data, "brf-test", made["run_id"])[-2:]] == [REFUSED, REFUSED]
     assert "Report that the AI gateway refused." in REFUSED
     gw.refuse.clear()
     asked = len(gw.asked)
     assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")[0] == 202
     assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
     assert gw.steps(asked)[0] == "frame" and not {"krav", "villkor"} & set(gw.steps(asked))
+
+
+def test_a_reading_google_refuses_is_stopped_as_the_providers_and_no_text_of_googles_answer_leaves_the_api(world):
+    """The stand-in passes on Google's refusal of the AI gateway's account at the first request, as the live AI gateway
+    did on 13 Dec 2026: the reading stops after that one request with the reason provider. Neither the run's status
+    nor the project list sends any text of Google's answer, not three of its words in a row, its status or its project
+    number. The run folder's log keeps the answer for the owner."""
+    api, gw, data = world
+    gw.provider.add("krav")
+    _, made = api.upload("brf-test", TENDER)
+    run_id = made["run_id"]
+    events = api.ended("brf-test", run_id)["events"]
+    assert [(e["step"], e["event"], e.get("outcome"), e.get("reason")) for e in events[-2:]] == [
+        ("krav", "fail", None, "provider"), ("run", "end", "stopped", "provider")]
+    assert gw.steps() == ["krav"]
+    sent = (api.raw("GET", f"/api/projects/brf-test/runs/{run_id}")[1] + api.raw("GET", "/api/projects")[1]).decode()
+    google = PROVIDER["error"]
+    words = google["message"].split()
+    for text in [google["status"], "111122223333", *(" ".join(words[i:i + 3]) for i in range(len(words) - 2))]:
+        assert text not in sent, text
+    assert google["message"] in (data / "runs" / "brf-test" / run_id / "log.txt").read_text()
 
 
 def test_a_zip_that_cannot_be_unpacked_is_listed_as_unread_with_why_and_the_reading_goes_on(world):
@@ -357,10 +389,11 @@ def test_a_zip_that_cannot_be_unpacked_is_listed_as_unread_with_why_and_the_read
 
 
 def test_a_step_the_ai_gateway_keeps_waiting_says_once_that_it_waits_and_why_and_then_ends(world):
-    api, gw, _ = world
+    api, gw, data = world
     gw.busy["frame"] = 2
     _, made = api.upload("brf-test", TENDER)
-    events = api.ended("brf-test", made["run_id"])["events"]
+    api.ended("brf-test", made["run_id"])
+    events = written(data, "brf-test", made["run_id"])
     assert [(e["event"], e.get("why"), e.get("reason")) for e in events if e["step"] == "frame"] == [
         ("start", None, None), ("wait", "requests under way hold what is left of the AI gateway's limit", "held"),
         ("end", None, None)]
@@ -368,10 +401,11 @@ def test_a_step_the_ai_gateway_keeps_waiting_says_once_that_it_waits_and_why_and
 
 
 def test_a_step_the_ai_gateway_fails_says_that_it_asks_again_and_why_and_then_ends(world):
-    api, gw, _ = world
+    api, gw, data = world
     gw.fail["krav"] = 1
     _, made = api.upload("brf-test", TENDER)
-    events = api.ended("brf-test", made["run_id"])["events"]
+    api.ended("brf-test", made["run_id"])
+    events = written(data, "brf-test", made["run_id"])
     assert [(e["event"], e.get("why"), e.get("reason")) for e in events if e["step"] == "krav"] == [
         ("start", None, None), ("wait", "the AI gateway answered HTTP 503; the request is tried again", "retry"),
         ("end", None, None)]
@@ -387,6 +421,6 @@ def test_an_upload_that_holds_an_answer_key_is_refused_before_anything_is_read(w
     stopped = api.ended("brf-test", made["run_id"])
     end = stopped["events"][-1]
     assert (end["step"], end["event"], end["outcome"], end["reason"]) == ("run", "end", "refused", "answer-key")
-    assert "answer key" in end["why"]
+    assert "answer key" in written(data, "brf-test", made["run_id"])[-1]["why"]
     assert stopped["files"] is None and gw.asked == []
     assert not (data / "runs" / "brf-test" / made["run_id"] / "intake.json").exists()

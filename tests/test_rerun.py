@@ -407,6 +407,9 @@ def test_a_busy_vertex_is_waited_out(world):
     assert (finished / "report.json").is_file() and world["slept"][0] == 42
 
 
+NO_TOKEN = "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token."   # its own 401, plain text
+
+
 def test_a_token_refused_on_every_try_stops_the_run_and_it_continues(world):
     """The AI gateway refuses the token on all TRIES tries of the section request, and the token in .env has changed
     after each 401. The run stops with the plain message of any stop, and --run-id continues it without asking a step
@@ -415,13 +418,12 @@ def test_a_token_refused_on_every_try_stops_the_run_and_it_continues(world):
         if not 4 <= n < 4 + read.TRIES:
             return None
         (world["data"] / ".env").write_text(f"AI_GATEWAY_URL=https://ai-gateway.test/\nAI_GATEWAY_TOKEN={TOKEN}-{n}\n")
-        return http_error(401, '{"error": {"code": 401}}')
+        return http_error(401, NO_TOKEN)
     world["fail"] = refused
     with pytest.raises(SystemExit) as stopped:
         run.main(world["args"])
     [stopped_run] = (world["data"] / "runs" / "brf-test").iterdir()
-    assert str(stopped.value) == (f'stopped: HTTP 401: {{"error": {{"code": 401}}}}\n'
-                                  f"rerun with --run-id {stopped_run.name} to continue")
+    assert str(stopped.value) == f"stopped: HTTP 401: {NO_TOKEN}\nrerun with --run-id {stopped_run.name} to continue"
     assert [step for step, _, _ in world["sent"]] == ["krav", "villkor", "frame"] + ["posts"] * read.TRIES
     assert world["slept"] == []
     run.main([*world["args"], "--run-id", stopped_run.name])

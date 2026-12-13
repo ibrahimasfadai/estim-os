@@ -1,13 +1,16 @@
 """deploy/golive.sh --print lists the commands it runs on a project that has none of it, and runs none: here no gcloud
 can be run. LIST below is that list, command for command, as the shell reads it, so a change to what the deploy makes in
 Google Cloud is made here too, on purpose. Where the list alone does not say why, a test says it: the ports open to
-everyone, SSH only through Google's IAP. deploy/machine.sh, which makes the server on the machine, is rehearsed in
-.github/workflows/rehearse.yml; what no rehearsal can see is held in its text here."""
+everyone, SSH only through Google's IAP. What the list cannot show, the choice of a zone and the token's way, is
+held by real runs against tests/standin_gcloud.py, a project in a file. deploy/machine.sh, which makes the server on
+the machine, is rehearsed in .github/workflows/rehearse.yml; what no rehearsal can see is held in its text here."""
 import ipaddress
 import json
 import re
 import shlex
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -179,3 +182,117 @@ def test_each_download_of_the_machine_is_checked_against_a_hash_it_holds():
         assert check, f"{path} is used unchecked"
         assert re.search(rf"^{check[1]}=[0-9a-f]{{64}}\b", text, re.MULTILINE), f"{check[1]} is not a sha256"
         assert text.index(path) < check.start() < text.index(path, check.end()), f"{path} is used before its check"
+
+
+ZONES = ["europe-north1-a", "europe-north1-b", "europe-north1-c"]
+TOKEN = "standin-token-5b1e"
+NEW = {"made": False, "disks": {}, "used": [], "machines": {}, "full": [], "refuse": None, "outage": None,
+       "token": TOKEN}
+# As the first run left the real project on 13 Dec 2026: all but the machine, which zone a had none of.
+STUCK = NEW | {"made": True, "disks": {"europe-north1-a": ["estim-data-daily"]}, "full": ["europe-north1-a"]}
+QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - Quota 'CPUS' exceeded.  Limit: 0.0"
+
+
+@pytest.fixture(scope="module")
+def clone(tmp_path_factory) -> tuple[Path, Path]:
+    """A clean clone of golive.sh whose commit is on its https origin, and a folder first on the PATH with the stand-in
+    gcloud, a git whose fetch reaches nothing, as origin/main is set by hand, and a sleep that does not wait."""
+    tmp = tmp_path_factory.mktemp("golive")
+    repo, bin_ = tmp / "estim-os", tmp / "bin"
+    (repo / "deploy").mkdir(parents=True)
+    bin_.mkdir()
+    shutil.copy(ROOT / "deploy" / "golive.sh", repo / "deploy")
+    git = shutil.which("git")
+    assert git
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "-"],
+                 ["remote", "add", "origin", "https://github.com/example/estim-os.git"],
+                 ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        subprocess.run([git, *args], cwd=repo, check=True, env={"HOME": str(tmp), "GIT_CONFIG_NOSYSTEM": "1"})
+    standin = shlex.quote(str(ROOT / "tests" / "standin_gcloud.py"))
+    for name, body in [("gcloud", f'exec {shlex.quote(sys.executable)} -I {standin} "$@"'),
+                       ("git", f'[ "$1" = fetch ] && exit 0\nexec {shlex.quote(git)} "$@"'), ("sleep", "exit 0")]:
+        (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    (bin_ / "python3").symlink_to(sys.executable)
+    return repo, bin_
+
+
+def golive(clone: tuple[Path, Path], here: Path, project: dict) -> tuple[subprocess.CompletedProcess, list, dict]:
+    """Runs golive.sh for real against the stand-in on the project; gives the run, each call's words, the project."""
+    repo, bin_ = clone
+    here.mkdir()
+    (here / "project.json").write_text(json.dumps(project))
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(here), "STANDIN": str(here), "GOOGLE_CLOUD_PROJECT": "PROJECT"}
+    run = subprocess.run(["bash", str(repo / "deploy" / "golive.sh"), "estim.example.se"], capture_output=True,
+                         text=True, stdin=subprocess.DEVNULL, env=env)
+    calls = [json.loads(line) for line in (here / "calls.jsonl").read_text().splitlines()]
+    return run, calls, json.loads((here / "project.json").read_text())
+
+
+def zones(calls: list[list[str]], *words: str) -> list[str]:
+    """The zone of each call that starts with the words."""
+    return [options(c)["--zone"] for c in calls if c[:len(words)] == list(words)]
+
+
+def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_only_in_the_secret(clone, tmp_path):
+    run, calls, project = golive(clone, tmp_path / "run", NEW)
+    assert run.returncode == 0, run.stderr
+    assert project["machines"] == {ZONES[0]: "estim-data"}
+    assert project["disks"] == {ZONES[0]: ["estim-data-daily"]}
+    assert project["used"] == ZONES[:1]
+    assert (tmp_path / "run" / "secret").read_text() == TOKEN
+    assert TOKEN not in run.stdout + run.stderr
+    assert [c for c in calls if any(TOKEN in w for w in c)] == []
+
+
+def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_next_and_a_later_run_stays(
+        clone, tmp_path):
+    """And once the machine is lost, it comes back in the zone of the disk that holds the data."""
+    run, calls, project = golive(clone, tmp_path / "first", STUCK)
+    assert run.returncode == 0, run.stderr
+    assert project["machines"] == {ZONES[1]: "estim-data"}
+    assert project["disks"] == {ZONES[0]: ["estim-data-daily"], ZONES[1]: ["estim-data-daily"]}
+    assert zones(calls, "compute", "instances", "create") == ZONES[:2]
+    assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
+    assert [c for c in calls if "delete" in c] == []
+    unused = [line for line in run.stdout.splitlines() if ZONES[0] in line]
+    assert len(unused) == 1 and "estim-data" in unused[0], run.stdout
+
+    # Zone a has machines again, where a run that looked only there would make a second machine.
+    again = project | {"full": []}
+    run, calls, project = golive(clone, tmp_path / "second", again)
+    assert run.returncode == 0, run.stderr
+    assert project == again
+    assert [c for c in calls if "create" in c] == []
+    assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
+    assert any(options(c).get("--command", "").startswith("sudo bash estim-machine.sh ") for c in calls)
+
+    # The machine is gone, its disk with the data stays (auto-delete=no), and zone a's blank disk is first in order.
+    lost = project | {"machines": {}}
+    run, calls, project = golive(clone, tmp_path / "third", lost)
+    assert run.returncode == 0, run.stderr
+    assert project == lost | {"machines": {ZONES[1]: "estim-data"}}
+    assert zones(calls, "compute", "instances", "create") == ZONES[1:2]
+
+
+# The machine is gone and its disk held the data in zone b: it goes nowhere else, and two such disks stop it.
+LOST = STUCK | {"disks": {z: ["estim-data-daily"] for z in ZONES[:2]}, "used": ZONES[1:2], "full": []}
+
+
+@pytest.mark.parametrize(("start", "tried"), [
+    (STUCK | {"refuse": QUOTA, "full": []}, ZONES[:1]),
+    (STUCK | {"full": ZONES}, ZONES),
+    (LOST | {"full": ZONES[1:2]}, ZONES[1:2]),
+    (LOST | {"used": ZONES[:2]}, []),
+    (LOST | {"outage": "ERROR: (gcloud.compute.disks.list) Some requests did not succeed:\n - Backend Error"}, []),
+])
+def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does_the_last_zone_it_may_go_to(
+        clone, tmp_path, start, tried):
+    run, calls, project = golive(clone, tmp_path / "run", start)
+    assert run.returncode != 0
+    assert zones(calls, "compute", "instances", "create") == tried
+    assert project["machines"] == {}
+    assert set(project["disks"]) == set(start["disks"]) | set(tried)
+    assert zones(calls, "compute", "ssh") + zones(calls, "compute", "scp") == []
+    assert [c for c in calls if "delete" in c] == []
+    assert (start["refuse"] or start["outage"] or "golive.sh: ") in run.stderr

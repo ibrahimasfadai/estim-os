@@ -94,8 +94,6 @@ export function offsiteSections(b: ProjectBundle): string[] {
   return b.sections.filter((s) => /^(off|offsite|projektering)$/i.test(s.group ?? '') || /^projektering/i.test(s.name)).map((s) => s.k)
 }
 
-export const isPct = (p: Post) => !!p.pctOf || p.unit === '%'
-
 // ---------------------------------------------------------------- calc
 /** symCounts: code -> count per doc, from the sym files (qFrom). */
 export function computeCalc(b: ProjectBundle, st: ProjState, symCounts: Record<string, Record<string, number>> = {}): CalcResult {

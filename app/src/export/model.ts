@@ -185,6 +185,3 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
   }
 }
 
-export const EXPORT_LABEL = (kind: ExportKind): string =>
-  ({ 'xlsx-form': 'Anbudsformulär i beställarens format', 'xlsx-calc': 'Kalkyl (Excel)' })[kind]
-

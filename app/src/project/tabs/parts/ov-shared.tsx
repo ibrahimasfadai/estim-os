@@ -3,11 +3,9 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useProject } from '../../context'
 import type { Seg } from '../../../types/calc'
-import type { Ref } from '../../../types/bundle'
 import { fmtNum } from '../../../lib/format'
 import { weeksFor } from '../../../lib/calc'
 import type { CalcResult } from '../../../types/calc'
-import { refLabel } from '../../../lib/refs'
 import { segOrigin } from '../../../lib/truth'
 
 /** Navigate to another project tab, optionally with a selection. Keeps the other query params. */
@@ -71,11 +69,6 @@ export const Dot = ({ c, size = 9 }: { c: string; size?: number }) => <span aria
 /** Card heading, as in the reference design: "Inte i underlaget", "Moment". */
 export const H3 = ({ id, children }: { id?: string; children: ReactNode }) => <h2 id={id} style={{ margin: 0, fontSize: 17, fontWeight: 400, color: 'var(--ink)' }}>{children}</h2>
 
-/** Overview H2: "Vad ska <b>göras</b>". */
-export function H2({ id, pre, strong, post }: { id?: string; pre: string; strong: string; post?: string }) {
-  return <h2 id={id} style={{ margin: 0, fontSize: 22, fontWeight: 300, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{pre} <span style={{ fontWeight: 500 }}>{strong}</span>{post ? ' ' + post : ''}</h2>
-}
-
 export const Arrow = () => <span style={{ color: 'var(--arrow)' }}>→</span>
 export const Chev = () => <span aria-hidden style={{ color: 'var(--arrow)', fontSize: 14 }}>›</span>
 
@@ -86,12 +79,6 @@ export function Big({ n, unit = 'h', size, unitSize, ls = '-0.03em', style }: { 
       {n}{unit && <span style={{ fontSize: unitSize, fontWeight: 300, letterSpacing: 0, verticalAlign: 'top', position: 'relative', top: Math.round(size * 0.06), marginLeft: Math.max(3, Math.round(size * 0.06)) }}>{unit}</span>}
     </span>
   )
-}
-
-/** Short source label for a ref: "E-BSK s. 13". */
-export function useRefLabel() {
-  const { b } = useProject()
-  return (r: Ref) => refLabel(r, (d) => b.docs.find((x) => x.id === d)?.short ?? d)
 }
 
 /** Small grey chip used for refs and post numbers. */

@@ -2,8 +2,6 @@
 import type { Doc } from '../../../types/bundle'
 
 const ORDER = ['EL', 'Beskrivning', 'AF', 'Produktblad', 'Övriga', 'Bygg', 'K', 'A', 'Original']
-const LABEL: Record<string, string> = { EL: 'El-handlingar', AF: 'Administrativa föreskrifter', 'Övriga': 'Övriga handlingar', A: 'Arkitektritningar', Bygg: 'Bygghandlingar', K: 'Konstruktion', Original: 'Originalritningar', Beskrivning: 'Beskrivning och offert', Produktblad: 'Produktblad' }
-export const groupLabel = (g: string) => LABEL[g] ?? g
 
 export function orderGroups(docs: Doc[]): [string, Doc[]][] {
   const m = new Map<string, Doc[]>()

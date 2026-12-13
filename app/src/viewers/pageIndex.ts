@@ -44,5 +44,3 @@ export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   for (const p of b.posts) if ([...(p.qtyRefs ?? []), ...p.refs].some((r) => r.d === d) || p.qFrom?.doc === d) out.add(p.nr)
   return [...out]
 }
-
-export const KIND_LABEL: Record<ItemKind, string> = { p: 'Post', f: 'Notering', k: 'Leveranskrav', c: 'Poster utan ritning', row: 'Rad', prod: 'Produkt' }

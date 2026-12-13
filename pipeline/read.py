@@ -329,7 +329,7 @@ class Vertex:
         if self.events:
             event(self.events, step, "wait", why=why, reason=reason)
 
-    def token(self, stale: str = "") -> str:
+    def token(self) -> str:
         """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
         return setting("AI_GATEWAY_TOKEN")
 
@@ -355,7 +355,7 @@ class Vertex:
                     continue
                 if provider_refused(e.code, answer):
                     raise Stop("provider", f"Google refused the AI gateway's account: {failed}") from None
-                if e.code == 401 and (fresh := self.token(stale=token)) != token:
+                if e.code == 401 and (fresh := self.token()) != token:
                     token = fresh
                     continue
                 if e.code not in (429, 500, 502, 503, 504):

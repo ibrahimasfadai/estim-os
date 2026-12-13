@@ -12,7 +12,6 @@
     { "files": ["src/project/context.tsx"], "rules": { "react/set-state-in-effect": "off" } },
     { "files": ["src/project/tabs/Anbud.tsx"], "rules": { "react/purity": "off" } },
     { "files": ["src/project/tabs/Moment.tsx"], "rules": { "react/set-state-in-effect": "off", "react/exhaustive-deps": "off" } },
-    { "files": ["src/screens/FillForm.tsx"], "rules": { "react/refs": "off" } },
     { "files": ["src/screens/Home.tsx"], "rules": { "react/purity": "off" } },
     { "files": ["src/screens/Reading.tsx"], "rules": { "react/refs": "off" } },
     { "files": ["src/viewers/DeepZoomView.tsx"], "rules": { "react/set-state-in-effect": "off", "react/refs": "off", "react/immutability": "off" } },

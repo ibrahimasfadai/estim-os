@@ -2,9 +2,9 @@
 api/README.md). Every route in ROUTES answers 401 without a session but the ones in OPEN.
 
 Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--state state] [--app app/dist]
-     [--port 8787] [--host 127.0.0.1]
+     [--port 8787] [--host 127.0.0.1 | --public https://estim.example.se]
      .venv/bin/python -I api/serve.py pin <slug> <run_id>
-     .venv/bin/python -I api/serve.py user add <email> <name> [--url http://127.0.0.1:8787]
+     .venv/bin/python -I api/serve.py user add <email> <name> [--public https://estim.example.se | --url <address>]
      .venv/bin/python -I api/serve.py user remove <email>
      .venv/bin/python -I api/serve.py project remove <slug>
      .venv/bin/python -I api/serve.py backup <folder>
@@ -13,6 +13,7 @@ Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--sta
 """
 import argparse
 import errno
+import ipaddress
 import json
 import mimetypes
 import os
@@ -35,6 +36,10 @@ from api.store import Invalid, Stale, Store, authors, fold  # noqa: E402
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
 COOKIE = "estim_session"
+# behind the proxy (--public) the browser keeps this cookie only from https, for this host alone and every path, so no
+# other host of the site can set it; and it is told to reach the app by https only for a year
+HOST_COOKIE = f"__Host-{COOKIE}"
+HSTS = ("Strict-Transport-Security", "max-age=31536000")
 
 
 class Server(ThreadingHTTPServer):
@@ -46,6 +51,8 @@ class Server(ThreadingHTTPServer):
     projects: Path
     app: Path
     loopback: bool
+    public: str | None
+    cookie: str
 
     def __init__(self, address: tuple[str, int], held: ExitStack):
         self.held = held  # before the bind, whose failure calls server_close
@@ -66,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
         (kept) may be kept by a browser or a proxy, so nothing of a project is given to the next person on the way."""
         self.send_response(status)
         always = [("Content-Type", ctype), ("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
-                  ("Content-Security-Policy", "frame-ancestors 'none'")]
+                  ("Content-Security-Policy", "frame-ancestors 'none'"), *([HSTS] if self.server.public else [])]
         for k, v in [*always, *([] if kept else [("Cache-Control", "no-store")]), *headers]:
             self.send_header(k, v)
         self.end_headers()
@@ -76,18 +83,29 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, status: int, obj, headers=()):
         self.send(status, json.dumps(obj, ensure_ascii=False).encode(), headers=headers)
 
+    def send_error(self, code: int, message: str | None = None, _explain: str | None = None):
+        """A request the server cannot read, or whose method it has not, is refused like any other: one line, with the
+        headers of every reply."""
+        self.reply(code, {"error": message or self.responses.get(code, ("refused",))[0]})
+
     def dispatch(self):
-        """The one way into a route: a request without a session gets 401 unless its route is in OPEN, and a request
-        that changes anything is refused unless the app's own page sent it."""
-        url, host = urlsplit(self.path), self.headers.get("Host", "")
-        if self.server.loopback and not re.fullmatch(LOCAL, host):
+        """The one way into a route: a request addressed to another host is refused, a request without a session gets
+        401 unless its route is in OPEN, and a request that changes anything is refused unless the app's own page sent
+        it."""
+        host, public = self.headers.get("Host", ""), self.server.public
+        try:
+            url = urlsplit(self.path)
+        except ValueError:
+            return self.reply(400, {"error": "the request's path is no path"})
+        if public and [h.lower() for h in self.headers.get_all("Host", [])] != [urlsplit(public).netloc]:
+            return self.reply(403, {"error": f"this server answers only to {public}"})
+        if self.server.loopback and not public and not re.fullmatch(LOCAL, host):
             return self.reply(403, {"error": "this server answers only to localhost and 127.0.0.1"})
         found = route(self.command, [unquote(p) for p in url.path.split("/")[1:]])
-        who = self.server.accounts.session(cookie(self.headers.get("Cookie", "")))
+        who = self.server.accounts.session(cookie(self.headers.get("Cookie", ""), self.server.cookie))
         if who is None and not (found and (self.command, found[0]) in OPEN):
             return self.reply(401, {"error": "log in first"})
-        origin = urlsplit(self.headers.get("Origin", "")).netloc
-        if self.command not in ("GET", "HEAD") and not (host and origin == host):
+        if self.command not in ("GET", "HEAD") and not self.from_app(host):
             return self.reply(403, {"error": "a change is taken only from the app's own page"})
         if found is None:
             return self.reply(404, {"error": f"no route {self.command} {url.path}"})
@@ -95,6 +113,31 @@ class Handler(BaseHTTPRequestHandler):
         found[1](self, **found[2])
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = dispatch
+
+    def from_app(self, host: str) -> bool:
+        """Whether the app's own page sent the request: its Origin is the public origin, scheme, host and port, or
+        without one the address the request was sent to."""
+        origin = self.headers.get("Origin", "")
+        if self.server.public:
+            return origin == self.server.public
+        try:
+            return bool(host) and urlsplit(origin).netloc == host
+        except ValueError:
+            return False
+
+    def address(self) -> str:
+        """Whom the request is from, for the guess limit: the connection's address, or behind the proxy the one the
+        proxy wrote last in X-Forwarded-For, which only a connection from this machine may name."""
+        peer = self.client_address[0]
+        if not (self.server.public and ipaddress.ip_address(peer).is_loopback):
+            return peer
+        return ",".join(self.headers.get_all("X-Forwarded-For", [])).rsplit(",", 1)[-1].strip() or peer
+
+    def set_cookie(self, value: str, age: int) -> tuple[str, str]:
+        """The session cookie, Secure behind the proxy and unless the request is addressed to this machine."""
+        local = not self.server.public and re.fullmatch(LOCAL, self.headers.get("Host", ""))
+        secure = "" if local else "; Secure"
+        return "Set-Cookie", f"{self.server.cookie}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
 
     def length(self) -> int | None:
         """The body's length in bytes, None when the request does not give it. Raises Refused for a length that is not a
@@ -129,14 +172,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def start(self, made: tuple[str, dict]):
         token, person = made
-        secure = "" if re.fullmatch(LOCAL, self.headers.get("Host", "")) else "; Secure"
-        self.reply(200, person, [("Set-Cookie", f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
-                                                f"Max-Age={SESSION_TTL}{secure}")])
+        self.reply(200, person, [self.set_cookie(token, SESSION_TTL)])
 
     def login(self):
         try:
             email, password = self.fields("email", "password")
-            made = self.server.accounts.login(email, password, self.client_address[0])
+            made = self.server.accounts.login(email, password, self.address())
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
@@ -160,8 +201,8 @@ class Handler(BaseHTTPRequestHandler):
         self.start(made)
 
     def logout(self):
-        self.server.accounts.end(cookie(self.headers.get("Cookie", "")))
-        self.send(204, b"", headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")])
+        self.server.accounts.end(cookie(self.headers.get("Cookie", ""), self.server.cookie))
+        self.send(204, b"", headers=[self.set_cookie("", 0)])
 
     def me(self):
         self.reply(200, self.who)
@@ -316,12 +357,20 @@ def fit(want: list[str], parts: list[str]) -> dict | None:
     return values if len(parts) == len(want) else None
 
 
-def cookie(header: str) -> str | None:
+def cookie(header: str, name: str) -> str | None:
     for part in header.split(";"):
         k, _, v = part.strip().partition("=")
-        if k == COOKIE:
+        if k == name:
             return v
     return None
+
+
+def public_origin(text: str) -> str:
+    """The https origin the app is opened at, as a browser writes it in Origin: https://host, and :port unless 443."""
+    u = urlsplit(text)
+    if u.scheme != "https" or not u.hostname or "@" in u.netloc or u.path not in ("", "/") or u.query or u.fragment:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an https origin such as https://estim.example.se")
+    return f"https://{u.hostname}" + ("" if u.port in (None, 443) else f":{u.port}")
 
 
 def label_index(run: Path) -> dict:
@@ -338,9 +387,11 @@ def label_index(run: Path) -> dict:
     return out
 
 
-def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist") -> Server:
-    """A server on the store, which it holds from a restore until server_close. It first finishes each removal of a
-    project that was cut off. Raises backup.Refused during a restore."""
+def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist",
+           public: str | None = None) -> Server:
+    """A server on the store, which it holds from a restore until server_close; behind the proxy, it answers as the
+    public origin (see public_origin). It first finishes each removal of a project that was cut off. Raises
+    backup.Refused during a restore."""
     held = ExitStack()
     held.enter_context(backup.using(store.db.parent))
     for slug in reading.finish_removals(projects, store):
@@ -348,6 +399,7 @@ def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = R
     srv = Server((host, port), held)
     srv.store, srv.accounts, srv.projects, srv.app = store, Accounts(store.db), projects, app
     srv.loopback = host in ("127.0.0.1", "localhost")
+    srv.public, srv.cookie = public, HOST_COOKIE if public else COOKIE
     return srv
 
 
@@ -364,7 +416,9 @@ def main(argv=None):
                     "outside /api/ and /b/")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
-    ap.add_argument("--url", help="where the app is opened, for the link `user add` prints (default "
+    ap.add_argument("--public", type=public_origin, help="the https origin the app is opened at, through a proxy on "
+                    "this machine (see Behind a proxy in api/README.md); also where the link `user add` prints leads")
+    ap.add_argument("--url", help="where the app is opened without --public, for the link `user add` prints (default "
                     "http://127.0.0.1:<port>)")
     a = ap.parse_intermixed_args(argv)
     match a.cmd:
@@ -379,7 +433,7 @@ def main(argv=None):
             except ValueError as e:
                 raise SystemExit(f"refused: {e}") from None
             until = (datetime.now(UTC) + timedelta(seconds=LINK_TTL)).strftime("%Y-%m-%d %H:%M UTC")
-            url = (a.url or f"http://127.0.0.1:{a.port}").rstrip("/")
+            url = (a.public or a.url or f"http://127.0.0.1:{a.port}").rstrip("/")
             print(f"{email.strip().lower()} sets a password once, before {until}, at\n{url}/losenord#{token}")
             return
         case ["user", "remove", email]:
@@ -427,9 +481,11 @@ def main(argv=None):
                      "project remove <slug>, backup <folder>, restore <backup file>, routes")
     if not a.runs.is_dir():
         ap.error(f"no runs folder {a.runs}")
+    if a.public and a.host != "127.0.0.1":
+        ap.error("--public listens on 127.0.0.1 only, for the proxy on this machine; leave out --host")
     store = Store(a.runs, a.state)
     try:
-        srv = server(store, a.projects, a.host, a.port, a.app)
+        srv = server(store, a.projects, a.host, a.port, a.app, a.public)
     except backup.Refused as e:
         raise SystemExit(f"refused: {e}") from None
     except OSError as e:
@@ -438,8 +494,8 @@ def main(argv=None):
         raise SystemExit(f"refused: port {a.port} on {a.host} is taken") from None
     if not srv.loopback:
         print(f"note: the session cookie is Secure on {a.host}, so log-in works only behind https", file=sys.stderr)
-    print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}, "
-          f"changes and accounts in {store.db}", flush=True)
+    print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}"
+          f"{f' for {a.public}' if a.public else ''}, changes and accounts in {store.db}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

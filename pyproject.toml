@@ -14,6 +14,7 @@ ignore_decorators = ["@pytest.fixture"]    # pytest calls a fixture by its name
 ignore_names = [
   "do_*",    # http.server calls do_<METHOD> for each request
   "log_message",    # http.server calls it to log each request
+  "send_error",    # http.server calls it for a request it cannot read or whose method the handler has not
   "request_queue_size",    # socketserver reads it as the listen backlog
 ]
 

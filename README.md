@@ -158,8 +158,10 @@ download in `./setup`, leaves the server stopped until it is run again.
 The machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give. When
 Google answers that a zone has none (`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the blank disk it made
 there unused, as it deletes nothing, and tries the next zone. Any other failure stops it. Once the machine is made,
-every run goes to it in its zone. If the machine is gone, the script makes it again only in the zone of the disk that
-was attached to it, which holds the data, and it stops if two zones have such a disk.
+every run goes to it in its zone and labels its disk `estim=data`. If the machine is gone, the script makes it again
+only in the zone of the disk with that label, which holds the data, and it stops if two zones have one. It does not go
+by the disk's last attach: Google stamps that on the disk a create names even when it refuses the create for a full
+zone.
 
 Accounts are made on the machine, in the zone `deploy/golive.sh` printed; `estim` runs `api/serve.py` as the service
 user with `--public`, so the link is at the firm's address:

@@ -1,6 +1,8 @@
 name: review
+# pull_request_target runs main's version of this file, so a pull request that changes it is reviewed too: the Claude
+# app refuses a workflow file that differs from main's. The head is checked out into head/ and only read.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, ready_for_review, reopened]
 
 jobs:
@@ -10,15 +12,54 @@ jobs:
       contents: read
       pull-requests: read
       id-token: write    # the Claude app signs in with it, and the findings are comments by claude[bot]
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
         with:
           fetch-depth: 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the whole diff of the head
+        run: git -C head diff --no-ext-diff --no-textconv "$BASE_SHA...$HEAD_SHA" > review.diff
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
-          plugins: "code-review@claude-plugins-official"
-          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
-          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
+          # No subagents: the action stops at the session's first result, before a subagent in the background ends.
+          # Opus: on #68's head e901be5 it named the guess limit an IPv6 /64 gets past, and Sonnet did not.
+          claude_args: >-
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*)"
+            --disallowedTools "Agent,Task"
+            --model opus
           allowed_bots: "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, and no other bot
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number }} of ${{ github.repository }} at its head ${{ github.event.pull_request.head.sha }}.
+
+            review.diff holds the pull request's whole diff against its base. Read all of it before you judge. head/
+            holds the repository at the head. The root holds main, with CLAUDE.md, the rules every change keeps. Read
+            any file you need to see what a changed line does.
+
+            Report each fault the diff brings: code that does the wrong thing, a check that lets through what it should
+            refuse, a hole in security, a break of a rule in CLAUDE.md (quote the rule). Leave out style, taste, and
+            what was wrong before this pull request.
+
+            For each fault, call mcp__github_inline_comment__create_inline_comment with confirmed true, commit_id
+            ${{ github.event.pull_request.head.sha }}, the file's path, and the line in head/ with side RIGHT, or the
+            line in the base with side LEFT for a fault in lines the diff removes. Say what goes wrong, and when.
+
+            Last, post one comment with gh pr comment ${{ github.event.pull_request.number }}. Its first line is
+            "Reviewed ${{ github.event.pull_request.head.sha }}". Then one line per fault, its path:line and what goes
+            wrong, or the line "No faults found."
+      - name: a review of this head was posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          posted=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "claude[bot]" and (.body | contains(env.HEAD_SHA))) | .id')
+          [ -n "$posted" ] || { echo "::error::claude[bot] posted no review of $HEAD_SHA"; exit 1; }

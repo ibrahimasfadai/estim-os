@@ -294,18 +294,14 @@ def retry_delay(answer: str) -> float | None:
         return None
 
 
-# Google's status for each HTTP code by which it refuses an account or its permission
-REFUSES = {401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED"}
-
-
 def provider_refused(code: int, answer: str) -> bool:
     """Whether Google refused the AI gateway's account or its permission: a 401 or 403 that the AI gateway passed on,
-    holding Google's error with the status that code carries. The AI gateway's own 401 is plain text."""
+    carrying Google's error object. The AI gateway's own 401 is plain text."""
     try:
-        status = json.loads(answer)["error"]["status"]
-    except (ValueError, KeyError, TypeError):
+        body = json.loads(answer)
+    except ValueError:
         return False
-    return code in REFUSES and status == REFUSES[code]
+    return code in (401, 403) and isinstance(body, dict) and "error" in body
 
 
 class Vertex:

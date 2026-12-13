@@ -42,12 +42,12 @@ each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gate
 `eu`, which keeps the tender in the EU. Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
 gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at once with its words, and `--run-id`
 continues it later. So does Google's refusal of the AI gateway's account or its permission, which the AI gateway passes
-on: a 401 or 403 whose JSON says `error.status` `UNAUTHENTICATED` or `PERMISSION_DENIED`; the AI gateway's own 401 is
-plain text. The words of Google's answer decide nothing. Its plain 429 with `Retry-After` says that requests under way hold the room: the request waits that
-long and asks again, four hours at most in all, without counting a try. A request is tried 8 times. One that meets
-HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a doubling wait from
-15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When the tries are
-used up, the run stops on the last failure.
+on: a 401 or 403 that carries Google's error object, JSON with `error`; the AI gateway's own 401 is plain text. The
+words of Google's answer decide nothing. Its plain 429 with `Retry-After` says that requests under way hold the room:
+the request waits that long and asks again, four hours at most in all, without counting a try. A request is tried 8
+times. One that meets HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a
+doubling wait from 15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When
+the tries are used up, the run stops on the last failure.
 
 The AI gateway counts what each request costs. A run keeps only the token counts of each request.
 

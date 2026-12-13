@@ -1,12 +1,16 @@
-"""The workflows in .github/workflows hold a token that can write to the repository, and one of them starts on a
-comment. Three things keep that safe, and each fails a test here: an action is used at one commit, never at a tag that
-can move; what an event carries never becomes part of a shell command; and a workflow that starts on a comment runs
-only for the owner. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made
-here."""
+"""The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment
+and one starts with the secrets for a pull request from anyone's fork. Five things keep that safe, and each fails a test
+here: an action is used at one commit, never at a tag that can move; what an event carries never becomes part of a
+shell command; a workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only
+for a branch of this repository and is line for line the shape written here, so a change to what it runs or may do is
+made in this test too; and a pull request's head is checked out only into a folder of its own, without the token. The
+review's last step is red unless the summary of the head was posted. The discussion's two plain steps
+(.github/scripts/discuss.py) are tested with an AI gateway made here."""
 import http.server
 import importlib.util
 import json
 import re
+import subprocess
 import threading
 from pathlib import Path
 
@@ -58,9 +62,151 @@ def test_a_workflow_that_starts_on_a_comment_runs_only_for_the_owner(flow):
     assert "github.event.sender.type == 'User'" in text
 
 
+REVIEW = ROOT / ".github" / "workflows" / "review.yml"
+GUARD = "github.event.pull_request.head.repo.full_name == github.repository"
+
+
+def jobs(text: str) -> dict[str, str]:
+    """Each job's text under jobs:, by its name."""
+    blocks = re.split(r"^  ([\w-]+):[ \t]*\n", text.split("\njobs:\n", 1)[1], flags=re.M)
+    return dict(zip(blocks[1::2], blocks[2::2], strict=True))
+
+
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
+def test_a_workflow_on_pull_request_target_runs_only_for_a_branch_of_this_repository(flow):
+    """pull_request_target starts for a pull request from anyone's fork, with the secrets. Each job's if lets through
+    only a branch of this repository, which only those who can write here can push, and nothing else."""
+    text = flow.read_text()
+    if "pull_request_target" in text:
+        ifs = [re.findall(r"^    if:\s*(.*?)\s*$", job, re.M) for job in jobs(text).values()]
+        assert ifs and all(found == [GUARD] for found in ifs)
+
+
 def test_the_review_runs_for_the_agents_app_and_no_other_bot():
-    review = (ROOT / ".github" / "workflows" / "review.yml").read_text()
-    assert re.findall(r"^\s*allowed_bots:\s*(\S+)", review, re.M) == ['"estim-os-agent[bot]"']
+    assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
+
+
+# Each workflow that starts on pull_request_target, as it must be. Comments are left out of the comparison, and a prompt
+# is compared by the expressions it holds, so its words can change here without a change of this test.
+SHAPES = {"review.yml": """
+name: review
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review, reopened]    # every new head, with main's file
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the whole diff of the head
+        run: git -C head diff --no-ext-diff --no-textconv "$BASE_SHA...$HEAD_SHA" > review.diff
+      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A subagent runs in the background, and the action stops at the session's first result. With gh pr comment
+          # allowed, a session posts any file the runner holds (--body-file). A relative path in an Edit rule follows
+          # the session's cd. Opus named the IPv6 /64 fault of #68 in 4 of 5 replays, Sonnet in 0 of 1.
+          claude_args: >-
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Edit(/${{ github.workspace }}/review.md)"
+            --disallowedTools "Agent,Task"
+            --model opus
+          allowed_bots: "estim-os-agent[bot]"
+          prompt: ${{ github.event.pull_request.head.sha }}
+          prompt: ${{ github.event.pull_request.number }}
+          prompt: ${{ github.repository }}
+          prompt: ${{ github.workspace }}
+      - name: post the review of this head, red when there is none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
+          { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } |
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+"""}
+
+
+def shape(text: str) -> list[str]:
+    """A workflow's lines without comments or blank lines, with each prompt as one line per expression it holds."""
+    lines, prompt, held = [], "", []
+    for line in text.splitlines():
+        if held and (not line.strip() or len(line) - len(line.lstrip()) > len(prompt)):
+            held += re.findall(r"\$\{\{[^}]*\}\}", line)
+            continue
+        lines += [f"{prompt}prompt: {e}" for e in sorted(set(held[1:]))]
+        held = []
+        line = re.sub(r"(^|\s+)#( .*)?$", "", line)
+        if found := re.fullmatch(r"(\s*)prompt: \|", line):
+            prompt, held = found[1], [line]
+        elif line.strip():
+            lines.append(line)
+    return lines + [f"{prompt}prompt: {e}" for e in sorted(set(held[1:]))]
+
+
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
+def test_a_workflow_on_pull_request_target_is_the_shape_written_here(flow):
+    """It runs with the secrets and a token that writes, on what a pull request brings: a step that runs the head's
+    code, a wider permission, a secret in another step or the prompt, or another model is a change made here too."""
+    text = flow.read_text()
+    if "pull_request_target" in text:
+        assert shape(text) == shape(SHAPES.get(flow.name, ""))
+
+
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
+def test_a_pull_requests_head_is_checked_out_only_into_a_folder_without_credentials(flow):
+    for step in re.split(r"\n\s+- ", flow.read_text()):
+        if re.search(r"^\s*ref:.*pull_request\.head", step, re.M):
+            assert re.search(r"^\s*path: \S+", step, re.M) and re.search(r"^\s*persist-credentials: false", step, re.M)
+
+
+def post_step() -> str:
+    """The shell of the step after the session, which posts its summary."""
+    text = REVIEW.read_text()
+    found = [r for r in runs(text) if "gh pr comment" in r]
+    assert len(found) == 1 and text.index("claude-code-action@") < text.index(found[0])
+    return re.sub(r"^\|\n", "", found[0])
+
+
+@pytest.mark.parametrize("summary, github_takes, posted", [
+    ("api/x.py:3 a fault\n", True, True),
+    ("No faults found.\n", True, True),
+    (None, True, False),
+    ("", True, False),
+    ("No faults found.\n", False, False),
+], ids=["a-fault", "nothing-found", "no-summary", "an-empty-summary", "github-refuses"])
+def test_the_review_posts_its_summary_under_the_head_and_is_red_without_one(tmp_path, summary, github_takes, posted):
+    if summary is not None:
+        (tmp_path / "review.md").write_text(summary)
+    gh = tmp_path / "bin" / "gh"    # keeps what the step posts, and takes it or refuses it as GitHub would
+    gh.parent.mkdir()
+    gh.write_text(f'#!/bin/bash\necho "$@" > {tmp_path}/args\ncat > {tmp_path}/posted\n'
+                  f'exit {0 if github_takes else 1}\n')
+    gh.chmod(0o755)
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PR": "69", "HEAD_SHA": "b" * 40, "GITHUB_REPOSITORY": "o/r"}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]    # as a run step's shell on GitHub
+    done = subprocess.run([*shell, post_step()], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert (done.returncode == 0) is posted
+    if posted:
+        assert (tmp_path / "posted").read_text() == f"Reviewed {'b' * 40}\n\n{summary}"
+        assert (tmp_path / "args").read_text().split() == ["pr", "comment", "69", "--repo", "o/r", "--body-file", "-"]
+    elif github_takes:
+        assert not (tmp_path / "posted").exists() and "wrote no summary" in done.stdout
 
 
 ISSUE = {"title": "Where do uploads go", "body": "A bucket or the disk?", "user": {"login": "owner"}}

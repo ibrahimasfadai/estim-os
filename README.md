@@ -19,6 +19,7 @@ estimator's changes. The app shows the result and every source.
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `.github/workflows/check.yml` | the check on every pull request |
 | `.github/workflows/rehearse.yml` | on a pull request that changes `deploy/`, makes the server on the runner and proves it |
+| `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository, with main's version of this file; the job is red unless it posted a review of that head |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
 ## Commands

@@ -127,10 +127,12 @@ echo "7/8 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own id
 ZONE=
 for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
 if [ -z "$ZONE" ]; then
-  USED=    # the zones whose disk estim-data was attached to a machine once, so it may hold the data
-  [ -n "$PRINT" ] || USED=$(gcloud compute disks list --format='value(name,zone.basename(),lastAttachTimestamp)' \
-    "${P[@]}" | awk '$1 == "estim-data" && $3 {printf "%s%s", s, $2; s = " "}')
-  [[ $USED != *' '* ]] || die "the disk estim-data was in use in $USED, and no machine is there: keep one of them"
+  # The zones whose disk estim-data bears the mark estim=data, which only a made machine leaves: it holds the data.
+  # Not lastAttachTimestamp, which a create refused for a full zone also stamps on the disk it names.
+  USED=
+  [ -n "$PRINT" ] || USED=$(gcloud compute disks list --format='value(name,zone.basename(),labels.estim)' \
+    "${P[@]}" | awk '$1 == "estim-data" && $3 == "data" {printf "%s%s", s, $2; s = " "}')
+  [[ $USED != *' '* ]] || die "the disk estim-data holds the data in $USED, and no machine is there: keep one of them"
   for z in ${USED:-${ZONES[*]}}; do
     has gcloud compute disks describe estim-data --zone="$z" "${P[@]}" ||
       quiet gcloud compute disks create estim-data --zone="$z" --size=50GB --type=pd-balanced \
@@ -140,6 +142,7 @@ if [ -z "$ZONE" ]; then
   done
   [ -n "$ZONE" ] || die "no zone it may go to (${USED:-${ZONES[*]}}) has a $MACHINE to give now; run it again later"
 fi
+quiet gcloud compute disks add-labels estim-data --zone="$ZONE" --labels=estim=data "${P[@]}"
 SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
 
 echo "8/8 This commit, $COMMIT, on the machine: deploy/machine.sh."

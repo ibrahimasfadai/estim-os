@@ -13,7 +13,7 @@ from pathlib import Path
 
 LINK_TTL = 24 * 3600
 SESSION_TTL = 14 * 24 * 3600
-MIN_PASSWORD = 12
+MIN_PASSWORD = 8
 MAX_EMAIL = 254
 # wrong passwords for one email from one address, and from one address, within WINDOW before a try is refused unchecked
 TRIES, TRIES_FROM, WINDOW = 5, 20, 15 * 60

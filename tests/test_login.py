@@ -150,10 +150,10 @@ def test_the_app_asks_for_the_length_of_password_the_server_takes():
 
 
 def test_a_link_sets_a_password_once_and_not_after_its_time_and_a_new_link_replaces_it(world, monkeypatch):
-    port, password = world.server_address[1], fresh()
+    port, password = world.server_address[1], fresh()[:8]                 # the shortest password the server takes
     token = world.accounts.add(EMAIL, NAME)
     first = Client(port)
-    assert first.set_password(token, "elva tecken") == 400                # too short, and the link stays good
+    assert first.set_password(token, password[:7]) == 400                 # one shorter, and the link stays good
     assert first.set_password(token, password) == 200
     assert Client(port).set_password(token, fresh()) == 410                # the same link again
     assert Client(port).login(EMAIL, password) == 200                       # the password it set holds

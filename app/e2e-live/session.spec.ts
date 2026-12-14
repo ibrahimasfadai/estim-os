@@ -78,11 +78,11 @@ test('the log-in and set-password screens, at desktop and phone width', async ({
 })
 
 test('a person logs in, signs a row under their own name, logs out and is refused the project and its files', async ({ page }) => {
-  const email = 'prova@example.com', name = 'Prova Provsson', password = crypto.randomUUID()
+  const email = 'prova@example.com', name = 'Prova Provsson', password = crypto.randomUUID().slice(0, 8) // the shortest taken
   const link = addAccount(email, name)
   await page.goto(link)
-  await choose(page, 'för kort')
-  await expect(page.getByTestId('sign-error')).toHaveText('Lösenordet behöver minst 12 tecken.')
+  await choose(page, password.slice(0, 7))
+  await expect(page.getByTestId('sign-error')).toHaveText('Lösenordet behöver minst 8 tecken.')
   await choose(page, password)
   await expect(page.getByTestId('me')).toHaveText(name)
 

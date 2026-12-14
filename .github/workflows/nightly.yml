@@ -76,21 +76,26 @@ jobs:
           allowed_bots: "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, and no other bot
           prompt: |
             Tonight the nightly check of this repository planted faults with mutmut in one part of its Python code.
-            The root holds main, with CLAUDE.md. nightly/survivors.md lists each planted fault no test caught: its
-            file and line, the planted change, and the tests that ran the changed function. nightly/issue.md is the
+            The root holds main, with CLAUDE.md. Each entry of nightly/survivors.md is one of two kinds. "survived":
+            a planted fault that the tests which ran its function did not catch, with its file and line, the change
+            and those tests. "no tests": a function that no test ran inside pytest's process, once, at its first
+            faulted line; mutmut does not see a test that starts a file as a program. nightly/issue.md is the
             standing issue as it stood before tonight; its section for tonight's part, between its part markers,
             holds the last list for this part.
 
-            For each fault, read the code around it and decide. A real gap: a user, the scorecard or a test could see
-            the change; name the test file and the case that should have failed. Or it changes nothing: say why in a
-            few words, such as a log's wording, an equal value or a branch nothing reaches. Then set tonight's list
-            against the last one: new, still there, or closed (in the last list and gone tonight).
+            Read the code around each entry and decide. A survived fault is a real gap when a user, the scorecard
+            or a test could see the change; name the test file and the case that should have failed. Otherwise it
+            changes nothing: say why in a few words, such as a log's wording, an equal value or a branch nothing
+            reaches. A function no test ran is a real gap when no test reaches it, also not by starting its file;
+            name the test file that should. When a test starts its file as a program, it is not measured; name that
+            test. Then set tonight's list against the last one: new, still there, or closed (gone tonight).
 
             Write, with the Write tool, to ${{ github.workspace }}/nightly/nightly.md, in Markdown, at most 10000
-            characters: first the line "Real gaps: <n> of <m>", n the real gaps and m all the faults no test caught;
-            then each real gap on one line, its path:line, the change, the test that should have failed, and new or
-            still there; then the closed ones, one line each; then the ones that change nothing, grouped by reason,
-            path:line only. A later step adds the counts and the probe of the web address. Change no other file.
+            characters: first the line "Real gaps: <n> of <m>", n the real gaps and m the entries; then each real
+            gap on one line, its path:line, the change, the test that should have failed, and new or still there;
+            then the ones not measured, one line each with the test that starts the file; then the closed ones, one
+            line each; then the ones that change nothing, grouped by reason, path:line only. A later step adds the
+            counts and the probe of the web address. Change no other file.
       - id: body
         name: the issue's new text, none when mutmut ran and Claude wrote nothing
         if: always() && steps.last.outcome == 'success'

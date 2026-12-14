@@ -683,13 +683,15 @@ def test_the_probe_step_asks_twice_and_says_only_the_lines(tmp_path, monkeypatch
 
 
 def test_the_mutate_step_lists_the_fault_no_test_caught_by_its_line_and_change(tmp_path):
-    """mutmut on a part of one function whose test never asks at the boundary: both faults there survive."""
+    """mutmut on a part of two functions: the test of one never asks at the boundary, so both faults there survive,
+    and no test runs the other, so it is one entry for all its faults."""
     (tmp_path / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n'
                                              'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n')
     (tmp_path / "pipeline").mkdir()
     (tmp_path / "pipeline" / "__init__.py").write_text("")
     (tmp_path / "pipeline" / "grade.py").write_text(
-        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n')
+        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n\n\n'
+        'def curve(score):\n    return min(score + 5, 100)\n')
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_grade.py").write_text(
         'from pipeline.grade import grade\n\n\ndef test_grade():\n    assert grade(80) == "pass"\n'
@@ -697,11 +699,13 @@ def test_the_mutate_step_lists_the_fault_no_test_caught_by_its_line_and_change(t
     env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "PART": "pipeline", "HOME": str(tmp_path)}
     subprocess.run([sys.executable, ROOT / ".github" / "scripts" / "nightly.py", "mutate"], cwd=tmp_path, env=env,
                    check=True, capture_output=True)
-    assert json.loads((tmp_path / "nightly" / "counts.json").read_text()) == {"killed": 4, "survived": 2}
+    assert json.loads((tmp_path / "nightly" / "counts.json").read_text()) == {"killed": 4, "survived": 2,
+                                                                               "no tests": 7}
     assert (tmp_path / "nightly" / "survivors.md").read_text() == LISTED
 
 
-LISTED = """# pipeline/: 6 faults planted, 2 not caught
+LISTED = """# pipeline/: 13 faults planted. 2 survived the tests that ran them, and 7 are in functions no test \
+ran (1). 3 entries.
 
 ## pipeline/grade.py:2 (survived; pipeline.grade.x_grade__mutmut_1)
 
@@ -720,4 +724,8 @@ Tests that ran it: tests/test_grade.py::test_grade
 -    if score >= 50:
 +    if score >= 51:
 ```
+
+## pipeline/grade.py:8 (no tests; curve, 7 faults)
+
+No test ran this function inside pytest's process.
 """

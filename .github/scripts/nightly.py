@@ -54,32 +54,42 @@ def issue_text(issue: dict, owner: str) -> str:
 
 
 def survivors(part: str, mutants: Path = Path("mutants")) -> tuple[dict, str]:
-    """The counts of tonight's part and the list of faults no test caught, from mutmut's own record of the run."""
+    """The counts of tonight's part and its entries, from mutmut's own record of the run: each fault that tests ran
+    and none caught, and each function no test ran inside pytest's process. mutmut does not see a test that starts a
+    file as a program, so such a function is one entry, not a fault for each of its lines."""
     from mutmut.mutation.diff_apply import get_diff_for_mutant
     from mutmut.stats import status_by_exit_code
+    from mutmut.utils.format_utils import orig_function_and_class_names_from_key
     counts: dict[str, int] = {}
     tests = json.loads((mutants / "mutmut-stats.json").read_text())["tests_by_mangled_function_name"]
-    found = []
+    survived, unseen = [], {}
     for meta in sorted((mutants / part).rglob("*.py.meta")):
         path = meta.relative_to(mutants).with_suffix("")
         record = json.loads(meta.read_text())
         for name, code in record["exit_code_by_key"].items():
             status = status_by_exit_code[code]
             counts[status] = counts.get(status, 0) + 1
-            if status not in NOT_CAUGHT:
-                continue
             line = record["source_span_by_key"][name][0]
-            change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
-                      if d[:1] in "-+" and not d.startswith(("---", "+++"))]
-            reach = sorted(tests.get(name.partition("__mutmut_")[0], []))
-            found.append((str(path), line, name, status, change, reach))
-    found.sort(key=lambda f: (f[0], f[1], f[2]))
-    out = [f"# {part}/: {sum(counts.values())} faults planted, {len(found)} not caught\n"]
-    for path, line, name, status, change, reach in found:
-        ran = ", ".join(reach[:3]) + (f" and {len(reach) - 3} more" if len(reach) > 3 else "") if reach else "none"
-        out.append(f"## {path}:{line} ({status}; {name})\n\nTests that ran it: {ran}\n\n```diff\n"
-                   + "\n".join(change) + "\n```\n")
-    return counts, "\n".join(out)
+            if status == "no tests":
+                function, cls = orig_function_and_class_names_from_key(name)
+                unseen.setdefault((str(path), f"{cls}.{function}" if cls else function), []).append(line)
+            elif status == "survived":
+                change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
+                          if d[:1] in "-+" and not d.startswith(("---", "+++"))]
+                reach = sorted(tests.get(name.partition("__mutmut_")[0], []))
+                survived.append((str(path), line, name, change, reach))
+    entries = [(path, line, f"## {path}:{line} (survived; {name})\n\nTests that ran it: "
+                + (", ".join(reach[:3]) + (f" and {len(reach) - 3} more" if len(reach) > 3 else "")) + "\n\n"
+                + "```diff\n" + "\n".join(change) + "\n```\n")
+               for path, line, name, change, reach in survived]
+    entries += [(path, min(lines), f"## {path}:{min(lines)} (no tests; {function}, {len(lines)} faults)\n\n"
+                 "No test ran this function inside pytest's process.\n")
+                for (path, function), lines in unseen.items()]
+    entries.sort(key=lambda e: e[:2])
+    head = (f"# {part}/: {sum(counts.values())} faults planted. {counts.get('survived', 0)} survived the tests that "
+            f"ran them, and {counts.get('no tests', 0)} are in functions no test ran ({len(unseen)}). "
+            f"{len(entries)} entries.\n")
+    return counts, "\n".join([head, *(e[2] for e in entries)])
 
 
 def probe(host: str, https_port: int = 443, http_port: int = 80, timeout: float = 20) -> list[tuple[str, bool]]:

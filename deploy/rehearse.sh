@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root, after
+# The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root under sudo, after
 # deploy/machine.sh --rehearse. It starts the stand-ins of the AI gateway and Google's log-in on the ports machine.sh
 # wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server, then deploys again,
-# while a reading starts and while one runs, which must change nothing, and once after it. Each proof prints a line;
-# the first that fails ends it.
+# while a reading starts and while one runs, which must change nothing, and once after it; the last two as a merge to
+# main does, with deploy/ship.sh. Each proof prints a line; the first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
@@ -12,7 +12,7 @@ TENDER="$CODE/app/e2e-live/tender/Brf Lönnen/Beskrivning.pdf"
 STANDIN=http://127.0.0.1:8796 GOOGLE=http://127.0.0.1:8795
 EMAIL=rehearsal@example.com PASSWORD=rehearsal-password
 JAR=$(mktemp -d)
-trap 'pkill -f tests/standin || true; rm -rf "$JAR"' EXIT
+trap 'pkill -f tests/standin || true; rm -rf "$JAR" "${SHIP:-}"' EXIT
 
 ok() { echo "ok: $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
@@ -43,6 +43,31 @@ backups() { find "$DATA/backups" -name 'estim-*.db' | wc -l; }
 ready() {  # waits until the app answers through Caddy, a minute at most
   for _ in $(seq 60); do [ -f "$CA" ] && web -f -o /dev/null "$URL/" 2>/dev/null && return; sleep 1; done
   fail "$URL/ does not answer"
+}
+# deploy/ship.sh as .github/workflows/deploy.yml runs it, as the runner's own user, from a clone whose main is this
+# commit. Its gcloud reaches this machine as that user, who may sudo, as the real one reaches the server as the deploy
+# account; ship.sh gives machine.sh only the commit, and machine.sh finds the rest where the rehearsal left it.
+RUNNER=${SUDO_USER:?run it with sudo}
+SHIP=$(runuser -u "$RUNNER" -- mktemp -d)
+cat > "$SHIP/gcloud" <<'GCLOUD'
+#!/bin/bash
+words=()
+for a in "$@"; do case $a in --command=*) command=${a#--command=} ;; --*) ;; *) words+=("$a") ;; esac; done
+case "${words[0]} ${words[1]}" in
+  "auth login") ;;
+  "compute scp") cp "${words[2]}" "$HOME/${words[3]#estim:}" ;;
+  "compute ssh") cd && bash -c "$command" ;;
+  *) exit 1 ;;
+esac
+GCLOUD
+chmod 755 "$SHIP/gcloud"
+runuser -u "$RUNNER" -- git init --quiet --bare --initial-branch=main "$SHIP/origin.git"
+runuser -u "$RUNNER" -- git -C "$SHIP/origin.git" config receive.shallowUpdate true    # the checkout is shallow
+runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet "$SHIP/origin.git" HEAD:refs/heads/main
+runuser -u "$RUNNER" -- git clone --quiet "$SHIP/origin.git" "$SHIP/estim-os"
+ship() {
+  runuser -u "$RUNNER" -- env HOME="$(getent passwd "$RUNNER" | cut -d: -f6)" PATH="$SHIP:$PATH" \
+    CREDENTIALS="$SHIP/none.json" PROJECT=rehearsal ZONE=rehearsal "$SHIP/estim-os/deploy/ship.sh"
 }
 
 (cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
@@ -148,12 +173,13 @@ ok "a deploy while a reading starts, before it holds its lock, changes nothing, 
 
 curl -sS -o /dev/null -d '{"hold": ["frame"]}' "$STANDIN/standin"
 run=$(upload rehearsal-2)
-if "$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1; then fail "a deploy went on while a reading ran"; fi
-grep -q 'a reading runs' "$JAR/deploy" || { cat "$JAR/deploy"; fail "the deploy failed for another reason"; }
+if ship > "$JAR/deploy" 2>&1; then fail "a deploy from GitHub went on while a reading ran"; fi
+grep -q '^ship.sh: a reading runs on the server, so this deploy changed nothing' "$JAR/deploy" ||
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
 ready
 [ "$(state rehearsal-2 "$run")" = running ] || fail "the reading did not outlive the server's stop and start"
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the server is not back"
-ok "a deploy while a reading runs changes nothing, and the reading and the server go on"
+ok "a deploy from GitHub while a reading runs changes nothing, the reading and the server go on, and it says why"
 curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
 curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
@@ -165,13 +191,25 @@ fcntl.lockf(lists, fcntl.LOCK_EX); fcntl.lockf(dpkg, fcntl.LOCK_EX)
 time.sleep(15); lists.close(); time.sleep(25)' /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend &
 apt_busy=$!
 sleep 1
-"$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1 || { cat "$JAR/deploy"; fail "the deploy after the reading failed"; }
+since=$(date '+%Y-%m-%d %H:%M:%S')
+ship > "$JAR/deploy" 2>&1 ||
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the deploy after the reading failed"; }
 wait "$apt_busy"
-grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/deploy" || fail "the deploy did not meet apt's lock"
+journalctl --sync
+journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
+grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/journal" || fail "the deploy did not meet apt's lock"
 [ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
 ready
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the session ended with the deploy"
-ok "a deploy once the reading has ended waits for apt's locks, backs up first, and the sessions stay"
+ok "a deploy from GitHub once the reading has ended waits for apt's locks, backs up first, and the sessions stay"
+commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
+grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
+  fail "the machine's journal does not end the deploy"
+[ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server." ] ||
+  fail "the deploy from GitHub said more than its own line: $(cat "$JAR/deploy")"
+settings=$(stat -c '%U %a' /etc/estim/deploy)
+[ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
+ok "it found the host and the rest where the setup left them, for root alone, and the machine spoke only to its journal"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \

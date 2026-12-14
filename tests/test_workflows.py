@@ -1,12 +1,13 @@
 """The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment,
-and the review runs Claude with a secret on what a pull request brings. These keep that safe, and each fails a test
-here: an action is used at one commit, never at a tag that can move; what an event carries never becomes part of a
-shell command; a workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only
-for a branch of this repository; the review, and any workflow on pull_request_target, is line for line the shape
-written here, so a change to what it runs or may do is made in this test too; and a pull request's head is checked out
-only into a folder of its own, without the token. The review puts only Claude's line comments on a pull request; its
-last step writes the review of the head into the job's summary and is red without one. The discussion's two plain
-steps (.github/scripts/discuss.py) are tested with an AI gateway made here."""
+the review runs Claude with a secret on what a pull request brings, and the deploy gets Google's token for the server.
+These keep that safe, and each fails a test here: an action is used at one commit, never at a tag that can move; what
+an event carries never becomes part of a shell command; a workflow that starts on a comment runs only for the owner; a
+workflow on pull_request_target runs only for a branch of this repository; the review, the deploy and any workflow on
+pull_request_target are line for line the shape written here, so a change to what they run or may do is made in this
+test too; and a pull request's head is checked out only into a folder of its own, without the token. The review puts
+only Claude's line comments on a pull request; its last step writes the review of the head into the job's summary and
+is red without one. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made
+here."""
 import http.server
 import importlib.util
 import json
@@ -87,8 +88,10 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# The review, and each workflow that starts on pull_request_target, as it must be. Comments are left out of the
-# comparison, and a prompt is compared by the expressions it holds, so its words can change without a change here.
+# The review, the deploy, and each workflow that starts on pull_request_target, as it must be. Comments are left out of
+# the comparison, and a prompt is compared by the expressions it holds, so its words can change without a change here.
+# The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
+# Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -147,6 +150,37 @@ jobs:
         run: |
           [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
           { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } >> "$GITHUB_STEP_SUMMARY"
+""", "deploy.yml": """
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_ACCOUNT }}
+          export_environment_variables: false
+      - run: deploy/ship.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          ZONE: ${{ secrets.DEPLOY_ZONE }}
 """}
 
 
@@ -168,9 +202,10 @@ def shape(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
-def test_the_review_and_a_workflow_on_pull_request_target_are_the_shape_written_here(flow):
-    """They run with the secrets and a token that writes, on what a pull request brings: a step that runs the head's
-    code, a wider permission, a secret in another step or the prompt, or another model is a change made here too."""
+def test_the_review_the_deploy_and_a_workflow_on_pull_request_target_are_the_shape_written_here(flow):
+    """They run with the secrets and a token that writes, on what a pull request brings, or with Google's token for the
+    server: a step that runs the head's code, a wider permission, a secret in another step or the prompt, another
+    model, another trigger, two deploys at once, or a private value written into the file is a change made here too."""
     text = flow.read_text()
     if flow.name in SHAPES or "pull_request_target" in text:
         assert shape(text) == shape(SHAPES.get(flow.name, ""))

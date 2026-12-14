@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # Turns a fresh Ubuntu 24.04 LTS machine into the estim-os server, and moves a running one to another commit (README,
-# Deploy). Run as root. deploy/golive.sh runs it on the Google machine, and the rehearsal on the check's runner:
+# Deploy). Run as root. deploy/golive.sh runs it on the Google machine, deploy/ship.sh on each merge to main, and the
+# rehearsal on the check's runner:
 #
 #   deploy/machine.sh <host> <commit> <repository> <bucket> <AI gateway url>
 #       the code at <commit> from <repository>, the data on the disk estim-data, the AI gateway's token and the API key
 #       of Google's log-in service from Secret Manager and the daily backup to <bucket>, all with the machine's own
-#       identity
+#       identity; it keeps the host, the repository, the bucket and the address in /etc/estim/deploy
+#   deploy/machine.sh <commit>
+#       the same, with what the last run above left in /etc/estim/deploy
 #   deploy/machine.sh --rehearse
 #       this checkout's commit at https://localhost with Caddy's own certificate, the data on the boot disk with the
-#       invented runs of app/e2e-live/runs, and no Google: the stand-ins deploy/rehearse.sh starts in its place
+#       invented runs of app/e2e-live/runs, and no Google: the stand-ins deploy/rehearse.sh starts in its place; a run
+#       given only a commit after it rehearses again
 #
 # The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts; it reads the code in
 # /opt/estim, which root owns, and only it reaches the data in /srv/estim. Caddy takes https on 80 and 443. Run again,
 # it first does all that leaves the server running, then backs up, stops the server, and moves the code only when no
-# reading runs; else it starts the server again as it was and fails. A failure once the code moves leaves the server
-# stopped: run it again.
+# reading runs; else it starts the server again as it was and fails with 75. A failure once the code moves leaves the
+# server stopped: run it again.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive
@@ -24,6 +28,7 @@ BUN_VERSION=1.4.5
 BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb    # bun-linux-x64.zip of that release
 CADDY_SIGNER_SHA256=783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00    # Caddy's apt signing key
 CADDY_REPO=https://dl.cloudsmith.io/public/caddy/stable
+SETTINGS=/etc/estim/deploy    # only root writes it: a run as root reads it as shell
 
 die() { echo "machine.sh: $*" >&2; exit 1; }
 # The machine's own apt runs, at first boot and each day, hold apt's locks. apt-get install waits for dpkg's with
@@ -36,13 +41,22 @@ apt_install() { apt-get -qq -y -o DPkg::Lock::Timeout=600 install "$@" >/dev/nul
 if [ "${1:-}" = --rehearse ]; then
   REHEARSE=1 HOST=localhost SOURCE=$(cd "$(dirname "$0")/.." && pwd) BUCKET= GATEWAY=
   COMMIT=$(git -C "$SOURCE" -c safe.directory='*' rev-parse HEAD)
-else
-  [ $# -eq 5 ] || die "usage: machine.sh <host> <commit> <repository> <bucket> <AI gateway url>, or --rehearse"
+elif [ $# -eq 5 ]; then
   REHEARSE= HOST=$1 COMMIT=$2 SOURCE=$3 BUCKET=$4 GATEWAY=$5
+elif [ $# -eq 1 ]; then
+  [ -f "$SETTINGS" ] || die "no $SETTINGS: a run of deploy/golive.sh from this commit or a later one leaves it"
+  . "$SETTINGS"
+  COMMIT=$1
+else
+  die "usage: machine.sh <host> <commit> <repository> <bucket> <AI gateway url>, <commit>, or --rehearse"
 fi
 [[ $HOST =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "not a host name: $HOST"
 [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $COMMIT"
 [ "$(id -u)" = 0 ] || die "run it as root"
+install -d -m 755 /etc/estim
+(umask 077 && printf 'REHEARSE=%q\nHOST=%q\nSOURCE=%q\nBUCKET=%q\nGATEWAY=%q\n' "$REHEARSE" "$HOST" "$SOURCE" \
+  "$BUCKET" "$GATEWAY" > "$SETTINGS.new")
+mv "$SETTINGS.new" "$SETTINGS"
 INSTALLED=$(systemctl cat estim.service >/dev/null 2>&1 && echo 1 || true)
 
 echo "1/8 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
@@ -144,7 +158,9 @@ if [ -n "$INSTALLED" ]; then
   busy=$(pgrep -a -u estim || true)
   if [ -n "$busy" ]; then
     systemctl start estim.service
-    die "a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it has ended."
+    echo "machine.sh: a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it" \
+      "has ended." >&2
+    exit 75    # not a failure of the deploy: deploy/ship.sh tells it apart
   fi
 else
   echo "5/8 A new machine: nothing to back up or stop."

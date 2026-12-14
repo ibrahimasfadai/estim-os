@@ -1,0 +1,40 @@
+name: deploy
+# A merge to main puts its commit on the server (README, Deploy): deploy/ship.sh runs deploy/machine.sh there as the
+# deploy account. Google gives that account's token only to a run on main of this repository, for a push or a start
+# by hand, by the condition deploy/golive.sh sets on its provider. Started by hand for main, it deploys main again
+# without a new merge. The log is public: the project, the zone and the account are Actions secrets, and ship.sh shows nothing
+# that Google or the machine says. main takes a commit only through a pull request whose check passed, so the check is
+# not run again here.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting. A start
+# by hand on another branch waits in a group of its own, so it never takes the place of main's.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04    # with gcloud
+    permissions:
+      contents: read
+      id-token: write    # GitHub's token for this run, which Google trades for the deploy account's
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093    # v3.0.0
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_ACCOUNT }}
+          export_environment_variables: false    # they would list the project in each later step's log
+      - run: deploy/ship.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          ZONE: ${{ secrets.DEPLOY_ZONE }}

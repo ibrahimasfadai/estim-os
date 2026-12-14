@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Puts main's newest commit on the machine as the deploy account (README, Deploy), as the last step of deploy/golive.sh
+# does as an owner: deploy/machine.sh <commit>, which takes the host, the repository, the bucket and the AI gateway's
+# address from what golive.sh left on the machine. .github/workflows/deploy.yml runs it in a checkout of the commit,
+# with the account's credentials file in $CREDENTIALS, and the project and the machine's zone in $PROJECT and $ZONE.
+#
+# Its log is public. gcloud names the project, the zone, the machine and the account, so nothing it says is shown, and
+# the machine writes what it does into its own journal (sudo journalctl -t estim-deploy), not here. Each outcome is one
+# line of this script's, and any but a deploy that ended, or one that had nothing to do, exits non-zero.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+say() { echo "ship.sh: $*"; }
+fail() { echo "ship.sh: $*" >&2; exit 1; }
+quiet() { "$@" >/dev/null 2>&1; }
+COMMIT=$(git rev-parse HEAD)
+MAIN=$(git ls-remote origin refs/heads/main) || fail "GitHub did not say which commit main is at"
+MAIN=${MAIN%%$'\t'*}
+if [ "$MAIN" != "$COMMIT" ]; then
+  say "main is at $MAIN now, after $COMMIT; its own run puts it on the server, so this one changes nothing."
+  exit 0
+fi
+
+quiet gcloud auth login --cred-file="$CREDENTIALS" --quiet ||
+  fail "gcloud did not take the deploy account's credentials"
+SSH=(--zone="$ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --project="$PROJECT" --quiet)
+quiet gcloud compute scp deploy/machine.sh estim:estim-machine.sh "${SSH[@]}" ||
+  fail "the deploy account did not reach the machine through IAP to copy deploy/machine.sh there"
+code=$(gcloud compute ssh estim "${SSH[@]}" \
+  --command="sudo systemd-cat -t estim-deploy bash estim-machine.sh $COMMIT; echo \$?" 2>/dev/null) ||
+  fail "the deploy account lost its connection to the machine, or never had it; whether deploy/machine.sh ran is in" \
+    "the machine's journal: sudo journalctl -t estim-deploy"
+code=${code##*$'\n'}
+case $code in
+  0) say "$COMMIT runs on the server." ;;
+  75) fail "a reading runs on the server, so this deploy changed nothing and the server runs as it did. Run this" \
+    "workflow again for main once the reading has ended: Actions, deploy, Run workflow." ;;
+  *) [[ $code =~ ^[0-9]+$ ]] || code=unknown
+    fail "deploy/machine.sh failed on the machine (exit $code); what it did is in the machine's journal: sudo" \
+      "journalctl -t estim-deploy" ;;
+esac

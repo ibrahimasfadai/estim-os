@@ -12,6 +12,7 @@ ids, keys and token are invented. tests/ drive it in Python, and app/e2e-live, d
     POST /standin {"block": e} | {"unblock": e} | {"delete": e}
     POST /standin {"follow": {"email": e, "password": p}}   the person follows the reset email's link and sets p
     POST /standin {"outage": true}                          every call but /standin answers 503, until false
+    POST /standin {"hang": s}                               every call but /standin answers s seconds late, until 0
     POST /standin {"config": {...}}                         our project's config from now on
     GET  /standin                                           {"sent": [{"email", "locale"}], "calls": [path, ...]}"""
 import json
@@ -92,7 +93,7 @@ class Identity:
         """No accounts, no email sent, no call noted or token issued, the config README sets, and no outage."""
         with self.lock:
             self.users: dict[str, dict[str, dict]] = {PROJECT: {}, OTHER: {}}
-            self.config, self.outage = config(), False
+            self.config, self.outage, self.hang = config(), False, 0.0
             self.sent: list[dict] = []
             self.calls: list[str] = []
             self.issued: list[str] = []
@@ -128,6 +129,8 @@ class Identity:
                 self.follow(what["follow"]["email"], what["follow"]["password"])
             if "outage" in what:
                 self.outage = bool(what["outage"])
+            if "hang" in what:
+                self.hang = float(what["hang"])
             if "config" in what:
                 self.config = what["config"]
 
@@ -155,6 +158,9 @@ class Identity:
                         "calls": list(self.calls)}
         with self.lock:
             self.calls.append(path)
+            hang = self.hang
+        time.sleep(hang)
+        with self.lock:
             if self.outage:
                 raise Refused(503, "The service is currently unavailable.")
             match method, path.split("/")[1:]:

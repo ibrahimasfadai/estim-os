@@ -200,7 +200,7 @@ TOKEN = "standin-token-5b1e"
 BLANK = {"policies": ["estim-data-daily"], "stamped": False, "labels": {}}
 STAMPED = BLANK | {"stamped": True}    # a machine create named it, made or refused
 MARKED = STAMPED | {"labels": {"estim": "data"}}    # a machine was made with it
-KEY = "standin-api-key-7c2d"
+KEY = "the-standin-key"    # an entropy that gitleaks takes for no key
 NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN,
        "key": KEY}
 # The real project at 22:55 on 13 Dec 2026: all but the machine, which zone a had none of, and zone a's blank disk

@@ -144,6 +144,7 @@ class Sessions:
         self.db, self.google = db, google
         self.lock = threading.Lock()
         self.failed: dict[tuple[str, ...], list[float]] = {}
+        self.asked: dict[str, int] = {}    # the digest of each session Google was asked about in the last RECHECK
         with self.tx() as c:
             c.executescript(SCHEMA)
 
@@ -240,8 +241,10 @@ class Sessions:
     def session(self, token: str | None) -> dict | None:
         """The person whose session the token is, or None when it is none, past its end, or Google says its account is
         gone, blocked, under another email or given a new password since. Google is asked when it last confirmed the
-        session RECHECK seconds ago or more; while it cannot be reached, the session holds until GRACE seconds after its
-        last confirmation, and then ends."""
+        session RECHECK seconds ago or more, once in RECHECK: a request while one asks, or after one Google gave no
+        answer to, asks again only a RECHECK later, so a Google that hangs holds up one request a minute and not each.
+        While Google cannot be reached, the session holds until GRACE seconds after its last confirmation, and then
+        ends."""
         if not token:
             return None
         key, now = digest(token), int(time.time())
@@ -254,7 +257,13 @@ class Sessions:
         person = {"email": email}
         if now - checked < RECHECK:
             return person
+        with self.lock:
+            self.asked = {k: t for k, t in self.asked.items() if now - t < RECHECK}
+            ask = key not in self.asked
+            self.asked[key] = self.asked.get(key, now)
         try:
+            if not ask:
+                raise Unreachable("asked within RECHECK")
             account = self.google.account(uid)
         except (Said, Unreachable):
             if now - checked < GRACE:

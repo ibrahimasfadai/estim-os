@@ -239,6 +239,30 @@ def test_a_session_is_asked_about_once_a_minute_and_not_on_every_request(world, 
     assert lookups() == asked + 1
 
 
+def test_a_google_that_hangs_holds_up_one_request_of_a_session_a_minute_and_not_each(world, google, later,
+                                                                                  monkeypatch):
+    monkeypatch.setattr(identity, "TIMEOUT", 0.3)
+    a, _ = logged_in(world)
+    later(identity.RECHECK)
+    google.set({"hang": 2})
+    asked, answers = len(google.calls), []
+    at_once = [threading.Thread(target=lambda: answers.append(a("GET", "/api/me")[0])) for _ in range(8)]
+    for t in at_once:
+        t.start()
+    for t in at_once:
+        t.join()
+    assert answers == [200] * 8
+    assert len(google.calls) == asked + 1    # one asked, for its token, which hangs; no other waited
+    start = time.monotonic()
+    for _ in range(5):
+        assert a("GET", "/api/me")[0] == 200
+    assert time.monotonic() - start < identity.TIMEOUT
+    assert len(google.calls) == asked + 1
+    later(2 * identity.RECHECK)
+    assert a("GET", "/api/me")[0] == 200
+    assert len(google.calls) == asked + 2
+
+
 def test_while_google_does_not_answer_a_session_holds_an_hour_after_google_last_confirmed_it(world, google, later):
     a, password = logged_in(world)
     google.set({"outage": True})

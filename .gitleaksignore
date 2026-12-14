@@ -1,2 +1,4 @@
-# A finding of gitleaks that is no secret, by its fingerprint: the sha256 of Caddy's public apt signing key.
+# A finding of gitleaks that is no secret, by its fingerprint: the sha256 of Caddy's public apt signing key, and the
+# invented API key of tests/test_deploy.py as c76001a first wrote it.
 766f1430245a0a94b0b8fcf39cc0c3359730647f:deploy/machine.sh:generic-api-key:23
+c76001a3cb16d09069a7ad152b1b2b7fc1c268a4:tests/test_deploy.py:generic-api-key:203

@@ -9,10 +9,9 @@ name: nightly
 # that differs from main's. So a copy of this file on a scratch branch tries it before a merge, started by a scratch pull
 # request into the branch under review, as the action takes no push event.
 # The address is the secret PROBE_HOST, and the log shows status codes only. Its shape is in tests/test_workflows.py.
-on:
-  schedule:
-    - cron: "17 1 * * *"
-  workflow_dispatch:
+on:    # the trial: a scratch pull request into the branch under review
+  pull_request:
+    branches: [n-nightly-check]
 
 concurrency:
   group: nightly
@@ -20,7 +19,6 @@ concurrency:
 
 jobs:
   check:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     permissions:
@@ -29,7 +27,7 @@ jobs:
     outputs:
       body: ${{ steps.body.outputs.body }}
     env:
-      ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+      ISSUE: "82"    # the scratch issue
       ESTIM_DATA: /tmp/estim-data-empty    # as in check.yml: no private data and no key here
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
@@ -114,6 +112,6 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+          ISSUE: "82"    # the scratch issue
           BODY: ${{ needs.check.outputs.body }}
         run: printf '%s\n' "$BODY" | gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -

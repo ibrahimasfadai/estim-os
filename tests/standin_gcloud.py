@@ -14,7 +14,9 @@ full      the zones that have no machine to give
 refuse    an error every machine create fails with, or null
 outage    an error every list of disks fails with, or null
 token     the AI gateway's token
-key       the string of the API key estim-login
+key       the string of the API key estim-login, which its create writes on stderr with the rest of the key, as gcloud
+          does
+keyerror  an error the create of the API key fails with, or null
 access    the access token of the one who runs it
 auth      the log-in's config as Admin v2 gives it, or null while Identity Platform is not on
 browser   the API key Identity Platform makes for the web, in the config it gives"""
@@ -158,6 +160,16 @@ def main(args: list[str]) -> int:
             (HERE / f"secret-{name}").write_text(sys.stdin.read())
         case ["auth", "print-access-token"]:
             print(project["access"])
+        case ["services", "api-keys", "create"]:
+            if project["keyerror"]:
+                return fail(project["keyerror"])
+            key = {"@type": "type.googleapis.com/google.api.apikeys.v2.Key", "createTime": STAMP,
+                   "displayName": opts["display-name"], "etag": "standin", "keyString": project["key"],
+                   "name": f"projects/PROJECT/locations/global/keys/{opts['key-id']}",
+                   "restrictions": {"apiTargets": [{"service": opts["api-target"].removeprefix("service=")}]},
+                   "uid": "standin-uid", "updateTime": STAMP}
+            done = "Operation [operations/akmf.p7-standin] complete. Result: "
+            print(done + json.dumps(key, indent=4, sort_keys=True), file=sys.stderr)
         case ["services", "api-keys", "get-key-string", "estim-login"] if opts["format"] == "value(keyString)":
             print(project["key"])
         case ["compute", "addresses", "describe", "estim"] if "format" in opts:

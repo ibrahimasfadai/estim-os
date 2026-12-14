@@ -37,6 +37,13 @@ run() {    # prints the words with --print, else runs them; a word | joins two c
   "$@"
 }
 quiet() { if [ -n "$PRINT" ]; then run "$@"; else run "$@" >/dev/null; fi; }
+# Like quiet, and stderr too: there gcloud writes an operation's result, which for an API key made holds its string.
+# What the command said is shown only when it fails, and then no key was made.
+hushed() {
+  local said
+  if [ -n "$PRINT" ]; then run "$@"; return; fi
+  said=$("$@" 2>&1) || { echo "$said" >&2; return 1; }
+}
 has() { [ -z "$PRINT" ] && "$@" >/dev/null 2>&1; }    # with --print nothing exists
 
 if [ -n "$PRINT" ]; then
@@ -91,7 +98,7 @@ echo "    API key that reaches Google's log-in service only is kept in Secret Ma
 quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/firebaseauth.viewer \
   --condition=None "${P[@]}"
 has gcloud services api-keys describe estim-login "${P[@]}" ||
-  quiet gcloud services api-keys create --key-id=estim-login --display-name="estim-os log-in" \
+  hushed gcloud services api-keys create --key-id=estim-login --display-name="estim-os log-in" \
     --api-target=service=identitytoolkit.googleapis.com "${P[@]}"
 has gcloud secrets describe "$KEY" "${P[@]}" ||
   quiet gcloud services api-keys get-key-string estim-login --format='value(keyString)' "${P[@]}" \

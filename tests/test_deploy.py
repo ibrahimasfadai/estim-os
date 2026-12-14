@@ -215,7 +215,7 @@ KEY = "the-standin-key"    # an entropy that gitleaks takes for no key
 ACCESS = "the-owner-token"    # the access token gcloud gives the one who runs golive.sh
 BROWSER = "the-browser-key"    # the key Identity Platform makes for the web, which Google's config of the log-in holds
 NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN,
-       "key": KEY, "access": ACCESS, "auth": None, "browser": BROWSER}
+       "key": KEY, "keyerror": None, "access": ACCESS, "auth": None, "browser": BROWSER}
 # The log-in's config of the pilot firm's project on 14 Dec 2026, in its shape, the values invented: Identity Platform
 # on, sign-up open, no way to sign in, no password policy.
 PILOT = {"subtype": "IDENTITY_PLATFORM", "client": {"apiKey": BROWSER, "permissions": {}},
@@ -288,6 +288,16 @@ def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_and_key_on
     assert (tmp_path / "run" / "secret-ai-gateway-token").read_text() == TOKEN
     assert (tmp_path / "run" / "secret-identity-api-key").read_text() == KEY + "\n"    # as gcloud prints a value
     assert shown(run, calls) == []
+
+
+def test_an_api_key_google_will_not_make_stops_the_run_with_what_gcloud_said(clone, tmp_path):
+    """Its create's stderr is held back, as it holds the key when one is made; when the create fails it is shown."""
+    denied = "ERROR: (gcloud.services.api-keys.create) PERMISSION_DENIED: Permission denied to create API key."
+    run, calls, _ = golive(clone, tmp_path / "run", NEW | {"keyerror": denied})
+    assert run.returncode != 0
+    assert denied in run.stderr
+    assert not (tmp_path / "run" / "secret-identity-api-key").exists()
+    assert zones(calls, "compute", "instances", "create") == []
 
 
 CONFIG = "GET /admin/v2/projects/PROJECT/config"

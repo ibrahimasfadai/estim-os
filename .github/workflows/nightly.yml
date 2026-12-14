@@ -1,0 +1,126 @@
+name: nightly
+# Each night, and when started by hand on main, mutmut plants faults in one part of the Python code and keeps the ones
+# no test caught, a probe asks the web address from outside, and Claude reads each fault and says whether it is a real
+# gap. The issue that the repository variable NIGHTLY_ISSUE names is rewritten with it; nothing else is written.
+# The plain steps are .github/scripts/nightly.py. The first job holds a token that only reads; the session in it has no
+# gh and no shell, writes nightly/nightly.md and nothing else, and reads the issue's text, which only the owner and the
+# agents' app can edit, never its comments. The second job only puts the new text into the issue.
+# The session signs in to GitHub with the job's own token, not through the Claude app, which refuses a workflow file
+# that differs from main's. So a copy of this file on a scratch branch tries it before a merge, started by a scratch pull
+# request into the branch under review, as the action takes no push event.
+# The address is the secret PROBE_HOST, and the log shows status codes only. Its shape is in tests/test_workflows.py.
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      issues: read    # the standing issue's text
+    outputs:
+      body: ${{ steps.body.outputs.body }}
+    env:
+      ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+      ESTIM_DATA: /tmp/estim-data-empty    # as in check.yml: no private data and no key here
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020    # v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
+      - run: ./setup
+      - id: last
+        name: the standing issue as it stood, and tonight's part
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: python3 .github/scripts/nightly.py last
+      - id: probe
+        name: the web address from outside
+        continue-on-error: true
+        env:
+          PROBE_HOST: ${{ secrets.PROBE_HOST }}
+        run: python3 .github/scripts/nightly.py probe
+      - id: mutate
+        name: faults planted in tonight's part, and the ones no test caught
+        continue-on-error: true
+        timeout-minutes: 150    # twice the longest part on 14 Dec 2026; Claude and the issue keep their time
+        env:
+          PART: ${{ steps.last.outputs.part }}
+        run: .venv/bin/python .github/scripts/nightly.py mutate
+      - name: Claude reads each fault no test caught
+        if: always() && steps.mutate.outcome == 'success'
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
+        timeout-minutes: 30
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}    # read only; with it the action does not ask the Claude app
+          claude_args: >-
+            --allowedTools "Edit(/${{ github.workspace }}/nightly/nightly.md)"
+            --disallowedTools "Agent,Task,Bash,WebFetch,WebSearch"
+            --model opus
+          allowed_bots: "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, and no other bot
+          prompt: |
+            Tonight the nightly check of this repository planted faults with mutmut in one part of its Python code.
+            The root holds main, with CLAUDE.md. Each entry of nightly/survivors.md is one of two kinds. "survived":
+            a planted fault that the tests which ran its function did not catch, with its file and line, the change
+            and those tests. "no tests": a function that no test ran inside pytest's process, once, at its first
+            faulted line; mutmut does not see a test that starts a file as a program. nightly/issue.md is the
+            standing issue as it stood before tonight; its section for tonight's part, between its part markers,
+            holds the last list for this part.
+
+            Read the code around each entry, and the tests, and put it in one of three. A real gap: a user or the
+            scorecard could see the change and no test would fail on it; name the test file, and the case that
+            should fail. Not measured: a test would fail on it, but mutmut did not run that test, as it does not see
+            a test that starts the file as a program, and credits a fixture that a module's cases share to the
+            first case alone; name that test. Changes nothing: say why in a few words, such as a log's wording, an
+            equal value or a branch nothing reaches. Then set tonight's list against the last one: new, still
+            there, or closed (gone tonight).
+
+            Write, with the Write tool, to ${{ github.workspace }}/nightly/nightly.md, in Markdown, at most 7000
+            characters: first the line "Real gaps: <n> of <m>", n the real gaps and m the entries; then each real
+            gap on one line, its path:line and the fault's number (the n of __mutmut_n), as faults share a line, the
+            change, the test that should fail, and new or still there; then the ones not measured, grouped by the
+            test mutmut did not run, path:line only; then the closed ones, one line each; then the ones that change
+            nothing, grouped by reason, path:line only. A later step adds the counts and the probe of the web
+            address. Change no other file.
+      - id: body
+        name: the issue's new text, none when mutmut ran and Claude wrote nothing
+        if: always() && steps.last.outcome == 'success'
+        env:
+          PART: ${{ steps.last.outputs.part }}
+        run: python3 .github/scripts/nightly.py issue
+      - name: red when mutmut did not run to the end or the web address did not answer as it should
+        if: always()
+        env:
+          MUTATE: ${{ steps.mutate.outcome }}
+          PROBE: ${{ steps.probe.outcome }}
+        run: |
+          [ "$MUTATE" = success ] || { echo "::error::mutmut did not run to the end"; exit 1; }
+          [ "$PROBE" = success ] || { echo "::error::the web address did not answer as it should"; exit 1; }
+  issue:
+    needs: check
+    if: always() && needs.check.outputs.body != ''
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+          BODY: ${{ needs.check.outputs.body }}
+        run: printf '%s\n' "$BODY" | gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -

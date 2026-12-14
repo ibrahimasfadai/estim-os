@@ -378,7 +378,10 @@ def test_a_reading_google_refuses_is_stopped_as_the_providers_and_no_text_of_goo
     words = google["message"].split()
     for text in [google["status"], "111122223333", *(" ".join(words[i:i + 3]) for i in range(len(words) - 2))]:
         assert text not in sent, text
-    assert google["message"] in (data / "runs" / "brf-test" / run_id / "log.txt").read_text()
+    log, until = data / "runs" / "brf-test" / run_id / "log.txt", time.monotonic() + 10
+    while google["message"] not in log.read_text():    # the process says why it stopped after it lets go of the run
+        assert time.monotonic() < until, log.read_text()
+        time.sleep(0.05)
 
 
 def test_a_zip_that_cannot_be_unpacked_is_listed_as_unread_with_why_and_the_reading_goes_on(world):

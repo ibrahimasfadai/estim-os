@@ -230,11 +230,12 @@ class Sessions:
         return account    # Google signs no blocked account in: USER_DISABLED above
 
     def reset(self, email: str, addr: str) -> None:
-        """Google sends a link that sets a new password to the email, if it has an account; the answer is the same if
-        not, so no one learns which emails have one. Raises ValueError for what is no email, Throttled, with Google not
-        asked, when the email was asked for RESETS times from this address within WINDOW or the address RESETS_FROM
-        times for any email, so no one floods a mailbox or spends the project's emails from one address, and Throttled
-        when Google holds requests back; Said and Unreachable, which are not counted."""
+        """Google sends a link that sets a new password to the email, if it has an account that is not blocked; the
+        answer is the same if not, so no one learns which emails have one or which are blocked. Raises ValueError for
+        what is no email, Throttled, with Google not asked, when the email was asked for RESETS times from this address
+        within WINDOW or the address RESETS_FROM times for any email, so no one floods a mailbox or spends the project's
+        emails from one address, and Throttled when Google holds requests back; Said and Unreachable, which are not
+        counted."""
         email, addr = email.strip().lower(), counted(addr)
         if "@" not in email or len(email) > MAX_EMAIL:
             raise ValueError("an email address has an @ and at most 254 characters")
@@ -243,7 +244,7 @@ class Sessions:
         try:
             self.google.send_reset(email)
         except Said as e:
-            if str(e) == "EMAIL_NOT_FOUND":
+            if str(e) in ("EMAIL_NOT_FOUND", "USER_DISABLED"):
                 return
             if str(e) == "TOO_MANY_ATTEMPTS_TRY_LATER":
                 raise Throttled from None

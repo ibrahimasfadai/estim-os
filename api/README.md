@@ -95,8 +95,8 @@ password is wrong for them.
 `POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
 link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
 page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
-202 whether the email has an account or not, also where Google would say it has none, so it tells no one which
-emails have one. It is held back as a log-in is,
+202 whether the email has an account or not, also where Google would say it has none or that it is blocked, so it
+tells no one which emails have one or which are blocked. It is held back as a log-in is,
 each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429
 and Google is not asked, so no one floods a mailbox or spends the project's emails from one address. Google's own limit
 holds beyond that.

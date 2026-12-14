@@ -470,7 +470,8 @@ def test_no_one_logs_in_while_google_s_project_lets_anyone_make_an_account_or_ta
 @pytest.mark.parametrize("protection", [True, False])
 def test_forgot_password_asks_google_for_its_email_in_swedish_and_tells_no_one_which_emails_have_an_account(
         world, google, protection):
-    """Alike whether Google's email enumeration protection is on, or off, where Google says which emails have none."""
+    """Alike whether Google's email enumeration protection is on, or off, where Google says which emails have none and
+    which are blocked."""
     google.set({"protection": protection})
     anyone = Client(world.server_address[1])
     google.add(EMAIL, fresh())

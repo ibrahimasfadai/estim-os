@@ -85,7 +85,7 @@ def survivors(part: str, mutants: Path = Path("mutants")) -> tuple[dict, str]:
                 unseen.setdefault((str(path), f"{cls}.{function}" if cls else function), []).append(line)
             elif status == "survived":
                 change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
-                          if d[:1] in "-+" and not d.startswith(("---", "+++"))]
+                          if d.startswith(("-", "+")) and not d.startswith(("---", "+++"))]
                 reach = sorted(tests.get(name.partition("__mutmut_")[0], []))
                 survived.append((str(path), line, name, change, reach))
     entries = [(path, line, f"## {path}:{line} (survived; {name})\n\nTests that ran it: "

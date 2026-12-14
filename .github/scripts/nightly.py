@@ -158,7 +158,8 @@ def cut(wrote: str) -> str:
     wrote = wrote.strip()
     if len(wrote) <= HOLDS:
         return wrote
-    return wrote[:wrote.rfind("\n", 0, HOLDS)] + "\n\n(Cut here: the issue holds no more.)"
+    end = wrote.rfind("\n", 0, HOLDS)    # at the last whole line, or mid-line when the first HOLDS hold none
+    return wrote[:end if end > 0 else HOLDS] + "\n\n(Cut here: the issue holds no more.)"
 
 
 def body(old: str, part: str, wrote: str, counts: dict | None, probed: str, run: str, today: datetime.date) -> str:

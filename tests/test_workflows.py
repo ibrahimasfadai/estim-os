@@ -535,6 +535,7 @@ def test_the_issue_takes_claudes_section_for_tonights_part_and_keeps_every_other
                         {"survived": 3}, PROBED, RUN, datetime.date(2026, 12, 16))
     assert "| `pipeline/, the rest` | 2026-12-16 | 3 | 3 | ? |" in long
     assert len(nightly.section(long, REST)) < nightly.HOLDS + 100 and "(Cut here: the issue holds no more.)" in long
+    assert nightly.cut("x" * (nightly.HOLDS + 1)) == "x" * nightly.HOLDS + "\n\n(Cut here: the issue holds no more.)"
     unfinished = nightly.body(second, REST, "", None, PROBED, RUN, datetime.date(2026, 12, 16))
     assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, REST) is None
     assert "mutmut did not run to the end in `pipeline/, the rest`" in unfinished

@@ -23,7 +23,7 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | Request | Answer |
 | --- | --- |
 | `POST /api/login` | `{email, password}`. 200 `{email, name}` with the session cookie, 401 for a wrong email or password, 429 while guessing is held back (see Accounts) |
-| `POST /api/password` | `{token, password}`, the token from the owner's link. 200 `{email, name}` with the session cookie, 400 for a password under 12 characters, 410 for a link that is spent or past its time |
+| `POST /api/password` | `{token, password}`, the token from the owner's link. 200 `{email, name}` with the session cookie, 400 for a password under 8 characters, 410 for a link that is spent or past its time |
 | `POST /api/logout` | 204, and the session ends on the server |
 | `GET /api/me` | `{email, name}` of the person logged in |
 | `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug. Each entry has `removable`: whether the app uploaded it, so that `DELETE` removes it |
@@ -71,7 +71,7 @@ The owner makes an account on the machine that holds the data:
 ```
 
 It prints a link to `/losenord#<token>` at that origin (without `--public`, at `--url`), good once and for 24 hours,
-which the owner gives the person. There the person chooses their own password, of at least 12 characters, and is logged
+which the owner gives the person. There the person chooses their own password, of at least 8 characters, and is logged
 in. The token is after `#`, so the browser never sends it in a request line or a referrer. The same command for an
 existing email prints a new link for someone who forgot their password; their earlier links stop working, and the old
 password works until the new one is set. A link that is unknown, spent or past its time gets 410 before any password is

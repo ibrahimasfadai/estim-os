@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react'
 import { Field, Frame, Problem, send } from './LogIn'
 
-const MIN = 12 // api/accounts.py MIN_PASSWORD; tests/test_login.py fails when they differ
+const MIN = 8 // api/accounts.py MIN_PASSWORD; tests/test_login.py fails when they differ
 const SPENT = 'Länken gäller inte längre. Den fungerar en gång och i ett dygn. Be den som gav dig kontot om en ny.'
 
 export default function SetPassword() {

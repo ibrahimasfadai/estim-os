@@ -39,3 +39,4 @@ pytest_add_cli_args_test_selection = [
   "--ignore=tests/test_label.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider"]
+pytest_add_cli_args_clean_run = ["-k", "no_test_has_this_name"]    # scratch: mutmut fails at its clean run

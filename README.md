@@ -17,7 +17,7 @@ estimator's changes. The app shows the result and every source.
 | `setup`, `dev` | the commands below |
 | `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
-| `.github/workflows/check.yml` | the check on every pull request |
+| `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
@@ -115,6 +115,14 @@ each as big as one night allows, so a whole pass takes seven nights. One part, l
 
 ```
 PART=pipeline/check.py .venv/bin/python .github/scripts/nightly.py mutate
+```
+
+On each pull request the job `faults` in `.github/workflows/check.yml` plants faults with mutmut only in the Python
+lines the pull request added or changed, in the files `[tool.mutmut]` names, and its summary lists each one no test
+caught. The same on your branch against `main`, with mutmut's record in `mutants/`:
+
+```
+.venv/bin/python .github/scripts/faults.py origin/main
 ```
 
 The Python tests build their own invented tenders. `e2e:live` starts its own API, which serves the built app, on a

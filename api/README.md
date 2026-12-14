@@ -1,14 +1,13 @@
 # api
 
-Serves stored runs and the built app to the firm's named accounts, keeps the estimator's changes, takes a new tender
-and starts its reading. It knows the run folder (see `pipeline/README.md`) and imports no pipeline code.
+Serves stored runs and the built app to the people the owner added in Google's console, keeps the estimator's changes,
+takes a new tender and starts its reading. It knows the run folder (see `pipeline/README.md`) and imports no pipeline
+code.
 
 ```
 .venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]
                                  [--app app/dist] [--port 8787] [--public https://estim.example.se]
 .venv/bin/python -I api/serve.py pin <slug> <run_id>
-.venv/bin/python -I api/serve.py user add <email> <name> [--public https://estim.example.se] [--url <address>]
-.venv/bin/python -I api/serve.py user remove <email>
 .venv/bin/python -I api/serve.py project remove <slug>
 .venv/bin/python -I api/serve.py backup <folder>
 .venv/bin/python -I api/serve.py restore <backup file>
@@ -22,15 +21,15 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 
 | Request | Answer |
 | --- | --- |
-| `POST /api/login` | `{email, password}`. 200 `{email, name}` with the session cookie, 401 for a wrong email or password, 429 while guessing is held back (see Accounts) |
-| `POST /api/password` | `{token, password}`, the token from the owner's link. 200 `{email, name}` with the session cookie, 400 for a password under 8 characters, 410 for a link that is spent or past its time |
+| `POST /api/login` | `{email, password}`. 200 `{email}` with the session cookie, 401 for a wrong email or password, 403 for an account blocked in Google's console, 429 while guessing is held back, 502 when Google says no for another reason, 503 when Google does not answer (see Accounts) |
+| `POST /api/reset` | `{email}`. 202 `{}` once Google was asked to mail the link that sets a password, whether the email has an account or not; 400 for no email, 429, 502 and 503 as for a log-in |
 | `POST /api/logout` | 204, and the session ends on the server |
-| `GET /api/me` | `{email, name}` of the person logged in |
+| `GET /api/me` | `{email}` of the person logged in |
 | `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug. Each entry has `removable`: whether the app uploaded it, so that `DELETE` removes it |
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
 | `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's result was built with: its `b/labels.json`, or for a result built before that file, the labels its `intake.json` holds for each drawing page. `{}` for a page whose text is drawn as curves |
-| `GET /api/projects/<slug>/state` | `{run_id, state, by}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`; `by` gives, in the same shape, the name of who made the last change of each key that is set |
+| `GET /api/projects/<slug>/state` | `{run_id, state, by}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`; `by` gives, in the same shape, the email of who made the last change of each key that is set |
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, by}`, `by` the email of who made it, stored as made by the person logged in; a `who` in the body is ignored. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 401 when `by` is not the email of the person logged in, 409 with the pinned `run_id` when `run_id` is another run, 410 when the project is not there, so the app drops the changes that wait for it |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
@@ -58,33 +57,60 @@ log in, and the change waits for the person who made it.
 Changes live in `$ESTIM_DATA/state/estim.db`, which is SQLite and not in git. The table `changes` has one row per
 change with the server time `at` and `who`, the email of the account that made it; no row is updated, and rows are
 deleted only with their project (see Removal). The table `pins` holds the pinned run of each project, and `removed` one
-line per removed project. The accounts are in the same file (see Accounts).
+line per removed project. The sessions are in the same file (see Accounts).
 
 ## Accounts
 
 The pilot is one firm. Every account sees and changes every project; there are no firms, roles or sharing.
 
-The owner makes an account on the machine that holds the data:
+The accounts are Google's: Firebase Authentication, which Google Cloud calls Identity Platform. The owner adds, blocks
+and deletes people in Google's console (README, Deploy), and no one can make an account through this server or the app.
+The server asks Google's Identity Toolkit REST API itself, so the app holds no Google code, project id or key. Google
+gets the email, the password at a log-in and what it needs to send its email; no tender content. It needs two settings,
+from the environment or `$ESTIM_DATA/.env`, and does not start without them:
 
-```
-.venv/bin/python -I api/serve.py user add estimator@example.com "Förnamn Efternamn" --public https://<where the app is opened>
-```
+| Setting | |
+| --- | --- |
+| `GOOGLE_CLOUD_PROJECT` | the project that holds the accounts |
+| `IDENTITY_API_KEY` | an API key of that project that reaches Google's log-in service only; `deploy/golive.sh` makes it |
 
-It prints a link to `/losenord#<token>` at that origin (without `--public`, at `--url`), good once and for 24 hours,
-which the owner gives the person. There the person chooses their own password, of at least 8 characters, and is logged
-in. The token is after `#`, so the browser never sends it in a request line or a referrer. The same command for an
-existing email prints a new link for someone who forgot their password; their earlier links stop working, and the old
-password works until the new one is set. A link that is unknown, spent or past its time gets 410 before any password is
-hashed, and of requests sent at once with one link, one sets the password. `user remove <email>` deletes the account and
-ends its sessions; its changes keep its email.
+`IDENTITY_URL` and `GCE_METADATA_HOST` put a stand-in in Google's place, `tests/standin_identity.py`, which the tests,
+`e2e:live`, the rehearsal and `./dev` use. A log-in asks Google three things:
+
+1. The project's config (`admin/v2/projects/<project>/config`), with the machine's own token from its metadata server;
+   `deploy/golive.sh` gives the machine's identity the role Firebase Authentication Viewer for this and for 3. Unless
+   self sign-up is off and a password of at least 8 characters is required, also at sign-in, it answers 502 and sends
+   no password to Google. Google enforces the 8 characters at sign-in, whichever page set the password: its own page
+   from the email, or its console when the owner adds a person.
+2. The email and password (`accounts:signInWithPassword`, with the API key). A wrong email or password gets 401, both
+   alike, and an account blocked in the console 403. The tokens Google answers with are dropped at once.
+3. The account, by its id, in this project (`projects/<project>/accounts:lookup`), so an API key of another project
+   logs no one in here: 502. A blocked account gets 403.
+
+When Google says no for another reason, the reply is 502 and the server's log says what Google said; when it does not
+answer within 10 seconds, or answers with a server error, 503. The log-in screen says each in Swedish and never says the
+password is wrong for them.
+
+`POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
+link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
+page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
+202 whether the email has an account or not, so it tells no one which emails have one, and Google limits how often it is
+sent.
 
 A session is a random token in the cookie `estim_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` unless the
 request is addressed to `localhost` or `127.0.0.1`. Behind the proxy the cookie is `__Host-estim_session`, always
 `Secure` and with no `Domain`, so a browser takes it only over https and from the public host itself, and no other host
-of the site can set it; a cookie under the other name is no session there. It ends after 14 days, at log-out, and when
-the person sets a new password, which ends all their sessions. `estim.db` keeps only what cannot log anyone in: the
-table `accounts` holds each email, name and scrypt hash of the password, and `links` and `sessions` hold the sha256 of
-each token with its end. No password or token is written to a log.
+of the site can set it; a cookie under the other name is no session there. It ends after 14 days and at log-out. The
+server asks Google about a session (3 above) when the last answer is a minute old, and ends it when the account is gone,
+blocked, has another email, or had its tokens revoked since the log-in, as a new password does. So a person blocked or
+deleted in the console is out within a minute. While Google does not answer, or says no for another reason, a session
+holds until an hour after Google last confirmed it, and then ends: a short outage of Google throws no one out, and a
+person blocked during a long one is out within the hour.
+
+`estim.db` keeps only what cannot log anyone in: the table `logins` holds the sha256 of each session's token, the
+account's id and email, when Google last revoked its tokens as of the log-in, its end and when Google last confirmed
+it. No password and no token of Google's is stored or written to a log. The tables `accounts`, `links` and `sessions`
+of the server before Google's accounts are no longer read or written; a database that has them keeps them as they are.
 
 `ROUTES` in `serve.py` is the one table of routes, and every request goes through one gate: without a session, every
 route answers 401, whatever the method or path, but the three in `OPEN`, which a browser that is not logged in needs:
@@ -92,7 +118,7 @@ route answers 401, whatever the method or path, but the three in `OPEN`, which a
 | Open route | Why |
 | --- | --- |
 | `POST /api/login` | starts a session |
-| `POST /api/password` | sets a password from the owner's link, and starts a session |
+| `POST /api/reset` | asks Google for the email that sets a password, for someone who has none or forgot it |
 | `GET /<path>` outside `/api/` and `/b/` | the app's own files, so it can show the log-in screen; the built app holds no project |
 
 A route added to `ROUTES` is closed unless it is added to `OPEN`. `serve.py routes` prints the table, and
@@ -109,19 +135,20 @@ max-age=31536000`, so a browser that has opened the app goes to it only by https
 own limit, below. A request the server cannot read, or with a method it has not, gets one line with the same headers.
 
 Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one address,
-a log-in is refused with 429 and no password is checked, until the oldest is 15 minutes old. So wrong passwords from
-another address never keep the email's owner out. A right password starts the count of the email from that address
+a log-in is refused with 429 and Google is not asked, until the oldest is 15 minutes old. A try Google gives no verdict
+on, 502 or 503, is not counted, and Google's own limit (`TOO_MANY_ATTEMPTS_TRY_LATER`) also gets 429. So wrong passwords
+from another address never keep the email's owner out. A right password starts the count of the email from that address
 again, and an email is counted as one however it is typed. An IPv6 address is counted by its /64, which one home or
 mobile line owns whole, and an IPv4 address as itself, also when written as IPv6. It does not stop many addresses that
-each guess one email fewer than five times in 15 minutes. An email with no account takes the same answer and the same
-time as a wrong password. An email over 254 characters gets 400. The server holds the wrong tries of the last 15 minutes
-only, so what it holds is bounded by the tries the limits let through.
+each guess one email fewer than five times in 15 minutes. An email with no account takes the same answer as a wrong
+password. An email over 254 characters gets 400. The server holds the wrong tries of the last 15 minutes only, so what
+it holds is bounded by the tries the limits let through.
 
-Not built: firms, roles, a second factor, mail. The owner hands each link over. The guess counts are kept in memory, so
-a restart clears them.
+Not built: firms, roles, a second factor, a person's name. Google's console takes none, so the app shows the email, and
+a sign-off says the email of who made it. The guess counts are kept in memory, so a restart clears them.
 
-A first start of this server on a `estim.db` made before adds the empty tables it lacks and changes nothing in `changes`
-and `pins`.
+A first start of this server on a `estim.db` made before adds the empty tables it lacks and changes nothing in
+`changes`, `pins` or the tables it no longer uses.
 
 ## Behind a proxy
 
@@ -235,16 +262,14 @@ always a whole, checked backup. A copy that fails the check is deleted. It never
 `state/server.lock`, and no server starts during a restore). It first copies the database it replaces to
 `state/estim-<UTC time>-replaced.db`, and deletes nothing. The backup is put in place in one transaction. After it:
 
-- No one is logged in: sessions and the links that set a password are not brought back. Accounts and their password
-  hashes are, as the backup holds them, so an account made after the backup is gone and one removed after it is back:
-  remove it again with `user remove`.
+- No one is logged in: sessions are not brought back. The accounts are Google's, so a restore changes none.
 - A project removed after the backup stays removed: each line in `removed` that the replaced database holds and the
   backup does not is carried over, and that project's changes and pin are deleted again. A project removed before the
   backup and made again keeps its new changes.
 - Changes made after the backup are gone from `estim.db`; they are in the replaced database.
 
 On the server a backup is made every day and before each deploy, and sent to a bucket that only the owner reaches,
-since a backup holds the firm's changes and the accounts' password hashes; the server may add a file there and do
+since a backup holds the firm's changes; the server may add a file there and do
 nothing else. Each is deleted after 30 days, there and on the server, which is how long a removed project's changes
 outlive it in a backup (README, Deploy). A restore onto a copy is tried by `tests/test_backup.py` and by the rehearsal
 of the deploy.

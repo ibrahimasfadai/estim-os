@@ -3,11 +3,12 @@
 # Deploy). Run as root. deploy/golive.sh runs it on the Google machine, and the rehearsal on the check's runner:
 #
 #   deploy/machine.sh <host> <commit> <repository> <bucket> <AI gateway url>
-#       the code at <commit> from <repository>, the data on the disk estim-data, the AI gateway's token from Secret
-#       Manager and the daily backup to <bucket>, both with the machine's own identity
+#       the code at <commit> from <repository>, the data on the disk estim-data, the AI gateway's token and the API key
+#       of Google's log-in service from Secret Manager and the daily backup to <bucket>, all with the machine's own
+#       identity
 #   deploy/machine.sh --rehearse
 #       this checkout's commit at https://localhost with Caddy's own certificate, the data on the boot disk with the
-#       invented runs of app/e2e-live/runs, and no Google
+#       invented runs of app/e2e-live/runs, and no Google: the stand-ins deploy/rehearse.sh starts in its place
 #
 # The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts; it reads the code in
 # /opt/estim, which root owns, and only it reaches the data in /srv/estim. Caddy takes https on 80 and 443. Run again,
@@ -96,20 +97,38 @@ chmod 700 "$DATA"
 for d in runs projects state backups tmp; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
 
 if [ -z "$REHEARSE" ]; then
-  echo "3/8 The AI gateway's address and token in $DATA/.env, the token from Secret Manager."
+  echo "3/8 The AI gateway's address and token, and the project and API key of Google's log-in, in $DATA/.env."
   meta() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1"; }
   field() { python3 -c "import base64, json, sys; d = json.load(sys.stdin); print($1)"; }
   access=$(meta instance/service-accounts/default/token | field 'd["access_token"]')
-  secret="https://secretmanager.googleapis.com/v1/projects/$(meta project/project-id)/secrets/ai-gateway-token"
-  token=$(curl -fsS -H @- "$secret/versions/latest:access" <<< "Authorization: Bearer $access" |
-    field 'base64.b64decode(d["payload"]["data"]).decode()')
-  [ -n "$token" ] || die "the secret ai-gateway-token is empty"
-  (umask 077 && printf 'AI_GATEWAY_URL=%s\nAI_GATEWAY_TOKEN=%s\n' "$GATEWAY" "$token" > "$DATA/.env.new")
-  chown estim:estim "$DATA/.env.new"
-  mv "$DATA/.env.new" "$DATA/.env"
+  project=$(meta project/project-id)
+  secrets="https://secretmanager.googleapis.com/v1/projects/$project/secrets"
+  secret() {  # the latest value of the secret $1 in Secret Manager; fails when it is empty
+    local value
+    value=$(curl -fsS -H @- "$secrets/$1/versions/latest:access" <<< "Authorization: Bearer $access" |
+      field 'base64.b64decode(d["payload"]["data"]).decode()')
+    [ -n "$value" ] || die "the secret $1 is empty"
+    echo "$value"
+  }
+  token=$(secret ai-gateway-token)
+  key=$(secret identity-api-key)
+  settings="AI_GATEWAY_URL=$GATEWAY
+AI_GATEWAY_TOKEN=$token
+GOOGLE_CLOUD_PROJECT=$project
+IDENTITY_API_KEY=$key"
 else
-  echo "3/8 A rehearsal: no AI gateway."
+  # PROJECT and KEY of tests/standin_identity.py, and the ports deploy/rehearse.sh starts the stand-ins on
+  echo "3/8 A rehearsal: the stand-ins of the AI gateway and Google's log-in in $DATA/.env, not Google."
+  settings="AI_GATEWAY_URL=http://127.0.0.1:8796
+AI_GATEWAY_TOKEN=rehearsal
+GOOGLE_CLOUD_PROJECT=standin-project
+IDENTITY_API_KEY=standin-key
+IDENTITY_URL=http://127.0.0.1:8795
+GCE_METADATA_HOST=127.0.0.1:8795"
 fi
+(umask 077 && echo "$settings" > "$DATA/.env.new")
+chown estim:estim "$DATA/.env.new"
+mv "$DATA/.env.new" "$DATA/.env"
 
 echo "4/8 The commit $COMMIT fetched into $CODE, with the server still running."
 [ -d "$CODE/.git" ] || git init --quiet "$CODE"
@@ -204,7 +223,7 @@ WantedBy=timers.target
 EOF
 cat > /usr/local/bin/estim <<EOF
 #!/bin/sh
-# api/serve.py's commands (api/README.md) as the service user on its data: sudo estim user add <email> "<name>"
+# api/serve.py's commands (api/README.md) as the service user on its data: sudo estim restore <backup>
 cd /
 exec runuser -u estim -- env ESTIM_DATA=$DATA $CODE/.venv/bin/python -I $CODE/api/serve.py "\$@" --public https://$HOST
 EOF

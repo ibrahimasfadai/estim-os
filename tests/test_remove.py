@@ -273,7 +273,7 @@ def test_a_removal_cut_off_after_any_step_is_whole_or_gone_and_the_next_start_or
             srv.shutdown()
             srv.server_close()
             srv = start(root)
-            client, _ = logged_in(srv, "andra@example.com", "Andra Andersson")
+            client, _ = logged_in(srv, "andra@example.com")
         else:
             assert client("DELETE", "/api/projects/demo")[0] in (204, 404)
         assert holding(root, "cut") == [] and not list(root.glob("*/.removing-*")), n

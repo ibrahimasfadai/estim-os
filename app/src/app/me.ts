@@ -3,7 +3,8 @@ import { create } from 'zustand'
 import { API, api } from '../projects'
 import { flush } from '../state/sync'
 
-export interface Me { email: string; name: string }
+/** The person is their email: Google's console takes no name when the owner adds someone. */
+export interface Me { email: string }
 export const useMe = create<{ me: Me | null }>(() => ({ me: null }))
 
 /** Ask the server who is logged in; the status it answered, 0 when it could not be reached. */

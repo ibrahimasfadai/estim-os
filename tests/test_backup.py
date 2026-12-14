@@ -163,8 +163,8 @@ def test_a_backup_never_writes_over_another(root, monkeypatch, capsys):
     monkeypatch.setattr(backup, "stamp", lambda: "20261213-120000")
     folder = root / "säkerhets kopior #1?"
     owner(root, "backup", str(folder))
-    assert capsys.readouterr().out.startswith(f"{folder / 'estim-20261213-120000.db'}: whole, 1 accounts, "
-                                              "1 changes, 0 links, 1 pins, 0 removed, 1 sessions\n")
+    assert capsys.readouterr().out.startswith(f"{folder / 'estim-20261213-120000.db'}: whole, 1 changes, "
+                                              "1 logins, 1 pins, 0 removed\n")
     first = (folder / "estim-20261213-120000.db").read_bytes()
     note(client, "demo", "Kolla igen")
     with pytest.raises(SystemExit, match="exists; a backup never writes over another"):
@@ -210,7 +210,6 @@ def test_a_restore_brings_back_exactly_the_backup_keeps_what_it_replaced_and_log
     db = root / "state" / "estim.db"
     srv = start(root)
     a, password = logged_in(srv)
-    link = srv.accounts.add("ny@example.com", "Ny Nysson")
     first = [note(a, "demo", "Kolla"), note(a, "demo-2", "Kabel"), note(a, "gone", "Borttagen sedan")]
     pins = table(db, "SELECT * FROM pins ORDER BY slug")
     owner(root, "backup", str(root / "backups"))
@@ -218,7 +217,7 @@ def test_a_restore_brings_back_exactly_the_backup_keeps_what_it_replaced_and_log
 
     owner(root, "pin", "demo", RUN)
     then = [note(a, "demo", "Efter", RUN), note(a, "demo-2", "Efter")]
-    b, _ = logged_in(srv, "andra@example.com", "Andra Andersson")
+    b, other = logged_in(srv, "andra@example.com")
     assert a("DELETE", "/api/projects/gone")[0] == 204
     removed = table(db, "SELECT * FROM removed")
     srv.shutdown()
@@ -235,15 +234,14 @@ def test_a_restore_brings_back_exactly_the_backup_keeps_what_it_replaced_and_log
 
     srv = start(root)
     assert table(db, "PRAGMA integrity_check") == [("ok",)]
-    assert ids(logged_in(srv, "tredje@example.com", "Tredje Tredjesson")[0]) == first[:2]
+    assert ids(logged_in(srv, "tredje@example.com")[0]) == first[:2]
     assert table(db, "SELECT * FROM pins ORDER BY slug") == [p for p in pins if p[0] != "gone"]
     assert table(db, "SELECT * FROM removed") == removed
-    assert table(db, "SELECT count(*) FROM sessions WHERE email != 'tredje@example.com'") == [(0,)]
+    assert table(db, "SELECT count(*) FROM logins WHERE email != 'tredje@example.com'") == [(0,)]
     port = srv.server_address[1]
     assert Client(port, a.cookie)("GET", "/api/me")[0] == 401 and Client(port, b.cookie)("GET", "/api/me")[0] == 401
-    assert Client(port).set_password(link, "ett långt lösenord") == 410
-    assert Client(port).login(EMAIL, password) == 200
-    assert Client(port).login("andra@example.com", password) == 401
+    assert Client(port).login(EMAIL, password) == 200                       # the accounts are Google's, as they were
+    assert Client(port).login("andra@example.com", other) == 200
     assert not (root / "runs" / "gone").exists()
     srv.shutdown()
     srv.server_close()

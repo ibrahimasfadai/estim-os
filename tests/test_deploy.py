@@ -1,9 +1,10 @@
 """deploy/golive.sh --print lists the commands it runs on a project that has none of it, and runs none: here no gcloud
 can be run. LIST below is that list, command for command, as the shell reads it, so a change to what the deploy makes in
 Google Cloud is made here too, on purpose. Where the list alone does not say why, a test says it: the ports open to
-everyone, SSH only through Google's IAP. What the list cannot show, the choice of a zone and the token's way, is
-held by real runs against tests/standin_gcloud.py, a project in a file. deploy/machine.sh, which makes the server on
-the machine, is rehearsed in .github/workflows/rehearse.yml; what no rehearsal can see is held in its text here."""
+everyone, SSH only through Google's IAP. What the list cannot show, the choice of a zone and the way of the token and
+the key, is held by real runs against tests/standin_gcloud.py, a project in a file. deploy/machine.sh, which makes the
+server on the machine, is rehearsed in .github/workflows/rehearse.yml; what no rehearsal can see is held in its text
+here."""
 import ipaddress
 import json
 import re
@@ -25,7 +26,8 @@ TOKEN_OF = ('import json, sys; env = json.load(sys.stdin)["spec"]["template"]["s
             'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")')
 SSH = f"--zone=europe-north1-a --tunnel-through-iap {P}"
 LIST = f"""
-gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com storage.googleapis.com {P}
+gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com storage.googleapis.com \
+  identitytoolkit.googleapis.com apikeys.googleapis.com {P}
 gcloud iam service-accounts create estim-server '--display-name=estim-os server' {P}
 gcloud storage buckets create gs://PROJECT-estim-backups --location=EU --uniform-bucket-level-access \
   --public-access-prevention {P}
@@ -36,6 +38,14 @@ gcloud storage buckets add-iam-policy-binding gs://PROJECT-estim-backups --membe
 gcloud run services describe ai-gateway --region=europe-north1 --format=json {P} | python3 -c {shlex.quote(TOKEN_OF)} \
   | gcloud secrets create ai-gateway-token --replication-policy=user-managed --locations=europe-north1 --data-file=- {P}
 gcloud secrets add-iam-policy-binding ai-gateway-token --member=serviceAccount:{SA} \
+  --role=roles/secretmanager.secretAccessor {P}
+gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{SA} --role=roles/firebaseauth.viewer \
+  --condition=None {P}
+gcloud services api-keys create --key-id=estim-login '--display-name=estim-os log-in' \
+  --api-target=service=identitytoolkit.googleapis.com {P}
+gcloud services api-keys get-key-string estim-login '--format=value(keyString)' {P} \
+  | gcloud secrets create identity-api-key --replication-policy=user-managed --locations=europe-north1 --data-file=- {P}
+gcloud secrets add-iam-policy-binding identity-api-key --member=serviceAccount:{SA} \
   --role=roles/secretmanager.secretAccessor {P}
 gcloud compute networks create estim --subnet-mode=custom {P}
 gcloud compute networks subnets create estim --network=estim --region=europe-north1 --range=10.20.0.0/24 {P}
@@ -190,7 +200,9 @@ TOKEN = "standin-token-5b1e"
 BLANK = {"policies": ["estim-data-daily"], "stamped": False, "labels": {}}
 STAMPED = BLANK | {"stamped": True}    # a machine create named it, made or refused
 MARKED = STAMPED | {"labels": {"estim": "data"}}    # a machine was made with it
-NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN}
+KEY = "standin-api-key-7c2d"
+NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN,
+       "key": KEY}
 # The real project at 22:55 on 13 Dec 2026: all but the machine, which zone a had none of, and zone a's blank disk
 # stamped by the refused creates.
 STUCK = NEW | {"made": True, "disks": {ZONES[0]: STAMPED}, "full": ZONES[:1]}
@@ -238,14 +250,16 @@ def zones(calls: list[list[str]], *words: str) -> list[str]:
     return [options(c)["--zone"] for c in calls if c[:len(words)] == list(words)]
 
 
-def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_only_in_the_secret(clone, tmp_path):
+def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_and_key_only_in_their_secrets(clone, tmp_path):
     run, calls, project = golive(clone, tmp_path / "run", NEW)
     assert run.returncode == 0, run.stderr
     assert project["machines"] == {ZONES[0]: "estim-data"}
     assert project["disks"] == {ZONES[0]: MARKED}
-    assert (tmp_path / "run" / "secret").read_text() == TOKEN
-    assert TOKEN not in run.stdout + run.stderr
-    assert [c for c in calls if any(TOKEN in w for w in c)] == []
+    assert (tmp_path / "run" / "secret-ai-gateway-token").read_text() == TOKEN
+    assert (tmp_path / "run" / "secret-identity-api-key").read_text() == KEY + "\n"    # as gcloud prints a value
+    for secret in (TOKEN, KEY):
+        assert secret not in run.stdout + run.stderr
+        assert [c for c in calls if any(secret in w for w in c)] == []
 
 
 def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_next_and_a_later_run_stays(

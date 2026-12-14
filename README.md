@@ -9,7 +9,7 @@ estimator's changes. The app shows the result and every source.
 | Path | What it holds |
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
-| `api/` | serves stored runs and the app to named accounts, saves estimator changes, takes a tender's upload and starts its reading, removes a project, backs up and restores the change log: `serve.py`, `store.py`, `reading.py`, `accounts.py`, `backup.py`. See `api/README.md`. |
+| `api/` | serves stored runs and the app to the people the owner added in Google's console, saves estimator changes, takes a tender's upload and starts its reading, removes a project, backs up and restores the change log: `serve.py`, `store.py`, `reading.py`, `identity.py`, `backup.py`. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
@@ -37,9 +37,10 @@ A run asks Gemini through the AI gateway (`ai_gateway/README.md`), which counts 
 and calls Vertex AI as its own identity. Its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, come from
 `$ESTIM_DATA/.env` (see Data).
 
-`./dev` starts the API on `$ESTIM_DATA` and the app, which sends `/api` and `/b` to it, then prints the address to
-open and how to make an account to log in with (Accounts in `api/README.md`). Ctrl-C stops both. `API_PORT` (default
-8787) and `APP_PORT` (default 5173) change the ports.
+`./dev` starts the API on `$ESTIM_DATA`, the app, which sends `/api` and `/b` to it, and the stand-in of Google's
+log-in service, `tests/standin_identity.py`, which holds the accounts; then it prints the address to open and how to add
+an account to the stand-in (Accounts in `api/README.md`). Ctrl-C stops all three. `API_PORT` (default 8787), `APP_PORT`
+(default 5173) and `ID_PORT` (default 8785) change the ports.
 
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 
@@ -66,8 +67,9 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
+| `.env` with `GOOGLE_CLOUD_PROJECT` and `IDENTITY_API_KEY`, on the server | `deploy/machine.sh` | `api/serve.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
-| `state/estim.db`: the change log, the pins, the accounts and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
+| `state/estim.db`: the change log, the pins, the sessions and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
 
 The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
 nothing to check, and the run goes on.
@@ -104,8 +106,9 @@ Each entry is format (it reads layout or format) or debt (it decides meaning tod
 `main` is protected on GitHub: it changes only through a pull request whose check is green.
 
 The Python tests build their own invented tenders. `e2e:live` starts its own API, which serves the built app, on a
-copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py`, logs in an invented
-account, and uploads the invented tender in `app/e2e-live/tender`. `ESTIM_E2E_PORT` moves it off ports 8797 and 8796.
+copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py` and the stand-in of
+Google's log-in `tests/standin_identity.py`, logs in an invented account, and uploads the invented tender in
+`app/e2e-live/tender`. `ESTIM_E2E_PORT` moves it off ports 8797, 8796 and 8795.
 
 ## Act as the agent
 
@@ -146,7 +149,9 @@ deploy/golive.sh estim.example.se
 
 `deploy/golive.sh` asks nothing. It makes what is missing and changes nothing that is right: the identity
 `estim-server`, which may read the secret `ai-gateway-token` (the AI gateway's caller token, copied from the AI gateway
-once) and add a file to the bucket `<project>-estim-backups`, and nothing else; that bucket, in the EU, private, each
+once) and the secret `identity-api-key`, read the accounts and the log-in's settings, and add a file to the bucket
+`<project>-estim-backups`, and nothing else; the API key `estim-login`, which reaches Google's log-in service only,
+kept in `identity-api-key`; that bucket, in the EU, private, each
 file deleted after 30 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
 `35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
 the machine `estim`. Then it runs `deploy/machine.sh` on the machine, which installs the commit it is run from, and
@@ -163,21 +168,32 @@ only in the zone of the disk with that label, which holds the data, and it stops
 by the disk's last attach: Google stamps that on the disk a create names even when it refuses the create for a full
 zone.
 
-Accounts are made on the machine, in the zone `deploy/golive.sh` printed; `estim` runs `api/serve.py` as the service
-user with `--public`, so the link is at the firm's address:
+The log-in is Google's: Firebase Authentication, which Google Cloud calls Identity Platform (Accounts in
+`api/README.md`). `deploy/machine.sh` writes the project's id and the API key into `/srv/estim/.env`; the rest is
+clicked once, in a browser, signed in as an owner of the project:
 
-```
-gcloud compute ssh estim --zone <zone> --tunnel-through-iap
-sudo estim user add <email> "<name>"
-```
+1. Google Cloud console, **Identity Platform**: **Enable Identity Platform**.
+2. Identity Platform, **Identity Providers**: **Add a provider**, **Email/Password**, the **Enabled** toggle on,
+   **Save**.
+3. Identity Platform, **Settings**, the user actions: turn off sign-up (account creation by the user) and deletion by
+   the user, and save. No one can then make an account of their own.
+4. Firebase console, the project (add Firebase to it there if it is not listed), **Authentication**, **Settings**,
+   **Password policy**: a minimum length of 8, **Require**, force the upgrade on sign-in, **Save**.
+5. Optional: the Firebase console's project settings, the public-facing name, which Google's emails are sent under.
+
+Until 3 and 4 are done, the server sends no password to Google and refuses every log-in, and its log says what is
+missing (`sudo journalctl -u estim` on the machine). Then the owner adds, blocks and removes people in Identity
+Platform, **Users**: **Add user** with the person's email and a password no one is told, disable to block, **Delete** to
+remove. Tell a new person to open the app and choose "Första gången, eller glömt lösenordet?": Google mails them a link
+to its page, where they choose a password of at least 8 characters. A person blocked or deleted is out within a minute.
 
 Every day, and before each deploy, `estim-backup.timer` runs `deploy/backup.sh`: a backup in `/srv/estim/backups` and a
-copy in the bucket, each deleted after 30 days. The bucket's copy brings back `estim.db` as it was that day, the
-accounts and every change the estimators made, for 30 days and even with the machine and its disk gone, but not the
-uploaded tenders or their readings. The disk's snapshot brings back the whole disk as it was that night, the tenders,
-the readings and `estim.db` together, for 14 days: make a disk from it (`gcloud compute disks create`,
-`--source-snapshot`) and put it in place of `estim-data`. To restore `estim.db` from the bucket, in Cloud Shell and
-then on the machine:
+copy in the bucket, each deleted after 30 days. The bucket's copy brings back `estim.db` as it was that day, every
+change the estimators made, for 30 days and even with the machine and its disk gone, but not the uploaded tenders or
+their readings; no one stays logged in, and the accounts are Google's. The disk's snapshot brings back the whole disk
+as it was that night, the tenders, the readings and `estim.db` together, for 14 days: make a disk from it
+(`gcloud compute disks create`, `--source-snapshot`) and put it in place of `estim-data`. To restore `estim.db` from
+the bucket, in Cloud Shell and then on the machine:
 
 ```
 gcloud storage cp gs://<project>-estim-backups/estim-<time>.db .
@@ -188,7 +204,8 @@ sudo estim restore /srv/estim/backups/estim-<time>.db && sudo systemctl start es
 
 Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu machine:
 `.github/workflows/rehearse.yml` runs `deploy/machine.sh --rehearse`, which uses Caddy's own certificate for
-`localhost`, the invented runs and no Google, and `deploy/rehearse.sh` proves the server through `https://localhost`.
+`localhost`, the invented runs and no Google, and `deploy/rehearse.sh` proves the server through `https://localhost`,
+with the stand-ins of the AI gateway and Google's log-in.
 
 ## Evaluate
 

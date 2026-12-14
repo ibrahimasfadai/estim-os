@@ -11,8 +11,9 @@ export const API: string | null = import.meta.env.VITE_ESTIM_API
   : null
 const B = API ?? ''
 
-/** The screens a person who is not logged in reaches: log in, and set a password from the owner's link. */
-export const SIGNED_OUT = ['/logga-in', '/losenord']
+/** The screens a person who is not logged in reaches: log in, where they also ask Google for the email that sets a
+ * password. */
+export const SIGNED_OUT = ['/logga-in']
 
 /** fetch for the backend: a 401 takes the person to log in, and back to this page after. */
 export async function api(url: string, init?: RequestInit): Promise<Response> {

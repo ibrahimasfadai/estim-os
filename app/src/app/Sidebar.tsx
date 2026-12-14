@@ -126,8 +126,8 @@ function Person({ full }: { full: boolean }) {
   if (!me) return null
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: full ? 'space-between' : 'center', gap: 8, padding: full ? '12px 12px 0' : '12px 0 0', borderTop: '1px solid var(--head)', flex: 'none' }}>
-      {full && <span data-testid="me" className="ell" title={me.email} style={{ fontSize: 14, color: 'var(--ink)' }}>{me.name}</span>}
-      <button className={full ? 'b' : 'ib'} data-testid="log-out" onClick={() => void logOut().then((out) => out || toast('Det gick inte att logga ut. Försök igen.'))} aria-label="Logga ut" title={full ? undefined : `Logga ut ${me.name}`}
+      {full && <span data-testid="me" className="ell" title={me.email} style={{ fontSize: 14, color: 'var(--ink)' }}>{me.email}</span>}
+      <button className={full ? 'b' : 'ib'} data-testid="log-out" onClick={() => void logOut().then((out) => out || toast('Det gick inte att logga ut. Försök igen.'))} aria-label="Logga ut" title={full ? undefined : `Logga ut ${me.email}`}
         style={full ? { fontSize: 13.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3, flex: 'none' } : { width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
         {full ? 'Logga ut' : <LogOut size={17} strokeWidth={SW} />}
       </button>

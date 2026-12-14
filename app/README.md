@@ -2,21 +2,23 @@
 
 ## Pipeline results from the backend
 
-Set `VITE_ESTIM_API=/` to have the app's own origin serve `api/serve.py` at the repository root. The app then lists
-and opens only the backend's projects, to a person logged in to a named account, in place of the three compiled-in
-ones. A build for the backend holds the app and nothing else, since `serve.py` gives its files to anyone: not those
-projects and not their pages in `public/b`, which `e2e-live/session.spec.ts` checks. In a deploy `serve.py` serves the built app (`--app dist`); in
-development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev` does:
+Set `VITE_ESTIM_API=/` to have the app's own origin serve `api/serve.py` at the repository root. The app then lists and
+opens only the backend's projects, to a person logged in with an account in Google's console, in place of the three
+compiled-in ones. A build for the backend holds the app and nothing else, since `serve.py` gives its files to anyone:
+not those projects and not their pages in `public/b`, which `e2e-live/session.spec.ts` checks. In a deploy `serve.py`
+serves the built app (`--app dist`); in development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev`
+does:
 
 ```
 VITE_ESTIM_API=/ ESTIM_API=http://127.0.0.1:8787 bun run dev
 ```
 
-A 401 from the backend takes the person to `/logga-in` and back to the page after, if it is a page of this site. The
-owner's link opens `/losenord`, where the person chooses a password. A page shows nothing until the server says who is
-logged in. The sidebar shows who is logged in, with Logga ut, and a sign-off on Leveranskrav shows the name of who made
-it. Logga ut goes to `/logga-in` only when the server has ended the session, and the log-in screens clear what the
-browser holds of projects. A page the browser kept for Back is loaded anew. See Accounts in `api/README.md`.
+A 401 from the backend takes the person to `/logga-in` and back to the page after, if it is a page of this site. There
+"Första gången, eller glömt lösenordet?" asks Google to mail the link to its page that sets a password. A page shows
+nothing until the server says who is logged in. The sidebar shows the email of who is logged in, with Logga ut, and a
+sign-off on Leveranskrav shows the email of who made it. Logga ut goes to `/logga-in` only when the server has ended the
+session, and the log-in screen clears what the browser holds of projects. A page the browser kept for Back is loaded
+anew. See Accounts in `api/README.md`.
 
 Each change to overrides, settings, reviewed, pageReviewed, accepted, anbud, checklist or missing goes to
 `POST /api/projects/<id>/changes`, which stores it as made by the person logged in. A change the server has not stored

@@ -7,7 +7,7 @@
 #                                     machine with deploy/machine.sh, and prints the address to point <host> at
 #   deploy/golive.sh --print <host>   prints the commands it runs on a project that has none of it, and runs nothing
 #
-# It asks nothing and prints no token. Run again while a reading runs, it changes nothing on the machine and fails.
+# It asks nothing and prints no secret. Run again while a reading runs, it changes nothing on the machine and fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "golive.sh: $*" >&2; exit 1; }
@@ -57,16 +57,18 @@ P=(--project="$PROJECT" --quiet)
 SA=estim-server@$PROJECT.iam.gserviceaccount.com
 BUCKET=$PROJECT-estim-backups
 SECRET=ai-gateway-token
+KEY=identity-api-key
 
-echo "1/8 Switching on Compute Engine, Secret Manager, IAP and Cloud Storage."
+echo "1/9 Switching on Compute Engine, Secret Manager, IAP, Cloud Storage, Google's log-in service and API keys."
 quiet gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
-  storage.googleapis.com "${P[@]}"
+  storage.googleapis.com identitytoolkit.googleapis.com apikeys.googleapis.com "${P[@]}"
 
-echo "2/8 The machine's identity $SA: it may read the AI gateway's token and add a backup, nothing else."
+echo "2/9 The machine's identity $SA: it may read the two secrets, the accounts and the log-in's settings, and add a"
+echo "    backup, nothing else."
 has gcloud iam service-accounts describe "$SA" "${P[@]}" ||
   quiet gcloud iam service-accounts create estim-server --display-name="estim-os server" "${P[@]}"
 
-echo "3/8 The backups' store: the bucket $BUCKET in the EU, private, each backup deleted 30 days after it came."
+echo "3/9 The backups' store: the bucket $BUCKET in the EU, private, each backup deleted 30 days after it came."
 has gcloud storage buckets describe "gs://$BUCKET" "${P[@]}" ||
   quiet gcloud storage buckets create "gs://$BUCKET" --location=EU --uniform-bucket-level-access \
     --public-access-prevention "${P[@]}"
@@ -75,7 +77,7 @@ quiet gcloud storage buckets update "gs://$BUCKET" --lifecycle-file=deploy/backu
 quiet gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
   --role=roles/storage.objectCreator "${P[@]}"
 
-echo "4/8 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
+echo "4/9 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
 TOKEN_OF='import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '\
 'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
 has gcloud secrets describe "$SECRET" "${P[@]}" ||
@@ -84,7 +86,20 @@ has gcloud secrets describe "$SECRET" "${P[@]}" ||
 quiet gcloud secrets add-iam-policy-binding "$SECRET" --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor "${P[@]}"
 
-echo "5/8 The network estim: https from anywhere, SSH only through IAP, nothing else."
+echo "5/9 Log-in: the machine's identity may read the accounts and the log-in's settings in Google's console, and an"
+echo "    API key that reaches Google's log-in service only is kept in Secret Manager as $KEY, which it may read."
+quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/firebaseauth.viewer \
+  --condition=None "${P[@]}"
+has gcloud services api-keys describe estim-login "${P[@]}" ||
+  quiet gcloud services api-keys create --key-id=estim-login --display-name="estim-os log-in" \
+    --api-target=service=identitytoolkit.googleapis.com "${P[@]}"
+has gcloud secrets describe "$KEY" "${P[@]}" ||
+  quiet gcloud services api-keys get-key-string estim-login --format='value(keyString)' "${P[@]}" \
+    '|' gcloud secrets create "$KEY" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
+quiet gcloud secrets add-iam-policy-binding "$KEY" --member="serviceAccount:$SA" \
+  --role=roles/secretmanager.secretAccessor "${P[@]}"
+
+echo "6/9 The network estim: https from anywhere, SSH only through IAP, nothing else."
 has gcloud compute networks describe estim "${P[@]}" ||
   quiet gcloud compute networks create estim --subnet-mode=custom "${P[@]}"
 has gcloud compute networks subnets describe estim --region="$REGION" "${P[@]}" ||
@@ -96,7 +111,7 @@ has gcloud compute firewall-rules describe estim-ssh-iap "${P[@]}" ||
   quiet gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW \
     --rules=tcp:22 --source-ranges="$IAP" "${P[@]}"
 
-echo "6/8 The fixed outside address estim, and a snapshot each day of the data disk, kept 14 days."
+echo "7/9 The fixed outside address estim, and a snapshot each day of the data disk, kept 14 days."
 has gcloud compute addresses describe estim --region="$REGION" "${P[@]}" ||
   quiet gcloud compute addresses create estim --region="$REGION" "${P[@]}"
 has gcloud compute resource-policies describe estim-data-daily --region="$REGION" "${P[@]}" ||
@@ -123,7 +138,7 @@ machine() {    # makes the machine in the zone $1; fails when the zone has none 
   return 1
 }
 
-echo "7/8 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own identity, the data disk in its zone."
+echo "8/9 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own identity, the data disk in its zone."
 ZONE=
 for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
 if [ -z "$ZONE" ]; then
@@ -145,7 +160,7 @@ fi
 quiet gcloud compute disks add-labels estim-data --zone="$ZONE" --labels=estim=data "${P[@]}"
 SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
 
-echo "8/8 This commit, $COMMIT, on the machine: deploy/machine.sh."
+echo "9/9 This commit, $COMMIT, on the machine: deploy/machine.sh."
 if [ -z "$PRINT" ]; then
   for _ in $(seq 30); do gcloud compute ssh estim "${SSH[@]}" --command=true >/dev/null 2>&1 && break; sleep 10; done
 fi
@@ -154,4 +169,5 @@ run gcloud compute ssh estim "${SSH[@]}" \
   --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
 
 echo "Done. The machine is in $ZONE. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a"
-echo "certificate for it by itself and https://$HOST answers. Then make the accounts as README, Deploy, says."
+echo "certificate for it by itself and https://$HOST answers. Then set up the log-in in Google's console and add the"
+echo "people as README, Deploy, says; until then the server refuses every log-in and its log says why."

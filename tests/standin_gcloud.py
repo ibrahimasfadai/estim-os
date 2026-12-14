@@ -1,6 +1,6 @@
 """A stand-in for gcloud, which tests/test_deploy.py puts first on the PATH of a real run of deploy/golive.sh. It keeps
-a project in $STANDIN/project.json, notes the words of each call in $STANDIN/calls.jsonl and the input of the secret it
-makes in $STANDIN/secret; only a call that changes the project writes it, as two calls of a pipeline run at once.
+a project in $STANDIN/project.json, notes the words of each call in $STANDIN/calls.jsonl and the input of each secret it
+makes in $STANDIN/secret-<name>; only a call that changes the project writes it, as two calls of a pipeline run at once.
 Like Google, it refuses a machine in a zone without its disk, a second disk or machine of the same name in a zone, and
 SSH to a zone the machine is not in, and a machine create stamps lastAttachTimestamp on the disk it names even when it
 is refused, as one refused for a full zone did on 13 Dec 2026. Its list of disks also holds estim-data-old in zone a,
@@ -12,7 +12,8 @@ machines  {zone: the disk attached to the machine estim in that zone}
 full      the zones that have no machine to give
 refuse    an error every machine create fails with, or null
 outage    an error every list of disks fails with, or null
-token     the AI gateway's token"""
+token     the AI gateway's token
+key       the string of the API key estim-login"""
 import json
 import os
 import sys
@@ -65,8 +66,10 @@ def main(args: list[str]) -> int:
             print(json.dumps({"spec": {"template": {"spec": {"containers": [{"env": env}]}}}}))
         case ["run", "services", "describe", "ai-gateway"]:
             print("https://gateway.invalid")
-        case ["secrets", "create", _]:
-            (HERE / "secret").write_text(sys.stdin.read())
+        case ["secrets", "create", name]:
+            (HERE / f"secret-{name}").write_text(sys.stdin.read())
+        case ["services", "api-keys", "get-key-string", "estim-login"] if opts["format"] == "value(keyString)":
+            print(project["key"])
         case ["compute", "addresses", "describe", "estim"] if "format" in opts:
             print("203.0.113.5")
         case ["compute", "disks", "describe", "estim-data"]:

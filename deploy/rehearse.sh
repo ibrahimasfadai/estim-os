@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root, after
-# deploy/machine.sh --rehearse. Through https://localhost it proves what README's Deploy says of the server, then
-# deploys again, while a reading starts and while one runs, which must change nothing, and once after it. Each proof
-# prints a line; the first that fails ends it.
+# deploy/machine.sh --rehearse. It starts the stand-ins of the AI gateway and Google's log-in on the ports machine.sh
+# wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server, then deploys again,
+# while a reading starts and while one runs, which must change nothing, and once after it. Each proof prints a line;
+# the first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
 CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
 TENDER="$CODE/app/e2e-live/tender/Brf Lönnen/Beskrivning.pdf"
-STANDIN=http://127.0.0.1:8796
+STANDIN=http://127.0.0.1:8796 GOOGLE=http://127.0.0.1:8795
 EMAIL=rehearsal@example.com PASSWORD=rehearsal-password
 JAR=$(mktemp -d)
-trap 'pkill -f tests/standin.py || true; rm -rf "$JAR"' EXIT
+trap 'pkill -f tests/standin || true; rm -rf "$JAR"' EXIT
 
 ok() { echo "ok: $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
@@ -44,6 +45,11 @@ ready() {  # waits until the app answers through Caddy, a minute at most
   fail "$URL/ does not answer"
 }
 
+(cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
+(cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin_identity.py" "${GOOGLE##*:}" &)
+for at in "$STANDIN/" "$GOOGLE/standin"; do
+  for _ in $(seq 30); do curl -sS -o /dev/null "$at" 2>/dev/null && break; sleep 1; done
+done
 ready
 
 head=$(web -D - -o /dev/null "$URL/")
@@ -55,23 +61,13 @@ ok "http://localhost/ sends the browser to $URL/"
 ! curl -4 -sS --max-time 3 -o /dev/null http://127.0.0.1:2019/config/ 2>/dev/null || fail "Caddy's admin endpoint answers"
 ok "Caddy has no admin endpoint"
 
-said=$(estim user add "$EMAIL" "Rehearsal Person")
-link=$(grep -o "$URL/losenord#[^[:space:]]*" <<< "$said") || fail "user add printed no link at $URL: $said"
-ok "user add prints a link at $URL"
-status=$(post /api/password -o /dev/null -D "$JAR/head" -w '%{http_code}' -H 'Content-Type: application/json' \
-  -d "{\"token\": \"${link#*#}\", \"password\": \"$PASSWORD\"}")
-[ "$status" = 200 ] || fail "setting the password gave $status"
-grep -qi '^set-cookie: __Host-estim_session=' "$JAR/head" || fail "setting the password set no __Host- cookie"
-ok "the link sets the password and starts a session in the __Host- cookie"
+curl -fsS -o /dev/null -d "{\"add\": {\"email\": \"$EMAIL\", \"password\": \"$PASSWORD\"}}" "$GOOGLE/standin"
 [ "$(log_in)" = 200 ] || fail "the log-in was refused"
 grep -qi '^set-cookie: __Host-estim_session=' "$JAR/head" || fail "the log-in set no __Host- cookie"
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "/api/me does not know the session"
 [ "$(web -b "$JAR/session" "$URL/api/projects" | json 'len(d)')" -ge 5 ] || fail "the invented runs are not listed"
-ok "the log-in works with the __Host- cookie, and the invented runs are listed"
+ok "a person added in Google's console logs in with the __Host- cookie, and the invented runs are listed"
 
-as_estim sh -c "printf 'AI_GATEWAY_URL=$STANDIN\nAI_GATEWAY_TOKEN=rehearsal\n' > $DATA/.env"
-(cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
-for _ in $(seq 30); do curl -sS -o /dev/null "$STANDIN/" 2>/dev/null && break; sleep 1; done
 run=$(upload rehearsal-1)
 [ "$(ended rehearsal-1 "$run")" = done ] || fail "the reading of an upload did not end done: $(state rehearsal-1 "$run")"
 ok "an upload is read to its end by the service user, on the code it cannot write, asking the stand-in AI gateway"
@@ -124,6 +120,7 @@ ok "the server starts again when it dies, and at boot"
 
 [ "$(systemctl is-enabled estim-backup.timer) $(systemctl is-active estim-backup.timer)" = "enabled active" ] ||
   fail "the backup timer is not enabled and running"
+web -f -o /dev/null -b "$JAR/session" "$URL/api/projects/brf-lonnen" || fail "the invented project does not open"
 before=$(backups)
 systemctl start estim-backup.service
 [ "$(backups)" = $((before + 1)) ] || fail "a run of the backup left no backup"
@@ -133,10 +130,12 @@ as_estim mkdir -p "$copy"
 as_estim cp "$DATA/state/estim.db" "$copy/"
 estim restore "$newest" --state "$copy" >/dev/null
 [ "$(as_estim "$CODE/.venv/bin/python" -I -c 'import sqlite3, sys
-print(sqlite3.connect(sys.argv[1]).execute("SELECT count(*) FROM accounts WHERE email = ?", sys.argv[2:]).fetchone()[0])' \
-  "$copy/estim.db" "$EMAIL")" = 1 ] || fail "the backup restored onto a copy lacks the account"
+db = sqlite3.connect(sys.argv[1])
+print(db.execute("SELECT count(*) FROM pins WHERE slug = ?", sys.argv[2:]).fetchone()[0],
+      db.execute("SELECT count(*) FROM logins").fetchone()[0])' "$copy/estim.db" brf-lonnen)" = "1 0" ] ||
+  fail "the backup restored onto a copy lacks the opened project's pin, or keeps a session"
 rm -rf "$copy"
-ok "the backup timer is enabled, one run of it leaves a backup, and that backup restores onto a copy"
+ok "the backup timer is enabled, one run of it leaves a backup, and that backup restores onto a copy, without sessions"
 
 as_estim sleep 600 &    # a reading the server has just started, which holds no lock yet
 starting=$!
@@ -171,15 +170,24 @@ wait "$apt_busy"
 grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/deploy" || fail "the deploy did not meet apt's lock"
 [ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
 ready
-[ "$(log_in)" = 200 ] || fail "the account does not log in after the deploy"
-ok "a deploy once the reading has ended waits for apt's locks, backs up first, and the accounts stay"
+[ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the session ended with the deploy"
+ok "a deploy once the reading has ended waits for apt's locks, backs up first, and the sessions stay"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \
     -H 'Content-Type: application/json' -d "{\"email\": \"guess$i@example.com\", \"password\": \"wrong-password\"}")
-  [ "$status" = 401 ] || fail "wrong password $i gave $status"
+  [ "$status" = 401 ] || fail "wrong password $i, for an email Google's console does not hold, gave $status"
 done
 status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.21" \
   -H 'Content-Type: application/json' -d '{"email": "guess21@example.com", "password": "wrong-password"}')
 [ "$status" = 429 ] || fail "the 21st wrong password, each from another X-Forwarded-For, gave $status, not 429"
 ok "Caddy writes the connection's address last in X-Forwarded-For: a forged one does not escape the guess limit"
+
+curl -fsS -o /dev/null -d "{\"block\": \"$EMAIL\"}" "$GOOGLE/standin"
+me() { web -o /dev/null -w '%{http_code}' -b "$JAR/session" "$URL/api/me"; }
+for _ in $(seq 75); do [ "$(me)" = 401 ] && break; sleep 1; done
+[ "$(me)" = 401 ] || fail "a person blocked in Google's console still has a session after 75 s"
+ok "a person blocked in Google's console is out within 75 s, as the server asks Google once a minute"
+! journalctl -u estim --no-pager | grep -qF -e "$PASSWORD" -e standin-key -e standin-access-token ||
+  fail "the server's log holds the password, the API key or the machine's token"
+ok "the server's log holds no password, API key or token"

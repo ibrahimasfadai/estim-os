@@ -1,4 +1,4 @@
-"""A backup of estim.db, the change log with the pins and the accounts, and its restore (see api/README.md). Both go
+"""A backup of estim.db, the change log with the pins and the sessions, and its restore (see api/README.md). Both go
 through SQLite's own backup, so a copy holds what was committed, also what still waits in a WAL file, and a restore
 replaces the database in one transaction."""
 import fcntl
@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from api.accounts import SCHEMA as ACCOUNTS
+from api.identity import SCHEMA as SESSIONS
 from api.store import SCHEMA as CHANGES
 
 
@@ -91,9 +91,9 @@ def backup(db: Path, folder: Path) -> tuple[Path, dict[str, int]]:
 
 def restore(db: Path, source: Path) -> tuple[Path | None, dict[str, int]]:
     """Put the backup source in place of db, while no server uses it, and return where the database it replaced is
-    kept, beside it under the time, and the counts now. No one stays logged in: sessions and the links that set a
-    password are not brought back; accounts and their password hashes are. A project removed after the backup was
-    made stays removed: its line is carried over, and its changes and pin are deleted again. Raises Refused."""
+    kept, beside it under the time, and the counts now. No one stays logged in: sessions are not brought back. A
+    project removed after the backup was made stays removed: its line is carried over, and its changes and pin are
+    deleted again. Raises Refused."""
     if not {"changes", "pins"} <= checked_counts(source).keys():
         raise Refused(f"{source} is no backup of estim.db")
     with using(db.parent, alone=True):
@@ -104,14 +104,13 @@ def restore(db: Path, source: Path) -> tuple[Path | None, dict[str, int]]:
         with closing(sqlite3.connect(":memory:")) as new, closing(sqlite3.connect(db, timeout=30)) as live, \
                 closing(readonly(source)) as src:
             src.backup(new)
-            new.executescript(CHANGES + ACCOUNTS)
+            new.executescript(CHANGES + SESSIONS)
             live.executescript(CHANGES)
             had = {tuple(r) for r in new.execute("SELECT slug, at, who FROM removed")}
             since = [r for r in live.execute("SELECT slug, at, who FROM removed ORDER BY at") if tuple(r) not in had]
             with new:
                 new.execute("PRAGMA secure_delete = ON")
-                new.execute("DELETE FROM sessions")
-                new.execute("DELETE FROM links")
+                new.execute("DELETE FROM logins")
                 for slug, at, who in since:
                     new.execute("INSERT INTO removed VALUES (?, ?, ?)", (slug, at, who))
                     new.execute("DELETE FROM changes WHERE slug = ?", (slug,))

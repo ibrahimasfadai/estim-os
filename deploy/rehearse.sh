@@ -61,7 +61,7 @@ case "${words[0]} ${words[1]}" in
 esac
 GCLOUD
 chmod 755 "$SHIP/gcloud"
-runuser -u "$RUNNER" -- git init --quiet --bare "$SHIP/origin.git"
+runuser -u "$RUNNER" -- git init --quiet --bare --initial-branch=main "$SHIP/origin.git"
 runuser -u "$RUNNER" -- git -C "$SHIP/origin.git" config receive.shallowUpdate true    # the checkout is shallow
 runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet "$SHIP/origin.git" HEAD:refs/heads/main
 runuser -u "$RUNNER" -- git clone --quiet "$SHIP/origin.git" "$SHIP/estim-os"

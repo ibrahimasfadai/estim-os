@@ -199,13 +199,13 @@ def test_a_password_and_google_s_tokens_and_key_are_never_stored_or_logged_and_t
         assert second.login(EMAIL, password) == 200 and second.login(EMAIL, password + "x") == 401
         assert first("GET", "/api/me")[0] == 200
         assert Client(port)("POST", "/api/reset", {"email": EMAIL})[0] == 202
-        for i, (trouble, answer) in enumerate([({"refuse": "OPERATION_NOT_ALLOWED"}, SAID_NO), ({"outage": True},
-                                                                                              NO_ANSWER)]):
+        for i, (trouble, login, reset) in enumerate([({"refuse": "OPERATION_NOT_ALLOWED"}, SAID_NO, (202, b"{}")),
+                                                     ({"outage": True}, NO_ANSWER, NO_ANSWER)]):
             google.set(trouble)
             later((i + 1) * identity.RECHECK)
             assert first("GET", "/api/me")[0] == 200                         # Google confirmed it under an hour ago
-            assert Client(port)("POST", "/api/login", {"email": EMAIL, "password": password})[::2] == answer
-            assert Client(port)("POST", "/api/reset", {"email": EMAIL})[::2] == answer
+            assert Client(port)("POST", "/api/login", {"email": EMAIL, "password": password})[::2] == login
+            assert Client(port)("POST", "/api/reset", {"email": EMAIL})[::2] == reset
             google.set({"refuse": None, "outage": False})
     finally:
         srv.shutdown()
@@ -476,10 +476,13 @@ def test_forgot_password_asks_google_for_its_email_in_swedish_and_tells_no_one_w
     anyone = Client(world.server_address[1])
     google.add(EMAIL, fresh())
     google.add("spärrad@example.com", fresh())
+    google.add("full@example.com", fresh())
     google.set({"block": "spärrad@example.com"})
-    for email in [" Testa@Example.com", "ingen@example.com", "spärrad@example.com"]:
+    google.set({"exceed": "full@example.com"})                             # Google's own limit for the account
+    for email in [" Testa@Example.com", "ingen@example.com", "spärrad@example.com", "full@example.com"]:
         assert anyone("POST", "/api/reset", {"email": email})[::2] == (202, b"{}"), email
     assert [(s["email"], s["locale"]) for s in google.sent] == [(EMAIL, "sv")]
+    assert [anyone("POST", "/api/reset", {"email": "full@example.com"})[0] for _ in range(3)] == [202, 202, 429]
     for body in [{"email": "ingen"}, {"email": "x" * 243 + "@example.com"}, {"mail": EMAIL}, {"email": 1}]:
         assert anyone("POST", "/api/reset", body)[0] == 400, body
     assert anyone("GET", "/api/me")[0] == 401
@@ -620,7 +623,7 @@ def test_the_email_that_sets_a_password_is_held_back_per_email_and_address_and_p
     assert len([c for c in google.calls if c.endswith("sendOobCode")]) == 3 + 1 + 10
 
 
-def test_google_holding_back_a_person_s_tries_is_said_as_ours(world, google, monkeypatch):
+def test_google_holding_back_tries_is_said_as_ours_at_a_log_in_and_not_at_a_reset(world, google, monkeypatch):
     _, password = logged_in(world)
 
     def held(*_):
@@ -629,7 +632,7 @@ def test_google_holding_back_a_person_s_tries_is_said_as_ours(world, google, mon
     monkeypatch.setattr(identity.Google, "send_reset", held)
     guess = Client(world.server_address[1])
     assert guess("POST", "/api/login", {"email": EMAIL, "password": password})[0] == 429
-    assert guess("POST", "/api/reset", {"email": EMAIL})[0] == 429
+    assert guess("POST", "/api/reset", {"email": EMAIL})[0] == 202           # alike whatever Google says
 
 
 def test_an_email_is_one_account_however_it_is_typed_and_its_wrong_passwords_count_together(world):

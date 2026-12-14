@@ -192,12 +192,13 @@ class Handler(BaseHTTPRequestHandler):
     def reset(self):
         try:
             email, = self.fields("email")
-            self.server.sessions.reset(email, self.address())
+            if said := self.server.sessions.reset(email, self.address()):
+                self.log_message("Google: %s", said)
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
             return self.reply(429, {"error": "too many requests for the email; wait a quarter of an hour"})
-        except (Said, Unreachable) as e:
+        except Unreachable as e:
             return self.google(e)
         except ValueError as e:
             return self.reply(400, {"error": str(e)})

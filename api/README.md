@@ -22,7 +22,7 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | Request | Answer |
 | --- | --- |
 | `POST /api/login` | `{email, password}`. 200 `{email}` with the session cookie, 401 for a wrong email or password, 403 for an account blocked in Google's console, 429 while guessing is held back, 502 when Google says no for another reason, 503 when Google does not answer (see Accounts) |
-| `POST /api/reset` | `{email}`. 202 `{}` once Google was asked to mail the link that sets a password, whether the email has an account or not; 400 for no email, 429, 502 and 503 as for a log-in |
+| `POST /api/reset` | `{email}`. 202 `{}` once Google was asked to mail the link that sets a password, whatever it answered; 400 for no email, 429 as for a log-in, 503 when Google does not answer |
 | `POST /api/logout` | 204, and the session ends on the server |
 | `GET /api/me` | `{email}` of the person logged in |
 | `GET /api/projects` | one entry per project. First, newest first, each whose reading has not finished: `id`, `name`, `run_id` (its latest run), `addedAt` and `reading`, `{running, end}`, whether a process reads it now and the `run` event its last invocation ended with (`null` while none has). Then each with a finished run: `id`, `name`, `run_id`, `addedAt`, `posts`, `hours`, `changes`. `name` is the result's project name, else the name the upload gave, else the slug. Each entry has `removable`: whether the app uploaded it, so that `DELETE` removes it |
@@ -95,9 +95,10 @@ password is wrong for them.
 `POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
 link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
 page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
-202 whether the email has an account or not, also where Google would say it has none or that it is blocked, so it
-tells no one which emails have one or which are blocked. It is held back as a log-in is,
-each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429
+202 whatever Google says, also a no, such as that the email has no account, is blocked or has had too many of these
+emails, or that Google holds requests back; the server's log says what it said. Only when Google does not answer, 503.
+So it tells no one which emails have an account or which are blocked, and a person Google said no for learns it from
+no email arriving. It is held back as a log-in is, each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429
 and Google is not asked, so no one floods a mailbox or spends the project's emails from one address. Google's own limit
 holds beyond that.
 

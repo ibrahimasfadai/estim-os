@@ -12,6 +12,7 @@ Python, and app/e2e-live, deploy/rehearse.sh and ./dev over HTTP:
     POST /standin {"add": {"email": e, "password": p}}      the owner adds a person in Google's console
     POST /standin {"block": e} | {"unblock": e} | {"delete": e}
     POST /standin {"email": [e, new]}                       the owner changes the account's email to new
+    POST /standin {"exceed": e}                             Google has sent e all the reset emails it will for now
     POST /standin {"follow": {"email": e, "password": p}}   the person follows the reset email's link and sets p
     POST /standin {"outage": true}                          every call but /standin answers 503, until false
     POST /standin {"hang": s}                               every call but /standin answers s seconds late, until 0
@@ -132,6 +133,8 @@ class Identity:
                 del self.users[PROJECT][self.account(what["delete"])["localId"]]
             if "email" in what:
                 self.account(what["email"][0])["email"] = what["email"][1].lower()
+            if "exceed" in what:
+                self.account(what["exceed"])["exceeded"] = True
             if "follow" in what:
                 self.follow(what["follow"]["email"], what["follow"]["password"])
             if "outage" in what:
@@ -223,6 +226,8 @@ class Identity:
             case "accounts:sendOobCode" if body.get("requestType") == "PASSWORD_RESET":
                 if not self.protection and (not u or u["disabled"]):
                     raise Refused(400, "USER_DISABLED" if u else "EMAIL_NOT_FOUND")
+                if u and u.get("exceeded"):
+                    raise Refused(400, "RESET_PASSWORD_EXCEED_LIMIT")
                 if u and not u["disabled"] and project == PROJECT:
                     self.sent.append({"email": u["email"], "locale": headers.get("X-Firebase-Locale"), "used": False})
                 return {"email": email}

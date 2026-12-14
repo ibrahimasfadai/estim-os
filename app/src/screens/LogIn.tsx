@@ -49,7 +49,6 @@ const SAID: Record<number, string> = {
 const ASKED: Record<number, string> = {
   400: 'Skriv hela e-postadressen.',
   429: 'För många förfrågningar om mejlet. Vänta en kvart och försök igen.',
-  502: 'Google tog inte emot förfrågan. Säg till den som gav dig kontot.',
   503: 'Googles inloggning svarar inte just nu, så inget mejl skickades. Försök igen om en stund.',
 }
 const quiet = { margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }

@@ -270,11 +270,12 @@ def offer_rows(key: dict, trials: list, posts: list) -> tuple[dict, list]:
 
 
 def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Counter, a: argparse.Namespace) -> bool:
-    """Print a line per failure, per count below its baseline and per run built from other records than its baseline.
-    False when a tender has known misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest
-    run with a report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}),
-    the baseline has no calls, a number has no baseline or fails as the module says, or the baseline holds a number this
-    run did not produce. calls is {slug: the records its run was built from}."""
+    """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
+    that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
+    misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest run with a report is not
+    finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), the baseline has no
+    calls, a number has no baseline or fails as the module says, or the baseline holds a number this run did not
+    produce. calls is {slug: the records its run was built from}."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
@@ -282,10 +283,11 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
         ok = False
         print(f"FAIL {slug}: {EVAL / 'misses.json'} holds {n} known misses of it, but {a.jobs} does not list it, so "
               f"they are never judged. Add it to {a.jobs}.")
+    failed = set()
     for job in jobs:
         slug = job["slug"]
         if why := refused(a.runs, slug):
-            ok = False
+            failed.add(slug)
             cmd = shlex.join([".venv/bin/python", "-I", "pipeline/run.py", str(DATA / job["tender"]), slug,
                               *job["args"], *runs, "--run-id", reported(a.runs, slug)[-1].name])
             print(f"FAIL {slug}: {why}. Continue it, which asks each step whose request changed (add --plan to "
@@ -293,13 +295,13 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
             if slug not in counts:
                 continue
         if slug not in counts:
-            ok = False
+            failed.add(slug)
             cmd = shlex.join([".venv/bin/python", "-I", "pipeline/run.py", str(DATA / job["tender"]), slug,
                               *job["args"], *runs])
             print(f"FAIL {slug}: no finished run in {a.runs / slug}. Run the tender, then check again: {cmd}")
             continue
         if slug in unlabelled:
-            ok = False
+            failed.add(slug)
             cmd = shlex.join([".venv/bin/python", "-I", "eval/label.py", slug, *runs])
             print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
                   f"Label it, then check again: {cmd}")
@@ -307,40 +309,40 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
         entry = json.dumps({**counts[slug], "calls": now}, ensure_ascii=False)
         same = mine.get("calls") == now
         if "calls" not in mine:
-            ok = False
+            failed.add(slug)
             print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Set "{slug}" in '
                   f"{path} to {entry}")
-        elif not same:
-            old = mine["calls"]
-            steps = sorted({step_of(r) for r in old.keys() | now.keys() if old.get(r) != now.get(r)})
-            print(f"{slug}: its run was built from other records than the baseline (steps {', '.join(steps)}), so "
-                  f"{', '.join(SIZES)} are compared within half to double of the baseline, not exactly. To compare "
-                  f'exactly from now on, set "{slug}" in {path} to {entry}')
         for name in mine:
             if name != "calls" and name not in counts[slug]:
-                ok = False
+                failed.add(slug)
                 print(f'FAIL {slug}: {name} is in the baseline but this run did not produce it. Find out why, or '
                       f'remove "{name}" under "{slug}" in {path}.')
         for name, n in counts[slug].items():
             was = mine.get(name)
             if was is None:
-                ok = False
+                failed.add(slug)
                 print(f'FAIL {slug}: {name} {n:g} has no baseline. Add "{name}": {n:g} under "{slug}" in {path}.')
             elif name in SIZES:
                 if n != was and (same or not was / 2 < n < was * 2):
-                    ok = False
+                    failed.add(slug)
                     print(f"FAIL {slug}: {name} {n:g}, baseline {was:g}. " + (
                         "Its run was built from the records the baseline was, so code changed it. Fix the change, or "
                         "set it in the baseline and write the reason in a Measured comment." if same else
                         "That is half or less, or double or more, and no other reading of one request moved it that "
                         "far. Find out why."))
             elif n > was:
-                ok = False
+                failed.add(slug)
                 print(f"FAIL {slug}: {name} {n:g}, baseline {was}. Fix the change that made it worse, or raise the "
                       "baseline and write the reason in a Measured comment.")
             elif n < was:
                 print(f"{slug}: {name} {n:g}, baseline {was}. Better than the baseline: lower it to {n:g} in {path}.")
-    return ok
+        if "calls" in mine and not same:
+            old = mine["calls"]
+            steps = sorted({step_of(r) for r in old.keys() | now.keys() if old.get(r) != now.get(r)})
+            print(f"{slug}: its run was built from other records than the baseline (steps {', '.join(steps)}), so "
+                  f"{', '.join(SIZES)} are compared within half to double of the baseline, not exactly."
+                  + ("" if slug in failed else f' To compare exactly from now on, set "{slug}" in {path} to {entry}'))
+    return ok and not failed
 
 
 def main(argv=None):

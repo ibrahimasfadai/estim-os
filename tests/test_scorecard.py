@@ -240,6 +240,13 @@ def test_a_result_built_from_other_records_says_how_to_compare_it_exactly(tmp_pa
     assert again.returncode == 0 and "other records" not in again.stdout, again.stdout
 
 
+def test_a_result_built_from_other_records_that_fails_gives_no_entry_to_copy(tmp_path):
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "calls": OTHER, "hours": 38, "quotes dropped": 1}}, "--check")
+    assert out.returncode == 1
+    line = next(x for x in out.stdout.splitlines() if x.startswith("brf-test: its run was built from other records"))
+    assert "within half to double" in line and " to {" not in line, line
+
+
 def test_a_baseline_without_calls_fails(tmp_path):
     out = scorecard(tmp_path, {"brf-test": {k: v for k, v in BASE.items() if k != "calls"}}, "--check")
     assert out.returncode == 1

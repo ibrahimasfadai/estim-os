@@ -536,6 +536,9 @@ def test_the_issue_takes_claudes_section_for_tonights_part_and_keeps_every_other
     assert "| `pipeline/, the rest` | 2026-12-16 | 3 | 3 | ? |" in long
     assert len(nightly.section(long, REST)) < nightly.HOLDS + 100 and "(Cut here: the issue holds no more.)" in long
     assert nightly.cut("x" * (nightly.HOLDS * 2)) == "x" * nightly.HOLDS + "\n\n(Cut here: the issue holds no more.)"
+    line = "- pipeline/run.py:1 a line of forty chars.\n"
+    kept = nightly.cut(line * 400).removesuffix("\n\n(Cut here: the issue holds no more.)")
+    assert (line * 400).startswith(kept + "\n") and nightly.HOLDS - len(line) < len(kept) <= nightly.HOLDS
     unfinished = nightly.body(second, REST, "", None, PROBED, RUN, datetime.date(2026, 12, 16))
     assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, REST) is None
     assert "mutmut did not run to the end in `pipeline/, the rest`" in unfinished
@@ -694,40 +697,65 @@ def test_an_address_that_does_not_answer_fails_every_check_by_the_errors_name_al
                      ("plain http: no answer (ConnectionRefusedError)", False)]
 
 
-def test_the_probe_step_asks_twice_and_says_only_the_lines(tmp_path, monkeypatch, capsys):
-    asked = []
+@pytest.mark.parametrize("lines, asked, said", [
+    ([("front page: 200", True), ("plain http: 200 (want 308 to https)", False)], 2,
+     "- front page: 200\n- plain http: 200 (want 308 to https) FAILED\n"),
+    ([("front page: 200", True), ("plain http: 308 to https", True)], 1,
+     "- front page: 200\n- plain http: 308 to https\n"),
+], ids=["a-check-fails", "all-answer"])
+def test_the_probe_step_asks_twice_on_a_failure_says_only_the_lines_and_is_red_by_its_exit_code(
+        tmp_path, monkeypatch, capsys, lines, asked, said):
+    seen = []
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PROBE_HOST", "app.example")
     monkeypatch.setattr(nightly.time, "sleep", lambda _: None)
-    monkeypatch.setattr(nightly, "probe", lambda host: asked.append(host) or [("front page: 502 (want 200)", False)])
-    with pytest.raises(SystemExit) as stop:
+    monkeypatch.setattr(nightly, "probe", lambda host: seen.append(host) or lines)
+    try:
         nightly.main("probe")
-    said = capsys.readouterr().out
-    assert asked == ["app.example", "app.example"] and said == "- front page: 502 (want 200) FAILED\n"
-    assert (tmp_path / "nightly" / "probe.md").read_text() == said and "app.example" not in str(stop.value)
+        code = 0
+    except SystemExit as stop:
+        code = stop.code    # the process's exit code is 1 for a message and 0 for None
+        assert "app.example" not in str(stop)
+    assert seen == ["app.example"] * asked and capsys.readouterr().out == said
+    assert (tmp_path / "nightly" / "probe.md").read_text() == said and bool(code) is (asked == 2)
+
+
+def tiny(root: Path, config: str = "") -> subprocess.CompletedProcess:
+    """The mutate step on a part made here: a file of two functions, one with a test, and a file of another part."""
+    (root / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n'
+                                         'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n' + config)
+    (root / "pipeline").mkdir()
+    (root / "pipeline" / "__init__.py").write_text("")
+    (root / "pipeline" / "intake.py").write_text("def later(x):\n    return x + 1\n")
+    (root / "pipeline" / "check.py").write_text(
+        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n\n\n'
+        'def curve(score):\n    return min(score + 5, 100)\n')
+    (root / "tests").mkdir()
+    (root / "tests" / "test_grade.py").write_text(
+        'from pipeline.check import grade\n\n\ndef test_grade():\n    assert grade(80) == "pass"\n'
+        '    assert grade(10) == "fail"\n')
+    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "PART": CHECK, "HOME": str(root)}
+    return subprocess.run([sys.executable, ROOT / ".github" / "scripts" / "nightly.py", "mutate"], cwd=root, env=env,
+                          capture_output=True, text=True)
 
 
 def test_the_mutate_step_lists_the_fault_no_test_caught_by_its_line_and_change(tmp_path):
-    """mutmut on tonight's part, a file of two functions: the test of one never asks at the boundary, so both faults
-    there survive, and no test runs the other, so it is one entry for all its faults. Another part's file is left."""
-    (tmp_path / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n'
-                                             'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n')
-    (tmp_path / "pipeline").mkdir()
-    (tmp_path / "pipeline" / "__init__.py").write_text("")
-    (tmp_path / "pipeline" / "intake.py").write_text("def later(x):\n    return x + 1\n")
-    (tmp_path / "pipeline" / "check.py").write_text(
-        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n\n\n'
-        'def curve(score):\n    return min(score + 5, 100)\n')
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_grade.py").write_text(
-        'from pipeline.check import grade\n\n\ndef test_grade():\n    assert grade(80) == "pass"\n'
-        '    assert grade(10) == "fail"\n')
-    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "PART": CHECK, "HOME": str(tmp_path)}
-    subprocess.run([sys.executable, ROOT / ".github" / "scripts" / "nightly.py", "mutate"], cwd=tmp_path, env=env,
-                   check=True, capture_output=True)
+    """mutmut on tonight's part: the test of grade never asks at the boundary, so both faults there survive, and no
+    test runs curve, so it is one entry for all its faults. intake.py is another part's file and is left."""
+    assert tiny(tmp_path).returncode == 0
     assert json.loads((tmp_path / "nightly" / "counts.json").read_text()) == {"killed": 4, "survived": 2,
                                                                                "no tests": 7}
     assert (tmp_path / "nightly" / "survivors.md").read_text() == LISTED
+
+
+def test_the_mutate_step_is_red_and_counts_nothing_when_mutmut_stops_after_planting_its_faults(tmp_path):
+    """mutmut stops at its clean run, as it does on a test that fails only under it (tests/test_upload.py's race did),
+    with its faults and their tests already written: the step is red, so the night is not counted and Claude is not
+    run on a list of faults no test ran."""
+    done = tiny(tmp_path, 'pytest_add_cli_args_clean_run = ["-k", "no_test_has_this_name"]\n')
+    assert done.returncode != 0 and "Failed to run clean test" in done.stdout
+    assert (tmp_path / "mutants" / "mutmut-stats.json").is_file() and (tmp_path / "mutants" / "pipeline").is_dir()
+    assert not (tmp_path / "nightly" / "counts.json").exists()
 
 
 LISTED = """# pipeline/check.py: 13 faults planted. 2 survived the tests that ran them, and 7 are in functions no test \

@@ -260,8 +260,9 @@ class Sessions:
         gone, blocked, under another email or given a new password since. Google is asked when it last confirmed the
         session RECHECK seconds ago or more, once in RECHECK: a request while one asks, or after one Google gave no
         answer to, asks again only a RECHECK later, so a Google that hangs holds up one request a minute and not each.
-        While Google cannot be reached, the session holds until GRACE seconds after its last confirmation, and then
-        ends."""
+        Only a request that asked ends the session; one that may not ask goes on as the last answer left it. While
+        Google cannot be reached, the session holds until the first ask GRACE seconds or more after its last
+        confirmation, so a RECHECK more at most, and then ends."""
         if not token:
             return None
         key, now = digest(token), int(time.time())
@@ -278,9 +279,9 @@ class Sessions:
             self.asked = {k: t for k, t in self.asked.items() if now - t < RECHECK}
             ask = key not in self.asked
             self.asked[key] = self.asked.get(key, now)
+        if not ask:
+            return person
         try:
-            if not ask:
-                raise Unreachable("asked within RECHECK")
             account = self.google.account(uid)
         except (Said, Unreachable):
             if now - checked < GRACE:

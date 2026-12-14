@@ -106,10 +106,11 @@ of the site can set it; a cookie under the other name is no session there. It en
 server asks Google about a session (3 above) when the last answer is a minute old, and ends it when the account is gone,
 blocked, has another email, or had its tokens revoked since the log-in, as a new password does. So a person blocked or
 deleted in the console is out within a minute. While Google does not answer, or says no for another reason, a session
-holds until an hour after Google last confirmed it, and then ends: a short outage of Google throws no one out, and a
-person blocked during a long one is out within the hour. A session is asked about once a minute at most, also when
-Google gave no answer, so while Google hangs one request of each session a minute waits for it, 10 seconds at most, and
-the others do not.
+holds until an hour after Google last confirmed it, a minute more at most, and then ends: a short outage of Google
+throws no one out, and a person blocked during a long one is out within the hour and a minute. A session is asked about
+once a minute at most, also when Google gave no answer, so while Google hangs one request of each session a minute
+waits for it, 10 seconds at most, and the others do not. Only the request that asked Google ends a session, so requests
+sent at once, as opening a project sends them, never end it while one of them waits for Google's answer.
 
 `estim.db` keeps only what cannot log anyone in: the table `logins` holds the sha256 of each session's token, the
 account's id and email, when Google last revoked its tokens as of the log-in, its end and when Google last confirmed

@@ -263,12 +263,31 @@ def test_a_google_that_hangs_holds_up_one_request_of_a_session_a_minute_and_not_
     assert len(google.calls) == asked + 2
 
 
+def test_requests_sent_at_once_after_an_idle_hour_keep_the_session_while_one_asks_google(world, google, later):
+    """A tab left open over lunch: opening a project sends its requests at once, and only the one that asks Google may
+    end the session."""
+    a, _ = logged_in(world)
+    later(identity.GRACE + 5)
+    google.set({"hang": 0.5})
+    answers: list[int] = []
+    at_once = [threading.Thread(target=lambda: answers.append(a("GET", "/api/me")[0])) for _ in range(8)]
+    for t in at_once:
+        t.start()
+    for t in at_once:
+        t.join()
+    assert answers == [200] * 8
+    google.set({"hang": 0})
+    assert a("GET", "/api/me")[0] == 200
+
+
 def test_while_google_does_not_answer_a_session_holds_an_hour_after_google_last_confirmed_it(world, google, later):
     a, password = logged_in(world)
     google.set({"outage": True})
     later(identity.GRACE - 1)
     assert a("GET", "/api/me")[0] == 200
     later(identity.GRACE)
+    assert a("GET", "/api/me")[0] == 200                                    # Google was asked a second ago
+    later(identity.GRACE - 1 + identity.RECHECK)
     assert a("GET", "/api/me")[0] == 401
     google.set({"outage": False})
     assert a("GET", "/api/me")[0] == 401                                    # it does not come back
@@ -282,7 +301,7 @@ def test_a_session_google_confirmed_again_holds_its_hour_from_then(world, google
     google.set({"outage": True})
     later(2 * identity.GRACE - 11)
     assert a("GET", "/api/me")[0] == 200
-    later(2 * identity.GRACE - 10)
+    later(2 * identity.GRACE - 11 + identity.RECHECK)
     assert a("GET", "/api/me")[0] == 401
 
 

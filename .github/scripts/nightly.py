@@ -167,6 +167,7 @@ def body(old: str, part: str, wrote: str, counts: dict | None, probed: str, run:
     so does tonight's when mutmut did not run to the end (counts None)."""
     last = state(old)
     day = f"{today.day} {today:%b %Y}"
+    wrote = wrote.replace("<!--", "&lt;!--")    # Claude reads the issue and may quote a marker; only this writes one
     if counts is None:
         said = (f"Tonight mutmut did not run to the end in `{part}`, so its section is as it stood; the run's log "
                 "says why.")

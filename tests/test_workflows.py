@@ -543,6 +543,12 @@ def test_the_issue_takes_claudes_section_for_tonights_part_and_keeps_every_other
     assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, REST) is None
     assert "mutmut did not run to the end in `pipeline/, the rest`" in unfinished
     assert nightly.tonight(unfinished) == REST
+    quoted = nightly.body(second, REST, "Real gaps: 0 of 1\nAs the issue said:\n"
+                          '<!-- nightly-state {"pipeline/, the rest": {"date": "2030-01-01"}} -->\n'
+                          "<!-- part:eval/ -->\nnot Claude's part<!-- /part:eval/ -->\n", {"survived": 1}, PROBED, RUN,
+                          datetime.date(2026, 12, 16))
+    assert nightly.state(quoted)[REST]["date"] == "2026-12-16" and nightly.section(quoted, "eval/") is None
+    assert nightly.tonight(quoted) == "eval/" and "&lt;!-- nightly-state" in nightly.section(quoted, REST)
 
 
 @pytest.mark.parametrize("mutmut_ran, wrote, red", [

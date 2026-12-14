@@ -62,6 +62,7 @@ esac
 GCLOUD
 chmod 755 "$SHIP/gcloud"
 runuser -u "$RUNNER" -- git init --quiet --bare "$SHIP/origin.git"
+runuser -u "$RUNNER" -- git -C "$SHIP/origin.git" config receive.shallowUpdate true    # the checkout is shallow
 runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet "$SHIP/origin.git" HEAD:refs/heads/main
 runuser -u "$RUNNER" -- git clone --quiet "$SHIP/origin.git" "$SHIP/estim-os"
 ship() {
@@ -206,7 +207,9 @@ grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
 [ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server." ] ||
   fail "the deploy from GitHub said more than its own line: $(cat "$JAR/deploy")"
-ok "it found the host and the rest where the setup left them, and what the machine said went only to its journal"
+settings=$(stat -c '%U %a' /etc/estim/deploy)
+[ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
+ok "it found the host and the rest where the setup left them, for root alone, and the machine spoke only to its journal"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \

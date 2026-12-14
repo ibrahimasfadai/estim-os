@@ -22,7 +22,7 @@ export interface ProjState {
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
-  by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> name of who set it last
+  by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
 }
 /** Something the estimator says the result misses, and the document and page it was reported from. */
 export interface Missing { text: string; d?: string; p?: number }
@@ -111,5 +111,5 @@ export const signOff = (id: ProjectId, krav: string, v: Signoff | null) => P(id,
   s.signoff ??= {}
   if (v) s.signoff[krav] = v; else delete s.signoff[krav]
   const me = useMe.getState().me
-  if (me) s.by = { ...s.by, signoff: { ...s.by?.signoff, [krav]: me.name } }
+  if (me) s.by = { ...s.by, signoff: { ...s.by?.signoff, [krav]: me.email } }
 })

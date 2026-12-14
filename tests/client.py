@@ -1,8 +1,10 @@
 """The API as the app's page reaches it: over HTTP, with the session cookie once logged in and the page's own origin on
-every request. The accounts are invented, and each password is made fresh for the test that uses it."""
+every request. The accounts are invented, made in the server's stand-in log-in service, and each password is made fresh
+for the test that uses it."""
 import http.client
 import json
 import secrets
+import urllib.request
 
 
 class Client:
@@ -31,20 +33,23 @@ class Client:
         if status == 200 and (set_cookie := headers.get("Set-Cookie", "")).startswith(f"{self.name}="):
             self.cookie = set_cookie.split(";")[0].split("=", 1)[1]
 
-    def set_password(self, token: str, password: str) -> int:
-        status, headers, _ = self("POST", "/api/password", {"token": token, "password": password})
-        self.take(status, headers)
-        return status
-
     def login(self, email: str, password: str) -> int:
         status, headers, _ = self("POST", "/api/login", {"email": email, "password": password})
         self.take(status, headers)
         return status
 
 
-def logged_in(srv, email: str = "testa@example.com", name: str = "Testa Testsson") -> tuple[Client, str]:
+def added(srv, email: str, password: str) -> None:
+    """The account the owner adds in Google's console, in the server's stand-in."""
+    req = urllib.request.Request(f"{srv.sessions.google.url}/standin", json.dumps(
+        {"add": {"email": email, "password": password}}).encode(), {"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).close()
+
+
+def logged_in(srv, email: str = "testa@example.com") -> tuple[Client, str]:
     """A client logged in as a new invented account of the server, and its password."""
     password = secrets.token_urlsafe(16)
+    added(srv, email, password)
     client = Client(srv.server_address[1])
-    assert client.set_password(srv.accounts.add(email, name), password) == 200
+    assert client.login(email, password) == 200
     return client, password

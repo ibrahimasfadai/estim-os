@@ -1,11 +1,9 @@
-"""Serve each project's pinned run and the app to the firm's named accounts and keep the estimator's changes (see
-api/README.md). Every route in ROUTES answers 401 without a session but the ones in OPEN.
+"""Serve each project's pinned run and the app to the people the owner added in Google's console and keep the
+estimator's changes (see api/README.md). Every route in ROUTES answers 401 without a session but the ones in OPEN.
 
 Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--state state] [--app app/dist]
      [--port 8787] [--host 127.0.0.1 | --public https://estim.example.se]
      .venv/bin/python -I api/serve.py pin <slug> <run_id>
-     .venv/bin/python -I api/serve.py user add <email> <name> [--public https://estim.example.se | --url <address>]
-     .venv/bin/python -I api/serve.py user remove <email>
      .venv/bin/python -I api/serve.py project remove <slug>
      .venv/bin/python -I api/serve.py backup <folder>
      .venv/bin/python -I api/serve.py restore <backup file>
@@ -21,7 +19,6 @@ import re
 import sys
 from collections.abc import Callable
 from contextlib import ExitStack
-from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -30,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from api import backup, reading  # noqa: E402
-from api.accounts import LINK_TTL, SESSION_TTL, Accounts, Throttled  # noqa: E402
+from api.identity import SESSION_TTL, Blocked, Google, Said, Sessions, Throttled, Unreachable  # noqa: E402
 from api.store import Invalid, Stale, Store, authors, fold  # noqa: E402
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
@@ -47,7 +44,7 @@ class Server(ThreadingHTTPServer):
     # (its SYN cookies failed), as twenty people opening a project at once would be. The kernel caps it at somaxconn.
     request_queue_size = 1024
     store: Store
-    accounts: Accounts
+    sessions: Sessions
     projects: Path
     app: Path
     loopback: bool
@@ -102,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.loopback and not public and not re.fullmatch(LOCAL, host):
             return self.reply(403, {"error": "this server answers only to localhost and 127.0.0.1"})
         found = route(self.command, [unquote(p) for p in url.path.split("/")[1:]])
-        who = self.server.accounts.session(cookie(self.headers.get("Cookie", ""), self.server.cookie))
+        who = self.server.sessions.session(cookie(self.headers.get("Cookie", ""), self.server.cookie))
         if who is None and not (found and (self.command, found[0]) in OPEN):
             return self.reply(401, {"error": "log in first"})
         if self.command not in ("GET", "HEAD") and not self.from_app(host):
@@ -177,31 +174,45 @@ class Handler(BaseHTTPRequestHandler):
     def login(self):
         try:
             email, password = self.fields("email", "password")
-            made = self.server.accounts.login(email, password, self.address())
+            made = self.server.sessions.login(email, password, self.address())
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
             return self.reply(429, {"error": "too many wrong passwords; wait a quarter of an hour"})
+        except Blocked:
+            return self.reply(403, {"error": "this account is blocked"})
+        except (Said, Unreachable) as e:
+            return self.google(e)
         except ValueError as e:
             return self.reply(400, {"error": str(e)})
         if made is None:
             return self.reply(401, {"error": "wrong email or password"})
         self.start(made)
 
-    def password(self):
+    def reset(self):
         try:
-            token, password = self.fields("token", "password")
-            made = self.server.accounts.set_password(token, password)
+            email, = self.fields("email")
+            if said := self.server.sessions.reset(email, self.address()):
+                self.log_message("Google: %s", said)
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
+        except Throttled:
+            return self.reply(429, {"error": "too many requests for the email; wait a quarter of an hour"})
+        except Unreachable as e:
+            return self.google(e)
         except ValueError as e:
             return self.reply(400, {"error": str(e)})
-        if made is None:
-            return self.reply(410, {"error": "this link is spent or past its time; ask for a new one"})
-        self.start(made)
+        self.reply(202, {})
+
+    def google(self, e: Said | Unreachable):
+        """502 when Google said no, 503 when it did not answer; why goes to the log and not to the browser."""
+        self.log_message("Google: %s", e)
+        if isinstance(e, Said):
+            return self.reply(502, {"error": "Google's log-in service said no; the server's log says why"})
+        self.reply(503, {"error": "Google's log-in service does not answer"})
 
     def logout(self):
-        self.server.accounts.end(cookie(self.headers.get("Cookie", ""), self.server.cookie))
+        self.server.sessions.end(cookie(self.headers.get("Cookie", ""), self.server.cookie))
         self.send(204, b"", headers=[self.set_cookie("", 0)])
 
     def me(self):
@@ -248,9 +259,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def state(self, slug: str):
         if run := self.pinned(slug):
-            cs, names = self.server.store.changes(slug, run), self.server.accounts.names()
-            by = {f: {k: names.get(w, w) for k, w in d.items()} for f, d in authors(cs).items()}
-            self.reply(200, {"run_id": run, "state": fold(cs), "by": by})
+            cs = self.server.store.changes(slug, run)
+            self.reply(200, {"run_id": run, "state": fold(cs), "by": authors(cs)})
 
     def add(self, slug: str):
         if not reading.taken(self.server.projects, self.server.store.runs, slug):
@@ -311,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
 # Every route the server has, tried in order. <name> takes one path segment, <*name> the rest of the path.
 ROUTES = [
     ("POST", "/api/login", Handler.login),
-    ("POST", "/api/password", Handler.password),
+    ("POST", "/api/reset", Handler.reset),
     ("POST", "/api/logout", Handler.logout),
     ("GET", "/api/me", Handler.me),
     ("GET", "/api/projects", Handler.projects),
@@ -328,8 +338,8 @@ ROUTES = [
     ("GET", "/b/<slug>/<*path>", Handler.asset),
     ("GET", "/<*path>", Handler.app),
 ]
-# The routes a browser with no session needs: the app's own files, and the two that start a session.
-OPEN = {("POST", "/api/login"), ("POST", "/api/password"), ("GET", "/<*path>")}
+# The routes a browser with no session needs: the app's own files, log-in, and the email that sets a password.
+OPEN = {("POST", "/api/login"), ("POST", "/api/reset"), ("GET", "/<*path>")}
 # The first segments the API uses; the app's files are every other path.
 API_ROOTS = {p.split("/")[1] for _, p, _ in ROUTES if not p.startswith("/<")}
 
@@ -387,17 +397,30 @@ def label_index(run: Path) -> dict:
     return out
 
 
+def setting(name: str) -> str | None:
+    """A setting from the environment, else from $ESTIM_DATA/.env."""
+    if os.environ.get(name):
+        return os.environ[name]
+    env = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser() / ".env"
+    for line in env.read_text().splitlines() if env.is_file() else []:
+        if line.strip().startswith(f"{name}="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return None
+
+
 def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist",
-           public: str | None = None) -> Server:
+           public: str | None = None, google: Google | None = None) -> Server:
     """A server on the store, which it holds from a restore until server_close; behind the proxy, it answers as the
-    public origin (see public_origin). It first finishes each removal of a project that was cut off. Raises
-    backup.Refused during a restore."""
+    public origin (see public_origin); its accounts are in google, by default the one the settings name. It first
+    finishes each removal of a project that was cut off. Raises backup.Refused during a restore, and LookupError for a
+    setting that is missing."""
+    google = google or Google.from_settings(setting)
     held = ExitStack()
     held.enter_context(backup.using(store.db.parent))
     for slug in reading.finish_removals(projects, store):
         print(f"note: {slug} is being read, so its removal is finished at the next start", file=sys.stderr)
     srv = Server((host, port), held)
-    srv.store, srv.accounts, srv.projects, srv.app = store, Accounts(store.db), projects, app
+    srv.store, srv.sessions, srv.projects, srv.app = store, Sessions(store.db, google), projects, app
     srv.loopback = host in ("127.0.0.1", "localhost")
     srv.public, srv.cookie = public, HOST_COOKIE if public else COOKIE
     return srv
@@ -405,42 +428,24 @@ def server(store: Store, projects: Path, host="127.0.0.1", port=0, app: Path = R
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id> | user add <email> <name> | user remove <email> | "
-                    "project remove <slug> | backup <folder> | restore <backup file> | routes")
+    ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id> | project remove <slug> | backup <folder> | "
+                    "restore <backup file> | routes")
     data = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
     ap.add_argument("--runs", type=Path, default=data / "runs")
     ap.add_argument("--projects", type=Path, default=data / "projects", help="an upload's tender goes to "
                     "<projects>/<slug>/tender/")
-    ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db: the changes and the accounts")
+    ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db: the changes and the sessions")
     ap.add_argument("--app", type=Path, default=ROOT / "app" / "dist", help="the built app, served at every path "
                     "outside /api/ and /b/")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--public", type=public_origin, help="the https origin the app is opened at, through a proxy on "
-                    "this machine (see Behind a proxy in api/README.md); also where the link `user add` prints leads")
-    ap.add_argument("--url", help="where the app is opened without --public, for the link `user add` prints (default "
-                    "http://127.0.0.1:<port>)")
+                    "this machine (see Behind a proxy in api/README.md)")
     a = ap.parse_intermixed_args(argv)
     match a.cmd:
         case ["routes"]:
             for method, pattern, _ in ROUTES:
                 print(method, pattern, "open" if (method, pattern) in OPEN else "session")
-            return
-        case ["user", "add", email, name]:
-            a.state.mkdir(parents=True, exist_ok=True)
-            try:
-                token = Accounts(a.state / "estim.db").add(email, name)
-            except ValueError as e:
-                raise SystemExit(f"refused: {e}") from None
-            until = (datetime.now(UTC) + timedelta(seconds=LINK_TTL)).strftime("%Y-%m-%d %H:%M UTC")
-            url = (a.public or a.url or f"http://127.0.0.1:{a.port}").rstrip("/")
-            print(f"{email.strip().lower()} sets a password once, before {until}, at\n{url}/losenord#{token}")
-            return
-        case ["user", "remove", email]:
-            a.state.mkdir(parents=True, exist_ok=True)
-            if not Accounts(a.state / "estim.db").remove(email):
-                raise SystemExit(f"refused: no account {email}")
-            print(f"{email}: removed, and logged out everywhere")
             return
         case ["pin", slug, run_id]:
             if not a.runs.is_dir():
@@ -477,8 +482,8 @@ def main(argv=None):
                   f"logged in" + (f"; the database it replaced is {kept}" if kept else ""))
             return
         case [_, *_]:
-            ap.error("the commands are: pin <slug> <run_id>, user add <email> <name>, user remove <email>, "
-                     "project remove <slug>, backup <folder>, restore <backup file>, routes")
+            ap.error("the commands are: pin <slug> <run_id>, project remove <slug>, backup <folder>, "
+                     "restore <backup file>, routes")
     if not a.runs.is_dir():
         ap.error(f"no runs folder {a.runs}")
     if a.public and a.host != "127.0.0.1":
@@ -488,6 +493,9 @@ def main(argv=None):
         srv = server(store, a.projects, a.host, a.port, a.app, a.public)
     except backup.Refused as e:
         raise SystemExit(f"refused: {e}") from None
+    except LookupError as e:
+        raise SystemExit(f"refused: no {e} in the environment or $ESTIM_DATA/.env, so no one could log in; see "
+                         "Accounts in api/README.md") from None
     except OSError as e:
         if e.errno != errno.EADDRINUSE:
             raise
@@ -495,7 +503,7 @@ def main(argv=None):
     if not srv.loopback:
         print(f"note: the session cookie is Secure on {a.host}, so log-in works only behind https", file=sys.stderr)
     print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}"
-          f"{f' for {a.public}' if a.public else ''}, changes and accounts in {store.db}", flush=True)
+          f"{f' for {a.public}' if a.public else ''}, changes and sessions in {store.db}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

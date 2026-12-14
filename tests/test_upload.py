@@ -19,9 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from client import logged_in  # noqa: E402
 from standin import PROVIDER, REFUSED, Gateway  # noqa: E402
+from standin_identity import Identity  # noqa: E402
 from test_rerun import pdf  # noqa: E402
 
 from api import serve  # noqa: E402
+from api.identity import Google  # noqa: E402
 from api.store import Store  # noqa: E402
 
 SPEC = pdf(["Arbetet omfattar 14 laddboxar."])
@@ -32,9 +34,9 @@ TENDER = [("Beskrivning.pdf", SPEC), ("kopia/Beskrivning.pdf", SPEC), ("Plan gar
 class Api:
     """The API on a data folder, over HTTP, logged in as an invented account."""
 
-    def __init__(self, data: Path, email: str = "testa@example.com"):
+    def __init__(self, data: Path, email: str = "testa@example.com", google: Google | None = None):
         self.data = data
-        self.srv = serve.server(Store(data / "runs", data / "state"), data / "projects")
+        self.srv = serve.server(Store(data / "runs", data / "state"), data / "projects", google=google)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.client = logged_in(self.srv, email)[0]
 
@@ -118,24 +120,25 @@ def read_through_a_restart(tmp_path_factory):
     another API on the same folders sees the reading to its end."""
     data = tmp_path_factory.mktemp("restart") / "data"
     (data / "runs").mkdir(parents=True)
-    gw = Gateway(data / "runs")
+    gw, google = Gateway(data / "runs"), Identity()          # its own: the one of each test starts empty
     gw.hold.add("frame")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("ESTIM_DATA", str(data))
         mp.setenv("AI_GATEWAY_URL", f"http://127.0.0.1:{gw.srv.server_address[1]}")
         mp.setenv("AI_GATEWAY_TOKEN", "caller-token")
-        first = Api(data)
+        first = Api(data, google=google.google())
         status, made = first.upload("brf-test", TENDER)
         assert status == 202 and made["slug"] == "brf-test"
         until(lambda: "frame" in gw.steps())
         before = first.status("brf-test", made["run_id"])
         first.close()
-        api = Api(data, "andra@example.com")
+        api = Api(data, "andra@example.com", google.google())
         gw.go.set()
         yield api, gw, data, made["run_id"], before
     stop_readings(data)
     gw.close()
     api.close()
+    google.close()
 
 
 def test_the_check_names_each_file_with_its_kind_and_pages_a_duplicate_and_why_a_file_is_not_read(

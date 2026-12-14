@@ -7,7 +7,6 @@ import Group from '../screens/Group'
 import Upload from '../screens/Upload'
 import ProjectShell from '../project/ProjectShell'
 import LogIn from '../screens/LogIn'
-import SetPassword from '../screens/SetPassword'
 import { API } from '../projects'
 import { homePath, screenShown } from '../lib/truth'
 
@@ -16,7 +15,6 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         {API && <Route path="/logga-in" element={<LogIn />} />}
-        {API && <Route path="/losenord" element={<SetPassword />} />}
         <Route element={<Shell />}>
           {screenShown('home') && <Route path="/" element={<Home />} />}
           {screenShown('group') && <Route path="/koncern" element={<Group />} />}

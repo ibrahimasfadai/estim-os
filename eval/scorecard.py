@@ -25,7 +25,7 @@ It prints how many E-nummer the tender prints and how many of them no product's 
 those numbers. An E-nummer is a number of seven digits, grouped as 1234567 or 12 345 67, after an E-nr or E-nummer label
 on its printed line, or on the next line when the label's line has none.
 
-From the check step's join in report.json it prints the entries of the list of what the tender asks, how many a post
+From the check step's join in report.json it prints how many entries of the list of what the tender asks a post
 takes, how many were set aside with a reason, and how many are open; these rows are not compared with the baseline.
 
 A second reading of the same tender gives another result, so it also compares the newest three finished runs of each
@@ -45,10 +45,21 @@ built from by its sha256, and pipeline/run.py builds a result only when each rec
 the records before it. A run whose newest result is not built so, because a step was asked again after it with --only
 or a record was changed by hand, is not judged.
 
---check compares the counts of each job, where higher is worse, with $ESTIM_DATA/eval/baseline.json: "quotes
-dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts off". It exits 1 when
-a job has no finished run, its newest run with a report is not finished, it has a key and no labels for it as it is
-now, a count has no baseline or is above it, or the baseline holds a count that this run did not produce.
+--check compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
+its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts
+off". The numbers in SIZES fail when they move either way. They are what an estimator sees of the result at a glance:
+the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the entries of the list and its
+contract terms, the checklist, the products and the rows of the counts table. The baseline's "calls" are the records
+its numbers were built from, as report.json lists them. A run built from the same records gives the same result, so
+there each number in SIZES must equal its baseline. A run built from other records is another reading. It fails when
+one of them is at most half or at least double its baseline, and a baseline of 0 wants 0. No other reading moved one
+that far: in 17 groups of whole readings of one request, 43 readings, the most was the flags, by 1.75 times. The hours
+marked B moved by up to 3.5 times, so they are not a number of their own. On the same records the hours, A and R fix
+them.
+
+It exits 1 when a job has no finished run, its newest run with a report is not finished, it has a key and no labels
+for it as it is now, a number has no baseline or fails as above, the baseline holds a number this run did not produce,
+the baseline has no calls, or misses.json holds known misses of a tender that jobs.json does not list.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -63,6 +74,7 @@ import re
 import shlex
 import sys
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +96,18 @@ EVAL = DATA / "eval"
 ENR_LABEL = re.compile(r"\bE[\s.-]*(?:nr|nummer)\b", re.I)
 ENR = re.compile(r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)")
 OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off")
+SIZES = ("hours", "hours A", "hours R", "posts", "flags", "entries", "contract terms", "checklist", "products",
+         "counted rows")
+
+
+def at_a_glance(report: dict, bundle: dict) -> dict:
+    """The numbers named in SIZES: what an estimator sees of the result at a glance."""
+    lvl = report["hours_by_lvl"]
+    counted = next((t["rows"] for t in bundle["tables"] if t.get("id") == "counts"), [])
+    return {"hours": report["hours"], "hours A": lvl.get("A", 0), "hours R": lvl.get("R", 0),
+            "posts": len(bundle["posts"]), "flags": len(bundle["flags"]), "entries": len(bundle["krav"]),
+            "contract terms": sum(k.get("cat") == "villkor" for k in bundle["krav"]),
+            "checklist": len(bundle["checklist"]), "products": len(bundle["products"]), "counted rows": len(counted)}
 
 
 def reported(runs: Path, slug: str) -> list:
@@ -245,13 +269,19 @@ def offer_rows(key: dict, trials: list, posts: list) -> tuple[dict, list]:
     return groups, off
 
 
-def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> bool:
-    """Print a line per failure and per count below its baseline. False when a job has no finished run, its newest run
-    with a report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a
-    count has no baseline or is above it, or the baseline holds a count this run did not produce."""
+def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Counter, a: argparse.Namespace) -> bool:
+    """Print a line per failure, per count below its baseline and per run built from other records than its baseline.
+    False when a tender has known misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest
+    run with a report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}),
+    the baseline has no calls, a number has no baseline or fails as the module says, or the baseline holds a number this
+    run did not produce. calls is {slug: the records its run was built from}."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
+    for slug, n in sorted(unjudged.items()):
+        ok = False
+        print(f"FAIL {slug}: {EVAL / 'misses.json'} holds {n} known misses of it, but {a.jobs} does not list it, so "
+              f"they are never judged. Add it to {a.jobs}.")
     for job in jobs:
         slug = job["slug"]
         if why := refused(a.runs, slug):
@@ -273,16 +303,37 @@ def check(jobs: list, counts: dict, unlabelled: dict, a: argparse.Namespace) -> 
             cmd = shlex.join([".venv/bin/python", "-I", "eval/label.py", slug, *runs])
             print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
                   f"Label it, then check again: {cmd}")
-        for name in baseline.get(slug, {}):
-            if name not in counts[slug]:
+        mine, now = baseline.get(slug, {}), calls[slug]
+        entry = json.dumps({**counts[slug], "calls": now}, ensure_ascii=False)
+        same = mine.get("calls") == now
+        if "calls" not in mine:
+            ok = False
+            print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Set "{slug}" in '
+                  f"{path} to {entry}")
+        elif not same:
+            old = mine["calls"]
+            steps = sorted({step_of(r) for r in old.keys() | now.keys() if old.get(r) != now.get(r)})
+            print(f"{slug}: its run was built from other records than the baseline (steps {', '.join(steps)}), so "
+                  f"{', '.join(SIZES)} are compared within half to double of the baseline, not exactly. To compare "
+                  f'exactly from now on, set "{slug}" in {path} to {entry}')
+        for name in mine:
+            if name != "calls" and name not in counts[slug]:
                 ok = False
                 print(f'FAIL {slug}: {name} is in the baseline but this run did not produce it. Find out why, or '
                       f'remove "{name}" under "{slug}" in {path}.')
         for name, n in counts[slug].items():
-            was = baseline.get(slug, {}).get(name)
+            was = mine.get(name)
             if was is None:
                 ok = False
                 print(f'FAIL {slug}: {name} {n:g} has no baseline. Add "{name}": {n:g} under "{slug}" in {path}.')
+            elif name in SIZES:
+                if n != was and (same or not was / 2 < n < was * 2):
+                    ok = False
+                    print(f"FAIL {slug}: {name} {n:g}, baseline {was:g}. " + (
+                        "Its run was built from the records the baseline was, so code changed it. Fix the change, or "
+                        "set it in the baseline and write the reason in a Measured comment." if same else
+                        "That is half or less, or double or more, and no other reading of one request moved it that "
+                        "far. Find out why."))
             elif n > was:
                 ok = False
                 print(f"FAIL {slug}: {name} {n:g}, baseline {was}. Fix the change that made it worse, or raise the "
@@ -304,7 +355,9 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
-    cols, rows, counts, unlabelled, lists = [], {}, {}, {}, []
+    cols, rows, counts, calls, unlabelled, lists = [], {}, {}, {}, {}, []
+    listed = {job["slug"] for job in jobs}
+    unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
 
     def put(label, j, value):
         rows.setdefault(label, [""] * len(jobs))[j] = value
@@ -321,9 +374,11 @@ def main(argv=None):
         bundle = json.loads((run / "bundle.json").read_text())
         put("run", j, run.name)
         put("quotes dropped", j, str(r["quotes"]["dropped"]))
+        sizes = at_a_glance(r, bundle)
+        for name, n in sizes.items():
+            put(name, j, f"{n:g}")
         req = r.get("requirements")
-        for label, k in (("entries", "entries"), ("entries taken", "taken"), ("entries set aside", "set_aside"),
-                         ("entries open", "open")):
+        for label, k in (("entries taken", "taken"), ("entries set aside", "set_aside"), ("entries open", "open")):
             put(label, j, str(req[k]) if req else "not counted")
         put("runs compared", j, str(len(compared)))
         if len(compared) == 1:
@@ -339,7 +394,7 @@ def main(argv=None):
         put("E-nummer the list lacks", j, str(len(lacking)))
         if lacking:
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
-        counts[slug] = {"quotes dropped": r["quotes"]["dropped"]}
+        counts[slug], calls[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}, r["calls"]
         index, dup = label_index(built_labels(run)), duplicates(bundle)
         drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p.get("qtyRefs") or [], index, dup))}
         code = {nr: code_count(s) for nr, (_, s) in drawn.items()}
@@ -389,7 +444,7 @@ def main(argv=None):
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
     print("", *lists, sep="\n")
-    if a.check and not check(jobs, counts, unlabelled, a):
+    if a.check and not check(jobs, counts, calls, unlabelled, unjudged, a):
         sys.exit(1)
 
 

@@ -278,6 +278,10 @@ scorecard counts a row as lacking only when both say so. `eval/label.py <slug>` 
 missing or made for other rows or posts.
 
 With `--check` it exits non-zero when a count is worse than in the baseline, when a test tender has no finished run,
-when the newest run of a test tender with a report is not finished, or when a run has no labels, or labels made for
-other rows or posts; the failing line says what to do. It needs the private data, so it runs on your machine and not
-in the check on the pull request.
+when the newest run of a test tender with a report is not finished, when a run has no labels, or labels made for
+other rows or posts, or when the known misses name a tender that the test tenders do not list; the failing line says
+what to do. It also compares what an estimator sees at a glance: the hours, those marked A and R, the posts, flags,
+entries, contract terms, checklist, products and counted rows. The baseline keeps the records its numbers were built
+from. A run built from the same records must give each of these exactly; a run built from other records, another
+reading, fails when one is half or less or double or more, which no reading of one request has done. It needs the
+private data, so it runs on your machine and not in the check on the pull request.

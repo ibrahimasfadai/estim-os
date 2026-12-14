@@ -74,8 +74,8 @@ def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str,
 
 def price(rows: list[dict], model: str, today: str) -> dict | None:
     """The model's price row in force today: USD per million tokens of input, cached input and output."""
-    rows = [r for r in rows if r["model"] == model and r["starts_on"] <= today]
-    return max(rows, key=lambda r: r["starts_on"]) if rows else None
+    in_force = [r for r in rows if r["model"] == model and r["starts_on"] <= today]
+    return max(in_force, key=lambda r: r["starts_on"], default=None)
 
 
 def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:

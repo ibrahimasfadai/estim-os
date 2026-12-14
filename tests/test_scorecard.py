@@ -247,10 +247,14 @@ def test_a_result_built_from_other_records_that_fails_gives_no_entry_to_copy(tmp
     assert "within half to double" in line and " to {" not in line, line
 
 
-def test_a_baseline_without_calls_fails(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {k: v for k, v in BASE.items() if k != "calls"}}, "--check")
+def test_a_baseline_without_calls_fails_and_asks_only_for_them(tmp_path):
+    base = {k: v for k, v in BASE.items() if k != "calls"}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check")
     assert out.returncode == 1
-    assert 'FAIL brf-test: the baseline has no "calls", the records its numbers were built from.' in out.stdout
+    assert (f'FAIL brf-test: the baseline has no "calls", the records its numbers were built from. Add "calls": {{}} '
+            f'under "brf-test" in {tmp_path / "baseline.json"}.') in out.stdout
+    worse = scorecard(tmp_path, {"brf-test": {**base, "quotes dropped": 1}}, "--check")     # the run drops 2
+    assert '"quotes dropped": 2' not in worse.stdout, worse.stdout
 
 
 # ---- known misses ----

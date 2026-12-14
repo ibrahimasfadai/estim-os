@@ -306,12 +306,11 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
             print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
                   f"Label it, then check again: {cmd}")
         mine, now = baseline.get(slug, {}), calls[slug]
-        entry = json.dumps({**counts[slug], "calls": now}, ensure_ascii=False)
         same = mine.get("calls") == now
         if "calls" not in mine:
             failed.add(slug)
-            print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Set "{slug}" in '
-                  f"{path} to {entry}")
+            print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Add "calls": '
+                  f'{json.dumps(now)} under "{slug}" in {path}.')
         for name in mine:
             if name != "calls" and name not in counts[slug]:
                 failed.add(slug)
@@ -337,7 +336,7 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
             elif n < was:
                 print(f"{slug}: {name} {n:g}, baseline {was}. Better than the baseline: lower it to {n:g} in {path}.")
         if "calls" in mine and not same:
-            old = mine["calls"]
+            old, entry = mine["calls"], json.dumps({**counts[slug], "calls": now}, ensure_ascii=False)
             steps = sorted({step_of(r) for r in old.keys() | now.keys() if old.get(r) != now.get(r)})
             print(f"{slug}: its run was built from other records than the baseline (steps {', '.join(steps)}), so "
                   f"{', '.join(SIZES)} are compared within half to double of the baseline, not exactly."

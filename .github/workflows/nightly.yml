@@ -90,7 +90,7 @@ jobs:
             name the test file that should. When a test starts its file as a program, it is not measured; name that
             test. Then set tonight's list against the last one: new, still there, or closed (gone tonight).
 
-            Write, with the Write tool, to ${{ github.workspace }}/nightly/nightly.md, in Markdown, at most 10000
+            Write, with the Write tool, to ${{ github.workspace }}/nightly/nightly.md, in Markdown, at most 7000
             characters: first the line "Real gaps: <n> of <m>", n the real gaps and m the entries; then each real
             gap on one line, its path:line, the change, the test that should have failed, and new or still there;
             then the ones not measured, one line each with the test that starts the file; then the closed ones, one

@@ -107,6 +107,16 @@ Each entry is format (it reads layout or format) or debt (it decides meaning tod
 
 `main` is protected on GitHub: it changes only through a pull request whose check is green.
 
+Each night `.github/workflows/nightly.yml` plants faults with mutmut in the part of the Python code covered longest
+ago, asks the web address from outside, and has Claude say which faults no test caught are real gaps; the issue that
+the repository variable `NIGHTLY_ISSUE` names holds the result. The parts are `PARTS` in `.github/scripts/nightly.py`,
+each as big as one night allows, so a whole pass takes seven nights. One part, locally, with mutmut's record in
+`mutants/` and the list in `nightly/survivors.md`:
+
+```
+PART=pipeline/check.py .venv/bin/python .github/scripts/nightly.py mutate
+```
+
 The Python tests build their own invented tenders. `e2e:live` starts its own API, which serves the built app, on a
 copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py` and the stand-in of
 Google's log-in `tests/standin_identity.py`, logs in an invented account, and uploads the invented tender in

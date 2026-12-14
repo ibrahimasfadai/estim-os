@@ -199,6 +199,8 @@ def main(step: str) -> None:
     OUT.mkdir(exist_ok=True)
     env = os.environ
     if step == "last":
+        if not env.get("ISSUE", "").isdigit():
+            raise SystemExit("the repository variable NIGHTLY_ISSUE names no issue")
         text = issue_text(gh(f"repos/{env['GITHUB_REPOSITORY']}/issues/{env['ISSUE']}"), env["OWNER"])
         (OUT / "issue.md").write_text(text)
         with Path(env["GITHUB_OUTPUT"]).open("a") as out:

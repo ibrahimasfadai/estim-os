@@ -496,6 +496,13 @@ def test_the_last_step_asks_github_for_the_issue_alone_and_never_its_comments(tm
     assert (tmp_path / "out").read_text() == f"part={INTAKE}\n"
 
 
+def test_the_last_step_stops_when_the_variable_names_no_issue(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ISSUE", "")
+    with pytest.raises(SystemExit, match="NIGHTLY_ISSUE names no issue"):
+        nightly.main("last")
+
+
 @pytest.mark.parametrize("issue, read", [
     ({"user": {"login": "owner"}, "body": "as it stood"}, True),
     ({"user": {"login": "estim-os-agent[bot]"}, "body": "as it stood"}, True),

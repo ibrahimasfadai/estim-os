@@ -78,14 +78,15 @@ from the environment or `$ESTIM_DATA/.env`, and does not start without them:
 `e2e:live`, the rehearsal and `./dev` use. A log-in asks Google three things:
 
 1. The project's config (`admin/v2/projects/<project>/config`), with the machine's own token from its metadata server;
-   `deploy/golive.sh` gives the machine's identity the role Firebase Authentication Viewer for this and for 3. Unless
-   self sign-up is off and a password of at least 8 characters is required, also at sign-in, it answers 502 and sends
-   no password to Google. Google enforces the 8 characters at sign-in, whichever page set the password: its own page
+   `deploy/golive.sh` gives the machine's identity the role Firebase Authentication Viewer for this and for 3, and sets
+   the config. Unless self sign-up is off and a password of at least 8 characters is required, also at sign-in, it
+   answers 502 and sends no password to Google. Google enforces the 8 characters at sign-in, whichever page set the password: its own page
    from the email, or its console when the owner adds a person.
 2. The email and password (`accounts:signInWithPassword`, with the API key). A wrong email or password gets 401, both
-   alike, and an account blocked in the console 403. The tokens Google answers with are dropped at once.
+   alike, whether Google's email enumeration protection is on or not, and an account blocked in the console 403. The
+   tokens Google answers with are dropped at once.
 3. The account, by its id, in this project (`projects/<project>/accounts:lookup`), so an API key of another project
-   logs no one in here: 502. A blocked account gets 403.
+   logs no one in here: 502.
 
 When Google says no for another reason, the reply is 502 and the server's log says what Google said; when it does not
 answer within 10 seconds, or answers with a server error, 503. The log-in screen says each in Swedish and never says the
@@ -94,7 +95,8 @@ password is wrong for them.
 `POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
 link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
 page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
-202 whether the email has an account or not, so it tells no one which emails have one. It is held back as a log-in is,
+202 whether the email has an account or not, also where Google would say it has none, so it tells no one which
+emails have one. It is held back as a log-in is,
 each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429
 and Google is not asked, so no one floods a mailbox or spends the project's emails from one address. Google's own limit
 holds beyond that.
@@ -116,8 +118,9 @@ sent at once, as opening a project sends them, never end it while one of them wa
 account's id and email, when Google last revoked its tokens as of the log-in, its end and when Google last confirmed
 it. No password and no token of Google's is stored or written to a log. The tables `accounts`, `links` and `sessions`
 of the server before Google's accounts are no longer read or written, and no code deletes them, as no data on the live
-server is deleted here: a database that has them keeps them as they are, `accounts` with the scrypt hash of each old
-password, and every backup copies them (see Backup). Dropping them is the owner's decision.
+server is deleted here: a database that has them keeps them as they are. On a server that had accounts, `accounts`
+holds the scrypt hash of each old password and every backup copies it (see Backup); the pilot firm's server had none,
+as its backup of 14 Dec 2026 counted 0 accounts and 0 links. Dropping the tables is the owner's decision.
 
 `ROUTES` in `serve.py` is the one table of routes, and every request goes through one gate: without a session, every
 route answers 401, whatever the method or path, but the three in `OPEN`, which a browser that is not logged in needs:
@@ -276,8 +279,8 @@ always a whole, checked backup. A copy that fails the check is deleted. It never
 - Changes made after the backup are gone from `estim.db`; they are in the replaced database.
 
 On the server a backup is made every day and before each deploy, and sent to a bucket that only the owner reaches, since
-a backup holds the firm's changes, and from a database made before Google's accounts the old tables with the scrypt
-hashes of the old passwords; the server may add a file there and do nothing else. Each is deleted after 30 days, there
+a backup holds the firm's changes, and from a server that had accounts before Google's the scrypt hashes of their
+passwords (see Accounts); the server may add a file there and do nothing else. Each is deleted after 30 days, there
 and on the server, which is how long a removed project's changes outlive it in a backup (README, Deploy). A restore onto
 a copy is tried by `tests/test_backup.py` and by the rehearsal of the deploy.
 

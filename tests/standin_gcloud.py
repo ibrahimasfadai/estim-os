@@ -1,6 +1,7 @@
-"""A stand-in for gcloud, which tests/test_deploy.py puts first on the PATH of a real run of deploy/golive.sh. It keeps
-a project in $STANDIN/project.json, notes the words of each call in $STANDIN/calls.jsonl and the input of each secret it
-makes in $STANDIN/secret-<name>; only a call that changes the project writes it, as two calls of a pipeline run at once.
+"""A stand-in for gcloud, and for curl to Google's log-in service, which tests/test_deploy.py puts first on the PATH of
+a real run of deploy/golive.sh. It keeps a project in $STANDIN/project.json, notes the words of each call in
+$STANDIN/calls.jsonl, the input of each secret it makes in $STANDIN/secret-<name>, and each state of the log-in's config
+in $STANDIN/auth.jsonl; only a call that changes the project writes it, as two calls of a pipeline run at once.
 Like Google, it refuses a machine in a zone without its disk, a second disk or machine of the same name in a zone, and
 SSH to a zone the machine is not in, and a machine create stamps lastAttachTimestamp on the disk it names even when it
 is refused, as one refused for a full zone did on 13 Dec 2026. Its list of disks also holds estim-data-old in zone a,
@@ -13,7 +14,10 @@ full      the zones that have no machine to give
 refuse    an error every machine create fails with, or null
 outage    an error every list of disks fails with, or null
 token     the AI gateway's token
-key       the string of the API key estim-login"""
+key       the string of the API key estim-login
+access    the access token of the one who runs it
+auth      the log-in's config as Admin v2 gives it, or null while Identity Platform is not on
+browser   the API key Identity Platform makes for the web, in the config it gives"""
 import json
 import os
 import sys
@@ -26,6 +30,88 @@ OLD = {"name": "estim-data-old", "zone": "europe-north1-a", "stamped": True, "la
 FULL = """ERROR: (gcloud.compute.instances.create) Could not fetch resource:
  - code: ZONE_RESOURCE_POOL_EXHAUSTED
    message: A e2-standard-2 VM instance is currently unavailable in the {zone} zone."""
+
+
+SERVICE = "https://identitytoolkit.googleapis.com"
+# The config of the pilot firm's project on 14 Dec 2026 in its shape, the values invented: Identity Platform on, sign-up
+# open, no way to sign in.
+FRESH = {"subtype": "IDENTITY_PLATFORM", "client": {"permissions": {}},
+         "signIn": {"hashConfig": {"algorithm": "SCRYPT", "rounds": 8, "memoryCost": 14}},
+         "emailPrivacyConfig": {"enableImprovedEmailPrivacy": True}, "authorizedDomains": ["localhost"]}
+
+
+def answer(code: int, body: dict) -> int:
+    """Google's answer as curl -sS --fail-with-body gives it: the body, and 22 for a status of 400 or more."""
+    print(json.dumps(body))
+    return 22 if code >= 400 else 0
+
+
+def refused(code: int, message: str) -> int:
+    return answer(code, {"error": {"code": code, "message": message}})
+
+
+def at(config: dict, path: str) -> tuple[dict, str]:
+    """The object that holds the field of the dotted path in config, made where it is missing, and the field's name."""
+    *parents, name = path.split(".")
+    for p in parents:
+        config = config.setdefault(p, {})
+    return config, name
+
+
+def curl(args: list[str], project: dict, path: Path) -> int:
+    """curl -X <method> -H @- <url> [--data-binary <body>] to Admin v2 of Identity Platform, the headers on stdin."""
+    method, url, body, headers = "GET", "", None, ""
+    words = iter(args)
+    for w in words:
+        if w == "-X":
+            method = next(words)
+        elif w == "-H":
+            headers = next(words)
+        elif w == "--data-binary":
+            body = next(words)
+        elif not w.startswith("-"):
+            url = w
+    assert headers == "@-", "the headers come on stdin"
+    sent = dict(line.split(": ", 1) for line in sys.stdin.read().splitlines() if line)
+    if sent.get("Authorization") != f"Bearer {project['access']}":
+        return refused(401, "Request is missing required authentication credential.")
+    if sent.get("X-Goog-User-Project") != "PROJECT":
+        return refused(403, "The identitytoolkit.googleapis.com API requires a quota project, which is not set.")
+    auth = project["auth"]
+    route, _, query = url.removeprefix(SERVICE).partition("?")
+    if (method, route) == ("POST", "/v2/projects/PROJECT/identityPlatform:initializeAuth"):
+        if body != "":
+            return refused(400, "The request body must be empty.")
+        if auth is not None:    # what Google does then is not written: here it refuses, so a run asks it only once
+            return refused(409, "Identity Platform is on already.")
+        project["auth"] = json.loads(json.dumps(FRESH))
+        project["auth"]["client"]["apiKey"] = project["browser"]
+    elif route != "/admin/v2/projects/PROJECT/config" or method not in ("GET", "PATCH"):
+        return refused(404, f"No {method} {route}")
+    elif auth is None:
+        return refused(404, "CONFIGURATION_NOT_FOUND")
+    elif method == "GET":
+        return answer(200, {"name": "projects/PROJECT/config"} | auth)
+    else:
+        mask = [m for m in query.removeprefix("updateMask=").split(",") if m]
+        if not query.startswith("updateMask=") or not mask:
+            return refused(400, "An update mask is required.")
+        change = json.loads(body or "{}")
+        for field in mask:
+            have, name = at(auth, field)
+            want, _ = at(json.loads(json.dumps(change)), field)
+            if name in want:
+                have[name] = want[name]
+            else:
+                have.pop(name, None)
+        if "passwordPolicyConfig" in auth:    # the fields only Google writes
+            auth["passwordPolicyConfig"]["lastUpdateTime"] = "2026-12-14T09:00:00Z"
+            for version in auth["passwordPolicyConfig"].get("passwordPolicyVersions", []):
+                version["schemaVersion"] = 1
+    path.write_text(json.dumps(project))
+    with (HERE / "auth.jsonl").open("a") as states:
+        states.write(json.dumps(project["auth"]) + "\n")
+    return answer(200, {} if method == "POST" else {"name": "projects/PROJECT/config"} | project["auth"])
 
 
 def fail(message: str) -> int:
@@ -56,6 +142,8 @@ def main(args: list[str]) -> int:
         calls.write(json.dumps(args) + "\n")
     path = HERE / "project.json"
     project = json.loads(path.read_text())
+    if args[:1] == ["curl"]:
+        return curl(args[1:], project, path)
     words = [a for a in args if not a.startswith("--")]
     opts = pairs([a.removeprefix("--") for a in args if a.startswith("--")])
     zone = opts.get("zone", "")
@@ -68,6 +156,8 @@ def main(args: list[str]) -> int:
             print("https://gateway.invalid")
         case ["secrets", "create", name]:
             (HERE / f"secret-{name}").write_text(sys.stdin.read())
+        case ["auth", "print-access-token"]:
+            print(project["access"])
         case ["services", "api-keys", "get-key-string", "estim-login"] if opts["format"] == "value(keyString)":
             print(project["key"])
         case ["compute", "addresses", "describe", "estim"] if "format" in opts:

@@ -1,10 +1,10 @@
 """deploy/golive.sh --print lists the commands it runs on a project that has none of it, and runs none: here no gcloud
 can be run. LIST below is that list, command for command, as the shell reads it, so a change to what the deploy makes in
 Google Cloud is made here too, on purpose. Where the list alone does not say why, a test says it: the ports open to
-everyone, SSH only through Google's IAP. What the list cannot show, the choice of a zone and the way of the token and
-the key, is held by real runs against tests/standin_gcloud.py, a project in a file. deploy/machine.sh, which makes the
-server on the machine, is rehearsed in .github/workflows/rehearse.yml; what no rehearsal can see is held in its text
-here."""
+everyone, SSH only through Google's IAP. What the list cannot show, the choice of a zone, the way of the token and the
+key, and the log-in's settings changed in one step and never twice, is held by real runs against
+tests/standin_gcloud.py, a project in a file. deploy/machine.sh, which makes the server on the machine, is rehearsed in
+.github/workflows/rehearse.yml; what no rehearsal can see is held in its text here."""
 import ipaddress
 import json
 import re
@@ -25,6 +25,13 @@ SA = "estim-server@PROJECT.iam.gserviceaccount.com"
 TOKEN_OF = ('import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '
             'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")')
 SSH = f"--zone=europe-north1-a --tunnel-through-iap {P}"
+GOOGLE = "https://identitytoolkit.googleapis.com"
+MASK = ("client.permissions.disabledUserSignup,client.permissions.disabledUserDeletion,signIn.email.enabled,"
+        "signIn.email.passwordRequired,passwordPolicyConfig")
+LOGIN = {"client": {"permissions": {"disabledUserSignup": True, "disabledUserDeletion": True}},
+         "signIn": {"email": {"enabled": True, "passwordRequired": True}},
+         "passwordPolicyConfig": {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": True,
+                                  "passwordPolicyVersions": [{"customStrengthOptions": {"minPasswordLength": 8}}]}}
 LIST = f"""
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com storage.googleapis.com \
   identitytoolkit.googleapis.com apikeys.googleapis.com {P}
@@ -47,6 +54,9 @@ gcloud services api-keys get-key-string estim-login '--format=value(keyString)' 
   | gcloud secrets create identity-api-key --replication-policy=user-managed --locations=europe-north1 --data-file=- {P}
 gcloud secrets add-iam-policy-binding identity-api-key --member=serviceAccount:{SA} \
   --role=roles/secretmanager.secretAccessor {P}
+curl -sS --fail-with-body -X POST -H @- {GOOGLE}/v2/projects/PROJECT/identityPlatform:initializeAuth --data-binary ''
+curl -sS --fail-with-body -X PATCH -H @- {GOOGLE}/admin/v2/projects/PROJECT/config?updateMask={MASK} \
+  --data-binary {shlex.quote(json.dumps(LOGIN))}
 gcloud compute networks create estim --subnet-mode=custom {P}
 gcloud compute networks subnets create estim --network=estim --region=europe-north1 --range=10.20.0.0/24 {P}
 gcloud compute firewall-rules create estim-https --network=estim --direction=INGRESS --action=ALLOW \
@@ -79,7 +89,8 @@ def listed(path: str, host: str = "estim.example.se") -> subprocess.CompletedPro
 
 def commands(text: str) -> list[list[str]]:
     """Each command of the list in words, a pipeline's commands with | between them."""
-    return [shlex.split(line) for line in text.replace("\\\n", " ").splitlines() if line.startswith("gcloud ")]
+    lines = text.replace("\\\n", " ").splitlines()
+    return [shlex.split(line) for line in lines if line.startswith(("gcloud ", "curl "))]
 
 
 def options(words: list[str]) -> dict[str, str]:
@@ -201,18 +212,30 @@ BLANK = {"policies": ["estim-data-daily"], "stamped": False, "labels": {}}
 STAMPED = BLANK | {"stamped": True}    # a machine create named it, made or refused
 MARKED = STAMPED | {"labels": {"estim": "data"}}    # a machine was made with it
 KEY = "the-standin-key"    # an entropy that gitleaks takes for no key
+ACCESS = "the-owner-token"    # the access token gcloud gives the one who runs golive.sh
+BROWSER = "the-browser-key"    # the key Identity Platform makes for the web, which Google's config of the log-in holds
 NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN,
-       "key": KEY}
+       "key": KEY, "access": ACCESS, "auth": None, "browser": BROWSER}
+# The log-in's config of the pilot firm's project on 14 Dec 2026, in its shape, the values invented: Identity Platform
+# on, sign-up open, no way to sign in, no password policy.
+PILOT = {"subtype": "IDENTITY_PLATFORM", "client": {"apiKey": BROWSER, "permissions": {}},
+         "signIn": {"hashConfig": {"algorithm": "SCRYPT", "rounds": 8, "memoryCost": 14}},
+         "emailPrivacyConfig": {"enableImprovedEmailPrivacy": True}, "notification": {"sendEmail": {}},
+         "authorizedDomains": ["localhost", "PROJECT.firebaseapp.com"]}
+READY = PILOT | {"client": PILOT["client"] | LOGIN["client"], "signIn": PILOT["signIn"] | LOGIN["signIn"],
+                 "passwordPolicyConfig": LOGIN["passwordPolicyConfig"]}    # as golive.sh leaves it
+SET = {"sign-up": False, "deletion": False, "email": True, "password": True, "policy": "ENFORCE", "at sign-in": True,
+       "least": 8}
 # The real project at 22:55 on 13 Dec 2026: all but the machine, which zone a had none of, and zone a's blank disk
-# stamped by the refused creates.
-STUCK = NEW | {"made": True, "disks": {ZONES[0]: STAMPED}, "full": ZONES[:1]}
+# stamped by the refused creates; its log-in as it is once golive.sh has set it.
+STUCK = NEW | {"made": True, "auth": READY, "disks": {ZONES[0]: STAMPED}, "full": ZONES[:1]}
 QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - Quota 'CPUS' exceeded.  Limit: 0.0"
 
 
 @pytest.fixture(scope="module")
 def clone(tmp_path_factory) -> tuple[Path, Path]:
-    """A clean clone of golive.sh whose commit is on its https origin, and a folder first on the PATH with the stand-in
-    gcloud, a git whose fetch reaches nothing, as origin/main is set by hand, and a sleep that does not wait."""
+    """A clean clone of golive.sh whose commit is on its https origin, and a folder first on the PATH with the stand-ins
+    of gcloud and curl, a git whose fetch reaches nothing, as origin/main is set by hand, and a sleep that waits not."""
     tmp = tmp_path_factory.mktemp("golive")
     repo, bin_ = tmp / "estim-os", tmp / "bin"
     (repo / "deploy").mkdir(parents=True)
@@ -226,6 +249,7 @@ def clone(tmp_path_factory) -> tuple[Path, Path]:
         subprocess.run([git, *args], cwd=repo, check=True, env={"HOME": str(tmp), "GIT_CONFIG_NOSYSTEM": "1"})
     standin = shlex.quote(str(ROOT / "tests" / "standin_gcloud.py"))
     for name, body in [("gcloud", f'exec {shlex.quote(sys.executable)} -I {standin} "$@"'),
+                       ("curl", f'exec {shlex.quote(sys.executable)} -I {standin} curl "$@"'),
                        ("git", f'[ "$1" = fetch ] && exit 0\nexec {shlex.quote(git)} "$@"'), ("sleep", "exit 0")]:
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
         (bin_ / name).chmod(0o755)
@@ -250,6 +274,12 @@ def zones(calls: list[list[str]], *words: str) -> list[str]:
     return [options(c)["--zone"] for c in calls if c[:len(words)] == list(words)]
 
 
+def shown(run: subprocess.CompletedProcess, calls: list[list[str]]) -> list[str]:
+    """Each secret the run printed or gave a command in its words, where ps shows it."""
+    words = [w for c in calls for w in c]
+    return [s for s in (TOKEN, KEY, ACCESS, BROWSER) if s in run.stdout + run.stderr or any(s in w for w in words)]
+
+
 def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_and_key_only_in_their_secrets(clone, tmp_path):
     run, calls, project = golive(clone, tmp_path / "run", NEW)
     assert run.returncode == 0, run.stderr
@@ -257,9 +287,56 @@ def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_and_key_on
     assert project["disks"] == {ZONES[0]: MARKED}
     assert (tmp_path / "run" / "secret-ai-gateway-token").read_text() == TOKEN
     assert (tmp_path / "run" / "secret-identity-api-key").read_text() == KEY + "\n"    # as gcloud prints a value
-    for secret in (TOKEN, KEY):
-        assert secret not in run.stdout + run.stderr
-        assert [c for c in calls if any(secret in w for w in c)] == []
+    assert shown(run, calls) == []
+
+
+CONFIG = "GET /admin/v2/projects/PROJECT/config"
+INIT = "POST /v2/projects/PROJECT/identityPlatform:initializeAuth"
+CHANGE = "PATCH /admin/v2/projects/PROJECT/config"
+
+
+def asked(calls: list[list[str]]) -> list[str]:
+    """Each request to Google's log-in service, as its method and path."""
+    return [f"{c[c.index('-X') + 1]} {next(w for w in c if w.startswith(GOOGLE)).removeprefix(GOOGLE).split('?')[0]}"
+            for c in calls if c[0] == "curl"]
+
+
+def log_in(config: dict) -> dict:
+    """What of the log-in's config golive.sh sets, as it stands in the config."""
+    permissions = config.get("client", {}).get("permissions", {})
+    email = config.get("signIn", {}).get("email", {})
+    policy = config.get("passwordPolicyConfig", {})
+    least = (policy.get("passwordPolicyVersions") or [{}])[0].get("customStrengthOptions", {}).get("minPasswordLength")
+    return {"sign-up": not permissions.get("disabledUserSignup"),
+            "deletion": not permissions.get("disabledUserDeletion"),
+            "email": bool(email.get("enabled")), "password": bool(email.get("passwordRequired")),
+            "policy": policy.get("passwordPolicyEnforcementState"),
+            "at sign-in": bool(policy.get("forceUpgradeOnSignin")), "least": least}
+
+
+@pytest.mark.parametrize(("auth", "first"), [(None, [CONFIG, INIT, CONFIG, CHANGE]), (PILOT, [CONFIG, CHANGE])])
+def test_the_log_in_is_set_in_one_change_that_never_leaves_sign_up_open_with_a_way_in_and_a_second_run_changes_nothing(
+        clone, tmp_path, auth, first):
+    """From a project with no log-in, and from the pilot firm's, where Identity Platform is on and what the change
+    leaves out stays as it was. Each state Google holds on the way is looked at: two changes in the wrong order fail."""
+    run, calls, project = golive(clone, tmp_path / "first", NEW | {"auth": auth})
+    assert run.returncode == 0, run.stderr
+    states = [json.loads(line) for line in (tmp_path / "first" / "auth.jsonl").read_text().splitlines()]
+    assert [s for s in states if log_in(s)["email"] and log_in(s)["sign-up"]] == []
+    assert asked(calls) == first
+    assert log_in(project["auth"]) == SET
+    assert {k: v for k, v in project["auth"].items() if k not in LOGIN} == {k: v for k, v in states[0].items()
+                                                                           if k not in LOGIN}
+    assert project["auth"]["client"]["apiKey"] == BROWSER
+    assert project["auth"]["signIn"]["hashConfig"] == states[0]["signIn"]["hashConfig"]
+    assert shown(run, calls) == []
+
+    run, calls, again = golive(clone, tmp_path / "second", project)
+    assert run.returncode == 0, run.stderr
+    assert asked(calls) == [CONFIG]
+    assert again == project
+    assert "nothing changed" in run.stdout
+    assert shown(run, calls) == []
 
 
 def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_next_and_a_later_run_stays(

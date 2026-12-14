@@ -161,9 +161,12 @@ def test_the_app_s_files_are_open_and_a_path_that_leaves_them_is_refused(world):
         assert anyone("GET", path)[0] == 403, path
 
 
-def test_a_person_the_owner_added_logs_in_and_anyone_else_is_refused(world, google):
+@pytest.mark.parametrize("protection", [True, False])
+def test_a_person_the_owner_added_logs_in_and_anyone_else_is_refused(world, google, protection):
+    """Alike whether Google's email enumeration protection is on, as in the pilot firm's project, or off."""
     port, password = world.server_address[1], fresh()
     google.add(EMAIL, password)
+    google.set({"protection": protection})
     person = Client(port)
     assert person.login(" Testa@Example.COM ", password) == 200
     assert person("GET", "/api/me")[::2] == (200, json.dumps({"email": EMAIL}).encode())
@@ -175,23 +178,58 @@ def test_a_person_the_owner_added_logs_in_and_anyone_else_is_refused(world, goog
         assert db.execute("SELECT email FROM logins").fetchall() == [(EMAIL,)]
 
 
+def closed_port() -> str:
+    """host:port of a port nothing listens on."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return f"127.0.0.1:{s.getsockname()[1]}"
+
+
 def test_a_password_and_google_s_tokens_and_key_are_never_stored_or_logged_and_the_session_only_as_its_hash(
-        world, google, capfd):
-    port, password = world.server_address[1], fresh()
-    google.add(EMAIL, password)
+        tmp_path, google, capfd, later):
+    """Also where the server logs what Google said: a log-in, a reset and a session asked about while Google says no,
+    and while it does not answer, by a 503 or on a port nothing listens on."""
+    invent(tmp_path)
+    google.add(EMAIL, password := fresh())
+    srv = started(tmp_path)
+    port = srv.server_address[1]
     first, second = Client(port), Client(port)
-    assert first.login(EMAIL, password) == 200
-    assert second.login(EMAIL, password) == 200 and second.login(EMAIL, password + "x") == 401
-    assert first("GET", "/api/me")[0] == 200
-    assert Client(port)("POST", "/api/reset", {"email": EMAIL})[0] == 202
+    try:
+        assert first.login(EMAIL, password) == 200
+        assert second.login(EMAIL, password) == 200 and second.login(EMAIL, password + "x") == 401
+        assert first("GET", "/api/me")[0] == 200
+        assert Client(port)("POST", "/api/reset", {"email": EMAIL})[0] == 202
+        for i, (trouble, answer) in enumerate([({"refuse": "OPERATION_NOT_ALLOWED"}, SAID_NO), ({"outage": True},
+                                                                                              NO_ANSWER)]):
+            google.set(trouble)
+            later((i + 1) * identity.RECHECK)
+            assert first("GET", "/api/me")[0] == 200                         # Google confirmed it under an hour ago
+            assert Client(port)("POST", "/api/login", {"email": EMAIL, "password": password})[::2] == answer
+            assert Client(port)("POST", "/api/reset", {"email": EMAIL})[::2] == answer
+            google.set({"refuse": None, "outage": False})
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    closed = closed_port()
+    srv = started(tmp_path, identity.Google(PROJECT, KEY, f"http://{closed}", closed))
+    port = srv.server_address[1]
+    try:
+        later(3 * identity.RECHECK)
+        assert Client(port, first.cookie)("GET", "/api/me")[0] == 200
+        assert Client(port)("POST", "/api/login", {"email": EMAIL, "password": password})[::2] == NO_ANSWER
+        assert Client(port)("POST", "/api/reset", {"email": EMAIL})[::2] == NO_ANSWER
+    finally:
+        srv.shutdown()
+        srv.server_close()
     log = capfd.readouterr()
     assert "POST /api/login" in log.err                                     # the server's log is the one read here
-    stored = b"".join(p.read_bytes() for p in (world.store.db.parent).iterdir())
+    assert all(why in log.err for why in ("Google: OPERATION_NOT_ALLOWED", "Google: HTTP 503", "Connection refused"))
+    stored = b"".join(p.read_bytes() for p in (tmp_path / "state").iterdir())
     assert len(google.issued) == 4
     for secret in [password, first.cookie, second.cookie, KEY, TOKEN, *google.issued]:
         assert secret and secret not in log.out + log.err
         assert secret.encode() not in stored
-    with sqlite3.connect(world.store.db) as db:
+    with sqlite3.connect(tmp_path / "state" / "estim.db") as db:
         assert {identity.digest(c or "") for c in (first.cookie, second.cookie)} == {
             t for (t,) in db.execute("SELECT token FROM logins")}
 
@@ -224,6 +262,18 @@ def test_a_deleted_person_is_out_within_a_minute_and_refused_as_anyone_else(worl
     later(identity.RECHECK)
     assert a("GET", "/api/me")[0] == 401
     assert Client(world.server_address[1])("POST", "/api/login", {"email": EMAIL, "password": password})[::2] == WRONG
+
+
+def test_a_person_whose_email_the_owner_changes_is_out_within_a_minute_and_logs_in_under_the_new_one(
+        world, google, later):
+    """A change is from the session's email, so a session goes on under no email but the account's."""
+    a, password = logged_in(world)
+    google.set({"email": [EMAIL, "ny@example.com"]})
+    later(identity.RECHECK)
+    assert a("GET", "/api/me")[0] == 401
+    b = Client(world.server_address[1])
+    assert b.login(EMAIL, password) == 401 and b.login("ny@example.com", password) == 200
+    assert b("GET", "/api/me")[::2] == (200, json.dumps({"email": "ny@example.com"}).encode())
 
 
 def test_a_session_is_asked_about_once_a_minute_and_not_on_every_request(world, google, later):
@@ -342,9 +392,7 @@ def test_when_google_does_not_answer_a_log_in_says_so_and_never_wrong_password_a
         srv = started(tmp_path)
         google.set({"outage": True})
     else:
-        with socket.socket() as s:                                          # a port nothing listens on
-            s.bind(("127.0.0.1", 0))
-            closed = f"127.0.0.1:{s.getsockname()[1]}"
+        closed = closed_port()
         srv = started(tmp_path, identity.Google(PROJECT, KEY, f"http://{closed}", closed))
     try:
         guess = Client(srv.server_address[1])
@@ -419,8 +467,11 @@ def test_no_one_logs_in_while_google_s_project_lets_anyone_make_an_account_or_ta
     assert guess.login(EMAIL, password) == 200
 
 
+@pytest.mark.parametrize("protection", [True, False])
 def test_forgot_password_asks_google_for_its_email_in_swedish_and_tells_no_one_which_emails_have_an_account(
-        world, google):
+        world, google, protection):
+    """Alike whether Google's email enumeration protection is on, or off, where Google says which emails have none."""
+    google.set({"protection": protection})
     anyone = Client(world.server_address[1])
     google.add(EMAIL, fresh())
     google.add("spärrad@example.com", fresh())
@@ -553,19 +604,19 @@ def test_the_sixth_wrong_password_in_a_row_is_refused_unasked_for_a_quarter_of_a
 
 
 def test_the_email_that_sets_a_password_is_held_back_per_email_and_address_and_per_address(world, google):
+    """Three for an email from one address and ten from an address, as api/README.md says."""
     google.add(EMAIL, fresh())
     anyone = Client(world.server_address[1])
-    assert [anyone("POST", "/api/reset", {"email": EMAIL})[0] for _ in range(identity.RESETS + 1)] == \
-        [202] * identity.RESETS + [429]
-    assert len(google.sent) == identity.RESETS                             # the one held back asked no one
+    assert [anyone("POST", "/api/reset", {"email": EMAIL})[0] for _ in range(4)] == [202, 202, 202, 429]
+    assert len(google.sent) == 3                                            # the one held back asked no one
     sessions = world.sessions
     sessions.reset(EMAIL, "203.0.113.9")                                    # the email's owner, from elsewhere
-    assert len(google.sent) == identity.RESETS + 1
-    for i in range(identity.RESETS_FROM):
+    assert len(google.sent) == 4
+    for i in range(10):
         sessions.reset(f"n{i}@example.com", "203.0.113.7")
     with pytest.raises(identity.Throttled):
         sessions.reset("ny@example.com", "203.0.113.7")
-    assert len([c for c in google.calls if c.endswith("sendOobCode")]) == identity.RESETS + 1 + identity.RESETS_FROM
+    assert len([c for c in google.calls if c.endswith("sendOobCode")]) == 3 + 1 + 10
 
 
 def test_google_holding_back_a_person_s_tries_is_said_as_ours(world, google, monkeypatch):

@@ -98,6 +98,54 @@ has gcloud secrets describe "$KEY" "${P[@]}" ||
     '|' gcloud secrets create "$KEY" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
 quiet gcloud secrets add-iam-policy-binding "$KEY" --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor "${P[@]}"
+# Identity Platform switched on where Google has no log-in for the project, then in one request, so sign-up is never
+# open while the provider is on: email and password the one way in, no one making or deleting an account of their own,
+# and the password policy api/identity.py requires before each log-in. Admin v2, projects.updateConfig: what the mask
+# leaves out stays as it is.
+LOGIN='{"client": {"permissions": {"disabledUserSignup": true, "disabledUserDeletion": true}},'\
+' "signIn": {"email": {"enabled": true, "passwordRequired": true}},'\
+' "passwordPolicyConfig": {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": true,'\
+' "passwordPolicyVersions": [{"customStrengthOptions": {"minPasswordLength": 8}}]}}'
+MASK=client.permissions.disabledUserSignup,client.permissions.disabledUserDeletion,signIn.email.enabled
+MASK+=,signIn.email.passwordRequired,passwordPolicyConfig
+HOLDS='import json, sys
+def holds(want, have):
+    if isinstance(want, dict):
+        return isinstance(have, dict) and all(holds(v, have.get(k)) for k, v in want.items())
+    if isinstance(want, list):
+        return isinstance(have, list) and len(want) == len(have) and all(map(holds, want, have))
+    return want == have
+sys.exit(0 if holds(json.loads(sys.argv[1]), json.load(sys.stdin)) else 1)'
+identity() {    # $1 $2 [$3]: a request to Google's log-in service as the one who runs this; prints Google's answer
+  local words=(curl -sS --fail-with-body -X "$1" -H @- "https://identitytoolkit.googleapis.com$2")
+  [ "$1" = GET ] || words+=(--data-binary "${3-}")
+  if [ -n "$PRINT" ]; then run "${words[@]}"; return; fi
+  # the token goes on stdin from printf, a builtin, so no process shows it in its arguments
+  printf 'Authorization: Bearer %s\nX-Goog-User-Project: %s\nContent-Type: application/json\n' "$ACCESS" "$PROJECT" |
+    "${words[@]}"
+}
+echo "    Google's log-in: Identity Platform on, email and password the one way in, no sign-up or deletion by the"
+echo "    user, and a password of 8 characters at least, also at sign-in."
+if [ -n "$PRINT" ]; then
+  echo "# each request below takes Authorization: Bearer \$(gcloud auth print-access-token), X-Goog-User-Project:"
+  echo "# $PROJECT and Content-Type: application/json on stdin, and prints none of them"
+  identity POST "/v2/projects/$PROJECT/identityPlatform:initializeAuth"
+  identity PATCH "/admin/v2/projects/$PROJECT/config?updateMask=$MASK" "$LOGIN"
+else
+  ACCESS=$(gcloud auth print-access-token)
+  if ! CONFIG=$(identity GET "/admin/v2/projects/$PROJECT/config" 2>&1); then
+    said=$(identity POST "/v2/projects/$PROJECT/identityPlatform:initializeAuth" 2>&1) ||
+      die "Google has no log-in for $PROJECT ($CONFIG) and did not switch Identity Platform on: $said"
+    CONFIG=$(identity GET "/admin/v2/projects/$PROJECT/config" 2>&1) || die "Google gives no log-in config: $CONFIG"
+  fi
+  if python3 -c "$HOLDS" "$LOGIN" <<< "$CONFIG"; then
+    echo "    They are so already: nothing changed."
+  else
+    said=$(identity PATCH "/admin/v2/projects/$PROJECT/config?updateMask=$MASK" "$LOGIN" 2>&1) ||
+      die "Google did not take the log-in's settings: $said"
+  fi
+fi
+unset ACCESS CONFIG said    # the config and Google's answer to the change hold the project's browser key: not printed
 
 echo "6/9 The network estim: https from anywhere, SSH only through IAP, nothing else."
 has gcloud compute networks describe estim "${P[@]}" ||
@@ -169,5 +217,4 @@ run gcloud compute ssh estim "${SSH[@]}" \
   --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
 
 echo "Done. The machine is in $ZONE. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a"
-echo "certificate for it by itself and https://$HOST answers. Then set up the log-in in Google's console and add the"
-echo "people as README, Deploy, says; until then the server refuses every log-in and its log says why."
+echo "certificate for it by itself and https://$HOST answers. Then add the people in Google's console: README, Deploy."

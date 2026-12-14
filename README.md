@@ -151,8 +151,8 @@ deploy/golive.sh estim.example.se
 `estim-server`, which may read the secret `ai-gateway-token` (the AI gateway's caller token, copied from the AI gateway
 once) and the secret `identity-api-key`, read the accounts and the log-in's settings, and add a file to the bucket
 `<project>-estim-backups`, and nothing else; the API key `estim-login`, which reaches Google's log-in service only,
-kept in `identity-api-key`; that bucket, in the EU, private, each
-file deleted after 30 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
+kept in `identity-api-key`; the log-in's settings (below); that bucket, in the EU, private, each file deleted after 30
+days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
 `35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
 the machine `estim`. Then it runs `deploy/machine.sh` on the machine, which installs the commit it is run from, and
 prints the address and the machine's zone. Point the host name at it with an A record; once the name resolves, Caddy
@@ -169,23 +169,22 @@ by the disk's last attach: Google stamps that on the disk a create names even wh
 zone.
 
 The log-in is Google's: Firebase Authentication, which Google Cloud calls Identity Platform (Accounts in
-`api/README.md`). `deploy/machine.sh` writes the project's id and the API key into `/srv/estim/.env`; the rest is
-clicked once, in a browser, signed in as an owner of the project:
+`api/README.md`). `deploy/golive.sh` sets it up through Google's API as the one who runs it, whose access token goes to
+`curl` on stdin and is never printed. Where Google has no log-in for the project it switches Identity Platform on; then,
+in one request (Admin v2 `projects.updateConfig`), it turns on email and password as the one way in, turns off sign-up
+and deletion by the user in the same step, so there is no moment when anyone could make an account of their own, and
+sets the password policy: at least 8 characters, required, also at sign-in. What the request leaves out stays as it
+is, and a run that finds these settings so changes nothing and says so; one changed in the console is set back at the
+next run. `deploy/machine.sh` writes the project's id and the API key into `/srv/estim/.env`. Before each log-in the
+server checks that sign-up is off and the policy holds; while it does not, it sends no password to Google, refuses
+every log-in, and its log says what is missing (`sudo journalctl -u estim` on the machine).
 
-1. Google Cloud console, **Identity Platform**: **Enable Identity Platform**.
-2. Identity Platform, **Identity Providers**: **Add a provider**, **Email/Password**, the **Enabled** toggle on,
-   **Save**.
-3. Identity Platform, **Settings**, the user actions: turn off sign-up (account creation by the user) and deletion by
-   the user, and save. No one can then make an account of their own.
-4. Firebase console, the project (add Firebase to it there if it is not listed), **Authentication**, **Settings**,
-   **Password policy**: a minimum length of 8, **Require**, force the upgrade on sign-in, **Save**.
-5. Optional: the Firebase console's project settings, the public-facing name, which Google's emails are sent under.
-
-Until 3 and 4 are done, the server sends no password to Google and refuses every log-in, and its log says what is
-missing (`sudo journalctl -u estim` on the machine). Then the owner adds, blocks and removes people in Identity
-Platform, **Users**: **Add user** with the person's email and a password no one is told, disable to block, **Delete** to
-remove. Tell a new person to open the app and choose "Första gången, eller glömt lösenordet?": Google mails them a link
-to its page, where they choose a password of at least 8 characters. A person blocked or deleted is out within a minute.
+What is left is the people, in a browser, signed in as an owner of the project. The owner adds, blocks and removes them
+in the Google Cloud console, Identity Platform, **Users**: **Add user** with the person's email and a password no one
+is told, disable to block, **Delete** to remove. Tell a new person to open the app and choose "Första gången, eller
+glömt lösenordet?": Google mails them a link to its page, where they choose a password of at least 8 characters. A
+person blocked or deleted is out within a minute. Optional: the name Google's emails are sent under, the public-facing
+name in the Firebase console's project settings, which is the firm's to choose and so not the script's.
 
 Every day, and before each deploy, `estim-backup.timer` runs `deploy/backup.sh`: a backup in `/srv/estim/backups` and a
 copy in the bucket, each deleted after 30 days. The bucket's copy brings back `estim.db` as it was that day, every

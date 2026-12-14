@@ -3,16 +3,20 @@ calls the server makes (accounts:signInWithPassword, accounts:sendOobCode, proje
 config) and accounts:signUp, which it never makes; and the metadata server that gives the machine's identity its token.
 It holds two projects, ours and another, each with its own API key and accounts, and the token is good on ours only, as
 Google grants the machine's identity a role in its own project. An error is {"error": {"code", "message", "errors"}}
-with the code in its message, as Google's documentation shows. Email enumeration protection is on: a wrong email and
-a wrong password get one answer, and a reset is answered alike whether the email has an account or not. The project
-ids, keys and token are invented. tests/ drive it in Python, and app/e2e-live, deploy/rehearse.sh and ./dev over HTTP:
+with the code in its message, as Google's documentation shows. Email enumeration protection is on unless turned off:
+then a wrong email and a wrong password get answers of their own, and a reset for an email with no account is refused
+EMAIL_NOT_FOUND. The project ids, keys and token are invented. tests/ drive it in Python, and app/e2e-live,
+deploy/rehearse.sh and ./dev over HTTP:
 
     .venv/bin/python -I tests/standin_identity.py <port>
     POST /standin {"add": {"email": e, "password": p}}      the owner adds a person in Google's console
     POST /standin {"block": e} | {"unblock": e} | {"delete": e}
+    POST /standin {"email": [e, new]}                       the owner changes the account's email to new
     POST /standin {"follow": {"email": e, "password": p}}   the person follows the reset email's link and sets p
     POST /standin {"outage": true}                          every call but /standin answers 503, until false
     POST /standin {"hang": s}                               every call but /standin answers s seconds late, until 0
+    POST /standin {"refuse": message}                       every accounts call answers 400 message, until null
+    POST /standin {"protection": false}                     email enumeration protection off, until true
     POST /standin {"config": {...}}                         our project's config from now on
     GET  /standin                                           {"sent": [{"email", "locale"}], "calls": [path, ...]}"""
 import json
@@ -34,8 +38,8 @@ LEAST = 8
 
 
 def config() -> dict:
-    """Our project's config as README, Deploy, sets it in Google's console: no self sign-up, and a password of at least
-    LEAST characters required, also at sign-in."""
+    """Our project's config as deploy/golive.sh sets it: no self sign-up, and a password of at least LEAST characters
+    required, also at sign-in."""
     least = {"customStrengthOptions": {"minPasswordLength": LEAST}}
     return {"client": {"permissions": {"disabledUserSignup": True}},
             "passwordPolicyConfig": {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": True,
@@ -90,10 +94,11 @@ class Identity:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def reset(self) -> None:
-        """No accounts, no email sent, no call noted or token issued, the config README sets, and no outage."""
+        """No accounts, no email sent, no call noted or token issued, the config golive.sh sets, email enumeration
+        protection on, and no outage or refusal."""
         with self.lock:
             self.users: dict[str, dict[str, dict]] = {PROJECT: {}, OTHER: {}}
-            self.config, self.outage, self.hang = config(), False, 0.0
+            self.config, self.outage, self.hang, self.refuse, self.protection = config(), False, 0.0, None, True
             self.sent: list[dict] = []
             self.calls: list[str] = []
             self.issued: list[str] = []
@@ -125,12 +130,18 @@ class Identity:
                     self.account(what[word])["disabled"] = disabled
             if "delete" in what:
                 del self.users[PROJECT][self.account(what["delete"])["localId"]]
+            if "email" in what:
+                self.account(what["email"][0])["email"] = what["email"][1].lower()
             if "follow" in what:
                 self.follow(what["follow"]["email"], what["follow"]["password"])
             if "outage" in what:
                 self.outage = bool(what["outage"])
             if "hang" in what:
                 self.hang = float(what["hang"])
+            if "refuse" in what:
+                self.refuse = what["refuse"]
+            if "protection" in what:
+                self.protection = bool(what["protection"])
             if "config" in what:
                 self.config = what["config"]
 
@@ -163,6 +174,8 @@ class Identity:
         with self.lock:
             if self.outage:
                 raise Refused(503, "The service is currently unavailable.")
+            if self.refuse and path.startswith("/v1/"):
+                raise Refused(400, self.refuse)
             match method, path.split("/")[1:]:
                 case "GET", ["computeMetadata", "v1", "instance", "service-accounts", "default", "token"]:
                     if headers.get("Metadata-Flavor") != "Google":
@@ -199,7 +212,8 @@ class Identity:
         match call:
             case "accounts:signInWithPassword":
                 if not u or u["password"] != body.get("password"):
-                    raise Refused(400, "INVALID_LOGIN_CREDENTIALS")
+                    raise Refused(400, "INVALID_LOGIN_CREDENTIALS" if self.protection else
+                                  "INVALID_PASSWORD" if u else "EMAIL_NOT_FOUND")
                 if u["disabled"]:
                     raise Refused(400, "USER_DISABLED")
                 tokens = [secrets.token_urlsafe(32), secrets.token_urlsafe(32)]
@@ -207,6 +221,8 @@ class Identity:
                 return {"localId": u["localId"], "email": u["email"], "idToken": tokens[0], "refreshToken": tokens[1],
                         "expiresIn": "3600", "registered": True}
             case "accounts:sendOobCode" if body.get("requestType") == "PASSWORD_RESET":
+                if not u and not self.protection:
+                    raise Refused(400, "EMAIL_NOT_FOUND")
                 if u and not u["disabled"] and project == PROJECT:
                     self.sent.append({"email": u["email"], "locale": headers.get("X-Firebase-Locale"), "used": False})
                 return {"email": email}

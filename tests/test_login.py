@@ -533,6 +533,22 @@ def test_the_sixth_wrong_password_in_a_row_is_refused_unasked_for_a_quarter_of_a
     assert guess.login(EMAIL, password) == 200
 
 
+def test_the_email_that_sets_a_password_is_held_back_per_email_and_address_and_per_address(world, google):
+    google.add(EMAIL, fresh())
+    anyone = Client(world.server_address[1])
+    assert [anyone("POST", "/api/reset", {"email": EMAIL})[0] for _ in range(identity.RESETS + 1)] == \
+        [202] * identity.RESETS + [429]
+    assert len(google.sent) == identity.RESETS                             # the one held back asked no one
+    sessions = world.sessions
+    sessions.reset(EMAIL, "203.0.113.9")                                    # the email's owner, from elsewhere
+    assert len(google.sent) == identity.RESETS + 1
+    for i in range(identity.RESETS_FROM):
+        sessions.reset(f"n{i}@example.com", "203.0.113.7")
+    with pytest.raises(identity.Throttled):
+        sessions.reset("ny@example.com", "203.0.113.7")
+    assert len([c for c in google.calls if c.endswith("sendOobCode")]) == identity.RESETS + 1 + identity.RESETS_FROM
+
+
 def test_google_holding_back_a_person_s_tries_is_said_as_ours(world, google, monkeypatch):
     _, password = logged_in(world)
 

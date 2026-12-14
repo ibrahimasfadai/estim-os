@@ -94,8 +94,10 @@ password is wrong for them.
 `POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
 link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
 page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
-202 whether the email has an account or not, so it tells no one which emails have one, and Google limits how often it is
-sent.
+202 whether the email has an account or not, so it tells no one which emails have one. It is held back as a log-in is,
+each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429
+and Google is not asked, so no one floods a mailbox or spends the project's emails from one address. Google's own limit
+holds beyond that.
 
 A session is a random token in the cookie `estim_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` unless the
 request is addressed to `localhost` or `127.0.0.1`. Behind the proxy the cookie is `__Host-estim_session`, always
@@ -112,7 +114,9 @@ the others do not.
 `estim.db` keeps only what cannot log anyone in: the table `logins` holds the sha256 of each session's token, the
 account's id and email, when Google last revoked its tokens as of the log-in, its end and when Google last confirmed
 it. No password and no token of Google's is stored or written to a log. The tables `accounts`, `links` and `sessions`
-of the server before Google's accounts are no longer read or written; a database that has them keeps them as they are.
+of the server before Google's accounts are no longer read or written, and no code deletes them, as no data on the live
+server is deleted here: a database that has them keeps them as they are, `accounts` with the scrypt hash of each old
+password, and every backup copies them (see Backup). Dropping them is the owner's decision.
 
 `ROUTES` in `serve.py` is the one table of routes, and every request goes through one gate: without a session, every
 route answers 401, whatever the method or path, but the three in `OPEN`, which a browser that is not logged in needs:
@@ -270,11 +274,11 @@ always a whole, checked backup. A copy that fails the check is deleted. It never
   backup and made again keeps its new changes.
 - Changes made after the backup are gone from `estim.db`; they are in the replaced database.
 
-On the server a backup is made every day and before each deploy, and sent to a bucket that only the owner reaches,
-since a backup holds the firm's changes; the server may add a file there and do
-nothing else. Each is deleted after 30 days, there and on the server, which is how long a removed project's changes
-outlive it in a backup (README, Deploy). A restore onto a copy is tried by `tests/test_backup.py` and by the rehearsal
-of the deploy.
+On the server a backup is made every day and before each deploy, and sent to a bucket that only the owner reaches, since
+a backup holds the firm's changes, and from a database made before Google's accounts the old tables with the scrypt
+hashes of the old passwords; the server may add a file there and do nothing else. Each is deleted after 30 days, there
+and on the server, which is how long a removed project's changes outlive it in a backup (README, Deploy). A restore onto
+a copy is tried by `tests/test_backup.py` and by the rehearsal of the deploy.
 
 ## Limits
 

@@ -27,6 +27,8 @@ MIN_PASSWORD = 8
 MAX_EMAIL = 254
 # wrong passwords for one email from one address, and from one address, within WINDOW before a try is refused unasked
 TRIES, TRIES_FROM, WINDOW = 5, 20, 15 * 60
+# the same for asking Google for the email that sets a password, each asking counted
+RESETS, RESETS_FROM = 3, 10
 TIMEOUT = 10
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS logins (token TEXT PRIMARY KEY, uid TEXT NOT NULL, email TEXT NOT NULL,
@@ -171,13 +173,7 @@ class Sessions:
         if len(email) > MAX_EMAIL:
             raise ValueError(f"an email has at most {MAX_EMAIL} characters")
         keys = {("email", email, addr): TRIES, ("addr", addr): TRIES_FROM}
-        with self.lock:
-            now = time.monotonic()
-            self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
-            if any(len(self.failed.get(k, [])) >= most for k, most in keys.items()):
-                raise Throttled
-            for k in keys:
-                self.failed.setdefault(k, []).append(now)
+        now = self.tried(keys)
         try:
             account = self.check_in(email, password)
         except (Said, Unreachable):
@@ -195,6 +191,18 @@ class Sessions:
                 digest(token), account["localId"], person["email"], int(account.get("validSince") or 0),
                 int(time.time()) + SESSION_TTL, int(time.time())))
         return token, person
+
+    def tried(self, keys: dict) -> float:
+        """Counts a try now under each key, and gives its time. Raises Throttled, counting nothing, when a key already
+        holds its most within WINDOW."""
+        with self.lock:
+            now = time.monotonic()
+            self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
+            if any(len(self.failed.get(k, [])) >= most for k, most in keys.items()):
+                raise Throttled
+            for k in keys:
+                self.failed.setdefault(k, []).append(now)
+        return now
 
     def untry(self, keys: dict, now: float) -> None:
         with self.lock:
@@ -223,20 +231,29 @@ class Sessions:
             raise Blocked
         return account
 
-    def reset(self, email: str) -> None:
+    def reset(self, email: str, addr: str) -> None:
         """Google sends a link that sets a new password to the email, if it has an account; the answer is the same if
-        not, so no one learns which emails have one. Raises ValueError for what is no email, Throttled when Google holds
-        requests back, Said and Unreachable."""
-        email = email.strip().lower()
+        not, so no one learns which emails have one. Raises ValueError for what is no email, Throttled, with Google not
+        asked, when the email was asked for RESETS times from this address within WINDOW or the address RESETS_FROM
+        times for any email, so no one floods a mailbox or spends the project's emails from one address, and Throttled
+        when Google holds requests back; Said and Unreachable, which are not counted."""
+        email, addr = email.strip().lower(), counted(addr)
         if "@" not in email or len(email) > MAX_EMAIL:
             raise ValueError("an email address has an @ and at most 254 characters")
+        keys = {("reset", email, addr): RESETS, ("reset from", addr): RESETS_FROM}
+        now = self.tried(keys)
         try:
             self.google.send_reset(email)
         except Said as e:
+            if str(e) == "EMAIL_NOT_FOUND":
+                return
             if str(e) == "TOO_MANY_ATTEMPTS_TRY_LATER":
                 raise Throttled from None
-            if str(e) != "EMAIL_NOT_FOUND":
-                raise
+            self.untry(keys, now)
+            raise
+        except Unreachable:
+            self.untry(keys, now)
+            raise
 
     def session(self, token: str | None) -> dict | None:
         """The person whose session the token is, or None when it is none, past its end, or Google says its account is

@@ -192,11 +192,11 @@ class Handler(BaseHTTPRequestHandler):
     def reset(self):
         try:
             email, = self.fields("email")
-            self.server.sessions.reset(email)
+            self.server.sessions.reset(email, self.address())
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
-            return self.reply(429, {"error": "Google holds requests back; wait a while"})
+            return self.reply(429, {"error": "too many requests for the email; wait a quarter of an hour"})
         except (Said, Unreachable) as e:
             return self.google(e)
         except ValueError as e:

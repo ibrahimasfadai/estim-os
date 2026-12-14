@@ -48,7 +48,7 @@ const SAID: Record<number, string> = {
 }
 const ASKED: Record<number, string> = {
   400: 'Skriv hela e-postadressen.',
-  429: 'Google har fått för många förfrågningar. Vänta en stund och försök igen.',
+  429: 'För många förfrågningar om mejlet. Vänta en kvart och försök igen.',
   502: 'Google tog inte emot förfrågan. Säg till den som gav dig kontot.',
   503: 'Googles inloggning svarar inte just nu, så inget mejl skickades. Försök igen om en stund.',
 }

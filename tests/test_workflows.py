@@ -7,12 +7,18 @@ pull_request_target are line for line the shape written here, so a change to wha
 test too; and a pull request's head is checked out only into a folder of its own, without the token. The review puts
 only Claude's line comments on a pull request; its last step writes the review of the head into the job's summary and
 is red without one. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made
-here."""
+here. The nightly is the shape written here too, as it runs Claude with a secret and holds the address of the app; its
+plain steps (.github/scripts/nightly.py) are tested with mutmut on a part made here and an app on this machine with a
+certificate made here, and the probe never names the host."""
+import datetime
 import http.server
 import importlib.util
 import json
 import re
+import socket
+import ssl
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -91,7 +97,9 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # The review, the deploy, and each workflow that starts on pull_request_target, as it must be. Comments are left out of
 # the comparison, and a prompt is compared by the expressions it holds, so its words can change without a change here.
 # The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
-# Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone.
+# Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone. The nightly runs on
+# main by schedule and by hand only; its first job reads, its session has no shell and no gh and writes one file, the
+# address reaches only the probe, and only the second job writes, to the one issue.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -181,6 +189,98 @@ jobs:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
           ZONE: ${{ secrets.DEPLOY_ZONE }}
+""", "nightly.yml": """
+name: nightly
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      issues: read    # the standing issue's text
+    outputs:
+      body: ${{ steps.body.outputs.body }}
+    env:
+      ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+      ESTIM_DATA: /tmp/estim-data-empty    # as in check.yml: no private data and no key here
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020    # v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
+      - run: ./setup
+      - id: last
+        name: the standing issue as it stood, and tonight's part
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: python3 .github/scripts/nightly.py last
+      - id: probe
+        name: the web address from outside
+        continue-on-error: true
+        env:
+          PROBE_HOST: ${{ secrets.PROBE_HOST }}
+        run: python3 .github/scripts/nightly.py probe
+      - id: mutate
+        name: faults planted in tonight's part, and the ones no test caught
+        continue-on-error: true
+        timeout-minutes: 240    # so Claude and the issue still have their time in the job's
+        env:
+          PART: ${{ steps.last.outputs.part }}
+        run: .venv/bin/python .github/scripts/nightly.py mutate
+      - name: Claude reads each fault no test caught
+        if: always() && steps.mutate.outcome == 'success'
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
+        timeout-minutes: 30
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}    # read only; with it the action does not ask the Claude app
+          claude_args: >-
+            --allowedTools "Edit(/${{ github.workspace }}/nightly/nightly.md)"
+            --disallowedTools "Agent,Task,Bash,WebFetch,WebSearch"
+            --model opus
+          allowed_bots: "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, and no other bot
+          prompt: ${{ github.workspace }}
+      - id: body
+        name: the issue's new text, none when mutmut ran and Claude wrote nothing
+        if: always() && steps.last.outcome == 'success'
+        env:
+          PART: ${{ steps.last.outputs.part }}
+        run: python3 .github/scripts/nightly.py issue
+      - name: red when mutmut did not run to the end or the web address did not answer as it should
+        if: always()
+        env:
+          MUTATE: ${{ steps.mutate.outcome }}
+          PROBE: ${{ steps.probe.outcome }}
+        run: |
+          [ "$MUTATE" = success ] || { echo "::error::mutmut did not run to the end"; exit 1; }
+          [ "$PROBE" = success ] || { echo "::error::the web address did not answer as it should"; exit 1; }
+  issue:
+    needs: check
+    if: always() && needs.check.outputs.body != ''
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+          BODY: ${{ needs.check.outputs.body }}
+        run: printf '%s\\n' "$BODY" | gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -
 """}
 
 
@@ -202,7 +302,7 @@ def shape(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
-def test_the_review_the_deploy_and_a_workflow_on_pull_request_target_are_the_shape_written_here(flow):
+def test_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_request_target_are_the_shape_written_here(flow):
     """They run with the secrets and a token that writes, on what a pull request brings, or with Google's token for the
     server: a step that runs the head's code, a wider permission, a secret in another step or the prompt, another
     model, another trigger, two deploys at once, or a private value written into the file is a change made here too."""
@@ -338,3 +438,286 @@ def test_the_gateways_own_refusal_is_never_asked_again(gateway):
     with pytest.raises(SystemExit, match="HTTP 429"):
         discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
     assert len(seen) == 1
+
+
+NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
+spec = importlib.util.spec_from_file_location("nightly", ROOT / ".github" / "scripts" / "nightly.py")
+assert spec and spec.loader
+nightly = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nightly)
+RUN = "https://github.com/o/r/actions/runs/1"
+PROBED = "- front page: 200 (want 200)"
+
+
+def remembered(**dates: str) -> str:
+    covered = {p: {"date": d, "mutants": 10, "not_caught": 2, "real": 1} for p, d in dates.items()}
+    return f"<!-- nightly-state {json.dumps(covered)} -->"
+
+
+def test_tonight_is_the_part_covered_longest_ago_in_the_owners_order():
+    assert nightly.tonight("") == "pipeline"
+    assert nightly.tonight(remembered(pipeline="2026-12-14")) == "eval"
+    assert nightly.tonight(remembered(pipeline="2026-12-15", eval="2026-12-16", api="2026-12-17",
+                                      ai_gateway="2026-12-14")) == "ai_gateway"
+    assert nightly.tonight(remembered(pipeline="2026-12-15", eval="2026-12-15", api="2026-12-14",
+                                      ai_gateway="2026-12-14")) == "api"
+
+
+def test_the_last_step_asks_github_for_the_issue_alone_and_never_its_comments(tmp_path, monkeypatch):
+    """Anyone can comment on the public issue; the session reads only what the owner or the agents' app wrote."""
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    issue = {"user": {"login": "owner"}, "body": remembered(pipeline="2026-12-14")}
+    gh.write_text(f"#!/bin/bash\necho \"$@\" >> {tmp_path}/asked\necho '{json.dumps(issue)}'\n")
+    gh.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    for name, value in {"PATH": f"{gh.parent}:/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "ISSUE": "7",
+                        "OWNER": "owner", "GITHUB_OUTPUT": str(tmp_path / "out")}.items():
+        monkeypatch.setenv(name, value)
+    nightly.main("last")
+    assert (tmp_path / "asked").read_text() == "api repos/o/r/issues/7\n"
+    assert (tmp_path / "nightly" / "issue.md").read_text() == issue["body"]
+    assert (tmp_path / "out").read_text() == "part=eval\n"
+
+
+@pytest.mark.parametrize("issue, read", [
+    ({"user": {"login": "owner"}, "body": "as it stood"}, True),
+    ({"user": {"login": "estim-os-agent[bot]"}, "body": "as it stood"}, True),
+    ({"user": {"login": "stranger"}, "body": "as it stood"}, False),
+    ({"user": {"login": "owner"}, "body": "as it stood", "pull_request": {}}, False),
+], ids=["the-owners", "the-agents-apps", "a-strangers", "a-pull-request"])
+def test_the_standing_issue_is_read_only_when_the_owner_or_the_agents_app_opened_it(issue, read):
+    if read:
+        assert nightly.issue_text(issue, "owner") == "as it stood"
+    else:
+        with pytest.raises(SystemExit, match="not opened by the owner"):
+            nightly.issue_text(issue, "owner")
+
+
+def test_the_issue_takes_claudes_section_for_tonights_part_and_keeps_every_other_as_it_stood():
+    first = nightly.body("", "pipeline", "Real gaps: 2 of 5\n- pipeline/read.py:10", {"killed": 20, "survived": 4,
+                         "no tests": 1}, PROBED, RUN, datetime.date(2026, 12, 14))
+    second = nightly.body(first, "eval", "Real gaps: 0 of 1\n", {"killed": 9, "survived": 1}, PROBED, RUN,
+                          datetime.date(2026, 12, 15))
+    assert nightly.section(second, "pipeline") == ("### `pipeline/`, 14 Dec 2026\n\nReal gaps: 2 of 5\n"
+                                                   "- pipeline/read.py:10\n")
+    assert nightly.section(second, "eval") == "### `eval/`, 15 Dec 2026\n\nReal gaps: 0 of 1\n"
+    assert nightly.state(second) == {
+        "pipeline": {"date": "2026-12-14", "mutants": 25, "not_caught": 5, "real": 2},
+        "eval": {"date": "2026-12-15", "mutants": 10, "not_caught": 1, "real": 0}}
+    assert "| `pipeline/` | 2026-12-14 | 25 | 5 | 2 |" in second and "| `api/` | never | | | |" in second
+    assert f"**The nightly check, 15 Dec 2026** ([its run]({RUN}))" in second and PROBED in second
+    assert nightly.tonight(second) == "api"
+    long = nightly.body(second, "api", "It wrote no count.\n" + "- api/x.py:1 a line of forty characters.\n" * 400,
+                        {"survived": 3}, PROBED, RUN, datetime.date(2026, 12, 16))
+    assert "| `api/` | 2026-12-16 | 3 | 3 | ? |" in long
+    assert len(nightly.section(long, "api")) < nightly.HOLDS + 100 and "(Cut here: the issue holds no more.)" in long
+    unfinished = nightly.body(second, "api", "", None, PROBED, RUN, datetime.date(2026, 12, 16))
+    assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, "api") is None
+    assert "mutmut did not run to the end in `api/`" in unfinished and nightly.tonight(unfinished) == "api"
+
+
+@pytest.mark.parametrize("mutmut_ran, wrote, red", [
+    (True, "Real gaps: 0 of 0\n", False),
+    (True, None, True),
+    (True, " \n", True),
+    (False, None, False),
+], ids=["claude-wrote", "claude-wrote-no-file", "claude-wrote-an-empty-file", "mutmut-did-not-run"])
+def test_the_issues_text_is_made_and_the_step_is_red_when_mutmut_ran_and_claude_wrote_nothing(
+        tmp_path, monkeypatch, mutmut_ran, wrote, red):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "nightly").mkdir()
+    (tmp_path / "nightly" / "issue.md").write_text(remembered(pipeline="2026-12-14"))
+    (tmp_path / "nightly" / "probe.md").write_text(PROBED + "\n")
+    if mutmut_ran:
+        (tmp_path / "nightly" / "counts.json").write_text('{"killed": 3}')
+    if wrote is not None:
+        (tmp_path / "nightly" / "nightly.md").write_text(wrote)
+    out = tmp_path / "out"
+    for name, value in {"GITHUB_OUTPUT": str(out), "PART": "eval", "GITHUB_SERVER_URL": "https://github.com",
+                        "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}.items():
+        monkeypatch.setenv(name, value)
+    if red:
+        with pytest.raises(SystemExit, match="Claude wrote nothing"):
+            nightly.main("issue")
+        assert not out.exists()
+        return
+    nightly.main("issue")
+    end = re.fullmatch(r"body<<(\w{32})\n(.*)\n\1\n", out.read_text(), re.S)
+    assert end and PROBED in end[2] and ("Real gaps: 0 of 0" in end[2]) is mutmut_ran
+
+
+def final_step(text: str) -> str:
+    """The shell of the nightly's step that makes the job red."""
+    [red] = [r for r in runs(text) if "$MUTATE" in r]
+    assert text.index("claude-code-action@") < text.index("nightly.py issue") < text.index(red)
+    return re.sub(r"^\|\n", "", red)
+
+
+@pytest.mark.parametrize("mutate, probe, red", [
+    ("success", "success", False),
+    ("failure", "success", True),
+    ("success", "failure", True),
+    ("skipped", "success", True),
+], ids=["both-ran", "mutmut-failed", "the-probe-failed", "mutmut-did-not-start"])
+def test_the_nightly_is_red_when_mutmut_did_not_run_to_the_end_or_the_probe_failed(mutate, probe, red):
+    env = {"PATH": "/usr/bin:/bin", "MUTATE": mutate, "PROBE": probe}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+    done = subprocess.run([*shell, final_step(NIGHTLY.read_text())], env=env, capture_output=True, text=True)
+    assert (done.returncode != 0) is red
+
+
+def test_the_issue_job_only_puts_the_text_into_the_issue(tmp_path):
+    """The text is Claude's and the server's words, so it reaches the shell only as an environment variable."""
+    [run] = runs(jobs(NIGHTLY.read_text())["issue"])
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f'#!/bin/bash\necho "$@" > {tmp_path}/args\ncat > {tmp_path}/stdin\n')
+    gh.chmod(0o755)
+    text = "Real gaps: 1 of 2\n$(touch made) `touch made`\n"
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "GH_TOKEN": "not-a-token", "ISSUE": "7", "BODY": text,
+           "GITHUB_REPOSITORY": "o/r"}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+    subprocess.run([*shell, run], cwd=tmp_path, env=env, check=True)
+    assert (tmp_path / "args").read_text() == "issue edit 7 --repo o/r --body-file -\n"
+    assert (tmp_path / "stdin").read_text() == text + "\n" and not (tmp_path / "made").exists()
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    """The app on this machine as the probe saw it from outside on 14 Dec 2026: TLS with a certificate made here, a
+    refusal without a session, and plain http that sends to https. A test changes `answers` or the certificate's days
+    and calls `start`."""
+    answers = {"/": (200, ""), "/api/projects": (401, ""), "plain /": (308, "https://localhost/")}
+    servers = []
+
+    class App(http.server.BaseHTTPRequestHandler):
+        asked = ""
+
+        def do_GET(self):
+            status, location = answers[self.asked + self.path]
+            self.send_response(status)
+            if location:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    class Plain(App):
+        asked = "plain "
+
+    def start(days: int = 90) -> tuple[int, int]:
+        cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
+                        "-days", str(days), "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                       check=True, capture_output=True)
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert))    # the probe's default context trusts it
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        for handler in (App, Plain):
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            if handler is App:
+                server.socket = tls.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            servers.append(server)
+        return servers[0].server_port, servers[1].server_port
+
+    yield answers, start
+    for server in servers:
+        server.shutdown()
+
+
+def test_the_probe_sees_the_app_as_it_was_on_14_december(site):
+    _, start = site
+    https, plain = start()
+    assert nightly.probe("localhost", https, plain) == [
+        ("front page: 200 (want 200)", True), ("certificate: 89 days left (want at least 10)", True),
+        ("without a session: 401 (want 401)", True), ("plain http: 308 to https (want 308 to https)", True)]
+
+
+@pytest.mark.parametrize("change, days, failed", [
+    ({"/": (502, "")}, 90, "front page: 502 (want 200)"),
+    ({}, 5, "certificate: 4 days left (want at least 10)"),
+    ({"/api/projects": (200, "")}, 90, "without a session: 200 (want 401)"),
+    ({"plain /": (200, "")}, 90, "plain http: 200 (want 308 to https)"),
+    ({"plain /": (308, "http://localhost/")}, 90, "plain http: 308 (want 308 to https)"),
+    ({"plain /": (308, "https://elsewhere.example/")}, 90, "plain http: 308 (want 308 to https)"),
+    ({"plain /": (301, "https://localhost/")}, 90, "plain http: 301 to https (want 308 to https)"),
+], ids=["front-page-down", "certificate-near-its-end", "open-without-a-session", "no-redirect", "redirect-to-http",
+        "redirect-elsewhere", "another-redirect"])
+def test_the_probe_fails_when_the_app_answers_otherwise_and_never_names_the_host(site, change, days, failed):
+    answers, start = site
+    answers.update(change)
+    https, plain = start(days)
+    lines = nightly.probe("localhost", https, plain)
+    assert [line for line, ok in lines if not ok] == [failed]
+    assert not [line for line, _ in lines if "localhost" in line or str(https) in line]
+
+
+def test_an_address_that_does_not_answer_fails_every_check_by_the_errors_name_alone():
+    closed = []
+    for _ in range(2):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            closed.append(free.getsockname()[1])
+    lines = nightly.probe("localhost", *closed, timeout=5)
+    assert lines == [("front page: no answer (ConnectionRefusedError)", False),
+                     ("certificate: not read, as the front page did not answer", False),
+                     ("without a session: no answer (ConnectionRefusedError)", False),
+                     ("plain http: no answer (ConnectionRefusedError)", False)]
+
+
+def test_the_probe_step_asks_twice_and_says_only_the_lines(tmp_path, monkeypatch, capsys):
+    asked = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PROBE_HOST", "app.example")
+    monkeypatch.setattr(nightly.time, "sleep", lambda _: None)
+    monkeypatch.setattr(nightly, "probe", lambda host: asked.append(host) or [("front page: 502 (want 200)", False)])
+    with pytest.raises(SystemExit) as stop:
+        nightly.main("probe")
+    said = capsys.readouterr().out
+    assert asked == ["app.example", "app.example"] and said == "- front page: 502 (want 200) FAILED\n"
+    assert (tmp_path / "nightly" / "probe.md").read_text() == said and "app.example" not in str(stop.value)
+
+
+def test_the_mutate_step_lists_the_fault_no_test_caught_by_its_line_and_change(tmp_path):
+    """mutmut on a part of one function whose test never asks at the boundary: both faults there survive."""
+    (tmp_path / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n'
+                                             'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n')
+    (tmp_path / "pipeline").mkdir()
+    (tmp_path / "pipeline" / "__init__.py").write_text("")
+    (tmp_path / "pipeline" / "grade.py").write_text(
+        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n')
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_grade.py").write_text(
+        'from pipeline.grade import grade\n\n\ndef test_grade():\n    assert grade(80) == "pass"\n'
+        '    assert grade(10) == "fail"\n')
+    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "PART": "pipeline", "HOME": str(tmp_path)}
+    subprocess.run([sys.executable, ROOT / ".github" / "scripts" / "nightly.py", "mutate"], cwd=tmp_path, env=env,
+                   check=True, capture_output=True)
+    assert json.loads((tmp_path / "nightly" / "counts.json").read_text()) == {"killed": 4, "survived": 2}
+    assert (tmp_path / "nightly" / "survivors.md").read_text() == LISTED
+
+
+LISTED = """# pipeline/: 6 faults planted, 2 not caught
+
+## pipeline/grade.py:2 (survived; pipeline.grade.x_grade__mutmut_1)
+
+Tests that ran it: tests/test_grade.py::test_grade
+
+```diff
+-    if score >= 50:
++    if score > 50:
+```
+
+## pipeline/grade.py:2 (survived; pipeline.grade.x_grade__mutmut_2)
+
+Tests that ran it: tests/test_grade.py::test_grade
+
+```diff
+-    if score >= 50:
++    if score >= 51:
+```
+"""

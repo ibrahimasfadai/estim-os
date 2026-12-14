@@ -1,11 +1,12 @@
-"""A stand-in for gcloud, and for curl to Google's log-in service, which tests/test_deploy.py puts first on the PATH of
-a real run of deploy/golive.sh. It keeps a project in $STANDIN/project.json, notes the words of each call in
-$STANDIN/calls.jsonl, the input of each secret it makes in $STANDIN/secret-<name>, and each state of the log-in's config
-in $STANDIN/auth.jsonl; only a call that changes the project writes it, as two calls of a pipeline run at once.
-Like Google, it refuses a machine in a zone without its disk, a second disk or machine of the same name in a zone, and
-SSH to a zone the machine is not in, and a machine create stamps lastAttachTimestamp on the disk it names even when it
-is refused, as one refused for a full zone did on 13 Dec 2026. Its list of disks also holds estim-data-old in zone a,
-stamped and labelled. The project:
+"""A stand-in for gcloud, and for curl to Google's log-in service, to IAP and to GitHub's API, which
+tests/test_deploy.py puts first on the PATH of a real run of deploy/golive.sh. It keeps a project in
+$STANDIN/project.json, notes the words of each call in $STANDIN/calls.jsonl, the input of each secret it makes in
+$STANDIN/secret-<name>, and each state of the log-in's config in $STANDIN/auth.jsonl; only a call that changes the
+project writes it, as two calls of a pipeline run at once. Like Google, it refuses a machine in a zone without its
+disk, a second disk or machine of the same name in a zone, SSH to a zone the machine is not in, a grant that names an
+account, a role or a machine that is not there, and a policy of IAP's that another change came before; and a machine
+create stamps lastAttachTimestamp on the disk it names even when it is refused, as one refused for a full zone did on
+13 Dec 2026. Its list of disks also holds estim-data-old in zone a, stamped and labelled. The project:
 
 made      the identity, bucket, secret, network, rules, address and snapshot schedule are there
 disks     {zone: the disk estim-data in that zone, as {"policies": [...], "stamped": bool, "labels": {...}}}
@@ -19,7 +20,13 @@ key       the string of the API key estim-login, which its create writes on stde
 keyerror  an error the create of the API key fails with, or null
 access    the access token of the one who runs it
 auth      the log-in's config as Admin v2 gives it, or null while Identity Platform is not on
-browser   the API key Identity Platform makes for the web, in the config it gives"""
+browser   the API key Identity Platform makes for the web, in the config it gives
+number    the project's number
+github    the id GitHub gives the repository example/estim-os
+deploy    what the deploy from GitHub has: the pool github and the account estim-deploy (true or false), the custom
+          role estimDeploy as its permissions or null, and the provider estim-os-main as its issuer, mapping and
+          condition or null
+iap       {zone: the IAM policy of IAP's tunnel to the machine estim in that zone}"""
 import json
 import os
 import sys
@@ -60,8 +67,33 @@ def at(config: dict, path: str) -> tuple[dict, str]:
     return config, name
 
 
+IAP = "https://iap.googleapis.com/v1/projects/{number}/iap_tunnel/zones/{zone}/instances/estim:"
+
+
+def github(url: str, project: dict) -> int:
+    """curl -fsSL to GitHub's API for the repository: its id, as GitHub gives it."""
+    if url != "https://api.github.com/repos/example/estim-os" or project["github"] is None:
+        print("curl: (22) The requested URL returned error: 404", file=sys.stderr)
+        return 22
+    print(json.dumps({"id": project["github"], "full_name": "example/estim-os", "private": False}))
+    return 0
+
+
+def tunnel(project: dict, zone: str, method: str, body: str) -> dict | None:
+    """IAP's getIamPolicy and setIamPolicy of the tunnel to the machine; None when it refuses the policy given."""
+    policy = project["iap"].get(zone, {"version": 1, "etag": "ACAB"})
+    if method == "getIamPolicy":
+        return policy
+    given = json.loads(body)["policy"]
+    if given.get("etag") != policy["etag"]:
+        return None
+    project["iap"][zone] = given | {"etag": f"BwY{len(json.dumps(given))}"}
+    return project["iap"][zone]
+
+
 def curl(args: list[str], project: dict, path: Path) -> int:
-    """curl -X <method> -H @- <url> [--data-binary <body>] to Admin v2 of Identity Platform, the headers on stdin."""
+    """curl -X <method> -H @- <url> [--data-binary <body>] to Admin v2 of Identity Platform or to IAP, the headers on
+    stdin; or curl -fsSL <url> to GitHub's API."""
     method, url, body, headers = "GET", "", None, ""
     words = iter(args)
     for w in words:
@@ -73,6 +105,8 @@ def curl(args: list[str], project: dict, path: Path) -> int:
             body = next(words)
         elif not w.startswith("-"):
             url = w
+    if url.startswith("https://api.github.com/"):
+        return github(url, project)
     assert headers == "@-", "the headers come on stdin"
     sent = dict(line.split(": ", 1) for line in sys.stdin.read().splitlines() if line)
     if sent.get("Authorization") != f"Bearer {project['access']}":
@@ -81,6 +115,15 @@ def curl(args: list[str], project: dict, path: Path) -> int:
         return refused(403, "The identitytoolkit.googleapis.com API requires a quota project, which is not set.")
     auth = project["auth"]
     route, _, query = url.removeprefix(SERVICE).partition("?")
+    zone = next((z for z in project["machines"] if url.startswith(IAP.format(number=project["number"], zone=z))), None)
+    if method == "POST" and zone and url.endswith(("getIamPolicy", "setIamPolicy")):
+        policy = tunnel(project, zone, url.rpartition(":")[2], body or "{}")
+        if policy is None:
+            return refused(409, "There were concurrent policy changes.")
+        path.write_text(json.dumps(project))
+        return answer(200, policy)
+    if url.startswith("https://iap.googleapis.com/"):
+        return refused(404, f"No {method} {url}")
     if (method, route) == ("POST", "/v2/projects/PROJECT/identityPlatform:initializeAuth"):
         if body != "":
             return refused(400, "The request body must be empty.")
@@ -139,6 +182,15 @@ def value(fmt: str, disk: dict) -> str:
     return "\t".join(fields.get(f, "") for f in fmt.removeprefix("value(").removesuffix(")").split(","))
 
 
+def named(name: str, opts: dict[str, str], project: dict) -> bool:
+    """Whether what a grant to or on the deploy account names is there; Google refuses one that names what is not."""
+    deploy = project["deploy"]
+    if "estim-deploy@" not in name + opts["member"]:
+        return True
+    return (deploy["account"] and (name != "estim" or opts.get("zone") in project["machines"])
+            and (deploy["role"] is not None or not opts["role"].startswith("projects/")))
+
+
 def main(args: list[str]) -> int:
     with (HERE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps(args) + "\n")
@@ -149,7 +201,7 @@ def main(args: list[str]) -> int:
     words = [a for a in args if not a.startswith("--")]
     opts = pairs([a.removeprefix("--") for a in args if a.startswith("--")])
     zone = opts.get("zone", "")
-    disks, machines = project["disks"], project["machines"]
+    disks, machines, deploy = project["disks"], project["machines"], project["deploy"]
     match words:
         case ["run", "services", "describe", "ai-gateway"] if opts["format"] == "json":
             env = [{"name": "OTHER", "value": "x"}, {"name": "AI_GATEWAY_TOKEN", "value": project["token"]}]
@@ -210,6 +262,35 @@ def main(args: list[str]) -> int:
             path.write_text(json.dumps(project))
         case ["compute", "ssh" | "scp", *_]:
             return 0 if zone in machines else missing(f"zones/{zone}/instances/estim")
+        case ["projects", "describe", "PROJECT"] if opts["format"] == "value(projectNumber)":
+            print(project["number"])
+        case ["iam", "workload-identity-pools", "describe", "github"]:
+            return 0 if deploy["pool"] else missing("locations/global/workloadIdentityPools/github")
+        case ["iam", "workload-identity-pools", "create", "github"]:
+            deploy["pool"] = True
+            path.write_text(json.dumps(project))
+        case ["iam", "workload-identity-pools", "providers", "describe", "estim-os-main"]:
+            return 0 if deploy["provider"] else missing("workloadIdentityPools/github/providers/estim-os-main")
+        case ["iam", "workload-identity-pools", "providers", "create-oidc" | "update-oidc" as how, "estim-os-main"]:
+            if not deploy["pool"] or (how == "create-oidc") == bool(deploy["provider"]):
+                return fail(f"ERROR: (gcloud.iam.workload-identity-pools.providers.{how}) refused")
+            given = {"issuer": opts.get("issuer-uri"), "mapping": opts.get("attribute-mapping"),
+                     "condition": opts.get("attribute-condition")}
+            deploy["provider"] = (deploy["provider"] or {}) | {k: v for k, v in given.items() if v is not None}
+            path.write_text(json.dumps(project))
+        case ["iam", "service-accounts", "describe", "estim-deploy@PROJECT.iam.gserviceaccount.com"]:
+            return 0 if deploy["account"] else missing("serviceAccounts/estim-deploy@PROJECT.iam.gserviceaccount.com")
+        case ["iam", "service-accounts", "create", "estim-deploy"]:
+            deploy["account"] = True
+            path.write_text(json.dumps(project))
+        case ["iam", "roles", "describe", "estimDeploy"]:
+            return 0 if deploy["role"] is not None else missing("roles/estimDeploy")
+        case ["iam", "roles", "create", "estimDeploy"]:
+            deploy["role"] = opts["permissions"].split(",")
+            path.write_text(json.dumps(project))
+        case [*_, "add-iam-policy-binding", name] if not named(name, opts, project):
+            return fail(f"ERROR: (gcloud.add-iam-policy-binding) INVALID_ARGUMENT: {name}, {opts['member']} or "
+                        f"{opts['role']} does not exist")
         case [*_, "describe", _]:
             return 0 if project["made"] else missing(words[-1])
         case _:

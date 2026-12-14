@@ -15,10 +15,11 @@ estimator's changes. The app shows the result and every source.
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
-| `deploy/` | puts the app on its own machine in Google Cloud behind https, see Deploy |
+| `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `.github/workflows/check.yml` | the check on every pull request |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
+| `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 
@@ -154,11 +155,33 @@ once) and the secret `identity-api-key`, read the accounts and the log-in's sett
 kept in `identity-api-key`; the log-in's settings (below); that bucket, in the EU, private, each file deleted after 30
 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
 `35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
-the machine `estim`. Then it runs `deploy/machine.sh` on the machine, which installs the commit it is run from, and
-prints the address and the machine's zone. Point the host name at it with an A record; once the name resolves, Caddy
-gets the certificate. Run it again from a newer clone to move the machine to that commit. It backs up first, and while
-a reading runs it changes nothing and says so. It stops the server only to move the code, so a failure there, such as a
-download in `./setup`, leaves the server stopped until it is run again.
+the machine `estim`; and the deploy account `estim-deploy` with its log-in from GitHub (below). Then it runs
+`deploy/machine.sh` on the machine, which installs the commit it is run from and keeps the host, the repository, the
+bucket and the AI gateway's address in `/etc/estim/deploy`. It prints the address, the machine's zone and the four
+Actions secrets of the deploy as `gh secret set` lines; none is a key. Set them as an admin of the repository. Point
+the host name at the address with an A record; once the name resolves, Caddy gets the certificate.
+
+From then on each merge to `main` puts its commit on the server, and nobody opens Cloud Shell for it:
+`.github/workflows/deploy.yml` runs `deploy/ship.sh`, which runs `deploy/machine.sh <commit>` on the machine as the
+deploy account. The check is not run again: `main` takes a commit only through a pull request whose check passed. A
+deploy backs up first. While a reading runs it changes nothing, and its run is red and says so; once the reading has
+ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**), which deploys `main` as it is. It
+stops the server only to move the code, so a failure there, such as a download in `./setup`, leaves the server stopped
+until the next deploy. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so
+an older commit never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the
+account out of it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
+
+GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
+a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition
+on the provider `estim-os-main` of the pool `github`. It names the repository by its id, which stays when the
+repository is renamed or moves to another owner, as its secrets do. The account may log in to the machine `estim` as
+root through IAP, granted on that machine, act as `estim-server`, which a log-in to a machine with that identity needs,
+and read the project's settings, the one grant on the project, as `gcloud compute ssh` reads them. It reads no secret,
+bucket or account itself. As root on the machine it can do all the server can: read the two secrets, the accounts and
+the data, add to the bucket, and change the code that takes the passwords. When the repository moves to the firm's
+organisation, run `deploy/golive.sh` once from a clone of its new address, so the machine fetches from there, and allow
+`google-github-actions/auth` if the organisation limits actions. The deploy, like the machine, reads the repository
+without a login, so it must stay public.
 
 The machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give. When
 Google answers that a zone has none (`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the blank disk it made
@@ -204,7 +227,7 @@ sudo estim restore /srv/estim/backups/estim-<time>.db && sudo systemctl start es
 Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu machine:
 `.github/workflows/rehearse.yml` runs `deploy/machine.sh --rehearse`, which uses Caddy's own certificate for
 `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` proves the server through `https://localhost`,
-with the stand-ins of the AI gateway and Google's log-in.
+with the stand-ins of the AI gateway and Google's log-in, and deploys it again with `deploy/ship.sh` as a merge does.
 
 ## Evaluate
 

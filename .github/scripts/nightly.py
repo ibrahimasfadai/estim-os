@@ -24,7 +24,7 @@ from pathlib import Path
 
 OUT = Path("nightly")
 # Each night's files, in the owner's order: the reading first, then eval/, api/ and ai_gateway/. A part is as big as
-# one night allows by the cost mutmut's stats gave on 14 Dec 2026, in test-hours of the tests that run each fault.
+# its cost allows, by mutmut's stats of 14 Dec 2026: pipeline/check.py, the costliest, took 70 minutes on a runner.
 PARTS = {
     "pipeline/check.py": ["pipeline/check.py"],
     "pipeline/intake.py": ["pipeline/intake.py"],
@@ -85,7 +85,7 @@ def survivors(part: str, mutants: Path = Path("mutants")) -> tuple[dict, str]:
                 unseen.setdefault((str(path), f"{cls}.{function}" if cls else function), []).append(line)
             elif status == "survived":
                 change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
-                          if d[:1] in "-+" and not d.startswith(("---", "+++"))]
+                          if d.startswith(("-", "+")) and not d.startswith(("---", "+++"))]
                 reach = sorted(tests.get(name.partition("__mutmut_")[0], []))
                 survived.append((str(path), line, name, change, reach))
     entries = [(path, line, f"## {path}:{line} (survived; {name})\n\nTests that ran it: "
@@ -158,7 +158,8 @@ def cut(wrote: str) -> str:
     wrote = wrote.strip()
     if len(wrote) <= HOLDS:
         return wrote
-    return wrote[:wrote.rfind("\n", 0, HOLDS)] + "\n\n(Cut here: the issue holds no more.)"
+    end = wrote.rfind("\n", 0, HOLDS)    # at the last whole line, or mid-line when the first HOLDS hold none
+    return wrote[:end if end > 0 else HOLDS] + "\n\n(Cut here: the issue holds no more.)"
 
 
 def body(old: str, part: str, wrote: str, counts: dict | None, probed: str, run: str, today: datetime.date) -> str:
@@ -199,6 +200,8 @@ def main(step: str) -> None:
     OUT.mkdir(exist_ok=True)
     env = os.environ
     if step == "last":
+        if not env.get("ISSUE", "").isdigit():
+            raise SystemExit("the repository variable NIGHTLY_ISSUE names no issue")
         text = issue_text(gh(f"repos/{env['GITHUB_REPOSITORY']}/issues/{env['ISSUE']}"), env["OWNER"])
         (OUT / "issue.md").write_text(text)
         with Path(env["GITHUB_OUTPUT"]).open("a") as out:

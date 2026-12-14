@@ -202,7 +202,7 @@ jobs:
   check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 200
     permissions:
       contents: read
       issues: read    # the standing issue's text
@@ -238,7 +238,7 @@ jobs:
       - id: mutate
         name: faults planted in tonight's part, and the ones no test caught
         continue-on-error: true
-        timeout-minutes: 240    # so Claude and the issue still have their time in the job's
+        timeout-minutes: 150    # twice the longest part on 14 Dec 2026; Claude and the issue keep their time
         env:
           PART: ${{ steps.last.outputs.part }}
         run: .venv/bin/python .github/scripts/nightly.py mutate
@@ -496,6 +496,13 @@ def test_the_last_step_asks_github_for_the_issue_alone_and_never_its_comments(tm
     assert (tmp_path / "out").read_text() == f"part={INTAKE}\n"
 
 
+def test_the_last_step_stops_when_the_variable_names_no_issue(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ISSUE", "")
+    with pytest.raises(SystemExit, match="NIGHTLY_ISSUE names no issue"):
+        nightly.main("last")
+
+
 @pytest.mark.parametrize("issue, read", [
     ({"user": {"login": "owner"}, "body": "as it stood"}, True),
     ({"user": {"login": "estim-os-agent[bot]"}, "body": "as it stood"}, True),
@@ -528,6 +535,7 @@ def test_the_issue_takes_claudes_section_for_tonights_part_and_keeps_every_other
                         {"survived": 3}, PROBED, RUN, datetime.date(2026, 12, 16))
     assert "| `pipeline/, the rest` | 2026-12-16 | 3 | 3 | ? |" in long
     assert len(nightly.section(long, REST)) < nightly.HOLDS + 100 and "(Cut here: the issue holds no more.)" in long
+    assert nightly.cut("x" * (nightly.HOLDS + 1)) == "x" * nightly.HOLDS + "\n\n(Cut here: the issue holds no more.)"
     unfinished = nightly.body(second, REST, "", None, PROBED, RUN, datetime.date(2026, 12, 16))
     assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, REST) is None
     assert "mutmut did not run to the end in `pipeline/, the rest`" in unfinished

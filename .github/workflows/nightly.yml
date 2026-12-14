@@ -20,7 +20,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 200
     permissions:
       contents: read
       issues: read    # the standing issue's text
@@ -56,7 +56,7 @@ jobs:
       - id: mutate
         name: faults planted in tonight's part, and the ones no test caught
         continue-on-error: true
-        timeout-minutes: 240    # so Claude and the issue still have their time in the job's
+        timeout-minutes: 150    # twice the longest part on 14 Dec 2026; Claude and the issue keep their time
         env:
           PART: ${{ steps.last.outputs.part }}
         run: .venv/bin/python .github/scripts/nightly.py mutate
@@ -81,19 +81,21 @@ jobs:
             standing issue as it stood before tonight; its section for tonight's part, between its part markers,
             holds the last list for this part.
 
-            Read the code around each entry and decide. A survived fault is a real gap when a user, the scorecard
-            or a test could see the change; name the test file and the case that should have failed. Otherwise it
-            changes nothing: say why in a few words, such as a log's wording, an equal value or a branch nothing
-            reaches. A function no test ran is a real gap when no test reaches it, also not by starting its file;
-            name the test file that should. When a test starts its file as a program, it is not measured; name that
-            test. Then set tonight's list against the last one: new, still there, or closed (gone tonight).
+            Read the code around each entry, and the tests, and put it in one of three. A real gap: a user or the
+            scorecard could see the change and no test would fail on it; name the test file, and the case that
+            should fail. Not measured: a test would fail on it, but mutmut did not run that test, as it does not see
+            a test that starts the file as a program, and credits a fixture that a module's cases share to the
+            first case alone; name that test. Changes nothing: say why in a few words, such as a log's wording, an
+            equal value or a branch nothing reaches. Then set tonight's list against the last one: new, still
+            there, or closed (gone tonight).
 
             Write, with the Write tool, to ${{ github.workspace }}/nightly/nightly.md, in Markdown, at most 7000
             characters: first the line "Real gaps: <n> of <m>", n the real gaps and m the entries; then each real
-            gap on one line, its path:line, the change, the test that should have failed, and new or still there;
-            then the ones not measured, one line each with the test that starts the file; then the closed ones, one
-            line each; then the ones that change nothing, grouped by reason, path:line only. A later step adds the
-            counts and the probe of the web address. Change no other file.
+            gap on one line, its path:line and the fault's number (the n of __mutmut_n), as faults share a line, the
+            change, the test that should fail, and new or still there; then the ones not measured, grouped by the
+            test mutmut did not run, path:line only; then the closed ones, one line each; then the ones that change
+            nothing, grouped by reason, path:line only. A later step adds the counts and the probe of the web
+            address. Change no other file.
       - id: body
         name: the issue's new text, none when mutmut ran and Claude wrote nothing
         if: always() && steps.last.outcome == 'success'

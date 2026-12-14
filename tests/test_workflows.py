@@ -202,7 +202,7 @@ jobs:
   check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 200
     permissions:
       contents: read
       issues: read    # the standing issue's text
@@ -238,7 +238,7 @@ jobs:
       - id: mutate
         name: faults planted in tonight's part, and the ones no test caught
         continue-on-error: true
-        timeout-minutes: 240    # so Claude and the issue still have their time in the job's
+        timeout-minutes: 150    # twice the longest part on 14 Dec 2026; Claude and the issue keep their time
         env:
           PART: ${{ steps.last.outputs.part }}
         run: .venv/bin/python .github/scripts/nightly.py mutate

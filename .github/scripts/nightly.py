@@ -24,7 +24,7 @@ from pathlib import Path
 
 OUT = Path("nightly")
 # Each night's files, in the owner's order: the reading first, then eval/, api/ and ai_gateway/. A part is as big as
-# one night allows by the cost mutmut's stats gave on 14 Dec 2026, in test-hours of the tests that run each fault.
+# its cost allows, by mutmut's stats of 14 Dec 2026: pipeline/check.py, the costliest, took 70 minutes on a runner.
 PARTS = {
     "pipeline/check.py": ["pipeline/check.py"],
     "pipeline/intake.py": ["pipeline/intake.py"],

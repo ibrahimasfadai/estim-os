@@ -23,16 +23,26 @@ import time
 from pathlib import Path
 
 OUT = Path("nightly")
-PARTS = ["pipeline", "eval", "api", "ai_gateway"]    # the owner's order: the reading first
+# Each night's files, in the owner's order: the reading first, then eval/, api/ and ai_gateway/. A part is as big as
+# one night allows by the cost mutmut's stats gave on 14 Dec 2026, in test-hours of the tests that run each fault.
+PARTS = {
+    "pipeline/check.py": ["pipeline/check.py"],
+    "pipeline/intake.py": ["pipeline/intake.py"],
+    "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/read.py", "pipeline/run.py"],
+    "eval/": ["eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
+    "api/serve.py": ["api/serve.py"],
+    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/reading.py", "api/store.py"],
+    "ai_gateway/": ["ai_gateway/serve.py"],
+}
 TRUSTED = "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, besides the owner
 NOT_CAUGHT = ("survived", "no tests")
 DAYS = 10    # Caddy renews a certificate when a third of it is left, so fewer days means renewals fail
 STATE = re.compile(r"<!-- nightly-state (\{.*?\}) -->", re.S)
-HOLDS = 12000    # characters of Claude's section, so four parts stay under the 65536 an issue holds
+HOLDS = 8000    # characters of Claude's section, so seven parts stay under the 65536 an issue holds
 
 
 def section(body: str, part: str) -> str | None:
-    found = re.search(rf"<!-- part:{part} -->\n(.*?)<!-- /part:{part} -->\n", body, re.S)
+    found = re.search(rf"<!-- part:{re.escape(part)} -->\n(.*?)<!-- /part:{re.escape(part)} -->\n", body, re.S)
     return found[1] if found else None
 
 
@@ -44,7 +54,7 @@ def state(body: str) -> dict[str, dict]:
 def tonight(body: str) -> str:
     """The part covered longest ago; one never covered comes first, and PARTS breaks a tie."""
     last = state(body)
-    return min(PARTS, key=lambda p: (last.get(p, {}).get("date", ""), PARTS.index(p)))
+    return min(PARTS, key=lambda p: (last.get(p, {}).get("date", ""), list(PARTS).index(p)))
 
 
 def issue_text(issue: dict, owner: str) -> str:
@@ -54,32 +64,49 @@ def issue_text(issue: dict, owner: str) -> str:
 
 
 def survivors(part: str, mutants: Path = Path("mutants")) -> tuple[dict, str]:
-    """The counts of tonight's part and the list of faults no test caught, from mutmut's own record of the run."""
+    """The counts of tonight's part and its entries, from mutmut's own record of the run: each fault that tests ran
+    and none caught, and each function no test ran inside pytest's process. mutmut does not see a test that starts a
+    file as a program, so such a function is one entry, not a fault for each of its lines."""
     from mutmut.mutation.diff_apply import get_diff_for_mutant
     from mutmut.stats import status_by_exit_code
+    from mutmut.utils.format_utils import orig_function_and_class_names_from_key
     counts: dict[str, int] = {}
     tests = json.loads((mutants / "mutmut-stats.json").read_text())["tests_by_mangled_function_name"]
-    found = []
-    for meta in sorted((mutants / part).rglob("*.py.meta")):
-        path = meta.relative_to(mutants).with_suffix("")
+    survived, unseen = [], {}
+    for path in map(Path, PARTS[part]):
+        meta = mutants / f"{path}.meta"
         record = json.loads(meta.read_text())
         for name, code in record["exit_code_by_key"].items():
             status = status_by_exit_code[code]
             counts[status] = counts.get(status, 0) + 1
-            if status not in NOT_CAUGHT:
-                continue
             line = record["source_span_by_key"][name][0]
-            change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
-                      if d[:1] in "-+" and not d.startswith(("---", "+++"))]
-            reach = sorted(tests.get(name.partition("__mutmut_")[0], []))
-            found.append((str(path), line, name, status, change, reach))
-    found.sort(key=lambda f: (f[0], f[1], f[2]))
-    out = [f"# {part}/: {sum(counts.values())} faults planted, {len(found)} not caught\n"]
-    for path, line, name, status, change, reach in found:
-        ran = ", ".join(reach[:3]) + (f" and {len(reach) - 3} more" if len(reach) > 3 else "") if reach else "none"
-        out.append(f"## {path}:{line} ({status}; {name})\n\nTests that ran it: {ran}\n\n```diff\n"
-                   + "\n".join(change) + "\n```\n")
-    return counts, "\n".join(out)
+            if status == "no tests":
+                function, cls = orig_function_and_class_names_from_key(name)
+                unseen.setdefault((str(path), f"{cls}.{function}" if cls else function), []).append(line)
+            elif status == "survived":
+                change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
+                          if d[:1] in "-+" and not d.startswith(("---", "+++"))]
+                reach = sorted(tests.get(name.partition("__mutmut_")[0], []))
+                survived.append((str(path), line, name, change, reach))
+    entries = [(path, line, f"## {path}:{line} (survived; {name})\n\nTests that ran it: "
+                + (", ".join(reach[:3]) + (f" and {len(reach) - 3} more" if len(reach) > 3 else "")) + "\n\n"
+                + "```diff\n" + "\n".join(change) + "\n```\n")
+               for path, line, name, change, reach in survived]
+    entries += [(path, min(lines), f"## {path}:{min(lines)} (no tests; {function}, {len(lines)} faults)\n\n"
+                 "No test ran this function inside pytest's process.\n")
+                for (path, function), lines in unseen.items()]
+    entries.sort(key=lambda e: e[:2])
+    head = (f"# {part}: {sum(counts.values())} faults planted. {counts.get('survived', 0)} survived the tests that "
+            f"ran them, and {counts.get('no tests', 0)} are in functions no test ran ({len(unseen)}). "
+            f"{len(entries)} entries.\n")
+    return counts, "\n".join([head, *(e[2] for e in entries)])
+
+
+def names(path: str) -> str:
+    """The pattern of the names mutmut gives the faults in a file: pipeline/read.py's are pipeline.read.x_<function>__
+    mutmut_<n>, and a package's __init__.py's pipeline.x_<function>__mutmut_<n>."""
+    module = path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+    return f"{module}.x*"
 
 
 def probe(host: str, https_port: int = 443, http_port: int = 80, timeout: float = 20) -> list[tuple[str, bool]]:
@@ -140,22 +167,22 @@ def body(old: str, part: str, wrote: str, counts: dict | None, probed: str, run:
     last = state(old)
     day = f"{today.day} {today:%b %Y}"
     if counts is None:
-        said = (f"Tonight mutmut did not run to the end in `{part}/`, so its section is as it stood; the run's log "
+        said = (f"Tonight mutmut did not run to the end in `{part}`, so its section is as it stood; the run's log "
                 "says why.")
     else:
         real = re.match(r"Real gaps: (\d+)", wrote)
         last[part] = {"date": today.isoformat(), "mutants": sum(counts.values()),
                       "not_caught": sum(counts.get(s, 0) for s in NOT_CAUGHT), "real": int(real[1]) if real else None}
-        said = (f"Tonight it planted faults in `{part}/` with mutmut and kept the ones no test caught; Claude read "
+        said = (f"Tonight it planted faults in `{part}` with mutmut and kept the ones no test caught; Claude read "
                 "each and says whether it is a real gap. The owner picks what is fixed.")
     rows = ["| Part | Last covered | Faults planted | Not caught | Real gaps |", "|---|---|---|---|---|"]
     for p in PARTS:
         s = last.get(p)
-        rows.append(f"| `{p}/` | {s['date']} | {s['mutants']} | {s['not_caught']} | "
-                    f"{'?' if s['real'] is None else s['real']} |" if s else f"| `{p}/` | never | | | |")
+        rows.append(f"| `{p}` | {s['date']} | {s['mutants']} | {s['not_caught']} | "
+                    f"{'?' if s['real'] is None else s['real']} |" if s else f"| `{p}` | never | | | |")
     sections = []
     for p in PARTS:
-        text = f"### `{p}/`, {day}\n\n{cut(wrote)}\n" if p == part and counts is not None else section(old, p)
+        text = f"### `{p}`, {day}\n\n{cut(wrote)}\n" if p == part and counts is not None else section(old, p)
         if text is not None:
             sections.append(f"<!-- part:{p} -->\n{text}<!-- /part:{p} -->\n")
     return "\n".join([
@@ -183,12 +210,12 @@ def main(step: str) -> None:
         link.parent.mkdir(exist_ok=True)
         if not link.is_symlink():
             link.symlink_to(Path("app").resolve())
-        subprocess.run([sys.executable, "-m", "mutmut", "run", "--max-children", str(os.cpu_count()), f"{part}.*"],
-                       check=True)
+        subprocess.run([sys.executable, "-m", "mutmut", "run", "--max-children", str(os.cpu_count()),
+                        *map(names, PARTS[part])], check=True)
         counts, listed = survivors(part)
         (OUT / "counts.json").write_text(json.dumps(counts))
         (OUT / "survivors.md").write_text(listed)
-        print(f"{part}/: {sum(counts.values())} faults planted, " +
+        print(f"{part}: {sum(counts.values())} faults planted, " +
               ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
     elif step == "probe":
         socket.setdefaulttimeout(30)

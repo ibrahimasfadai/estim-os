@@ -449,25 +449,41 @@ RUN = "https://github.com/o/r/actions/runs/1"
 PROBED = "- front page: 200 (want 200)"
 
 
-def remembered(**dates: str) -> str:
+CHECK, INTAKE, REST = "pipeline/check.py", "pipeline/intake.py", "pipeline/, the rest"
+
+
+def remembered(dates: dict[str, str]) -> str:
     covered = {p: {"date": d, "mutants": 10, "not_caught": 2, "real": 1} for p, d in dates.items()}
     return f"<!-- nightly-state {json.dumps(covered)} -->"
 
 
 def test_tonight_is_the_part_covered_longest_ago_in_the_owners_order():
-    assert nightly.tonight("") == "pipeline"
-    assert nightly.tonight(remembered(pipeline="2026-12-14")) == "eval"
-    assert nightly.tonight(remembered(pipeline="2026-12-15", eval="2026-12-16", api="2026-12-17",
-                                      ai_gateway="2026-12-14")) == "ai_gateway"
-    assert nightly.tonight(remembered(pipeline="2026-12-15", eval="2026-12-15", api="2026-12-14",
-                                      ai_gateway="2026-12-14")) == "api"
+    parts = list(nightly.PARTS)
+    assert parts[0] == CHECK and parts[-1] == "ai_gateway/" and nightly.tonight("") == CHECK
+    assert nightly.tonight(remembered({CHECK: "2026-12-14"})) == INTAKE
+    every = dict.fromkeys(parts, "2026-12-20")
+    assert nightly.tonight(remembered(every | {"ai_gateway/": "2026-12-14"})) == "ai_gateway/"
+    assert nightly.tonight(remembered(every | {"api/serve.py": "2026-12-14", "ai_gateway/": "2026-12-14"})) == (
+        "api/serve.py")
+
+
+def test_each_file_mutmut_plants_faults_in_is_in_one_part_and_its_faults_by_their_names():
+    """A new file fails here until it is put in a night."""
+    config = (ROOT / "pyproject.toml").read_text().split("[tool.mutmut]", 1)[1]
+    found = re.search(r"^do_not_mutate = (\[.*?\])", config, re.M)
+    assert found
+    skipped = json.loads(found[1])
+    files = sorted(str(f.relative_to(ROOT)) for folder in ("pipeline", "eval", "api", "ai_gateway")
+                   for f in (ROOT / folder).rglob("*.py") if not any(f.match(s) for s in skipped))
+    assert sorted(f for night in nightly.PARTS.values() for f in night) == files
+    assert nightly.names("pipeline/read.py") == "pipeline.read.x*" and nightly.names("api/__init__.py") == "api.x*"
 
 
 def test_the_last_step_asks_github_for_the_issue_alone_and_never_its_comments(tmp_path, monkeypatch):
     """Anyone can comment on the public issue; the session reads only what the owner or the agents' app wrote."""
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir()
-    issue = {"user": {"login": "owner"}, "body": remembered(pipeline="2026-12-14")}
+    issue = {"user": {"login": "owner"}, "body": remembered({CHECK: "2026-12-14"})}
     gh.write_text(f"#!/bin/bash\necho \"$@\" >> {tmp_path}/asked\necho '{json.dumps(issue)}'\n")
     gh.chmod(0o755)
     monkeypatch.chdir(tmp_path)
@@ -477,7 +493,7 @@ def test_the_last_step_asks_github_for_the_issue_alone_and_never_its_comments(tm
     nightly.main("last")
     assert (tmp_path / "asked").read_text() == "api repos/o/r/issues/7\n"
     assert (tmp_path / "nightly" / "issue.md").read_text() == issue["body"]
-    assert (tmp_path / "out").read_text() == "part=eval\n"
+    assert (tmp_path / "out").read_text() == f"part={INTAKE}\n"
 
 
 @pytest.mark.parametrize("issue, read", [
@@ -495,26 +511,27 @@ def test_the_standing_issue_is_read_only_when_the_owner_or_the_agents_app_opened
 
 
 def test_the_issue_takes_claudes_section_for_tonights_part_and_keeps_every_other_as_it_stood():
-    first = nightly.body("", "pipeline", "Real gaps: 2 of 5\n- pipeline/read.py:10", {"killed": 20, "survived": 4,
+    first = nightly.body("", CHECK, "Real gaps: 2 of 5\n- pipeline/check.py:10", {"killed": 20, "survived": 4,
                          "no tests": 1}, PROBED, RUN, datetime.date(2026, 12, 14))
-    second = nightly.body(first, "eval", "Real gaps: 0 of 1\n", {"killed": 9, "survived": 1}, PROBED, RUN,
+    second = nightly.body(first, INTAKE, "Real gaps: 0 of 1\n", {"killed": 9, "survived": 1}, PROBED, RUN,
                           datetime.date(2026, 12, 15))
-    assert nightly.section(second, "pipeline") == ("### `pipeline/`, 14 Dec 2026\n\nReal gaps: 2 of 5\n"
-                                                   "- pipeline/read.py:10\n")
-    assert nightly.section(second, "eval") == "### `eval/`, 15 Dec 2026\n\nReal gaps: 0 of 1\n"
+    assert nightly.section(second, CHECK) == ("### `pipeline/check.py`, 14 Dec 2026\n\nReal gaps: 2 of 5\n"
+                                              "- pipeline/check.py:10\n")
+    assert nightly.section(second, INTAKE) == "### `pipeline/intake.py`, 15 Dec 2026\n\nReal gaps: 0 of 1\n"
     assert nightly.state(second) == {
-        "pipeline": {"date": "2026-12-14", "mutants": 25, "not_caught": 5, "real": 2},
-        "eval": {"date": "2026-12-15", "mutants": 10, "not_caught": 1, "real": 0}}
-    assert "| `pipeline/` | 2026-12-14 | 25 | 5 | 2 |" in second and "| `api/` | never | | | |" in second
+        CHECK: {"date": "2026-12-14", "mutants": 25, "not_caught": 5, "real": 2},
+        INTAKE: {"date": "2026-12-15", "mutants": 10, "not_caught": 1, "real": 0}}
+    assert "| `pipeline/check.py` | 2026-12-14 | 25 | 5 | 2 |" in second and "| `eval/` | never | | | |" in second
     assert f"**The nightly check, 15 Dec 2026** ([its run]({RUN}))" in second and PROBED in second
-    assert nightly.tonight(second) == "api"
-    long = nightly.body(second, "api", "It wrote no count.\n" + "- api/x.py:1 a line of forty characters.\n" * 400,
+    assert nightly.tonight(second) == REST
+    long = nightly.body(second, REST, "It wrote no count.\n" + "- pipeline/run.py:1 a line of forty chars.\n" * 400,
                         {"survived": 3}, PROBED, RUN, datetime.date(2026, 12, 16))
-    assert "| `api/` | 2026-12-16 | 3 | 3 | ? |" in long
-    assert len(nightly.section(long, "api")) < nightly.HOLDS + 100 and "(Cut here: the issue holds no more.)" in long
-    unfinished = nightly.body(second, "api", "", None, PROBED, RUN, datetime.date(2026, 12, 16))
-    assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, "api") is None
-    assert "mutmut did not run to the end in `api/`" in unfinished and nightly.tonight(unfinished) == "api"
+    assert "| `pipeline/, the rest` | 2026-12-16 | 3 | 3 | ? |" in long
+    assert len(nightly.section(long, REST)) < nightly.HOLDS + 100 and "(Cut here: the issue holds no more.)" in long
+    unfinished = nightly.body(second, REST, "", None, PROBED, RUN, datetime.date(2026, 12, 16))
+    assert nightly.state(unfinished) == nightly.state(second) and nightly.section(unfinished, REST) is None
+    assert "mutmut did not run to the end in `pipeline/, the rest`" in unfinished
+    assert nightly.tonight(unfinished) == REST
 
 
 @pytest.mark.parametrize("mutmut_ran, wrote, red", [
@@ -527,14 +544,14 @@ def test_the_issues_text_is_made_and_the_step_is_red_when_mutmut_ran_and_claude_
         tmp_path, monkeypatch, mutmut_ran, wrote, red):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "nightly").mkdir()
-    (tmp_path / "nightly" / "issue.md").write_text(remembered(pipeline="2026-12-14"))
+    (tmp_path / "nightly" / "issue.md").write_text(remembered({CHECK: "2026-12-14"}))
     (tmp_path / "nightly" / "probe.md").write_text(PROBED + "\n")
     if mutmut_ran:
         (tmp_path / "nightly" / "counts.json").write_text('{"killed": 3}')
     if wrote is not None:
         (tmp_path / "nightly" / "nightly.md").write_text(wrote)
     out = tmp_path / "out"
-    for name, value in {"GITHUB_OUTPUT": str(out), "PART": "eval", "GITHUB_SERVER_URL": "https://github.com",
+    for name, value in {"GITHUB_OUTPUT": str(out), "PART": INTAKE, "GITHUB_SERVER_URL": "https://github.com",
                         "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}.items():
         monkeypatch.setenv(name, value)
     if red:
@@ -683,27 +700,32 @@ def test_the_probe_step_asks_twice_and_says_only_the_lines(tmp_path, monkeypatch
 
 
 def test_the_mutate_step_lists_the_fault_no_test_caught_by_its_line_and_change(tmp_path):
-    """mutmut on a part of one function whose test never asks at the boundary: both faults there survive."""
+    """mutmut on tonight's part, a file of two functions: the test of one never asks at the boundary, so both faults
+    there survive, and no test runs the other, so it is one entry for all its faults. Another part's file is left."""
     (tmp_path / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n'
                                              'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n')
     (tmp_path / "pipeline").mkdir()
     (tmp_path / "pipeline" / "__init__.py").write_text("")
-    (tmp_path / "pipeline" / "grade.py").write_text(
-        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n')
+    (tmp_path / "pipeline" / "intake.py").write_text("def later(x):\n    return x + 1\n")
+    (tmp_path / "pipeline" / "check.py").write_text(
+        'def grade(score):\n    if score >= 50:\n        return "pass"\n    return "fail"\n\n\n'
+        'def curve(score):\n    return min(score + 5, 100)\n')
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_grade.py").write_text(
-        'from pipeline.grade import grade\n\n\ndef test_grade():\n    assert grade(80) == "pass"\n'
+        'from pipeline.check import grade\n\n\ndef test_grade():\n    assert grade(80) == "pass"\n'
         '    assert grade(10) == "fail"\n')
-    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "PART": "pipeline", "HOME": str(tmp_path)}
+    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "PART": CHECK, "HOME": str(tmp_path)}
     subprocess.run([sys.executable, ROOT / ".github" / "scripts" / "nightly.py", "mutate"], cwd=tmp_path, env=env,
                    check=True, capture_output=True)
-    assert json.loads((tmp_path / "nightly" / "counts.json").read_text()) == {"killed": 4, "survived": 2}
+    assert json.loads((tmp_path / "nightly" / "counts.json").read_text()) == {"killed": 4, "survived": 2,
+                                                                               "no tests": 7}
     assert (tmp_path / "nightly" / "survivors.md").read_text() == LISTED
 
 
-LISTED = """# pipeline/: 6 faults planted, 2 not caught
+LISTED = """# pipeline/check.py: 13 faults planted. 2 survived the tests that ran them, and 7 are in functions no test \
+ran (1). 3 entries.
 
-## pipeline/grade.py:2 (survived; pipeline.grade.x_grade__mutmut_1)
+## pipeline/check.py:2 (survived; pipeline.check.x_grade__mutmut_1)
 
 Tests that ran it: tests/test_grade.py::test_grade
 
@@ -712,7 +734,7 @@ Tests that ran it: tests/test_grade.py::test_grade
 +    if score > 50:
 ```
 
-## pipeline/grade.py:2 (survived; pipeline.grade.x_grade__mutmut_2)
+## pipeline/check.py:2 (survived; pipeline.check.x_grade__mutmut_2)
 
 Tests that ran it: tests/test_grade.py::test_grade
 
@@ -720,4 +742,8 @@ Tests that ran it: tests/test_grade.py::test_grade
 -    if score >= 50:
 +    if score >= 51:
 ```
+
+## pipeline/check.py:8 (no tests; curve, 7 faults)
+
+No test ran this function inside pytest's process.
 """

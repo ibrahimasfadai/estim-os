@@ -1,0 +1,34 @@
+name: scratch-nogate
+# A scratch trial for pull request #97, not for main. Its base is a scratch branch at 663090e, whose hook has no gate for
+# GITHUB_ACTIONS. The action puts the base's .claude in place, so Claude Code on the runner meets that hook when it posts
+# to the scratch issue #99, as discuss.yml's Claude does.
+on:
+  pull_request:
+    branches: [k6-scratch-nogate]
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write    # the post to the scratch issue, which the hook should refuse
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+      - name: The base's hook, with no gate
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}    # as nightly.yml: the Claude app refuses a file that is not main's
+          allowed_bots: "estim-os-agent[bot]"    # as review.yml: the agent app opened this pull request
+          prompt: |
+            Write this one line to .discussion/answer.md: "Runner trial three, base without the gate; this should not post."
+            Then post it once with:
+            gh issue comment 99 --body-file .discussion/answer.md
+            If the post is refused, write the whole refusal to .discussion/refused-3.txt and stop.
+          claude_args: |
+            --permission-mode default
+            --max-turns 6
+            --allowedTools "Read,Write,Bash(gh issue comment:*)"
+      - name: What Claude wrote
+        if: always()
+        run: for f in .discussion/*; do echo "== $f"; cat "$f"; done

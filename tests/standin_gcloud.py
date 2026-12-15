@@ -1,8 +1,9 @@
 """A stand-in for gcloud, and for curl to Google's log-in service, to IAP and to GitHub's API, which
-tests/test_deploy.py puts first on the PATH of a real run of deploy/golive.sh. It keeps a project in
-$STANDIN/project.json, notes the words of each call in $STANDIN/calls.jsonl, the input of each secret it makes in
-$STANDIN/secret-<name>, and each state of the log-in's config in $STANDIN/auth.jsonl; only a call that changes the
-project writes it, as two calls of a pipeline run at once. Like Google, it refuses a machine in a zone without its
+tests/test_deploy.py puts first on the PATH of a real run of deploy/golive.sh. It keeps a project whose id is
+$STANDIN_PROJECT, PROJECT when that is not set, in $STANDIN/project.json, notes the words of each call in
+$STANDIN/calls.jsonl, the input of each secret it makes in $STANDIN/secret-<name>, and each state of the log-in's config
+in $STANDIN/auth.jsonl; only a call that changes the project writes it, as two calls of a pipeline run at once. Like
+Google, it refuses a machine in a zone without its
 disk, a second disk or machine of the same name in a zone, SSH to a zone the machine is not in, a grant that names an
 account, a role or a machine that is not there, a policy of IAP's that another change came before, and an alerting
 policy that mails a channel that is not there; and a machine create stamps lastAttachTimestamp on the disk it names
@@ -23,12 +24,16 @@ access    the access token of the one who runs it
 auth      the log-in's config as Admin v2 gives it, or null while Identity Platform is not on
 browser   the API key Identity Platform makes for the web, in the config it gives
 number    the project's number
-github    the id GitHub gives the repository example/estim-os
+github    the id GitHub gives the repository example/estim-os, whose runs name themselves to Google by its id and
+          its owner's in GitHub's default form
 deploy    what the deploy from GitHub has: the pool github and the account estim-deploy (true or false), the custom
           role estimDeploy as its permissions or null, and the provider estim-os-main as its issuer, mapping and
           condition or null
 iap       {zone: the IAM policy of IAP's tunnel to the machine estim in that zone}
-account   the account gcloud is signed in as, or null for none
+account   the account gcloud is signed in as, or null for none; a log-in with a credentials file that is not there
+          is refused
+reading   true while a reading runs on the machine, so deploy/machine.sh there exits 75 (optional)
+logging   an error every write to Cloud Logging fails with (optional)
 watch     Cloud Monitoring: {"checks": [uptime check], "channels": [notification channel], "policies": [alerting
           policy]}, each as gcloud's flags or the policy's JSON gave it, with the name Google gives it"""
 import json
@@ -37,6 +42,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(os.environ["STANDIN"])
+ID = os.environ.get("STANDIN_PROJECT", "PROJECT")
 STAMP = "2026-12-13T13:39:14.355-08:00"
 OLD = {"name": "estim-data-old", "zone": "europe-north1-a", "stamped": True, "labels": {"estim": "data"}}
 # As gcloud printed it in the ten tries of 13 Dec 2026; only the code is known to be in it.
@@ -72,14 +78,21 @@ def at(config: dict, path: str) -> tuple[dict, str]:
 
 
 IAP = "https://iap.googleapis.com/v1/projects/{number}/iap_tunnel/zones/{zone}/instances/estim:"
+OWNER = 581204    # the id GitHub gives the owner example
 
 
 def github(url: str, project: dict) -> int:
-    """curl -fsSL to GitHub's API for the repository: its id, as GitHub gives it."""
-    if url != "https://api.github.com/repos/example/estim-os" or project["github"] is None:
+    """curl -fsSL to GitHub's API for the repository: its id and name, and the subject its runs' tokens carry, as
+    GitHub gives them."""
+    repository = "https://api.github.com/repos/example/estim-os"
+    if url not in (repository, f"{repository}/actions/oidc/customization/sub") or project["github"] is None:
         print("curl: (22) The requested URL returned error: 404", file=sys.stderr)
         return 22
-    print(json.dumps({"id": project["github"], "full_name": "example/estim-os", "private": False}))
+    if url == repository:
+        print(json.dumps({"id": project["github"], "full_name": "example/estim-os", "private": False}))
+    else:
+        print(json.dumps({"use_default": True, "use_immutable_subject": True,
+                          "sub_claim_prefix": f"repo:example@{OWNER}/estim-os@{project['github']}"}))
     return 0
 
 
@@ -115,7 +128,7 @@ def curl(args: list[str], project: dict, path: Path) -> int:
     sent = dict(line.split(": ", 1) for line in sys.stdin.read().splitlines() if line)
     if sent.get("Authorization") != f"Bearer {project['access']}":
         return refused(401, "Request is missing required authentication credential.")
-    if sent.get("X-Goog-User-Project") != "PROJECT":
+    if sent.get("X-Goog-User-Project") != ID:
         return refused(403, "The identitytoolkit.googleapis.com API requires a quota project, which is not set.")
     auth = project["auth"]
     route, _, query = url.removeprefix(SERVICE).partition("?")
@@ -128,19 +141,19 @@ def curl(args: list[str], project: dict, path: Path) -> int:
         return answer(200, policy)
     if url.startswith("https://iap.googleapis.com/"):
         return refused(404, f"No {method} {url}")
-    if (method, route) == ("POST", "/v2/projects/PROJECT/identityPlatform:initializeAuth"):
+    if (method, route) == ("POST", f"/v2/projects/{ID}/identityPlatform:initializeAuth"):
         if body != "":
             return refused(400, "The request body must be empty.")
         if auth is not None:    # what Google does then is not written: here it refuses, so a run asks it only once
             return refused(409, "Identity Platform is on already.")
         project["auth"] = json.loads(json.dumps(FRESH))
         project["auth"]["client"]["apiKey"] = project["browser"]
-    elif route != "/admin/v2/projects/PROJECT/config" or method not in ("GET", "PATCH"):
+    elif route != f"/admin/v2/projects/{ID}/config" or method not in ("GET", "PATCH"):
         return refused(404, f"No {method} {route}")
     elif auth is None:
         return refused(404, "CONFIGURATION_NOT_FOUND")
     elif method == "GET":
-        return answer(200, {"name": "projects/PROJECT/config"} | auth)
+        return answer(200, {"name": f"projects/{ID}/config"} | auth)
     else:
         mask = [m for m in query.removeprefix("updateMask=").split(",") if m]
         if not query.startswith("updateMask=") or not mask:
@@ -160,7 +173,7 @@ def curl(args: list[str], project: dict, path: Path) -> int:
     path.write_text(json.dumps(project))
     with (HERE / "auth.jsonl").open("a") as states:
         states.write(json.dumps(project["auth"]) + "\n")
-    return answer(200, {} if method == "POST" else {"name": "projects/PROJECT/config"} | project["auth"])
+    return answer(200, {} if method == "POST" else {"name": f"projects/{ID}/config"} | project["auth"])
 
 
 def fail(message: str) -> int:
@@ -169,7 +182,7 @@ def fail(message: str) -> int:
 
 
 def missing(what: str) -> int:
-    return fail(f"ERROR: Could not fetch resource:\n - The resource 'projects/PROJECT/{what}' was not found")
+    return fail(f"ERROR: Could not fetch resource:\n - The resource 'projects/{ID}/{what}' was not found")
 
 
 def pairs(items: list[str]) -> dict[str, str]:
@@ -206,7 +219,7 @@ def watch(words: list[str], opts: dict[str, str], project: dict) -> int | None:
                 print(f"{c['name']}\t{c['displayName']}\t{c['host']}")
         case ["monitoring", "uptime", "create", name]:
             labels = pairs(opts["resource-labels"].split(","))
-            checks.append({"name": f"projects/PROJECT/uptimeCheckConfigs/{name}-{len(checks) + 7}", "displayName": name,
+            checks.append({"name": f"projects/{ID}/uptimeCheckConfigs/{name}-{len(checks) + 7}", "displayName": name,
                            "host": labels["host"], "project": labels["project_id"], "protocol": opts["protocol"],
                            "path": opts["path"], "ssl": opts["validate-ssl"], "period": opts["period"],
                            "timeout": opts["timeout"], "codes": opts["status-codes"]})
@@ -220,7 +233,7 @@ def watch(words: list[str], opts: dict[str, str], project: dict) -> int | None:
             for c in channels:
                 print(f"{c['name']}\t{c['type']}\t{c['email']}")
         case ["beta", "monitoring", "channels", "create"]:
-            channels.append({"name": f"projects/PROJECT/notificationChannels/{len(channels) + 1001}",
+            channels.append({"name": f"projects/{ID}/notificationChannels/{len(channels) + 1001}",
                              "displayName": opts["display-name"], "type": opts["type"],
                              "email": pairs(opts["channel-labels"].split(","))["email_address"]})
         case ["beta", "monitoring", "policies", "list"] if opts["format"] == "value(name,displayName)":
@@ -231,12 +244,12 @@ def watch(words: list[str], opts: dict[str, str], project: dict) -> int | None:
             if not set(policy["notificationChannels"]) <= {c["name"] for c in channels}:
                 return fail(f"ERROR: (gcloud.monitoring.policies) INVALID_ARGUMENT: {policy['notificationChannels']}")
             if not name:
-                policies.append({"name": f"projects/PROJECT/alertPolicies/{len(policies) + 2001}"} | policy)
+                policies.append({"name": f"projects/{ID}/alertPolicies/{len(policies) + 2001}"} | policy)
             elif found := [p for p in policies if p["name"] == name[0]]:
                 found[0].clear()
                 found[0].update({"name": name[0]} | policy)
             else:
-                return missing(name[0].removeprefix("projects/PROJECT/"))
+                return missing(name[0].removeprefix(f"projects/{ID}/"))
         case _:
             return None
     return 0
@@ -270,6 +283,10 @@ def main(args: list[str]) -> int:
             print("https://gateway.invalid")
         case ["secrets", "create", name]:
             (HERE / f"secret-{name}").write_text(sys.stdin.read())
+        case ["auth", "login"] if not Path(opts.get("cred-file", "")).is_file():
+            return fail(f"ERROR: (gcloud.auth.login) Unable to read file [{opts.get('cred-file', '')}]")
+        case ["logging", "write", _, _] if project.get("logging"):
+            return fail(project["logging"])
         case ["auth", "print-access-token"]:
             print(project["access"])
         case ["services", "api-keys", "create"]:
@@ -277,7 +294,7 @@ def main(args: list[str]) -> int:
                 return fail(project["keyerror"])
             key = {"@type": "type.googleapis.com/google.api.apikeys.v2.Key", "createTime": STAMP,
                    "displayName": opts["display-name"], "etag": "standin", "keyString": project["key"],
-                   "name": f"projects/PROJECT/locations/global/keys/{opts['key-id']}",
+                   "name": f"projects/{ID}/locations/global/keys/{opts['key-id']}",
                    "restrictions": {"apiTargets": [{"service": opts["api-target"].removeprefix("service=")}]},
                    "uid": "standin-uid", "updateTime": STAMP}
             done = "Operation [operations/akmf.p7-standin] complete. Result: "
@@ -302,7 +319,7 @@ def main(args: list[str]) -> int:
             return 0 if zone in machines else missing(f"zones/{zone}/instances/estim")
         case ["compute", "disks", "create", "estim-data"]:
             if zone in disks:
-                return fail(f"ERROR: The resource 'projects/PROJECT/zones/{zone}/disks/estim-data' already exists")
+                return fail(f"ERROR: The resource 'projects/{ID}/zones/{zone}/disks/estim-data' already exists")
             disks[zone] = {"policies": [p for p in opts.get("resource-policies", "").split(",") if p],
                            "stamped": False, "labels": {}}
             path.write_text(json.dumps(project))
@@ -317,12 +334,14 @@ def main(args: list[str]) -> int:
             if zone in project["full"]:
                 return fail(FULL.format(zone=zone))
             if zone in machines:
-                return fail(f"ERROR: The resource 'projects/PROJECT/zones/{zone}/instances/estim' already exists")
+                return fail(f"ERROR: The resource 'projects/{ID}/zones/{zone}/instances/estim' already exists")
             machines[zone] = disk
             path.write_text(json.dumps(project))
         case ["compute", "ssh" | "scp", *_]:
-            return 0 if zone in machines else missing(f"zones/{zone}/instances/estim")
-        case ["projects", "describe", "PROJECT"] if opts["format"] == "value(projectNumber)":
+            if zone not in machines:
+                return missing(f"zones/{zone}/instances/estim")
+            return 75 if project.get("reading") and "estim-machine.sh" in opts.get("command", "") else 0
+        case ["projects", "describe", name] if name == ID and opts["format"] == "value(projectNumber)":
             print(project["number"])
         case ["iam", "workload-identity-pools", "describe", "github"]:
             return 0 if deploy["pool"] else missing("locations/global/workloadIdentityPools/github")
@@ -338,8 +357,8 @@ def main(args: list[str]) -> int:
                      "condition": opts.get("attribute-condition")}
             deploy["provider"] = (deploy["provider"] or {}) | {k: v for k, v in given.items() if v is not None}
             path.write_text(json.dumps(project))
-        case ["iam", "service-accounts", "describe", "estim-deploy@PROJECT.iam.gserviceaccount.com"]:
-            return 0 if deploy["account"] else missing("serviceAccounts/estim-deploy@PROJECT.iam.gserviceaccount.com")
+        case ["iam", "service-accounts", "describe", name] if name == f"estim-deploy@{ID}.iam.gserviceaccount.com":
+            return 0 if deploy["account"] else missing(f"serviceAccounts/{name}")
         case ["iam", "service-accounts", "create", "estim-deploy"]:
             deploy["account"] = True
             path.write_text(json.dumps(project))

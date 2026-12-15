@@ -110,16 +110,19 @@ def git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def clone(tmp_path) -> tuple[Path, Path]:
-    """A clone with ai_gateway/ as it is here, committed, and a folder first on the PATH with the stand-ins of gcloud,
-    docker and gh."""
+    """A clone of GitHub's copy, on main, with ai_gateway/ as it is here, committed and pushed, and a folder first on
+    the PATH with the stand-ins of gcloud, docker and gh."""
     repo, bin_ = tmp_path / "estim-os", tmp_path / "bin"
     (repo / "ai_gateway").mkdir(parents=True)
     bin_.mkdir()
     for name in ("serve.py", "model_prices.json", "Dockerfile", "build.sh", "deploy.sh", "golive.sh", "try.sh"):
         shutil.copy2(ROOT / "ai_gateway" / name, repo / "ai_gateway")
-    git(repo, "init", "-q")
+    git(repo, "init", "-q", "--initial-branch=main")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "first")
+    git(tmp_path, "init", "-q", "--bare", "--initial-branch=main", str(tmp_path / "github.git"))
+    git(repo, "remote", "add", "origin", str(tmp_path / "github.git"))
+    git(repo, "push", "-q", "origin", "main")
     standin = f"{shlex.quote(sys.executable)} -I {shlex.quote(str(ROOT / 'tests' / 'standin_gcloud.py'))}"
     for name, head in [("gcloud", ""), ("docker", "docker "), ("gh", "gh ")]:
         (bin_ / name).write_text(f'#!/bin/sh\nexec {standin} {head}"$@"\n')
@@ -203,11 +206,12 @@ def running(clone, google, cloud) -> str:
 
 
 def merge(clone: tuple[Path, Path], change_to: str | None = None) -> str:
-    """A new commit on main, with serve.py changed to the text if one is given; gives the commit."""
+    """A new commit on main, on GitHub too, with serve.py changed to the text if one is given; gives the commit."""
     if change_to is not None:
         (clone[0] / "ai_gateway" / "serve.py").write_text(change_to)
         git(clone[0], "add", ".")
     git(clone[0], "commit", "-qm", "next", "--allow-empty")
+    git(clone[0], "push", "-q", "origin", "HEAD:main")
     return git(clone[0], "rev-parse", "HEAD")
 
 
@@ -393,6 +397,31 @@ def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deplo
     assert [c for c in made if "create" in c and c[:2] in parts] == []
     assert [c for c in made if c[:2] == ["projects", "remove-iam-policy-binding"]] == []
     assert state(google)["gateway"]["settings"] == settings
+
+
+@pytest.mark.parametrize("clone_is", ["behind-main", "on-a-branch", "without-github"])
+def test_the_one_run_from_a_clone_that_is_not_mains_newest_stops_before_it_changes_anything(clone, google, cloud,
+                                                                                           clone_is):
+    """Cloud Shell keeps an earlier clone. Run from it, golive.sh would grant for and deploy older code over newer, the
+    deploy by merge's among it, and say it was done."""
+    (google / "project.json").write_text(json.dumps(project(live(cloud))))
+    before = state(google)
+    newest = merge(clone)
+    if clone_is == "behind-main":
+        git(clone[0], "reset", "-q", "--hard", "HEAD~1")
+    elif clone_is == "on-a-branch":
+        git(clone[0], "checkout", "-q", "-b", "other")
+        git(clone[0], "commit", "-qm", "on a branch", "--allow-empty")
+    else:
+        git(clone[0], "remote", "set-url", "origin", str(clone[0].parent / "gone.git"))
+    here = git(clone[0], "rev-parse", "HEAD")
+    run, made = golive(clone, google)
+    assert (run.returncode, run.stdout, made) == (1, "", [])    # no call to Google, GitHub or docker
+    assert state(google) == before
+    assert run.stderr == ("golive.sh: could not ask GitHub for main's newest commit, so nothing ran: run this again "
+                          "where GitHub answers\n" if clone_is == "without-github" else
+                          f"golive.sh: this clone is at {here}, not main's newest {newest}, so nothing ran: run git "
+                          "checkout main && git pull, then this again\n")
 
 
 def test_without_githubs_log_in_the_one_run_deploys_and_leaves_the_deploy_by_merge_off(clone, google, cloud):

@@ -38,9 +38,9 @@ def changed(base: str) -> dict[str, set[int]]:
 def plant(lines: dict[str, set[int]], seconds: int) -> list[dict]:
     """Runs mutmut on the given lines alone, through the filter it has for lines a test covers, and returns each
     fault it planted with its status. mutmut runs the faults whose tests take least time first; after the seconds
-    given it is stopped as by Ctrl-C, and each fault it had not run is not run in time. mutmut exits when no test runs
-    any function it planted in, and so may a test that fails before one does, which the check then shows: each fault
-    is then in a function no test ran."""
+    given it is stopped as by Ctrl-C, and each fault it had not run is not run in time, or it fails if it had not run
+    the tests once yet. mutmut exits when no test runs any function it planted in, and so may a test that fails before
+    one does, which the check then shows: each fault is then in a function no test ran."""
     from mutmut.__main__ import cli
     from mutmut.configuration import get_mutants_dir
     from mutmut.mutation.diff_apply import get_diff_for_mutant
@@ -63,7 +63,7 @@ def plant(lines: dict[str, set[int]], seconds: int) -> list[dict]:
     try:
         cli.main(["run", "--max-children", str(os.cpu_count())], standalone_mode=False)
     except SystemExit:
-        if any(state().tests_by_mangled_function_name.values()) or not state().duration_by_test:
+        if late or any(state().tests_by_mangled_function_name.values()) or not state().duration_by_test:
             raise
     finally:
         signal.alarm(0)

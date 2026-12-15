@@ -947,6 +947,19 @@ def test_the_faults_job_stops_mutmut_at_its_time_and_says_how_many_faults_it_did
     assert done.stdout.endswith(LATE + "\n")
 
 
+def test_the_faults_job_is_red_and_writes_no_list_when_its_time_runs_out_before_mutmut_has_run_the_tests(tmp_path):
+    """mutmut's stats run is stopped after a test that runs no changed function: mutmut exits, and the job is red with
+    no list, not a list of the changed functions as if no test ran them."""
+    done, summary = pull(tmp_path, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+        "tests/test_grade.py": 'import os\nimport time\n\nfrom pipeline.check import grade\n\n\ndef test_first():\n'
+                               '    assert True\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST") == "stats":\n        time.sleep(60)\n'
+                               '    assert grade(80) == "pass"\n'}, "", "5")
+    assert done.returncode != 0 and "failed to collect stats" in done.stdout, done.stdout + done.stderr
+    assert not summary.exists() and "## Planted faults" not in done.stdout
+
+
 def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_fails(tmp_path):
     """mutmut stops at its clean run, as it does on a test that fails only under it: the job is red, and its summary
     holds no list that could read as every fault caught."""

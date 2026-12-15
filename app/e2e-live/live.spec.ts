@@ -392,7 +392,7 @@ test.describe('Anbud', () => {
     const fragor = await copied('fragor'), forbehall = await copied('forbehall')
     expect(fragor).toBe([
       'Frågor till beställaren',
-      '1. Ritning E-01 saknas\nBeskrivningen visar laddplatsernas placering på ritning E-01, som inte finns i underlaget. Kabellängderna är antagna.\nKälla: Beskrivning s. 1',
+      '1. Ritning E-01 saknas\nEnligt Beskrivning s. 1 redovisas laddplatsernas placering på ritning E-01, som inte finns i underlaget. Kabellängderna är antagna.\nKälla: Beskrivning s. 1',
       '2. Effekt per laddbox: 11 kW mot 22 kW\nLaddboxarna anges till 11 kW men avsäkras för 22 kW. Vilket som gäller avgör kabelarean.\nKälla: Beskrivning s. 1',
       '3. Lastbalansering för samtliga laddplatser.\nKälla: Beskrivning s. 1',
     ].join('\n\n'))
@@ -400,7 +400,8 @@ test.describe('Anbud', () => {
       'Förbehåll i anbudet',
       '1. Arbete i garage i drift\nGaraget används medan arbetet pågår. Avstängning och skydd av parkerade bilar ingår inte i timmarna.\nKälla: Beskrivning s. 1',
     ].join('\n\n'))
-    for (const f of b.flags) expect(fragor + forbehall, f.id).toContain(`${f.title}\n${f.desc}\nKälla: Beskrivning s. 1`)
+    // the result names its document D1 in F1's desc; the copy names it as the source line does
+    for (const f of b.flags) expect(fragor + forbehall, f.id).toContain(`${f.title}\n${f.desc.replace('D1', 'Beskrivning')}\nKälla: Beskrivning s. 1`)
   })
 
   test('without a tender form: no price field, no empty form, and nothing says it is ready to send', async ({ page }) => {

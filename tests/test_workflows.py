@@ -871,12 +871,18 @@ GRADE = 'def grade(score):\n    if score >= 60:\n        return "pass"\n    retu
 CURVE = "\n\ndef curve(score):\n    return min(score + 5, 100)\n"
 
 
+def git_env(root: Path) -> dict[str, str]:
+    """git and faults.py in a repository made at root, without the user's git config."""
+    return {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(root), "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a",
+            "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
+
+
 def pull(root: Path, head: dict[str, str], config: str = "", *seconds: str) -> tuple[subprocess.CompletedProcess, Path]:
     """faults.py on a repository made here, against its first commit: grade has a test that never asks at its boundary,
-    curve has none, and the head writes the files given. Returns the run and the job's summary."""
-    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(root), "GIT_CONFIG_GLOBAL": "/dev/null",
-           "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a",
-           "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
+    curve has none, and the head writes the files given. Returns the run, whose output is the job's log, and the job's
+    summary."""
+    env = git_env(root)
     files = {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["pipeline"]\n'
                                'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n' + config,
              "pipeline/__init__.py": "", "pipeline/check.py": GRADE + CURVE, "README.md": "A tender.\n",
@@ -903,6 +909,7 @@ def test_the_faults_job_plants_in_the_lines_the_head_changed_and_lists_each_one_
                                '    assert grade(80) == "pass"\n    assert grade(10) == "failed"\n'})
     assert done.returncode == 0, done.stdout + done.stderr
     assert summary.read_text() == PLANTED
+    assert done.stdout.endswith(PLANTED + "\n")    # agents read the log; the summary is shown only in a browser
 
 
 def test_the_faults_job_is_green_and_plants_nothing_when_the_head_adds_no_python_that_mutmut_plants_in(tmp_path):
@@ -915,6 +922,7 @@ def test_the_faults_job_is_green_and_plants_nothing_when_the_head_adds_no_python
     assert done.returncode == 0, done.stdout + done.stderr
     assert summary.read_text() == ("## Planted faults\n\nThis head adds or changes no Python line that mutmut plants "
                                    "in (pyproject.toml, [tool.mutmut]), so no fault was planted.\n")
+    assert done.stdout == summary.read_text() + "\n"
     assert not (tmp_path / "mutants").exists()
 
 
@@ -923,6 +931,7 @@ def test_the_faults_job_lists_a_function_no_test_runs_when_it_is_all_the_head_ch
     done, summary = pull(tmp_path, {"pipeline/check.py": GRADE + CURVE.replace("+ 5", "+ 6")})
     assert done.returncode == 0, done.stdout + done.stderr
     assert summary.read_text() == UNSEEN
+    assert done.stdout.endswith(UNSEEN + "\n")
 
 
 def test_the_faults_job_stops_mutmut_at_its_time_and_says_how_many_faults_it_did_not_run(tmp_path):
@@ -935,6 +944,7 @@ def test_the_faults_job_stops_mutmut_at_its_time_and_says_how_many_faults_it_did
                                '        time.sleep(60)\n    assert grade(80) == "pass"\n'}, "", "5")
     assert done.returncode == 0, done.stdout + done.stderr
     assert summary.read_text() == LATE
+    assert done.stdout.endswith(LATE + "\n")
 
 
 def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_fails(tmp_path):
@@ -943,10 +953,10 @@ def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_fails(tmp_path):
     done, summary = pull(tmp_path, {"pipeline/check.py": GRADE.replace("60", "50") + CURVE},
                          'pytest_add_cli_args_clean_run = ["-k", "no_test_has_this_name"]\n')
     assert done.returncode != 0 and "Failed to run clean test" in done.stdout
-    assert not summary.exists()
+    assert not summary.exists() and "## Planted faults" not in done.stdout
 
 
-def test_the_faults_job_is_red_when_mutmut_left_a_fault_it_planted_unrun(tmp_path, monkeypatch):
+def test_the_faults_job_is_red_when_mutmut_left_a_fault_it_planted_unrun(tmp_path, monkeypatch, capsys):
     """mutmut returns on Ctrl-C, as when a step's time runs out, with the faults it has not run yet not checked."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
@@ -958,7 +968,58 @@ def test_the_faults_job_is_red_when_mutmut_left_a_fault_it_planted_unrun(tmp_pat
     with pytest.raises(SystemExit) as stopped:
         faults.main("main")
     assert stopped.value.code and "pipeline.check.x_grade__mutmut_2" in str(stopped.value.code)
-    assert not (tmp_path / "summary.md").exists()
+    assert not (tmp_path / "summary.md").exists() and capsys.readouterr().out == ""
+
+
+def test_the_faults_job_counts_a_fault_under_which_pytest_stops_as_run_and_not_as_left_unrun(tmp_path):
+    """pytest exits as interrupted when a test raises KeyboardInterrupt, or its collection fails, under a fault: mutmut
+    ran it and the tests did not pass, so it is counted and not listed, as a timeout is. The step's own stop cannot give
+    this: it signals mutmut's process alone, and mutmut drops the result of each fault still running."""
+    done, summary = pull(tmp_path, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+        "tests/test_grade.py": 'import os\n\nfrom pipeline.check import grade\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST", "").startswith("pipeline."):\n'
+                               '        raise KeyboardInterrupt\n    assert grade(80) == "pass"\n'})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == STOPPED
+
+
+def test_the_faults_job_gives_mutmut_twenty_minutes_as_check_yml_runs_it(tmp_path, monkeypatch):
+    """check.yml names no time (its shape is pinned above), so the default is the job's bound, inside its
+    timeout-minutes: 30. A shorter one would cut the list of every slow head and stay green."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(faults, "changed", lambda base: {CHECK: {2}})
+    given = []
+    monkeypatch.setattr(faults, "plant", lambda lines, seconds: given.append(seconds) or [])
+    faults.main("HEAD^1")
+    assert given == [20 * 60]
+
+
+def test_the_faults_job_plants_only_in_the_heads_lines_when_its_branch_is_behind_the_base(tmp_path, monkeypatch):
+    """main changed curve after the branch left it, and the branch changed grade, as when `faults.py origin/main` is
+    run on a branch behind main: only grade's line is the branch's."""
+    env = git_env(tmp_path)
+
+    def git(command: str) -> None:
+        subprocess.run(command, shell=True, cwd=tmp_path, env=env, check=True)
+
+    def commit(text: str) -> None:
+        (tmp_path / "pipeline").mkdir(exist_ok=True)
+        (tmp_path / "pipeline" / "check.py").write_text(text)
+        git("git add -A && git commit -qm c")
+
+    (tmp_path / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n')
+    git("git init -q -b main")
+    commit(GRADE + CURVE)
+    git("git checkout -qb branch")
+    commit(GRADE.replace("60", "50") + CURVE)
+    git("git checkout -q main")
+    commit(GRADE + CURVE.replace("+ 5", "+ 6"))
+    git("git checkout -q branch")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    assert faults.changed("main") == {CHECK: {2}}
 
 
 PLANTED = """## Planted faults
@@ -1003,4 +1064,9 @@ LATE = """## Planted faults
 
 mutmut planted 2 faults in the Python lines this head changed: 2 not run in 5 seconds. Below is each fault that \
 survived the tests that ran it, and each function no test ran, once for all its faults.
+"""
+STOPPED = """## Planted faults
+
+mutmut planted 2 faults in the Python lines this head changed: 2 check was interrupted by user. Below is each fault \
+that survived the tests that ran it, and each function no test ran, once for all its faults.
 """

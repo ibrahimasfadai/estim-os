@@ -1,7 +1,7 @@
 """The job faults of .github/workflows/check.yml: mutmut (pyproject.toml, [tool.mutmut]) plants faults only in the
-Python lines that HEAD changed against a base, and the job's summary lists each one no test caught. A head that changes
-no such line is green and says so. After the seconds given, 1200 if none, mutmut is stopped and the summary counts the
-faults it had not run yet. A mutmut that fails, or leaves a fault unrun otherwise, makes it red and writes no list.
+Python lines that HEAD changed against a base, and the job's log and summary list each one no test caught. A head that
+changes no such line is green and says so. After the seconds given, 1200 if none, mutmut is stopped and the list counts
+the faults it had not run yet. A mutmut that fails, or leaves a fault unrun otherwise, makes it red and writes no list.
 
     .venv/bin/python .github/scripts/faults.py <base> [<seconds>]
 """
@@ -15,9 +15,6 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-
-NOT_CAUGHT = ("survived", "no tests")
-UNFINISHED = ("not checked", "check was interrupted by user")
 
 
 def changed(base: str) -> dict[str, set[int]]:
@@ -120,7 +117,7 @@ def summary(lines: dict[str, set[int]], faults: list[dict]) -> str:
 def main(base: str, seconds: int = 1200) -> None:
     lines = changed(base)
     faults = plant(lines, seconds) if lines else []
-    unfinished = [f["name"] for f in faults if f["status"] in UNFINISHED]
+    unfinished = [f["name"] for f in faults if f["status"] == "not checked"]
     if unfinished:
         raise SystemExit(f"mutmut did not run {len(unfinished)} of the faults it planted, such as {unfinished[0]}")
     said = summary(lines, faults)

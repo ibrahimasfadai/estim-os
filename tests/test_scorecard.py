@@ -1,5 +1,6 @@
 """The scorecard's table and --check, driven through the command line on an invented runs folder. Its one finished run
 of brf-test is written by the check step, which drops 2 quotes."""
+import copy
 import json
 import os
 import re
@@ -312,6 +313,28 @@ def test_a_post_renamed_by_the_check_step_fails_and_names_its_part(tmp_path):
     assert 'FAIL brf-test: the part "posts" of the result changed.' in out.stdout
     assert scorecard(tmp_path, {"brf-test": {**BASE, "parts": follow(out, BASE["parts"])}}, "--check",
                      edit=edit).returncode == 0
+
+
+def test_the_posts_the_project_list_shows_are_compared(tmp_path):
+    def report_posts_plus_one(run: Path):
+        report = json.loads((run / "report.json").read_text())
+        (run / "report.json").write_text(json.dumps({**report, "posts": report["posts"] + 1}))
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=report_posts_plus_one)
+    assert out.returncode == 1
+    assert "FAIL brf-test: posts 3, baseline 2. Its run was built from the records the baseline was" in out.stdout
+
+
+RESULT = result()[0]
+
+
+@pytest.mark.parametrize("place", [(k,) for k in sorted(RESULT)] + [("meta", k) for k in sorted(RESULT["meta"])
+                                                                     if k != "addedAt"], ids="/".join)
+def test_a_change_anywhere_in_the_result_moves_the_digest_of_its_part_alone(place):
+    changed = copy.deepcopy(RESULT)
+    holder = changed["meta"] if len(place) == 2 else changed
+    holder[place[-1]] = {"was": holder[place[-1]]}
+    was, now = digests(RESULT), digests(changed)
+    assert {k for k in was.keys() | now.keys() if was.get(k) != now.get(k)} == {place[0]}
 
 
 @pytest.mark.parametrize("change", [

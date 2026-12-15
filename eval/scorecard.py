@@ -104,11 +104,12 @@ SIZES = ("hours", "hours A", "hours R", "posts", "flags", "entries", "contract t
 
 
 def at_a_glance(report: dict, bundle: dict) -> dict:
-    """The numbers named in SIZES: what an estimator sees of the result at a glance."""
+    """The numbers named in SIZES: what an estimator sees of the result at a glance. The hours and the posts are the
+    report's, as the project list shows them."""
     lvl = report["hours_by_lvl"]
     counted = next((t["rows"] for t in bundle["tables"] if t.get("id") == "counts"), [])
     return {"hours": report["hours"], "hours A": lvl.get("A", 0), "hours R": lvl.get("R", 0),
-            "posts": len(bundle["posts"]), "flags": len(bundle["flags"]), "entries": len(bundle["krav"]),
+            "posts": report["posts"], "flags": len(bundle["flags"]), "entries": len(bundle["krav"]),
             "contract terms": sum(k.get("cat") == "villkor" for k in bundle["krav"]),
             "checklist": len(bundle["checklist"]), "products": len(bundle["products"]), "counted rows": len(counted)}
 

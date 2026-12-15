@@ -7,25 +7,27 @@ import { API, api, asset } from '../projects'
 const cache = new Map<string, Promise<unknown>>()
 const done = new Map<string, unknown>()
 
-function getJson<T>(url: string): Promise<T | null> {
+/** The file at url, missing when the server has no such file (404), or null when the fetch fails. */
+export function getJson<T>(url: string, missing: T | null = null): Promise<T | null> {
   if (!cache.has(url)) {
-    cache.set(url, api(url).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((v) => { done.set(url, v); return v }))
+    cache.set(url, api(url).then((r) => (r.ok ? r.json() : r.status === 404 ? missing : null)).catch(() => null)
+      .then((v) => { done.set(url, v); return v }))
   }
   return cache.get(url) as Promise<T | null>
 }
 
 export const loadLines = (id: ProjectId, doc: string) => getJson<LinesFile>(asset.lines(id, doc))
 
-function useJson<T>(url: string | null): T | null {
+function useJson<T>(url: string | null, missing: T | null = null): T | null {
   const [v, setV] = useState<T | null>(() => (url ? ((done.get(url) as T) ?? null) : null))
   useEffect(() => {
     if (!url) { setV(null); return }
     if (done.has(url)) { setV(done.get(url) as T); return }
     let live = true
     setV(null)
-    getJson<T>(url).then((x) => { if (live) setV(x) })
+    getJson<T>(url, missing).then((x) => { if (live) setV(x) })
     return () => { live = false }
-  }, [url])
+  }, [url, missing])
   return v
 }
 
@@ -35,5 +37,7 @@ export const useTable = (id: ProjectId, doc: string | null) => useJson<TableFile
 /** The run's label index, or null while loading and without the backend. */
 export const useLabels = (id: ProjectId) => useJson<LabelIndex>(API ? `${API}/api/projects/${encodeURIComponent(id)}/labels` : null)
 const NO_OVERLAPS: Overlaps = {}
-/** The pages that overlap that the run's result was built with, {} while loading and for a result built before it. */
-export const useOverlaps = (id: ProjectId): Overlaps => useJson<Overlaps>(API ? asset.overlaps(id) : null) ?? NO_OVERLAPS
+/** The pages that overlap that the run's result was built with: {} for a result built before the run wrote them, and
+ * null while loading, when the fetch fails and without the backend. Code counts nothing until both it and the label
+ * index are in, or it would count a place two overlapping sheets share twice. */
+export const useOverlaps = (id: ProjectId) => useJson<Overlaps>(API ? asset.overlaps(id) : null, NO_OVERLAPS)

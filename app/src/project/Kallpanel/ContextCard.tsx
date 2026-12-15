@@ -202,7 +202,7 @@ function DrawingCountRows({ p }: { p: Post }) {
   const { id, b, openRef, doc } = useProject()
   const labels = useLabels(id)
   const overlaps = useOverlaps(id)
-  const count = labels && drawingCount(p, labels, b.docs, overlaps)
+  const count = labels && overlaps && drawingCount(p, labels, b.docs, overlaps)
   if (!count) return null
   const short = (d: string) => doc(d)?.short ?? d
   const pages = (d: string) => doc(d)?.pages.length ?? 0

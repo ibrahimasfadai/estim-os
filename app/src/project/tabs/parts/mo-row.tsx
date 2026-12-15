@@ -59,7 +59,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
   const overlaps = useOverlaps(id)
   if (!c) return null
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
-  const code = labels && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
+  const code = labels && overlaps && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
   const toggle = () => select(open ? 's:' + p.sec : 'p:' + p.nr)
   const unknown = unknownQty(c)
   const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)

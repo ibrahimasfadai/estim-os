@@ -121,7 +121,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
     // a line counted on this sheet: a mark on every label code counts for it
     const post = sk === 'p' ? b.posts.find((x) => x.nr === sa) : undefined
     const dup = doc.pages[p - 1]?.duplicateOf
-    const sheet = post && labels && drawingCount(post, labels, b.docs, overlaps)?.sheets.find((s) => s.d === (dup?.d ?? doc.id) && s.p === (dup?.p ?? p))
+    const sheet = post && labels && overlaps && drawingCount(post, labels, b.docs, overlaps)?.sheets.find((s) => s.d === (dup?.d ?? doc.id) && s.p === (dup?.p ?? p))
     for (const l of sheet?.labels ?? []) {
       l.at.forEach(([x, y], i) => out.push({ rect: markRect(x, y, md?.ar?.[p - 1] ?? 1.414), focus: true, mark: true, label: `${l.label}, ${i + 1} av ${l.at.length}` }))
     }

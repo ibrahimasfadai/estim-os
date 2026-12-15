@@ -219,7 +219,10 @@ def fails(error: BaseException):
     ("B.zip", zipped({"Lista.csv": GOOD}), (shutil, "copyfileobj"), OSError(errno.EACCES, os.strerror(errno.EACCES))),
     ("B.zip", zipped({"Lista.csv": GOOD}), (zipfile, "ZipFile"), OSError(errno.EACCES, os.strerror(errno.EACCES))),
     ("Plan.png", png(), (Image, "open"), MemoryError()),
-], ids=["copy-disk-full", "copy-quota", "copy-refused", "open-zip-refused", "picture-out-of-memory"])
+    ("Mängd.xlsx", workbook({}), (openpyxl, "load_workbook"), MemoryError()),
+    ("Beskrivning.docx", document({}), (docx, "Document"), MemoryError()),
+], ids=["copy-disk-full", "copy-quota", "copy-refused", "open-zip-refused", "picture-out-of-memory",
+        "workbook-out-of-memory", "document-out-of-memory"])
 def test_a_fault_of_this_machine_while_a_file_is_unpacked_or_opened_ends_the_reading(tmp_path, monkeypatch, name,
                                                                                      raw, target, error):
     tender = tmp_path / "tender"

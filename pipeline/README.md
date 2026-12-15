@@ -142,8 +142,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    own line from its characters and keeps it where it stands when the whole line is a label, does not run on into a
    letter or digit, and each of its characters shows when the page is drawn. It reads the PDFs again, so a continued
    run gets the index of the code that builds its result; the request is made from `intake.json`, which lists every
-   label of each page larger than A3, its legend's too, but no label printed over other text, as every request so far
-   has. Building a result reads each tender PDF again at the path `intake.json` holds, and a run whose PDF is no longer
+   label of each page larger than A3, its legend's too, and each label printed over other text read the same way. An
+   intake older than that lists none printed over other text, and a run keeps the list its own intake wrote. Building
+   a result reads each tender PDF again at the path `intake.json` holds, and a run whose PDF is no longer
    there is refused (`missing`) before anything is asked.
    Then code finds the drawing pages that show one part of a floor, `b/overlaps.json` (`overlaps`): for each such
    page, the earlier page and the places of the labels that stand on both. That comes from where identical labels

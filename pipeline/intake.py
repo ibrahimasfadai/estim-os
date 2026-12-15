@@ -491,6 +491,8 @@ def _workbook(path: Path):
         warnings.simplefilter("ignore")       # openpyxl warns about the styles and extensions it does not read
         try:
             wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        except MemoryError:
+            raise                           # this machine's fault, not the file's
         except Exception as e:
             raise Unreadable(str(e)) from None
     out = []
@@ -583,6 +585,8 @@ def docx_pages(path: Path, doc: str, b: Path):
     raw = path.read_bytes()
     try:
         docx.Document(io.BytesIO(raw))       # word_pages opens it again: it is vendored as it is
+    except MemoryError:
+        raise                               # this machine's fault, not the file's
     except Exception as e:
         raise Unreadable(str(e)) from None
     texts = word_pages(str(path))

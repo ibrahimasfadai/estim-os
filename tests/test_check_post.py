@@ -194,12 +194,14 @@ def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(tmp_
     assert entry["matcher"].split("|") == ["Bash", *check_post.TOOLS]
     [handler] = entry["hooks"]
     assert handler["onFailure"] == "block"
-    given = {"cwd": str(ROOT), **bash('gh issue comment 5 --body "One; two."')}
+    (tmp_path / ".discussion").mkdir()
+    (tmp_path / ".discussion/answer.md").write_text("One part; another part.\n")
+    given = {"cwd": str(tmp_path), **bash("gh issue comment 87 --body-file .discussion/answer.md")}    # discuss.yml's
     env = {"CLAUDE_PROJECT_DIR": str(ROOT), "PATH": os.environ["PATH"], "ESTIM_DATA": str(tmp_path)}
     run = subprocess.run(["sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True, text=True,
                          env=env, check=False)
     assert run.returncode == 2
-    assert "--body: line 1: P2 a semicolon" in run.stderr
+    assert "--body-file .discussion/answer.md: line 1: P2 a semicolon" in run.stderr
     assert f"the guard {tmp_path}/reviews/tools/github_text_guard.py is missing" in run.stderr
     runner = subprocess.run(["/bin/sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True,
                             text=True, env={**env, "GITHUB_ACTIONS": "true", "PATH": "/nonexistent"}, check=False)

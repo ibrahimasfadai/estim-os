@@ -74,7 +74,8 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("gh issue comment 5 --body-file - <<'EOF'\nOne; two.\nEOF"), "stdin"),
     (bash('gh issue comment 5 --body "$(cat bad.md)"'), "a $ or a backtick"),
     (bash("gh issue comment 5 --body-file missing.md"), "there is no text file at"),
-    (bash("cat > new.md <<'EOF'\nIt's new.\nEOF\ngh issue comment 5 --body-file new.md"), "names new.md and may"),
+    (bash("cat > new.md <<'EOF'\nIt's new.\nEOF\ngh issue comment 5 --body-file new.md"),
+     "names new.md and may change it. Write the file in one command and post it in the next.\n"),
     (bash("echo hi | tee sub/note.md && gh issue comment 5 --body-file sub/note.md"), "names sub/note.md"),
     (bash("cp bad.md body.md && gh issue comment 5 --body-file body.md"), "names body.md"),
     (bash("sed -i '' s/part/bit/ good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
@@ -94,6 +95,10 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("gh api repos/o/r/issues/5/comments --input -"), "stdin"),
     (bash("gh api repos/o/r/issues/5/comments -F body=@-"), "stdin"),
     (bash('gh issue comment 5 --body-file "$F"'), "a $ or a backtick"),
+    (bash("gh pr edit 26 --body-file $S/pr.md"),
+     "--body-file $S/pr.md: the hook cannot find the text, as the path holds a $ or a backtick, or a cd before it "
+     "went to such a folder. Write the file's path out in full, with no $ or backtick, and write the file in an "
+     "earlier command.\n"),
     (bash('cd "$DIR" && gh issue comment 5 --body-file bad.md'), "a cd before it"),
     (bash("gh issue comment 5 --body 'One; two."), "the hook cannot read it, with an open single quote"),
     (tool("comment_on_issue", body=BAD, key="5"), "body: line 1: P2"),

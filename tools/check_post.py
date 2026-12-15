@@ -71,8 +71,9 @@ class Token:
 class Text:
     where: str    # how the call gives it
     kind: Kind
-    text: str | None    # None when the hook cannot find it, and then why
+    text: str | None    # None when the hook cannot find it, and then why and what to do
     why: str = ""
+    fix: str = "Pass the text as a file: --body-file <file>, or -F body=@<file> for gh api."
 
 
 def line_end(command: str, i: int) -> int:
@@ -185,10 +186,12 @@ def from_file(where: str, kind: Kind, word: Token, cwd: Path | None, named: set[
         return Text(where, kind, None, "the text comes from stdin")
     path = resolve(cwd, word)
     if path is None:
-        return Text(where, kind, None, "the path holds a $ or a backtick, or a cd before it went to such a folder")
+        return Text(where, kind, None, "the path holds a $ or a backtick, or a cd before it went to such a folder",
+                    "Write the file's path out in full, with no $ or backtick, and write the file in an earlier "
+                    "command.")
     if path in named:
-        return Text(where, kind, None, f"another part of this command names {word.text} and may change it: write it in "
-                                       "one command and post it in the next")
+        return Text(where, kind, None, f"another part of this command names {word.text} and may change it",
+                    "Write the file in one command and post it in the next.")
     try:
         return Text(where, kind, path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
@@ -366,8 +369,7 @@ def private(texts: list[Text], guard: Path) -> list[str]:
 
 
 def findings(texts: list[Text], guard: Path) -> list[str]:
-    out = [f"{t.where}: the hook cannot find the text, as {t.why}. Pass the text as a file: --body-file <file>, "
-           "or -F body=@<file> for gh api." for t in texts if t.text is None]
+    out = [f"{t.where}: the hook cannot find the text, as {t.why}. {t.fix}" for t in texts if t.text is None]
     found = [t for t in texts if t.text is not None]
     for t in found:
         if t.text is None or t.kind == "guard" or (t.kind == "comment" and t.text.startswith("**Handover")):

@@ -172,8 +172,9 @@ each finding with its line, when:
   with `**Handover` is not held to it yet.
 - the guard `$ESTIM_DATA/reviews/tools/github_text_guard.py` finds a private value in any text, or is missing. It holds
   the private values, so it stays out of the repository.
-- it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`, that no other part of
-  the command names, as that part may change it.
+- it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`. Write the file's path
+  out in full, with no `$` or backtick, and write the file in an earlier command, as another part of the same command
+  may change it.
 
 A call that posts nothing passes and prints nothing. A form of posting that no stored session command uses gets no
 part in the hook. It does not catch:

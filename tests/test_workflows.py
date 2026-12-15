@@ -231,11 +231,15 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: main
           persist-credentials: false
+      - id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         id: google
         with:
@@ -257,9 +261,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ needs.deploy.outputs.commit || 'main' }}
         run: >-
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} to the AI gateway failed"
-          --body "@$OWNER The deploy of $GITHUB_SHA to the AI gateway failed: $RUN. Its log says why in one line."
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${COMMIT::7} to the AI gateway failed"
+          --body "@$OWNER The deploy of $COMMIT to the AI gateway failed: $RUN. Its log says why in one line."
 """, "golive.yml": """
 name: golive
 on:
@@ -833,8 +838,9 @@ def test_the_issue_job_only_puts_the_text_into_the_issue(tmp_path):
 
 
 RED = {"deploy.yml": ["issue", "create", "--repo", "o/r", "--title", "The deploy of 4f0c2e1 failed", "--body"],
+       # The commit the deploy checked out, main's newest, not the one that started the run.
        "ai-gateway-deploy.yml": ["issue", "create", "--repo", "o/r", "--title",
-                                 "The deploy of 4f0c2e1 to the AI gateway failed", "--body"],
+                                 "The deploy of 9b1d3a7 to the AI gateway failed", "--body"],
        "nightly.yml": ["issue", "comment", "86", "--repo", "o/r", "--body"]}
 
 
@@ -851,7 +857,8 @@ def test_a_red_deploy_or_night_mentions_the_owner_with_a_link_to_its_run(tmp_pat
     gh.chmod(0o755)
     link = "https://github.com/o/r/actions/runs/9"
     env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "GH_TOKEN": "not-a-token", "GITHUB_REPOSITORY": "o/r",
-           "GITHUB_SHA": "4f0c2e1" + "0" * 33, "OWNER": "owner", "ISSUE": "86", "RUN": link}
+           "GITHUB_SHA": "4f0c2e1" + "0" * 33, "COMMIT": "9b1d3a7" + "0" * 33, "OWNER": "owner", "ISSUE": "86",
+           "RUN": link}
     shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
     subprocess.run([*shell, folded], cwd=tmp_path, env=env, check=True)
     *said, body = json.loads((tmp_path / "args").read_text())

@@ -119,7 +119,8 @@ PART=pipeline/check.py .venv/bin/python .github/scripts/nightly.py mutate
 
 On each pull request the job `faults` in `.github/workflows/check.yml` plants faults with mutmut only in the Python
 lines the pull request added or changed, in the files `[tool.mutmut]` names, and its summary lists each one no test
-caught. The same on your branch against `main`, with mutmut's record in `mutants/`:
+caught. mutmut runs the faults whose tests take least time first and is stopped after 20 minutes; the summary counts the
+faults it had not run. The same on your branch against `main`, with mutmut's record in `mutants/`:
 
 ```
 .venv/bin/python .github/scripts/faults.py origin/main

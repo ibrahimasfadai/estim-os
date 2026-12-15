@@ -1,10 +1,11 @@
 # AI gateway
 
-Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on
-Cloud Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is
-reached or the owner has paused it. It calls Vertex AI as its own identity, so no Google login is needed where the
-agents work. It keeps the files of the tenders it is asked about for 7 days, so a request names them and does not carry
-them.
+Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on Cloud
+Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is reached or
+the owner has paused it. It counts in US dollars, as Google prices the models (`model_prices.json`), so the count is the
+price list times the tokens and no exchange rate comes into it. It calls Vertex AI as its own identity, so no Google
+login is needed where the agents work. It keeps the files of the tenders it is asked about for 7 days, so a request
+names them and does not carry them.
 
 | File | What it is |
 | --- | --- |
@@ -87,10 +88,10 @@ Firestore, the database `ai-gateway`:
 
 | Document | Fields |
 | --- | --- |
-| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent`, `held` (worst cases under way), and for a day `raised` |
-| `holds/<id>` | one per request under way: its line, its worst case, its day and its month |
+| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent_usd`, `held_usd` (worst cases under way), and for a day `raised` |
+| `holds/<id>` | one per request under way: its line, its worst case `usd`, its day and its month |
 | `gateway/control` | `paused` |
-| `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost, `refused`, `lapsed` |
+| `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost `usd`, `refused`, `lapsed` |
 | `notices/<key>` | that the phone was told this level today or this month, or that Google refused today |
 
 Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and refuses a commit
@@ -111,11 +112,19 @@ it line by line. Of all who find one hold, one counts it, and an answer that com
 again. So room that no request holds keeps callers waiting 30 minutes at most. The counts hold no request body and no
 answer.
 
+Until December 2026 the AI gateway counted in kronor, at a rate the owner typed once. The documents it wrote then hold
+`spent`, `held` and a line's `kr`, and the code reads none of those figures as an amount. In a month with such a count,
+today and the month start from what each line of that code cost by its tokens and the price list: the dollars it
+counted before it multiplied them by the rate. A line of a request that lapsed or got no answer holds no tokens, only
+its worst case in kronor, so it counts nothing; the three such requests of 14 Dec 2026 are not on Google's bill. A hold
+of that code lapses as above and its line counts the same way. From January 2027 no month holds such a count, and the
+code that reads one can go.
+
 ## The page
 
-`/` on a phone: today against today's limit, the month against its limit, requests of the last 15 minutes by run and
-step, and whether the AI gateway is open. Pause and Resume, and Raise, which adds `DAY_STEP` to today's limit once. The
-page takes the cookie that signing in with `PAGE_KEY` sets; `AI_GATEWAY_TOKEN` does not open it.
+`/` on a phone: today against today's limit, the month against its limit, in US dollars, requests of the last 15 minutes
+by run and step, and whether the AI gateway is open. Pause and Resume, and Raise, which adds `DAY_STEP_USD` to today's
+limit once. The page takes the cookie that signing in with `PAGE_KEY` sets; `AI_GATEWAY_TOKEN` does not open it.
 
 ## The phone
 
@@ -130,13 +139,18 @@ Raising today's limit makes its 80 % and its refusal new levels.
 
 ## Settings
 
-All are Cloud Run environment variables, set by `golive.sh`: `AI_GATEWAY_TOKEN`, `PAGE_KEY`, `DAY_LIMIT`, `MONTH_LIMIT`,
-`DAY_STEP` (kronor), `SEK_PER_USD`, `GOOGLE_CLOUD_PROJECT`, `VERTEX_LOCATION` (default `eu`), `GITHUB_REPO`,
-`GITHUB_TOKEN` (fine-grained, this repository, Actions: read and write), `FILES_BUCKET`. To change one later:
+All are Cloud Run environment variables, set by `golive.sh`: `AI_GATEWAY_TOKEN`, `PAGE_KEY`, `DAY_LIMIT_USD`,
+`MONTH_LIMIT_USD`, `DAY_STEP_USD` (US dollars), `GOOGLE_CLOUD_PROJECT`, `VERTEX_LOCATION` (default `eu`),
+`GITHUB_REPO`, `GITHUB_TOKEN` (fine-grained, this repository, Actions: read and write), `FILES_BUCKET`. To change one
+later:
 
 ```
-gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT=<kronor>
+gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT_USD=<dollars>
 ```
+
+Without the three limits in US dollars the AI gateway stops at its start and names them, and Cloud Run keeps the
+revision before. So code that counts in dollars never starts on the limits in kronor of the code before (`DAY_LIMIT`,
+`MONTH_LIMIT`, `DAY_STEP`, `SEK_PER_USD`), which it would read some ten times too high.
 
 `FIRESTORE_HOST`, `STORAGE_HOST`, `VERTEX_HOST`, `TOKEN_URL` and `GITHUB_API` point the AI gateway elsewhere, for a
 local run.
@@ -148,8 +162,8 @@ local run.
 FIRESTORE_HOST=http://127.0.0.1:8812 STORAGE_HOST=http://127.0.0.1:8812 VERTEX_HOST=http://127.0.0.1:8812 \
 GITHUB_API=http://127.0.0.1:8812 TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token FILES_BUCKET=local \
 AI_GATEWAY_TOKEN=caller PAGE_KEY=page-key-for-a-local-run \
-DAY_LIMIT=<kr> MONTH_LIMIT=<kr> DAY_STEP=<kr> SEK_PER_USD=<rate> GOOGLE_CLOUD_PROJECT=local GITHUB_REPO=o/r GITHUB_TOKEN=x \
-PORT=8811 .venv/bin/python -I ai_gateway/serve.py
+DAY_LIMIT_USD=<dollars> MONTH_LIMIT_USD=<dollars> DAY_STEP_USD=<dollars> GOOGLE_CLOUD_PROJECT=local GITHUB_REPO=o/r \
+GITHUB_TOKEN=x PORT=8811 .venv/bin/python -I ai_gateway/serve.py
 ```
 
 Then `AI_GATEWAY_URL=http://127.0.0.1:8811 AI_GATEWAY_TOKEN=caller .venv/bin/python -I pipeline/run.py <tender> <slug>`,
@@ -165,22 +179,22 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
    gcloud as an owner of the project and with gh as the owner of the repository. It switches on Cloud Run, Artifact
    Registry, Firestore, Cloud Storage and Vertex AI. It makes the Firestore database `ai-gateway`, and the identity
    `ai-gateway@<project>` with a role that holds only `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It
-   makes the bucket of The files with its rule and its rights. It asks for the limits and the keys and makes the service
-   with them, on Google's sample container, with Cloud Run's invoker check switched off, since the organisation refuses
-   a service open to `allUsers`; the AI gateway checks the caller's token itself. It writes `AI_GATEWAY_URL` and
-   `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue. Then it makes the deploy by merge and puts
-   this commit's code on the service (Deploy, below).
+   makes the bucket of The files with its rule and its rights. It asks for the limits in US dollars and the keys and
+   makes the service with them, on Google's sample container, with Cloud Run's invoker check switched off, since the
+   organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It writes
+   `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue. Then it makes the deploy
+   by merge and puts this commit's code on the service (Deploy, below).
 3. Open the printed address on your phone, sign in, add it to the home screen.
 4. Check that a reading stops on the AI gateway's refusal. This also sends today's refusal notice to your phone, so it
    proves the phone too, and today it is not sent again:
 
    ```
-   gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT=0
+   gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT_USD=0
    .venv/bin/python -I pipeline/run.py <a small tender> <slug>
    ```
 
    It must stop at the first request with `stopped: Model requests are closed for today. Stop the work ...` and
-   `rerun with --run-id ...`. countTokens is free, so this costs nothing. Set `DAY_LIMIT` back to your limit.
+   `rerun with --run-id ...`. countTokens is free, so this costs nothing. Set `DAY_LIMIT_USD` back to your limit.
 5. Take the Google login away from the Mac user the agents run as, and check that a direct request fails:
 
    ```
@@ -251,13 +265,20 @@ GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive.sh
 The second line brings a clone Cloud Shell kept from an earlier day to `main`'s newest commit, as the script there may
 be older than this one. `golive.sh` grants for and deploys its clone's commit, so it stops before it asks or changes
 anything unless that commit is `main`'s newest on GitHub, and says how to get there. On the live AI gateway `golive.sh`
-asks nothing. It makes what is missing (an API, the bucket, its rule, a right), sets
-back the invoker check and adds `FILES_BUCKET`; every other setting, the caller's token and `$ESTIM_DATA/.env` stay as
-they are. It takes back Cloud Run Builder on the project from the project's Compute Engine default identity, which the
-deploy from source before `deploy.sh` gave it and which let anything that runs as it deploy to every Cloud Run service.
-It makes the repository `ai-gateway` and the account, grants the account the three rights above and its
-log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so it
-is not red. Without GitHub's log-in it says so and leaves the variable unset: run it again after `deploy/golive.sh`.
+asks for the three limits in US dollars while the service holds none of them, and else asks nothing. It makes what is
+missing (an API, the bucket, its rule, a right), sets back the invoker check, adds `FILES_BUCKET` and the limits it
+asked for; the keys, the caller's token and `$ESTIM_DATA/.env` stay as they are. The settings in kronor stay until this
+commit's code answers, as the code before reads them, and then go. It takes back Cloud Run Builder on the project from
+the project's Compute Engine default identity, which the deploy from source before `deploy.sh` gave it and which let
+anything that runs as it deploy to every Cloud Run service. It makes the repository `ai-gateway` with a cleanup rule:
+the newest 5 images stay and Artifact Registry deletes the others, as "When an artifact matches the criteria for both a
+delete policy and a keep policy, the artifact is kept" and "Changes take effect within approximately one day" ([cleanup
+policies](https://cloud.google.com/artifact-registry/docs/repositories/cleanup-policy)). Cloud Run imports the image
+when it deploys, and "Cloud Run keeps this copy while a serving revision uses it"
+([deploying](https://cloud.google.com/run/docs/deploying)), so the AI gateway runs on when its image is deleted, and a
+revision of one of the newest 5 can take the traffic back. It makes the account, grants it the three rights above and
+its log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so
+it is not red. Without GitHub's log-in it says so and leaves the variable unset: run it again after `deploy/golive.sh`.
 Last it puts this commit's code on the AI gateway with `deploy.sh`, as the owner. Run again, it changes nothing that is
 right. To see the AI gateway from where the readings run:
 

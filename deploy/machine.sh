@@ -19,7 +19,8 @@
 # it first does all that leaves the server running, then backs up, stops the server, and moves the code only when no
 # reading runs; else it starts the server again as it was and fails with 75. It ends by asking the server, and fails
 # when the server does not answer within 30 s. A failure once the code moves leaves the server stopped, or not
-# answering: run it again with a commit whose server starts.
+# answering: run it again with a commit whose server starts. A commit whose api/serve.py fails as it loads also fails
+# the backup of the next run, which runs it.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive

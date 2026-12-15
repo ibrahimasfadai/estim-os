@@ -191,10 +191,12 @@ curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
 
 # A commit whose server exits at start, on a branch of this checkout, which machine.sh fetches from. A deploy of one
-# said "runs on the server" and left 502 on 14 Dec 2026 (#81, finding 2).
+# said "runs on the server" and left 502 on 14 Dec 2026 (#81, finding 2). Only the server exits: the next deploy backs
+# up with serve.py backup before the code moves, and a serve.py that fails at import fails that too, so every deploy.
 commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
 fails=$(runuser -u "$RUNNER" -- env GIT_INDEX_FILE="$SHIP/index" bash -c 'set -e; cd "$1"; git read-tree HEAD
-  blob=$({ echo "raise SystemExit(\"rehearsal: a server that does not start\")"; cat api/serve.py; } |
+  blob=$({ printf "%s\n" "import sys" \
+    "if \"--public\" in sys.argv: raise SystemExit(\"rehearsal: a server that does not start\")"; cat api/serve.py; } |
     git hash-object -w --stdin)
   git update-index --cacheinfo "100644,$blob,api/serve.py"
   fails=$(git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit-tree "$(git write-tree)" -p HEAD \

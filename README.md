@@ -199,9 +199,11 @@ ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**)
 stops the server only to move the code, so a failure there, such as a download in `./setup`, leaves the server stopped
 until the next deploy. At its end it asks the server on 127.0.0.1:8787 and is red when it does not answer within 30 s;
 a commit whose server does not start is then left on the server, and the app answers 502 until a deploy whose server
-starts. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so
-an older commit never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the
-account out of it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
+starts. A commit whose `api/serve.py` fails as it loads also fails the backup that starts the next deploy, so that
+deploy fails too. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes
+it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
+never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
+it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
 
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition

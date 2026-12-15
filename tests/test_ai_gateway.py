@@ -49,6 +49,7 @@ UNLIKE_READER = [b"not json", b"[]", b"[" * 100_000, b"\xff", b'{"contents": [],
                      *({"contents": TURN, "generationConfig": {"maxOutputTokens": n}}
                        for n in (-10 ** 9, -1, 0, 0.5, float(MOST), str(MOST), True, None, serve.MAX_OUT + 1, 10 ** 9)),
                      {"contents": TURN}, {"contents": TURN, "generationConfig": {}},
+                     {"contents": TURN, "generationConfig": []},
                      {"contents": TURN, "generation_config": {"max_output_tokens": 8}},
                      *({"contents": TURN, "generationConfig": SET, k: v} for k, v in (
                          ("systemInstruction", {"parts": [{"text": "x"}]}),
@@ -642,15 +643,15 @@ def test_no_other_answer_of_google_tells_the_phone_of_its_account(cloud):
 
 
 def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud):
-    """The hold counts the request's own maxOutputTokens, up to the most the reader names."""
+    """The hold counts the request's own maxOutputTokens, from 1 up to the most the reader names."""
     seen = []
     answer = cloud.model
     cloud.model = lambda body: seen.append(kept(cloud)["held"]) or answer(body)
     d = gateway(day=100)
-    for n in (3 * MOST, serve.MAX_OUT):
-        ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": n}})
+    for n in (1, 3 * MOST, serve.MAX_OUT):
+        assert ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": n}})[0] == 200
     assert seen == pytest.approx([RATE * (PROMPT * PRICE["input"] + n * PRICE["output"]) / 1e6
-                                  for n in (3 * MOST, serve.MAX_OUT)])
+                                  for n in (1, 3 * MOST, serve.MAX_OUT)])
 
 
 def test_no_answer_from_google_keeps_the_hold_counted(cloud):
@@ -662,6 +663,14 @@ def test_no_answer_from_google_keeps_the_hold_counted(cloud):
     status, headers, _ = ask(gateway())
     assert status == 502 and "X-AI-Gateway" not in headers
     assert kept(cloud)["spent"] == pytest.approx(WORST) == pytest.approx(counted(cloud))
+
+
+def test_a_requests_line_names_the_run_and_step_its_headers_name_and_none_when_they_name_none(cloud):
+    d = gateway()
+    assert ask(d, step="krav")[0] == 200
+    assert d.handle("POST", f"/generate/{MODEL}", {"Authorization": "Bearer caller-token"},
+                    given(json.dumps(BODY).encode()))[0] == 200
+    assert {step: line["run"] for step, line in lines(cloud).items()} == {"krav": "brf-test/r1", "": ""}
 
 
 def test_held_is_never_below_zero_and_spent_never_falls_when_a_request_gets_no_answer_or_its_hold_lapses(
@@ -728,6 +737,8 @@ def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
     assert owner(d, "POST", "/pause", key="caller-token")[0] == 404 and ask(d)[0] == 200
     _, wrong, _ = d.handle("POST", "/login", {}, given(b"key=caller-token"))
     _, right, _ = d.handle("POST", "/login", {}, given(b"key=owner-key"))
+    for form in (b"", b"other=owner-key", b"key=owner-key&" + bytes(serve.FORM)):
+        assert d.handle("POST", "/login", {}, given(form))[:2] == (303, {"Location": "/"})
     assert "Set-Cookie" not in wrong and wrong["Location"] == right["Location"] == "/"
     assert right["Set-Cookie"].startswith("gateway=owner-key;")
     assert "HttpOnly" in right["Set-Cookie"] and "SameSite=Strict" in right["Set-Cookie"]
@@ -846,6 +857,7 @@ def test_a_name_that_is_not_a_sha256_is_refused_and_reaches_neither_the_bucket_n
     pieces = json.dumps({"pieces": [s, s]}).encode()
     assert [file_route(d, m, n, raw if m == "PUT" else pieces)[0] for n in names for m in ("GET", "PUT", "POST")] == [
         404] * 3 * len(names)
+    assert [file_route(d, "POST", s, json.dumps({"pieces": [n]}).encode())[0] for n in names] == [409] * len(names)
     named = [*names, f"{s}?alt=media", f"{s}&name=x"]
     assert [ask(d, body=naming({n: Path()}))[0] for n in named] == [400] * len(named)
     assert asked == [] and cloud.asked == [] and kept(cloud) == {}
@@ -1184,6 +1196,10 @@ def test_the_token_is_checked_before_the_body_is_read_and_no_body_longer_than_it
     large as the reader's is taken whole."""
     caller = {"Authorization": "Bearer caller-token"}
     piece = bytes(read.PIECE)
+    d = gateway()
+    assert [d.handle("POST", f"/generate/{MODEL}", caller, given(bytes(serve.ASKED + 1)))[0],
+            d.handle("PUT", f"/files/{sha(b'')}", caller, given(bytes(read.PIECE + 1)))[0],
+            d.handle("POST", f"/generate/{MODEL}", caller, given(bytes(serve.ASKED)))[0]] == [413, 413, 400]
     with program(cloud, settings()) as (port, _):
         assert [declared(port, "POST", f"/generate/{MODEL}", str(2 ** 20)),
                 declared(port, "PUT", f"/files/{sha(b'')}", str(2 ** 20))] == [401, 401]

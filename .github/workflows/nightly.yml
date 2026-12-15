@@ -1,10 +1,13 @@
 name: nightly
 # Each night, and when started by hand on main, mutmut plants faults in one part of the Python code and keeps the ones
 # no test caught, a probe asks the web address from outside, and Claude reads each fault and says whether it is a real
-# gap. The issue that the repository variable NIGHTLY_ISSUE names is rewritten with it; nothing else is written.
+# gap. The issue that the repository variable NIGHTLY_ISSUE names is rewritten with it. A red night comments on it,
+# mentioning the owner, so the GitHub app on the owner's phone pushes it: GitHub sends its own notice of a red scheduled
+# run to whoever last changed the cron line, which is the agents' app. Nothing else is written.
 # The plain steps are .github/scripts/nightly.py. The first job holds a token that only reads; the session in it has no
 # gh and no shell, writes nightly/nightly.md and nothing else, and reads the issue's text, which only the owner and the
-# agents' app can edit, never its comments. The second job only puts the new text into the issue.
+# agents' app can edit, never its comments. The second job only puts the new text into the issue, the third only the
+# comment of a red night.
 # The session signs in to GitHub with the job's own token, not through the Claude app, which refuses a workflow file
 # that differs from main's. So a copy of this file on a scratch branch tries it before a merge, started by a scratch pull
 # request into the branch under review, as the action takes no push event.
@@ -124,3 +127,19 @@ jobs:
           ISSUE: ${{ vars.NIGHTLY_ISSUE }}
           BODY: ${{ needs.check.outputs.body }}
         run: printf '%s\n' "$BODY" | gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -
+  tell:
+    needs: [check, issue]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY"
+          --body "@$OWNER The nightly check is red: $RUN. Its log says which failed: mutmut, the web address from
+          outside, Claude's reading or the issue's new text."

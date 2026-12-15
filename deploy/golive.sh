@@ -2,12 +2,14 @@
 # Puts estim-os on a machine of its own in Google Cloud behind https, and moves it to this checkout's commit (README,
 # Deploy). It also makes what lets a merge to main put its commit on the machine by itself
 # (.github/workflows/deploy.yml): the deploy account, and its log-in from GitHub for main of this clone's repository
-# only. Run it in Cloud Shell, signed in as an owner of the AI gateway's project, from a clone whose commit is on
-# GitHub:
+# only; and the outside check, which mails the owner when https://<host> stops answering. Run it in Cloud Shell, signed
+# in as an owner of the AI gateway's project, from a clone whose commit is on GitHub:
 #
-#   deploy/golive.sh <host>           makes what is missing and changes nothing that is right, puts this commit on the
+#   [ALERT_EMAIL=<email>] deploy/golive.sh <host>
+#                                     makes what is missing and changes nothing that is right, puts this commit on the
 #                                     machine with deploy/machine.sh, and prints the address to point <host> at and the
-#                                     Actions secrets the deploy from GitHub reads
+#                                     Actions secrets the deploy from GitHub reads; the check mails ALERT_EMAIL, by
+#                                     default the account gcloud is signed in as
 #   deploy/golive.sh --print <host>   prints the commands it runs on a project that has none of it, and runs nothing
 #
 # It asks nothing and prints no secret. Run again while a reading runs, it changes nothing on the machine and fails.
@@ -51,7 +53,7 @@ has() { [ -z "$PRINT" ] && "$@" >/dev/null 2>&1; }    # with --print nothing exi
 
 if [ -n "$PRINT" ]; then
   PROJECT=${GOOGLE_CLOUD_PROJECT:-PROJECT} REPO=REPOSITORY GATEWAY=AI_GATEWAY_URL
-  NUMBER=PROJECT_NUMBER GITHUB=OWNER/REPOSITORY REPO_ID=REPOSITORY_ID
+  NUMBER=PROJECT_NUMBER GITHUB=OWNER/REPOSITORY REPO_ID=REPOSITORY_ID EMAIL=ALERT_EMAIL
 else
   git diff --quiet HEAD || die "the checkout has changes; the machine gets the commit, so commit or drop them first"
   REPO=$(git remote get-url origin)
@@ -70,6 +72,8 @@ else
     --project="$PROJECT" 2>/dev/null) || true
   [ -n "$GATEWAY" ] || die "no AI gateway in $PROJECT: ai_gateway/golive.sh comes first"
   NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+  EMAIL=${ALERT_EMAIL:-$(gcloud config get-value account 2>/dev/null)}
+  [ -n "$EMAIL" ] || die "no ALERT_EMAIL and no account in gcloud's config: the outside check has no one to mail"
 fi
 P=(--project="$PROJECT" --quiet)
 SA=estim-server@$PROJECT.iam.gserviceaccount.com
@@ -80,18 +84,19 @@ BUCKET=$PROJECT-estim-backups
 SECRET=ai-gateway-token
 KEY=identity-api-key
 
-echo "1/10 Switching on Compute Engine, Secret Manager, IAP, Cloud Storage, Google's log-in service, API keys, and for"
-echo "     the deploy from GitHub IAM, its tokens for accounts, the exchange of GitHub's token, and OS Login."
+echo "1/11 Switching on Compute Engine, Secret Manager, IAP, Cloud Storage, Google's log-in service, API keys, Cloud"
+echo "     Monitoring, and for the deploy from GitHub IAM, its tokens for accounts, the exchange of GitHub's token, and"
+echo "     OS Login."
 quiet gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
-  storage.googleapis.com identitytoolkit.googleapis.com apikeys.googleapis.com iam.googleapis.com \
-  iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com "${P[@]}"
+  storage.googleapis.com identitytoolkit.googleapis.com apikeys.googleapis.com monitoring.googleapis.com \
+  iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com "${P[@]}"
 
-echo "2/10 The machine's identity $SA: it may read the two secrets, the accounts and the log-in's settings, and add a"
+echo "2/11 The machine's identity $SA: it may read the two secrets, the accounts and the log-in's settings, and add a"
 echo "     backup, nothing else."
 has gcloud iam service-accounts describe "$SA" "${P[@]}" ||
   quiet gcloud iam service-accounts create estim-server --display-name="estim-os server" "${P[@]}"
 
-echo "3/10 The backups' store: the bucket $BUCKET in the EU, private, each backup deleted 30 days after it came."
+echo "3/11 The backups' store: the bucket $BUCKET in the EU, private, each backup deleted 30 days after it came."
 has gcloud storage buckets describe "gs://$BUCKET" "${P[@]}" ||
   quiet gcloud storage buckets create "gs://$BUCKET" --location=EU --uniform-bucket-level-access \
     --public-access-prevention "${P[@]}"
@@ -100,7 +105,7 @@ quiet gcloud storage buckets update "gs://$BUCKET" --lifecycle-file=deploy/backu
 quiet gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
   --role=roles/storage.objectCreator "${P[@]}"
 
-echo "4/10 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
+echo "4/11 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
 TOKEN_OF='import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '\
 'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
 has gcloud secrets describe "$SECRET" "${P[@]}" ||
@@ -109,7 +114,7 @@ has gcloud secrets describe "$SECRET" "${P[@]}" ||
 quiet gcloud secrets add-iam-policy-binding "$SECRET" --member="serviceAccount:$SA" \
   --role=roles/secretmanager.secretAccessor "${P[@]}"
 
-echo "5/10 Log-in: the machine's identity may read the accounts and the log-in's settings in Google's console, and an"
+echo "5/11 Log-in: the machine's identity may read the accounts and the log-in's settings in Google's console, and an"
 echo "     API key that reaches Google's log-in service only is kept in Secret Manager as $KEY, which it may read."
 quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/firebaseauth.viewer \
   --condition=None "${P[@]}"
@@ -172,7 +177,7 @@ else
 fi
 unset ACCESS CONFIG said    # the config and Google's answer to the change hold the project's browser key: not printed
 
-echo "6/10 The network estim: https from anywhere, SSH only through IAP, nothing else."
+echo "6/11 The network estim: https from anywhere, SSH only through IAP, nothing else."
 has gcloud compute networks describe estim "${P[@]}" ||
   quiet gcloud compute networks create estim --subnet-mode=custom "${P[@]}"
 has gcloud compute networks subnets describe estim --region="$REGION" "${P[@]}" ||
@@ -184,7 +189,7 @@ has gcloud compute firewall-rules describe estim-ssh-iap "${P[@]}" ||
   quiet gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW \
     --rules=tcp:22 --source-ranges="$IAP" "${P[@]}"
 
-echo "7/10 The fixed outside address estim, and a snapshot each day of the data disk, kept 14 days."
+echo "7/11 The fixed outside address estim, and a snapshot each day of the data disk, kept 14 days."
 has gcloud compute addresses describe estim --region="$REGION" "${P[@]}" ||
   quiet gcloud compute addresses create estim --region="$REGION" "${P[@]}"
 has gcloud compute resource-policies describe estim-data-daily --region="$REGION" "${P[@]}" ||
@@ -211,7 +216,7 @@ machine() {    # makes the machine in the zone $1; fails when the zone has none 
   return 1
 }
 
-echo "8/10 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own identity, the data disk in its zone."
+echo "8/11 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own identity, the data disk in its zone."
 ZONE=
 for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
 if [ -z "$ZONE" ]; then
@@ -233,7 +238,7 @@ fi
 quiet gcloud compute disks add-labels estim-data --zone="$ZONE" --labels=estim=data "${P[@]}"
 SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
 
-echo "9/10 The deploy from GitHub: the account $DEPLOY,"
+echo "9/11 The deploy from GitHub: the account $DEPLOY,"
 echo "     which a run of GitHub Actions gets only on main of $GITHUB (id $REPO_ID), for a push or a"
 echo "     start by hand, and which may run deploy/machine.sh as root on the machine through IAP and nothing else."
 # Google's own condition on the provider: no run of another repository, branch, pull request or event gets a token.
@@ -289,7 +294,59 @@ else
   unset ACCESS TUNNELS CHANGE said
 fi
 
-echo "10/10 This commit, $COMMIT, on the machine: deploy/machine.sh."
+echo "10/11 The outside check estim: each minute, from each of Google's regions, https://$HOST/api/projects on a"
+echo "      valid certificate, which the server answers with 401 and Caddy, when the server does not answer, with 502."
+echo "      When two regions or more see it fail for 4 minutes, Google mails $EMAIL, and again when it answers."
+UPTIME=(--path=/api/projects --validate-ssl=true --period=1 --timeout=10)
+CHECK= POLICY= CHANNEL=
+channel() {    # the name of the email channel to $EMAIL
+  gcloud beta monitoring channels list --format='value(name,type,labels.email_address)' "${P[@]}" |
+    awk -F'\t' -v to="$EMAIL" '$2 == "email" && $3 == to {print $1; exit}'
+}
+if [ -z "$PRINT" ]; then
+  CHECK=$(gcloud monitoring uptime list-configs --format='value(name,displayName,monitoredResource.labels.host)' \
+    "${P[@]}" | awk -F'\t' -v host="$HOST" '$2 == "estim" && $3 == host {print $1; exit}')
+  POLICY=$(gcloud beta monitoring policies list --format='value(name,displayName)' "${P[@]}" |
+    awk -F'\t' '$2 == "estim" {print $1; exit}')
+  CHANNEL=$(channel)
+fi
+if [ -n "$CHECK" ]; then    # sets back what was changed in the console
+  quiet gcloud monitoring uptime update "${CHECK##*/}" "${UPTIME[@]}" --set-status-codes=401 "${P[@]}"
+else
+  quiet gcloud monitoring uptime create estim --resource-type=uptime-url \
+    --resource-labels="host=$HOST,project_id=$PROJECT" --protocol=https "${UPTIME[@]}" --status-codes=401 "${P[@]}"
+fi
+if [ -z "$CHANNEL" ]; then
+  quiet gcloud beta monitoring channels create --display-name=estim --type=email \
+    --channel-labels="email_address=$EMAIL" "${P[@]}"
+  if [ -n "$PRINT" ]; then CHANNEL=projects/$PROJECT/notificationChannels/CHANNEL; else CHANNEL=$(channel); fi
+  [ -n "$CHANNEL" ] || die "Google lists no email channel to $EMAIL after making it"
+fi
+# The uptime policy of Google's JSON policies, on this host: the newest answer of each region in the last 20 minutes,
+# and the count of regions whose answer failed. A policy made through the API mails when it opens and when it closes.
+# 4 minutes, as each region asks again within one: a deploy stops the server for 14 s on a runner (#81, finding 4),
+# and a stop under 3 minutes keeps two failed regions for less than 4, so it mails no one.
+ALERT=$(python3 -c 'import json, sys
+host, channel = sys.argv[1:]
+check = f"https://{host}/api/projects"
+fails = " AND ".join(["metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\"",
+                      "resource.type=\"uptime_url\"", f"resource.label.host=\"{host}\""])
+print(json.dumps({
+    "displayName": "estim", "combiner": "OR", "notificationChannels": [channel],
+    "documentation": {"mimeType": "text/markdown", "content": f"{check} does not answer 401 from two regions or "
+                      "more, so the firm cannot reach the app. On the machine: sudo journalctl -u estim -u caddy"},
+    "conditions": [{"displayName": f"{check} fails from two regions or more", "conditionThreshold": {
+        "filter": fails, "comparison": "COMPARISON_GT", "thresholdValue": 1, "duration": "240s",
+        "trigger": {"count": 1}, "aggregations": [{
+            "alignmentPeriod": "1200s", "perSeriesAligner": "ALIGN_NEXT_OLDER",
+            "crossSeriesReducer": "REDUCE_COUNT_FALSE", "groupByFields": ["resource.label.*"]}]}}]}))' "$HOST" "$CHANNEL")
+if [ -n "$POLICY" ]; then    # sets back what was changed in the console
+  quiet gcloud beta monitoring policies update "$POLICY" --policy="$ALERT" "${P[@]}"
+else
+  quiet gcloud beta monitoring policies create --policy="$ALERT" "${P[@]}"
+fi
+
+echo "11/11 This commit, $COMMIT, on the machine: deploy/machine.sh."
 if [ -z "$PRINT" ]; then
   for _ in $(seq 30); do gcloud compute ssh estim "${SSH[@]}" --command=true >/dev/null 2>&1 && break; sleep 10; done
 fi
@@ -298,7 +355,8 @@ run gcloud compute ssh estim "${SSH[@]}" \
   --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
 
 echo "Done. The machine is in $ZONE. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a"
-echo "certificate for it by itself and https://$HOST answers. Then add the people in Google's console: README, Deploy."
+echo "certificate for it by itself and https://$HOST answers; until then the outside check mails $EMAIL that it does"
+echo "not. Then add the people in Google's console: README, Deploy."
 echo "The deploy from GitHub reads these Actions secrets of $GITHUB; none is a key. Set them as an admin of it:"
 printf '  gh secret set %s --repo %s --body %q\n' DEPLOY_PROVIDER "$GITHUB" "$PROVIDER" DEPLOY_ACCOUNT "$GITHUB" \
   "$DEPLOY" DEPLOY_PROJECT "$GITHUB" "$PROJECT" DEPLOY_ZONE "$GITHUB" "$ZONE"

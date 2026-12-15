@@ -17,8 +17,10 @@
 # The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts; it reads the code in
 # /opt/estim, which root owns, and only it reaches the data in /srv/estim. Caddy takes https on 80 and 443. Run again,
 # it first does all that leaves the server running, then backs up, stops the server, and moves the code only when no
-# reading runs; else it starts the server again as it was and fails with 75. A failure once the code moves leaves the
-# server stopped: run it again.
+# reading runs; else it starts the server again as it was and fails with 75. It ends by asking the server, and fails
+# when the server does not answer within 30 s. A failure once the code moves leaves the server stopped, or not
+# answering: run it again with a commit whose server starts. A commit whose api/serve.py fails as it loads also fails
+# the backup of the next run, which runs it.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive
@@ -248,7 +250,7 @@ systemctl daemon-reload
 systemctl enable --quiet estim.service estim-backup.timer
 systemctl restart estim.service estim-backup.timer
 
-echo "8/8 Caddy: https://$HOST to 127.0.0.1:8787."
+echo "8/8 Caddy: https://$HOST to 127.0.0.1:8787, and the server answering there within 30 s, or the deploy fails."
 cat > /etc/caddy/Caddyfile <<EOF
 {
 	# No admin endpoint: a process on this machine could otherwise change where requests go.
@@ -262,5 +264,11 @@ $HOST {
 EOF
 systemctl enable --quiet caddy
 systemctl restart caddy
+# What the outside check of deploy/golive.sh asks, here of the server itself: through Caddy the name may not resolve yet.
+answers() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 -H "Host: $HOST" http://127.0.0.1:8787/api/projects)" = 401 ]
+}
+for _ in $(seq 30); do answers && break; sleep 1; done
+answers || die "the server does not answer on 127.0.0.1:8787 30 s after its start: sudo journalctl -u estim"
 
 echo "Done: https://$HOST serves $COMMIT."

@@ -19,10 +19,10 @@ estimator's changes. The app shows the result and every source.
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
-| `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server |
+| `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server; a red one opens an issue that mentions the owner |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
-| `.github/workflows/nightly.yml` | each night on `main`, or started by hand there: mutmut plants faults in one part of the Python code, Claude says which of those no test caught are real gaps, a probe asks the web address from outside, and the issue that the variable `NIGHTLY_ISSUE` names is rewritten with it; red when mutmut or the probe failed or Claude wrote nothing |
+| `.github/workflows/nightly.yml` | each night on `main`, or started by hand there: mutmut plants faults in one part of the Python code, Claude says which of those no test caught are real gaps, a probe asks the web address from outside, and the issue that the variable `NIGHTLY_ISSUE` names is rewritten with it; red when mutmut or the probe failed or Claude wrote nothing, and then it comments on that issue, mentioning the owner |
 
 ## Commands
 
@@ -176,11 +176,21 @@ once) and the secret `identity-api-key`, read the accounts and the log-in's sett
 kept in `identity-api-key`; the log-in's settings (below); that bucket, in the EU, private, each file deleted after 30
 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
 `35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
-the machine `estim`; and the deploy account `estim-deploy` with its log-in from GitHub (below). Then it runs
+the machine `estim`; the deploy account `estim-deploy` with its log-in from GitHub (below); and the outside check
+(below). Then it runs
 `deploy/machine.sh` on the machine, which installs the commit it is run from and keeps the host, the repository, the
 bucket and the AI gateway's address in `/etc/estim/deploy`. It prints the address, the machine's zone and the four
 Actions secrets of the deploy as `gh secret set` lines; none is a key. Set them as an admin of the repository. Point
 the host name at the address with an A record; once the name resolves, Caddy gets the certificate.
+
+The outside check is Google's uptime check `estim`: each minute, from each of Google's regions, it asks
+`https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502
+when the server does not. When two regions or more see it fail for 4 minutes, the alerting policy `estim` mails the
+owner, and again when it answers; with Google's own delays that is about 7 minutes, and at most about 13, plus the
+mail's way. A deploy's restart, under 3 minutes, mails no one. It mails `ALERT_EMAIL`, by default the account that
+runs the script: `ALERT_EMAIL=<email> deploy/golive.sh <host>`. It sees a stopped server, one that cannot start, and
+Caddy down, but not a full data disk, as the server answers 401 without reading it. A run sets back the check and the
+policy when they were changed in the console.
 
 From then on each merge to `main` puts its commit on the server, and nobody opens Cloud Shell for it:
 `.github/workflows/deploy.yml` runs `deploy/ship.sh`, which runs `deploy/machine.sh <commit>` on the machine as the
@@ -188,9 +198,13 @@ deploy account. The check is not run again: `main` takes a commit only through a
 deploy backs up first. While a reading runs it changes nothing, and its run is red and says so; once the reading has
 ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**), which deploys `main` as it is. It
 stops the server only to move the code, so a failure there, such as a download in `./setup`, leaves the server stopped
-until the next deploy. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so
-an older commit never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the
-account out of it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
+until the next deploy. At its end it asks the server on 127.0.0.1:8787 and is red when it does not answer within 30 s;
+a commit whose server does not start is then left on the server, and the app answers 502 until a deploy whose server
+starts. A commit whose `api/serve.py` fails as it loads also fails the backup that starts the next deploy, so that
+deploy fails too. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes
+it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
+never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
+it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
 
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition

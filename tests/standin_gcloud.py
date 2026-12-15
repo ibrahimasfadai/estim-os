@@ -4,9 +4,10 @@ $STANDIN/project.json, notes the words of each call in $STANDIN/calls.jsonl, the
 $STANDIN/secret-<name>, and each state of the log-in's config in $STANDIN/auth.jsonl; only a call that changes the
 project writes it, as two calls of a pipeline run at once. Like Google, it refuses a machine in a zone without its
 disk, a second disk or machine of the same name in a zone, SSH to a zone the machine is not in, a grant that names an
-account, a role or a machine that is not there, and a policy of IAP's that another change came before; and a machine
-create stamps lastAttachTimestamp on the disk it names even when it is refused, as one refused for a full zone did on
-13 Dec 2026. Its list of disks also holds estim-data-old in zone a, stamped and labelled. The project:
+account, a role or a machine that is not there, a policy of IAP's that another change came before, and an alerting
+policy that mails a channel that is not there; and a machine create stamps lastAttachTimestamp on the disk it names
+even when it is refused, as one refused for a full zone did on 13 Dec 2026. Its list of disks also holds
+estim-data-old in zone a, stamped and labelled. The project:
 
 made      the identity, bucket, secret, network, rules, address and snapshot schedule are there
 disks     {zone: the disk estim-data in that zone, as {"policies": [...], "stamped": bool, "labels": {...}}}
@@ -26,7 +27,10 @@ github    the id GitHub gives the repository example/estim-os
 deploy    what the deploy from GitHub has: the pool github and the account estim-deploy (true or false), the custom
           role estimDeploy as its permissions or null, and the provider estim-os-main as its issuer, mapping and
           condition or null
-iap       {zone: the IAM policy of IAP's tunnel to the machine estim in that zone}"""
+iap       {zone: the IAM policy of IAP's tunnel to the machine estim in that zone}
+account   the account gcloud is signed in as, or null for none
+watch     Cloud Monitoring: {"checks": [uptime check], "channels": [notification channel], "policies": [alerting
+          policy]}, each as gcloud's flags or the policy's JSON gave it, with the name Google gives it"""
 import json
 import os
 import sys
@@ -191,6 +195,53 @@ def named(name: str, opts: dict[str, str], project: dict) -> bool:
             and (deploy["role"] is not None or not opts["role"].startswith("projects/")))
 
 
+def watch(words: list[str], opts: dict[str, str], project: dict) -> int | None:
+    """gcloud monitoring and gcloud beta monitoring: the uptime checks, the email channels and the alerting policies;
+    None for a command it does not know."""
+    checks, channels, policies = (project["watch"][k] for k in ("checks", "channels", "policies"))
+    match words:
+        case ["monitoring", "uptime", "list-configs"] if opts["format"] == (
+                "value(name,displayName,monitoredResource.labels.host)"):
+            for c in checks:
+                print(f"{c['name']}\t{c['displayName']}\t{c['host']}")
+        case ["monitoring", "uptime", "create", name]:
+            labels = pairs(opts["resource-labels"].split(","))
+            checks.append({"name": f"projects/PROJECT/uptimeCheckConfigs/{name}-{len(checks) + 7}", "displayName": name,
+                           "host": labels["host"], "project": labels["project_id"], "protocol": opts["protocol"],
+                           "path": opts["path"], "ssl": opts["validate-ssl"], "period": opts["period"],
+                           "timeout": opts["timeout"], "codes": opts["status-codes"]})
+        case ["monitoring", "uptime", "update", check]:
+            found = [c for c in checks if c["name"].rpartition("/")[2] == check]
+            if not found:
+                return missing(f"uptimeCheckConfigs/{check}")
+            found[0].update(path=opts["path"], ssl=opts["validate-ssl"], period=opts["period"],
+                            timeout=opts["timeout"], codes=opts["set-status-codes"])
+        case ["beta", "monitoring", "channels", "list"] if opts["format"] == "value(name,type,labels.email_address)":
+            for c in channels:
+                print(f"{c['name']}\t{c['type']}\t{c['email']}")
+        case ["beta", "monitoring", "channels", "create"]:
+            channels.append({"name": f"projects/PROJECT/notificationChannels/{len(channels) + 1001}",
+                             "displayName": opts["display-name"], "type": opts["type"],
+                             "email": pairs(opts["channel-labels"].split(","))["email_address"]})
+        case ["beta", "monitoring", "policies", "list"] if opts["format"] == "value(name,displayName)":
+            for p in policies:
+                print(f"{p['name']}\t{p['displayName']}")
+        case ["beta", "monitoring", "policies", "create" | "update", *name]:
+            policy = json.loads(opts["policy"])
+            if not set(policy["notificationChannels"]) <= {c["name"] for c in channels}:
+                return fail(f"ERROR: (gcloud.monitoring.policies) INVALID_ARGUMENT: {policy['notificationChannels']}")
+            if not name:
+                policies.append({"name": f"projects/PROJECT/alertPolicies/{len(policies) + 2001}"} | policy)
+            elif found := [p for p in policies if p["name"] == name[0]]:
+                found[0].clear()
+                found[0].update({"name": name[0]} | policy)
+            else:
+                return missing(name[0].removeprefix("projects/PROJECT/"))
+        case _:
+            return None
+    return 0
+
+
 def main(args: list[str]) -> int:
     with (HERE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps(args) + "\n")
@@ -202,7 +253,16 @@ def main(args: list[str]) -> int:
     opts = pairs([a.removeprefix("--") for a in args if a.startswith("--")])
     zone = opts.get("zone", "")
     disks, machines, deploy = project["disks"], project["machines"], project["deploy"]
+    if "monitoring" in words[:2]:
+        done = watch(words, opts, project)
+        if done is not None:
+            path.write_text(json.dumps(project))
+            return done
     match words:
+        case ["config", "get-value", "account"] if project["account"]:
+            print(project["account"])
+        case ["config", "get-value", "account"]:
+            print("(unset)", file=sys.stderr)    # as gcloud says it, with exit 0
         case ["run", "services", "describe", "ai-gateway"] if opts["format"] == "json":
             env = [{"name": "OTHER", "value": "x"}, {"name": "AI_GATEWAY_TOKEN", "value": project["token"]}]
             print(json.dumps({"spec": {"template": {"spec": {"containers": [{"env": env}]}}}}))

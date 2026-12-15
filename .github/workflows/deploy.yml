@@ -4,7 +4,8 @@ name: deploy
 # by hand, by the condition deploy/golive.sh sets on its provider. Started by hand for main, it deploys main again
 # without a new merge. The log is public: the project, the zone and the account are Actions secrets, and ship.sh shows nothing
 # that Google or the machine says. main takes a commit only through a pull request whose check passed, so the check is
-# not run again here.
+# not run again here. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes
+# it; GitHub's own notice of a red run goes only to whoever merged, and only as their settings say.
 on:
   push:
     branches: [main]
@@ -38,3 +39,17 @@ jobs:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
           ZONE: ${{ secrets.DEPLOY_ZONE }}
+  tell:
+    needs: deploy
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} failed"
+          --body "@$OWNER The deploy of $GITHUB_SHA to the server failed: $RUN. Its log says why in one line."

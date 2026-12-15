@@ -2,8 +2,9 @@
 # The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root under sudo, after
 # deploy/machine.sh --rehearse. It starts the stand-ins of the AI gateway and Google's log-in on the ports machine.sh
 # wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server, then deploys again,
-# while a reading starts and while one runs, which must change nothing, and once after it; the last two as a merge to
-# main does, with deploy/ship.sh. Each proof prints a line; the first that fails ends it.
+# while a reading starts and while one runs, which must change nothing, a commit whose server exits at start, which
+# must fail, and once more; the last three as a merge to main does, with deploy/ship.sh. Each proof prints a line; the
+# first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
@@ -68,6 +69,11 @@ runuser -u "$RUNNER" -- git clone --quiet "$SHIP/origin.git" "$SHIP/estim-os"
 ship() {
   runuser -u "$RUNNER" -- env HOME="$(getent passwd "$RUNNER" | cut -d: -f6)" PATH="$SHIP:$PATH" \
     CREDENTIALS="$SHIP/none.json" PROJECT=rehearsal ZONE=rehearsal "$SHIP/estim-os/deploy/ship.sh"
+}
+main_at() {  # main of that origin, and the clone ship.sh runs from, at the commit $1, as its merge leaves them
+  runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet --force "$SHIP/origin.git" "$1:refs/heads/main"
+  runuser -u "$RUNNER" -- git -C "$SHIP/estim-os" fetch --quiet origin
+  runuser -u "$RUNNER" -- git -C "$SHIP/estim-os" checkout --quiet --force --detach "$1"
 }
 
 (cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
@@ -183,6 +189,34 @@ ok "a deploy from GitHub while a reading runs changes nothing, the reading and t
 curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
 curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
+
+# A commit whose server exits at start, on a branch of this checkout, which machine.sh fetches from. A deploy of one
+# said "runs on the server" and left 502 on 14 Dec 2026 (#81, finding 2). Only the server exits: the next deploy backs
+# up with serve.py backup before the code moves, and a serve.py that fails at import fails that too, so every deploy.
+commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
+fails=$(runuser -u "$RUNNER" -- env GIT_INDEX_FILE="$SHIP/index" bash -c 'set -e; cd "$1"; git read-tree HEAD
+  blob=$({ printf "%s\n" "import sys" \
+    "if \"--public\" in sys.argv: raise SystemExit(\"rehearsal: a server that does not start\")"; cat api/serve.py; } |
+    git hash-object -w --stdin)
+  git update-index --cacheinfo "100644,$blob,api/serve.py"
+  fails=$(git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit-tree "$(git write-tree)" -p HEAD \
+    -m "rehearsal: a server that does not start")
+  git update-ref refs/heads/rehearsal-fails "$fails"
+  echo "$fails"' _ "$HERE/..")
+main_at "$fails"
+since=$(date '+%Y-%m-%d %H:%M:%S')
+if ship > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
+grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
+journalctl --sync
+journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
+grep -q '^machine.sh: the server does not answer on 127.0.0.1:8787 30 s after its start' "$JAR/journal" ||
+  { tail -5 "$JAR/journal"; fail "the machine's journal does not say that the server did not answer"; }
+! grep -q '^Done:' "$JAR/journal" || fail "the machine's journal ends the deploy of a server that does not start"
+status=$(web -o /dev/null -w '%{http_code}' "$URL/")
+[ "$status" = 502 ] || fail "after the deploy of a server that does not start, $URL/ answers $status, not 502"
+ok "a deploy of a commit whose server exits at start is red, and leaves the server down until the next deploy"
+main_at "$commit"
 before=$(backups)
 # apt's lists lock for 15 s and dpkg's for 40 s, as the machine's own apt runs hold them at first boot and each day
 /usr/bin/python3 -I -c 'import fcntl, sys, time
@@ -201,8 +235,7 @@ grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/journal" || fail "the
 [ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
 ready
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the session ended with the deploy"
-ok "a deploy from GitHub once the reading has ended waits for apt's locks, backs up first, and the sessions stay"
-commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
+ok "a deploy from GitHub of a commit that starts waits for apt's locks, backs up first, and the sessions stay"
 grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
 [ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server." ] ||

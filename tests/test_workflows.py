@@ -191,6 +191,20 @@ jobs:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
           ZONE: ${{ secrets.DEPLOY_ZONE }}
+  tell:
+    needs: deploy
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} failed"
+          --body "@$OWNER The deploy of $GITHUB_SHA to the server failed: $RUN. Its log says why in one line."
 """, "nightly.yml": """
 name: nightly
 on:
@@ -283,6 +297,22 @@ jobs:
           ISSUE: ${{ vars.NIGHTLY_ISSUE }}
           BODY: ${{ needs.check.outputs.body }}
         run: printf '%s\\n' "$BODY" | gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -
+  tell:
+    needs: [check, issue]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY"
+          --body "@$OWNER The nightly check is red: $RUN. Its log says which failed: mutmut, the web address from
+          outside, Claude's reading or the issue's new text."
 """, "check.yml": """
 name: check
 on: pull_request
@@ -687,6 +717,31 @@ def test_the_issue_job_only_puts_the_text_into_the_issue(tmp_path):
     subprocess.run([*shell, run], cwd=tmp_path, env=env, check=True)
     assert (tmp_path / "args").read_text() == "issue edit 7 --repo o/r --body-file -\n"
     assert (tmp_path / "stdin").read_text() == text + "\n" and not (tmp_path / "made").exists()
+
+
+RED = {"deploy.yml": ["issue", "create", "--repo", "o/r", "--title", "The deploy of 4f0c2e1 failed", "--body"],
+       "nightly.yml": ["issue", "comment", "86", "--repo", "o/r", "--body"]}
+
+
+@pytest.mark.parametrize("flow", RED)
+def test_a_red_deploy_or_night_mentions_the_owner_with_a_link_to_its_run(tmp_path, flow):
+    """GitHub sends its own notice of a red run to whoever started it, as their settings say, and of a red scheduled
+    run to whoever last changed the cron line, the agents' app. A mention reaches the owner's phone."""
+    [run] = runs(jobs((ROOT / ".github" / "workflows" / flow).read_text())["tell"])
+    folded = " ".join(line.strip() for line in run.removeprefix(">-").splitlines())    # as YAML folds >-
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"#!{sys.executable}\nimport json, sys\nopen({str(tmp_path / 'args')!r}, 'w').write(json.dumps("
+                  "sys.argv[1:]))\n")
+    gh.chmod(0o755)
+    link = "https://github.com/o/r/actions/runs/9"
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "GH_TOKEN": "not-a-token", "GITHUB_REPOSITORY": "o/r",
+           "GITHUB_SHA": "4f0c2e1" + "0" * 33, "OWNER": "owner", "ISSUE": "86", "RUN": link}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+    subprocess.run([*shell, folded], cwd=tmp_path, env=env, check=True)
+    *said, body = json.loads((tmp_path / "args").read_text())
+    assert said == RED[flow]
+    assert body.startswith("@owner ") and f" {link}. " in body
 
 
 @pytest.fixture

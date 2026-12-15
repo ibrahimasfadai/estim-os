@@ -239,7 +239,9 @@ GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive.sh
 
 On the live AI gateway `golive.sh` asks nothing. It makes what is missing (an API, the bucket, its rule, a right), sets
 back the invoker check and adds `FILES_BUCKET`; every other setting, the caller's token and `$ESTIM_DATA/.env` stay as
-they are. It makes the repository `ai-gateway` and the account, grants the account the three rights above and its
+they are. It takes back Cloud Run Builder on the project from the project's Compute Engine default identity, which the
+deploy from source before `deploy.sh` gave it and which let anything that runs as it deploy to every Cloud Run service.
+It makes the repository `ai-gateway` and the account, grants the account the three rights above and its
 log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so it
 is not red. Without GitHub's log-in it says so and leaves the variable unset: run it again after `deploy/golive.sh`.
 Last it puts this commit's code on the AI gateway with `deploy.sh`, as the owner. Run again, it changes nothing that is

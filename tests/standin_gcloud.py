@@ -418,6 +418,7 @@ def gateway(args: list[str], project: dict, path: Path) -> int | None:
     repository  whether the repository ai-gateway in Artifact Registry is there
     account     whether the account ai-gateway-deploy is there
     access      the access token gcloud gives
+    builder     the member that holds roles/run.builder on the project, as the deploy from source left it (optional)
     stuck       true when Cloud Run takes a deploy but its traffic stays where it was (optional)
     down        true when Cloud Run takes a deploy and then nothing answers at the address (optional)
     denied      true when Artifact Registry refuses docker's log-in (optional)
@@ -489,6 +490,17 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
             gw["account"] = True
         case [*_, "add-iam-policy-binding", name] if DEPLOYER in name + opts.get("member", "") and not gw["account"]:
             return fail(f"ERROR: (gcloud.add-iam-policy-binding) INVALID_ARGUMENT: {DEPLOYER} does not exist")
+        case ["projects", "get-iam-policy", _] if opts.get("flatten") == "bindings[].members":
+            want = dict(term.split("=", 1) for term in opts.get("filter", "").split(" AND "))
+            rows = [{"bindings.role": "roles/run.builder", "bindings.members": gw.get("builder")}]
+            for row in rows if gw.get("builder") else []:
+                if all(row.get(key) == value for key, value in want.items()):
+                    print(row[opts["format"].removeprefix("value(").removesuffix(")")])
+        case ["projects", "remove-iam-policy-binding", _] if opts.get("role") == "roles/run.builder":
+            if opts.get("member") != gw.get("builder"):
+                return fail("ERROR: (gcloud.projects.remove-iam-policy-binding) Policy binding with the specified "
+                            "principal, role, and condition not found!")
+            gw["builder"] = None
         case ["auth", "print-access-token"]:
             print(gw["access"])
         case _:

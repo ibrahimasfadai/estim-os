@@ -66,6 +66,16 @@ for role in "projects/$PROJECT/roles/aiGatewayModelCaller" roles/datastore.user;
   gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$role" --condition=None \
     --quiet >/dev/null
 done
+# The deploy from source before deploy.sh had Cloud Build deploy as the project's Compute Engine default identity, with
+# this role on the whole project. Nothing builds that way now, so the role is taken back where it was given.
+BUILDER="serviceAccount:$NUMBER-compute@developer.gserviceaccount.com"
+GIVEN=$(gcloud projects get-iam-policy "$PROJECT" --flatten='bindings[].members' \
+  --filter="bindings.role=roles/run.builder AND bindings.members=$BUILDER" --format='value(bindings.role)')
+if [ -n "$GIVEN" ]; then
+  echo "    The Compute Engine default identity no longer deploys to Cloud Run: roles/run.builder is taken back."
+  gcloud projects remove-iam-policy-binding "$PROJECT" --member="$BUILDER" --role=roles/run.builder --condition=None \
+    --quiet >/dev/null
+fi
 
 echo "4/7 The files' store: the bucket $BUCKET in the EU, private, each file deleted 7 days after it was put there."
 gcloud storage buckets describe "gs://$BUCKET" "${in_project[@]}" >/dev/null 2>&1 ||

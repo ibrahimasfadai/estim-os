@@ -31,6 +31,7 @@ REPOSITORY = 913422671    # as GitHub gives the id of example/estim-os
 ACCESS = "the-access-token-7c2a"    # the token gcloud gives the one it is signed in as
 SA = f"ai-gateway@{ID}.iam.gserviceaccount.com"
 DEPLOYER = f"ai-gateway-deploy@{ID}.iam.gserviceaccount.com"
+BUILDER = f"serviceAccount:{NUMBER}-compute@developer.gserviceaccount.com"    # the project's Compute Engine default
 POOL = f"projects/{NUMBER}/locations/global/workloadIdentityPools/github"
 SAMPLE = "us-docker.pkg.dev/cloudrun/container/hello"
 CALLER, PAGE_KEY, GITHUB_TOKEN = "caller-token-0d41", "page-key-of-the-owner-5e2f", "github-token-91aa"
@@ -312,7 +313,8 @@ TO_DEPLOYER = sorted([
 def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deploys_with_the_same_script(clone, google,
                                                                                                       cloud):
     settings = live(cloud)
-    (google / "project.json").write_text(json.dumps(project(settings, repository=False, account=False)))
+    (google / "project.json").write_text(json.dumps(project(settings, repository=False, account=False,
+                                                            builder=BUILDER)))
     run, made = golive(clone, google)
     assert run.returncode == 0, run.stderr
     commit = git(clone[0], "rev-parse", "HEAD")
@@ -328,10 +330,13 @@ def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deplo
         ["run", "deploy", "ai-gateway", f"--image={after['image']}", "--region=europe-north1", f"--project={ID}",
          "--quiet"]]
     assert [w for c in made for w in c if w.startswith("--source")] == []
+    # Nothing builds as the Compute Engine default identity now, so the right the deploy from source gave it is gone.
+    assert after["builder"] is None
     again, made = golive(clone, google)
     assert again.returncode == 0, again.stderr
     parts = (["artifacts", "repositories"], ["iam", "service-accounts"])
     assert [c for c in made if "create" in c and c[:2] in parts] == []
+    assert [c for c in made if c[:2] == ["projects", "remove-iam-policy-binding"]] == []
     assert state(google)["gateway"]["settings"] == settings
 
 
@@ -392,7 +397,7 @@ def test_gcloud_takes_the_words_of_every_call_of_the_deploy_and_of_golive_sh_fir
                                                                                             tmp_path):
     """gcloud checks a call's words before it asks for an account, so each call that gets as far as the missing account
     is one gcloud takes; the log-in, which needs none, it takes whole."""
-    (google / "project.json").write_text(json.dumps(project(None, repository=False, account=False)))
+    (google / "project.json").write_text(json.dumps(project(None, repository=False, account=False, builder=BUILDER)))
     first, words = golive(clone, google, ANSWERS)
     again, more = golive(clone, google)
     merge(clone)
@@ -401,7 +406,8 @@ def test_gcloud_takes_the_words_of_every_call_of_the_deploy_and_of_golive_sh_fir
     words = [c for c in words + more + most if c[0] not in ("docker", "gh")]
     words = [c for i, c in enumerate(words) if c not in words[:i]]
     assert {tuple(c[:2]) for c in words} >= {("run", "deploy"), ("run", "services"), ("artifacts", "repositories"),
-                                            ("auth", "login")}
+                                            ("auth", "login"), ("projects", "get-iam-policy"),
+                                            ("projects", "remove-iam-policy-binding")}
     configs = [tmp_path / f"config-{i}" for i in range(len(words))]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         results = list(pool.map(checked, words, configs))

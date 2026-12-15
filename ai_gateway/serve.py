@@ -303,6 +303,7 @@ class Gateway:
         self.github_token = env["GITHUB_TOKEN"]
         self.commit = env.get("AI_GATEWAY_COMMIT", "")    # the image's own, not a setting: ai_gateway/Dockerfile
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
+        self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
                            env.get("FIRESTORE_DATABASE") or "ai-gateway", self.google)
@@ -460,9 +461,15 @@ class Gateway:
         """What the code before this one, which counted in kronor until December 2026, counted today and this month, in
         dollars: each line it wrote, from the line's tokens and the price list, never from its kronor. A line of a
         request that lapsed or got no answer holds no tokens, so it counts nothing. Nothing in a month whose document,
-        `month`, that code did not count in."""
+        `month`, that code did not count in. Once none of its requests is under way it writes no more lines, so each
+        process reads them once a day; until then at each call."""
         if "spent" not in month:
             return {"day": 0.0, "month": 0.0}
+        day, _ = self.periods(now)
+        if day in self.settled:
+            return self.settled[day]
+        holds = self.store.query("holds", "LESS_THAN_OR_EQUAL", now.astimezone(UTC).isoformat(timespec="seconds"))
+        under_way = any("kr" in hold for _, hold in holds)    # read before the lines: one that ends in between is read
         midnight = now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
         since = {k: t.astimezone(UTC).isoformat(timespec="seconds")
                  for k, t in (("day", midnight), ("month", midnight.replace(day=1)))}
@@ -475,6 +482,8 @@ class Gateway:
                                   "candidatesTokenCount": x["answer"], "thoughtsTokenCount": x["thinking"]})
                 for k, start in since.items():
                     spent[k] += usd if x["at"] >= start else 0.0
+        if not under_way:
+            self.settled[day] = spent
         return spent
 
     def refuse(self, why: str, line: dict) -> Reply:

@@ -117,8 +117,9 @@ Until December 2026 the AI gateway counted in kronor, at a rate the owner typed 
 today and the month start from what each line of that code cost by its tokens and the price list: the dollars it
 counted before it multiplied them by the rate. A line of a request that lapsed or got no answer holds no tokens, only
 its worst case in kronor, so it counts nothing; the three such requests of 14 Dec 2026 are not on Google's bill. A hold
-of that code lapses as above and its line counts the same way. From January 2027 no month holds such a count, and the
-code that reads one can go.
+of that code lapses as above and its line counts the same way. Once none of its requests is under way that code writes
+no more lines, so each process reads them once a day. From January 2027 no month holds such a count, and the code that
+reads one can go.
 
 ## The page
 

@@ -1061,6 +1061,44 @@ def test_on_the_day_of_the_change_the_phone_is_told_at_eighty_percent_by_what_bo
     assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
 
 
+def test_each_process_reads_the_lines_of_the_code_before_once_a_day_once_none_of_its_requests_is_under_way(
+        cloud, monkeypatch):
+    """With none of its requests under way the code before writes no more lines, so what they cost is read once a day
+    in each process, not at each request, each try to hold or each look at the page. The next day starts at nothing
+    of it, and its month stays."""
+    reads, handle = [], cloud.handle
+
+    def counting(method, url, body):
+        if url.endswith(":runQuery") and b"2026-11-30T23:00:00+00:00" in (body or b""):   # the month's lines
+            reads.append(url)
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", counting)
+    clock = Clock(AFTER)
+    d = gateway(day=5, month=6, clock=clock)
+    counted_in_kronor(d)
+    assert [owner(d, "GET", "/")[0], ask(d)[0], ask(d)[0], owner(d, "GET", "/")[0]] == [200, 200, 429, 200]
+    assert len(reads) == 1
+    clock.at = AFTER + timedelta(days=1)
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": 0.0, "This month": 4 * WORST + OLD + WORST / 4})
+    assert ask(d)[0] == 429 and len(reads) == 2
+
+
+def test_a_request_of_the_code_before_under_way_at_the_change_counts_once_its_line_is_written(cloud):
+    """While a request of the code before is under way its line can still come, so its lines are read again until
+    none is; then that line counts."""
+    d = gateway(clock=Clock(AFTER))
+    counted_in_kronor(d)
+    start = (AFTER - timedelta(minutes=5)).isoformat(timespec="seconds")
+    old = {"at": start, "model": MODEL, "run": "r", "step": "old", "input": 0, "cached": 0, "answer": 0, "thinking": 0,
+           "kr": KRONOR}
+    d.store.put("holds/old", old | {"day": "days/2026-12-12", "month": "months/2026-12"})
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST + OLD, "This month": 4 * WORST + OLD})
+    d.store.drop("holds/old")                                   # the code before is answered and writes its line
+    d.store.put("lines/old", old | {"input": PROMPT, "answer": MOST, "status": 200})
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": 2 * WORST + OLD, "This month": 5 * WORST + OLD})
+
+
 def test_a_hold_of_the_code_before_lapses_as_its_lines_count_and_fails_no_request(cloud):
     """A request under way when the code changed holds room in kronor. Once its hold lapses it goes, and its line counts
     as the lines of the code before do, by its tokens, of which a hold has none."""

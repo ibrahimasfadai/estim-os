@@ -10,6 +10,19 @@
 # ai_gateway/deploy.sh, the one way code gets there.
 set -euo pipefail
 cd "$(dirname "$0")"
+# What it grants and deploys is this clone's commit, so the clone must be main's newest before anything is asked or
+# changed: an earlier clone, as Cloud Shell keeps one, would put older code and rights over newer and say it was done.
+git fetch --quiet origin main 2>/dev/null || {
+  echo "golive.sh: could not ask GitHub for main's newest commit, so nothing ran: run this again where GitHub" \
+    "answers" >&2
+  exit 1
+}
+HERE=$(git rev-parse HEAD) NEWEST=$(git rev-parse FETCH_HEAD)
+if [ "$HERE" != "$NEWEST" ]; then
+  echo "golive.sh: this clone is at $HERE, not main's newest $NEWEST, so nothing ran: run git checkout main &&" \
+    "git pull, then this again" >&2
+  exit 1
+fi
 DATA=${ESTIM_DATA:-$HOME/estim-os-data}
 setting() {    # NAME from the environment, else from $DATA/.env, else nothing
   if [ -n "${!1:-}" ]; then printf %s "${!1}"

@@ -161,14 +161,15 @@ memory.
 Merge first: the workflow must be on `main` before GitHub can start it. Stop every agent. Then:
 
 1. Make a fine-grained GitHub token: this repository only, Actions: read and write, nothing else.
-2. `ai_gateway/golive.sh`, signed in with gcloud as an owner of the project and with gh as the owner of the
-   repository. It switches on Cloud Run, Artifact Registry, Firestore, Cloud Storage and Vertex AI. It makes the
-   Firestore database `ai-gateway`, and the identity `ai-gateway@<project>` with a role that holds only
-   `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It makes the bucket of The files with its rule and its
-   rights. It asks for the limits and the keys and makes the service with them, on Google's sample container, with
-   Cloud Run's invoker check switched off, since the organisation refuses a service open to `allUsers`; the AI gateway
-   checks the caller's token itself. It writes `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes
-   and pins the issue. Then it makes the deploy by merge and puts this commit's code on the service (Deploy, below).
+2. `ai_gateway/golive.sh`, from a clone at `main`'s newest commit, which it checks first (Deploy, below), signed in with
+   gcloud as an owner of the project and with gh as the owner of the repository. It switches on Cloud Run, Artifact
+   Registry, Firestore, Cloud Storage and Vertex AI. It makes the Firestore database `ai-gateway`, and the identity
+   `ai-gateway@<project>` with a role that holds only `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It
+   makes the bucket of The files with its rule and its rights. It asks for the limits and the keys and makes the service
+   with them, on Google's sample container, with Cloud Run's invoker check switched off, since the organisation refuses
+   a service open to `allUsers`; the AI gateway checks the caller's token itself. It writes `AI_GATEWAY_URL` and
+   `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue. Then it makes the deploy by merge and puts
+   this commit's code on the service (Deploy, below).
 3. Open the printed address on your phone, sign in, add it to the home screen.
 4. Check that a reading stops on the AI gateway's refusal. This also sends today's refusal notice to your phone, so it
    proves the phone too, and today it is not sent again:
@@ -242,11 +243,15 @@ The one run that lets a merge deploy, once, in Cloud Shell, signed in as an owne
 as the owner of the repository, after the server's `deploy/golive.sh` has made GitHub's log-in:
 
 ```
-git clone https://github.com/<owner>/estim-os.git && cd estim-os
+[ -d estim-os ] || git clone https://github.com/<owner>/estim-os.git
+cd estim-os && git checkout main && git pull --ff-only
 GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive.sh
 ```
 
-On the live AI gateway `golive.sh` asks nothing. It makes what is missing (an API, the bucket, its rule, a right), sets
+The second line brings a clone Cloud Shell kept from an earlier day to `main`'s newest commit, as the script there may
+be older than this one. `golive.sh` grants for and deploys its clone's commit, so it stops before it asks or changes
+anything unless that commit is `main`'s newest on GitHub, and says how to get there. On the live AI gateway `golive.sh`
+asks nothing. It makes what is missing (an API, the bucket, its rule, a right), sets
 back the invoker check and adds `FILES_BUCKET`; every other setting, the caller's token and `$ESTIM_DATA/.env` stay as
 they are. It takes back Cloud Run Builder on the project from the project's Compute Engine default identity, which the
 deploy from source before `deploy.sh` gave it and which let anything that runs as it deploy to every Cloud Run service.

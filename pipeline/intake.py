@@ -24,13 +24,16 @@ import bisect
 import csv
 import ctypes
 import datetime as dt
+import errno
 import hashlib
 import io
+import lzma
 import re
 import shutil
 import tempfile
 import warnings
 import zipfile
+import zlib
 from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -60,6 +63,10 @@ PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the line
 NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 ZIP_ROOM = 4 << 30     # what a tender's zips unpack to at most, together: what an upload may hold (api/reading.py)
+# What a damaged zip raises as one of its files is unpacked, and the errno of an OSError that is the zip's own: none (a
+# broken bzip2 stream), EINVAL (a file whose header lies before the zip's first byte) or a name the disk cannot hold.
+ZIP_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, lzma.LZMAError, EOFError, OSError)
+ZIP_ERRNOS = (None, errno.EINVAL, errno.ENAMETOOLONG, errno.EEXIST, errno.EISDIR, errno.ENOTDIR)
 
 
 # ---- the answer-key guard: runs before anything in the folder is read ----
@@ -375,8 +382,8 @@ def pdf_pages(path: Path, doc: str, b: Path):
 
 class Unreadable(Exception):
     """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest. A reader
-    raises it where a library opens the file, for any error the library raises there; an error in intake's own code
-    after the file opened still ends the reading."""
+    raises it where a library opens the file, for the errors the library raises on a damaged file; an error in
+    intake's own code after the file opened, or a fault of this machine, still ends the reading."""
 
 
 def image_pages(path: Path, doc: str, b: Path):
@@ -389,7 +396,7 @@ def image_pages(path: Path, doc: str, b: Path):
             count = getattr(im, "n_frames", 1)
             dpi = float((im.info.get("dpi") or (72, 72))[0]) or 72.0
             picture = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im.convert("RGBA")).convert("RGB")
-    except Exception as e:
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as e:
         raise Unreadable(str(e)) from None
     w, h = picture.width * 72 / dpi, picture.height * 72 / dpi
     lines = _ocr_lines(picture.convert("L"))
@@ -611,8 +618,8 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
     that cannot be opened, holds no file, or would unpack to more than the zips before it left of ZIP_ROOM is listed
     itself, and nothing of it is written. Each file of a zip is first unpacked to <zip folder>.parts/<n> and then moved
     into the zip's folder; one that zipfile cannot unpack, or that cannot be moved there (a name too long for the disk,
-    or one the zip also gives a folder), stays in .parts and is listed after the zip's other files with why. Returns the
-    room left."""
+    or one the zip also gives a folder), stays in .parts and is listed after the zip's other files with why
+    (ZIP_ERRORS). A fault of this machine, a full disk or a refused write, ends the reading. Returns the room left."""
     room = ZIP_ROOM if room is None else room
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.name.startswith("."):
@@ -623,7 +630,7 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
             continue
         try:
             z = zipfile.ZipFile(path)
-        except Exception:
+        except (zipfile.BadZipFile, NotImplementedError):
             out.append((rel, path, ("zip", "the zip file cannot be unpacked")))
             continue
         dest = work / "unzipped" / hashlib.sha256(rel.encode()).hexdigest()[:12]
@@ -648,8 +655,10 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
                         shutil.copyfileobj(src, dst)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     part.replace(target)
-                except Exception as e:      # an OSError's text names paths on this machine; its strerror does not
-                    said = e.strerror if isinstance(e, OSError) and e.strerror else e
+                except ZIP_ERRORS as e:
+                    if isinstance(e, OSError) and e.errno not in ZIP_ERRNOS:
+                        raise                   # this machine's fault, a full disk or a refused write, ends the reading
+                    said = e.strerror if isinstance(e, OSError) and e.strerror else e     # its text names our paths
                     broken.append((f"{rel}/{target.relative_to(inside)}", part,
                                    ("broken", f"the file cannot be unpacked: {said}")))
         room = _collect(dest, work, out, rel + "/", room - size)

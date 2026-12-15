@@ -231,7 +231,7 @@ def test_each_download_of_the_machine_is_checked_against_a_hash_it_holds():
     """No rehearsal can see this: the runner downloads the true files. Caddy's signing key and bun's zip are each
     checked against a sha256 the script holds before they are used."""
     text = (ROOT / "deploy" / "machine.sh").read_text()
-    downloads = re.findall(r'curl [^\n]*-o "?([^"\s]+)"?', text)
+    downloads = [o for o in re.findall(r'curl [^\n]*-o "?([^"\s]+)"?', text) if o != "/dev/null"]    # keeps nothing
     assert sorted(downloads) == ["$tmp/bun.zip", "/etc/apt/keyrings/caddy.asc.new"]
     for path in downloads:
         check = re.search(rf'echo "\$(\w+_SHA256)  {re.escape(path)}" \| sha256sum -c --quiet \|\|\n?\s*die ', text)

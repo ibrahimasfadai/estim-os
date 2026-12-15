@@ -637,6 +637,42 @@ def test_alert_email_names_whom_it_mails_and_each_run_sets_back_the_check_and_th
                                [("email", "alerts@example.com")], [alert(to, "app.example.se")])
 
 
+def test_a_later_run_with_another_alert_email_mails_the_new_address(clone, tmp_path):
+    _, _, first = golive(clone, tmp_path / "first", NEW, ALERT_EMAIL="wrong@example.com")
+    run, _, again = golive(clone, tmp_path / "second", first, ALERT_EMAIL="alerts@example.com")
+    assert run.returncode == 0, run.stderr
+    w = again["watch"]
+    assert watching(again)[1:] == ([("email", "wrong@example.com"), ("email", "alerts@example.com")],
+                                   [alert(w["channels"][1]["name"])])
+    assert w["policies"][0]["name"] == first["watch"]["policies"][0]["name"]
+
+
+# A channel and a policy of the project's own, which golive.sh leaves as they are.
+THEIRS = {"channels": [{"name": "projects/PROJECT/notificationChannels/9001", "displayName": "billing",
+                        "type": "email", "email": "billing@example.com"}],
+          "policies": [{"name": "projects/PROJECT/alertPolicies/9002", "displayName": "billing", "combiner": "OR",
+                        "notificationChannels": ["projects/PROJECT/notificationChannels/9001"], "conditions": []}]}
+
+
+def test_a_projects_own_policy_and_email_channel_stay_as_they_are_and_ours_come_beside_them(clone, tmp_path):
+    run, _, project = golive(clone, tmp_path / "run", NEW | {"watch": NEW["watch"] | THEIRS})
+    assert run.returncode == 0, run.stderr
+    channels, policies = project["watch"]["channels"], project["watch"]["policies"]
+    assert (channels[0], policies[0]) == (THEIRS["channels"][0], THEIRS["policies"][0])
+    assert [(c["type"], c["email"]) for c in channels[1:]] == [("email", "owner@example.com")]
+    assert watching(project)[2][1:] == [alert(channels[1]["name"])]
+
+
+def test_a_run_with_no_alert_email_and_no_account_stops_before_it_makes_anything(clone, tmp_path):
+    nobody = NEW | {"account": None}
+    run, calls, project = golive(clone, tmp_path / "run", nobody)
+    assert run.returncode == 1
+    assert run.stderr.splitlines()[-1] == ("golive.sh: no ALERT_EMAIL and no account in gcloud's config: the outside "
+                                           "check has no one to mail")
+    assert calls[-1] == ["config", "get-value", "account"]
+    assert project == nobody
+
+
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"
 
 

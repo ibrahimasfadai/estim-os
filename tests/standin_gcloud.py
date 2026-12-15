@@ -28,7 +28,7 @@ deploy    what the deploy from GitHub has: the pool github and the account estim
           role estimDeploy as its permissions or null, and the provider estim-os-main as its issuer, mapping and
           condition or null
 iap       {zone: the IAM policy of IAP's tunnel to the machine estim in that zone}
-account   the account gcloud is signed in as
+account   the account gcloud is signed in as, or null for none
 watch     Cloud Monitoring: {"checks": [uptime check], "channels": [notification channel], "policies": [alerting
           policy]}, each as gcloud's flags or the policy's JSON gave it, with the name Google gives it"""
 import json
@@ -259,8 +259,10 @@ def main(args: list[str]) -> int:
             path.write_text(json.dumps(project))
             return done
     match words:
-        case ["config", "get-value", "account"]:
+        case ["config", "get-value", "account"] if project["account"]:
             print(project["account"])
+        case ["config", "get-value", "account"]:
+            print("(unset)", file=sys.stderr)    # as gcloud says it, with exit 0
         case ["run", "services", "describe", "ai-gateway"] if opts["format"] == "json":
             env = [{"name": "OTHER", "value": "x"}, {"name": "AI_GATEWAY_TOKEN", "value": project["token"]}]
             print(json.dumps({"spec": {"template": {"spec": {"containers": [{"env": env}]}}}}))

@@ -22,10 +22,11 @@ off", but for one where one of its posts the result shows as a minimum, as b/min
 is above both the sum of its posts and what code counts for them on the drawings they quote: that counts in "offer
 counts above a minimum". The result says at least that many there, because the count it rests on was taken from a
 drawing the tender calls a guide, and code sees fewer on that drawing than the offer has, so the offer's higher count
-is no miss. Where code has no count, or counts as many as the offer, the row stays off: a guide line can never hide
-labels the drawing shows. It is listed under the table and not compared with the baseline, and a result built before
-that file shows no minimum. Rows of different groups (alternatives the offer prices) are never added together, and the
-group with the fewest missing rows is the one scored.
+is no miss. Where code has no count, or counts as many as the offer, the row stays off. Code counts only what the
+posts quote, so a reading that leaves out a sheet can still move a miss here: it is listed under the table and compared
+with the baseline like "offer counts off". A result built before that file shows no minimum. Rows of different groups
+(alternatives the offer prices) are never added together, and the group with the fewest missing rows is the one
+scored.
 
 It prints how many E-nummer the tender prints and how many of them no product's enr carries, and under the table
 those numbers. An E-nummer is a number of seven digits, grouped as 1234567 or 12 345 67, after an E-nr or E-nummer label
@@ -52,16 +53,16 @@ the records before it. A run whose newest result is not built so, because a step
 or a record was changed by hand, is not judged.
 
 --check compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
-its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing" and "offer counts
-off". The numbers in SIZES fail when they move either way. They are what an estimator sees of the result at a glance:
-the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the entries of the list and its
-contract terms, the checklist, the products and the rows of the counts table. The baseline's "calls" are the records
-its numbers were built from, as report.json lists them. A run built from the same records gives the same result, so
-there each number in SIZES must equal its baseline, and so must each top-level part of bundle.json: the baseline's
-"parts" holds the sha256 of each, of its JSON with keys sorted and of meta without addedAt, the time the run was made.
-A changed, new or missing part fails and is named. A run built from other records is another reading. It fails when
-one of the numbers in SIZES is at most half or at least double its baseline, and a baseline of 0 wants 0; its parts
-are not compared. No other reading moved a number that far: in 17 groups of whole readings of one request, 43
+its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off"
+and "offer counts above a minimum". The numbers in SIZES fail when they move either way. They are what an estimator sees
+of the result at a glance: the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the
+entries of the list and its contract terms, the checklist, the products and the rows of the counts table. The baseline's
+"calls" are the records its numbers were built from, as report.json lists them. A run built from the same records gives
+the same result, so there each number in SIZES must equal its baseline, and so must each top-level part of bundle.json:
+the baseline's "parts" holds the sha256 of each, of its JSON with keys sorted and of meta without addedAt, the time the
+run was made. A changed, new or missing part fails and is named. A run built from other records is another reading. It
+fails when one of the numbers in SIZES is at most half or at least double its baseline, and a baseline of 0 wants 0; its
+parts are not compared. No other reading moved a number that far: in 17 groups of whole readings of one request, 43
 readings, the most was the flags, by 1.75 times. The hours marked B moved by up to 3.5 times, so they are not a number
 of their own. On the same records the hours, A and R fix them.
 
@@ -493,6 +494,7 @@ def main(argv=None):
             put(name, j, str(n) if group is None else f"{n} ({group})")
         counts[slug]["offer rows missing"] = best["offer rows missing"]
         counts[slug]["offer counts off"] = best["offer counts off"]
+        counts[slug]["offer counts above a minimum"] = best["offer counts above a minimum"]
     width = max(len(k) for k in rows)
     cw = [max(len(c), *(len(v[j]) for v in rows.values())) for j, c in enumerate(cols)]
     print(" " * width + "  " + "  ".join(c.ljust(w) for c, w in zip(cols, cw, strict=True)))

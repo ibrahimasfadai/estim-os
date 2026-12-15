@@ -16,7 +16,7 @@ TENDER="$CODE/current/app/e2e-live/tender/Brf Lönnen/Beskrivning.pdf"
 STANDIN=http://127.0.0.1:8796 GOOGLE=http://127.0.0.1:8795
 EMAIL=rehearsal@example.com PASSWORD=rehearsal-password
 JAR=$(mktemp -d)
-trap 'pkill -f tests/standin || true; [ -z "${WATCH:-}" ] || kill "$WATCH" 2>/dev/null; rm -rf "$JAR" "${SHIP:-}"' EXIT
+trap 'pkill -f tests/standin || true; kill "${WATCH:-}" 2>/dev/null || true; rm -rf "$JAR" "${SHIP:-}"' EXIT
 
 ok() { echo "ok: $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
@@ -48,8 +48,8 @@ ready() {  # waits until the app answers through Caddy, a minute at most
   for _ in $(seq 60); do [ -f "$CA" ] && web -f -o /dev/null "$URL/" 2>/dev/null && return; sleep 1; done
   fail "$URL/ does not answer"
 }
-# A probe of the server through Caddy each second, from watch until unanswered, which prints how many seconds it went
-# without the server's own answer to /api/projects, 401; Caddy answers 502 while the server does not.
+# A probe of the server through Caddy each second, from watch until unanswered, which sets gap to how many seconds it
+# went without the server's own answer to /api/projects, 401; Caddy answers 502 while the server does not.
 watch() {
   while :; do
     sleep 1 &
@@ -62,7 +62,10 @@ unanswered() {
   kill "$WATCH"
   wait "$WATCH" 2>/dev/null || true
   WATCH=
-  awk 'NR > 1 && code != 401 { gap += $1 - at } { at = $1; code = $2 } END { printf "%.0f", gap }' "$JAR/probe"
+  gap=$(awk 'NR > 1 && code != 401 { gap += $1 - at } { at = $1; code = $2 } END { printf "%.0f", gap }' "$JAR/probe")
+}
+restart() {  # the probe saw no more than a restart; main's deploy that built after the stop was 11 to 18 s here
+  [ "$gap" -le 5 ] || fail "$*: the server went $gap s without an answer, more than the 5 s of a restart"
 }
 links() { echo "$(readlink "$CODE/current") $(readlink "$CODE/previous" || true)"; }    # the version and the one before
 mark() {  # the cursor of the deploys' last line in the journal so far
@@ -116,9 +119,10 @@ main=$(readlink "$CODE/current" || echo "$CODE")    # one checkout in $CODE itse
 watch
 "$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1 ||
   { cat "$JAR/deploy"; fail "the deploy of this commit over the server as main set it up failed"; }
-gap=$(unanswered)
+unanswered
 ready
 [ "$(links)" = "$RELEASE $main" ] || fail "after the deploy over main's, current and previous are $(links)"
+restart "the deploy over main's"
 ok "this commit deployed over the server as main's deploy/machine.sh set it up answers, $gap s without an answer," \
   "and main's version is the one before"
 installed=$("$RELEASE/.venv/bin/python" -I -m pip list --format=freeze --disable-pip-version-check |
@@ -245,9 +249,10 @@ reading=$(pgrep -u estim -f pipeline/run.py)
 watch
 estim-rollback > "$JAR/back" 2>&1 ||
   { cat "$JAR/back"; journalctl -u estim --no-pager -n 30; fail "estim-rollback failed"; }
-gap=$(unanswered)
+unanswered
 ready
 [ "$(links)" = "$main $RELEASE" ] || fail "after estim-rollback, current and previous are $(links)"
+restart "estim-rollback"
 [ "$(state rehearsal-2 "$run")" = running ] || fail "the reading did not outlive the rollback"
 [[ "$(tr '\0' ' ' < "/proc/$reading/cmdline")" == "$RELEASE/.venv/bin/python -I $RELEASE/pipeline/run.py "* ]] ||
   fail "the reading runs on other code than it started with: $(tr '\0' ' ' < "/proc/$reading/cmdline")"
@@ -270,7 +275,7 @@ since=$(mark)
 watch
 ship > "$JAR/deploy" 2>&1 ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the deploy after the rollback failed"; }
-gap=$(unanswered)
+unanswered
 wait "$apt_busy"
 journalctl --sync
 journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
@@ -279,6 +284,7 @@ grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/journal" || fail "the
 ready
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the session ended with the deploy"
 [ "$(links)" = "$RELEASE $main" ] || fail "after this commit's deploy from GitHub, current and previous are $(links)"
+restart "this commit's deploy from GitHub"
 ok "a deploy from GitHub of this commit after the rollback waits for apt's locks, backs up first, $gap s without an" \
   "answer, and the sessions stay"
 grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
@@ -298,7 +304,7 @@ main_at "$fails"
 since=$(mark)
 watch
 if ship > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
-gap=$(unanswered)
+unanswered
 grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
 journalctl --sync
@@ -322,7 +328,7 @@ pid=$(systemctl show -p MainPID --value estim)
 since=$(mark)
 watch
 if ship > "$JAR/deploy" 2>&1; then fail "a deploy whose lock has a hash changed went on"; fi
-gap=$(unanswered)
+unanswered
 grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
 journalctl --sync
@@ -341,9 +347,10 @@ main_at "$next"
 watch
 ship > "$JAR/deploy" 2>&1 ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the next deploy failed"; }
-gap=$(unanswered)
+unanswered
 ready
 [ "$(links)" = "$CODE/releases/$next $RELEASE" ] || fail "after the next deploy, current and previous are $(links)"
+restart "the next deploy"
 left="$(ls -A "$CODE" | tr '\n' ' ')/ $(ls -A "$CODE/releases" | tr '\n' ' ')"
 [ "$left" = "current previous releases / $commit $next " ] ||
   [ "$left" = "current previous releases / $next $commit " ] || fail "$CODE holds more than the two versions: $left"

@@ -129,28 +129,29 @@ def test_a_tender_with_a_broken_workbook_and_a_zip_with_a_broken_file_is_read_wi
         "the file cannot be opened: mismatched tag: line 1, column 515"]
 
 
-@pytest.mark.parametrize("name, raw", [
-    ("Mängd.xlsx", workbook({"xl/worksheets/sheet1.xml": mismatched})),
-    ("Mängd.xlsx", workbook({"xl/worksheets/sheet1.xml": external_entity})),
-    ("Mängd.xlsx", workbook({"xl/workbook.xml": lambda x: None})),
-    ("Mängd.xls", workbook({"xl/worksheets/sheet1.xml": mismatched})),
-    ("Beskrivning.docx", document({"word/document.xml": mismatched})),
-    ("Beskrivning.docx", document({"word/document.xml": lambda x: None})),
-    ("Lista.csv", b"Artikel;" + b"x" * 200_000 + b"\n"),
-    ("Plan.png", png(ihdr_bytes=8)),
-    ("Plan.png", png(second_chunk=b"\x11\xa1#B")),
+@pytest.mark.parametrize("name, raw, said", [
+    ("Mängd.xlsx", workbook({"xl/worksheets/sheet1.xml": mismatched}), "mismatched tag"),
+    ("Mängd.xlsx", workbook({"xl/worksheets/sheet1.xml": external_entity}), "undefined entity &e;"),
+    ("Mängd.xlsx", workbook({"xl/workbook.xml": lambda x: None}), "There is no item named 'xl/workbook.xml'"),
+    ("Mängd.xls", workbook({"xl/worksheets/sheet1.xml": mismatched}), "mismatched tag"),
+    ("Beskrivning.docx", document({"word/document.xml": mismatched}), "Opening and ending tag mismatch"),
+    ("Beskrivning.docx", document({"word/document.xml": lambda x: None}),
+     "There is no item named 'word/document.xml'"),
+    ("Lista.csv", b"Artikel;" + b"x" * 200_000 + b"\n", "field larger than field limit"),
+    ("Plan.png", png(ihdr_bytes=8), "Truncated IHDR chunk"),
+    ("Plan.png", png(second_chunk=b"\x11\xa1#B"), "broken PNG file"),
 ], ids=["xlsx-xml", "xlsx-entity", "xlsx-no-workbook", "xls-xml", "docx-xml", "docx-no-document", "csv-long-field",
         "png-short-header", "png-chunk-type"])
-def test_a_file_that_does_not_open_is_listed_as_unread_and_the_rest_is_read(tmp_path, name, raw):
+def test_a_file_that_does_not_open_is_listed_as_unread_and_the_rest_is_read(tmp_path, name, raw, said):
     listed = read(tmp_path, {"Bra.csv": GOOD, name: raw})
     assert listed == sorted([("Bra.csv", "csv", None), (name, "unread", "broken")])
     why = next(f["why"] for f in json.loads((tmp_path / "run" / "files.json").read_text()) if f["name"] == name)
-    assert why.startswith("the file cannot be opened: ") and str(tmp_path) not in why
+    assert why.startswith("the file cannot be opened: ") and said in why and str(tmp_path) not in why
 
 
 @pytest.mark.parametrize("zip_, listed", [
-    (changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD}, "Lista.csv"),
-     [("B.zip/Plan.csv", "csv", None), ("B.zip/Lista.csv", "unread", "broken")]),
+    (changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Bilagor/El/Plan.csv": GOOD}, "Lista.csv"),
+     [("B.zip/Bilagor/El/Plan.csv", "csv", None), ("B.zip/Lista.csv", "unread", "broken")]),
     (lying("Lista.csv", 10, b"0" * (1 << 20)), [("B.zip/Lista.csv", "unread", "broken")]),
     (encrypted({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD}),
      [("B.zip/Lista.csv", "unread", "broken"), ("B.zip/Plan.csv", "unread", "broken")]),
@@ -170,6 +171,16 @@ def test_a_file_of_a_zip_that_does_not_unpack_is_listed_as_unread_and_the_others
     assert read(tmp_path, {"B.zip": zip_}) == listed
     assert all(f["why"].startswith("the file cannot be unpacked: ")
                for f in json.loads((tmp_path / "run" / "files.json").read_text()) if f.get("reason") == "broken")
+
+
+def test_intake_again_in_the_same_run_folder_as_fresh_does_lists_the_same_files(tmp_path):
+    tender, run = tmp_path / "tender", tmp_path / "run"
+    tender.mkdir()
+    (tender / "B.zip").write_bytes(changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD},
+                                                         "Lista.csv"))
+    first = file_check(intake(tender, run, False))
+    assert file_check(intake(tender, run, False)) == first
+    assert [(f["name"], f["kind"]) for f in first] == [("B.zip/Plan.csv", "csv"), ("B.zip/Lista.csv", "unread")]
 
 
 def test_a_pdf_in_a_zip_that_fails_its_crc_is_not_read_though_its_bytes_open(tmp_path):

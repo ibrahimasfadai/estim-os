@@ -18,13 +18,13 @@ give it the same posts, and each is a post in st with a quantity. Every other ma
 comparison, so a length is never compared: an estimator's cable length is an estimate. Rows compared
 with the same posts all agree when their sum equals the sum of the posts; otherwise each agrees alone when its count
 equals the sum of the posts or the quantity of every one of them. A row that does not agree counts in "offer counts
-off", but for one where one of its posts the result shows as a minimum, as b/minimums.json names it, and whose count
-is above both the sum of its posts and what code counts for them on the drawings they quote: that counts in "offer
-counts above a minimum". The result says at least that many there, because the count it rests on was taken from a
-drawing the tender calls a guide, and code sees fewer on that drawing than the offer has, so the offer's higher count
-is no miss. Where code has no count, or counts as many as the offer, the row stays off. Code counts only what the
-posts quote, so a reading that leaves out a sheet can still move a miss here: it is listed under the table and compared
-with the baseline like "offer counts off". A result built before that file shows no minimum. Rows of different groups
+off", but for one where one of its posts rests on a guide count, as b/guides.json names it, and whose count is above
+both the sum of its posts and what code counts for them on the drawings they quote: that counts in "offer counts above
+a guide count". The count it rests on was taken from a drawing the tender calls a guide, which the contractor verifies,
+and code sees fewer on that drawing than the offer has, so the offer's higher count need not be a miss. Where code has
+no count, or counts as many as the offer, the row stays off. Code counts only what the posts quote, so a reading that
+leaves out a sheet can still move a miss here: it is listed under the table and compared with the baseline like "offer
+counts off". A result built before that file shows none. Rows of different groups
 (alternatives the offer prices) are never added together, and the group with the fewest missing rows is the one
 scored.
 
@@ -54,8 +54,8 @@ or a record was changed by hand, is not judged.
 
 --check compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
 its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off"
-and "offer counts above a minimum". The numbers in SIZES fail when they move either way. They are what an estimator sees
-of the result at a glance: the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the
+and "offer counts above a guide count". The numbers in SIZES fail when they move either way. They are what an estimator
+sees of the result at a glance: the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the
 entries of the list and its contract terms, the checklist, the products and the rows of the counts table. The baseline's
 "calls" are the records its numbers were built from, as report.json lists them. A run built from the same records gives
 the same result, so there each number in SIZES must equal its baseline, and so must each top-level part of bundle.json:
@@ -106,7 +106,7 @@ EVAL = DATA / "eval"
 ENR_LABEL = re.compile(r"\bE[\s.-]*(?:nr|nummer)\b", re.I)
 ENR = re.compile(r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)")
 OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off",
-         "offer counts above a minimum")
+         "offer counts above a guide count")
 SIZES = ("hours", "hours A", "hours R", "posts", "flags", "entries", "contract terms", "checklist", "products",
          "counted rows")
 
@@ -185,10 +185,10 @@ def built_overlaps(run: Path) -> dict:
     return json.loads((run / "b" / "overlaps.json").read_text()) if (run / "b" / "overlaps.json").is_file() else {}
 
 
-def built_minimums(run: Path) -> set:
-    """The posts the run's result shows as a minimum, as b/minimums.json names them; a result built before that file
-    shows none."""
-    path = run / "b" / "minimums.json"
+def built_guides(run: Path) -> set:
+    """The posts of the run's result that rest on a guide count, as b/guides.json names them; a result built before that
+    file has none."""
+    path = run / "b" / "guides.json"
     return set(json.loads(path.read_text())["posts"]) if path.is_file() else set()
 
 
@@ -272,11 +272,11 @@ def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
     return rows, posts, hashlib.sha256(json.dumps([rows, posts], ensure_ascii=False).encode()).hexdigest()
 
 
-def offer_rows(key: dict, trials: list, posts: list, least: set, code: dict) -> tuple[dict, list]:
+def offer_rows(key: dict, trials: list, posts: list, guided: set, code: dict) -> tuple[dict, list]:
     """Per group of the key's rows that are not overhead (None when it has none), in key order: the counts named in
     OFFER. And the rows that do not agree, as (group, row, the post numbers both trials give it, whether its count is
-    above a minimum: least, the posts the result shows as a minimum, holds one of them, and the count is above their sum
-    and above what code, {post nr: code's count or None}, counts for each of them)."""
+    above a guide count: guided, the posts that rest on a guide count, holds one of them, and the count is above their
+    sum and above what code, {post nr: code's count or None}, counts for each of them)."""
     named = [{r["id"]: sorted(r["posts"]) for r in t} for t in trials]
     by_nr = {p["nr"]: p for p in posts}
     groups, same = {}, {}
@@ -298,11 +298,11 @@ def offer_rows(key: dict, trials: list, posts: list, least: set, code: dict) -> 
         qs = [by_nr[nr]["q"] for nr in nrs]
         if sum(r["count"] for r in rows) != sum(qs):
             drawn = [n for nr in nrs if (n := code.get(nr)) is not None]
-            floor = max(sum(qs), sum(drawn)) if len(drawn) == len(nrs) and not least.isdisjoint(nrs) else None
+            floor = max(sum(qs), sum(drawn)) if len(drawn) == len(nrs) and not guided.isdisjoint(nrs) else None
             off += [(g, r, nrs, floor is not None and r["count"] > floor) for r in rows
                     if r["count"] != sum(qs) and any(q != r["count"] for q in qs)]
     for g, _, _, above in off:
-        groups[g]["offer counts above a minimum" if above else "offer counts off"] += 1
+        groups[g]["offer counts above a guide count" if above else "offer counts off"] += 1
     return groups, off
 
 
@@ -480,7 +480,7 @@ def main(argv=None):
             put("offer rows", j, f"{len(sent)}, not labelled")
             unlabelled[slug] = run.name
             continue
-        groups, off = offer_rows(key, labels["trials"], bundle["posts"], built_minimums(run), code)
+        groups, off = offer_rows(key, labels["trials"], bundle["posts"], built_guides(run), code)
         group, best = min(groups.items(), key=lambda g: g[1]["offer rows missing"])
         q = {p["nr"]: p["q"] for p in bundle["posts"]}
         for _, row, nrs, above in (o for o in off if o[0] == group):
@@ -488,13 +488,13 @@ def main(argv=None):
             c, result = sum(got) if len(got) == len(nrs) else None, sum(q[nr] for nr in nrs)
             says = ("code has no count" if c is None else f"code {c} agrees with the offer" if c == row["count"] else
                     f"code {c} agrees with the result" if c == result else f"code {c} agrees with neither")
-            lists.append(f"{slug}: offer row {row['id']} {'above a minimum' if above else 'off'}: offer "
+            lists.append(f"{slug}: offer row {row['id']} {'above a guide count' if above else 'off'}: offer "
                          f"{row['count']}, result {result} ({', '.join(nrs)}), {says}")
         for name, n in best.items():
             put(name, j, str(n) if group is None else f"{n} ({group})")
         counts[slug]["offer rows missing"] = best["offer rows missing"]
         counts[slug]["offer counts off"] = best["offer counts off"]
-        counts[slug]["offer counts above a minimum"] = best["offer counts above a minimum"]
+        counts[slug]["offer counts above a guide count"] = best["offer counts above a guide count"]
     width = max(len(k) for k in rows)
     cw = [max(len(c), *(len(v[j]) for v in rows.values())) for j, c in enumerate(cols)]
     print(" " * width + "  " + "  ".join(c.ljust(w) for c, w in zip(cols, cw, strict=True)))

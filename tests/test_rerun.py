@@ -799,18 +799,18 @@ def test_a_continue_whose_pdf_is_gone_is_refused_plainly_and_asks_nothing(world)
     assert len(world["sent"]) == sent
 
 
-def test_a_built_result_keeps_the_counts_it_shows_as_a_minimum_for_the_app_and_the_scorecard(world, monkeypatch):
-    """A count taken from a drawing page whose guide quote checks is a minimum, and so is the post it names: the run
-    writes them with their guide in b/minimums.json, which the app and the scorecard read."""
+def test_a_built_result_keeps_its_guide_counts_for_the_app_and_the_scorecard(world, monkeypatch):
+    """A count taken from a drawing page whose guide quote checks is a guide count, and so is the post it names: the
+    run writes them with their guide in b/guides.json, which the app and the scorecard read."""
     guide = {"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}     # code checks only that the quote stands on its page
     tally = {"what": "Laddboxar", "n": 14, "refs": [{"d": "D2", "p": 1, "q": "Witty"}], "posts": ["1.1"],
              "guide": guide}
     monkeypatch.setitem(ANSWERS, "antal", ('{"tallies": [...]}', {"tallies": [tally]}))
     monkeypatch.setattr(run, "labels", lambda data: {"D2": {"1": {"Witty": [[12.5, 40.0]]}}})
     first = run.main(world["args"])
-    assert json.loads((first / "b" / "minimums.json").read_text()) == {"counts": {"n1": guide},
-                                                                       "posts": {"1.1": [guide]}}
-    assert scorecard.built_minimums(first) == {"1.1"}
+    assert json.loads((first / "b" / "guides.json").read_text()) == {"counts": {"n1": guide},
+                                                                     "posts": {"1.1": [guide]}}
+    assert scorecard.built_guides(first) == {"1.1"}
 
 
 def test_a_built_result_keeps_the_label_index_and_the_overlapping_pages_it_was_built_with(world, monkeypatch):

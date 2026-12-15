@@ -8,8 +8,8 @@ import { LV } from '../../../ui/level'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { useProject } from '../../context'
 import { COUNTS } from '../../../lib/marks'
-import { useMinimums } from '../../../viewers/data'
-import { AtLeast, CardHead, PostChip, SEL_BG, rowKeys } from './an-ui'
+import { useGuides } from '../../../viewers/data'
+import { CardHead, GuideMark, PostChip, SEL_BG, rowKeys } from './an-ui'
 
 type Sort = { k: string; dir: 1 | -1 } | null
 
@@ -17,8 +17,8 @@ const cellText = (v: string | number | undefined) => (v == null ? '' : typeof v 
 
 export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
   const { id, sel, select } = useProject()
-  const minimums = useMinimums(id)
-  const least = t.id === COUNTS ? minimums?.counts ?? {} : {}
+  const guides = useGuides(id)
+  const guided = t.id === COUNTS ? guides?.counts ?? {} : {}
   const [sort, setSort] = useState<Sort>(null)
   const [all, setAll] = useState(false)
   // Wide registers (many columns) go dense: one line per row, glyph-only status, no post chips.
@@ -73,7 +73,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
                 style={{ display: 'grid', gridTemplateColumns: grid, gap, alignItems: 'center', padding: dense ? '9px 16px' : '11px 18px', borderBottom: '1px solid var(--row)', fontSize: dense ? 12.5 : 13.5, cursor: 'pointer', ...(on ? SEL_BG : null) }}>
                 {t.cols.map((c) => (
                   <span key={c.k} className={c.num ? 'num' : undefined} title={dense && !c.num ? String(r.cells[c.k] ?? '') : undefined} style={{ textAlign: c.num ? 'right' : 'left', color: 'var(--ink)', minWidth: 0, lineHeight: 1.4, overflowWrap: 'break-word', hyphens: 'auto', ...(dense && !c.num ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : null) }}>
-                    {c.k === 'n' && least[r.id] && r.cells.n != null && <><AtLeast sel={key} why={least[r.id]} /> </>}{cellText(r.cells[c.k])}
+                    {c.k === 'n' && guided[r.id] && r.cells.n != null && <><GuideMark sel={key} why={guided[r.id]} /> </>}{cellText(r.cells[c.k])}
                   </span>
                 ))}
                 {hasPosts && (

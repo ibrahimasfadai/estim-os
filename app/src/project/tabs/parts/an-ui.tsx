@@ -31,15 +31,15 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
   )
 }
 
-/** "minst" before a count the result shows as a minimum (b/minimums.json): a click selects the line sel and shows
- * why, the tender's line that says the drawing the count was taken from is only a guide. */
-export function AtLeast({ sel, why }: { sel: string; why: Ref }) {
+/** "ca" before a count taken from a drawing the tender calls a guide, and before a line that rests on one
+ * (b/guides.json): a click selects the line sel and shows why, the tender's line that says so. */
+export function GuideMark({ sel, why }: { sel: string; why: Ref }) {
   const { select } = useProject()
   return (
-    <button type="button" className="b" data-testid="least" title={why.q}
+    <button type="button" className="b" data-testid="guide" title={`Underlaget kallar ritningen vägledande: ”${why.q}”`}
       onClick={(e) => { e.stopPropagation(); select(sel, why) }} onKeyDown={(e) => e.stopPropagation()}
       style={{ fontSize: 'inherit', color: 'inherit', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.28)', textUnderlineOffset: 3 }}>
-      minst
+      ca
     </button>
   )
 }

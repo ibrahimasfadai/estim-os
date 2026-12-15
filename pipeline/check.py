@@ -13,8 +13,8 @@ sections of the Anbud tab: a field keeps the checked quote of its label, and it 
 quote checked and never when it is a price or a percentage. The counts the calculation rests on become the first
 quantity table, and a count is marked stated when the line the reading names as stating it checked, and counted when
 code's own count of the drawing labels its quotes name gets its number; where code gets another number it is assumed.
-A count taken from a drawing is a minimum, and so are the posts that rest on it, when the line where the tender says
-that drawing is only a guide checked.
+A count taken from a drawing is a guide count, and so are the posts that rest on it, when the line where the tender
+says that drawing is only a guide checked: the app shows it as "ca".
 Two drawing pages that show one part of a floor are found by where identical labels stand on both, and a count over both
 counts the places they share once.
 No post, product or row of the reading's own tables shows a surer mark than holds for its number.
@@ -399,12 +399,13 @@ def count_table(rows, nrs, index, dup, overlap):
     src, the line the reading says states it in digits or in words, checked, and counted (R) when code gets its number.
     Every other count is A: on a tender with an AF the reading listed 10 risers, as counted, where the sketch prints 11.
     A count keeps the posts that exist. A count taken from a drawing, one with a number that quotes a drawing page and
-    that no line states, is a minimum when guide, the line where the tender says that drawing is only a guide, checked,
-    and so is each post it names: on the school the frame description says the plans are a guide and the contractor
-    places the sensors, and the sensor counts read as counted. A count without a number is none: on the school a list of
-    rooms quoted a plan and named an hours post. The minimums are {"counts": {row id: guide}, "posts": {post nr:
-    [guide, ...]}}, b/minimums.json; the mark stays. Run it after the refs are checked."""
-    out, marks, least = [], {"B": 0, "R": 0, "A": 0, "SM": 0}, {"counts": {}, "posts": {}}
+    that no line states, is a guide count when guide, the line where the tender says that drawing is only a guide,
+    checked, and so is each post it names: on the school the frame description says the plans are a guide and the
+    contractor verifies and adapts, and the sensor counts read as counted. Such a count can move either way. A count
+    without a number is none: on the school a list of rooms quoted a plan and named an hours post. The guide counts are
+    {"counts": {row id: guide}, "posts": {post nr: [guide, ...]}}, b/guides.json; the mark stays. Run it after the refs
+    are checked."""
+    out, marks, guided = [], {"B": 0, "R": 0, "A": 0, "SM": 0}, {"counts": {}, "posts": {}}
     for r in rows:
         what = str(r.get("what") or "").strip() if isinstance(r, dict) else ""
         if not what:
@@ -423,9 +424,9 @@ def count_table(rows, nrs, index, dup, overlap):
         out.append({"id": f"n{len(out) + 1}", "cells": cells, "lvl": lvl, "refs": refs,
                     **({"posts": posts} if posts else {})})
         if isinstance(guide := r.get("guide"), dict) and sheets and not src and n is not None:
-            least["counts"][out[-1]["id"]] = guide
+            guided["counts"][out[-1]["id"]] = guide
             for nr in posts:
-                if guide not in (held := least["posts"].setdefault(nr, [])):
+                if guide not in (held := guided["posts"].setdefault(nr, [])):
                     held.append(guide)
     other = any("drawn" in r["cells"] for r in out)
     table = {"id": "counts", "title": "Antal som kalkylen bygger på",
@@ -434,7 +435,7 @@ def count_table(rows, nrs, index, dup, overlap):
                       {"k": "how", "label": "Hur"}],
              "rows": out}
     return (table if out else None), {"stated": marks["B"], "counted": marks["R"], "worked_out": marks["A"],
-                                      "unknown": marks["SM"]}, least
+                                      "unknown": marks["SM"]}, guided
 
 
 def post_marks(posts, rows, index, dup, overlap):
@@ -570,7 +571,7 @@ def _docs(intake, model_docs):
 
 
 def build(draft, intake, lines, slug, added_at, labels, overlap):
-    """The bundle, the report's content part and the counts that are a minimum (count_table, b/minimums.json). labels
+    """The bundle, the report's content part and the guide counts (count_table, b/guides.json). labels
     is code's label index (intake.labels, b/labels.json), and overlap the pages that overlap by it (overlaps,
     b/overlaps.json)."""
     bundle = dict(draft)
@@ -604,8 +605,8 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
     index = label_index(labels)
-    counted, tallied, least = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index,
-                                          dup, overlap)
+    counted, tallied, guided = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index,
+                                           dup, overlap)
     rows = counted["rows"] if counted else []
     post_marks(posts, rows, index, dup, overlap)
     place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap)
@@ -633,4 +634,4 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
               "hours_by_section": {str(k): round(v, 1) for k, v in by_sec.items()},
               **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered,
               "requirements": asked, "enr": enr, "form": fields, "counts": tallied}
-    return bundle, report, least
+    return bundle, report, guided

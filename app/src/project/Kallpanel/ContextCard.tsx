@@ -14,7 +14,7 @@ import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import type { GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
-import { useLabels, useMinimums, useOverlaps } from '../../viewers/data'
+import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
 import { COUNTS, drawingCount, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
@@ -27,7 +27,7 @@ export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on
 
 export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const { id, b, openRef, doc: docOf } = useProject()
-  const minimums = useMinimums(id)
+  const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
   const names = chipNames(refsOf(b, sel), (r) => refLabel(r, short, pages))
@@ -71,10 +71,10 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'row': {
         const t = b.tables.find((x) => x.id === a); const r = t?.rows.find((x) => x.id === c); if (!t || !r) return null
         const first = t.cols[0]
-        const why = t.id === COUNTS ? minimums?.counts[r.id] : undefined
+        const why = t.id === COUNTS ? guides?.counts[r.id] : undefined
         return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? r.id)} lvl={r.lvl} chips={chips(r.refs ?? [])}>
-          <Facts rows={[...t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{why && cl.k === 'n' ? 'minst ' : ''}{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])]),
-            ...(why ? [['Minst', <Why key="why" refs={[why]} chips={chips} />] as [string, ReactNode]] : [])]} wide />
+          <Facts rows={[...t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{why && cl.k === 'n' ? 'ca ' : ''}{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])]),
+            ...(why ? [['Vägledande ritning', <Why key="why" refs={[why]} chips={chips} />] as [string, ReactNode]] : [])]} wide />
           <PostLinks nrs={r.posts ?? []} />
         </Card>
       }
@@ -120,7 +120,7 @@ type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { id, calc, b, select, openRef } = useProject()
-  const least = useMinimums(id)?.posts[p.nr]
+  const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
   const pct = p.unit === '%'
@@ -184,9 +184,9 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
             </span>
           ) : null}
         </span>
-        {least && pc?.q != null && !pc.qOverridden && !unknown && <>
-          <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Minst</span>
-          <Why refs={least} chips={chips} />
+        {guide && pc?.q != null && !pc.qOverridden && !unknown && <>
+          <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Vägledande ritning</span>
+          <Why refs={guide} chips={chips} />
         </>}
         <DrawingCountRows p={p} />
         {hasT && <>
@@ -204,11 +204,11 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   )
 }
 
-/** Why a count is a minimum: each line of the tender that says the drawing it was taken from is only a guide, as it
- * is printed, with its source. */
+/** Why a count reads "ca": each line of the tender that says the drawing it was taken from is only a guide, as it is
+ * printed, with its source. */
 function Why({ refs, chips }: { refs: Ref[]; chips: Chips }) {
   return (
-    <span data-testid="least-why" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <span data-testid="guide-why" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
       {distinct(refs).map((r, i) => (
         <span key={i} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', lineHeight: 1.45 }}>
           <span>”{r.q}”</span>{chips([r], true)}

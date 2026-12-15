@@ -1,7 +1,7 @@
 """The marks of the counts the calculation rests on, of the posts that rest on them, of the products and of the rows of
 the reading's own tables: stated by the line that states the count, counted when code's count of the drawing labels it
 quotes gets its number, never surer for a post than for its number, and never surer for a product than its posts.
-A count taken from a drawing that the tender calls a guide is a minimum, and so are the posts that rest on it.
+A count taken from a drawing that the tender calls a guide is a guide count, and so are the posts that rest on it.
 Driven through build() on an invented tender: D1 is a description that says the drawings are a guide, D2 page 1 a
 drawing with the labels LB three times and SK once, and D2 page 2 a duplicate of page 1."""
 import sys
@@ -255,14 +255,14 @@ def guided():
     pytest.param("Laddboxar angivna och räknade", None, id="a count a line states, also counted on a drawing"),
     pytest.param("Rum enligt planen", None, id="a count without a number"),
 ])
-def test_a_count_from_a_drawing_the_tender_calls_a_guide_is_a_minimum(guided, what, guide):
-    bundle, _, minimums = guided
-    assert minimums["counts"].get(row(bundle, what)["id"]) == guide
+def test_a_count_from_a_drawing_the_tender_calls_a_guide_is_a_guide_count(guided, what, guide):
+    bundle, _, guides = guided
+    assert guides["counts"].get(row(bundle, what)["id"]) == guide
 
 
-def test_each_post_that_rests_on_a_minimum_is_one_with_each_guide_once(guided):
-    _, _, minimums = guided
-    assert minimums["posts"] == {"1.1": [GUIDE], "1.9": [GUIDE], "1.8": [ref("D2", 1, "Plan 1")]}
+def test_each_post_that_rests_on_a_guide_count_has_each_guide_once(guided):
+    _, _, guides = guided
+    assert guides["posts"] == {"1.1": [GUIDE], "1.9": [GUIDE], "1.8": [ref("D2", 1, "Plan 1")]}
 
 
 def test_a_guide_quote_that_does_not_stand_on_the_page_is_dropped_and_listed(guided):
@@ -270,8 +270,8 @@ def test_a_guide_quote_that_does_not_stand_on_the_page_is_dropped_and_listed(gui
     assert [d["ref"]["q"] for d in report["dropped"]] == ["Ritningarna är skisser"]
 
 
-def test_a_minimum_leaves_each_mark_and_number_as_a_result_built_before_shows_them(guided):
-    """An answer without guide, as every stored one, gives no minimum; with guide the table and the posts are the
+def test_a_guide_count_leaves_each_mark_and_number_as_a_result_built_before_shows_them(guided):
+    """An answer without guide, as every stored one, gives no guide count; with guide the table and the posts are the
     same, though the guide's line counts as cited on its page."""
     bundle, report, _ = guided
     before, was, none = build_counts([{k: v for k, v in r.items() if k != "guide"} | {"refs": list(r.get("refs") or [])}

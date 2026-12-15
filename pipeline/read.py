@@ -179,8 +179,8 @@ REVIEW = {"review-a": (("flags",),
 # assumed, such as one floor heating per bathroom; asked for a line "in digits or in words" with null for a count it
 # worked out, it named a line for 8 of 48 counts, and left null one that its own how called stated in the singular.
 # 3: on the school the frame description calls the plans a guide, and four of six sensor counts read as counted with
-# nothing saying so. guide names that line; code shows a count from a drawing as a minimum when it checks. On the fifth
-# test tender the first wording gave the design stage printed in a drawing's title block as the guide.
+# nothing saying so. guide names that line; code shows a count from a drawing as a guide count when it checks. On the
+# fifth test tender the first wording gave the design stage printed in a drawing's title block as the guide.
 TALLY = (("tallies",),
          "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med {\"tallies\": [...]}: antalen som kalkylen "
          "bygger på. Ta med antalet av varje sak som underlaget nämner för arbetet, till exempel lägenheter, lokaler, "

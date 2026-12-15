@@ -16,11 +16,10 @@ export type LabelIndex = Record<string, Record<string, Record<string, [number, n
  * none. */
 export type Overlaps = Record<string, Record<string, { d: string; p: number; at: Record<string, [number, number][]> }>>
 
-/** b/minimums.json: the rows of the counts table, by id, and the posts, by nr, that the result shows as a minimum, each
- * with the line where the tender says the drawing the count was taken from is only a guide. A result built before it
- * shows none. */
-export interface Minimums { counts: Record<string, Ref>; posts: Record<string, Ref[]> }
-/** The id pipeline/check.py count_table gives the counts table, whose rows Minimums.counts names. */
+/** b/guides.json: the rows of the counts table, by id, taken from a drawing the tender calls a guide, and the posts, by
+ * nr, that rest on them, each with the line where the tender says so. A result built before it has none. */
+export interface Guides { counts: Record<string, Ref>; posts: Record<string, Ref[]> }
+/** The id pipeline/check.py count_table gives the counts table, whose rows Guides.counts names. */
 export const COUNTS = 'counts'
 
 /** A drawing page that a line's quantity quotes, as its original when it is a copy, with the labels its quotes name

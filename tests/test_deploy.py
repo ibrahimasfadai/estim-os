@@ -61,13 +61,13 @@ def alert(channel: str, host: str = "estim.example.se") -> dict:
             "conditions": [{"displayName": f"{check} fails from two regions or more", "conditionThreshold": {
                 "filter": 'metric.type="monitoring.googleapis.com/uptime_check/check_passed" AND '
                           f'resource.type="uptime_url" AND resource.label.host="{host}"',
-                "comparison": "COMPARISON_GT", "thresholdValue": 1, "duration": "60s", "trigger": {"count": 1},
+                "comparison": "COMPARISON_GT", "thresholdValue": 1, "duration": "240s", "trigger": {"count": 1},
                 "aggregations": [{"alignmentPeriod": "1200s", "perSeriesAligner": "ALIGN_NEXT_OLDER",
                                   "crossSeriesReducer": "REDUCE_COUNT_FALSE",
                                   "groupByFields": ["resource.label.*"]}]}}]}
 
 
-UPTIME = "--path=/api/projects --validate-ssl=true --period=5 --timeout=10"
+UPTIME = "--path=/api/projects --validate-ssl=true --period=1 --timeout=10"
 LIST = f"""
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com storage.googleapis.com \
   identitytoolkit.googleapis.com apikeys.googleapis.com monitoring.googleapis.com iam.googleapis.com \
@@ -606,7 +606,7 @@ def watching(project: dict) -> tuple[list[dict], list[tuple[str, str]], list[dic
 def asking(host: str) -> dict:
     """The uptime check golive.sh makes: the server's 401 to /api/projects, through https on a valid certificate."""
     return {"displayName": "estim", "host": host, "project": "PROJECT", "protocol": "https", "path": "/api/projects",
-            "ssl": "true", "period": "5", "timeout": "10", "codes": "401"}
+            "ssl": "true", "period": "1", "timeout": "10", "codes": "401"}
 
 
 def test_the_outside_check_asks_the_host_for_the_servers_401_and_mails_the_account_that_ran_it(clone, tmp_path):

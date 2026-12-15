@@ -294,10 +294,10 @@ else
   unset ACCESS TUNNELS CHANGE said
 fi
 
-echo "10/11 The outside check estim: every 5 minutes, from each of Google's regions, https://$HOST/api/projects on a"
+echo "10/11 The outside check estim: each minute, from each of Google's regions, https://$HOST/api/projects on a"
 echo "      valid certificate, which the server answers with 401 and Caddy, when the server does not answer, with 502."
-echo "      When two regions or more see it fail, Google mails $EMAIL, and again when it answers."
-UPTIME=(--path=/api/projects --validate-ssl=true --period=5 --timeout=10)
+echo "      When two regions or more see it fail for 4 minutes, Google mails $EMAIL, and again when it answers."
+UPTIME=(--path=/api/projects --validate-ssl=true --period=1 --timeout=10)
 CHECK= POLICY= CHANNEL=
 channel() {    # the name of the email channel to $EMAIL
   gcloud beta monitoring channels list --format='value(name,type,labels.email_address)' "${P[@]}" |
@@ -324,6 +324,8 @@ if [ -z "$CHANNEL" ]; then
 fi
 # The uptime policy of Google's JSON policies, on this host: the newest answer of each region in the last 20 minutes,
 # and the count of regions whose answer failed. A policy made through the API mails when it opens and when it closes.
+# 4 minutes, as each region asks again within one: a deploy stops the server for 14 s on a runner (#81, finding 4),
+# and a stop under 3 minutes keeps two failed regions for less than 4, so it mails no one.
 ALERT=$(python3 -c 'import json, sys
 host, channel = sys.argv[1:]
 check = f"https://{host}/api/projects"
@@ -334,7 +336,7 @@ print(json.dumps({
     "documentation": {"mimeType": "text/markdown", "content": f"{check} does not answer 401 from two regions or "
                       "more, so the firm cannot reach the app. On the machine: sudo journalctl -u estim -u caddy"},
     "conditions": [{"displayName": f"{check} fails from two regions or more", "conditionThreshold": {
-        "filter": fails, "comparison": "COMPARISON_GT", "thresholdValue": 1, "duration": "60s",
+        "filter": fails, "comparison": "COMPARISON_GT", "thresholdValue": 1, "duration": "240s",
         "trigger": {"count": 1}, "aggregations": [{
             "alignmentPeriod": "1200s", "perSeriesAligner": "ALIGN_NEXT_OLDER",
             "crossSeriesReducer": "REDUCE_COUNT_FALSE", "groupByFields": ["resource.label.*"]}]}}]}))' "$HOST" "$CHANNEL")

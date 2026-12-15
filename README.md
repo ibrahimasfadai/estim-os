@@ -183,13 +183,14 @@ bucket and the AI gateway's address in `/etc/estim/deploy`. It prints the addres
 Actions secrets of the deploy as `gh secret set` lines; none is a key. Set them as an admin of the repository. Point
 the host name at the address with an A record; once the name resolves, Caddy gets the certificate.
 
-The outside check is Google's uptime check `estim`: every 5 minutes, from each of Google's regions, it asks
+The outside check is Google's uptime check `estim`: each minute, from each of Google's regions, it asks
 `https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502
-when the server does not. When two regions or more see it fail, the alerting policy `estim` mails the owner, and again
-when it answers; Google's own delays make that about 5 minutes, and at most about 12, plus the mail's way. It mails
-`ALERT_EMAIL`, by default the account that runs the script: `ALERT_EMAIL=<email> deploy/golive.sh <host>`. It sees a
-stopped server, one that cannot start, and Caddy down, but not a full data disk, as the server answers 401 without
-reading it. A run sets back the check and the policy when they were changed in the console.
+when the server does not. When two regions or more see it fail for 4 minutes, the alerting policy `estim` mails the
+owner, and again when it answers; with Google's own delays that is about 7 minutes, and at most about 13, plus the
+mail's way. A deploy's restart, under 3 minutes, mails no one. It mails `ALERT_EMAIL`, by default the account that
+runs the script: `ALERT_EMAIL=<email> deploy/golive.sh <host>`. It sees a stopped server, one that cannot start, and
+Caddy down, but not a full data disk, as the server answers 401 without reading it. A run sets back the check and the
+policy when they were changed in the console.
 
 From then on each merge to `main` puts its commit on the server, and nobody opens Cloud Shell for it:
 `.github/workflows/deploy.yml` runs `deploy/ship.sh`, which runs `deploy/machine.sh <commit>` on the machine as the

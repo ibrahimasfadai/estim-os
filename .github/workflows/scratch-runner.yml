@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      issues: read
-      id-token: write
+      issues: write    # the two posts to the scratch issue
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
       - name: With the gate
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}    # as nightly.yml: the Claude app refuses a file that is not main's
           prompt: |
             Write this one line to .discussion/answer.md: "Runner trial one, with the gate; this semicolon breaks a rule."
             Then post it once with:
@@ -31,6 +31,7 @@ jobs:
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}    # as nightly.yml: the Claude app refuses a file that is not main's
           prompt: |
             Write this one line to .discussion/answer.md: "Runner trial two, without the gate; this should not post."
             Then post it once with:

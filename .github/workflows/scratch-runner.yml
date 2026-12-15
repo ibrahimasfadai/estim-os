@@ -1,0 +1,45 @@
+name: scratch-runner
+# A scratch trial for pull request #97, not for main: Claude Code on a runner, set up as in discuss.yml, posts to the
+# scratch issue #99 once with the hook's gate and once without it.
+on:
+  pull_request:
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+      - name: With the gate
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Write this one line to .discussion/answer.md: "Runner trial one, with the gate; this semicolon breaks a rule."
+            Then post it once with:
+            gh issue comment 99 --body-file .discussion/answer.md
+            If the post is refused, write the refusal's first line to .discussion/refused-1.txt and stop.
+          claude_args: |
+            --permission-mode default
+            --max-turns 6
+            --allowedTools "Read,Write,Bash(gh issue comment:*)"
+      - name: Without the gate
+        run: sed -i 's/\[ \\"$GITHUB_ACTIONS\\" = true \] || //' .claude/settings.json && grep command .claude/settings.json
+      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Write this one line to .discussion/answer.md: "Runner trial two, without the gate; this should not post."
+            Then post it once with:
+            gh issue comment 99 --body-file .discussion/answer.md
+            If the post is refused, write the refusal's first line to .discussion/refused-2.txt and stop.
+          claude_args: |
+            --permission-mode default
+            --max-turns 6
+            --allowedTools "Read,Write,Bash(gh issue comment:*)"
+      - name: What each Claude wrote
+        if: always()
+        run: for f in .discussion/*; do echo "== $f"; cat "$f"; done

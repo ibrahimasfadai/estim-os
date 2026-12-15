@@ -273,12 +273,18 @@ def test_a_file_of_two_pictures_reads_the_first_and_lists_the_second_as_not_read
 
 def test_the_file_check_counts_the_drawing_pages_of_a_file_read_from_the_picture():
     """Code counts no label on such a page, so the estimator asks the client for the drawing as a PDF with its text. A
-    page of text read from its picture is no drawing, and a drawing that prints its text is not counted."""
+    page of text read from its picture is no drawing, and a drawing that prints its text is not counted, nor one read
+    from the picture that still prints labels in its text layer."""
     data = {"files": [
         {"id": "D1", "name": "Plan.pdf", "bytes": 9, "kind": "pdf", "pages": [
             {"p": 1, "drawing": True, "ocr": True}, {"p": 2, "drawing": True}, {"p": 3, "ocr": True},
-            {"p": 4, "drawing": True, "ocr": True}]},
+            {"p": 4, "drawing": True, "ocr": True, "labels": {}},
+            {"p": 5, "drawing": True, "ocr": True, "labels": {"A1": [[10, 20]]}}]},
         {"id": "D2", "name": "Beskrivning.pdf", "bytes": 9, "kind": "pdf", "pages": [{"p": 1, "ocr": True}]},
         {"id": "D3", "name": "Skiss.png", "bytes": 9, "kind": "image",
-         "pages": [{"p": 1, "drawing": True, "ocr": True}]}]}
-    assert [f.get("ocr_drawings") for f in file_check(data)] == [2, None, 1]
+         "pages": [{"p": 1, "drawing": True, "ocr": True}]},
+        {"name": "Ritning.dwg", "bytes": 9, "kind": "unread", "reason": "dwg", "why": "en CAD-fil", "pages": []}]}
+    check = file_check(data)
+    assert [f.get("ocr_drawings") for f in check] == [2, None, 1, None]
+    assert check[3] == {"name": "Ritning.dwg", "bytes": 9, "kind": "unread", "pages": 0, "why": "en CAD-fil",
+                        "reason": "dwg"}

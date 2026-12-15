@@ -709,13 +709,14 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
 def file_check(data: dict) -> list[dict]:
     """What code knows of each file before the model reads anything: its name, size, kind and pages, the name of the
     file it repeats byte for byte, why a file is not read with its reason (zip, zip-empty, zip-large, xls, dwg, type
-    or broken), and how many of its drawing pages were read from the picture (ocr_drawings). An intake made before it
-    kept why has a file unread only for its kind, so its reason is the kind's."""
+    or broken), and how many of its drawing pages were read from the picture with no label in their text layer
+    (ocr_drawings). An intake made before it kept why has a file unread only for its kind, so its reason is the
+    kind's."""
     names = {f["id"]: f["name"] for f in data["files"] if "id" in f}
     out = []
     for f in data["files"]:
         unread = (f["reason"], f["why"]) if "reason" in f else _unread(Path(f["name"]))
-        pictures = sum(1 for pg in f["pages"] if pg.get("drawing") and pg.get("ocr"))
+        pictures = sum(1 for pg in f["pages"] if pg.get("drawing") and pg.get("ocr") and not pg.get("labels"))
         out.append({"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
                     **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),
                     **({"why": unread[1], "reason": unread[0]} if f["kind"] == "unread" else {}),

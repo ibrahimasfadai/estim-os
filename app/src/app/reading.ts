@@ -21,7 +21,7 @@ export interface FileCheck {
   pages: number
   duplicate_of?: string
   reason?: UnreadReason
-  /** The drawing pages intake read from the picture: code finds no label to count on them. */
+  /** The drawing pages intake read from the picture with no label in their text layer: code finds none to count. */
   ocr_drawings?: number
 }
 export interface RunStatus { run_id: string; running: boolean; files: FileCheck[] | null; events: RunEvent[] }

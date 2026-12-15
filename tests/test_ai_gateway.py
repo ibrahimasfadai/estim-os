@@ -971,6 +971,15 @@ def test_the_fake_cloud_refuses_what_google_refuses(cloud, monkeypatch):
         with monkeypatch.context() as m:
             m.setattr(time, "time", lambda later=later: later)
             assert serve.http(method, url, body, {"Authorization": f"Bearer {token}"})[0] == 401, url
+    srv = fake.server(cloud, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        assert [over_http(port, "GET", "/computeMetadata/v1/token")[0], over_http(port, "GET", f"/v1/{TODAY}")[0]] == [
+            403, 401]
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def unused_port() -> int:

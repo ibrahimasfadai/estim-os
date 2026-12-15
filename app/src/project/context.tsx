@@ -11,9 +11,11 @@ import type { CalcResult } from '../types/calc'
 import { API, api, asset, loadBundle, loadManifest } from '../projects'
 import type { FileCheck } from '../app/reading'
 import { computeCalc } from '../lib/calc'
+import { nameDocs } from '../lib/docnames'
 import { distinct } from '../lib/refs'
 import { useProj, useStore, type ProjState } from '../state/store'
 import { serverState } from '../state/sync'
+import { loadLines } from '../viewers/data'
 
 export interface ProjectCtx {
   id: ProjectId
@@ -60,6 +62,12 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
   }
 }
 
+/** The tender's page text, every line of every document, or null when a document's lines could not be read. */
+async function tenderText(id: ProjectId, b: ProjectBundle, m: Manifest): Promise<string | null> {
+  const files = await Promise.all(b.docs.map((d) => (!m.docs[d.id] ? null : m.docs[d.id].lines ? loadLines(id, d.id) : [])))
+  return files.some((f) => !f) ? null : files.flatMap((f) => f!.flat().map((l) => l[4])).join('\n')
+}
+
 export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
   const [b, setB] = useState<ProjectBundle | null>(null)
   const [m, setM] = useState<Manifest | null>(null)
@@ -77,7 +85,10 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null, check]).then(async ([bb, mm, server, ff]) => {
       if (!live) return
       if (server) useStore.getState().setServer(id, server)
-      setB(bb); setM(mm); setFiles(ff)
+      // a pipeline result names each document by its code in prose; the screens, the copy and the export get its name
+      const tender = API ? await tenderText(id, bb, mm) : null
+      if (!live) return
+      setB(tender == null ? bb : nameDocs(bb, tender)); setM(mm); setFiles(ff)
       const entries = await Promise.all(Object.entries(mm.docs).filter(([, d]) => d.sym).map(async ([doc]) => {
         try { return [doc, (await (await api(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
       }))

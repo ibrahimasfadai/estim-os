@@ -54,6 +54,36 @@ def test_a_quote_found_on_another_page_of_its_doc_counts_as_moved_and_points_the
     assert [r["p"] for r in bundle["posts"][0]["refs"]] == [1, 1, 1]
 
 
+def sources(node):
+    """Every source in node: a dict with a doc and a page, wherever it stands."""
+    if isinstance(node, list):
+        return [s for x in node for s in sources(x)]
+    if not isinstance(node, dict):
+        return []
+    return ([node] if "d" in node and "p" in node else []) + [s for v in node.values() for s in sources(v)]
+
+
+def test_a_source_keeps_its_doc_page_and_quote_and_loses_the_label_the_model_wrote():
+    """A label the model writes on a source, as "D1 s. 3", is what the app's chip and the exported file would show in
+    place of the document's name and page."""
+    def labelled(q, p=1):
+        return {**ref(q, p), "label": f"D1 s. {p}"}
+    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 1, "lvl": "B",
+                        "refs": [labelled("Arbetet omfattar")], "qtyRefs": [labelled("sex laddboxar", p=3)]}],
+             "krav": [{"id": "K1", "text": "", "cat": "arbete", "refs": [labelled("Lastbalansering ingår")]}],
+             "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [],
+                        "refs": [labelled("Skyltning sker")]}],
+             "tallies": [{"what": "Laddboxar", "n": 6, "src": labelled("sex laddboxar"), "posts": ["1.1"]}],
+             "form": [{"section": "Anbud", "label": "Antal laddboxar", "kind": "number",
+                       "refs": [labelled("Arbetet omfattar")],
+                       "answer": {"value": "6", "refs": [labelled("sex laddboxar")]}}]}
+    bundle, report = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+    assert report["quotes"] == {"verified": 6, "moved": 1, "dropped": 0}
+    assert sources([bundle[k] for k in ("posts", "krav", "flags", "tables", "anbud")]) == [
+        ref("Arbetet omfattar"), ref("sex laddboxar"), ref("Lastbalansering ingår"), ref("Skyltning sker"),
+        ref("sex laddboxar"), ref("Arbetet omfattar"), ref("sex laddboxar")]
+
+
 @pytest.mark.parametrize("lvl", ["SM", "EXT", "SP"])
 def test_a_post_of_unknown_quantity_outside_hours_or_proposed_adds_no_hours(lvl):
     """SM: the quantity is missing; EXT: not in hours; SP: a proposal the estimator has not accepted."""

@@ -648,9 +648,10 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
                         shutil.copyfileobj(src, dst)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     part.replace(target)
-                except Exception as e:
+                except Exception as e:      # an OSError's text names paths on this machine; its strerror does not
+                    said = e.strerror if isinstance(e, OSError) and e.strerror else e
                     broken.append((f"{rel}/{target.relative_to(inside)}", part,
-                                   ("broken", f"the file cannot be unpacked: {e}")))
+                                   ("broken", f"the file cannot be unpacked: {said}")))
         room = _collect(dest, work, out, rel + "/", room - size)
         out += broken
     return room

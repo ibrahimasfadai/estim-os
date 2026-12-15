@@ -149,28 +149,38 @@ def test_a_file_that_does_not_open_is_listed_as_unread_and_the_rest_is_read(tmp_
     assert why.startswith("the file cannot be opened: ") and said in why and str(tmp_path) not in why
 
 
-@pytest.mark.parametrize("zip_, listed", [
+@pytest.mark.parametrize("zip_, listed, said", [
     (changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Bilagor/El/Plan.csv": GOOD}, "Lista.csv"),
-     [("B.zip/Bilagor/El/Plan.csv", "csv", None), ("B.zip/Lista.csv", "unread", "broken")]),
-    (lying("Lista.csv", 10, b"0" * (1 << 20)), [("B.zip/Lista.csv", "unread", "broken")]),
+     [("B.zip/Bilagor/El/Plan.csv", "csv", None), ("B.zip/Lista.csv", "unread", "broken")],
+     "Bad CRC-32 for file 'Lista.csv'"),
+    (lying("Lista.csv", 10, b"0" * (1 << 20)), [("B.zip/Lista.csv", "unread", "broken")],
+     "Bad CRC-32 for file 'Lista.csv'"),
     (encrypted({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD}),
-     [("B.zip/Lista.csv", "unread", "broken"), ("B.zip/Plan.csv", "unread", "broken")]),
+     [("B.zip/Lista.csv", "unread", "broken"), ("B.zip/Plan.csv", "unread", "broken")],
+     "is encrypted, password required for extraction"),
     (zipped({"Ritningar": b"x", "Ritningar/Plan.csv": GOOD, "Lista.csv": GOOD}),
      [("B.zip/Lista.csv", "csv", None), ("B.zip/Ritningar", "unread", "type"),
-      ("B.zip/Ritningar/Plan.csv", "unread", "broken")]),
+      ("B.zip/Ritningar/Plan.csv", "unread", "broken")],
+     "File exists"),
     (zipped({"n" * 300 + ".csv": GOOD, "Lista.csv": GOOD}),
-     [("B.zip/Lista.csv", "csv", None), ("B.zip/" + "n" * 300 + ".csv", "unread", "broken")]),
+     [("B.zip/Lista.csv", "csv", None), ("B.zip/" + "n" * 300 + ".csv", "unread", "broken")],
+     "File name too long"),
     (zipped({"Inre.zip": changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD},
                                                "Lista.csv")}),
-     [("B.zip/Inre.zip/Plan.csv", "csv", None), ("B.zip/Inre.zip/Lista.csv", "unread", "broken")]),
+     [("B.zip/Inre.zip/Plan.csv", "csv", None), ("B.zip/Inre.zip/Lista.csv", "unread", "broken")],
+     "Bad CRC-32 for file 'Lista.csv'"),
     (changed_after_zipping({"Inre.zip": zipped({"Plan.csv": GOOD}), "Lista.csv": GOOD}, "Inre.zip"),
-     [("B.zip/Lista.csv", "csv", None), ("B.zip/Inre.zip", "unread", "broken")]),
+     [("B.zip/Lista.csv", "csv", None), ("B.zip/Inre.zip", "unread", "broken")],
+     "Bad CRC-32 for file 'Inre.zip'"),
 ], ids=["crc", "states-less-than-it-holds", "encrypted", "file-and-folder-of-one-name", "name-too-long",
         "zip-in-zip", "zip-in-zip-fails-its-crc"])
-def test_a_file_of_a_zip_that_does_not_unpack_is_listed_as_unread_and_the_others_are_read(tmp_path, zip_, listed):
+def test_a_file_of_a_zip_that_does_not_unpack_is_listed_as_unread_and_the_others_are_read(tmp_path, zip_, listed,
+                                                                                         said):
     assert read(tmp_path, {"B.zip": zip_}) == listed
-    assert all(f["why"].startswith("the file cannot be unpacked: ")
-               for f in json.loads((tmp_path / "run" / "files.json").read_text()) if f.get("reason") == "broken")
+    for f in json.loads((tmp_path / "run" / "files.json").read_text()):
+        if f.get("reason") == "broken":
+            assert f["why"].startswith("the file cannot be unpacked: ") and said in f["why"]
+            assert str(tmp_path) not in f["why"]
 
 
 def test_intake_again_in_the_same_run_folder_as_fresh_does_lists_the_same_files(tmp_path):

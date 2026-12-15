@@ -1002,22 +1002,28 @@ def test_the_ai_gateway_does_not_start_with_its_limits_in_kronor_and_none_in_us_
 
 
 KRONOR = 1e6 * WORST    # a figure of the code before: read as dollars, it passes every limit here
+AFTER = NOON + timedelta(minutes=34, seconds=56)                       # 12:34:56 in Stockholm, when the code changed
+CACHED, THOUGHT = PROMPT // 2, MOST // 2               # cached input and thinking of one line of the code before
+OLD = ((PROMPT - CACHED) * PRICE["input"] + CACHED * PRICE["cached_input"] + MOST * PRICE["output"]) / 1e6  # its cost
 
 
 def counted_in_kronor(d: serve.Gateway) -> None:
-    """The store as the code before this one leaves it at noon on 12 Dec: today's and the month's counts and each line
-    in kronor, the line with its tokens; a request that lapsed holds only its worst case."""
+    """The store as the code before this one leaves it at AFTER: today's and the month's counts and each line in
+    kronor, the line with its tokens; a request that lapsed holds only its worst case."""
     def line(at: str, **tokens) -> dict:
         return {"at": at, "model": MODEL, "run": "r", "step": "s", "input": 0, "cached": 0, "answer": 0, "thinking": 0,
                 "status": 200, "kr": KRONOR} | tokens
 
     d.store.put("days/2026-12-12", {"spent": KRONOR, "held": 0.0})
     d.store.put("months/2026-12", {"spent": KRONOR, "held": 0.0})
-    for n, fields in enumerate([line("2026-12-12T07:00:00+00:00", input=PROMPT, answer=MOST),      # today, WORST
-                                line("2026-12-05T10:00:00+00:00", input=2 * PROMPT, answer=2 * MOST),
-                                line("2026-11-30T23:30:00+00:00", input=PROMPT, answer=MOST),      # 1 Dec in Stockholm
-                                line("2026-11-30T22:30:00+00:00", input=PROMPT, answer=MOST),      # 30 Nov there
-                                line("2026-12-11T21:06:00+00:00", status=0, lapsed=True)]):
+    for n, fields in enumerate([
+            line("2026-12-11T23:00:00+00:00", input=PROMPT, answer=MOST),         # today begins in Stockholm: WORST
+            line("2026-12-12T11:30:00+00:00", input=PROMPT - CACHED, cached=CACHED, answer=MOST - THOUGHT,
+                 thinking=THOUGHT),                                               # today, OLD, in the page's quarter
+            line("2026-12-05T10:00:00+00:00", input=2 * PROMPT, answer=2 * MOST),
+            line("2026-11-30T23:00:00+00:00", input=PROMPT, answer=MOST),         # 1 Dec begins in Stockholm
+            line("2026-11-30T22:59:59+00:00", input=PROMPT, answer=MOST),         # 30 Nov there
+            line("2026-12-11T21:06:00+00:00", status=0, lapsed=True)]):
         d.store.put(f"lines/old-{n}", fields)
 
 
@@ -1030,17 +1036,29 @@ def meters(raw: bytes) -> dict[str, float]:
 def test_after_the_change_today_and_the_month_count_what_the_lines_of_the_code_before_cost_by_their_tokens(cloud):
     """The code before counted in kronor. No figure of its counts or lines is read: today and the month start from
     what each of its lines cost by its tokens and the price list, in Stockholm's day and month, and count on in
-    dollars. Its lapsed request, which holds only its worst case in kronor, counts nothing."""
-    d = gateway(day=5, month=5)
+    dollars. Its lapsed request, which holds only its worst case in kronor, counts nothing. The page's last quarter of
+    an hour shows its line and no cost, as it has none in dollars, and nothing held."""
+    d = gateway(day=5, month=6, clock=Clock(AFTER))
     counted_in_kronor(d)
-    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST, "This month": 4 * WORST})
-    assert ask(d)[0] == 200                 # its worst case beside the month's 4 WORST reaches the limit, not past it
-    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST + WORST / 4,
-                                                             "This month": 4 * WORST + WORST / 4})
+    raw = owner(d, "GET", "/")[2]
+    assert meters(raw) == pytest.approx({"Today": WORST + OLD, "This month": 4 * WORST + OLD})
+    assert steps(raw) == {"s": ["1", "", "$0.00"]} and "held for" not in shown(raw)
+    assert ask(d)[0] == 200                 # its worst case fits beside the month's 4 WORST + OLD
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST + OLD + WORST / 4,
+                                                             "This month": 4 * WORST + OLD + WORST / 4})
     status, headers, said = ask(d)
     assert (status, headers.get("X-AI-Gateway")) == (429, "refused") and said.decode().startswith(serve.WHY["month"])
     assert kept(cloud)["spent_usd"] == kept(cloud, MONTH)["spent_usd"] == pytest.approx(WORST / 4)
     assert kept(cloud)["spent"] == kept(cloud, MONTH)["spent"] == KRONOR
+
+
+def test_on_the_day_of_the_change_the_phone_is_told_at_eighty_percent_by_what_both_codes_spent_today(cloud):
+    """Today's notice at 80 % counts what the code before spent today, by its lines' tokens, beside what this code
+    spends: this code's first answer, far below 80 % alone, tells day-80."""
+    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
+    d = gateway(day=3, clock=Clock(AFTER))
+    counted_in_kronor(d)
+    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
 
 
 def test_a_hold_of_the_code_before_lapses_as_its_lines_count_and_fails_no_request(cloud):

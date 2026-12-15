@@ -363,10 +363,9 @@ class Gateway:
         worst = (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
         self.lapse(now)
         name = uuid.uuid4().hex
-        before = self.before(now, self.store.read(month))
         for _ in range(RACES):
             (d, d_at), (m, m_at) = self.store.snapshot(day), self.store.snapshot(month)
-            raised = bool(d.get("raised"))
+            raised, before = bool(d.get("raised")), self.before(now, m)
             limit, counts = self.limits(raised), {"day": d, "month": m}
             spent = {k: c.get("spent_usd", 0.0) + before[k] for k, c in counts.items()}
             if over := next((k for k in counts if spent[k] + worst > limit[k]), None):

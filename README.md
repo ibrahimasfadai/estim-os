@@ -176,6 +176,9 @@ each finding with its line, when:
   out in full, with no `$` or backtick, and write the file in an earlier command, as another part of the same command
   may change it.
 
+On GitHub's runners, where `GITHUB_ACTIONS` is `true`, the hook passes every call. The guard's list is not there,
+and `/discuss` posts its answer with `gh issue comment`.
+
 A call that posts nothing passes and prints nothing. A form of posting that no stored session command uses gets no
 part in the hook. It does not catch:
 

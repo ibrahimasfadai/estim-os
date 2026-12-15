@@ -179,7 +179,8 @@ REVIEW = {"review-a": (("flags",),
 # assumed, such as one floor heating per bathroom; asked for a line "in digits or in words" with null for a count it
 # worked out, it named a line for 8 of 48 counts, and left null one that its own how called stated in the singular.
 # 3: on the school the frame description calls the plans a guide, and four of six sensor counts read as counted with
-# nothing saying so. guide names that line; code shows a count from a drawing as a minimum when it checks.
+# nothing saying so. guide names that line; code shows a count from a drawing as a minimum when it checks. On the fifth
+# test tender the first wording gave the design stage printed in a drawing's title block as the guide.
 TALLY = (("tallies",),
          "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med {\"tallies\": [...]}: antalen som kalkylen "
          "bygger på. Ta med antalet av varje sak som underlaget nämner för arbetet, till exempel lägenheter, lokaler, "
@@ -187,8 +188,9 @@ TALLY = (("tallies",),
          "när underlaget inte anger antalet. Varje rad är {\"what\": vad som räknas, \"n\": antalet som ett tal, "
          "eller null när det inte går att få fram, \"how\": hur antalet fås fram, \"src\": raden där underlaget "
          "anger just detta antal, eller null, \"refs\": [det du räknade eller det antalet bygger på], "
-         "\"posts\": nr för posterna som bygger på antalet, \"guide\": raden där underlaget säger att ritningen som du "
-         "räknade antalet på bara är en vägledning, eller null}. src, guide och varje ref är {\"d\": dokument-id, "
+         "\"posts\": nr för posterna som bygger på antalet, \"guide\": raden där underlaget i ord säger att ritningen "
+         "som du räknade antalet på bara är en vägledning, eller null; ritningens skede eller status i ritningshuvudet "
+         "säger inte det}. src, guide och varje ref är {\"d\": dokument-id, "
          "\"p\": sida, \"q\": ordagrant citat kopierat exakt ur den sidans text (inom en rad)}. Har du räknat, säg i "
          "how vad du räknade och på vilka sidor. Säg i how om du har lämnat något som står där utanför räkningen och "
          "varför, och om två ställen ger olika antal, med båda. Underlaget anger ett antal också med ord: i singular "

@@ -73,7 +73,7 @@ WIRE = {"krav": "89cd1364fbed3b8663fd5574349884c215b8066e8bc4c6341ced20e436ee9eb
         "review-b": "0f1a0291f00a8e3529880e26208d20f0afe176a38303dbcd27ac7211482a3b67",
         "form": "000cc7bf99538e430caf89312860a20f986905d772f1969808d5dc6e8f011ae9",
         "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b",
-        "antal": "63614a032a07d20f52e0b6425b862884cc0aa81d3e925ef62ac524c43a4556ce"}
+        "antal": "398d948f3a580f67b57716fa5ad2be3d72bea16039ddd4f13ab11ad87237e64d"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '

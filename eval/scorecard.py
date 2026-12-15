@@ -18,12 +18,14 @@ give it the same posts, and each is a post in st with a quantity. Every other ma
 comparison, so a length is never compared: an estimator's cable length is an estimate. Rows compared
 with the same posts all agree when their sum equals the sum of the posts; otherwise each agrees alone when its count
 equals the sum of the posts or the quantity of every one of them. A row that does not agree counts in "offer counts
-off", but for one whose count is above the sum of its posts where one of those posts the result shows as a minimum, as
-b/minimums.json names it: that counts in "offer counts above a minimum". The result says at least that many there,
-because the count it rests on was taken from a drawing the tender calls a guide, so the offer's higher count is no
-miss. It is listed under the table and not compared with the baseline, and a result built before that file shows no
-minimum. Rows of different groups (alternatives the offer prices) are never added together, and the group with the
-fewest missing rows is the one scored.
+off", but for one where one of its posts the result shows as a minimum, as b/minimums.json names it, and whose count
+is above both the sum of its posts and what code counts for them on the drawings they quote: that counts in "offer
+counts above a minimum". The result says at least that many there, because the count it rests on was taken from a
+drawing the tender calls a guide, and code sees fewer on that drawing than the offer has, so the offer's higher count
+is no miss. Where code has no count, or counts as many as the offer, the row stays off: a guide line can never hide
+labels the drawing shows. It is listed under the table and not compared with the baseline, and a result built before
+that file shows no minimum. Rows of different groups (alternatives the offer prices) are never added together, and the
+group with the fewest missing rows is the one scored.
 
 It prints how many E-nummer the tender prints and how many of them no product's enr carries, and under the table
 those numbers. An E-nummer is a number of seven digits, grouped as 1234567 or 12 345 67, after an E-nr or E-nummer label
@@ -269,10 +271,11 @@ def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
     return rows, posts, hashlib.sha256(json.dumps([rows, posts], ensure_ascii=False).encode()).hexdigest()
 
 
-def offer_rows(key: dict, trials: list, posts: list, least: set) -> tuple[dict, list]:
+def offer_rows(key: dict, trials: list, posts: list, least: set, code: dict) -> tuple[dict, list]:
     """Per group of the key's rows that are not overhead (None when it has none), in key order: the counts named in
     OFFER. And the rows that do not agree, as (group, row, the post numbers both trials give it, whether its count is
-    above a minimum: above their sum where least, the posts the result shows as a minimum, holds one of them)."""
+    above a minimum: least, the posts the result shows as a minimum, holds one of them, and the count is above their sum
+    and above what code, {post nr: code's count or None}, counts for each of them)."""
     named = [{r["id"]: sorted(r["posts"]) for r in t} for t in trials]
     by_nr = {p["nr"]: p for p in posts}
     groups, same = {}, {}
@@ -293,7 +296,9 @@ def offer_rows(key: dict, trials: list, posts: list, least: set) -> tuple[dict, 
     for (g, nrs), rows in same.items():
         qs = [by_nr[nr]["q"] for nr in nrs]
         if sum(r["count"] for r in rows) != sum(qs):
-            off += [(g, r, nrs, r["count"] > sum(qs) and not least.isdisjoint(nrs)) for r in rows
+            drawn = [n for nr in nrs if (n := code.get(nr)) is not None]
+            floor = max(sum(qs), sum(drawn)) if len(drawn) == len(nrs) and not least.isdisjoint(nrs) else None
+            off += [(g, r, nrs, floor is not None and r["count"] > floor) for r in rows
                     if r["count"] != sum(qs) and any(q != r["count"] for q in qs)]
     for g, _, _, above in off:
         groups[g]["offer counts above a minimum" if above else "offer counts off"] += 1
@@ -474,7 +479,7 @@ def main(argv=None):
             put("offer rows", j, f"{len(sent)}, not labelled")
             unlabelled[slug] = run.name
             continue
-        groups, off = offer_rows(key, labels["trials"], bundle["posts"], built_minimums(run))
+        groups, off = offer_rows(key, labels["trials"], bundle["posts"], built_minimums(run), code)
         group, best = min(groups.items(), key=lambda g: g[1]["offer rows missing"])
         q = {p["nr"]: p["q"] for p in bundle["posts"]}
         for _, row, nrs, above in (o for o in off if o[0] == group):

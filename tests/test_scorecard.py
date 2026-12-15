@@ -683,21 +683,29 @@ def guided(draft):
                          "guide": dict(GUIDE)}]
 
 
-@pytest.mark.parametrize(("count", "change", "off", "above"), [
-    pytest.param(8, None, "0", "1", id="an offer above a minimum is counted apart"),
-    pytest.param(4, None, "1", "0", id="an offer below a minimum is off"),
-    pytest.param(8, lambda run: (run / "b" / "minimums.json").unlink(), "1", "0",
+SIX, NINE = {"källare": SPOTS * 2}, {"källare": SPOTS * 3}     # what code counts on the drawing
+
+
+@pytest.mark.parametrize(("count", "index", "change", "above", "says"), [
+    pytest.param(8, SIX, None, True, "code 6 agrees with the result", id="an offer above a minimum is apart"),
+    pytest.param(4, SIX, None, False, "code 6 agrees with the result", id="an offer below a minimum is off"),
+    pytest.param(8, SIX, lambda run: (run / "b" / "minimums.json").unlink(), False, "code 6 agrees with the result",
                  id="a result built before minimums shows none"),
+    pytest.param(9, NINE, None, False, "code 9 agrees with the offer", id="an offer code counts on the drawing is off"),
+    pytest.param(8, {}, None, False, "code has no count", id="an offer code cannot count on the drawing is off"),
+    pytest.param(12, NINE, None, True, "code 9 agrees with neither", id="an offer above code's count is apart"),
 ])
-def test_an_offer_row_above_a_post_shown_as_a_minimum_is_counted_apart_from_counts_off(tmp_path, count, change, off,
-                                                                                       above):
-    """Post 1.1 is 6 st and rests on a count from the drawing that the tender calls a guide."""
+def test_an_offer_row_above_a_post_shown_as_a_minimum_is_counted_apart_from_counts_off(tmp_path, count, index, change,
+                                                                                       above, says):
+    """Post 1.1 is 6 st and rests on a count from the drawing that the tender calls a guide. A row is above a minimum
+    only where the offer is above both the result and what code counts on the drawing: a guide line never hides labels
+    the drawing shows."""
     key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}
     out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare",
-                    index={"källare": SPOTS * 2}, edit=guided, change=change)
-    assert (cell(out, "offer counts off"), cell(out, "offer counts above a minimum")) == (off, above)
-    says = "above a minimum" if above == "1" else "off"
-    assert f"brf-test: offer row r1 {says}: offer {count}, result 6 (1.1), code 6 agrees with the result" in out.stdout
+                    index=index, edit=guided, change=change)
+    assert (cell(out, "offer counts off"), cell(out, "offer counts above a minimum")) == (str(1 - above), str(+above))
+    listed = "above a minimum" if above else "off"
+    assert f"brf-test: offer row r1 {listed}: offer {count}, result 6 (1.1), {says}" in out.stdout
 
 
 def test_offer_counts_above_a_minimum_is_not_compared_with_the_baseline(tmp_path):

@@ -1,6 +1,26 @@
-pillow==13.0.0
-openpyxl==3.1.5
-pypdfium2==5.15.2
-tesserocr==2.13.0
-python-docx==1.2.0
-lxml==6.2.1
+# Every package the server loads, each with the sha256 of each wheel of it that CPython 3.12 takes on Linux x86_64 (the
+# server, the runners) or on macOS arm64. The server installs this file and nothing else: with --require-hashes and
+# --only-binary :all: pip refuses a file whose hash is not here and a package this file does not pin, and builds
+# nothing. To change a version, write it here with the sha256 of those wheels from
+# https://pypi.org/pypi/<name>/<version>/json.
+et-xmlfile==2.0.0 \
+    --hash=sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa
+lxml==6.2.1 \
+    --hash=sha256:0871dd64bfd2e230a8ed6d05edcd94add024f8449f973a19dfec53708917ffc8 \
+    --hash=sha256:55b9e8ce2531603df4e7e82b2b9a8a9bbd76280cc690e305833e639e0824d85e \
+    --hash=sha256:dbddc40890ba9aa021709f81f74ece3af741cdcc49c2e385822c455695ad37d8
+openpyxl==3.1.5 \
+    --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2
+pillow==13.0.0 \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca \
+    --hash=sha256:fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52
+pypdfium2==5.15.2 \
+    --hash=sha256:dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37 \
+    --hash=sha256:e71fe832e94421ac3c28d6a6ed4a9e61f22417089652d339f391c4ffc2a44c35
+python-docx==1.2.0 \
+    --hash=sha256:3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7
+tesserocr==2.13.0 \
+    --hash=sha256:9a172c4ec8d2eca0236bac569c8355a11b7210e34b3bc41c0d9874b9b3b19b8f \
+    --hash=sha256:a3e260356d153c080b1af169ea5858a3abfe71c86765b0aea32251295183dceb
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

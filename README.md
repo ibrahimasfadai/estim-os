@@ -34,8 +34,9 @@ estimator's changes. The app shows the result and every source.
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
 
-`./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements-dev.txt`, installs the app's packages and
-the browser for the app's e2e tests.
+`./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements.txt`, checked against its hashes as the
+server installs it, and `requirements-dev.txt`, and installs the app's packages and the browser for the app's e2e
+tests.
 
 A run asks Gemini through the AI gateway (`ai_gateway/README.md`), which counts every request against the owner's limits
 and calls Vertex AI as its own identity. Its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, come from
@@ -247,17 +248,28 @@ the check and the policy when they were changed in the console.
 
 From then on each merge to `main` puts its commit on the server, and nobody opens Cloud Shell for it:
 `.github/workflows/deploy.yml` runs `deploy/ship.sh`, which runs `deploy/machine.sh <commit>` on the machine as the
-deploy account. The check is not run again: `main` takes a commit only through a pull request whose check passed. A
-deploy backs up first. While a reading runs it changes nothing, and its run is red and says so; once the reading has
-ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**), which deploys `main` as it is. It
-stops the server only to move the code, so a failure there, such as a download in `./setup`, leaves the server stopped
-until the next deploy. At its end it asks the server on 127.0.0.1:8787 and is red when it does not answer within 30 s;
-a commit whose server does not start is then left on the server, and the app answers 502 until a deploy whose server
-starts. A commit whose `api/serve.py` fails as it loads also fails the backup that starts the next deploy, so that
-deploy fails too. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes
-it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
+deploy account. The check is not run again: `main` takes a commit only through a pull request whose check passed. The
+commit gets a folder of its own, `/opt/estim/releases/<commit>`, made while the server runs: the code, the Python
+packages `requirements.txt` pins and no other, each checked against the sha256 the file holds, and the app, built
+with the packages `app/bun.lock` pins, which are deleted once it is built. A failure up to there, such as a download
+or a hash that does not match, leaves the server running as it was. Then the deploy backs up, stops the server, points
+`/opt/estim/current` at the new folder and `/opt/estim/previous` at the one that ran, and starts it: the app is away
+for that restart alone. While a reading runs it changes nothing, and its run is red and says so; once the reading has
+ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**), which deploys `main` as it is. At
+its end it asks the server on 127.0.0.1:8787: when that does not answer within 30 s, it points the links back, starts
+the version before, and is red. It keeps the two folders the links name and deletes the others. A red deploy opens an
+issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
 never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
+
+To go back to the version before, on the machine (`gcloud compute ssh estim --zone <zone> --tunnel-through-iap`):
+`sudo estim-rollback`. It swaps `current` and `previous`, starts the server on the version before, and says which
+folder runs; run again, it goes forward. A reading goes on to its end on the code it started with. Every version
+reads the same data in `/srv/estim`, and going back leaves it as it is, so the version before reads what the newer one
+wrote. A commit that changes how the data is kept, a table of `estim.db` or a file of a run, says whether the version
+before still reads it; where it does not, going back needs the data as it was too: `estim.db` from the backup the
+deploy made before it stopped the server (below), the runs from the disk's snapshot, and what changed since is lost.
+The next merge deploys over a rollback as over any other version.
 
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition
@@ -352,9 +364,12 @@ sudo estim restore /srv/estim/backups/estim-<time>.db && sudo systemctl start es
 ```
 
 Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu machine:
-`.github/workflows/rehearse.yml` runs `deploy/machine.sh --rehearse`, which uses Caddy's own certificate for
-`localhost`, the invented runs and no Google, and `deploy/rehearse.sh` proves the server through `https://localhost`,
-with the stand-ins of the AI gateway and Google's log-in, and deploys it again with `deploy/ship.sh` as a merge does.
+`.github/workflows/rehearse.yml` runs `main`'s own `deploy/machine.sh --rehearse`, which uses Caddy's own certificate
+for `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` deploys the pull request's commit over it
+as the merge will, proves the server through `https://localhost`, with the stand-ins of the AI gateway and Google's
+log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after `sudo estim-rollback`, a
+commit whose server does not start, a lock with a hash changed, and a commit after it. It says how many seconds each
+deploy left the server without an answer, by a probe each second.
 
 ## Evaluate
 

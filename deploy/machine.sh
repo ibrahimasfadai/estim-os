@@ -14,13 +14,16 @@
 #       invented runs of app/e2e-live/runs, and no Google: the stand-ins deploy/rehearse.sh starts in its place; a run
 #       given only a commit after it rehearses again
 #
-# The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts; it reads the code in
-# /opt/estim, which root owns, and only it reaches the data in /srv/estim. Caddy takes https on 80 and 443. Run again,
-# it first does all that leaves the server running, then backs up, stops the server, and moves the code only when no
-# reading runs; else it starts the server again as it was and fails with 75. It ends by asking the server, and fails
-# when the server does not answer within 30 s. A failure once the code moves leaves the server stopped, or not
-# answering: run it again with a commit whose server starts. A commit whose api/serve.py fails as it loads also fails
-# the backup of the next run, which runs it.
+# The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts. Each commit's code,
+# with its Python packages as requirements.txt pins them by hash and the app built, is a folder of its own,
+# /opt/estim/releases/<commit>, which root owns; /opt/estim/current names the one the server runs and
+# /opt/estim/previous the one before, and sudo estim-rollback swaps them. Every version reads the same data in
+# /srv/estim, which only estim reaches. Caddy takes https on 80 and 443. Run again, it first does all that leaves the
+# server running, the new commit's folder built beside the running one among it, then backs up, stops the server, and
+# points current at the new folder only when no reading runs; else it starts the server again as it was and fails
+# with 75. It ends by asking the server: when that does not answer within 30 s, it puts the version before back and
+# fails. It keeps the two versions the links name and deletes the other folders, the layout of one checkout in
+# /opt/estim itself among them once neither link names it.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive
@@ -60,8 +63,21 @@ install -d -m 755 /etc/estim
   "$BUCKET" "$GATEWAY" > "$SETTINGS.new")
 mv "$SETTINGS.new" "$SETTINGS"
 INSTALLED=$(systemctl cat estim.service >/dev/null 2>&1 && echo 1 || true)
+RELEASE=$CODE/releases/$COMMIT
+point() { ln -sfn "$2" "$CODE/$1.new" && mv -T "$CODE/$1.new" "$CODE/$1"; }    # the link $1 to $2, in one step
+# The server answers within 30 s what the outside check of deploy/golive.sh asks, here of the server itself: through
+# Caddy the name may not resolve yet.
+answers() {
+  local code
+  for _ in $(seq 30); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 -H "Host: $HOST" http://127.0.0.1:8787/api/projects)
+    [ "$code" = 401 ] && return
+    sleep 1
+  done
+  return 1
+}
 
-echo "1/8 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
+echo "1/9 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
 apt_update
 apt_install git curl unzip python3.12 python3.12-venv unattended-upgrades
 install -d -m 755 /etc/apt/keyrings
@@ -92,9 +108,8 @@ if [ "$(bun --version 2>/dev/null)" != "$BUN_VERSION" ]; then
   install -m 755 "$tmp/bun-linux-x64/bun" /usr/local/bin/bun
   rm -rf "$tmp"
 fi
-ln -sf bun /usr/local/bin/bunx    # ./setup runs bunx; bun's installer makes this link, its zip does not
 
-echo "2/8 The service user estim, and the data in $DATA that only it reaches."
+echo "2/9 The service user estim, and the data in $DATA that only it reaches."
 id estim >/dev/null 2>&1 ||
   useradd --system --user-group --home-dir "$DATA" --no-create-home --shell /usr/sbin/nologin estim
 install -d -m 700 "$DATA"
@@ -113,7 +128,7 @@ chmod 700 "$DATA"
 for d in runs projects state backups tmp; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
 
 if [ -z "$REHEARSE" ]; then
-  echo "3/8 The AI gateway's address and token, and the project and API key of Google's log-in, in $DATA/.env."
+  echo "3/9 The AI gateway's address and token, and the project and API key of Google's log-in, in $DATA/.env."
   meta() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1"; }
   field() { python3 -c "import base64, json, sys; d = json.load(sys.stdin); print($1)"; }
   access=$(meta instance/service-accounts/default/token | field 'd["access_token"]')
@@ -134,7 +149,7 @@ GOOGLE_CLOUD_PROJECT=$project
 IDENTITY_API_KEY=$key"
 else
   # PROJECT and KEY of tests/standin_identity.py, and the ports deploy/rehearse.sh starts the stand-ins on
-  echo "3/8 A rehearsal: the stand-ins of the AI gateway and Google's log-in in $DATA/.env, not Google."
+  echo "3/9 A rehearsal: the stand-ins of the AI gateway and Google's log-in in $DATA/.env, not Google."
   settings="AI_GATEWAY_URL=http://127.0.0.1:8796
 AI_GATEWAY_TOKEN=rehearsal
 GOOGLE_CLOUD_PROJECT=standin-project
@@ -146,38 +161,54 @@ fi
 chown estim:estim "$DATA/.env.new"
 mv "$DATA/.env.new" "$DATA/.env"
 
-echo "4/8 The commit $COMMIT fetched into $CODE, with the server still running."
-[ -d "$CODE/.git" ] || git init --quiet "$CODE"
-git -C "$CODE" -c safe.directory='*' fetch --quiet --depth 1 "$SOURCE" "$COMMIT"
+echo "4/9 Caddy: https://$HOST to 127.0.0.1:8787, restarted only when that changed."
+cat > /etc/caddy/Caddyfile.new <<EOF
+{
+	# No admin endpoint: a process on this machine could otherwise change where requests go.
+	admin off
+}
 
-# Nothing above moves the server's code, so a failure up to here leaves it running as it was.
-if [ -n "$INSTALLED" ]; then
-  echo "5/8 A backup before the code moves, and the server stopped while no reading runs."
-  systemctl start estim-backup.service
-  systemctl stop estim.service
-  # A reading is a process the server started that outlives it, and it takes its lock only once it is running, so a
-  # process of estim's left now is a reading, with its lock or not yet.
-  busy=$(pgrep -a -u estim || true)
-  if [ -n "$busy" ]; then
-    systemctl start estim.service
-    echo "machine.sh: a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it" \
-      "has ended." >&2
-    exit 75    # not a failure of the deploy: deploy/ship.sh tells it apart
-  fi
+$HOST {
+	# Caddy passes Host on as the browser sent it, and sets X-Forwarded-For to the address its connection came from.
+	reverse_proxy 127.0.0.1:8787
+}
+EOF
+systemctl enable --quiet caddy
+if cmp -s /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile && systemctl is-active --quiet caddy; then
+  rm /etc/caddy/Caddyfile.new
 else
-  echo "5/8 A new machine: nothing to back up or stop."
+  mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+  systemctl restart caddy
 fi
 
-echo "6/8 The code at $COMMIT in $CODE, which only root can write, ./setup, and the app built."
-git -C "$CODE" checkout --quiet --force --detach "$COMMIT"
+echo "5/9 The commit $COMMIT in $RELEASE, its packages as requirements.txt and app/bun.lock pin them, and the app" \
+  "built there, with the server still running."
+# The layout before releases was one checkout in $CODE itself: it is the version that runs, and current names it.
+[ -L "$CODE/current" ] || [ ! -d "$CODE/.venv" ] || point current "$CODE"
+if [ ! -e "$RELEASE/.built" ]; then
+  rm -rf "$RELEASE"
+  install -d -m 755 "$CODE" "$CODE/releases"
+  git init --quiet "$RELEASE"
+  git -C "$RELEASE" -c safe.directory='*' fetch --quiet --depth 1 "$SOURCE" "$COMMIT"
+  git -C "$RELEASE" checkout --quiet --detach "$COMMIT"
+  rm -rf "$RELEASE/.git"
+  python3.12 -m venv "$RELEASE/.venv"
+  "$RELEASE/.venv/bin/python" -m pip install --quiet --disable-pip-version-check --root-user-action=ignore \
+    --require-hashes --only-binary :all: -r "$RELEASE/requirements.txt" ||
+    die "the packages of $COMMIT are not the ones requirements.txt pins, so the server runs on as it was"
+  # The app's build needs its packages, the tools for development among them, as bun cannot leave those out. None
+  # runs a script of its own here, and they go once the app is built.
+  (cd "$RELEASE/app" && bun install --frozen-lockfile --ignore-scripts >/dev/null &&
+    VITE_ESTIM_API=/ bun run build >/dev/null)
+  rm -rf "$RELEASE/app/node_modules"
+  chmod -R go-w "$RELEASE"    # whatever the folder above or a package's own modes would let others write
+  touch "$RELEASE/.built"
+fi
 if [ -n "$REHEARSE" ] && [ -z "$(ls -A "$DATA/runs")" ]; then
-  runuser -u estim -- cp -r "$CODE/app/e2e-live/runs/." "$DATA/runs/"
+  runuser -u estim -- cp -r "$RELEASE/app/e2e-live/runs/." "$DATA/runs/"
 fi
-(cd "$CODE" && ./setup >/dev/null)
-(cd "$CODE/app" && VITE_ESTIM_API=/ bun run build >/dev/null)
-chmod -R go-w "$CODE"    # whatever the folder above or a package's own modes would let others write
 
-echo "7/8 The server, its daily backup, and the command estim."
+echo "6/9 The server, its daily backup, and the commands estim and estim-rollback, all on the version current names."
 cat > /etc/systemd/system/estim.service <<EOF
 [Unit]
 Description=estim-os: the app and the API on 127.0.0.1:8787, behind Caddy at https://$HOST
@@ -191,7 +222,10 @@ Group=estim
 UMask=0077
 Environment=ESTIM_DATA=$DATA
 WorkingDirectory=$DATA
-ExecStart=$CODE/.venv/bin/python -I $CODE/api/serve.py --public https://$HOST
+# The folder current names, found at each start: a reading the server starts runs on that folder's code to its end,
+# also when current moves on.
+ExecStart=/bin/sh -c 'code=\$\$(readlink -e $CODE/current) && \\
+  exec "\$\$code/.venv/bin/python" -I "\$\$code/api/serve.py" --public https://$HOST'
 Restart=always
 RestartSec=2
 # It reads files strangers made with native libraries, so on disk it writes only its data, its temporary files too; a
@@ -219,7 +253,7 @@ Group=estim
 UMask=0077
 Environment=ESTIM_DATA=$DATA ESTIM_BUCKET=$BUCKET
 WorkingDirectory=$DATA
-ExecStart=$CODE/deploy/backup.sh
+ExecStart=$CODE/current/deploy/backup.sh
 # It reads files strangers made with native libraries, so on disk it writes only its data, its temporary files too; a
 # private /tmp would go when the unit stops, under a reading that outlives it. It sees no home and gains no privileges.
 NoNewPrivileges=yes
@@ -243,32 +277,77 @@ cat > /usr/local/bin/estim <<EOF
 #!/bin/sh
 # api/serve.py's commands (api/README.md) as the service user on its data: sudo estim restore <backup>
 cd /
-exec runuser -u estim -- env ESTIM_DATA=$DATA $CODE/.venv/bin/python -I $CODE/api/serve.py "\$@" --public https://$HOST
+code=$CODE/current
+exec runuser -u estim -- env ESTIM_DATA=$DATA "\$code/.venv/bin/python" -I "\$code/api/serve.py" "\$@" \\
+  --public https://$HOST
 EOF
-chmod 755 /usr/local/bin/estim
+cat > /usr/local/sbin/estim-rollback <<EOF
+#!/bin/bash
+# sudo estim-rollback: the version that ran before the last deploy runs again, on the same data (README, Deploy), and
+# the one that ran becomes the version before. A reading goes on to its end on the code it started with.
+set -euo pipefail
+CODE=$CODE HOST=$HOST
+$(declare -f point answers)
+back=\$(readlink "\$CODE/previous") || { echo "estim-rollback: there is no version before this one" >&2; exit 1; }
+now=\$(readlink "\$CODE/current")
+point previous "\$now"
+point current "\$back"
+systemctl restart estim.service
+if ! answers; then
+  echo "estim-rollback: \$back does not answer on 127.0.0.1:8787 30 s after its start: journalctl -u estim" >&2
+  exit 1
+fi
+echo "estim-rollback: \$back runs, and \$now is the version before."
+EOF
+chmod 755 /usr/local/bin/estim /usr/local/sbin/estim-rollback
 systemctl daemon-reload
 systemctl enable --quiet estim.service estim-backup.timer
-systemctl restart estim.service estim-backup.timer
+systemctl restart estim-backup.timer
 
-echo "8/8 Caddy: https://$HOST to 127.0.0.1:8787, and the server answering there within 30 s, or the deploy fails."
-cat > /etc/caddy/Caddyfile <<EOF
-{
-	# No admin endpoint: a process on this machine could otherwise change where requests go.
-	admin off
-}
+# Nothing above stops the server or moves what it runs, so a failure up to here leaves it running as it was.
+if [ -n "$INSTALLED" ]; then
+  echo "7/9 A backup, and the server stopped while no reading runs."
+  systemctl start estim-backup.service
+  systemctl stop estim.service
+  # A reading is a process the server started that outlives it, and it takes its lock only once it is running, so a
+  # process of estim's left now is a reading, with its lock or not yet.
+  busy=$(pgrep -a -u estim || true)
+  if [ -n "$busy" ]; then
+    systemctl start estim.service
+    echo "machine.sh: a reading runs, so the code stays as it was and the server runs again: $busy. Deploy when it" \
+      "has ended." >&2
+    exit 75    # not a failure of the deploy: deploy/ship.sh tells it apart
+  fi
+else
+  echo "7/9 A new machine: nothing to back up or stop."
+fi
 
-$HOST {
-	# Caddy passes Host on as the browser sent it, and sets X-Forwarded-For to the address its connection came from.
-	reverse_proxy 127.0.0.1:8787
-}
-EOF
-systemctl enable --quiet caddy
-systemctl restart caddy
-# What the outside check of deploy/golive.sh asks, here of the server itself: through Caddy the name may not resolve yet.
-answers() {
-  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 -H "Host: $HOST" http://127.0.0.1:8787/api/projects)" = 401 ]
-}
-for _ in $(seq 30); do answers && break; sleep 1; done
-answers || die "the server does not answer on 127.0.0.1:8787 30 s after its start: sudo journalctl -u estim"
+echo "8/9 The server on $RELEASE, answering on 127.0.0.1:8787 within 30 s, or the version before runs again."
+was=$(readlink "$CODE/current" || true) before=$(readlink "$CODE/previous" || true)
+if [ "$was" != "$RELEASE" ]; then
+  [ -z "$was" ] || point previous "$was"
+  point current "$RELEASE"
+fi
+systemctl restart estim.service
+if ! answers; then
+  [ -n "$was" ] && [ "$was" != "$RELEASE" ] ||
+    die "the server does not answer on 127.0.0.1:8787 30 s after its start: sudo journalctl -u estim"
+  point current "$was"
+  if [ -n "$before" ]; then point previous "$before"; else rm "$CODE/previous"; fi
+  systemctl restart estim.service
+  answers || die "neither the server of $COMMIT nor that of $was answers on 127.0.0.1:8787 30 s after its start:" \
+    "sudo journalctl -u estim"
+  die "the server of $COMMIT does not answer on 127.0.0.1:8787 30 s after its start, so $was runs again: sudo" \
+    "journalctl -u estim"
+fi
+
+echo "9/9 The two versions current and previous name kept, and the other folders of code deleted."
+keep=" $(readlink -e "$CODE/current") $(readlink -e "$CODE/previous" || true) "
+shopt -s nullglob
+for folder in "$CODE"/releases/*; do [[ $keep == *" $folder "* ]] || rm -rf "$folder"; done
+if [[ $keep != *" $CODE "* ]]; then    # the layout before releases, and the browser its ./setup downloaded as root
+  find "$CODE" -mindepth 1 -maxdepth 1 ! -name releases ! -name current ! -name previous -exec rm -rf {} +
+  rm -rf /root/.cache/ms-playwright
+fi
 
 echo "Done: https://$HOST serves $COMMIT."

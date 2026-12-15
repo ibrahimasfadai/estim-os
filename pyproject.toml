@@ -29,7 +29,7 @@ venvPath = "."
 venv = ".venv"
 
 [tool.mutmut]    # the nightly check, .github/workflows/nightly.yml
-source_paths = ["pipeline", "eval", "api", "ai_gateway"]
+source_paths = ["pipeline", "eval", "api", "ai_gateway", "tools"]
 do_not_mutate = ["pipeline/docx_render/*", "ai_gateway/fake.py"]    # vendored, and the stand-in for Google
 # The tests that never import the code are left out. The scorecard's and the labels' tests start eval/ as a program,
 # which mutmut does not see, and build results with pipeline/check.py on the way: with them each fault there that

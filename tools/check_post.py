@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""The hook before a post to GitHub: a check of form, which does not judge whether a text is true. Claude Code runs it
+"""The hook is a net for a session that forgets the check. It is not a wall against a session that tries to get past it.
+
+The hook before a post to GitHub: a check of form, which does not judge whether a text is true. Claude Code runs it
 before each shell command and each T3 tool that posts, see .claude/settings.json, and gives it the call on stdin.
 
 It finds each text the call sends to GitHub and refuses the call, with exit 2 and each finding on stderr, when

@@ -160,6 +160,8 @@ refuses a key that others can read. The key never goes into the repository, a Gi
 
 ## Posts to GitHub
 
+The hook is a net for a session that forgets the check. It is not a wall against a session that tries to get past it.
+
 Claude Code runs `tools/check_post.py` before each shell command and each T3 tool that posts, as
 `.claude/settings.json` sets. It finds each text that the call sends to GitHub with `gh issue`, `gh pr` or `gh api`,
 also after a runner such as `tools/as-agent.sh` and inside `bash -c` or `eval`. It refuses the call, and gives back
@@ -173,8 +175,19 @@ each finding with its line, when:
 - it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`, that no other part of
   the command names, as that part may change it.
 
-A call that posts nothing passes and prints nothing. The writing check by hand, and the questions a fresh reader of the
-road issue answers:
+A call that posts nothing passes and prints nothing. A form of posting that no stored session command uses gets no
+part in the hook. It does not catch:
+
+- `gh` in a script file, a Python call or `ssh`, and `curl` to GitHub
+- commit messages, branch names, `gh release`, `gh gist` and `gh label`
+- the writing rules in the text of a GraphQL mutation, which the guard does read
+- a file that a script changes without naming it in the command
+- a valued flag at the end of a group of short flags, as `-cb <text>`
+- `gh` inside `$(...)` or backticks within a word
+- the script of `bash -lc`, `bash -ec` or `/bin/bash -c`
+- a file that the command names outside `bash -c` or `eval` and posts inside it
+
+The writing check by hand, and the questions a fresh reader of the road issue answers:
 
 ```
 python3.12 -I tools/plain_text.py [--road] <file>

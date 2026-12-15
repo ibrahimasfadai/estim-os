@@ -1,6 +1,8 @@
 """tools/check_post.py, the hook before a post to GitHub, on the input Claude Code gives it: a table of calls it must
-refuse and a table it must pass. The guard is a stand-in that knows one made-up private value: the real guard, with
-the real values, stays outside the repository."""
+refuse and a table it must pass. The table runs main() in this process, so that the faults job sees which test
+reaches which line, and one test runs the command .claude/settings.json gives. The guard is a stand-in that knows one
+made-up private value: the real guard, with the real values, stays outside the repository."""
+import io
 import json
 import os
 import subprocess
@@ -12,9 +14,8 @@ from test_plain_text import ROAD
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.check_post import TOOLS  # noqa: E402
+from tools import check_post  # noqa: E402
 
-HOOK = ROOT / "tools" / "check_post.py"
 SECRET = "standin-private-value"
 STANDIN = f"""import sys
 bad = 0
@@ -28,6 +29,7 @@ sys.exit(bad)
 BAD = "One part; another part.\n"
 FILES = {"good.md": "The hook checks each post.\n", "bad.md": BAD, "secret.md": f"It runs on {SECRET}.\n",
          "road.md": ROAD, "handover.md": "**Handover** One part; another part.\n", "pr.md": BAD,
+         "later.md": "A first line.\n\n**Handover** One part; another part.\n",
          "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n"}
 
 
@@ -45,6 +47,7 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("gh issue create --title T --body-file bad.md"), "P2"),
     (bash("gh issue edit 5 -F bad.md"), "-F bad.md: line 1: P2"),
     (bash("gh issue edit 5 --body-file handover.md"), "P2"),
+    (bash("gh issue comment 5 --body-file later.md"), "--body-file later.md: line 3: P2"),
     (bash("gh issue edit 3 --body-file good.md"), "R2 the heading '## The road' is missing"),
     (bash("gh issue edit https://github.com/o/r/issues/3 --body-file=good.md"), "R2"),
     (bash("tools/as-agent.sh gh issue comment 5 --body-file bad.md"), "P2"),
@@ -133,55 +136,59 @@ PASSED = [
 
 
 @pytest.fixture
-def hook(tmp_path):
-    """Runs the hook on a call, in a folder that holds FILES, with the stand-in guard in $ESTIM_DATA unless guard is
-    False."""
+def hook(tmp_path, monkeypatch, capsys):
+    """Runs the hook on a call, in a folder that holds FILES, with the stand-in guard unless guard is False, and
+    gives back its exit code, stdout and stderr."""
     for name, text in FILES.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
-    data = tmp_path / "data"
-    (data / "reviews/tools").mkdir(parents=True)
+    standin = tmp_path / "data/reviews/tools/github_text_guard.py"
+    standin.parent.mkdir(parents=True)
+    monkeypatch.setattr(check_post, "GUARD", standin)
+    monkeypatch.setenv("HOME", str(tmp_path))
 
-    def run(call: dict, guard: bool = True) -> subprocess.CompletedProcess:
-        (data / "reviews/tools/github_text_guard.py").write_text(STANDIN) if guard else \
-            (data / "reviews/tools/github_text_guard.py").unlink(missing_ok=True)
+    def run(call: dict, guard: bool = True) -> tuple[int, str, str]:
+        standin.write_text(STANDIN) if guard else standin.unlink(missing_ok=True)
         given = {"session_id": "abc123", "transcript_path": str(tmp_path / "t.jsonl"), "cwd": str(tmp_path),
                  "permission_mode": "bypassPermissions", "hook_event_name": "PreToolUse", "tool_use_id": "toolu_01",
                  **call}
-        return subprocess.run([sys.executable, "-I", HOOK], input=json.dumps(given), capture_output=True, text=True,
-                              env={"ESTIM_DATA": str(data), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
-                              check=False)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
+        code = check_post.main()
+        out, err = capsys.readouterr()
+        return code, out, err
     return run
 
 
 @pytest.mark.parametrize(("call", "says"), REFUSED, ids=[f"refused-{n}" for n in range(len(REFUSED))])
 def test_the_hook_refuses_a_post_that_fails_a_check(hook, call, says):
-    run = hook(call)
-    assert (run.returncode, run.stdout) == (2, "")
-    assert says in run.stderr
-    assert "pattern" not in run.stderr
+    code, out, err = hook(call)
+    assert (code, out) == (2, "")
+    assert says in err
+    assert "pattern" not in err
 
 
 @pytest.mark.parametrize("call", PASSED, ids=[f"passed-{n}" for n in range(len(PASSED))])
 def test_the_hook_passes_in_silence_what_posts_nothing_wrong(hook, call):
-    run = hook(call)
-    assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
+    assert hook(call) == (0, "", "")
 
 
 def test_without_the_guard_a_post_is_refused_and_the_file_named(hook, tmp_path):
-    run = hook(bash("gh issue comment 5 --body-file good.md"), guard=False)
-    assert run.returncode == 2
-    assert f"the guard {tmp_path}/data/reviews/tools/github_text_guard.py is missing" in run.stderr
-    assert hook(bash("git status"), guard=False).returncode == 0
+    code, _, err = hook(bash("gh issue comment 5 --body-file good.md"), guard=False)
+    assert code == 2
+    assert f"the guard {tmp_path}/data/reviews/tools/github_text_guard.py is missing" in err
+    assert hook(bash("git status"), guard=False)[0] == 0
 
 
-def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(hook):
+def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(tmp_path):
     settings = json.loads((ROOT / ".claude/settings.json").read_text())
     [entry] = settings["hooks"]["PreToolUse"]
-    assert entry["matcher"].split("|") == ["Bash", *TOOLS]
+    assert entry["matcher"].split("|") == ["Bash", *check_post.TOOLS]
     [handler] = entry["hooks"]
     assert handler["onFailure"] == "block"
     given = {"cwd": str(ROOT), **bash('gh issue comment 5 --body "One; two."')}
     run = subprocess.run(["sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True, text=True,
-                         env={"CLAUDE_PROJECT_DIR": str(ROOT), "PATH": os.environ["PATH"]}, check=False)
-    assert (run.returncode, "P2" in run.stderr) == (2, True)
+                         env={"CLAUDE_PROJECT_DIR": str(ROOT), "PATH": os.environ["PATH"], "ESTIM_DATA": str(tmp_path)},
+                         check=False)
+    assert run.returncode == 2
+    assert "--body: line 1: P2 a semicolon" in run.stderr
+    assert f"the guard {tmp_path}/reviews/tools/github_text_guard.py is missing" in run.stderr

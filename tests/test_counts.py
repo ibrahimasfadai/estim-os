@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.check import build, count_table, place_marks, post_marks
+from pipeline.check import build, code_count, count_table, drawing_counts, place_marks, post_marks
 
 DRAWING = ["Plan 1", "LB", "LB", "LB", "SK"]
 TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats"]
@@ -82,7 +82,7 @@ def built():
              "products": [dict(p) for p in PRODUCTS], "tables": [dict(PLAN, rows=[dict(r) for r in PLAN["rows"]])],
              "flags": [{"id": "F1", "kind": "saknas", "title": "Elritningar saknas", "desc": "", "refs": [],
                         "posts": []}]}
-    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", LABELS)
+    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", LABELS, {})
 
 
 def row(bundle, what):
@@ -121,7 +121,7 @@ def test_the_table_shows_codes_number_and_the_report_counts_each_mark(built):
 
 def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
     table, _ = count_table([{"what": "Laddboxar", "n": 3, "refs": [ref("D2", 1, "LB")]}], set(),
-                           {("D2", 1): {"LB": [[0, 0]] * 3}}, {})
+                           {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {})
     assert table is not None
     assert [c["k"] for c in table["cols"]] == ["what", "n", "how"]
 
@@ -171,19 +171,19 @@ def test_a_row_of_the_readings_own_table_is_counted_only_where_code_confirms_it(
 
 def test_a_stated_count_that_holds_a_posts_number_leaves_the_post():
     p = post("2.1", 3, "B")
-    post_marks([p], [{"id": "n1", "cells": {"what": "Laddboxar", "n": 3}, "lvl": "B", "posts": ["2.1"]}], {}, {})
+    post_marks([p], [{"id": "n1", "cells": {"what": "Laddboxar", "n": 3}, "lvl": "B", "posts": ["2.1"]}], {}, {}, {})
     assert p["lvl"] == "B"
 
 
 def test_a_post_in_percent_keeps_its_mark():
     p = dict(post("2.2", 10, "R"), unit="%")
-    post_marks([p], [], {}, {})
+    post_marks([p], [], {}, {}, {})
     assert p["lvl"] == "R"
 
 
 def test_a_product_drops_where_a_post_it_names_is_unknown():
     pr = product("P9", 2, "R", ["2.3"], SCHEDULE)
-    place_marks([pr], [], [post("2.3", 2, "SM")], {}, {})
+    place_marks([pr], [], [post("2.3", 2, "SM")], {}, {}, {})
     assert pr["lvl"] == "A"
 
 
@@ -197,3 +197,19 @@ def test_the_hours_by_mark_follow_the_lowered_marks(built):
     _, report = built
     assert report["hours"] == 29.0
     assert report["hours_by_lvl"] == {"R": 3.0, "A": 21.0, "B": 5.0}
+
+
+ROW = {("D5", 1): {"LA4": [[10, 20]] * 3}, ("D5", 2): {"LA4": [[40, 20]] * 4, "LC7": [[60, 20]]}}
+
+
+@pytest.mark.parametrize(("quotes", "code"), [
+    pytest.param([(1, "LA4"), (2, "LA4 LA4 LA4 LA4 LC7")], 7, id="a quote of labels names the one quoted alone"),
+    pytest.param([(2, "LA4 LC7"), (1, "LA4")], 7, id="also when the quote alone comes after it"),
+    pytest.param([(1, "LA4"), (2, "LA4 LC7"), (2, "LC7")], 8, id="and each of them that is quoted alone"),
+    pytest.param([(2, "LA4 LA4 LA4 LA4 LC7")], None, id="a line whose every quote holds two labels has no count"),
+    pytest.param([(1, "LA4"), (2, "LA4 rum")], None, id="a quote with a word that is no label names nothing"),
+    pytest.param([(1, "Plan 1"), (1, "LA4")], 3, id="and leaves the next quote of the line counted"),
+])
+def test_a_quote_that_holds_several_labels_counts_those_the_line_quotes_alone(quotes, code):
+    refs = [{"d": "D5", "p": p, "q": q} for p, q in quotes]
+    assert code_count(drawing_counts(refs, ROW, {}, {})) == code

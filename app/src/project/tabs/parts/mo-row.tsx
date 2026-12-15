@@ -13,7 +13,7 @@ import { UNKNOWN, noSourceText, origin, sourceLabel, unknownQty } from '../../..
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { drawingCount } from '../../../lib/marks'
-import { useLabels } from '../../../viewers/data'
+import { useLabels, useOverlaps } from '../../../viewers/data'
 
 export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
 export const gridRow = (extra: CSSProperties = {}): CSSProperties => ({ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'start', width: '100%', ...extra })
@@ -56,9 +56,10 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
   const refText = useRefText()
   const c = calc.posts[p.nr]
   const labels = useLabels(id)
+  const overlaps = useOverlaps(id)
   if (!c) return null
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
-  const code = labels && c.q != null ? drawingCount(p, labels, b.docs)?.code ?? null : null
+  const code = labels && overlaps && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
   const toggle = () => select(open ? 's:' + p.sec : 'p:' + p.nr)
   const unknown = unknownQty(c)
   const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)

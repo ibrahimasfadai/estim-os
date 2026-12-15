@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from pipeline import Refused, data_dir, event, load, save, step_events, why  # noqa: E402
-from pipeline.check import build  # noqa: E402
+from pipeline.check import build, overlaps  # noqa: E402
 from pipeline.intake import READ, file_check, guard, intake, labels, summary  # noqa: E402
 from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
 
@@ -183,7 +183,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
     with step_events(run, "check"):
         index = labels(data)
         save(run / "b" / "labels.json", index)     # code's label index: the app draws a count's marks from it
-        bundle, checked = build(draft, data, lines, a.slug, meta["created"], index)
+        save(run / "b" / "overlaps.json", overlap := overlaps(data, index))   # and counts a shared place once
+        bundle, checked = build(draft, data, lines, a.slug, meta["created"], index, overlap)
     save(run / "b" / "files.json", file_check(data))     # the result's file check: see pipeline/README.md
     save(run / "bundle.json", bundle)
     log_invocation("done")

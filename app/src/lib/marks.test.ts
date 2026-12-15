@@ -2,21 +2,28 @@
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void }
 import type { Doc, Post, Ref } from '../types/bundle'
-import { drawingCount, type LabelIndex } from './marks'
+import { drawingCount, type LabelIndex, type Overlaps } from './marks'
 
 const at = (n: number) => Array.from({ length: n }, (_, i) => [10 + i, 20] as [number, number])
-const INDEX: LabelIndex = { D2: { '1': { A1: at(4), A2: at(2) }, '2': { A1: at(3) }, '3': {} } }
+// D4 pages 1 and 2 are two parts of one floor: A1 at [90, 20] on page 1 is A1 at [10, 30] on page 2
+const INDEX: LabelIndex = {
+  D2: { '1': { A1: at(4), A2: at(2) }, '2': { A1: at(3) }, '3': {} },
+  D4: { '1': { A1: [[50, 20], [90, 20]], A2: [[91, 20]] }, '2': { A1: [[10, 30], [60, 30]], A2: [[11, 30]] } },
+}
 const page = (duplicateOf?: { d: string; p: number }) => ({ status: 'read' as const, summary: '', ...(duplicateOf ? { duplicateOf } : {}) })
 const DOCS = [
   { id: 'D1', pages: [page()] },
   { id: 'D2', pages: [page(), page(), page()] },
   { id: 'D3', pages: [page({ d: 'D2', p: 1 })] },  // a copy of D2 page 1
+  { id: 'D4', pages: [page(), page()] },
 ] as Doc[]
+const OVERLAPS: Overlaps = { D4: { '2': { d: 'D4', p: 1, at: { A1: [[10, 30]], A2: [[11, 30]] } } } }
 const post = (...qtyRefs: Ref[]): Post => ({ nr: '1.1', sec: '1', name: 'Armatur', q: 7, unit: 'st', t: 1, lvl: 'R', refs: [], qtyRefs })
 const count = (...refs: Ref[]) => {
-  const c = drawingCount(post(...refs), INDEX, DOCS)
+  const c = drawingCount(post(...refs), INDEX, DOCS, OVERLAPS)
   return c && { code: c.code, sheets: c.sheets.map((s) => [s.d, s.p, s.labels.map((l) => `${l.label} ${l.at.length}`).join(', '), s.bare]) }
 }
+const shared = (...refs: Ref[]) => drawingCount(post(...refs), INDEX, DOCS, OVERLAPS)?.sheets.map((s) => s.shared ?? null)
 
 test('a line that quotes no drawing page has no drawing count', () => {
   expect(count({ d: 'D1', p: 1, q: 'A1' })).toBe(null)
@@ -40,4 +47,31 @@ test('code has no count on a sheet without labels, or where no quote is one labe
     code: null, sheets: [['D2', 1, 'A1 4', false], ['D2', 2, '', false]],
   })
   expect(count({ d: 'D2', p: 2, q: 'toString' })).toEqual({ code: null, sheets: [['D2', 2, '', false]] })
+})
+
+test('a quote of several labels names those of them that another quote of the line names alone', () => {
+  expect(count({ d: 'D2', p: 2, q: 'A1' }, { d: 'D2', p: 1, q: 'A1 A2 A1' })).toEqual({
+    code: 7, sheets: [['D2', 2, 'A1 3', false], ['D2', 1, 'A1 4', false]],
+  })
+  expect(count({ d: 'D2', p: 1, q: 'A1 A2' })).toEqual({ code: null, sheets: [['D2', 1, '', false]] })
+  expect(count({ d: 'D2', p: 1, q: 'A1 A2 PLAN' }, { d: 'D2', p: 2, q: 'A1' })).toEqual({
+    code: null, sheets: [['D2', 1, '', false], ['D2', 2, 'A1 3', false]],
+  })
+})
+
+test('a place that two overlapping sheets both print counts once, on the earlier sheet, for a label named on both', () => {
+  expect(count({ d: 'D4', p: 2, q: 'A1' }, { d: 'D4', p: 1, q: 'A1' })).toEqual({
+    code: 3, sheets: [['D4', 2, 'A1 1', false], ['D4', 1, 'A1 2', false]],
+  })
+  expect(shared({ d: 'D4', p: 1, q: 'A1' }, { d: 'D4', p: 2, q: 'A1' })).toEqual([null, { d: 'D4', p: 1, n: 1 }])
+  expect(count({ d: 'D4', p: 1, q: 'A1' }, { d: 'D4', p: 2, q: 'A1' }, { d: 'D4', p: 2, q: 'A2' })).toEqual({
+    code: 4, sheets: [['D4', 1, 'A1 2', false], ['D4', 2, 'A1 1, A2 1', false]],
+  })
+  expect(count({ d: 'D4', p: 2, q: 'A1' })).toEqual({ code: 2, sheets: [['D4', 2, 'A1 2', false]] })
+  expect(shared({ d: 'D4', p: 2, q: 'A1' })).toEqual([null])
+})
+
+test('a shared place leaves out one place, also where two places of a label stand at one point', () => {
+  const index: LabelIndex = { D4: { '1': { A1: [[90, 20]] }, '2': { A1: [[10, 30], [10, 30]] } } }
+  expect(drawingCount(post({ d: 'D4', p: 1, q: 'A1' }, { d: 'D4', p: 2, q: 'A1' }), index, DOCS, OVERLAPS)?.code).toBe(2)
 })

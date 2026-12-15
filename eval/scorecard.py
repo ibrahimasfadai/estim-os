@@ -34,11 +34,11 @@ them cite. A line is a doc, a page, the line's place on the page and its text, a
 the lines of its original; the quotes are found again from each run's bundle and its own lines as for the known
 misses. With one run this row says 1 run. It is not compared with the baseline either.
 
-For each line whose quantity quotes a page of a drawing, code counts the label the quote names, with the label
-index the run's result was built with: a quote names a label when each of its words is that one label. It prints how
-many such lines there are, on how many code counts every page, and on how many of those its count differs from the
-line's quantity; after the table it lists those lines, and for each offer row whose count is off the count code gets
-for its posts. None of these is compared with the baseline.
+For each line whose quantity quotes a page of a drawing, code counts the labels its quotes name, with the label index
+the run's result was built with and the pages it was built with as overlapping, by pipeline.check.drawing_counts. It
+prints how many such lines there are, on how many code counts every page, and on how many of those its count differs
+from the line's quantity; after the table it lists those lines, and for each offer row whose count is off the count code
+gets for its posts. None of these is compared with the baseline.
 
 A run is finished when its result was built from the records now in its calls/: report.json lists each record it was
 built from by its sha256, and pipeline/run.py builds a result only when each record's request carries the answers of
@@ -169,6 +169,12 @@ def duplicates(bundle: dict) -> dict:
     """The run's duplicate pages, {(doc, page): (doc, page) of the original}."""
     return {(d["id"], n): (pg["duplicateOf"]["d"], pg["duplicateOf"]["p"])
             for d in bundle["docs"] for n, pg in enumerate(d["pages"], 1) if "duplicateOf" in pg}
+
+
+def built_overlaps(run: Path) -> dict:
+    """The pages that overlap that the run's result was built with, as b/overlaps.json holds them; a result built
+    before that file existed counted every place of each page."""
+    return json.loads((run / "b" / "overlaps.json").read_text()) if (run / "b" / "overlaps.json").is_file() else {}
 
 
 def covered(lines: dict, dup: dict, value) -> dict:
@@ -424,8 +430,9 @@ def main(argv=None):
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}
         built[slug] = {"calls": r["calls"], "parts": digests(bundle)}
-        index, dup = label_index(built_labels(run)), duplicates(bundle)
-        drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p.get("qtyRefs") or [], index, dup))}
+        index, dup, overlap = label_index(built_labels(run)), duplicates(bundle), built_overlaps(run)
+        drawn = {p["nr"]: (p, s) for p in bundle["posts"]
+                 if (s := drawing_counts(p.get("qtyRefs") or [], index, dup, overlap))}
         code = {nr: code_count(s) for nr, (_, s) in drawn.items()}
         differ = [f"{nr} code {code[nr]}, result {p['q']}" for nr, (p, _) in drawn.items()
                   if code[nr] is not None and code[nr] != p["q"]]

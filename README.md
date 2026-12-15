@@ -162,15 +162,16 @@ refuses a key that others can read. The key never goes into the repository, a Gi
 
 Claude Code runs `tools/check_post.py` before each shell command and each T3 tool that posts, as
 `.claude/settings.json` sets. It finds each text that the call sends to GitHub with `gh issue`, `gh pr` or `gh api`,
-alone or after `tools/as-agent.sh`. It refuses the call, and gives back each finding with its line, when:
+also after a runner such as `tools/as-agent.sh` and inside `bash -c` or `eval`. It refuses the call, and gives back
+each finding with its line, when:
 
 - an issue's body or a comment on an issue breaks a rule of `tools/plain_text.py`. That is a check of form, which does
   not judge whether a text is true. The road issue's body is held to its road rules as well. A comment that starts
   with `**Handover` is not held to it yet.
 - the guard `$ESTIM_DATA/reviews/tools/github_text_guard.py` finds a private value in any text, or is missing. It holds
   the private values, so it stays out of the repository.
-- it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`, written by an earlier
-  command than the one that posts.
+- it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`, that no other part of
+  the command names, as that part may change it.
 
 A call that posts nothing passes and prints nothing. The writing check by hand, and the questions a fresh reader of the
 road issue answers:

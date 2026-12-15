@@ -16,7 +16,7 @@ each request as a Cloud Storage reference. The bucket deletes each file 7 days a
 
 A request of any other shape than the one pipeline/read.py sends is refused with 400 before anything is held, counted
 or asked. Callers hold AI_GATEWAY_TOKEN, checked before a body is read. The page at / shows the counts to the owner, who
-signs in with PAGE_KEY."""
+signs in with PAGE_KEY. /version answers anyone the commit the image was built of, so a deploy sees its code answer."""
 import hashlib
 import hmac
 import html
@@ -47,7 +47,7 @@ FORM = 2 ** 12                          # bytes the sign-in form may carry
 TOLD_AT = 0.8                           # the share of the day's limit at which the owner's phone is told
 WAIT = 30                               # seconds a request that fits waits while requests under way hold the rest
 LAPSE = 1800                            # seconds from a request's start after which its hold lapses: Cloud Run has
-                                        # ended the request by then (golive.sh: --timeout 1800)
+                                        # ended the request by then (golive.sh: --timeout=1800)
 RACES = 100                             # tries to hold: a try fails only when another request's hold or count is
                                         # written between this one's read and its write, two at most per request
                                         # side by side; of sixteen at once on the Firestore emulator, 28 at most failed
@@ -300,6 +300,7 @@ class Gateway:
         self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
                        "workflows/ai-gateway-notify.yml/dispatches")
         self.github_token = env["GITHUB_TOKEN"]
+        self.commit = env.get("AI_GATEWAY_COMMIT", "")    # the image's own, not a setting: ai_gateway/Dockerfile
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
@@ -529,6 +530,8 @@ class Gateway:
                 return self.generate(path.removeprefix("/generate/"), raw, h.get("x-run", ""), h.get("x-step", ""))
             if method in ("GET", "PUT", "POST") and path.startswith("/files/"):
                 return self.files(method, path.removeprefix("/files/"), raw)
+        if method == "GET" and path == "/version":
+            return text(200, self.commit)
         if method == "POST" and path == "/login":
             given = urllib.parse.parse_qs((body(FORM) or b"").decode()).get("key", [""])[0]
             if not hmac.compare_digest(given.encode(), self.key.encode()):

@@ -38,7 +38,7 @@ do_not_mutate = ["pipeline/docx_render/*", "ai_gateway/fake.py"]    # vendored, 
 pytest_add_cli_args_test_selection = [
   "tests", "--ignore=tests/test_as_agent.py", "--ignore=tests/test_deploy.py", "--ignore=tests/test_patterns.py",
   "--ignore=tests/test_readme.py", "--ignore=tests/test_workflows.py", "--ignore=tests/test_scorecard.py",
-  "--ignore=tests/test_label.py",
+  "--ignore=tests/test_label.py", "--ignore=tests/test_ai_gateway_deploy.py",
   "--deselect=tests/test_check_post.py::test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider"]

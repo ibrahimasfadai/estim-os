@@ -71,7 +71,7 @@ UNLIKE_READER = [b"not json", b"[]", b"[" * 100_000, b"\xff", b'{"contents": [],
                      {"contents": [{"role": "user", "parts": [{"text": "x"}], "x": 1}], "generationConfig": SET}])]
 TODAY = "projects/p/databases/ai-gateway/documents/days/2026-12-12"
 MONTH = "projects/p/databases/ai-gateway/documents/months/2026-12"
-LONGEST = timedelta(minutes=30)       # Cloud Run ends a request 30 minutes after it starts (golive.sh: --timeout 1800)
+LONGEST = timedelta(minutes=30)       # Cloud Run ends a request 30 minutes after it starts (golive.sh: --timeout=1800)
 
 
 class Stopped(Exception):
@@ -744,6 +744,18 @@ def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
     assert "HttpOnly" in right["Set-Cookie"] and "SameSite=Strict" in right["Set-Cookie"]
     with pytest.raises(SystemExit):
         serve.Gateway(settings() | {"AI_GATEWAY_TOKEN": "same", "PAGE_KEY": "same"})
+
+
+def test_version_answers_anyone_the_commit_of_the_image_and_nothing_else(cloud):
+    """ai_gateway/deploy.sh asks it after a deploy, with no token: it answers the commit the image was built of, which
+    is public, and asks and counts nothing."""
+    commit = "4f0c2e1" + "0" * 33
+    d = serve.Gateway(settings() | {"AI_GATEWAY_COMMIT": commit}, Clock())
+    assert d.handle("GET", "/version", {}, given(b"")) == (200, {"Content-Type": "text/plain; charset=utf-8"},
+                                                          commit.encode())
+    assert gateway().handle("GET", "/version", {}, given(b""))[2] == b""    # a local run, built of no commit
+    assert d.handle("POST", "/version", {}, given(b""))[0] == 404
+    assert kept(cloud) == {}
 
 
 def test_the_page_shows_the_counts_and_the_owner_pauses_resumes_and_raises_today_once(cloud):

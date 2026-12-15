@@ -682,7 +682,9 @@ def test_the_server_holds_wrong_tries_of_the_last_quarter_of_an_hour_only_and_no
         assert [guess.login(email(i), fresh()) for i in range(20)] == [401] * 20      # the address's twenty
         full = held()
         assert [guess.login(email(i), fresh()) for i in range(20, 300)] == [429] * 280
-        assert held() < full + 1000
+        after = held()
+        assert [guess.login(email(i), fresh()) for i in range(300, 3000)] == [429] * 2700
+        assert (held() - after) / 2700 < 32         # a try kept holds at least its email's 254 characters
         now = time.monotonic()
         monkeypatch.setattr(identity.time, "monotonic", lambda: now + 15 * 60 + 1)
         assert guess.login(EMAIL, fresh()) == 401

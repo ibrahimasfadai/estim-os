@@ -138,6 +138,11 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("GH_TOKEN=$(gh auth token --user x) git push -q origin --delete b"), "does not run under tools/as-agent.sh"),
     (bash("git branch -r | xargs -n1 git push -q origin --delete"), "does not run under tools/as-agent.sh"),
     (bash('eval "git push"'), "does not run under tools/as-agent.sh"),
+    (bash("eval git push origin x"), "git push origin x: the push does not run under tools/as-agent.sh"),
+    (bash("git --no-pager push origin x"), "git push origin x: the push does not run under tools/as-agent.sh"),
+    (bash('git push origin x; bash -c "echo hi"'), "git push origin x: the push does not run under tools/as-agent.sh"),
+    (bash("git push origin a; eval tools/as-agent.sh git push origin b"),
+     "git push origin a: the push does not run under tools/as-agent.sh"),
 ]
 PASSED = [
     bash("echo ~nosuchuser && gh issue view 5"),
@@ -175,7 +180,9 @@ PASSED = [
     bash("tools/as-agent.sh bash -c 'git push -q origin HEAD'"),
     bash('git commit -m "git push --force is refused"'),
     bash("cat > notes.md <<'EOF'\ngit push --force\nEOF"),
-    bash("git stash push -m wip"),
+    bash("git --version && git stash push -m wip"),
+    bash("grep -c 'git push' notes.md"),
+    bash('tools/as-agent.sh eval "git push origin x"'),
     bash("echo 'git push --force"),
 ]
 

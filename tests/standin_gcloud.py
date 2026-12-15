@@ -223,10 +223,10 @@ def watch(words: list[str], opts: dict[str, str], project: dict) -> int | None:
             channels.append({"name": f"projects/PROJECT/notificationChannels/{len(channels) + 1001}",
                              "displayName": opts["display-name"], "type": opts["type"],
                              "email": pairs(opts["channel-labels"].split(","))["email_address"]})
-        case ["monitoring", "policies", "list"] if opts["format"] == "value(name,displayName)":
+        case ["beta", "monitoring", "policies", "list"] if opts["format"] == "value(name,displayName)":
             for p in policies:
                 print(f"{p['name']}\t{p['displayName']}")
-        case ["monitoring", "policies", "create" | "update", *name]:
+        case ["beta", "monitoring", "policies", "create" | "update", *name]:
             policy = json.loads(opts["policy"])
             if not set(policy["notificationChannels"]) <= {c["name"] for c in channels}:
                 return fail(f"ERROR: (gcloud.monitoring.policies) INVALID_ARGUMENT: {policy['notificationChannels']}")

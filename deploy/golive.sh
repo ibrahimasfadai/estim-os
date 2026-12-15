@@ -306,7 +306,7 @@ channel() {    # the name of the email channel to $EMAIL
 if [ -z "$PRINT" ]; then
   CHECK=$(gcloud monitoring uptime list-configs --format='value(name,displayName,monitoredResource.labels.host)' \
     "${P[@]}" | awk -F'\t' -v host="$HOST" '$2 == "estim" && $3 == host {print $1; exit}')
-  POLICY=$(gcloud monitoring policies list --format='value(name,displayName)' "${P[@]}" |
+  POLICY=$(gcloud beta monitoring policies list --format='value(name,displayName)' "${P[@]}" |
     awk -F'\t' '$2 == "estim" {print $1; exit}')
   CHANNEL=$(channel)
 fi
@@ -339,9 +339,9 @@ print(json.dumps({
             "alignmentPeriod": "1200s", "perSeriesAligner": "ALIGN_NEXT_OLDER",
             "crossSeriesReducer": "REDUCE_COUNT_FALSE", "groupByFields": ["resource.label.*"]}]}}]}))' "$HOST" "$CHANNEL")
 if [ -n "$POLICY" ]; then    # sets back what was changed in the console
-  quiet gcloud monitoring policies update "$POLICY" --policy="$ALERT" "${P[@]}"
+  quiet gcloud beta monitoring policies update "$POLICY" --policy="$ALERT" "${P[@]}"
 else
-  quiet gcloud monitoring policies create --policy="$ALERT" "${P[@]}"
+  quiet gcloud beta monitoring policies create --policy="$ALERT" "${P[@]}"
 fi
 
 echo "11/11 This commit, $COMMIT, on the machine: deploy/machine.sh."

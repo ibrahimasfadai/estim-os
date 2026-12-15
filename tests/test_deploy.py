@@ -133,7 +133,7 @@ curl -sS --fail-with-body -X POST -H @- {IAP_TUNNEL}:setIamPolicy --data-binary 
 gcloud monitoring uptime create estim --resource-type=uptime-url \
   --resource-labels=host=estim.example.se,project_id=PROJECT --protocol=https {UPTIME} --status-codes=401 {P}
 gcloud beta monitoring channels create --display-name=estim --type=email --channel-labels=email_address=ALERT_EMAIL {P}
-gcloud monitoring policies create \
+gcloud beta monitoring policies create \
   {shlex.quote("--policy=" + json.dumps(alert("projects/PROJECT/notificationChannels/CHANNEL")))} {P}
 gcloud compute scp deploy/machine.sh estim:estim-machine.sh {SSH}
 gcloud compute ssh estim {SSH} \
@@ -466,7 +466,7 @@ def test_a_run_with_every_zone_full_leaves_no_mark_and_a_later_run_gets_the_mach
 
 # The creates of the outside check: the uptime check, the email channel and the alerting policy.
 WATCHING = [["monitoring", "uptime", "create"], ["beta", "monitoring", "channels"],
-            ["monitoring", "policies", "create"]]
+            ["beta", "monitoring", "policies"]]
 
 
 def test_a_machine_whose_disk_has_no_mark_gets_it_on_the_next_run(clone, tmp_path):

@@ -1,5 +1,6 @@
 """The scorecard's table and --check, driven through the command line on an invented runs folder. Its one finished run
 of brf-test is written by the check step, which drops 2 quotes."""
+import copy
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eval.scorecard import to_label  # noqa: E402
+from eval.scorecard import digests, to_label  # noqa: E402
 from pipeline.check import build  # noqa: E402
 from pipeline.read import records  # noqa: E402
 
@@ -27,7 +28,6 @@ PAGES = [["Arbetet omfattar laddplatser i garaget.",
 LINES = [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(page)] for page in PAGES]
 INTAKE = {"files": [{"id": "D1", "name": NAME, "sha256": "a", "kind": "pdf",
                      "pages": [{"p": n, "text": "\n".join(page)} for n, page in enumerate(PAGES, 1)]}]}
-BASE = {"quotes dropped": 2}     # the run's counts
 KEY = {"slug": "brf-test", "rows": [{"id": "r1", "what": "Laddbox", "count": 6, "unit": "st", "p": 1},
                                     {"id": "r2", "what": "Lastbalansering", "count": 2, "unit": "st", "p": 1},
                                     {"id": "r3", "what": "Skyltning", "count": 1, "unit": "st", "p": 1},
@@ -38,15 +38,15 @@ TAKEN, OPEN = ONE, [(1, "Lastbalansering ingår")]
 ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 takes it, its places) per entry
 
 
-def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(),
-             qty="Plan 2, källare", labels=None) -> Path:
-    """A finished run of the invented tender, 19 h in 2 posts, built from no call record. Post 1.1, 6 st, cites the
-    (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the quote qty on page 2, by
-    default line 0. Page 2 is a drawing when labels is its label index, in b/labels.json. The list has an entry K1,
-    K2 ... per item of entries; by default K1 cites page 1 line 1 and the outline row of post 1.1 takes it, and K2
-    cites page 1 line 2 and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1 line 2 again,
-    are cited by nothing. The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit, has two quotes
-    the check step drops, so it has only the one for its quantity, on page 1 line 0."""
+def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", labels=None, edit=None):
+    """(bundle, report, label index) of the invented tender, 19 h in 2 posts, as the check step builds them.
+    Post 1.1, 6 st, cites the (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the
+    quote qty on page 2, by default line 0. Page 2 is a drawing when labels is its label index, in b/labels.json. The
+    list has an entry K1, K2 ... per item of entries; by default K1 cites page 1 line 1 and the outline row of post 1.1
+    takes it, and K2 cites page 1 line 2 and is open. Page 1 line 3 and page 2 line 1, which prints the text of page 1
+    line 2 again, are cited by nothing. The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit,
+    has two quotes the check step drops, so it has only the one for its quantity, on page 1 line 0. edit, when given, is
+    called with the draft before the check step builds the result."""
     missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
     krav = [{"id": f"K{n}", "text": "", "cat": cat, "refs": [{"d": "D1", "p": p, "q": c} for p, c in places]}
             for n, (cat, _, places) in enumerate(entries, 1)]
@@ -58,8 +58,20 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
                         "qtyRefs": [{"d": "D1", "p": 2, "q": qty}]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
                         "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
+    if edit:
+        edit(draft)
     index = {} if labels is None else {"D1": {"2": labels}}
-    bundle, checked = build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00", index)
+    return *build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00", index), index
+
+
+# result's run, built from no record: 2 quotes dropped, 19 h all marked B in 2 posts, 2 entries and nothing else
+BASE = {"calls": {}, "parts": digests(result()[0]), "quotes dropped": 2, "hours": 19, "hours A": 0, "hours R": 0,
+        "posts": 2, "flags": 0, "entries": 2, "contract terms": 0, "checklist": 0, "products": 0, "counted rows": 0}
+
+
+def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
+    """A finished run of result(**kw), built from no call record."""
+    bundle, checked, index = result(**kw)
     run = runs / "brf-test" / run_id
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
     (run / "b" / "labels.json").write_text(json.dumps(index))
@@ -71,10 +83,11 @@ def make_run(runs: Path, run_id="20260101-000000", unit="st", q=1, cites=ONE, en
 
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None, change=None):
+              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None, change=None,
+              edit=None):
     """The scorecard's output on make_run's run, which change, when given, is called with first."""
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
-                   labels=index)
+                   labels=index, edit=edit)
     if change:
         change(run)
     bundle = json.loads((run / "bundle.json").read_text())
@@ -165,6 +178,209 @@ def test_baseline_count_this_run_did_not_produce_fails(tmp_path):
     assert "FAIL brf-test: offer rows missing is in the baseline but this run did not produce it." in out.stdout
 
 
+
+def fails(out) -> list:
+    return [x for x in out.stdout.splitlines() if x.startswith("FAIL")]
+
+
+def test_known_misses_of_a_tender_no_job_lists_fail_and_name_it(tmp_path):
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": 0}}, "--check",
+                    misses=[{**miss(), "slug": "kv-test"}] * 2)
+    assert out.returncode == 1
+    assert fails(out) == [f"FAIL kv-test: {tmp_path / 'eval' / 'misses.json'} holds 2 known misses of it, but "
+                          f"{tmp_path / 'jobs.json'} does not list it, so they are never judged. Add it to "
+                          f"{tmp_path / 'jobs.json'}."]
+
+
+# ---- what an estimator sees at a glance ----
+
+OTHER = {"01-krav.json": "the sha256 of a record the baseline was not built from"}
+FLAG = {"id": "F1", "kind": "saknas", "title": "Ritning saknas", "desc": "", "refs": [], "posts": []}
+ITEM = {"id": "C1", "label": "Skyltning", "state": "med"}
+PRODUCT = {"id": "P1", "code": "", "name": "Laddbox", "q": 6, "unit": "st", "lvl": "B", "refs": [], "posts": []}
+TALLY = {"what": "Laddplatser", "n": 6, "how": "test"}
+
+
+@pytest.mark.parametrize(("edit", "moved"), [
+    pytest.param(lambda d: [p.update(t=p["t"] / 2) for p in d["posts"]], "hours 9.5, baseline 19",
+                 id="every post's hours halved"),
+    pytest.param(lambda d: d["posts"][1].update(q=2), "hours 23, baseline 19", id="one post's quantity"),
+    pytest.param(lambda d: d["posts"][1].update(lvl="A"), "hours A 4, baseline 0", id="a post marked A"),
+    pytest.param(lambda d: d["posts"][1].update(lvl="SM"), "hours 15, baseline 19", id="a post without quantity"),
+    pytest.param(lambda d: d.update(posts=[*d["posts"], {**d["posts"][1], "nr": "1.3", "t": 0}]),
+                 "posts 3, baseline 2", id="a post of no hours"),
+    pytest.param(lambda d: d.update(flags=[FLAG]), "flags 1, baseline 0", id="a flag"),
+    pytest.param(lambda d: d["krav"].pop(), "entries 1, baseline 2", id="an entry dropped"),
+    pytest.param(lambda d: d["krav"][1].update(cat="villkor"), "contract terms 1, baseline 0",
+                 id="an entry made a contract term"),
+    pytest.param(lambda d: d.update(checklist=[ITEM]), "checklist 1, baseline 0", id="a checklist item"),
+    pytest.param(lambda d: d.update(products=[PRODUCT]), "products 1, baseline 0", id="a product"),
+    pytest.param(lambda d: d.update(tallies=[TALLY, {**TALLY, "what": "Garage"}]), "counted rows 2, baseline 0",
+                 id="two counted rows"),
+])
+def test_a_result_built_from_the_baseline_records_fails_when_a_number_moves(tmp_path, edit, moved):
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", edit=edit)
+    assert out.returncode == 1
+    assert f"FAIL brf-test: {moved}. Its run was built from the records the baseline was" in out.stdout
+
+
+def test_a_post_marked_counted_moves_hours_r(tmp_path):
+    """Post 1.1, 6 st, quotes a label that code counts 6 times on the drawing, so its mark R holds."""
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", qty="källare", index={"källare": SPOTS * 2},
+                    edit=lambda d: d["posts"][0].update(lvl="R"))
+    assert out.returncode == 1
+    assert "FAIL brf-test: hours R 15, baseline 0. Its run was built from the records the baseline was" in out.stdout
+
+
+@pytest.mark.parametrize(("name", "was", "fails"), [
+    pytest.param("hours", 38, True, id="half"), pytest.param("hours", 37.9, False, id="above half"),
+    pytest.param("hours", 9.5, True, id="double"), pytest.param("hours", 9.6, False, id="below double"),
+    pytest.param("flags", 1, True, id="none of 1"), pytest.param("posts", 0, True, id="some of 0"),
+])
+def test_a_result_built_from_other_records_fails_at_half_or_double_its_baseline(tmp_path, name, was, fails):
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "calls": OTHER, name: was}}, "--check")
+    assert out.returncode == int(fails), out.stdout
+    assert (f"FAIL brf-test: {name} {BASE[name]}, baseline {was:g}. That is half or less" in out.stdout) == fails
+
+
+def test_a_result_built_from_other_records_says_how_to_compare_it_exactly(tmp_path):
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "calls": OTHER, "hours": 25}}, "--check")
+    assert out.returncode == 0, out.stdout
+    line = next(x for x in out.stdout.splitlines() if x.startswith("brf-test: its run was built from other records"))
+    assert "(steps krav)" in line
+    entry = json.loads(line[line.index(" to {") + 4:])
+    assert entry == BASE
+    again = scorecard(tmp_path, {"brf-test": entry}, "--check")
+    assert again.returncode == 0 and "other records" not in again.stdout, again.stdout
+
+
+def test_a_result_built_from_other_records_that_fails_gives_no_entry_to_copy(tmp_path):
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "calls": OTHER, "hours": 38, "quotes dropped": 1}}, "--check")
+    assert out.returncode == 1
+    line = next(x for x in out.stdout.splitlines() if x.startswith("brf-test: its run was built from other records"))
+    assert "within half to double" in line and " to {" not in line, line
+
+
+def rewrite(change):
+    """A change for scorecard() that applies change to the run's bundle.json and keeps its report and records, as code
+    that builds another result from the same records would."""
+    def apply(run: Path):
+        bundle = json.loads((run / "bundle.json").read_text())
+        change(bundle)
+        (run / "bundle.json").write_text(json.dumps(bundle))
+    return apply
+
+
+def reversed_keys(value):
+    return ({k: reversed_keys(value[k]) for k in reversed(value)} if isinstance(value, dict) else
+            [reversed_keys(v) for v in value] if isinstance(value, list) else value)
+
+
+def follow(out, parts: dict) -> dict:
+    """parts with what each failing line of a part says to set or remove."""
+    parts, advice = dict(parts), r'(?:set "([^"]+)": "([0-9a-f]{64})"|remove "([^"]+)") under "parts"'
+    for set_, sha, gone in re.findall(advice, out.stdout):
+        if gone:
+            del parts[gone]
+        else:
+            parts[set_] = sha
+    return parts
+
+
+@pytest.mark.parametrize(("change", "part", "state"), [
+    pytest.param(lambda b: b["meta"].update(deadline="2026-02-01"), "meta", "changed", id="the deadline"),
+    pytest.param(lambda b: b["krav"][0].update(text="Laddbox"), "krav", "changed", id="an entry's text"),
+    pytest.param(lambda b: b["posts"][0]["refs"].clear(), "posts", "changed", id="a post's sources"),
+    pytest.param(lambda b: b.pop("search"), "search", "is gone", id="a part gone"),
+    pytest.param(lambda b: b.update(unrendered=[{"label": "DWG"}]), "unrendered", "is new", id="a part new"),
+])
+def test_a_result_built_from_the_baseline_records_fails_when_a_part_changes_and_names_it(tmp_path, change, part,
+                                                                                        state):
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=rewrite(change))
+    assert out.returncode == 1
+    assert len(fails(out)) == 1 and fails(out)[0].startswith(
+        f'FAIL brf-test: the part "{part}" of the result {state}. Its run was built from the records the baseline was'
+    ), out.stdout
+    again = scorecard(tmp_path, {"brf-test": {**BASE, "parts": follow(out, BASE["parts"])}}, "--check",
+                      change=rewrite(change))
+    assert again.returncode == 0, again.stdout
+
+
+def test_a_post_renamed_by_the_check_step_fails_and_names_its_part(tmp_path):
+    edit = lambda d: d["posts"][1].update(name="Lastbalans")  # noqa: E731
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", edit=edit)
+    assert out.returncode == 1
+    assert 'FAIL brf-test: the part "posts" of the result changed.' in out.stdout
+    assert scorecard(tmp_path, {"brf-test": {**BASE, "parts": follow(out, BASE["parts"])}}, "--check",
+                     edit=edit).returncode == 0
+
+
+def test_the_posts_the_project_list_shows_are_compared(tmp_path):
+    def report_posts_plus_one(run: Path):
+        report = json.loads((run / "report.json").read_text())
+        (run / "report.json").write_text(json.dumps({**report, "posts": report["posts"] + 1}))
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=report_posts_plus_one)
+    assert out.returncode == 1
+    assert "FAIL brf-test: posts 3, baseline 2. Its run was built from the records the baseline was" in out.stdout
+
+
+RESULT = result()[0]
+
+
+@pytest.mark.parametrize("place", [(k,) for k in sorted(RESULT)] + [("meta", k) for k in sorted(RESULT["meta"])
+                                                                     if k != "addedAt"], ids="/".join)
+def test_a_change_anywhere_in_the_result_moves_the_digest_of_its_part_alone(place):
+    changed = copy.deepcopy(RESULT)
+    holder = changed["meta"] if len(place) == 2 else changed
+    holder[place[-1]] = {"was": holder[place[-1]]}
+    was, now = digests(RESULT), digests(changed)
+    assert {k for k in was.keys() | now.keys() if was.get(k) != now.get(k)} == {place[0]}
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param(lambda b: b["meta"].update(addedAt="2026-02-01T00:00:00+00:00"), id="the time the run was made"),
+    pytest.param(lambda b: b.update(reversed_keys(b)), id="the order of keys"),
+])
+def test_a_result_built_from_the_baseline_records_passes_when_only_its_time_or_key_order_differs(tmp_path, change):
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=rewrite(change))
+    assert out.returncode == 0, out.stdout
+
+
+@pytest.mark.parametrize("parts", [pytest.param({"posts": "0" * 64}, id="other parts"), pytest.param(None, id="none")])
+def test_a_result_built_from_other_records_does_not_compare_its_parts(tmp_path, parts):
+    base = {k: v for k, v in {**BASE, "calls": OTHER, "parts": parts}.items() if v is not None}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check")
+    assert out.returncode == 0, out.stdout
+
+
+def test_the_digest_of_a_part_stays_what_baselines_hold():
+    """The baselines in $ESTIM_DATA/eval hold these digests; a change to how they are made fails every one of them."""
+    assert digests({"meta": {"addedAt": "2026-01-01", "name": "Å"}, "posts": [{"b": 1, "a": 2}]}) == {
+        "meta": "1d8136dc52b2e30ea1a9e522c5c828d2329dcf7aad1465f14545af707086e85b",    # sha256 of {"name": "Å"}
+        "posts": "cd12743c81e70e9b362e2f6a4211814bc8477f97a28cc9ee4fe7d45c24880887"}   # of [{"a": 2, "b": 1}]
+
+
+def test_a_baseline_without_parts_fails_and_asks_only_for_them(tmp_path):
+    base = {k: v for k, v in BASE.items() if k != "parts"}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check")
+    assert out.returncode == 1 and len(fails(out)) == 1, out.stdout
+    line = fails(out)[0]
+    assert line.startswith('FAIL brf-test: the baseline has no "parts", the sha256 of each part of the result built '
+                           'from its records. Add "parts": ')
+    parts = json.loads(line[line.index('"parts": ') + 9:line.index(' under "brf-test"')])
+    assert scorecard(tmp_path, {"brf-test": {**base, "parts": parts}}, "--check").returncode == 0
+
+
+def test_a_baseline_without_calls_fails_and_asks_only_for_them(tmp_path):
+    base = {k: v for k, v in BASE.items() if k != "calls"}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check")
+    assert out.returncode == 1
+    assert (f'FAIL brf-test: the baseline has no "calls", the records its numbers were built from. Add "calls": {{}} '
+            f'under "brf-test" in {tmp_path / "baseline.json"}.') in out.stdout
+    worse = scorecard(tmp_path, {"brf-test": {**base, "quotes dropped": 1}}, "--check")     # the run drops 2
+    assert '"quotes dropped": 2' not in worse.stdout, worse.stdout
+
+
 # ---- known misses ----
 
 def miss(*where, id="m1"):
@@ -182,8 +398,7 @@ def miss(*where, id="m1"):
     pytest.param([(1, "Lastbalansering ingår"), (1, "ska montera sex")], "cited", id="open and cited places"),
 ])
 def test_a_known_miss_is_cited_open_or_silent(tmp_path, where, state):
-    out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": int(state == "silent")}},
-                    "--check", misses=[miss(*where), {**miss(id="other"), "slug": "kv-test"}])
+    out = scorecard(tmp_path, {}, misses=[miss(*where), {**miss(id="other"), "slug": "kv-test"}])
     assert out.returncode == 0, out.stdout + out.stderr
     assert {s: cell(out, f"known misses {s}") for s in ("cited", "open", "silent", "no place")} == {
         s: str(int(s == state)) for s in ("cited", "open", "silent", "no place")}

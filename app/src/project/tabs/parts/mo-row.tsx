@@ -13,7 +13,8 @@ import { UNKNOWN, noSourceText, origin, sourceLabel, unknownQty } from '../../..
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { drawingCount } from '../../../lib/marks'
-import { useLabels, useOverlaps } from '../../../viewers/data'
+import { useGuides, useLabels, useOverlaps } from '../../../viewers/data'
+import { GuideMark } from './an-ui'
 
 export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
 export const gridRow = (extra: CSSProperties = {}): CSSProperties => ({ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'start', width: '100%', ...extra })
@@ -52,6 +53,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
   const c = calc.posts[p.nr]
   const labels = useLabels(id)
   const overlaps = useOverlaps(id)
+  const guide = useGuides(id)?.posts[p.nr]?.[0]
   if (!c) return null
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const code = labels && overlaps && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
@@ -91,7 +93,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
               ? <NumInput value={Math.round(c.t * 1000) / 10} format={(v) => fmtNum(v, Number.isInteger(v) ? 0 : 1)} width={42} suffix="%" testId={`rate-${p.nr}`} label={`Andel för ${p.nr}`}
                   onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v / 100 })} style={{ height: 28, marginTop: -5 }} />
               : `${fmtRate(c.t)} %`)
-            : <>{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
+            : <>{guide && c.q != null && !c.qOverridden && !unknown && <><GuideMark sel={'p:' + p.nr} why={guide} /> </>}{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
           {code !== null && code !== c.q && <span data-testid={`drawn-${p.nr}`} title={`Koden räknar ${fmtQ(code)} på ritningen`} style={{ display: 'block', fontSize: 12, lineHeight: 1.45, marginTop: 3, color: 'var(--S-fg)' }}>ritningen {fmtQ(code)}</span>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>

@@ -107,6 +107,8 @@ export const asset = {
   files: (id: ProjectId) => `${B}/b/${id}/files.json`,
   /** The pages that overlap that the result was built with (pipeline/README.md, b/overlaps.json); a result built before has none. */
   overlaps: (id: ProjectId) => `${B}/b/${id}/overlaps.json`,
+  /** The guide counts and the posts that rest on them (pipeline/README.md, b/guides.json); a result built before has none. */
+  guides: (id: ProjectId) => `${B}/b/${id}/guides.json`,
 }
 /** With the backend any slug may be a project; the backend answers 404 for one it does not have. */
 export const isProjectId = (s: string | undefined): s is ProjectId => !!s && (!!API || PROJECT_IDS.includes(s))

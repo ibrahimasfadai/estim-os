@@ -4,7 +4,7 @@
  * floor both print (b/overlaps.json) once. Code only compares identical strings;
  * which label a line counts is what the reading quoted. eval/scorecard.py counts by the same rules (drawing_counts).
  */
-import type { Doc, Post, Rect } from '../types/bundle'
+import type { Doc, Post, Rect, Ref } from '../types/bundle'
 
 /** GET /api/projects/<id>/labels: for each page of A3 or larger, by doc and page, each short text run with a letter and
  * a digit but the rows of a legend, and every place it is printed, [x, y] in percent of the page. A page whose text is
@@ -15,6 +15,12 @@ export type LabelIndex = Record<string, Record<string, Record<string, [number, n
  * and the places here of the labels that stand on both, as the label index holds them. A result built before it has
  * none. */
 export type Overlaps = Record<string, Record<string, { d: string; p: number; at: Record<string, [number, number][]> }>>
+
+/** b/guides.json: the rows of the counts table, by id, taken from a drawing the tender calls a guide, and the posts, by
+ * nr, that rest on them, each with the line where the tender says so. A result built before it has none. */
+export interface Guides { counts: Record<string, Ref>; posts: Record<string, Ref[]> }
+/** The id pipeline/check.py count_table gives the counts table, whose rows Guides.counts names. */
+export const COUNTS = 'counts'
 
 /** A drawing page that a line's quantity quotes, as its original when it is a copy, with the labels its quotes name
  * there. Without a label code has no count on the sheet; bare says the sheet prints no label at all. shared counts the

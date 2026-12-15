@@ -167,6 +167,6 @@ def test_a_post_over_two_overlapping_sheets_is_marked_by_codes_count_of_the_shar
             "qtyRefs": [ref(1, "LA1"), ref(2, "LA1")]}
     labels = {"D1": {"1": FIRST, "2": SECOND}}
     assert overlaps(intake, labels) == OVERLAP
-    bundle, _ = build({"posts": [post]}, intake, lines, "test", "2026-01-01T00:00:00+00:00", labels, overlap)
+    bundle, *_ = build({"posts": [post]}, intake, lines, "test", "2026-01-01T00:00:00+00:00", labels, overlap)
     assert len(bundle["posts"][0]["qtyRefs"]) == 2
     assert bundle["posts"][0]["lvl"] == lvl

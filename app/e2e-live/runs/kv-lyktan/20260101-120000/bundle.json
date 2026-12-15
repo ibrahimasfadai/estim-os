@@ -29,7 +29,7 @@
     {
      "status": "read",
      "summary": "Belysning plan 1.",
-     "lines": 9,
+     "lines": 10,
      "used": 2,
      "by": {
       "posts": 4,
@@ -159,7 +159,48 @@
  ],
  "settings": [],
  "checklist": [],
- "tables": [],
+ "tables": [
+  {
+   "id": "counts",
+   "title": "Antal som kalkylen bygger på",
+   "cols": [
+    {
+     "k": "what",
+     "label": "Vad"
+    },
+    {
+     "k": "n",
+     "label": "Antal",
+     "num": true
+    },
+    {
+     "k": "how",
+     "label": "Hur"
+    }
+   ],
+   "rows": [
+    {
+     "id": "n1",
+     "cells": {
+      "what": "Armaturer A2",
+      "n": 2,
+      "how": "Räknat på plan 1."
+     },
+     "lvl": "R",
+     "refs": [
+      {
+       "d": "D1",
+       "p": 1,
+       "q": "A2"
+      }
+     ],
+     "posts": [
+      "1.2"
+     ]
+    }
+   ]
+  }
+ ],
  "products": [],
  "fill": [],
  "crew": {

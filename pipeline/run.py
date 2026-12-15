@@ -184,7 +184,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
         index = labels(data)
         save(run / "b" / "labels.json", index)     # code's label index: the app draws a count's marks from it
         save(run / "b" / "overlaps.json", overlap := overlaps(data, index))   # and counts a shared place once
-        bundle, checked = build(draft, data, lines, a.slug, meta["created"], index, overlap)
+        bundle, checked, guided = build(draft, data, lines, a.slug, meta["created"], index, overlap)
+    save(run / "b" / "guides.json", guided)     # the counts and posts the app shows as "ca", with the tender's line
     save(run / "b" / "files.json", file_check(data))     # the result's file check: see pipeline/README.md
     save(run / "bundle.json", bundle)
     log_invocation("done")

@@ -39,7 +39,7 @@ ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 
 
 
 def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", labels=None, edit=None):
-    """(bundle, report, label index) of the invented tender, 19 h in 2 posts, as the check step builds them.
+    """(bundle, report, guides, label index) of the invented tender, 19 h in 2 posts, as the check step builds them.
     Post 1.1, 6 st, cites the (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the
     quote qty on page 2, by default line 0. Page 2 is a drawing when labels is its label index, in b/labels.json. The
     list has an entry K1, K2 ... per item of entries; by default K1 cites page 1 line 1 and the outline row of post 1.1
@@ -71,10 +71,11 @@ BASE = {"calls": {}, "parts": digests(result()[0]), "quotes dropped": 2, "hours"
 
 def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
     """A finished run of result(**kw), built from no call record."""
-    bundle, checked, index = result(**kw)
+    bundle, checked, guided, index = result(**kw)
     run = runs / "brf-test" / run_id
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
     (run / "b" / "labels.json").write_text(json.dumps(index))
+    (run / "b" / "guides.json").write_text(json.dumps(guided))
     (run / "intake.json").write_text(json.dumps(INTAKE))
     (run / "b" / "lines" / "D1.json").write_text(json.dumps(LINES))
     (run / "bundle.json").write_text(json.dumps(bundle))
@@ -442,7 +443,8 @@ def trial(**posts):
 
 def test_offer_rows_count_what_both_trials_say(tmp_path):
     labels = [trial(r1=["1.1"], r2=["1.2"], r3=[], r4=["1.1"]), trial(r1=["1.1"], r2=["1.2"], r3=[], r4=[])]
-    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 1, "offer counts off": 1}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 1, "offer counts off": 1,
+                                          "offer counts above a guide count": 0}},
                     "--check", key=KEY, labels=labels)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [cell(out, f"offer {k}") for k in ("rows", "rows matched", "rows missing", "rows trials disagree")] == [
@@ -451,9 +453,13 @@ def test_offer_rows_count_what_both_trials_say(tmp_path):
 
 def test_a_count_that_differs_from_its_single_post_fails(tmp_path):
     labels = [trial(r1=["1.1"], r2=["1.2"], r3=[], r4=[])] * 2      # r1: 6 and 6; r2: 2, but post 1.2 says 1
-    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 2, "offer counts off": 0}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 2, "offer counts off": 0,
+                                          "offer counts above a guide count": 0}},
                     "--check", key=KEY, labels=labels)
     assert out.returncode == 1
+    assert [line for line in out.stdout.splitlines() if line.startswith("FAIL")] == [
+        "FAIL brf-test: offer counts off 1, baseline 0. Fix the change that made it worse, or raise the baseline and "
+        "write the reason in a Measured comment."]
     assert cell(out, "offer counts off") == "1"
     assert "FAIL brf-test: offer counts off 1, baseline 0." in out.stdout
 
@@ -502,7 +508,8 @@ def test_groups_are_never_added_together(tmp_path):
                     {"id": "r3", "what": "Skyltning", "count": 1, "group": "A"},
                     {"id": "r4", "what": "Kabelstege", "count": 40, "group": "B"},
                     {"id": "r5", "what": "Grävning", "count": 1, "group": "B"}]}
-    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 1, "offer counts off": 1}},
+    out = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 1, "offer counts off": 1,
+                                          "offer counts above a guide count": 0}},
                     "--check", key=key, labels=[trial(r1=["1.1"], r2=["1.1"], r3=[], r4=[], r5=[])] * 2)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [cell(out, k) for k in ("offer rows", "offer rows missing", "offer counts off")] == [
@@ -671,6 +678,56 @@ def test_an_offer_row_that_is_off_shows_what_code_counts(tmp_path, count, index,
     key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}     # post 1.1 is 6 st
     out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare", index=index)
     assert f"brf-test: offer row r1 off: offer {count}, result 6 (1.1), {says}" in out.stdout
+
+
+GUIDE = {"d": "D1", "p": 1, "q": "Skyltning sker enligt beställarens anvisning."}    # code checks only that it is there
+
+
+def guided(draft):
+    """Post 1.1's 6 st as a count taken from the drawing on page 2, with a guide quote that checks."""
+    draft["tallies"] = [{"what": "Laddboxar", "n": 6, "refs": [{"d": "D1", "p": 2, "q": "källare"}], "posts": ["1.1"],
+                         "guide": dict(GUIDE)}]
+
+
+SIX, NINE = {"källare": SPOTS * 2}, {"källare": SPOTS * 3}     # what code counts on the drawing
+
+
+@pytest.mark.parametrize(("count", "index", "change", "above", "says"), [
+    pytest.param(8, SIX, None, True, "code 6 agrees with the result", id="an offer above a guide count is apart"),
+    pytest.param(4, SIX, None, False, "code 6 agrees with the result", id="an offer below a guide count is off"),
+    pytest.param(8, SIX, lambda run: (run / "b" / "guides.json").unlink(), False, "code 6 agrees with the result",
+                 id="a result built before guide counts has none"),
+    pytest.param(9, NINE, None, False, "code 9 agrees with the offer", id="an offer code counts on the drawing is off"),
+    pytest.param(8, {}, None, False, "code has no count", id="an offer code cannot count on the drawing is off"),
+    pytest.param(12, NINE, None, True, "code 9 agrees with neither", id="an offer above code's count is apart"),
+])
+def test_an_offer_row_above_a_post_on_a_guide_count_is_counted_apart_from_counts_off(tmp_path, count, index, change,
+                                                                                     above, says):
+    """Post 1.1 is 6 st and rests on a count from the drawing that the tender calls a guide. A row is above a guide
+    count only where the offer is above both the result and what code counts on the drawing."""
+    key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}
+    out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare",
+                    index=index, edit=guided, change=change)
+    assert (cell(out, "offer counts off"), cell(out, "offer counts above a guide count")) == (str(1 - above),
+                                                                                             str(+above))
+    listed = "above a guide count" if above else "off"
+    assert f"brf-test: offer row r1 {listed}: offer {count}, result 6 (1.1), {says}" in out.stdout
+
+
+@pytest.mark.parametrize(("was", "code"), [
+    pytest.param(1, 0, id="as many as the baseline pass"),
+    pytest.param(0, 1, id="more than the baseline fail"),
+])
+def test_offer_counts_above_a_guide_count_fails_above_its_baseline(tmp_path, was, code):
+    """Code counts only what a post quotes, so a reading that leaves out a sheet can move a miss there."""
+    key = {"rows": [{"id": "r1", "what": "Laddbox", "count": 8, "unit": "st"}]}
+    bundle = result(qty="källare", labels={"källare": SPOTS * 2}, edit=guided)[0]
+    base = {**BASE, "parts": digests(bundle), "counted rows": 1, "offer rows missing": 0, "offer counts off": 0,
+            "offer counts above a guide count": was}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check", key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare",
+                    index={"källare": SPOTS * 2}, edit=guided)
+    assert out.returncode == code, out.stdout + out.stderr
+    assert ("FAIL brf-test: offer counts above a guide count 1, baseline 0." in out.stdout) == bool(code)
 
 
 def built_from_a_frame(run: Path) -> Path:

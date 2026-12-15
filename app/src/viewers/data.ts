@@ -1,7 +1,7 @@
 /** Cached fetches for viewer assets (lines, tables). Each file is fetched once per session. */
 import { useEffect, useState } from 'react'
 import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
-import type { LabelIndex, Overlaps } from '../lib/marks'
+import type { Guides, LabelIndex, Overlaps } from '../lib/marks'
 import { API, api, asset } from '../projects'
 
 const cache = new Map<string, Promise<unknown>>()
@@ -41,3 +41,7 @@ const NO_OVERLAPS: Overlaps = {}
  * null while loading, when the fetch fails and without the backend. Code counts nothing until both it and the label
  * index are in, or it would count a place two overlapping sheets share twice. */
 export const useOverlaps = (id: ProjectId) => useJson<Overlaps>(API ? asset.overlaps(id) : null, NO_OVERLAPS)
+const NO_GUIDES: Guides = { counts: {}, posts: {} }
+/** The guide counts of the run's result and the posts that rest on them: none for a result built before the run wrote
+ * them, and null while loading, when the fetch fails and without the backend. */
+export const useGuides = (id: ProjectId) => useJson<Guides>(API ? asset.guides(id) : null, NO_GUIDES)

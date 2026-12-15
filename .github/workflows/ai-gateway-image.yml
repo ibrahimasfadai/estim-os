@@ -1,0 +1,20 @@
+name: ai-gateway-image
+# Each push to main, and a start by hand, builds the AI gateway's image of main with the lines ai_gateway/deploy.sh
+# builds with, starts it with made-up settings and asks GET /version (ai_gateway/try.sh); the job check does the same
+# for each pull request. Start it by hand right before the owner's one run of ai_gateway/golive.sh, so the base image
+# of that day is tried too. No Google, no secret.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04    # as the deploy's, with docker
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - run: ai_gateway/try.sh

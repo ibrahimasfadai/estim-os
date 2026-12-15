@@ -50,6 +50,7 @@ import itertools
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -369,9 +370,11 @@ def gh(args: list[str], project: dict) -> int:
 
 
 def docker(args: list[str], gw: dict) -> int:
-    """docker as ai_gateway/deploy.sh calls it: a log-in to Artifact Registry with the access token on stdin, kept in
-    $DOCKER_CONFIG as docker keeps it; a build from a tar on stdin; a push to the repository ai-gateway, which needs
-    that log-in and the repository. Each says what docker says, the project among it."""
+    """docker as ai_gateway/deploy.sh and ai_gateway/try.sh call it: a log-in to Artifact Registry with the access token
+    on stdin, kept in $DOCKER_CONFIG as docker keeps it; a build from a tar on stdin; a push to the repository
+    ai-gateway, which needs that log-in and the repository. Each says what docker says, the project among it. And a
+    container of a built image, started with its settings and its port 8080 at a free port: serve.py from the image's
+    files, its address, whether it runs, what it said, and its end."""
     words = [a for a in args if not a.startswith("--")]
     opts = pairs([a.removeprefix("--") for a in args if a.startswith("--")])
     config = Path(os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker") / "config.json"
@@ -403,6 +406,39 @@ def docker(args: list[str], gw: dict) -> int:
             if not image.startswith(f"{HOST}/{ID}/ai-gateway/"):
                 return fail(f"denied: Permission \"artifactregistry.repositories.uploadArtifacts\" denied on {image}")
             gw["images"][image]["pushed"] = True
+        case ["run", image] if "detach" in opts and opts.get("publish") == "127.0.0.1::8080":
+            if image not in gw["images"]:
+                return fail(f"Unable to find image '{image}' locally")
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            settings = pairs([a.removeprefix("--env=") for a in args if a.startswith("--env=")])
+            (HERE / "containers").mkdir(exist_ok=True)
+            handle, name = tempfile.mkstemp(dir=HERE / "containers")
+            os.close(handle)
+            said = Path(name)
+            env = {"PATH": "/usr/bin:/bin"} | gw["images"][image]["env"] | settings | {"PORT": str(port)}
+            with said.open("w") as out:
+                child = subprocess.Popen([sys.executable, "-I", "serve.py"], cwd=gw["images"][image]["files"], env=env,
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+            gw["pids"].append(child.pid)
+            gw.setdefault("containers", {})[said.name] = {"pid": child.pid, "port": port, "said": str(said)}
+            print(said.name)
+        case ["port", name, "8080"] if name in gw.get("containers", {}):
+            print(f"127.0.0.1:{gw['containers'][name]['port']}")
+        case ["container", "inspect", name] if opts.get("format") == "{{.State.Running}}" and name in gw.get(
+                "containers", {}):
+            try:
+                os.kill(gw["containers"][name]["pid"], 0)
+                print("true")
+            except ProcessLookupError:
+                print("false")
+        case ["logs", name] if name in gw.get("containers", {}):
+            print(Path(gw["containers"][name]["said"]).read_text(), end="")
+        case ["rm", name] if "force" in opts and name in gw.get("containers", {}):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(gw["containers"].pop(name)["pid"], signal.SIGKILL)
+            print(name)
         case _:
             return fail(f"docker: no stand-in for {args}")
     return 0

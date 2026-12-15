@@ -13,7 +13,9 @@ them.
 | `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
 | `golive.sh` | go-live, and the one run that lets a merge deploy the AI gateway |
 | `deploy.sh` | puts a commit's code on the live AI gateway, the one way code gets there |
-| `Dockerfile` | the image `deploy.sh` builds from this folder |
+| `build.sh` | builds the image of a commit's own files of this folder, the one set of build lines |
+| `try.sh` | builds the image with `build.sh`, starts it with made-up settings and asks its commit, see Deploy |
+| `Dockerfile` | the image `build.sh` builds from this folder |
 
 ## How a request goes
 
@@ -199,15 +201,22 @@ A merge to `main` that changes `ai_gateway/` puts that code on the AI gateway by
 account `ai-gateway-deploy@<project>`. Started by hand (Actions, **ai-gateway-deploy**, **Run workflow** on `main`), it
 deploys `main` again without a merge. One runs at a time.
 
-`deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, the files as the commit has
-them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact Registry, in the
-region, and deploys it to the service with `gcloud run deploy ai-gateway --image=<image>` and nothing else. Cloud Run
+`deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, with `build.sh`: the files as
+the commit has them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact
+Registry, in the region, and deploys it with `gcloud run deploy ai-gateway --image=<image>` and nothing else. Cloud Run
 gives the new revision every setting of the one before that the command does not name: "Subsequent revisions will also
 automatically get this configuration setting unless you make explicit updates to change it" (Google, [environment
 variables](https://cloud.google.com/run/docs/configuring/services/environment-variables)), and gcloud changes the
 invoker check only when its flag is given. So a deploy changes code and no setting: not the limits, the keys, the
 tokens or the invoker check. `tests/test_ai_gateway_deploy.py` fails when its words name more than the image. Then it
 asks `GET /version`, which answers anyone the commit the image was built of, and is red unless the new commit answers.
+
+The first build and start of a change is never a deploy. `try.sh` builds the image with `build.sh`, the same lines,
+starts it on the runner with made-up settings and no Google, as the AI gateway asks Google only for a request that needs
+it, and is red unless `GET /version` answers the commit. The job `check` runs it on each pull request, so a red image
+stops the merge, and `.github/workflows/ai-gateway-image.yml` runs it on each push to `main` and when started by hand.
+Start it by hand on `main` (Actions, **ai-gateway-image**, **Run workflow**) right before the one run below, so the
+base image of that day is tried too.
 
 What `ai-gateway-deploy` may do is what Google lists for deploying an image (deploying a container image, [Required
 roles](https://cloud.google.com/run/docs/deploying)), each on its one resource: Cloud Run Developer on the service

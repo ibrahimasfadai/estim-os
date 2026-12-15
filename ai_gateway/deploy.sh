@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts this checkout's commit of ai_gateway/ on the live AI gateway and changes no setting (ai_gateway/README.md,
-# Deploy). It builds the image of the commit's ai_gateway/ here, pushes it to the repository ai-gateway in Artifact
-# Registry, deploys it to the service ai-gateway, and asks the AI gateway which commit answers.
+# Deploy). It builds the image of the commit's ai_gateway/ here with ai_gateway/build.sh, pushes it to the repository
+# ai-gateway in Artifact Registry, deploys it to the service ai-gateway, and asks the AI gateway which commit answers.
 # .github/workflows/ai-gateway-deploy.yml runs it on a merge to main as the account ai-gateway-deploy, with its
 # credentials file in $CREDENTIALS; ai_gateway/golive.sh runs it as the owner who runs that. The project is $PROJECT.
 #
@@ -31,9 +31,8 @@ fi
 gcloud auth print-access-token 2>/dev/null |
   quiet docker login --username=oauth2accesstoken --password-stdin "https://$REGION-docker.pkg.dev" ||
   fail "Google gave no token, or Artifact Registry did not take it, so nothing ran"
-# The commit's own files, so a change in the checkout that is not committed never reaches the AI gateway.
-git archive --format=tar "$COMMIT:ai_gateway" |
-  quiet docker build --platform=linux/amd64 --build-arg="COMMIT=$COMMIT" --tag="$IMAGE" - ||
+# The build lines each pull request and main try first (ai_gateway/try.sh).
+quiet ai_gateway/build.sh "$COMMIT" "$IMAGE" ||
   fail "docker did not build the image of ai_gateway/ at $COMMIT, so nothing ran"
 quiet docker push "$IMAGE" || fail "docker did not push the image to the repository ai-gateway, so nothing ran"
 quiet gcloud run deploy ai-gateway --image="$IMAGE" "${IN[@]}" ||

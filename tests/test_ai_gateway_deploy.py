@@ -25,6 +25,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FLOW = ROOT / ".github" / "workflows" / "ai-gateway-deploy.yml"
+TRY = ROOT / ".github" / "workflows" / "ai-gateway-image.yml"
 ID = "secret-project-4471"    # the project, which no public log may name
 NUMBER = "880011223344"
 REPOSITORY = 913422671    # as GitHub gives the id of example/estim-os
@@ -114,7 +115,7 @@ def clone(tmp_path) -> tuple[Path, Path]:
     repo, bin_ = tmp_path / "estim-os", tmp_path / "bin"
     (repo / "ai_gateway").mkdir(parents=True)
     bin_.mkdir()
-    for name in ("serve.py", "model_prices.json", "Dockerfile", "deploy.sh", "golive.sh"):
+    for name in ("serve.py", "model_prices.json", "Dockerfile", "build.sh", "deploy.sh", "golive.sh", "try.sh"):
         shutil.copy2(ROOT / "ai_gateway" / name, repo / "ai_gateway")
     git(repo, "init", "-q")
     git(repo, "add", ".")
@@ -155,6 +156,16 @@ def from_github(clone: tuple[Path, Path], google: Path, **settings: str) -> tupl
     env = environment(clone, google, CREDENTIALS=str(google / "gha-creds-1.json"), PROJECT=ID, GITHUB_ACTIONS="true")
     run = subprocess.run([*SHELL, step], cwd=clone[0], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                          env=env | settings)
+    return run, calls(google)[before:]
+
+
+def tried(clone: tuple[Path, Path], google: Path) -> tuple[subprocess.CompletedProcess, list]:
+    """The step of the workflow ai-gateway-image, which the job check runs too, in the clone."""
+    [step] = re.findall(r"^\s+- run: (ai_gateway/\S+)$", TRY.read_text(), re.M)
+    assert f"      - run: {step}    #" in (ROOT / ".github" / "workflows" / "check.yml").read_text()
+    before = len(calls(google))
+    run = subprocess.run([*SHELL, step], cwd=clone[0], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                         env=environment(clone, google))
     return run, calls(google)[before:]
 
 
@@ -266,6 +277,50 @@ def test_a_deploy_whose_new_code_does_not_answer_is_red_and_says_why_in_one_line
     assert run.stderr == f"deploy.sh: {said.format(before=running, commit=commit)}\n"
     if not fault.get("down"):
         assert ask(google, "/version") == (200, running)
+
+
+def test_each_pull_request_and_main_build_the_image_as_the_deploy_does_and_start_it_until_it_answers_its_commit(
+        clone, google, running):
+    """So the first build and start of a change is never a deploy, nor the owner's one run."""
+    [deployed] = [c for c in calls(google) if c[:2] == ["docker", "build"]]
+    run, made = tried(clone, google)    # on the commit the deploy put on the AI gateway
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.endswith(f"try.sh: the image of {running} starts and answers /version with its commit.\n")
+    [built] = [c for c in made if c[:2] == ["docker", "build"]]
+    untagged = [[w for w in c if not w.startswith("--tag=")] for c in [built, deployed]]
+    assert untagged[0] == untagged[1] and f"--build-arg=COMMIT={running}" in built
+    [started] = [c for c in made if c[:2] == ["docker", "run"]]
+    assert not {CALLER, PAGE_KEY, GITHUB_TOKEN, ID} & {w.partition("=")[2].partition("=")[2] for w in started}
+    assert [c[0] for c in made if c[0] != "docker"] == []    # no gcloud, no gh: nothing reaches Google or GitHub
+    assert [c[1] for c in made if c[1] in ("push", "login")] == []
+    assert [c[:2] for c in made][-1] == ["docker", "rm"] and state(google)["gateway"]["containers"] == {}
+    assert ask(google, "/version") == (200, running)    # the live AI gateway is as it was
+
+
+@pytest.mark.parametrize(("dockerfile", "serve", "said"), [
+    ("ENV AI_GATEWAY_COMMIT=$COMMIT", None, "the image of {commit} answers /version with '', not its commit"),
+    (None, 'NEEDS = ("A_NEW_SETTING", ', "the image of {commit}, started with made-up settings, did not answer "
+     "/version; its last lines are above"),
+], ids=["image-without-its-commit", "code-does-not-start"])
+def test_the_image_check_is_red_and_says_why_unless_the_image_starts_and_answers_its_own_commit(clone, google,
+                                                                                               dockerfile, serve, said):
+    (google / "project.json").write_text(json.dumps(project(None)))
+    if dockerfile:
+        path = clone[0] / "ai_gateway" / "Dockerfile"
+        path.write_text(path.read_text().replace(dockerfile, ""))
+    if serve:
+        path = clone[0] / "ai_gateway" / "serve.py"
+        path.write_text(path.read_text().replace("NEEDS = (", serve, 1))
+    git(clone[0], "add", ".")
+    commit = merge(clone)
+    started = time.monotonic()
+    run, made = tried(clone, google)
+    assert run.returncode == 1
+    assert run.stderr.endswith(f"try.sh: {said.format(commit=commit)}\n")
+    if serve:
+        assert "the AI gateway needs A_NEW_SETTING" in run.stderr    # what the code said, from the container's log
+        assert time.monotonic() - started < 15    # it does not wait out its time when the code has stopped
+    assert [c[:2] for c in made][-1] == ["docker", "rm"] and state(google)["gateway"]["containers"] == {}
 
 
 def test_a_run_without_the_accounts_credentials_or_a_project_changes_nothing(clone, google, running):

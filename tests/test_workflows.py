@@ -451,6 +451,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false    # the job only reads; a finding fails the step and is in its log
+      - run: ai_gateway/try.sh
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
         with:
           python-version: "3.12"

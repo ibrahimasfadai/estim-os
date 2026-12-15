@@ -1,0 +1,208 @@
+"""tools/check_post.py, the hook before a post to GitHub, on the input Claude Code gives it: a table of calls it must
+refuse and a table it must pass. The table runs main() in this process, so that the faults job sees which test
+reaches which line, and one test runs the command .claude/settings.json gives. The guard is a stand-in that knows one
+made-up private value: the real guard, with the real values, stays outside the repository."""
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from test_plain_text import ROAD
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import check_post  # noqa: E402
+
+SECRET = "standin-private-value"
+STANDIN = f"""import sys
+bad = 0
+for path in sys.argv[1:]:
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if {SECRET!r} in line:
+            print(f"{{path}}:{{n}}: private value, pattern {SECRET!r}")
+            bad = 1
+sys.exit(bad)
+"""
+BAD = "One part; another part.\n"
+FILES = {"good.md": "The hook checks each post.\n", "bad.md": BAD, "secret.md": f"It runs on {SECRET}.\n",
+         "road.md": ROAD, "handover.md": "**Handover** One part; another part.\n", "pr.md": BAD,
+         "later.md": "A first line.\n\n**Handover** One part; another part.\n",
+         "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n"}
+
+
+def bash(command: str) -> dict:
+    return {"tool_name": "Bash", "tool_input": {"command": command, "description": "a post"}}
+
+
+def tool(name: str, **given) -> dict:
+    return {"tool_name": f"mcp__t3-code__{name}", "tool_input": given}
+
+
+REFUSED = [    # the call, and a part of what the hook says
+    (bash("gh issue comment 5 --body-file bad.md"), "--body-file bad.md: line 1: P2 a semicolon"),
+    (bash('gh issue comment 5 --body "One; two."'), "--body: line 1: P2"),
+    (bash("gh issue create --title T --body-file bad.md"), "P2"),
+    (bash("gh issue edit 5 -F bad.md"), "-F bad.md: line 1: P2"),
+    (bash("gh issue edit 5 --body-file handover.md"), "P2"),
+    (bash("gh issue comment 5 --body-file later.md"), "--body-file later.md: line 3: P2"),
+    (bash("gh issue edit 3 --body-file good.md"), "R2 the heading '## The road' is missing"),
+    (bash("gh issue edit https://github.com/o/r/issues/3 --body-file=good.md"), "R2"),
+    (bash("tools/as-agent.sh gh issue comment 5 --body-file bad.md"), "P2"),
+    (bash("GH_TOKEN=abc env gh issue comment 5 --body-file bad.md"), "P2"),
+    (bash("cd sub && ../tools/as-agent.sh gh issue comment 5 --body-file ../bad.md 2>&1 | tail -1"), "P2"),
+    (bash("GH_TOKEN=$(gh auth token --user x) gh api repos/o/r/issues/5/comments -F body=@bad.md"),
+     "field body: line 1: P2"),
+    (bash("gh api -X PATCH repos/{owner}/{repo}/issues/comments/9 -f body='One; two.'"), "P2"),
+    (bash("gh api repos/o/r/issues/3 -X PATCH -F body=@good.md"), "R2"),
+    (bash("gh api repos/o/r/issues -f title=T -f body='One; two.'"), "P2"),
+    (bash("gh api repos/o/r/issues/5/comments --input bad.json"), "--input bad.json body: line 1: P2"),
+    (bash("echo start # it's a comment\ngh issue comment 5 --body-file bad.md"), "P2"),
+    (bash("echo issue#3; gh issue comment 5 --body-file bad.md"), "P2"),
+    (bash('gh issue close 5 --comment "One; two."'), "P2"),
+    (bash("gh pr create --title 'feat(x): y' --body-file secret.md"), "--body-file secret.md: line 1: a private value"),
+    (bash(f'gh pr edit 7 --title "Runs on {SECRET}"'), "--title: line 1: a private value"),
+    (bash("gh pr comment 7 --body-file secret.md"), "a private value"),
+    (bash(f'gh pr review 7 --comment -b "Runs on {SECRET}."'), "a private value"),
+    (bash("gh pr merge 7 --body-file secret.md"), "a private value"),
+    (bash(f"gh api repos/o/r/pulls/7/comments/1/replies -f body={SECRET}"), "field body: line 1: a private value"),
+    (bash(f"gh api graphql -f query='mutation {{ addComment(input: {{body: \"{SECRET}\"}}) {{ clientMutationId }} }}'"),
+     "field query: line 1: a private value"),
+    (bash("gh issue comment 5 --body-file -"), "the text comes from stdin. Pass the text as a file"),
+    (bash("gh issue comment 5 --body-file - <<'EOF'\nOne; two.\nEOF"), "stdin"),
+    (bash('gh issue comment 5 --body "$(cat bad.md)"'), "a $ or a backtick"),
+    (bash("gh issue comment 5 --body-file missing.md"), "there is no text file at"),
+    (bash("cat > new.md <<'EOF'\nIt's new.\nEOF\ngh issue comment 5 --body-file new.md"),
+     "names new.md and may change it. Write the file in one command and post it in the next.\n"),
+    (bash("echo hi | tee sub/note.md && gh issue comment 5 --body-file sub/note.md"), "names sub/note.md"),
+    (bash("cp bad.md body.md && gh issue comment 5 --body-file body.md"), "names body.md"),
+    (bash("sed -i '' s/part/bit/ good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
+    (bash("cat good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
+    (bash('cp bad.md "$D/good.md" && gh issue comment 5 --body-file good.md'), "names good.md and may"),
+    (bash("gh release download v1 -p notes.md -O good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
+    (bash("(cd sub && ls); gh issue comment 5 --body-file note.md"), "there is no text file at"),
+    (bash("cd sub | cat; gh issue comment 5 --body-file note.md"), "there is no text file at"),
+    (bash('gh issue edit 5 -b"One; two."'), "-b: line 1: P2"),
+    (bash(f"gh pr edit 7 -b={SECRET}"), "-b: line 1: a private value"),
+    (bash("gh api repos/o/r/issues/5/comments -Fbody=@bad.md"), "field body: line 1: P2"),
+    (bash("bash -c 'gh issue comment 5 --body-file bad.md'"), "P2"),
+    (bash('eval "gh issue comment 5 --body-file bad.md"'), "P2"),
+    (bash("timeout 30 gh issue comment 5 --body-file bad.md"), "P2"),
+    (bash("sudo gh pr comment 7 --body-file secret.md"), "a private value"),
+    (bash("echo 5 | xargs gh issue comment --body-file good.md"), "xargs adds words"),
+    (bash("gh issue create --title T"), "gh issue create: the hook cannot find the text, as it names no body"),
+    (bash("tools/as-agent.sh gh pr create --title T --fill"), "it names no body"),
+    (bash("gh api repos/o/r/issues/5/comments --input -"), "stdin"),
+    (bash("gh api repos/o/r/issues/5/comments -F body=@-"), "stdin"),
+    (bash('gh issue comment 5 --body-file "$F"'), "a $ or a backtick"),
+    (bash("gh pr edit 26 --body-file $S/pr.md"),
+     "--body-file $S/pr.md: the hook cannot find the text, as the path holds a $ or a backtick, or a cd before it "
+     "went to such a folder. Write the file's path out in full, with no $ or backtick, and write the file in an "
+     "earlier command.\n"),
+    (bash('cd "$DIR" && gh issue comment 5 --body-file bad.md'), "a cd before it"),
+    (bash("gh issue comment 5 --body 'One; two."), "the hook cannot read it, with an open single quote"),
+    (tool("comment_on_issue", body=BAD, key="5"), "body: line 1: P2"),
+    (tool("create_issue", title=f"About {SECRET}", body="Fine."), "title: line 1: a private value"),
+    (tool("create_issue", title="T", body=BAD), "body: line 1: P2"),
+    (tool("pull_request_create", title="feat(x): y", body=SECRET), "body: line 1: a private value"),
+    (tool("pull_request_update", title=SECRET), "title: line 1: a private value"),
+    (tool("pull_request_respond", body=SECRET), "a private value"),
+    (tool("pull_request_review", verdict="comment", comments=[{"path": "a.py", "line": 1, "body": SECRET}]),
+     "comments[0].body: line 1: a private value"),
+    (bash("echo ~nosuchuser && gh issue comment 5 --body 'One; two.'"), "--body: line 1: P2"),
+]
+PASSED = [
+    bash("echo ~nosuchuser && gh issue view 5"),
+    bash("ls -la"),
+    bash("git status && git log --oneline -3"),
+    bash('echo "through high ground"'),
+    bash("gh issue view 3 --json body"),
+    bash("which gh && brew list gh"),
+    bash("bash -c 'gh issue comment 5 --body-file good.md'"),
+    bash("gh pr view 7 --comments"),
+    bash("gh api repos/o/r/issues/3"),
+    bash("gh api repos/o/r/pulls/7/comments --paginate --jq '.[].body'"),
+    bash("gh issue comment 5 --body-file good.md"),
+    bash("gh issue comment 5 --body 'It costs $5 and no more.'"),
+    bash("tools/as-agent.sh gh issue edit 3 --body-file road.md"),
+    bash("gh issue comment 5 --body-file handover.md"),
+    bash("tools/as-agent.sh gh pr create --title 'feat(x): y' --body-file pr.md"),
+    bash("gh pr edit 7 --add-label bug"),
+    bash("gh pr review 7 --approve"),
+    bash("gh issue edit 5 --add-label bug"),
+    bash("gh issue close 5"),
+    bash('git commit -m "gh issue comment refuses a bad body"'),
+    bash("gh api graphql -f query='query { viewer { login } }'"),
+    bash("gh api repos/o/r/issues/5/comments -F body=@good.md"),
+    bash("cat > new.md <<'EOF'\ngh issue comment 5 --body \"One; two.\"\nEOF"),
+    tool("comment_on_issue", body="Fine.", key="5"),
+    tool("comment_on_issue", body="**Handover** One; two.", key="5"),
+    tool("pull_request_create", title="feat(x): y", body=BAD),
+    tool("read_issue", key="5"),
+]
+
+
+@pytest.fixture
+def hook(tmp_path, monkeypatch, capsys):
+    """Runs the hook on a call, in a folder that holds FILES, with the stand-in guard unless guard is False, and
+    gives back its exit code, stdout and stderr."""
+    for name, text in FILES.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    standin = tmp_path / "data/reviews/tools/github_text_guard.py"
+    standin.parent.mkdir(parents=True)
+    monkeypatch.setattr(check_post, "GUARD", standin)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    def run(call: dict, guard: bool = True) -> tuple[int, str, str]:
+        standin.write_text(STANDIN) if guard else standin.unlink(missing_ok=True)
+        given = {"session_id": "abc123", "transcript_path": str(tmp_path / "t.jsonl"), "cwd": str(tmp_path),
+                 "permission_mode": "bypassPermissions", "hook_event_name": "PreToolUse", "tool_use_id": "toolu_01",
+                 **call}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
+        code = check_post.main()
+        out, err = capsys.readouterr()
+        return code, out, err
+    return run
+
+
+@pytest.mark.parametrize(("call", "says"), REFUSED, ids=[f"refused-{n}" for n in range(len(REFUSED))])
+def test_the_hook_refuses_a_post_that_fails_a_check(hook, call, says):
+    code, out, err = hook(call)
+    assert (code, out) == (2, "")
+    assert says in err
+    assert "pattern" not in err
+
+
+@pytest.mark.parametrize("call", PASSED, ids=[f"passed-{n}" for n in range(len(PASSED))])
+def test_the_hook_passes_in_silence_what_posts_nothing_wrong(hook, call):
+    assert hook(call) == (0, "", "")
+
+
+def test_without_the_guard_a_post_is_refused_and_the_file_named(hook, tmp_path):
+    code, _, err = hook(bash("gh issue comment 5 --body-file good.md"), guard=False)
+    assert code == 2
+    assert f"the guard {tmp_path}/data/reviews/tools/github_text_guard.py is missing" in err
+    assert hook(bash("git status"), guard=False)[0] == 0
+
+
+def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(tmp_path):
+    settings = json.loads((ROOT / ".claude/settings.json").read_text())
+    [entry] = settings["hooks"]["PreToolUse"]
+    assert entry["matcher"].split("|") == ["Bash", *check_post.TOOLS]
+    [handler] = entry["hooks"]
+    assert handler["onFailure"] == "block"
+    (tmp_path / ".discussion").mkdir()
+    (tmp_path / ".discussion/answer.md").write_text("One part; another part.\n")
+    given = {"cwd": str(tmp_path), **bash("gh issue comment 87 --body-file .discussion/answer.md")}    # discuss.yml's
+    env = {"CLAUDE_PROJECT_DIR": str(ROOT), "PATH": os.environ["PATH"], "ESTIM_DATA": str(tmp_path)}
+    run = subprocess.run(["sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True, text=True,
+                         env=env, check=False)
+    assert run.returncode == 2
+    assert "--body-file .discussion/answer.md: line 1: P2 a semicolon" in run.stderr
+    assert f"the guard {tmp_path}/reviews/tools/github_text_guard.py is missing" in run.stderr
+    runner = subprocess.run(["/bin/sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True,
+                            text=True, env={**env, "GITHUB_ACTIONS": "true", "PATH": "/nonexistent"}, check=False)
+    assert (runner.returncode, runner.stdout, runner.stderr) == (0, "", "")    # a runner has no guard, nor python3.12

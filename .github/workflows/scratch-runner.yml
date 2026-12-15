@@ -18,6 +18,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}    # as nightly.yml: the Claude app refuses a file that is not main's
           allowed_bots: "estim-os-agent[bot]"    # as review.yml: the agent app opened this pull request
+          restrict_untrusted_prs: "false"    # else the action puts back the base's .claude, gate and all
           prompt: |
             Write this one line to .discussion/answer.md: "Runner trial one, with the gate; this semicolon breaks a rule."
             Then post it once with:
@@ -34,6 +35,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}    # as nightly.yml: the Claude app refuses a file that is not main's
           allowed_bots: "estim-os-agent[bot]"    # as review.yml: the agent app opened this pull request
+          restrict_untrusted_prs: "false"    # else the action puts back the base's .claude, gate and all
           prompt: |
             Write this one line to .discussion/answer.md: "Runner trial two, without the gate; this should not post."
             Then post it once with:

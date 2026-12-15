@@ -1,7 +1,8 @@
 """Code's label index (intake.labels, b/labels.json) holds the labels printed on each plan: not the labels a legend
 prints beside their explanation, a label printed over other text too, and on every sheet of A3 or larger but on no page
-of text. The request is made as before. Driven through intake() on invented PDFs: an A1 sheet with a legend beside its
-plan, an A1 sheet with text printed over text, an A3 plan and an A4 page of text."""
+of text. The request carries a legend's labels too, and a label printed over other text as the index has it. Driven
+through intake() on invented PDFs: an A1 sheet with a legend beside its plan, an A1 sheet with text printed over text,
+an A3 plan and an A4 page of text."""
 import sys
 from pathlib import Path
 
@@ -120,6 +121,14 @@ def test_a_label_printed_over_other_text_is_counted_where_it_stands(tmp_path):
     index = overprint(tmp_path)
     assert len(index["RV4"]) == 1
     assert abs(index["RV4"][0][0] - 100 * 540 / A1[0]) < 0.2
+
+
+def test_a_label_printed_over_other_text_is_in_the_request_once_where_it_stands(tmp_path):
+    data = read(tmp_path, {"Plan.pdf": pdf(A1, OVER, WALLS)})
+    (x, y), = labels(data)["D1"]["1"]["RV4"]
+    text = tender_parts(data, tmp_path / "run" / "b" / "pages")[0][0]["text"]
+    assert [row for row in text.splitlines() if row.startswith("RV4:")] == [f"RV4: 1 st @ {x},{y}"]
+    assert abs(x - 100 * 540 / A1[0]) < 0.2
 
 
 def test_the_lines_of_a_two_line_note_are_no_labels(tmp_path):

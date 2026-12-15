@@ -5,8 +5,9 @@ or spreadsheet gets its text, its line boxes (b/lines/<doc>.json, a LinesFile) a
 typed over a PDF page is in the page's text after the printed lines, each of its lines over the note's box, and in no
 label index (_notes). A page whose text equals an earlier page and that looks the same drawn small is marked as a
 duplicate. Pages larger than A3 are drawings, and the request carries every short text run of each with a letter and a
-digit, with its position in percent of the page. Code counts with its own index of such runs (labels): on every page of
-A3 or larger, without the rows of a legend, and with a label printed over other text read from its own line. Code only
+digit, with its position in percent of the page; a label printed over other text is such a run, read from its own
+line (_overprinted). Code counts with its own index of these labels (labels): on every page of A3 or larger,
+without the rows of a legend, which print each label once more beside what it means. Code only
 counts identical strings; what a label means is the model's job. DOCX pages come from the vendored renderer
 (docx_render/VENDORED.md); when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the
 doc `approx`. A spreadsheet is drawn on plain pages as its sheets' rows, each cell as its address and the text Excel
@@ -188,8 +189,8 @@ def _runs(tp, frame: _Frame):
     return [(frame.box(*rect), tp.get_text_bounded(*rect).strip()) for rect in rects]
 
 
-def _overprinted(page, tp, frame: _Frame, runs) -> dict:
-    """{run index: (box, label)} of the labels printed over other text, decided by layout. pdfium gives a run the text
+def _overprinted(page, tp, frame: _Frame, runs) -> list:
+    """The runs, each label printed over other text in its run's place, decided by layout. pdfium gives a run the text
     of every character inside its box, so a label printed over other text reads as the label and the letters under it,
     on two lines, and fits no label: on the school one motion sensor's label stands over a room name. A run whose text
     holds more than one line is read again from its characters: those inside its box, cut where a line breaks or the
@@ -198,11 +199,11 @@ def _overprinted(page, tp, frame: _Frame, runs) -> dict:
     tag), and each of its characters is drawn: where two texts share a place one often covers the other, as two scale
     bars' captions do on the third test tender."""
     if not any("\n" in text for _, text in runs):
-        return {}
+        return runs
     chars = [chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i) or 32) for i in range(tp.count_chars())]
     boxes = {i: frame.box(*tp.get_charbox(i)) for i, ch in enumerate(chars) if ch > " "}
     by_x = sorted(((x0 + x1) / 2, i) for i, (x0, _, x1, _) in boxes.items())
-    out = {}
+    out = list(runs)
     for k, (box, text) in enumerate(runs):
         if "\n" not in text:
             continue
@@ -313,8 +314,7 @@ def labels(data: dict) -> dict:
                 frame = _Frame(page, *page.get_size())
                 tp = page.get_textpage()
                 runs = _runs(tp, frame)
-                over = _overprinted(page, tp, frame, runs)
-                found = _labels([over.get(k, run) for k, run in enumerate(runs)], frame, _legend(runs))
+                found = _labels(_overprinted(page, tp, frame, runs), frame, _legend(runs))
             doc[str(pg["p"])] = found
         if pdf:
             pdf.close()
@@ -353,7 +353,7 @@ def pdf_pages(path: Path, doc: str, b: Path):
         drawing = max(w, h) > A3_LONG_SIDE_PT
         if drawing:
             entry["drawing"] = True
-            entry["labels"] = _labels(_runs(tp, frame), frame)
+            entry["labels"] = _labels(_overprinted(page, tp, frame, _runs(tp, frame)), frame)
         chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
         notes = _notes(page, frame)
         printed += notes

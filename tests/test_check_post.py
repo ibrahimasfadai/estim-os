@@ -1,5 +1,5 @@
-"""tools/check_post.py, the hook before a post to GitHub, on the input Claude Code gives it: a table of calls it must
-refuse and a table it must pass. The table runs main() in this process, so that the faults job sees which test
+"""tools/check_post.py, the hook before a post or a push to GitHub, on the input Claude Code gives it: a table of calls
+it must refuse and a table it must pass. The table runs main() in this process, so that the faults job sees which test
 reaches which line, and one test runs the command .claude/settings.json gives. The guard is a stand-in that knows one
 made-up private value: the real guard, with the real values, stays outside the repository."""
 import io
@@ -112,6 +112,37 @@ REFUSED = [    # the call, and a part of what the hook says
     (tool("pull_request_review", verdict="comment", comments=[{"path": "a.py", "line": 1, "body": SECRET}]),
      "comments[0].body: line 1: a private value"),
     (bash("echo ~nosuchuser && gh issue comment 5 --body 'One; two.'"), "--body: line 1: P2"),
+    # the three real pushes of 15 Dec: a worker's force push, and two workers' pushes under the owner's login
+    (bash("tools/as-agent.sh git commit -q --amend --reset-author -F $S/commit.txt && git log -1 --format='%h %an | %s'"
+          " && tools/as-agent.sh git push --force-with-lease=p1-document-name-for-its-code:a430e15 origin HEAD 2>&1 | "
+          "tail -2"),
+     "Not pushed. Fix each line below and push again.\n"
+     "git push --force-with-lease=p1-document-name-for-its-code:a430e15 origin HEAD: a push with force rewrites a "
+     "branch on GitHub. Never force-push: fix forward with a new commit.\n"),
+    (bash("git commit -q -F $S/commit.txt && git log --oneline -1 && git push -u origin p1-document-name-for-its-code "
+          "2>&1 | tail -3"),
+     "git push -u origin p1-document-name-for-its-code: the push does not run under tools/as-agent.sh, so it goes out "
+     "under the owner's GitHub login. Push as the agent: tools/as-agent.sh git push -u origin "
+     "p1-document-name-for-its-code\n"),
+    (bash("tools/as-agent.sh git fetch -q origin && git log --oneline HEAD..origin/main | head; "
+          "git push -u origin HEAD 2>&1 | tail -2"),
+     "git push -u origin HEAD: the push does not run under tools/as-agent.sh"),
+    (bash("tools/as-agent.sh git push -f origin HEAD"), "git push -f origin HEAD: a push with force"),
+    (bash("tools/as-agent.sh git push --force"), "a push with force"),
+    (bash("tools/as-agent.sh git push --force-if-includes origin HEAD"), "a push with force"),
+    (bash("tools/as-agent.sh git push origin +HEAD:b"), "git push origin +HEAD:b: a push with force"),
+    (bash("tools/as-agent.sh git -C sub push --force-with-lease origin HEAD"), "a push with force"),
+    (bash("bash -c 'tools/as-agent.sh git push --force'"), "a push with force"),
+    (bash("tools/as-agent.sh bash -c 'git push -f'"), "a push with force"),
+    (bash("git -C sub push origin HEAD"), "does not run under tools/as-agent.sh"),
+    (bash("GH_TOKEN=$(gh auth token --user x) git push -q origin --delete b"), "does not run under tools/as-agent.sh"),
+    (bash("git branch -r | xargs -n1 git push -q origin --delete"), "does not run under tools/as-agent.sh"),
+    (bash('eval "git push"'), "does not run under tools/as-agent.sh"),
+    (bash("eval git push origin x"), "git push origin x: the push does not run under tools/as-agent.sh"),
+    (bash("git --no-pager push origin x"), "git push origin x: the push does not run under tools/as-agent.sh"),
+    (bash('git push origin x; bash -c "echo hi"'), "git push origin x: the push does not run under tools/as-agent.sh"),
+    (bash("git push origin a; eval tools/as-agent.sh git push origin b"),
+     "git push origin a: the push does not run under tools/as-agent.sh"),
 ]
 PASSED = [
     bash("echo ~nosuchuser && gh issue view 5"),
@@ -141,6 +172,18 @@ PASSED = [
     tool("comment_on_issue", body="**Handover** One; two.", key="5"),
     tool("pull_request_create", title="feat(x): y", body=BAD),
     tool("read_issue", key="5"),
+    bash("tools/as-agent.sh git push -q -u origin HEAD 2>&1 | tail -1"),
+    bash("$W/tools/as-agent.sh git push -q origin --delete scratch"),
+    bash("/work/estim-os/tools/as-agent.sh git push"),
+    bash("$S/as-agent.sh git push -q -u origin HEAD"),
+    bash("cd sub && ../tools/as-agent.sh git push origin --delete scratch"),
+    bash("tools/as-agent.sh bash -c 'git push -q origin HEAD'"),
+    bash('git commit -m "git push --force is refused"'),
+    bash("cat > notes.md <<'EOF'\ngit push --force\nEOF"),
+    bash("git --version && git stash push -m wip"),
+    bash("grep -c 'git push' notes.md"),
+    bash('tools/as-agent.sh eval "git push origin x"'),
+    bash("echo 'git push --force"),
 ]
 
 
@@ -169,7 +212,7 @@ def hook(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(("call", "says"), REFUSED, ids=[f"refused-{n}" for n in range(len(REFUSED))])
-def test_the_hook_refuses_a_post_that_fails_a_check(hook, call, says):
+def test_the_hook_refuses_a_call_that_fails_a_check(hook, call, says):
     code, out, err = hook(call)
     assert (code, out) == (2, "")
     assert says in err

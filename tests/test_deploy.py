@@ -682,8 +682,10 @@ GOLIVE_JOB = job("golive.yml", environment="golive")
     GOLIVE_JOB | {"workflow_ref": "example/estim-os/.github/workflows/golive.yml@refs/heads/k-golive"},
 ], ids=["another-repository", "another-branch", "a-push", "another-environment", "no-environment", "another-file",
         "the-file-of-another-branch"])
-def test_the_provider_golive_lets_in_golive_yml_on_main_by_hand_in_its_environment_and_nothing_else(claims):
-    condition = run_condition(str(REPOSITORY), "example/estim-os")
+def test_the_provider_golive_lets_in_golive_yml_on_main_by_hand_in_its_environment_and_nothing_else(made_new, claims):
+    """Each claim the condition golive.sh sets on the provider golive names is checked on its own."""
+    [condition] = [options(c)["--attribute-condition"] for c in made_new
+                   if c[:5] == ["iam", "workload-identity-pools", "providers", "create-oidc", "golive"]]
     assert admitted(condition, GOLIVE_JOB)
     assert not admitted(condition, claims)
 

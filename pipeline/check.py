@@ -287,20 +287,16 @@ def _shared(a, b, tol):
     in_b = {}
     for lab, x, y, _ in b:
         in_b.setdefault(lab, []).append((x, y))
-    for lab, x, y, _ in a:
-        for bx, by in in_b.get(lab, ()):
-            t = (bx - x, by - y)
-            if max(map(abs, t)) <= tol:
-                continue
-            pairs = _land(a, b, t, tol)
-            moved, here = [(x + t[0], y + t[1]) for _, x, y, _ in a], [(x, y) for _, x, y, _ in b]
-            lo = [max(min(v[k] for v in moved), min(v[k] for v in here)) - tol for k in (0, 1)]
-            hi = [min(max(v[k] for v in moved), max(v[k] for v in here)) + tol for k in (0, 1)]
-            inside = [{i for i, v in enumerate(vs) if all(lo[k] <= v[k] <= hi[k] for k in (0, 1))}
-                      for vs in (moved, here)]
-            landed = [{i for i, _ in pairs}, {j for _, j in pairs}]
-            if len({a[i][0] for i in landed[0]}) >= 2 and inside == landed and len(pairs) < max(len(a), len(b)):
-                return pairs
+    moves = ((bx - x, by - y) for lab, x, y, _ in a for bx, by in in_b.get(lab, ()))
+    for t in (t for t in moves if max(map(abs, t)) > tol):
+        pairs = _land(a, b, t, tol)
+        moved, here = [(x + t[0], y + t[1]) for _, x, y, _ in a], [(x, y) for _, x, y, _ in b]
+        lo = [max(min(v[k] for v in moved), min(v[k] for v in here)) - tol for k in (0, 1)]
+        hi = [min(max(v[k] for v in moved), max(v[k] for v in here)) + tol for k in (0, 1)]
+        inside = [{i for i, v in enumerate(vs) if all(lo[k] <= v[k] <= hi[k] for k in (0, 1))} for vs in (moved, here)]
+        landed = [{i for i, _ in pairs}, {j for _, j in pairs}]
+        if len({a[i][0] for i in landed[0]}) >= 2 and inside == landed and len(pairs) < max(len(a), len(b)):
+            return pairs
     return []
 
 

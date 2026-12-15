@@ -802,7 +802,7 @@ def test_a_continue_whose_pdf_is_gone_is_refused_plainly_and_asks_nothing(world)
 def test_a_built_result_keeps_the_label_index_and_the_overlapping_pages_it_was_built_with(world, monkeypatch):
     """Each run that builds a result writes b/labels.json and b/overlaps.json, and they are what build counted with,
     on a continue too: the app's marks and the scorecard read those files, so they count with what the result was
-    built with."""
+    built with. The result is the run's: its id is the tender's slug and its date is the run's."""
     built = []
     real_build = run.build
 
@@ -821,3 +821,5 @@ def test_a_built_result_keeps_the_label_index_and_the_overlapping_pages_it_was_b
         assert json.loads((first / "b" / "labels.json").read_text()) == index
         assert scorecard.built_labels(first) == index
         assert scorecard.built_overlaps(first) == overlap
+        meta = json.loads((first / "bundle.json").read_text())["meta"]
+        assert (meta["id"], meta["addedAt"]) == ("brf-test", json.loads((first / "run.json").read_text())["created"])

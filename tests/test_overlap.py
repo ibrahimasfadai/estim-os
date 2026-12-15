@@ -52,8 +52,12 @@ def test_places_of_one_label_alone_do_not_make_an_overlap():
     assert pages(first, second) == {}
 
 
-def test_a_place_in_the_shared_area_that_lands_on_nothing_means_no_overlap():
-    assert pages(FIRST, {**SECOND, "SM2": [[26.05, 38.75]]}) == {}
+@pytest.mark.parametrize(("place", "found"), [
+    pytest.param([26.05, 38.75], False, id="in the area both sheets cover it means no overlap"),
+    pytest.param([30, 42], True, id="beside that area, within its height, it is the sheet's own"),
+])
+def test_a_place_that_lands_on_nothing_counts_only_in_the_area_both_sheets_cover(place, found):
+    assert pages(FIRST, {**SECOND, "SM2": [place]}) == (over(2, 1, SHARED) if found else {})
 
 
 @pytest.mark.parametrize("off", [pytest.param(0, id="at the same place"),
@@ -69,8 +73,10 @@ def test_two_floors_alike_where_every_place_lands_do_not_overlap():
     assert pages(FIRST, moved(FIRST, 1, 1)) == {}
 
 
-def test_a_sheet_that_shows_a_part_of_another_at_its_scale_overlaps_it():
-    part = moved({"LB2": FIRST["LB2"], "LA1": FIRST["LA1"][:1]}, -15, 10)
+@pytest.mark.parametrize(("dx", "dy"), [pytest.param(-15, 10, id="beside it"),
+                                      pytest.param(0, 10, id="straight above or below it")])
+def test_a_sheet_that_shows_a_part_of_another_at_its_scale_overlaps_it(dx, dy):
+    part = moved({"LB2": FIRST["LB2"], "LA1": FIRST["LA1"][:1]}, dx, dy)
     assert pages(FIRST, part) == over(2, 1, part)
 
 
@@ -94,14 +100,14 @@ def test_a_place_lands_within_the_rounding_of_the_index(off, found):
 
 def test_sheets_of_two_shapes_at_one_scale_overlap_in_points_within_the_larger_sheets_tolerance():
     """LM3 on the long sheet stands half a percent of its height, 6 pt, below where it lands: within 0.2 % of the long
-    sheet's side, 6.7 pt, and not of the first sheet's, 4.8 pt."""
+    sheet's side, 6.7 pt, and not of the A1 sheet's, 4.8 pt, whichever sheet comes first."""
     second = {lab: [[round(x * A1[0] / LONG[0], 1), round(y * A1[1] / LONG[1], 1)] for x, y in at]
               for lab, at in SECOND.items()}
     shared = {lab: [[round(x * A1[0] / LONG[0], 1), round(y * A1[1] / LONG[1], 1)] for x, y in at]
               for lab, at in SHARED.items()}
-    lm3 = [[18.4, round(39.2 * A1[1] / LONG[1] + 0.5, 1)]]
-    assert pages({**FIRST, "LM3": [[84.05, 31.2]]}, {**second, "LM3": lm3}, sizes={2: LONG}) == over(
-        2, 1, {**shared, "LM3": lm3})
+    a1, long = {**FIRST, "LM3": [[84.05, 31.2]]}, {**second, "LM3": [[18.4, round(39.2 * A1[1] / LONG[1] + 0.5, 1)]]}
+    assert pages(a1, long, sizes={2: LONG}) == over(2, 1, {**shared, "LM3": long["LM3"]})
+    assert pages(long, a1, sizes={1: LONG}) == over(2, 1, {lab: [a1[lab][-1]] for lab in ("LA1", "SR1", "LM3")})
 
 
 OVERLAP = over(2, 1, SHARED)

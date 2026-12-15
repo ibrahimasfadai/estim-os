@@ -208,6 +208,7 @@ ROW = {("D5", 1): {"LA4": [[10, 20]] * 3}, ("D5", 2): {"LA4": [[40, 20]] * 4, "L
     pytest.param([(1, "LA4"), (2, "LA4 LC7"), (2, "LC7")], 8, id="and each of them that is quoted alone"),
     pytest.param([(2, "LA4 LA4 LA4 LA4 LC7")], None, id="a line whose every quote holds two labels has no count"),
     pytest.param([(1, "LA4"), (2, "LA4 rum")], None, id="a quote with a word that is no label names nothing"),
+    pytest.param([(1, "Plan 1"), (1, "LA4")], 3, id="and leaves the next quote of the line counted"),
 ])
 def test_a_quote_that_holds_several_labels_counts_those_the_line_quotes_alone(quotes, code):
     refs = [{"d": "D5", "p": p, "q": q} for p, q in quotes]

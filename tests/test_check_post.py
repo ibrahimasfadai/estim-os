@@ -109,8 +109,10 @@ REFUSED = [    # the call, and a part of what the hook says
     (tool("pull_request_respond", body=SECRET), "a private value"),
     (tool("pull_request_review", verdict="comment", comments=[{"path": "a.py", "line": 1, "body": SECRET}]),
      "comments[0].body: line 1: a private value"),
+    (bash("echo ~nosuchuser && gh issue comment 5 --body 'One; two.'"), "--body: line 1: P2"),
 ]
 PASSED = [
+    bash("echo ~nosuchuser && gh issue view 5"),
     bash("ls -la"),
     bash("git status && git log --oneline -3"),
     bash('echo "through high ground"'),

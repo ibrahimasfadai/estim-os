@@ -190,6 +190,9 @@ part in the hook. It does not catch:
 - a flag between the group and the verb, as `gh issue -R o/r comment`
 - a `cd` that ends with `&`, which the hook follows though the shell does not
 - a shell that reads its script from a heredoc, a here-string or a pipe
+- `pushd` and `popd`, which the hook does not follow
+- a command that changes the posted file by naming its folder, as `cp bad.md sub`
+- the road rules for a `gh issue edit` of several issues, unless the road issue comes first
 
 The writing check by hand, and the questions a fresh reader of the road issue answers:
 

@@ -174,8 +174,11 @@ def commands(toks: list[Token]) -> Iterator[tuple[list[Token], list[Token], str,
 
 
 def resolve(cwd: Path | None, word: Token) -> Path | None:
-    """The path a word names, or None when the shell would change it or the folder is unknown."""
-    path = Path(word.text).expanduser()
+    """The path a word names, or None when the shell would change it, the folder is unknown or ~name has no user."""
+    try:
+        path = Path(word.text).expanduser()
+    except RuntimeError:
+        return None
     if word.expands or (cwd is None and not path.is_absolute()):
         return None
     return (cwd / path if cwd else path).resolve()

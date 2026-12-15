@@ -83,7 +83,9 @@ def test_a_sheet_that_shows_a_part_of_another_at_its_scale_overlaps_it(dx, dy):
 
 
 def test_a_place_lands_on_one_place_only():
-    assert pages({**FIRST, "SR1": [[84.1, 30.5], [84.1, 30.6]]}, SECOND) == {}
+    first = {**FIRST, "SR1": [[84.1, 30.5], [84.1, 30.6]]}
+    assert pages(first, SECOND) == {}
+    assert pages(first, {**SECOND, "SM2": [[26.05, 38.75]]}) == {}, "as many places in the area as land, one twice"
 
 
 def test_a_sheet_that_overlaps_two_sheets_overlaps_neither_unless_one_is_a_copy():
@@ -114,20 +116,23 @@ def test_sheets_of_two_shapes_at_one_scale_overlap_in_points_within_the_larger_s
 
 def test_two_large_parts_of_one_floor_are_found_in_a_bounded_time():
     """A floor of 28 x 6 luminaires LA1 and 7 x 2 sensors SR1, their places jittered on the index's 0.1 % grid, on two
-    A1 sheets that share all of it but three columns at each end: 162 places on each. A move is left at the first place
-    in the shared area that lands on nothing, and a place looks for its partner only next to where it lands: 0.02 s
-    here, where landing every place of every move against every place of its label took 12 s."""
+    A1 sheets that share all of it but three columns at each end: 162 places on each. On the second sheet a place
+    stands off by more than half the tolerance or not at all, each way, so only a move from a place that does not stand
+    off lands them all, and then a place finds its partner on every side of where it lands. A move is left at the first
+    place in the shared area that lands on nothing, and a place looks for its partner only next to where it lands:
+    0.02 s here, where landing every place of every move against every place of its label took 12 s."""
     rng = random.Random(13)
     floor = {"LA1": [[round(2 + 4 * i + rng.randrange(5) / 10, 1), round(5 + 8 * j + rng.randrange(5) / 10, 1)]
                      for i in range(28) for j in range(6)],
              "SR1": [[round(4 + 16 * i + rng.randrange(5) / 10, 1), round(9 + 24 * j + rng.randrange(5) / 10, 1)]
                      for i in range(7) for j in range(2)]}
     first = {lab: [p for p in at if p[0] < 100] for lab, at in floor.items()}
-    second = {lab: [[round(x - 12, 1), y] for x, y in at if x >= 12] for lab, at in floor.items()}
+    second = {lab: [[round(x - 12 + rng.choice((-0.15, 0, 0.15)), 2), round(y + rng.choice((-0.2, 0, 0.2)), 2)]
+                    for x, y in at if x >= 12] for lab, at in floor.items()}
     t0 = time.perf_counter()
     found = pages(first, second)
     assert time.perf_counter() - t0 < 3
-    assert found == over(2, 1, {lab: [p for p in at if p[0] < 88] for lab, at in second.items()})
+    assert found == over(2, 1, {lab: [p for p in at if p[0] < 87] for lab, at in second.items()})
 
 
 OVERLAP = over(2, 1, SHARED)

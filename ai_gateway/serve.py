@@ -468,7 +468,7 @@ class Gateway:
         day, _ = self.periods(now)
         if day in self.settled:
             return self.settled[day]
-        holds = self.store.query("holds", "LESS_THAN_OR_EQUAL", now.astimezone(UTC).isoformat(timespec="seconds"))
+        holds = self.store.query("holds", "GREATER_THAN_OR_EQUAL", "")       # all, whatever clock wrote them
         under_way = any("kr" in hold for _, hold in holds)    # read before the lines: one that ends in between is read
         midnight = now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
         since = {k: t.astimezone(UTC).isoformat(timespec="seconds")

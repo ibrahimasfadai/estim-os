@@ -338,6 +338,12 @@ def test_a_request_that_cannot_fit_beside_what_is_spent_is_refused_and_the_limit
     assert sorted(t["level"] for t in cloud.told) == ["day-100", "day-80"]
 
 
+def test_a_request_whose_worst_case_reaches_the_limits_exactly_is_answered(cloud):
+    """A limit is what may be spent: a request whose worst case takes the day and the month exactly to their limits is
+    answered, neither refused nor told to wait."""
+    assert ask(gateway(day=1, month=1))[0] == 200
+
+
 def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(cloud, monkeypatch):
     """The AI gateway's wait is a plain 429 with Retry-After and no number but that. The reader waits it out without
     counting tries, gets through when the request under way is answered, and stops when a hold never frees."""

@@ -11,8 +11,9 @@ them.
 | `serve.py` | the service: the model route, the files, the page, the counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
 | `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
-| `golive.sh` | go-live, and new code on the live AI gateway |
-| `Dockerfile` | the image Cloud Run builds from this folder |
+| `golive.sh` | go-live, and the one run that lets a merge deploy the AI gateway |
+| `deploy.sh` | puts a commit's code on the live AI gateway, the one way code gets there |
+| `Dockerfile` | the image `deploy.sh` builds from this folder |
 
 ## How a request goes
 
@@ -100,7 +101,7 @@ at most 28 tries of one. A request told to wait or refused writes no count, so a
 it.
 
 The real cost replaces a hold in one commit that also deletes the hold, and that commit holds only while the hold is
-there. Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout 1800`), so a hold that old has no
+there. Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout=1800`), so a hold that old has no
 request left: its handler stopped between the hold and the count, as when the caller went away and the instance was
 stopped. Each request first lapses such holds: it counts each as spent at its worst case, since its request may have
 reached Vertex AI, and writes its line with `lapsed`, so the count is never under the bill and a day can be set against
@@ -158,13 +159,14 @@ memory.
 Merge first: the workflow must be on `main` before GitHub can start it. Stop every agent. Then:
 
 1. Make a fine-grained GitHub token: this repository only, Actions: read and write, nothing else.
-2. `ai_gateway/golive.sh`. It switches on Cloud Run, Cloud Build, Artifact Registry, Firestore, Cloud Storage and
-   Vertex AI. It makes the Firestore database `ai-gateway`, and the identity `ai-gateway@<project>` with a role that
-   holds only `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It gives the project's Compute Engine default
-   identity, which Cloud Build builds as, `roles/run.builder`. It makes the bucket of The files with its rule and its
-   rights. It asks for the limits and the keys and deploys this folder with Cloud Run's invoker check switched off,
-   since the organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It
-   writes `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue.
+2. `ai_gateway/golive.sh`, signed in with gcloud as an owner of the project and with gh as the owner of the
+   repository. It switches on Cloud Run, Artifact Registry, Firestore, Cloud Storage and Vertex AI. It makes the
+   Firestore database `ai-gateway`, and the identity `ai-gateway@<project>` with a role that holds only
+   `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It makes the bucket of The files with its rule and its
+   rights. It asks for the limits and the keys and makes the service with them, on Google's sample container, with
+   Cloud Run's invoker check switched off, since the organisation refuses a service open to `allUsers`; the AI gateway
+   checks the caller's token itself. It writes `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes
+   and pins the issue. Then it makes the deploy by merge and puts this commit's code on the service (Deploy, below).
 3. Open the printed address on your phone, sign in, add it to the home screen.
 4. Check that a reading stops on the AI gateway's refusal. This also sends today's refusal notice to your phone, so it
    proves the phone too, and today it is not sent again:
@@ -190,24 +192,62 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
    The last must print 401. From here on, change the AI gateway from Cloud Shell in the console, not from this Mac user.
    The limit holds only while no Google login and no Gemini API key are where an agent can read them.
 
-If the deploy stops on a Cloud Build permission, grant the role the error names to the account it names, and run
-`golive.sh` again.
+## Deploy
 
-## Deploy new code
+A merge to `main` that changes `ai_gateway/` puts that code on the AI gateway by itself:
+`.github/workflows/ai-gateway-deploy.yml` checks out `main`'s newest commit and runs `ai_gateway/deploy.sh` as the
+account `ai-gateway-deploy@<project>`. Started by hand (Actions, **ai-gateway-deploy**, **Run workflow** on `main`), it
+deploys `main` again without a merge. One runs at a time.
 
-Merge first. In Cloud Shell, signed in as an owner of the project:
+`deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, the files as the commit has
+them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact Registry, in the
+region, and deploys it to the service with `gcloud run deploy ai-gateway --image=<image>` and nothing else. Cloud Run
+gives the new revision every setting of the one before that the command does not name: "Subsequent revisions will also
+automatically get this configuration setting unless you make explicit updates to change it" (Google, [environment
+variables](https://cloud.google.com/run/docs/configuring/services/environment-variables)), and gcloud changes the
+invoker check only when its flag is given. So a deploy changes code and no setting: not the limits, the keys, the
+tokens or the invoker check. `tests/test_ai_gateway_deploy.py` fails when its words name more than the image. Then it
+asks `GET /version`, which answers anyone the commit the image was built of, and is red unless the new commit answers.
+
+What `ai-gateway-deploy` may do is what Google lists for deploying an image (deploying a container image, [Required
+roles](https://cloud.google.com/run/docs/deploying)), each on its one resource: Cloud Run Developer on the service
+`ai-gateway`, Artifact Registry Writer on the repository `ai-gateway`, which is the Reader the page names and the push
+besides, and Service Account User on `ai-gateway@<project>`, the identity the service runs as. Nothing on the project.
+A deploy from source would need Cloud Run Source Developer "on your project" ([deploying from
+source](https://cloud.google.com/run/docs/deploying-source-code)), which reaches every Cloud Run service, Cloud Build
+and buckets of the project, so the image is built on the runner instead. The account can still change a setting or
+delete the service by a command of its own, and it can read the settings, the tokens among them: Cloud Run Developer
+holds all three on the service. As code it deploys runs as the AI gateway, it can do all the AI gateway can.
+
+GitHub gets the account's token as the server's deploy does (README, Deploy): through the provider `estim-os-main` of
+the pool `github`, whose condition gives a token only to a push to `main` of this repository, or a start by hand on
+`main`. A run of another branch, a pull request, from a fork or not, or another event gets none. The workflow names the
+account by the Actions secret `DEPLOY_PROJECT`, which the server's deploy reads too, so it needs no secret of its own.
+Its log is public: `deploy.sh` shows nothing gcloud or docker says, as they name the project, the repository and the
+address, and says one line of its own. A red deploy opens an issue that mentions the owner. Cloud Run keeps the
+revision before when a new one does not start, so a red deploy leaves the AI gateway on the code before, unless its
+line says the new code was taken and does not answer: then Cloud Run's page of the service, **Revisions**, shows where
+the traffic goes.
+
+The one run that lets a merge deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
+as the owner of the repository, after the server's `deploy/golive.sh` has made GitHub's log-in:
 
 ```
 git clone https://github.com/<owner>/estim-os.git && cd estim-os
 GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive.sh
 ```
 
-On the live AI gateway `golive.sh` asks nothing. It makes what is missing (an API, the bucket, its rule, a right),
-deploys this folder, and adds `FILES_BUCKET`; every other setting, the caller's token and `$ESTIM_DATA/.env` stay as
-they are. Then, from where the readings run:
+On the live AI gateway `golive.sh` asks nothing. It makes what is missing (an API, the bucket, its rule, a right), sets
+back the invoker check and adds `FILES_BUCKET`; every other setting, the caller's token and `$ESTIM_DATA/.env` stay as
+they are. It makes the repository `ai-gateway` and the account, grants the account the three rights above and its
+log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so it
+is not red. Without GitHub's log-in it says so and leaves the variable unset: run it again after `deploy/golive.sh`.
+Last it puts this commit's code on the AI gateway with `deploy.sh`, as the owner. Run again, it changes nothing that is
+right. To see the AI gateway from where the readings run:
 
 ```
 . ~/estim-os-data/.env
+curl -s "$AI_GATEWAY_URL/version"; echo                                                     # the commit it runs
 curl -s -o /dev/null -w '%{http_code}\n' "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"            # 401: no token
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
   "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"                                                 # 404: the bucket answers

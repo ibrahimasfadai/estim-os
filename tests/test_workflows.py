@@ -107,7 +107,10 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # code with a token that only reads and no secret. golive runs on main and by hand only, one at a time with none
 # stopped halfway; its first job only reads the environment's rules, and its second waits in the environment golive,
 # takes what is private only from Actions secrets, and passes deploy/golive-run.sh nothing but the credentials, the
-# run's token, which only reads, the project, the host and whom the outside check mails.
+# run's token, which only reads, the project, the host and whom the outside check mails. The AI gateway's deploy runs on
+# main and by hand only, for a push that changes ai_gateway/, once the repository variable golive.sh sets is on, one
+# at a time, deploys main's newest commit, takes the project only from an Actions secret, and passes
+# ai_gateway/deploy.sh nothing but the credentials and the project.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -211,6 +214,52 @@ jobs:
         run: >-
           gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} failed"
           --body "@$OWNER The deploy of $GITHUB_SHA to the server failed: $RUN. Its log says why in one line."
+""", "ai-gateway-deploy.yml": """
+name: ai-gateway-deploy
+on:
+  push:
+    branches: [main]
+    paths: ["ai_gateway/**"]
+  workflow_dispatch:
+concurrency:
+  group: ai-gateway-deploy-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.AI_GATEWAY_DEPLOY == 'on'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
+          service_account: ai-gateway-deploy@${{ secrets.DEPLOY_PROJECT }}.iam.gserviceaccount.com
+          export_environment_variables: false
+      - run: ai_gateway/deploy.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+  tell:
+    needs: deploy
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} to the AI gateway failed"
+          --body "@$OWNER The deploy of $GITHUB_SHA to the AI gateway failed: $RUN. Its log says why in one line."
 """, "golive.yml": """
 name: golive
 on:
@@ -784,6 +833,8 @@ def test_the_issue_job_only_puts_the_text_into_the_issue(tmp_path):
 
 
 RED = {"deploy.yml": ["issue", "create", "--repo", "o/r", "--title", "The deploy of 4f0c2e1 failed", "--body"],
+       "ai-gateway-deploy.yml": ["issue", "create", "--repo", "o/r", "--title",
+                                 "The deploy of 4f0c2e1 to the AI gateway failed", "--body"],
        "nightly.yml": ["issue", "comment", "86", "--repo", "o/r", "--body"]}
 
 

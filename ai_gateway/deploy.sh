@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Puts this checkout's commit of ai_gateway/ on the live AI gateway and changes no setting (ai_gateway/README.md,
+# Deploy). It builds the image of the commit's ai_gateway/ here, pushes it to the repository ai-gateway in Artifact
+# Registry, deploys it to the service ai-gateway, and asks the AI gateway which commit answers.
+# .github/workflows/ai-gateway-deploy.yml runs it on a merge to main as the account ai-gateway-deploy, with its
+# credentials file in $CREDENTIALS; ai_gateway/golive.sh runs it as the owner who runs that. The project is $PROJECT.
+#
+# The deploy names the image and nothing else, so every setting, the limits and the tokens among them, stays as the
+# service has it. Its log is public: gcloud and docker name the project, the repository and the AI gateway's address,
+# so nothing they say is shown. Each outcome is one line of this script's, and any but the new commit answering exits
+# non-zero.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+say() { echo "deploy.sh: $*"; }
+fail() { echo "deploy.sh: $*" >&2; exit 1; }
+quiet() { "$@" >/dev/null 2>&1; }
+[ -n "${PROJECT:-}" ] || fail "no project in \$PROJECT, so nothing ran"
+REGION=${REGION:-europe-north1}
+COMMIT=$(git rev-parse HEAD)
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/ai-gateway/ai-gateway:$COMMIT
+IN=(--region="$REGION" --project="$PROJECT" --quiet)
+# docker keeps its log-in to the repository here, for this run alone.
+DOCKER_CONFIG=$(mktemp -d)
+export DOCKER_CONFIG
+trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+if [ -n "${CREDENTIALS:-}" ]; then
+  quiet gcloud auth login --cred-file="$CREDENTIALS" --quiet ||
+    fail "gcloud did not take the deploy account's credentials, so nothing ran"
+fi
+gcloud auth print-access-token 2>/dev/null |
+  quiet docker login --username=oauth2accesstoken --password-stdin "https://$REGION-docker.pkg.dev" ||
+  fail "Google gave no token, or Artifact Registry did not take it, so nothing ran"
+# The commit's own files, so a change in the checkout that is not committed never reaches the AI gateway.
+git archive --format=tar "$COMMIT:ai_gateway" |
+  quiet docker build --platform=linux/amd64 --build-arg="COMMIT=$COMMIT" --tag="$IMAGE" - ||
+  fail "docker did not build the image of ai_gateway/ at $COMMIT, so nothing ran"
+quiet docker push "$IMAGE" || fail "docker did not push the image to the repository ai-gateway, so nothing ran"
+quiet gcloud run deploy ai-gateway --image="$IMAGE" "${IN[@]}" ||
+  fail "Cloud Run did not take the image, so the AI gateway runs as it did: Cloud Run, ai-gateway, Revisions says why"
+URL=$(gcloud run services describe ai-gateway --format='value(status.url)' "${IN[@]}" 2>/dev/null) ||
+  fail "Cloud Run took the image but gave no address of the AI gateway to ask"
+answer=$(curl -sS --fail --max-time 30 "$URL/version" 2>/dev/null) ||
+  fail "Cloud Run took the image, but the AI gateway did not answer /version"
+if [ "$answer" != "$COMMIT" ]; then
+  [[ $answer =~ ^[0-9a-f]{40}$ ]] || answer="no commit"
+  fail "Cloud Run took the image, but the AI gateway answers with $answer, not $COMMIT: Cloud Run, ai-gateway," \
+    "Revisions shows where its traffic goes"
+fi
+say "$COMMIT answers on the AI gateway."

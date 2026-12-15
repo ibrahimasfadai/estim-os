@@ -969,6 +969,15 @@ def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_fails(tmp_path):
     assert not summary.exists() and "## Planted faults" not in done.stdout
 
 
+def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_times_no_test(tmp_path):
+    """The head's test file raises at import, so mutmut's stats run collects and times no test, and mutmut exits: the
+    job is red with no list, not a list of the changed functions as if no test ran them."""
+    done, summary = pull(tmp_path, {"pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+                                    "tests/test_grade.py": 'raise RuntimeError("this file cannot be collected")\n'})
+    assert done.returncode != 0 and "failed to collect stats" in done.stdout, done.stdout + done.stderr
+    assert not summary.exists() and "## Planted faults" not in done.stdout
+
+
 def test_the_faults_job_is_red_when_mutmut_left_a_fault_it_planted_unrun(tmp_path, monkeypatch, capsys):
     """mutmut returns on Ctrl-C, as when a step's time runs out, with the faults it has not run yet not checked."""
     monkeypatch.chdir(tmp_path)

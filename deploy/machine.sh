@@ -202,7 +202,7 @@ if [ ! -e "$RELEASE/.built" ]; then
     VITE_ESTIM_API=/ bun run build >/dev/null)
   rm -rf "$RELEASE/app/node_modules"
   chmod -R go-w "$RELEASE"    # whatever the folder above or a package's own modes would let others write
-  touch "$RELEASE/.built"
+  install -m 644 /dev/null "$RELEASE/.built"    # its own mode, as a default ACL on the folder above outweighs umask
 fi
 if [ -n "$REHEARSE" ] && [ -z "$(ls -A "$DATA/runs")" ]; then
   runuser -u estim -- cp -r "$RELEASE/app/e2e-live/runs/." "$DATA/runs/"

@@ -269,33 +269,42 @@ def label_index(labels) -> dict:
 OVERLAP_TOL = 0.002   # a place lands within this share of the larger page's long side: twice the index's rounding
 
 
-def _land(a, b, t, tol):
-    """(i, j) for each place a[i] that, moved by t, lands within tol on a place b[j] of its label, each b[j] once."""
-    free = {}
-    for j, (lab, x, y, _) in enumerate(b):
-        free.setdefault(lab, []).append((x, y, j))
-    pairs = []
+def _land(a, b, cells, t, lo, hi, tol):
+    """(i, j) for each place a[i] that, moved by t, stands in the box lo, hi and lands within tol on the nearest place
+    b[j] of its label not taken, as cells holds b by label and square of side tol; None as soon as one of them lands
+    on nothing. A place outside the box lands on nothing."""
+    taken, pairs = set(), []
     for i, (lab, x, y, _) in enumerate(a):
-        near = [(max(abs(x + t[0] - bx), abs(y + t[1] - by)), k) for k, (bx, by, _) in enumerate(free.get(lab, []))]
-        if near and (best := min(near))[0] <= tol:
-            pairs.append((i, free[lab].pop(best[1])[2]))
+        x, y = x + t[0], y + t[1]
+        if not (lo[0] <= x <= hi[0] and lo[1] <= y <= hi[1]):
+            continue
+        near = [(max(abs(x - b[j][1]), abs(y - b[j][2])), j) for di in (-1, 0, 1) for dj in (-1, 0, 1)
+                for j in cells.get((lab, x // tol + di, y // tol + dj), ()) if j not in taken]
+        if not near or (best := min(near))[0] > tol:
+            return None
+        taken.add(best[1])
+        pairs.append((i, best[1]))
     return pairs
 
 
 def _shared(a, b, tol):
-    """The pairs of places of a and b that stand on both where the pages overlap, by the rules of overlaps, or []."""
-    in_b = {}
-    for lab, x, y, _ in b:
+    """The pairs of places of a and b that stand on both where the pages overlap, by the rules of overlaps, or []. A
+    label printed n times on both pages gives n * n moves, so a move is left at the first place in the area both pages
+    then cover that lands on nothing, and a place looks for its partner only next to where it lands."""
+    in_b, cells = {}, {}
+    for j, (lab, x, y, _) in enumerate(b):
         in_b.setdefault(lab, []).append((x, y))
+        cells.setdefault((lab, x // tol, y // tol), []).append(j)
     moves = ((bx - x, by - y) for lab, x, y, _ in a for bx, by in in_b.get(lab, ()))
+    ends = [[f(v[k] for v in vs) for k in (1, 2)] for vs in (a, b) for f in (min, max)]   # a's box, then b's
     for t in (t for t in moves if max(map(abs, t)) > tol):
-        pairs = _land(a, b, t, tol)
-        moved, here = [(x + t[0], y + t[1]) for _, x, y, _ in a], [(x, y) for _, x, y, _ in b]
-        lo = [max(min(v[k] for v in moved), min(v[k] for v in here)) - tol for k in (0, 1)]
-        hi = [min(max(v[k] for v in moved), max(v[k] for v in here)) + tol for k in (0, 1)]
-        inside = [{i for i, v in enumerate(vs) if all(lo[k] <= v[k] <= hi[k] for k in (0, 1))} for vs in (moved, here)]
-        landed = [{i for i, _ in pairs}, {j for _, j in pairs}]
-        if len({a[i][0] for i in landed[0]}) >= 2 and inside == landed and len(pairs) < max(len(a), len(b)):
+        # the area both pages cover: the box of a's places moved, cut by b's, grown by tol
+        lo = [max(ends[0][k] + t[k], ends[2][k]) - tol for k in (0, 1)]
+        hi = [min(ends[1][k] + t[k], ends[3][k]) + tol for k in (0, 1)]
+        pairs = _land(a, b, cells, t, lo, hi, tol)   # None where a place of a there lands on nothing
+        if pairs is None or len({a[i][0] for i, _ in pairs}) < 2 or len(pairs) >= max(len(a), len(b)):
+            continue
+        if len(pairs) == sum(lo[0] <= x <= hi[0] and lo[1] <= y <= hi[1] for _, x, y, _ in b):   # and each of b's
             return pairs
     return []
 

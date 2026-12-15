@@ -2,7 +2,9 @@
 both counts the places they share once. On invented label lists of two A1 sheets of one house: the first prints a
 luminaire LA1 and its sensor SR1 at its right edge, the second prints them at its left edge, and each has rooms of its
 own. Both print a row of three LB2, so the move that lands the most places maps one row on the other."""
+import random
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -108,6 +110,24 @@ def test_sheets_of_two_shapes_at_one_scale_overlap_in_points_within_the_larger_s
     a1, long = {**FIRST, "LM3": [[84.05, 31.2]]}, {**second, "LM3": [[18.4, round(39.2 * A1[1] / LONG[1] + 0.5, 1)]]}
     assert pages(a1, long, sizes={2: LONG}) == over(2, 1, {**shared, "LM3": long["LM3"]})
     assert pages(long, a1, sizes={1: LONG}) == over(2, 1, {lab: [a1[lab][-1]] for lab in ("LA1", "SR1", "LM3")})
+
+
+def test_two_large_parts_of_one_floor_are_found_in_a_bounded_time():
+    """A floor of 28 x 6 luminaires LA1 and 7 x 2 sensors SR1, their places jittered on the index's 0.1 % grid, on two
+    A1 sheets that share all of it but three columns at each end: 162 places on each. A move is left at the first place
+    in the shared area that lands on nothing, and a place looks for its partner only next to where it lands: 0.02 s
+    here, where landing every place of every move against every place of its label took 12 s."""
+    rng = random.Random(13)
+    floor = {"LA1": [[round(2 + 4 * i + rng.randrange(5) / 10, 1), round(5 + 8 * j + rng.randrange(5) / 10, 1)]
+                     for i in range(28) for j in range(6)],
+             "SR1": [[round(4 + 16 * i + rng.randrange(5) / 10, 1), round(9 + 24 * j + rng.randrange(5) / 10, 1)]
+                     for i in range(7) for j in range(2)]}
+    first = {lab: [p for p in at if p[0] < 100] for lab, at in floor.items()}
+    second = {lab: [[round(x - 12, 1), y] for x, y in at if x >= 12] for lab, at in floor.items()}
+    t0 = time.perf_counter()
+    found = pages(first, second)
+    assert time.perf_counter() - t0 < 3
+    assert found == over(2, 1, {lab: [p for p in at if p[0] < 88] for lab, at in second.items()})
 
 
 OVERLAP = over(2, 1, SHARED)

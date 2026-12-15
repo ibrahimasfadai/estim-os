@@ -121,8 +121,8 @@ def test_a_second_run_asks_again_only_when_what_is_sent_changed(tmp_path):
     key = {"rows": [{**KEY["rows"][0], "what": "Laddbox 22 kW"}, *KEY["rows"][1:]]}
     assert label(tmp_path, [printed(B), printed(A)], key=key).returncode == 0
     assert json.loads(labels(tmp_path).read_text())["trials"] == [B, A]
-    card = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 2, "offer counts off": 0}}, "--check",
-                     key=key)
+    card = scorecard(tmp_path, {"brf-test": {**BASE, "offer rows missing": 2, "offer counts off": 0,
+                                             "offer counts above a minimum": 0}}, "--check", key=key)
     assert card.returncode == 0, card.stdout + card.stderr
 
 

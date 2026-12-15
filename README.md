@@ -251,7 +251,10 @@ Cloud Logging, the log `golive` (Logs Explorer, `logName="projects/<project>/log
 see the project read, and the run's log says one line of its own. It reads the Actions secrets `DEPLOY_PROJECT` and
 `PROBE_HOST`, and in the environment `GOLIVE_PROVIDER`, `GOLIVE_ACCOUNT` and `ALERT_EMAIL`, and stops at once, having
 changed nothing, when one is empty. It asks GitHub's API with the run's own token, which only reads, as GitHub answers a
-runner's address 60 calls an hour without one. A run approved after `main` moved on changes nothing and says to start it
+runner's address 60 calls an hour without one. When Google gives the run no token for `estim-golive`, it says so in its
+own line and runs nothing; look then at the provider's condition, its grant to the job's subject and the two secrets of
+the environment. The key a runner makes to reach the machine ends on `estim-golive` after an hour, as the deploy's does;
+the owner's key in Cloud Shell keeps no end. A run approved after `main` moved on changes nothing and says to start it
 again, as the script puts its commit on the server. While a reading runs, its last step changes nothing on the server
 and the run is red; its steps in Google are done, so start it again once the reading has ended. One runs at a time. Like
 a run in Cloud Shell, it does not wait for a deploy that runs at the same time.

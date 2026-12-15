@@ -24,6 +24,11 @@ MAIN=${MAIN%%$'\t'*}
   fail "main is at $MAIN now, after $COMMIT, so nothing ran. Start this workflow again: Actions, golive, Run workflow."
 quiet gcloud auth login --cred-file="${CREDENTIALS:-}" --quiet ||
   fail "gcloud did not take the account's credentials, so nothing ran"
+# The login asks Google nothing; the first call that needs the account would, and a refusal there reads as
+# golive.sh's own failure and keeps Cloud Logging from it. So the account's token is asked for once, and kept nowhere.
+quiet gcloud auth print-access-token ||
+  fail "Google gave this run no token for estim-golive, so nothing ran. Look at the condition of the provider golive and" \
+    "its grant to the job's subject (README, Deploy), and at the environment's secrets GOLIVE_PROVIDER and GOLIVE_ACCOUNT."
 
 said=$(mktemp)
 trap 'rm -f "$said"' EXIT

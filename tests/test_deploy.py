@@ -334,7 +334,8 @@ QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - 
 def clone(tmp_path_factory) -> tuple[Path, Path]:
     """A clean clone of golive.sh and golive-run.sh whose commit is on its https origin, and a folder first on the PATH
     with the stand-ins of gcloud and curl, a git whose fetch reaches nothing, as origin/main is set by hand, and whose
-    ls-remote says main is at $MAIN_AT, else at the clone's commit, and a sleep that waits not."""
+    ls-remote says main is at $MAIN_AT, else at the clone's commit, and fails when $MAIN_AT is unreachable, and a sleep
+    that waits not."""
     tmp = tmp_path_factory.mktemp("golive")
     repo, bin_ = tmp / "estim-os", tmp / "bin"
     (repo / "deploy").mkdir(parents=True)
@@ -350,7 +351,9 @@ def clone(tmp_path_factory) -> tuple[Path, Path]:
     standin = shlex.quote(str(ROOT / "tests" / "standin_gcloud.py"))
     for name, body in [("gcloud", f'exec {shlex.quote(sys.executable)} -I {standin} "$@"'),
                        ("curl", f'exec {shlex.quote(sys.executable)} -I {standin} curl "$@"'),
-                       ("git", f'[ "$1" = fetch ] && exit 0\n[ "$1" = ls-remote ] && printf "%s\\trefs/heads/main\\n" '
+                       ("git", f'[ "$1" = fetch ] && exit 0\n'
+                               f'[ "$1" = ls-remote ] && [ "${{MAIN_AT:-}}" = unreachable ] && exit 128\n'
+                               f'[ "$1" = ls-remote ] && printf "%s\\trefs/heads/main\\n" '
                                f'"${{MAIN_AT:-$({shlex.quote(git)} rev-parse HEAD)}}" && exit 0\n'
                                f'exec {shlex.quote(git)} "$@"'), ("sleep", "exit 0")]:
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
@@ -650,6 +653,16 @@ def test_a_new_project_gets_estim_golive_for_one_subject_in_a_pool_of_its_own_an
                              "--attribute-condition": run_condition(str(REPOSITORY), "example/estim-os"),
                              "--project": "PROJECT", "--quiet": ""}
     assert shown(run, calls) == []
+
+
+def test_a_repository_whose_runs_name_themselves_otherwise_stops_the_run_before_anything_is_made(clone, tmp_path):
+    """The one grant to estim-golive names the subject in GitHub's default form; a repository whose runs name themselves
+    otherwise would never match it, so the run says why and asks Google nothing."""
+    run, calls, project = golive(clone, tmp_path / "run", NEW | {"subject": "custom"})
+    assert run.returncode == 1
+    assert run.stderr == ("golive.sh: the runs of example/estim-os name themselves otherwise than by GitHub's default: "
+                          "\n")
+    assert {c[0] for c in calls} == {"curl"} and project == NEW | {"subject": "custom"}
 
 
 def job(file: str, ref: str = "refs/heads/main", event: str = "workflow_dispatch", environment: str = "",
@@ -1012,7 +1025,8 @@ def from_github(clone: tuple[Path, Path], here: Path, project: dict,
     (here / "gha-creds-1.json").write_text(CREDENTIALS)
     env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(here), "STANDIN": str(here), "STANDIN_PROJECT": MARK,
            "CREDENTIALS": str(here / "gha-creds-1.json"), "DEPLOY_PROJECT": MARK, "PROBE_HOST": HOST_MARK,
-           "ALERT_EMAIL": EMAIL_MARK, "GITHUB_RUN_ID": "4242", "GH_TOKEN": RUN_TOKEN, **settings}
+           "ALERT_EMAIL": EMAIL_MARK, "GITHUB_RUN_ID": "4242", "GITHUB_ACTIONS": "true", "GH_TOKEN": RUN_TOKEN,
+           **settings}
     run = subprocess.run([*SHELL, step], cwd=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
     noted = here / "calls.jsonl"
     calls = [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
@@ -1031,7 +1045,11 @@ def test_golive_yml_runs_golive_sh_whose_words_go_to_cloud_logging_and_says_one_
                           "runs on the server. What it said is in Cloud Logging of the project, the log golive.\n")
     assert run.stderr == ""
     assert [s for s in PRIVATE if s in run.stdout + run.stderr] == []
-    assert calls[0] == ["auth", "login", f"--cred-file={tmp_path}/run/gha-creds-1.json", "--quiet"]
+    assert calls[:2] == [["auth", "login", f"--cred-file={tmp_path}/run/gha-creds-1.json", "--quiet"],
+                         ["auth", "print-access-token"]]
+    # The runner's key pair is new each run: what it leaves on estim-golive ends, as the deploy's does.
+    reached = [c for c in calls if c[:2] in (["compute", "ssh"], ["compute", "scp"])]
+    assert reached and all("--ssh-key-expire-after=1h" in c for c in reached)
     [kept] = [c for c in calls if c[:2] == ["logging", "write"]]
     assert kept[2] == "golive" and kept[4:] == ["--severity=NOTICE", f"--project={MARK}", "--quiet"]
     assert kept[3].startswith(f"Run 4242 of {head(clone)}, exit 0:\n1/12 ")
@@ -1046,35 +1064,45 @@ READING = ("a reading runs on the server, so golive.sh's last step changed nothi
            "Cloud Logging of the project, the log golive.")
 NO_ANSWER = ("golive.sh stopped before its first step (exit 1). The steps before it are done and stay, and a run again "
              "changes nothing that is right. What it said is in Cloud Logging of the project, the log golive.")
+NO_TOKEN = ("Google gave this run no token for estim-golive, so nothing ran. Look at the condition of the provider "
+            "golive and its grant to the job's subject (README, Deploy), and at the environment's secrets "
+            "GOLIVE_PROVIDER and GOLIVE_ACCOUNT.")
 UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs on the server. Cloud Logging did not "
         "take what it said, so that is lost; run it again to see it.")
 
 
-@pytest.mark.parametrize(("start", "settings", "said", "ran"), [
+REFUSED = (f"ERROR: (gcloud.auth.print-access-token) ('Unable to acquire impersonated credentials', 'Permission "
+           f"iam.serviceAccounts.getAccessToken denied on estim-golive@{MARK}.iam.gserviceaccount.com')")
+
+
+@pytest.mark.parametrize(("start", "settings", "said", "kept"), [
     (SECRETS | {"refuse": f"ERROR: (gcloud.compute.instances.create) Quota 'CPUS' exceeded in projects/{MARK}"}, {},
-     STOPPED, True),
-    (SECRETS | {"reading": True}, {}, READING, True),
-    (SECRETS, {"GH_TOKEN": ""}, NO_ANSWER, True),
-    (SECRETS | {"logging": f"ERROR: (gcloud.logging.write) PERMISSION_DENIED on projects/{MARK}"}, {}, UNKEPT, True),
-    (SECRETS, {"ALERT_EMAIL": ""}, "the Actions secret ALERT_EMAIL is empty or not set, so nothing ran", False),
-    (SECRETS, {"PROBE_HOST": ""}, "the Actions secret PROBE_HOST is empty or not set, so nothing ran", False),
-    (SECRETS, {"DEPLOY_PROJECT": ""}, "the Actions secret DEPLOY_PROJECT is empty or not set, so nothing ran", False),
+     STOPPED, "ERROR"),
+    (SECRETS | {"reading": True}, {}, READING, "ERROR"),
+    (SECRETS, {"GH_TOKEN": ""}, NO_ANSWER, "ERROR"),
+    (SECRETS | {"logging": f"ERROR: (gcloud.logging.write) PERMISSION_DENIED on projects/{MARK}"}, {}, UNKEPT,
+     "NOTICE"),
+    (SECRETS, {"ALERT_EMAIL": ""}, "the Actions secret ALERT_EMAIL is empty or not set, so nothing ran", None),
+    (SECRETS, {"PROBE_HOST": ""}, "the Actions secret PROBE_HOST is empty or not set, so nothing ran", None),
+    (SECRETS, {"DEPLOY_PROJECT": ""}, "the Actions secret DEPLOY_PROJECT is empty or not set, so nothing ran", None),
     (SECRETS, {"MAIN_AT": "f" * 40}, f"main is at {'f' * 40} now, after {{head}}, so nothing ran. Start this workflow "
-     "again: Actions, golive, Run workflow.", False),
+     "again: Actions, golive, Run workflow.", None),
+    (SECRETS, {"MAIN_AT": "unreachable"}, "GitHub did not say which commit main is at, so nothing ran", None),
     (SECRETS, {"CREDENTIALS": "/nonexistent/gha-creds-1.json"},
-     "gcloud did not take the account's credentials, so nothing ran", False),
+     "gcloud did not take the account's credentials, so nothing ran", None),
+    (SECRETS | {"unbound": REFUSED}, {}, NO_TOKEN, None),
 ], ids=["a-step-fails", "a-reading-runs", "no-token-for-githubs-api", "no-log", "no-alert-email", "no-host",
-        "no-project", "main-moved-on", "no-credentials"])
+        "no-project", "main-moved-on", "github-says-nothing-of-main", "no-credentials", "google-gives-no-token"])
 def test_a_run_from_github_that_does_not_end_is_red_and_says_why_in_one_line_with_nothing_private(
-        clone, tmp_path, start, settings, said, ran):
+        clone, tmp_path, start, settings, said, kept):
+    """kept: the severity golive.sh's words went to Cloud Logging at, or None when golive.sh did not run."""
     run, calls, project = from_github(clone, tmp_path / "run", start, **settings)
     assert run.returncode == 1
     assert run.stdout == ""
     assert run.stderr == f"golive-run.sh: {said.format(head=head(clone))}\n"
     assert [s for s in PRIVATE if s in run.stdout + run.stderr] == []
-    assert any(c[:2] == ["logging", "write"] for c in calls) is ran
-    assert ran or (calls in ([], [["auth", "login", "--cred-file=/nonexistent/gha-creds-1.json", "--quiet"]])
-                   and project == start)
+    assert [c[4] for c in calls if c[:2] == ["logging", "write"]] == ([f"--severity={kept}"] if kept else [])
+    assert kept or ({c[1] for c in calls} <= {"login", "print-access-token"} and project == start)
 
 
 REAL_GCLOUD = shutil.which("gcloud")

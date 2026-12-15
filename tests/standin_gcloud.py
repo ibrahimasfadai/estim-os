@@ -36,6 +36,9 @@ reading   true while a reading runs on the machine, so deploy/machine.sh there e
 logging   an error every write to Cloud Logging fails with (optional)
 limited   a token of GitHub's: its API then answers only a call with it, as it does an address over its limit for
           calls without one (optional)
+subject   "custom" when the repository's runs name themselves to Google otherwise than by GitHub's default (optional)
+unbound   an error every call but the log-in fails with, as when Google gives the account signed in no token
+          (optional)
 watch     Cloud Monitoring: {"checks": [uptime check], "channels": [notification channel], "policies": [alerting
           policy]}, each as gcloud's flags or the policy's JSON gave it, with the name Google gives it"""
 import json
@@ -95,6 +98,8 @@ def github(url: str, project: dict, sent: dict[str, str]) -> int:
         return 22
     if url == repository:
         print(json.dumps({"id": project["github"], "full_name": "example/estim-os", "private": False}))
+    elif project.get("subject") == "custom":
+        print(json.dumps({"use_default": False, "include_claim_keys": ["repo", "context", "job_workflow_ref"]}))
     else:
         print(json.dumps({"use_default": True, "use_immutable_subject": True,
                           "sub_claim_prefix": f"repo:example@{OWNER}/estim-os@{project['github']}"}))
@@ -267,6 +272,8 @@ def main(args: list[str]) -> int:
     project = json.loads(path.read_text())
     if args[:1] == ["curl"]:
         return curl(args[1:], project, path)
+    if project.get("unbound") and args[:2] != ["auth", "login"]:
+        return fail(project["unbound"])
     words = [a for a in args if not a.startswith("--")]
     opts = pairs([a.removeprefix("--") for a in args if a.startswith("--")])
     zone = opts.get("zone", "")

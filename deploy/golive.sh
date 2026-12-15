@@ -314,7 +314,10 @@ if [ -z "$ZONE" ]; then
   [ -n "$ZONE" ] || die "no zone it may go to (${USED:-${ZONES[*]}}) has a $MACHINE to give now; run it again later"
 fi
 quiet gcloud compute disks add-labels estim-data --zone="$ZONE" --labels=estim=data "${P[@]}"
-SSH=(--zone="$ZONE" --tunnel-through-iap "${P[@]}")
+# A runner of GitHub makes a key pair of its own each run, which would stay on estim-golive for good: there it ends
+# after an hour, as the deploy's does. The owner's key in Cloud Shell stays between runs and keeps no end, as gcloud
+# would give the one key already there that end on each run.
+SSH=(--zone="$ZONE" --tunnel-through-iap ${GITHUB_ACTIONS:+--ssh-key-expire-after=1h} "${P[@]}")
 
 echo "10/12 The deploy from GitHub: the account $DEPLOY,"
 echo "      which a run of GitHub Actions gets only on main of $GITHUB (id $REPO_ID), for a push or a"

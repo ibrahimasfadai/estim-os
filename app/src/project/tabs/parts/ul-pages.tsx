@@ -1,13 +1,13 @@
-// Owner: U3. Underlag on a result whose pages code counted (truth.ts hasCoverage): the files that could not be read,
-// then every document page by page with what the page gave and the requirements on it that no post takes, and the
-// estimator's reports of what is missing.
+// Owner: U3. Underlag on a result whose pages code counted (truth.ts hasCoverage): the files that could not be read and
+// those whose drawing pages were read from the picture, then every document page by page with what the page gave and
+// the requirements on it that no post takes, and the estimator's reports of what is missing.
 import { useMemo, useState } from 'react'
 import type { Doc, Krav, PageInfo, ProjectBundle, Ref } from '../../../types/bundle'
 import { useProject } from '../../context'
 import { reportMissing, type Missing } from '../../../state/store'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { kravKey, machineRead, unreadFiles } from '../../../lib/truth'
-import { fileRows } from '../../../app/reading'
+import { fileRows, type FileRow } from '../../../app/reading'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 const GRID = '52px minmax(0,1fr) 120px 170px'
@@ -35,7 +35,7 @@ export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string,
 
 export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void }) {
   const { id, files, st, doc } = useProject()
-  const unread = fileRows(unreadFiles(files)), groups = b.unrendered ?? []
+  const unread = fileRows(unreadFiles(files)), pictures = fileRows((files ?? []).filter((f) => f.ocr_drawings)), groups = b.unrendered ?? []
   const nUnread = unread.length + groups.reduce((a, u) => a + u.files, 0)
   const reports = Object.entries(st.missing ?? {})
   // a requirement row signed "Stämmer inte" on Leveranskrav says what is missing too
@@ -66,12 +66,7 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
 
       {nUnread > 0 && <div id="ul-unread" style={{ scrollMarginTop: 16 }}>
         <SubHead title="Filer som inte kunde läsas" count={plural(nUnread, 'fil', 'filer')} />
-        {unread.map((r) => (
-          <div key={r.name} data-testid="ul-unread-file" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.4fr)', gap: 14, alignItems: 'baseline', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
-            <span style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{r.name}</span>
-            <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'baseline', fontSize: 13, lineHeight: 1.45 }}><StatusGlyph kind="x" />{r.text}</span>
-          </div>
-        ))}
+        {unread.map((r) => <FileAsk key={r.name} r={r} glyph="x" testid="ul-unread-file" />)}
         {groups.map((u, i) => (
           <div key={i} data-testid="ul-unread-row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 120px minmax(0,2fr)', gap: 14, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
             <span style={{ fontSize: 14 }}>{u.label}</span>
@@ -79,6 +74,10 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
             <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'center', fontSize: 13 }}><StatusGlyph kind="ring" />{u.note}</span>
           </div>
         ))}
+      </div>}
+      {pictures.length > 0 && <div id="ul-pictures" style={{ scrollMarginTop: 16 }}>
+        <SubHead title="Ritningar med texten som bild" count={plural(pictures.length, 'fil', 'filer')} />
+        {pictures.map((r) => <FileAsk key={r.name} r={r} glyph="half" testid="ul-picture-file" />)}
       </div>}
 
       <div style={{ ...row, padding: '22px 18px 10px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)' }}>
@@ -177,6 +176,16 @@ function MissingForm({ at, onSave, onCancel }: { at: At; onSave: (m: Missing) =>
         <button className="btn" type="button" onClick={onCancel} style={{ height: 36, fontSize: 13.5 }}>Avbryt</button>
       </span>
     </form>
+  )
+}
+
+/** A file of the file check and what to do about it. */
+function FileAsk({ r, glyph, testid }: { r: FileRow; glyph: 'x' | 'half'; testid: string }) {
+  return (
+    <div data-testid={testid} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.4fr)', gap: 14, alignItems: 'baseline', padding: '12px 18px', borderBottom: '1px solid var(--row)' }}>
+      <span style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{r.name}</span>
+      <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 8, alignItems: 'baseline', fontSize: 13, lineHeight: 1.45 }}><StatusGlyph kind={glyph} />{r.text}</span>
+    </div>
   )
 }
 

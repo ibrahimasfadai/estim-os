@@ -2,7 +2,7 @@
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void }
 import type { Doc, Post, Ref } from '../types/bundle'
-import { drawingCount, type LabelIndex, type Overlaps } from './marks'
+import { drawingCount, noCountWhy, type LabelIndex, type Overlaps } from './marks'
 
 const at = (n: number) => Array.from({ length: n }, (_, i) => [10 + i, 20] as [number, number])
 // D4 pages 1 and 2 are two parts of one floor: A1 at [90, 20] on page 1 is A1 at [10, 30] on page 2
@@ -47,6 +47,13 @@ test('code has no count on a sheet without labels, or where no quote is one labe
     code: null, sheets: [['D2', 1, 'A1 4', false], ['D2', 2, '', false]],
   })
   expect(count({ d: 'D2', p: 2, q: 'toString' })).toEqual({ code: null, sheets: [['D2', 2, '', false]] })
+})
+
+test('a sheet read from the picture is why code has no count only when code found no label on it', () => {
+  const [bare] = drawingCount(post({ d: 'D2', p: 3, q: 'PLAN 3' }), INDEX, DOCS, OVERLAPS)!.sheets
+  const [labelled] = drawingCount(post({ d: 'D2', p: 2, q: 'A1 A2' }), INDEX, DOCS, OVERLAPS)!.sheets
+  expect([noCountWhy(bare, true), noCountWhy(bare, false)]).toEqual(['bladets text är en bild', 'bladet har inga etiketter som text'])
+  expect([noCountWhy(labelled, true), noCountWhy(labelled, false)]).toEqual(['citatet är inte en enda etikett', 'citatet är inte en enda etikett'])
 })
 
 test('a quote of several labels names those of them that another quote of the line names alone', () => {

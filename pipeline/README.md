@@ -183,14 +183,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
    and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
-   post's row. A product at `R` becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of
-   the reading's own tables at `R` that prints a number, stay `R` only when code's count of the labels their own refs
-   name is the product's quantity or one of the row's numbers. `B` is left alone. The hours are counted after. A count
-   taken from a drawing, one with a number that quotes a drawing page and whose `src` did not check, is a guide count
-   when its `guide` checked, and so is each post it names; its mark stays. On the school the frame description says the
-   plans are a guide and the contractor verifies and adapts, and the sensor counts read as counted. Such a count can
-   move either way, so the app shows it and its posts as `ca`, and a click shows the tender's line. Nothing here fails a
-   run.
+   post's row. A post where code gets another number also gets a flag of kind `motstrid`, `count-<nr>`, that names it
+   and both counts and carries its `qtyRefs`: it says that the two differ, not which is right. A product at `R`
+   becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of the reading's own tables at
+   `R` that prints a number, stay `R` only when code's count of the labels their own refs name is the product's quantity
+   or one of the row's numbers. `B` is left alone. The hours are counted after. A count taken from a drawing, one with a
+   number that quotes a drawing page and whose `src` did not check, is a guide count when its `guide` checked, and so is
+   each post it names; its mark stays. On the school the frame description says the plans are a guide and the contractor
+   verifies and adapts, and the sensor counts read as counted. Such a count can move either way, so the app shows it and
+   its posts as `ca`, and a click shows the tender's line. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -198,7 +199,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
 | `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons) |
-| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte) and, when unread, `why` and `reason` |
+| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, and `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |

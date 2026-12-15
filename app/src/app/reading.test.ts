@@ -132,6 +132,17 @@ test('the file check names each file, a copy by the file it repeats, and a file 
   expect(filesLine(FILES)).toBe('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
 })
 
+test('a file whose drawing pages were read from the picture says how many and what to ask the client for, after a file not read', () => {
+  const rows = fileRows([{ name: 'A.pdf', bytes: 9, kind: 'pdf', pages: 2 }, { name: 'Plan.pdf', bytes: 9, kind: 'pdf', pages: 4, ocr_drawings: 3 },
+    { name: 'Skiss.png', bytes: 9, kind: 'image', pages: 1, ocr_drawings: 1 }, { name: 'Plan.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }])
+  expect(rows.map((r) => [r.name, r.text])).toEqual([
+    ['Plan.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.'],
+    ['Plan.pdf', 'PDF · 4 sidor. 3 ritningssidor har texten som bild. Be beställaren om dem som PDF med text.'],
+    ['Skiss.png', 'Bild. 1 ritningssida har texten som bild. Be beställaren om den som PDF med text.'],
+    ['A.pdf', 'PDF · 2 sidor'],
+  ])
+})
+
 test('a file in a folder keeps its own name apart from its folder, so two in the same folder read apart', () => {
   const rows = fileRows([{ name: '07 Övriga Handlingar/7 Relation/A-40.1-012.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
     { name: '07 Övriga Handlingar/7 Relation/V57_p12.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }, { name: 'Beskrivning.pdf', bytes: 9, kind: 'pdf', pages: 1 }])

@@ -134,6 +134,10 @@ describe('Anbud', () => {
     const flags = [flag('F1', 'saknas', 'Förbehåll: ritning saknas'), flag('F2', 'motstrid', 'Vi förutsätter 11 kW'), flag('F3', 'notering', 'Fråga beställaren om skyltning?')]
     expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: ['f:F1', 'f:F2'], forbehall: ['f:F3'] })
   })
+  test('code\'s count beside the reading\'s is no question for the client: the estimator settles it on the drawing', () => {
+    const flags = [flag('count-4.12', 'motstrid', '4.12 Armatur: koden räknar 5, läsningen har 6 st'), flag('F2', 'motstrid', 'Två typer')]
+    expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: ['f:F2'], forbehall: [] })
+  })
   test('a requirement is a question when it reads as one, with a linked post', () => {
     const k = (id: string, status: Krav['status'], posts?: string[]): Krav => ({ ...krav(status, posts), id })
     const b = { flags: [], krav: [k('K1', 'fraga', ['1.1']), k('K2', 'fraga'), k('K3', 'kalkyl', ['1.1']), k('K4', 'info')] }

@@ -1,7 +1,7 @@
 // A line counted from a drawing: a mark on every label code counts for it, the sum per sheet, and code's count beside
 // the reading's. The run in runs/kv-lyktan is invented: one drawing of three sheets. Post 1.1, 8 st, quotes label A1 on
 // sheets 1 (4 printed) and 2 (3 printed); post 1.2, 2 st, quotes A2 (2 printed); post 1.3 quotes only the title of
-// sheet 3, whose symbols carry no text. Check marks 1.1 and 1.3 assumed.
+// sheet 3, whose symbols carry no text. Check marks 1.1 and 1.3 assumed, and flags 1.1 as a conflict.
 import { test, expect } from '@playwright/test'
 
 const P = '/p/kv-lyktan'
@@ -44,4 +44,18 @@ test('a line where code counts another number shows code\'s number in its row', 
   await expect(page.getByTestId('drawn-1.1')).toHaveText('ritningen 7')
   await expect(page.getByTestId('drawn-1.2')).toHaveCount(0)
   await expect(page.getByTestId('drawn-1.3')).toHaveCount(0)
+})
+
+test('a line where code counts another number is a conflict that names both counts, and no question for the client', async ({ page }) => {
+  const title = '1.1 Armatur A1, infälld LED: koden räknar 7, läsningen har 8 st'
+  await page.goto(`${P}/oversikt`)
+  await page.getByRole('region', { name: 'Underlaget' }).getByText('1 uppgift går isär', { exact: true }).click()
+  const flag = page.getByTestId('flag-count-1.1')
+  await expect(flag).toContainText(title)
+  await expect(flag).toContainText('Påverkar 1 post')
+  await flag.click()
+  await expect(page.getByTestId('kallpanel')).toContainText(title)
+  await page.goto(`${P}/anbud`)
+  await expect(page.getByText('Läsningen gav inga frågor till beställaren.')).toBeVisible()
+  await expect(page.getByText(title)).toHaveCount(0)
 })

@@ -187,6 +187,9 @@ part in the hook. It does not catch:
 - `gh` inside `$(...)` or backticks within a word
 - the script of `bash -lc`, `bash -ec` or `/bin/bash -c`
 - a file that the command names outside `bash -c` or `eval` and posts inside it
+- a flag between the group and the verb, as `gh issue -R o/r comment`
+- a `cd` that ends with `&`, which the hook follows though the shell does not
+- a shell that reads its script from a heredoc, a here-string or a pipe
 
 The writing check by hand, and the questions a fresh reader of the road issue answers:
 

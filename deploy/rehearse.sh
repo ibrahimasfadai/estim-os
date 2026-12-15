@@ -65,6 +65,10 @@ unanswered() {
   awk 'NR > 1 && code != 401 { gap += $1 - at } { at = $1; code = $2 } END { printf "%.0f", gap }' "$JAR/probe"
 }
 links() { echo "$(readlink "$CODE/current") $(readlink "$CODE/previous" || true)"; }    # the version and the one before
+mark() {  # the cursor of the deploys' last line in the journal so far
+  journalctl --sync
+  journalctl -t estim-deploy -n 1 --show-cursor --no-pager | sed -n 's/^-- cursor: //p'
+}
 # deploy/ship.sh as .github/workflows/deploy.yml runs it, as the runner's own user, from a clone whose main is this
 # commit. Its gcloud reaches this machine as that user, who may sudo, as the real one reaches the server as the deploy
 # account; ship.sh gives machine.sh only the commit, and machine.sh finds the rest where the rehearsal left it.
@@ -262,14 +266,14 @@ fcntl.lockf(lists, fcntl.LOCK_EX); fcntl.lockf(dpkg, fcntl.LOCK_EX)
 time.sleep(15); lists.close(); time.sleep(25)' /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend &
 apt_busy=$!
 sleep 1
-since=$(date '+%Y-%m-%d %H:%M:%S')
+since=$(mark)
 watch
 ship > "$JAR/deploy" 2>&1 ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the deploy after the rollback failed"; }
 gap=$(unanswered)
 wait "$apt_busy"
 journalctl --sync
-journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
 grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/journal" || fail "the deploy did not meet apt's lock"
 [ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
 ready
@@ -291,14 +295,14 @@ fails=$({ printf '%s\n' "import sys" \
   "if \"--public\" in sys.argv: raise SystemExit(\"rehearsal: a server that does not start\")"
   cat "$HERE/../api/serve.py"; } | variant fails api/serve.py)
 main_at "$fails"
-since=$(date '+%Y-%m-%d %H:%M:%S')
+since=$(mark)
 watch
 if ship > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
 gap=$(unanswered)
 grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
 journalctl --sync
-journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
 grep -qx "machine.sh: the server of $fails does not answer on 127.0.0.1:8787 30 s after its start, so $RELEASE runs \
 again: sudo journalctl -u estim" "$JAR/journal" ||
   { tail -5 "$JAR/journal"; fail "the machine's journal does not say that the server did not answer and went back"; }
@@ -315,14 +319,14 @@ changed=${sum%?}$([ "${sum: -1}" = 0 ] && echo 1 || echo 0)
 tampered=$(sed "s/$sum/$changed/" "$HERE/../requirements.txt" | variant tampered requirements.txt)
 main_at "$tampered"
 pid=$(systemctl show -p MainPID --value estim)
-since=$(date '+%Y-%m-%d %H:%M:%S')
+since=$(mark)
 watch
 if ship > "$JAR/deploy" 2>&1; then fail "a deploy whose lock has a hash changed went on"; fi
 gap=$(unanswered)
 grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
 journalctl --sync
-journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
 grep -q 'THESE PACKAGES DO NOT MATCH THE HASHES' "$JAR/journal" &&
   grep -qx "machine.sh: the packages of $tampered are not the ones requirements.txt pins, so the server runs on as it \
 was" "$JAR/journal" || { tail -20 "$JAR/journal"; fail "the machine's journal does not say that a hash did not match"; }

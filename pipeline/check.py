@@ -13,10 +13,14 @@ sections of the Anbud tab: a field keeps the checked quote of its label, and it 
 quote checked and never when it is a price or a percentage. The counts the calculation rests on become the first
 quantity table, and a count is marked stated when the line the reading names as stating it checked, and counted when
 code's own count of the drawing labels its quotes name gets its number; where code gets another number it is assumed.
+Two drawing pages that show one part of a floor are found by where identical labels stand on both, and a count over both
+counts the places they share once.
 No post, product or row of the reading's own tables shows a surer mark than holds for its number.
 Nothing here fails a run on content.
 """
+import itertools
 import re
+from collections import Counter
 
 from pipeline.intake import AMOUNT, MASK, READ
 
@@ -262,19 +266,112 @@ def label_index(labels) -> dict:
     return {(doc, int(p)): found for doc, pages in labels.items() for p, found in pages.items()}
 
 
-def drawing_counts(refs, index, dup) -> dict:
-    """The drawing pages refs quote, {(doc, page): {label: hits}}, a duplicate page as its original. A quote names a
-    label when each of its words is that one label of the page's index. A page where no quote names one is empty: code
-    has no count there. The rules of countOf in app/src/lib/marks.ts."""
+OVERLAP_TOL = 0.002   # a place lands within this share of the larger page's long side: twice the index's rounding
+
+
+def _land(a, b, t, tol):
+    """(i, j) for each place a[i] that, moved by t, lands within tol on a place b[j] of its label, each b[j] once."""
+    free = {}
+    for j, (lab, x, y, _) in enumerate(b):
+        free.setdefault(lab, []).append((x, y, j))
+    pairs = []
+    for i, (lab, x, y, _) in enumerate(a):
+        near = [(max(abs(x + t[0] - bx), abs(y + t[1] - by)), k) for k, (bx, by, _) in enumerate(free.get(lab, []))]
+        if near and (best := min(near))[0] <= tol:
+            pairs.append((i, free[lab].pop(best[1])[2]))
+    return pairs
+
+
+def _shared(a, b, tol):
+    """The pairs of places of a and b that stand on both where the pages overlap, by the rules of overlaps, or []."""
+    in_b = {}
+    for lab, x, y, _ in b:
+        in_b.setdefault(lab, []).append((x, y))
+    for lab, x, y, _ in a:
+        for bx, by in in_b.get(lab, ()):
+            t = (bx - x, by - y)
+            if max(map(abs, t)) <= tol:
+                continue
+            pairs = _land(a, b, t, tol)
+            moved, here = [(x + t[0], y + t[1]) for _, x, y, _ in a], [(x, y) for _, x, y, _ in b]
+            lo = [max(min(v[k] for v in moved), min(v[k] for v in here)) - tol for k in (0, 1)]
+            hi = [min(max(v[k] for v in moved), max(v[k] for v in here)) + tol for k in (0, 1)]
+            inside = [{i for i, v in enumerate(vs) if all(lo[k] <= v[k] <= hi[k] for k in (0, 1))}
+                      for vs in (moved, here)]
+            landed = [{i for i, _ in pairs}, {j for _, j in pairs}]
+            if len({a[i][0] for i in landed[0]}) >= 2 and inside == landed and len(pairs) < max(len(a), len(b)):
+                return pairs
+    return []
+
+
+def overlaps(intake, labels) -> dict:
+    """{doc: {page: {"d": doc, "p": page, "at": {label: [[x, y], ...]}}}}, as b/overlaps.json holds it: each drawing
+    page that shows one part of a floor with an earlier page, that page, and the places here of the labels that stand
+    on both, as the label index labels holds them. That two pages show one part of a floor comes from where identical
+    labels stand on both, never from a sheet's title. Each pair of identical labels, one on each page, gives a move
+    of one page onto the other in pt, no turn and no scale, and a place lands on a place of the same label within
+    OVERLAP_TOL. The pages overlap at a move where
+    - the move is not zero: a move of zero lands what two sheets print at the same place, as a title block or a
+      legend, and on another tender a ground floor and an upper floor shared only their legend;
+    - places of two different labels land: two sections of one house each print one label twice at their edges;
+    - in the area both pages then cover, the box of the earlier page's places moved cut by the box of the later
+      page's, every place of either page lands: on the school a move maps one classroom on a like classroom of the
+      other part, where the rest of that area does not match;
+    - some place of either page lands on nothing: two floors that look alike land every place at one move;
+    and neither page overlaps another page so: labels alone cannot tell which one shows the same floor, as a top floor
+    and a normal floor share their pipe stacks and the flats of two houses share a bathroom. A copy of a page
+    (duplicate_of) is its original. On the 32 tenders on disk this keeps 3 pairs, each two parts of one floor; on the
+    school the two parts of one house share a luminaire and a sensor, which code counted on both."""
+    index = label_index(labels)
+    pages = [((f["id"], pg["p"]), (pg["w"], pg["h"])) for f in intake["files"] for pg in f["pages"]
+             if not pg.get("duplicate_of") and index.get((f["id"], pg["p"]))]
+    places = {k: [(lab, x * w / 100, y * h / 100, [x, y]) for lab, at in index[k].items() for x, y in at]
+              for k, (w, h) in pages}
+    kept = []
+    for (ka, sa), (kb, sb) in itertools.combinations(pages, 2):
+        if pairs := _shared(places[ka], places[kb], OVERLAP_TOL * max(*sa, *sb)):
+            kept.append((ka, kb, pairs))
+    partners = Counter(k for ka, kb, _ in kept for k in (ka, kb))
     out = {}
+    for ka, kb, pairs in kept:
+        if partners[ka] == partners[kb] == 1:
+            at = {}
+            for _, j in pairs:
+                lab, _, _, xy = places[kb][j]
+                at.setdefault(lab, []).append(xy)
+            out.setdefault(kb[0], {})[str(kb[1])] = {"d": ka[0], "p": ka[1], "at": at}
+    return out
+
+
+def drawing_counts(refs, index, dup, overlap) -> dict:
+    """The drawing pages refs quote, {(doc, page): {label: hits}}, a duplicate page as its original. A quote names a
+    label when each of its words is that one label of the page's index. A quote whose words are several labels of the
+    page names those of them that another quote of refs names alone: on the school a line quoted a luminaire's label
+    alone on four sheets and, on the fifth, a row of four of them and one of another kind, and code counted nothing
+    there. A page where no quote names one is empty: code has no count there. Where refs quote two pages that overlap,
+    as overlap (overlaps) says, and name a label on both, the later page leaves out the places of it that stand on both.
+    The rules of drawingCount in app/src/lib/marks.ts."""
+    out, alone, several = {}, set(), []
     for r in refs:
         key = dup.get((r["d"], r["p"]), (r["d"], r["p"]))
         if key not in index:
             continue
         found = out.setdefault(key, {})
         words = set(str(r.get("q") or "").split())
-        if len(words) == 1 and (w := words.pop()) in index[key]:
-            found[w] = len(index[key][w])
+        if not words or not words <= index[key].keys():
+            continue
+        if len(words) == 1:
+            alone |= words
+            found.update((w, len(index[key][w])) for w in words)
+        else:
+            several.append((key, words))
+    for key, words in several:
+        out[key].update((w, len(index[key][w])) for w in words & alone)
+    for d, pages in overlap.items():
+        for p, o in pages.items():
+            key, other = (d, int(p)), (o["d"], o["p"])
+            for w in out.get(key, {}).keys() & out.get(other, {}).keys():
+                out[key][w] -= len(o["at"].get(w, ()))
     return out
 
 
@@ -283,7 +380,7 @@ def code_count(sheets) -> int | None:
     return sum(sum(s.values()) for s in sheets.values()) if sheets and all(sheets.values()) else None
 
 
-def count_table(rows, nrs, index, dup):
+def count_table(rows, nrs, index, dup, overlap):
     """The counts the calculation rests on, as a table, and how many have each mark. A count is unknown (SM) without a
     number. Where code counts the labels its quotes name on the drawing pages they quote, with drawing_counts, and gets
     another number, it is the reading's own (A) and shows code's number beside its own. Otherwise it is stated (B) when
@@ -298,7 +395,7 @@ def count_table(rows, nrs, index, dup):
         n, src = r.get("n"), r.get("src") if isinstance(r.get("src"), dict) else None
         n = n if isinstance(n, int | float) and not isinstance(n, bool) else None
         refs = ([src] if src else []) + [x for x in r.get("refs") or [] if x != src]
-        drawn = code_count(drawing_counts(refs, index, dup))
+        drawn = code_count(drawing_counts(refs, index, dup, overlap))
         lvl = ("SM" if n is None else "A" if drawn not in (None, n) else "B" if src else "R" if drawn == n else "A")
         marks[lvl] += 1
         posts = [str(p) for p in r.get("posts") or [] if str(p) in nrs] if isinstance(r.get("posts"), list) else []
@@ -317,7 +414,7 @@ def count_table(rows, nrs, index, dup):
                                       "unknown": marks["SM"]}
 
 
-def post_marks(posts, rows, index, dup):
+def post_marks(posts, rows, index, dup, overlap):
     """Lower each post that shows a surer mark than holds for its number. A post's quantity is counted (R) only when
     code's count of the labels its quantity quotes, by the rule of count_table, gets its number. A post at B or R is
     the reading's own (A) where code counts another number, where it is R and code has no count, and where the counts
@@ -333,13 +430,13 @@ def post_marks(posts, rows, index, dup):
         if not isinstance(q, int | float) or isinstance(q, bool) or p.get("unit") == "%":
             continue
         refs = p["qtyRefs"] if isinstance(p.get("qtyRefs"), list) else []
-        drawn = code_count(drawing_counts(refs, index, dup))
+        drawn = code_count(drawing_counts(refs, index, dup, overlap))
         if drawn not in (None, q) or (p["lvl"] == "R" and drawn is None) or q in held.get(str(p.get("nr")), ()):
             p["lvl"] = "A"
 
 
 
-def place_marks(products, tables, posts, index, dup):
+def place_marks(products, tables, posts, index, dup, overlap):
     """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
     it. A product is no surer than the posts it names: it is A where one of them is A or SM after post_marks. A
     product quotes the schedule, not the drawing, so its own refs judge it only where it names no post: on the school
@@ -349,7 +446,8 @@ def place_marks(products, tables, posts, index, dup):
     lvl = {str(p.get("nr")): p.get("lvl") for p in posts if isinstance(p, dict)}
 
     def drawn(item):
-        return code_count(drawing_counts([r for r in item.get("refs") or [] if isinstance(r, dict)], index, dup))
+        refs = [r for r in item.get("refs") or [] if isinstance(r, dict)]
+        return code_count(drawing_counts(refs, index, dup, overlap))
     for pr in products:
         if not isinstance(pr, dict) or pr.get("lvl") != "R":
             continue
@@ -448,8 +546,9 @@ def _docs(intake, model_docs):
     return out
 
 
-def build(draft, intake, lines, slug, added_at, labels):
-    """The bundle and the report's content part. labels is code's label index (intake.labels, b/labels.json)."""
+def build(draft, intake, lines, slug, added_at, labels, overlap):
+    """The bundle and the report's content part. labels is code's label index (intake.labels, b/labels.json), and
+    overlap the pages that overlap by it (overlaps, b/overlaps.json)."""
     bundle = dict(draft)
     tally, dropped, cited = {"verified": 0, "moved": 0}, [], []
     for kind, value in bundle.items():
@@ -481,10 +580,11 @@ def build(draft, intake, lines, slug, added_at, labels):
     for k in ("sections", "posts", "settings", "flags", "krav", "checklist", "tables", "products", "fill"):
         bundle.setdefault(k, [])
     index = label_index(labels)
-    counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index, dup)
+    counted, tallied = count_table(bundle.pop("tallies", None) or [], {str(p.get("nr")) for p in posts}, index, dup,
+                                   overlap)
     rows = counted["rows"] if counted else []
-    post_marks(posts, rows, index, dup)
-    place_marks(bundle["products"], bundle["tables"], posts, index, dup)
+    post_marks(posts, rows, index, dup, overlap)
+    place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap)
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]
     total, by_lvl, by_sec = hours(posts)

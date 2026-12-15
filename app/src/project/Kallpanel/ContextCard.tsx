@@ -14,7 +14,7 @@ import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import type { GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
-import { useLabels } from '../../viewers/data'
+import { useLabels, useOverlaps } from '../../viewers/data'
 import { drawingCount, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
@@ -201,7 +201,8 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
 function DrawingCountRows({ p }: { p: Post }) {
   const { id, b, openRef, doc } = useProject()
   const labels = useLabels(id)
-  const count = labels && drawingCount(p, labels, b.docs)
+  const overlaps = useOverlaps(id)
+  const count = labels && drawingCount(p, labels, b.docs, overlaps)
   if (!count) return null
   const short = (d: string) => doc(d)?.short ?? d
   const pages = (d: string) => doc(d)?.pages.length ?? 0
@@ -216,7 +217,10 @@ function DrawingCountRows({ p }: { p: Post }) {
         <span key={`${s.d}|${s.p}`} data-testid="drawing-sheet" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', lineHeight: 1.45 }}>
           <button className="b" onClick={() => openRef({ d: s.d, p: s.p })} style={chipS(false, true)}>{refLabel({ d: s.d, p: s.p }, short, pages)}</button>
           {s.labels.length
-            ? <span className="num">{s.labels.map((l) => `${l.label} ${fmtNum(l.at.length)}`).join(' + ')} = <span data-testid="sheet-sum">{fmtNum(sheetSum(s))}</span></span>
+            ? <>
+              <span className="num">{s.labels.map((l) => `${l.label} ${fmtNum(l.at.length)}`).join(' + ')} = <span data-testid="sheet-sum">{fmtNum(sheetSum(s))}</span></span>
+              {s.shared && <span data-testid="sheet-shared" style={{ color: 'var(--ink-2)' }}>{fmtNum(s.shared.n)} till står också på {refLabel({ d: s.shared.d, p: s.shared.p }, short, pages)} och räknas där</span>}
+            </>
             : <span style={{ color: 'var(--ink-2)' }}>Koden kunde inte räkna, {s.bare ? 'bladet har inga etiketter som text' : 'citatet är inte en enda etikett'}</span>}
         </span>
       ))}

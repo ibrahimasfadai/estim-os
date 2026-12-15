@@ -144,6 +144,16 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    label of each page larger than A3, its legend's too, but no label printed over other text, as every request so far
    has. Building a result reads each tender PDF again at the path `intake.json` holds, and a run whose PDF is no longer
    there is refused (`missing`) before anything is asked.
+   Then code finds the drawing pages that show one part of a floor, `b/overlaps.json` (`overlaps`): for each such
+   page, the earlier page and the places of the labels that stand on both. That comes from where identical labels
+   stand, never from a title. Each pair of identical labels, one on each page, gives a move of one page onto the
+   other, no turn and no scale. Two pages overlap at a move that is not zero, lands places of two different labels
+   each on the same label within 0.2 % of the long side, lands every place in the area both then cover, and leaves
+   some place of either page on nothing, where neither page overlaps another page so. A move of zero lands what two
+   sheets print at the same place, as a title block or a legend: on another tender a ground floor and an upper floor
+   shared only their legend. On the school the two parts of one house both print a luminaire and a sensor; on the 32
+   tenders on disk 3 pairs overlap, each two parts of one floor. The overlap changes only code's count, and so the
+   marks and the counts table's `drawn` that rest on it.
    `resolve_quote` is a port of `resolveQuote` in `app/src/lib/refs.ts`. Each ref is resolved
    against this run's `b/lines/`, the entries' quotes as every other. A quote found on another page of the same doc
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
@@ -162,9 +172,12 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    unknown (`SM`) without a number; the reading's own (`A`) where code counts the drawing labels its quotes name, with
    its label index, and gets another number, which the row shows in a column `drawn`; otherwise stated
    (`B`) when its `src` checked, counted (`R`) when code gets its number, and `A`, for the client or the site visit to
-   confirm. A quote names a label when each of its words is that one label, and a drawing page where no quote names
-   one leaves the count without code's number; `eval/scorecard.py` counts a post's quantity by the same rule. A `src`
-   of `null` is removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
+   confirm. A quote names a label when each of its words is that one label; a quote whose words are several labels of
+   its page names those of them that another quote of the count names alone, as a row of four luminaires of one kind
+   and one of another on the school. A drawing page where no quote names one leaves the count without code's number.
+   Over two pages that overlap, a label named on both counts the places they share once. `eval/scorecard.py` counts a
+   post's quantity by the same rule, with the run's `b/labels.json` and `b/overlaps.json`. A `src` of `null` is
+   removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
    and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
    post's row. A product at `R` becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of
@@ -184,6 +197,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
 | `b/labels.json` | code's label index, `{doc: {page: {label: [[x, y], ...]}}}`, each page of A3 or larger without its legend's rows (see Check); the app draws a count's marks from it |
+| `b/overlaps.json` | the drawing pages that show one part of a floor with an earlier page, `{doc: {page: {d, p, at: {label: [[x, y], ...]}}}}`, by code's label index (see Check); a count over both pages counts the places in `at` once, in the check, the app and the scorecard. A result built before it counted every place of each page |
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |

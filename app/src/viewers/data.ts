@@ -1,7 +1,7 @@
 /** Cached fetches for viewer assets (lines, tables). Each file is fetched once per session. */
 import { useEffect, useState } from 'react'
 import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
-import type { LabelIndex } from '../lib/marks'
+import type { LabelIndex, Overlaps } from '../lib/marks'
 import { API, api, asset } from '../projects'
 
 const cache = new Map<string, Promise<unknown>>()
@@ -34,3 +34,6 @@ export const useLines = (id: ProjectId, doc: string | null, has = true) => useJs
 export const useTable = (id: ProjectId, doc: string | null) => useJson<TableFile>(doc ? asset.table(id, doc) : null)
 /** The run's label index, or null while loading and without the backend. */
 export const useLabels = (id: ProjectId) => useJson<LabelIndex>(API ? `${API}/api/projects/${encodeURIComponent(id)}/labels` : null)
+const NO_OVERLAPS: Overlaps = {}
+/** The pages that overlap that the run's result was built with, {} while loading and for a result built before it. */
+export const useOverlaps = (id: ProjectId): Overlaps => useJson<Overlaps>(API ? asset.overlaps(id) : null) ?? NO_OVERLAPS

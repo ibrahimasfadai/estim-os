@@ -132,7 +132,7 @@ def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_p
     true, false = "monteras ovan undertak i korridoren", "monteras ovan undertak i trapphuset"
     draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
                                                                       {"d": "D1", "p": 1, "q": false}]}]}
-    bundle, report = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00", {})
+    bundle, report = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00", {}, {})
     assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
     assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false, "quote not found")]
     [rect] = resolve_quote(lines, 1, true) or [[]]
@@ -187,7 +187,7 @@ def test_an_image_file_is_one_page_read_from_its_picture_and_sent_to_the_model_a
     true, false = "Samtliga uttag i köket ska vara jordade", "Samtliga uttag i hallen ska vara jordade"
     draft = {"flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [],
                         "refs": [{"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 1, "q": false}]}]}
-    bundle, report = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00", {})
+    bundle, report = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00", {}, {})
     assert bundle["flags"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
     assert [d["ref"]["q"] for d in report["dropped"]] == [false]
     [(x, y, _, _)] = resolve_quote(lines, 1, true) or [[]]
@@ -254,7 +254,7 @@ def test_a_picture_pil_refuses_makes_its_file_unread_and_the_rest_is_read(tmp_pa
                                                                               ("Plan 2.png", "unread", 0)]
     assert [(f["name"], f.get("reason")) for f in file_check(data)] == [("Plan 1.png", None), ("Plan 2.png", "broken")]
     bundle, _ = build({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())},
-                      "test", "2026-01-01T00:00:00+00:00", {})
+                      "test", "2026-01-01T00:00:00+00:00", {}, {})
     assert "unrendered" not in bundle      # the file check names it, and the result says nothing of its own
 
 
@@ -267,5 +267,5 @@ def test_a_file_of_two_pictures_reads_the_first_and_lists_the_second_as_not_read
     assert f["kind"] == "image" and len(f["pages"]) == 1 and f["pages"][0]["pictures"] == 2
     assert "Elcentral" in f["pages"][0]["text"] and "Kabelstege" not in f["pages"][0]["text"]
     bundle, _ = build({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())},
-                      "test", "2026-01-01T00:00:00+00:00", {})
+                      "test", "2026-01-01T00:00:00+00:00", {}, {})
     assert [(u["label"], u["files"]) for u in bundle["unrendered"]] == [("TIF, bild 2 och följande", 1)]

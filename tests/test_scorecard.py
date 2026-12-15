@@ -61,7 +61,7 @@ def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, k�
     if edit:
         edit(draft)
     index = {} if labels is None else {"D1": {"2": labels}}
-    return *build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00", index), index
+    return *build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00", index, {}), index
 
 
 # result's run, built from no record: 2 quotes dropped, 19 h all marked B in 2 posts, 2 entries and nothing else
@@ -641,6 +641,24 @@ def test_a_result_built_before_its_label_index_was_kept_counts_with_the_labels_i
         (run / "intake.json").write_text(json.dumps(intake))
     out = scorecard(tmp_path, {}, qty="k채llare", index={}, change=before)
     assert (cell(out, "drawing lines code counts"), cell(out, "drawing lines code differs")) == ("1", "1")
+
+
+@pytest.mark.parametrize(("overlap", "differs"), [
+    pytest.param(None, "0", id="two pages count all their places"),
+    pytest.param({"D1": {"2": {"d": "D1", "p": 1, "at": {"k채llare": SPOTS[:1]}}}}, "1",
+                 id="a place on two overlapping pages once"),
+])
+def test_code_counts_a_place_that_overlapping_pages_share_once_as_the_result_was_built(tmp_path, overlap, differs):
+    """Post 1.1 is 6 st and quotes a label printed 3 times on page 1 and 3 times on page 2."""
+    def both_pages(run):
+        (run / "b" / "labels.json").write_text(json.dumps({"D1": {"1": {"k채llare": SPOTS}, "2": {"k채llare": SPOTS}}}))
+        bundle = json.loads((run / "bundle.json").read_text())
+        bundle["posts"][0]["qtyRefs"].append({"d": "D1", "p": 1, "q": "k채llare"})
+        (run / "bundle.json").write_text(json.dumps(bundle))
+        if overlap:
+            (run / "b" / "overlaps.json").write_text(json.dumps(overlap))
+    out = scorecard(tmp_path, {}, qty="k채llare", index={"k채llare": SPOTS}, change=both_pages)
+    assert (cell(out, "drawing lines code counts"), cell(out, "drawing lines code differs")) == ("1", differs)
 
 
 @pytest.mark.parametrize(("count", "index", "says"), [

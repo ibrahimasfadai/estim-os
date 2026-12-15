@@ -176,10 +176,12 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    unknown (`SM`) without a number; the reading's own (`A`) where code counts the drawing labels its quotes name, with
    its label index, and gets another number, which the row shows in a column `drawn`; otherwise stated
    (`B`) when its `src` checked, counted (`R`) when code gets its number, and `A`, for the client or the site visit to
-   confirm. A quote names a label when each of its words is that one label; a quote whose words are several labels of
-   its page names those of them that another quote of the count names alone, as a row of four luminaires of one kind
-   and one of another on the school. A drawing page where no quote names one leaves the count without code's number.
-   Over two pages that overlap, a label named on both counts the places they share once. `eval/scorecard.py` counts a
+   confirm. A quote names labels when each of its words is a label of its page. Each label that a quote of the count
+   names alone is counted on every page where a quote of the count names labels: on the school a line of two
+   luminaires quoted one on four sheets and the other on a fifth, and each stands on sheets quoted for the other. A
+   label that no quote names alone is not counted, as one of another kind in a row of four luminaires on the school. A
+   drawing page where no quote names labels, as one quoted for a note, leaves the count without code's number. Over
+   two pages that overlap, a label counted on both counts the places they share once. `eval/scorecard.py` counts a
    post's quantity by the same rule, with the run's `b/labels.json` and `b/overlaps.json`. A `src` of `null` is
    removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`

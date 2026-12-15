@@ -147,7 +147,7 @@ def ref(p, q):
     pytest.param([ref(1, "LA1"), ref(2, "LA1")], 3, id="a label named on both sheets counts a shared place once"),
     pytest.param([ref(2, "LA1"), ref(1, "LA1")], 3, id="in whatever order the line quotes them"),
     pytest.param([ref(2, "LA1")], 2, id="a line that quotes one of them counts every place on it"),
-    pytest.param([ref(1, "LD1"), ref(2, "LA1")], 3, id="a label named on one sheet counts every place of it"),
+    pytest.param([ref(1, "LD1"), ref(2, "LA1")], 5, id="each label named on one sheet counts on both, once"),
     pytest.param([ref(1, "LA1 SR1"), ref(2, "SR1"), ref(1, "SR1"), ref(2, "LA1")], 4, id="each label once"),
 ])
 def test_a_count_over_two_overlapping_sheets_counts_their_shared_places_once(refs, code):

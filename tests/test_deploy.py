@@ -3,10 +3,11 @@ can be run. LIST below is that list, command for command, as the shell reads it,
 Google Cloud is made here too, on purpose. Where the list alone does not say why, a test says it: the ports open to
 everyone, SSH only through Google's IAP, the runs of GitHub Actions that get the deploy account. What the list cannot
 show, the choice of a zone, the way of the token and the key, the log-in's settings changed in one step and never
-twice, and where the deploy account's grants sit, is held by real runs against tests/standin_gcloud.py, a project in a
-file. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to main, runs here against a gcloud that says
-what the real one says and more. deploy/machine.sh, which makes the server on the machine, is rehearsed in
-.github/workflows/rehearse.yml, through deploy/ship.sh too; what no rehearsal can see is held in its text here."""
+twice, where the deploy account's grants sit, and the outside check, is held by real runs against
+tests/standin_gcloud.py, a project in a file. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to
+main, runs here against a gcloud that says what the real one says and more. deploy/machine.sh, which makes the server
+on the machine, is rehearsed in .github/workflows/rehearse.yml, through deploy/ship.sh too; what no rehearsal can see
+is held in its text here."""
 import ipaddress
 import json
 import re
@@ -47,10 +48,30 @@ LOGIN = {"client": {"permissions": {"disabledUserSignup": True, "disabledUserDel
          "signIn": {"email": {"enabled": True, "passwordRequired": True}},
          "passwordPolicyConfig": {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": True,
                                   "passwordPolicyVersions": [{"customStrengthOptions": {"minPasswordLength": 8}}]}}
+
+
+def alert(channel: str, host: str = "estim.example.se") -> dict:
+    """The alerting policy of the outside check: Google's uptime policy on the host, which mails the channel when two
+    regions or more see the check fail."""
+    check = f"https://{host}/api/projects"
+    return {"displayName": "estim", "combiner": "OR", "notificationChannels": [channel],
+            "documentation": {"mimeType": "text/markdown", "content": f"{check} does not answer 401 from two regions "
+                              "or more, so the firm cannot reach the app. On the machine: sudo journalctl -u estim -u "
+                              "caddy"},
+            "conditions": [{"displayName": f"{check} fails from two regions or more", "conditionThreshold": {
+                "filter": 'metric.type="monitoring.googleapis.com/uptime_check/check_passed" AND '
+                          f'resource.type="uptime_url" AND resource.label.host="{host}"',
+                "comparison": "COMPARISON_GT", "thresholdValue": 1, "duration": "60s", "trigger": {"count": 1},
+                "aggregations": [{"alignmentPeriod": "1200s", "perSeriesAligner": "ALIGN_NEXT_OLDER",
+                                  "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+                                  "groupByFields": ["resource.label.*"]}]}}]}
+
+
+UPTIME = "--path=/api/projects --validate-ssl=true --period=5 --timeout=10"
 LIST = f"""
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com storage.googleapis.com \
-  identitytoolkit.googleapis.com apikeys.googleapis.com iam.googleapis.com iamcredentials.googleapis.com \
-  sts.googleapis.com oslogin.googleapis.com {P}
+  identitytoolkit.googleapis.com apikeys.googleapis.com monitoring.googleapis.com iam.googleapis.com \
+  iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com {P}
 gcloud iam service-accounts create estim-server '--display-name=estim-os server' {P}
 gcloud storage buckets create gs://PROJECT-estim-backups --location=EU --uniform-bucket-level-access \
   --public-access-prevention {P}
@@ -109,6 +130,11 @@ gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{DEPLOY} 
 gcloud compute instances add-iam-policy-binding estim --zone=europe-north1-a --member=serviceAccount:{DEPLOY} \
   --role=roles/compute.osAdminLogin {P}
 curl -sS --fail-with-body -X POST -H @- {IAP_TUNNEL}:setIamPolicy --data-binary {shlex.quote(json.dumps(TUNNEL_USER))}
+gcloud monitoring uptime create estim --resource-type=uptime-url \
+  --resource-labels=host=estim.example.se,project_id=PROJECT --protocol=https {UPTIME} --status-codes=401 {P}
+gcloud beta monitoring channels create --display-name=estim --type=email --channel-labels=email_address=ALERT_EMAIL {P}
+gcloud monitoring policies create \
+  {shlex.quote("--policy=" + json.dumps(alert("projects/PROJECT/notificationChannels/CHANNEL")))} {P}
 gcloud compute scp deploy/machine.sh estim:estim-machine.sh {SSH}
 gcloud compute ssh estim {SSH} \
   '--command=sudo bash estim-machine.sh estim.example.se HEAD REPOSITORY PROJECT-estim-backups AI_GATEWAY_URL'
@@ -256,7 +282,8 @@ PROVIDER = {"issuer": "https://token.actions.githubusercontent.com", "mapping": 
 DEPLOYED = {"pool": True, "account": True, "role": ["compute.projects.get"], "provider": PROVIDER}    # as golive.sh
 NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN,
        "key": KEY, "keyerror": None, "access": ACCESS, "auth": None, "browser": BROWSER, "number": NUMBER,
-       "github": REPOSITORY, "deploy": {"pool": False, "account": False, "role": None, "provider": None}, "iap": {}}
+       "github": REPOSITORY, "deploy": {"pool": False, "account": False, "role": None, "provider": None}, "iap": {},
+       "account": "owner@example.com", "watch": {"checks": [], "channels": [], "policies": []}}
 # The log-in's config of the pilot firm's project on 14 Dec 2026, in its shape, the values invented: Identity Platform
 # on, sign-up open, no way to sign in, no password policy.
 PILOT = {"subtype": "IDENTITY_PLATFORM", "client": {"apiKey": BROWSER, "permissions": {}},
@@ -298,14 +325,17 @@ def clone(tmp_path_factory) -> tuple[Path, Path]:
     return repo, bin_
 
 
-def golive(clone: tuple[Path, Path], here: Path, project: dict) -> tuple[subprocess.CompletedProcess, list, dict]:
-    """Runs golive.sh for real against the stand-in on the project; gives the run, each call's words, the project."""
+def golive(clone: tuple[Path, Path], here: Path, project: dict, host: str = "estim.example.se",
+           **settings: str) -> tuple[subprocess.CompletedProcess, list, dict]:
+    """Runs golive.sh for real against the stand-in on the project, with the settings in its environment; gives the
+    run, each call's words, the project."""
     repo, bin_ = clone
     here.mkdir()
     (here / "project.json").write_text(json.dumps(project))
-    env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(here), "STANDIN": str(here), "GOOGLE_CLOUD_PROJECT": "PROJECT"}
-    run = subprocess.run(["bash", str(repo / "deploy" / "golive.sh"), "estim.example.se"], capture_output=True,
-                         text=True, stdin=subprocess.DEVNULL, env=env)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(here), "STANDIN": str(here), "GOOGLE_CLOUD_PROJECT": "PROJECT",
+           **settings}
+    run = subprocess.run(["bash", str(repo / "deploy" / "golive.sh"), host], capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL, env=env)
     calls = [json.loads(line) for line in (here / "calls.jsonl").read_text().splitlines()]
     return run, calls, json.loads((here / "project.json").read_text())
 
@@ -434,13 +464,19 @@ def test_a_run_with_every_zone_full_leaves_no_mark_and_a_later_run_gets_the_mach
     assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
 
 
+# The creates of the outside check: the uptime check, the email channel and the alerting policy.
+WATCHING = [["monitoring", "uptime", "create"], ["beta", "monitoring", "channels"],
+            ["monitoring", "policies", "create"]]
+
+
 def test_a_machine_whose_disk_has_no_mark_gets_it_on_the_next_run(clone, tmp_path):
     """The script died between making the machine and marking its disk."""
     start = STUCK | {"machines": {ZONES[1]: "estim-data"}, "disks": {ZONES[0]: STAMPED, ZONES[1]: STAMPED}}
     run, calls, project = golive(clone, tmp_path / "run", start)
     assert run.returncode == 0, run.stderr
-    assert [c for c in calls if "create" in c] == []
-    assert project == start | {"disks": {ZONES[0]: STAMPED, ZONES[1]: MARKED}, "iap": project["iap"]}
+    assert [c[:3] for c in calls if "create" in c] == WATCHING    # made after the machine, so not by the run that died
+    assert project == start | {"disks": {ZONES[0]: STAMPED, ZONES[1]: MARKED}, "iap": project["iap"],
+                               "watch": project["watch"]}
     assert list(project["iap"]) == ZONES[1:2] and tunnel_users(project, ZONES[1]) == [f"serviceAccount:{DEPLOY}"]
 
 
@@ -556,6 +592,49 @@ def test_a_second_run_changes_nothing_of_the_deploy_from_github_and_sets_back_a_
     assert run.returncode == 0, run.stderr
     assert again == project
     assert made_for_the_deploy(calls) == []
+
+
+def watching(project: dict) -> tuple[list[dict], list[tuple[str, str]], list[dict]]:
+    """The uptime checks without the names Google gives them, each email channel as its type and address, and the
+    alerting policies without their names."""
+    w = project["watch"]
+    return ([{k: v for k, v in c.items() if k != "name"} for c in w["checks"]],
+            [(c["type"], c["email"]) for c in w["channels"]], [{k: v for k, v in p.items() if k != "name"}
+                                                                 for p in w["policies"]])
+
+
+def asking(host: str) -> dict:
+    """The uptime check golive.sh makes: the server's 401 to /api/projects, through https on a valid certificate."""
+    return {"displayName": "estim", "host": host, "project": "PROJECT", "protocol": "https", "path": "/api/projects",
+            "ssl": "true", "period": "5", "timeout": "10", "codes": "401"}
+
+
+def test_the_outside_check_asks_the_host_for_the_servers_401_and_mails_the_account_that_ran_it(clone, tmp_path):
+    run, _, project = golive(clone, tmp_path / "run", NEW)
+    assert run.returncode == 0, run.stderr
+    checks, channels, policies = watching(project)
+    assert checks == [asking("estim.example.se")]
+    assert channels == [("email", "owner@example.com")]
+    assert policies == [alert(project["watch"]["channels"][0]["name"])]
+
+
+def test_alert_email_names_whom_it_mails_and_each_run_sets_back_the_check_and_the_policy(clone, tmp_path):
+    _, _, project = golive(clone, tmp_path / "first", NEW, ALERT_EMAIL="alerts@example.com")
+    to = project["watch"]["channels"][0]["name"]
+    assert watching(project)[1:] == ([("email", "alerts@example.com")], [alert(to)])
+
+    w = project["watch"]
+    changed = project | {"watch": w | {"checks": [w["checks"][0] | {"path": "/", "codes": "200", "period": "15"}],
+                                       "policies": [w["policies"][0] | {"notificationChannels": []}]}}
+    run, calls, again = golive(clone, tmp_path / "second", changed, ALERT_EMAIL="alerts@example.com")
+    assert run.returncode == 0, run.stderr
+    assert again == project
+    assert [c for c in calls if "monitoring" in c[:2] and "create" in c] == []
+
+    run, calls, moved = golive(clone, tmp_path / "third", project, "app.example.se", ALERT_EMAIL="alerts@example.com")
+    assert run.returncode == 0, run.stderr
+    assert watching(moved) == ([asking("estim.example.se"), asking("app.example.se")],
+                               [("email", "alerts@example.com")], [alert(to, "app.example.se")])
 
 
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"

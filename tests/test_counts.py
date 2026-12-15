@@ -1,6 +1,7 @@
 """The marks of the counts the calculation rests on, of the posts that rest on them, of the products and of the rows of
 the reading's own tables: stated by the line that states the count, counted when code's count of the drawing labels it
-quotes gets its number, never surer for a post than for its number, and never surer for a product than its posts.
+quotes gets its number, never surer for a post than for its number, and never surer for a product than its posts. A
+post where code counts another number is a conflict that names both counts.
 A count taken from a drawing that the tender calls a guide is a guide count, and so are the posts that rest on it.
 Driven through build() on an invented tender: D1 is a description that says the drawings are a guide, D2 page 1 a
 drawing with the labels LB three times and SK once, and D2 page 2 a duplicate of page 1."""
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.check import build, code_count, count_table, drawing_counts, place_marks, post_marks
+from pipeline.check import build, code_count, count_flags, count_table, drawing_counts, place_marks, post_marks
 
 DRAWING = ["Plan 1", "LB", "LB", "LB", "SK"]
 TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats", "Ritningarna är vägledande"]
@@ -188,10 +189,23 @@ def test_a_product_drops_where_a_post_it_names_is_unknown():
     assert pr["lvl"] == "A"
 
 
-def test_the_flags_are_the_readings_own(built):
-    """A count to confirm is no reservation in the offer: the post's mark, the counts table and its row say it."""
-    bundle, *_ = built
-    assert [f["id"] for f in bundle["flags"]] == ["F1"]
+def test_a_post_where_code_counts_another_number_gets_a_conflict_with_both_counts(built):
+    """Besides the reading's own flags, one conflict per post where code counts another number, and none where code
+    gets its number or has no count. A count to confirm gets none: the post's mark and the counts table say it."""
+    bundle, report, _ = built
+    assert [f["id"] for f in bundle["flags"]] == ["F1", "count-1.2", "count-1.3", "count-1.8"]
+    assert bundle["flags"][1] == {
+        "id": "count-1.2", "kind": "motstrid", "title": "1.2 Post 1.2: koden räknar 1, läsningen har 2 st",
+        "desc": "Koden räknar etiketterna som mängden citerar, på varje ritningsblad den citerar, och får 1. Läsningen "
+                "har 2 st.",
+        "refs": [ref("D2", 1, "SK")], "posts": ["1.2"]}
+    assert report["flags"] == 4
+
+
+def test_a_post_without_a_quantity_where_code_counts_says_the_reading_has_none():
+    flags = count_flags([dict(post("2.4", None, "SM", ref("D2", 1, "LB")), unit="")], {("D2", 1): {"LB": [[0, 0]]}},
+                        {}, {})
+    assert [f["title"] for f in flags] == ["2.4 Post 2.4: koden räknar 1, läsningen har ingen mängd"]
 
 
 def test_the_hours_by_mark_follow_the_lowered_marks(built):

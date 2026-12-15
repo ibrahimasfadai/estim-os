@@ -90,7 +90,7 @@ export function ReadCard() {
   if (kmot.nDev) gaps.push({ k: 'kmot', t: kmot.title, sub: kmot.rows.filter((r) => !r.ok).slice(0, 2).map((r) => `${r.post}: ${r.msg.toLowerCase()}`).join(' · '), go: () => go('krav') })
   if (b.kravNotRead?.length) gaps.push({ k: 'krav', t: `Leveranskraven är bara hämtade ${b.kravSrc ?? 'ur en handling'}`, sub: `Inte genomgångna för leveranskrav: ${b.kravNotRead.join(', ')}`, go: () => go('krav') })
   if (saknas.length) gaps.push({ k: 'saknas', t: plural(saknas.length, 'handling saknas', 'handlingar saknas') + ' i underlaget', sub: names(saknas), go: () => toUnderlag('ul-saknas') })
-  if (motstrid.length) gaps.push({ k: 'motstrid', t: plural(motstrid.length, 'uppgift går', 'uppgifter går') + ' isär mellan dokumenten', sub: names(motstrid), go: () => toUnderlag('ul-motstrid') })
+  if (motstrid.length) gaps.push({ k: 'motstrid', t: plural(motstrid.length, 'uppgift går', 'uppgifter går') + ' isär', sub: names(motstrid), go: () => toUnderlag('ul-motstrid') })
 
   return (
     <section aria-label="Underlaget" className="card" style={{ padding: '24px 28px 18px' }}>

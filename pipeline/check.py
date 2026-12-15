@@ -17,7 +17,8 @@ A count taken from a drawing is a guide count, and so are the posts that rest on
 says that drawing is only a guide checked: the app shows it as "ca".
 Two drawing pages that show one part of a floor are found by where identical labels stand on both, and a count over both
 counts the places they share once.
-No post, product or row of the reading's own tables shows a surer mark than holds for its number.
+No post, product or row of the reading's own tables shows a surer mark than holds for its number, and a post where code
+counts another number gets a flag of kind motstrid with both counts.
 Nothing here fails a run on content.
 """
 import itertools
@@ -459,6 +460,26 @@ def post_marks(posts, rows, index, dup, overlap):
             p["lvl"] = "A"
 
 
+def count_flags(posts, index, dup, overlap) -> list:
+    """A flag of kind motstrid for each post where code's count of the labels its quantity quotes, by the rule of
+    count_table, is another number than the post's quantity. It names the post and both counts, and carries the post's
+    qtyRefs. It says that the two differ, not which is right: on the school 3 of the 35 lines that quote a drawing
+    differed, and only their mark said so."""
+    out = []
+    for p in (p for p in posts if isinstance(p, dict)):
+        refs = p["qtyRefs"] if isinstance(p.get("qtyRefs"), list) else []
+        drawn, q, nr = code_count(drawing_counts(refs, index, dup, overlap)), p.get("q"), str(p.get("nr"))
+        if drawn is None or drawn == q:
+            continue
+        has = f"{q:g} {p.get('unit') or ''}".strip() if isinstance(q, int | float) else "ingen mängd"
+        out.append({"id": f"count-{nr}", "kind": "motstrid",
+                    "title": f"{nr} {p.get('name') or ''}: koden räknar {drawn:g}, läsningen har {has}",
+                    "desc": f"Koden räknar etiketterna som mängden citerar, på varje ritningsblad den citerar, och får "
+                            f"{drawn:g}. Läsningen har {has}.",
+                    "refs": [dict(r) for r in refs], "posts": [nr]})
+    return out
+
+
 
 def place_marks(products, tables, posts, index, dup, overlap):
     """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
@@ -609,6 +630,7 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
                                            dup, overlap)
     rows = counted["rows"] if counted else []
     post_marks(posts, rows, index, dup, overlap)
+    bundle["flags"] += count_flags(posts, index, dup, overlap)
     place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap)
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]

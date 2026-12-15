@@ -369,7 +369,8 @@ for `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` deplo
 as the merge will, proves the server through `https://localhost`, with the stand-ins of the AI gateway and Google's
 log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after `sudo estim-rollback`, a
 commit whose server does not start, a lock with a hash changed, and a commit after it. It says how many seconds each
-deploy left the server without an answer, by a probe each second.
+deploy left the server without an answer, by a probe each second. A second runner installs the pull request's commit
+on a machine that has nothing yet, as `deploy/golive.sh` does on a new one.
 
 ## Evaluate
 

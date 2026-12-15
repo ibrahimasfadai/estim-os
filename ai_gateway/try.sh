@@ -13,7 +13,7 @@ TAG=ai-gateway-try:$COMMIT
 ai_gateway/build.sh "$COMMIT" "$TAG" || fail "docker did not build the image of ai_gateway/ at $COMMIT"
 # Each setting serve.py needs, made up: no key, limit, project or bucket of the live AI gateway.
 SETTINGS=(AI_GATEWAY_TOKEN=made-up-caller PAGE_KEY=made-up-page-key GITHUB_TOKEN=made-up-github GITHUB_REPO=o/r
-  GOOGLE_CLOUD_PROJECT=made-up-project FILES_BUCKET=made-up-bucket DAY_LIMIT=2 MONTH_LIMIT=20 DAY_STEP=1 SEK_PER_USD=10)
+  GOOGLE_CLOUD_PROJECT=made-up-project FILES_BUCKET=made-up-bucket DAY_LIMIT_USD=2 MONTH_LIMIT_USD=20 DAY_STEP_USD=1)
 ID=$(docker run --detach --publish=127.0.0.1::8080 "${SETTINGS[@]/#/--env=}" "$TAG") ||
   fail "docker did not start the image of $COMMIT"
 trap 'docker rm --force "$ID" >/dev/null 2>&1 || true' EXIT

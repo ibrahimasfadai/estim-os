@@ -72,9 +72,15 @@ def live(cloud: str) -> dict[str, str]:
     """The settings of a live AI gateway, its limits, its keys and the cloud it asks."""
     return {"AI_GATEWAY_TOKEN": CALLER, "PAGE_KEY": PAGE_KEY, "GITHUB_TOKEN": GITHUB_TOKEN,
             "GITHUB_REPO": "example/estim-os", "GOOGLE_CLOUD_PROJECT": ID, "VERTEX_LOCATION": "eu",
-            "FILES_BUCKET": f"{ID}-ai-gateway-files", "DAY_LIMIT": "50", "MONTH_LIMIT": "500", "DAY_STEP": "10",
-            "SEK_PER_USD": "10.5", "FIRESTORE_HOST": cloud, "STORAGE_HOST": cloud, "VERTEX_HOST": cloud,
+            "FILES_BUCKET": f"{ID}-ai-gateway-files", "DAY_LIMIT_USD": "5", "MONTH_LIMIT_USD": "50",
+            "DAY_STEP_USD": "1", "FIRESTORE_HOST": cloud, "STORAGE_HOST": cloud, "VERTEX_HOST": cloud,
             "GITHUB_API": cloud, "TOKEN_URL": f"{cloud}/computeMetadata/v1/token"}
+
+
+def in_kronor(cloud: str) -> dict[str, str]:
+    """The settings of the live AI gateway while the code before this one ran, which counted in kronor."""
+    return ({k: v for k, v in live(cloud).items() if not k.endswith("_USD")}
+            | {"DAY_LIMIT": "50", "MONTH_LIMIT": "500", "DAY_STEP": "10", "SEK_PER_USD": "10.5"})
 
 
 def project(settings: dict | None, provider: bool = True, **gateway) -> dict:
@@ -384,6 +390,7 @@ def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deplo
     assert "vars.AI_GATEWAY_DEPLOY == 'on'" in FLOW.read_text()
     after = state(google)["gateway"]
     assert after["settings"] == settings and after["repository"] and after["account"]
+    assert after["cleanup"] == {"dry run": False, "policies": KEEP_NEWEST}
     # One way code reaches the AI gateway: the image deploy.sh builds. golive.sh sets settings and builds nothing.
     assert [c for c in made if c[:2] == ["run", "deploy"]] == [
         ["run", "deploy", "ai-gateway", f"--image={after['image']}", "--region=europe-north1", f"--project={ID}",
@@ -434,7 +441,56 @@ def test_without_githubs_log_in_the_one_run_deploys_and_leaves_the_deploy_by_mer
     assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))
 
 
-ANSWERS = f"50\n500\n10\n10.5\n{PAGE_KEY}\n{GITHUB_TOKEN}\n"
+# The newest 5 images of the repository ai-gateway stay and Artifact Registry deletes the others: a version that a keep
+# rule and a delete rule both name is kept (README, Deploy).
+KEEP_NEWEST = [{"name": "delete-older", "action": {"type": "Delete"}, "condition": {"tagState": "any"}},
+               {"name": "keep-newest", "action": {"type": "Keep"}, "mostRecentVersions": {"keepCount": 5}}]
+# The code before this one as golive.sh meets it on the live AI gateway: like serve.py until this change, it stops at
+# its start without its settings in kronor, and it answers its commit.
+BEFORE = """import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+if missing := [k for k in ("DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD") if not os.environ.get(k)]:
+    raise SystemExit(f"the AI gateway needs {', '.join(missing)}")
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        out = os.environ["AI_GATEWAY_COMMIT"].encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+ThreadingHTTPServer(("", int(os.environ["PORT"])), Handler).serve_forever()
+"""
+
+
+def test_the_one_run_on_an_ai_gateway_counting_in_kronor_asks_once_for_the_limits_in_dollars_and_then_drops_kronor(
+        clone, google, cloud):
+    """The code before keeps running, with its settings in kronor, until this commit's code answers: the limits in
+    dollars come in beside them, and they go once this code runs. A run after that asks nothing and changes no
+    setting."""
+    (google / "project.json").write_text(json.dumps(project(in_kronor(cloud))))
+    before = merge(clone, BEFORE)
+    assert from_github(clone, google)[0].returncode == 0 and ask(google, "/version") == (200, before)
+    commit = merge(clone, (ROOT / "ai_gateway" / "serve.py").read_text())
+    run, made = golive(clone, google, "5\n50\n1\n")
+    assert run.returncode == 0, run.stderr
+    assert "It holds no limits in US dollars yet" in run.stdout
+    assert ask(google, "/version") == (200, commit) and state(google)["gateway"]["settings"] == live(cloud)
+    changes = [c[:3] if c[:2] == ["run", "deploy"] else options(c) for c in made
+               if c[:2] == ["run", "deploy"] or c[:3] == ["run", "services", "update"]]
+    assert [sorted(o) if isinstance(o, dict) else o for o in changes] == [
+        ["--no-invoker-iam-check", "--project", "--quiet", "--region", "--update-env-vars"],
+        ["run", "deploy", "ai-gateway"],
+        ["--project", "--quiet", "--region", "--remove-env-vars"]]
+    assert changes[0]["--update-env-vars"].endswith(",DAY_LIMIT_USD=5,MONTH_LIMIT_USD=50,DAY_STEP_USD=1")
+    assert changes[2]["--remove-env-vars"] == "DAY_LIMIT,MONTH_LIMIT,DAY_STEP,SEK_PER_USD"
+    assert [s for s in (CALLER, PAGE_KEY, GITHUB_TOKEN) if s in run.stdout + run.stderr] == []
+    again, made = golive(clone, google)
+    assert again.returncode == 0, again.stderr
+    assert [c for c in made if any(w.startswith("--remove-env-vars") for w in c)] == []
+    assert state(google)["gateway"]["settings"] == live(cloud)
+
+
+ANSWERS = f"5\n50\n1\n{PAGE_KEY}\n{GITHUB_TOKEN}\n"
 
 
 def test_a_first_go_live_makes_the_service_with_its_settings_and_then_deploys_with_the_same_script(clone, google):
@@ -443,10 +499,10 @@ def test_a_first_go_live_makes_the_service_with_its_settings_and_then_deploys_wi
     assert run.returncode == 0, run.stderr
     gateway = state(google)["gateway"]
     settings = gateway["settings"]
-    assert {k: settings[k] for k in ("DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD", "PAGE_KEY",
-                                     "GITHUB_TOKEN")} == {"DAY_LIMIT": "50", "MONTH_LIMIT": "500", "DAY_STEP": "10",
-                                                          "SEK_PER_USD": "10.5", "PAGE_KEY": PAGE_KEY,
-                                                          "GITHUB_TOKEN": GITHUB_TOKEN}
+    assert {k: settings[k] for k in ("DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DAY_STEP_USD", "PAGE_KEY", "GITHUB_TOKEN")
+            } == {"DAY_LIMIT_USD": "5", "MONTH_LIMIT_USD": "50", "DAY_STEP_USD": "1", "PAGE_KEY": PAGE_KEY,
+                  "GITHUB_TOKEN": GITHUB_TOKEN}
+    assert not {"DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD"} & set(settings)
     env = dict(line.split("=", 1) for line in (google / "data" / ".env").read_text().splitlines())
     assert env == {"AI_GATEWAY_URL": f"http://127.0.0.1:{gateway['port']}",
                    "AI_GATEWAY_TOKEN": settings["AI_GATEWAY_TOKEN"]}
@@ -457,8 +513,8 @@ def test_a_first_go_live_makes_the_service_with_its_settings_and_then_deploys_wi
 
 REAL_GCLOUD = shutil.which("gcloud")
 # What golive.sh writes to a file of its own for a call, and deletes when it ends: given anew in the same shape.
-MADE_FILES = {"--env-vars-file": 'DAY_LIMIT: "50"\n', "--lifecycle-file": json.dumps(
-    {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 7}}]})}
+MADE_FILES = {"--env-vars-file": 'DAY_LIMIT_USD: "5"\n', "--lifecycle-file": json.dumps(
+    {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 7}}]}), "--policy": json.dumps(KEEP_NEWEST)}
 
 
 def checked(words: list[str], config: Path) -> tuple[list[str], int, str]:
@@ -483,6 +539,7 @@ def test_gcloud_takes_the_words_of_every_call_of_the_deploy_and_of_golive_sh_fir
     is one gcloud takes; the log-in, which needs none, it takes whole."""
     (google / "project.json").write_text(json.dumps(project(None, repository=False, account=False, builder=BUILDER)))
     first, words = golive(clone, google, ANSWERS)
+    change(google, settings=state(google)["gateway"]["settings"] | {"SEK_PER_USD": "10.5"})    # as before the switch
     again, more = golive(clone, google)
     merge(clone)
     merged, most = from_github(clone, google)
@@ -492,6 +549,7 @@ def test_gcloud_takes_the_words_of_every_call_of_the_deploy_and_of_golive_sh_fir
     assert {tuple(c[:2]) for c in words} >= {("run", "deploy"), ("run", "services"), ("artifacts", "repositories"),
                                             ("auth", "login"), ("projects", "get-iam-policy"),
                                             ("projects", "remove-iam-policy-binding")}
+    assert {o for c in words for o in options(c)} >= {"--remove-env-vars", "--policy"}
     configs = [tmp_path / f"config-{i}" for i in range(len(words))]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         results = list(pool.map(checked, words, configs))

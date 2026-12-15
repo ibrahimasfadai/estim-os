@@ -5,7 +5,7 @@
 # only; what lets GitHub run this script once the owner approves (.github/workflows/golive.yml): the account
 # estim-golive, and its log-in from GitHub for that workflow's job alone; and the outside check, which mails the owner
 # when https://<host> stops answering. Run it once in Cloud Shell, signed in as an owner of the AI gateway's project,
-# from a clone whose commit is on GitHub, and from then on by golive.yml:
+# from a clone at main's newest commit, which it checks first, and from then on by golive.yml:
 #
 #   [ALERT_EMAIL=<email>] deploy/golive.sh <host>
 #                                     makes what is missing and changes nothing that is right, puts this commit on the
@@ -70,8 +70,14 @@ else
   git diff --quiet HEAD || die "the checkout has changes; the machine gets the commit, so commit or drop them first"
   REPO=$(git remote get-url origin)
   [[ $REPO =~ ^https://github\.com/ ]] || die "origin is not an https address on GitHub: $REPO"
-  git fetch --quiet origin
-  [ -n "$(git branch -r --contains "$COMMIT")" ] || die "$COMMIT is not on GitHub; push it first"
+  # The machine gets this commit, so the clone must be main's newest: an earlier clone, as Cloud Shell keeps one, would
+  # put older code over newer and say it was done.
+  MAIN=$(git ls-remote origin refs/heads/main 2>/dev/null) || MAIN=
+  MAIN=${MAIN%%$'\t'*}
+  [ -n "$MAIN" ] || die "could not ask GitHub for main's newest commit, so nothing ran: run this again where GitHub" \
+    "answers"
+  [ "$MAIN" = "$COMMIT" ] || die "this clone is at $COMMIT, not main's newest $MAIN, so nothing ran: run git checkout" \
+    "main && git pull, then this again"
   GITHUB=${REPO#https://github.com/}
   GITHUB=${GITHUB%.git}
   # The id stays when the repository is renamed or moves to another owner; its name does not. The name as GitHub spells

@@ -1,6 +1,7 @@
 """The AI gateway: every model request of estim-os passes here (ai_gateway/README.md). Before it sends a request to
 Vertex AI as the service's own identity, it holds back the request's worst cost against the day's and the month's limit;
-after the answer it counts the real cost from usageMetadata and the price table. A request whose worst cost does not fit
+after the answer it counts the real cost from usageMetadata and the price table. Limits and costs are US dollars, as
+Google prices the models, so no exchange rate comes into a count. A request whose worst cost does not fit
 beside what is spent, or the owner's pause, answers 429 with the header X-AI-Gateway: refused and a text that tells the
 caller to stop. A request that fits once the requests under way are answered answers a plain 429 with Retry-After.
 
@@ -61,7 +62,7 @@ STOP = ("Stop the work that needs the model now. Do not try again, do not wait f
         "reading continues later with --run-id.")
 BUSY = ("Requests under way hold what is left of the limit. This request fits once they are answered: try it again "
         "after the seconds in Retry-After.")
-NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD", "GOOGLE_CLOUD_PROJECT",
+NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DAY_STEP_USD", "GOOGLE_CLOUD_PROJECT",
          "GITHUB_REPO", "GITHUB_TOKEN", "FILES_BUCKET")
 
 Reply = tuple[int, dict[str, str], bytes]
@@ -278,8 +279,8 @@ def text(status: int, says: str, **headers: str) -> Reply:
     return status, {"Content-Type": "text/plain; charset=utf-8", **headers}, says.encode()
 
 
-def kronor(x: float) -> str:
-    return f"{x:,.2f} kr".replace(",", " ").replace(".", ",")
+def dollars(x: float) -> str:
+    return f"${x:,.2f}"
 
 
 class Gateway:
@@ -289,8 +290,8 @@ class Gateway:
         if env["AI_GATEWAY_TOKEN"] == env["PAGE_KEY"]:
             raise SystemExit("PAGE_KEY must differ from AI_GATEWAY_TOKEN: callers never hold the page's key")
         self.caller, self.key = env["AI_GATEWAY_TOKEN"], env["PAGE_KEY"]
-        self.day, self.month, self.step = float(env["DAY_LIMIT"]), float(env["MONTH_LIMIT"]), float(env["DAY_STEP"])
-        self.rate, self.clock = float(env["SEK_PER_USD"]), clock
+        self.day, self.month = float(env["DAY_LIMIT_USD"]), float(env["MONTH_LIMIT_USD"])
+        self.step, self.clock = float(env["DAY_STEP_USD"]), clock
         project, loc = env["GOOGLE_CLOUD_PROJECT"], env.get("VERTEX_LOCATION") or "eu"
         host = env.get("VERTEX_HOST") or ("https://aiplatform.googleapis.com" if loc == "global"
                                           else f"https://aiplatform.{loc}.rep.googleapis.com")
@@ -302,6 +303,7 @@ class Gateway:
         self.github_token = env["GITHUB_TOKEN"]
         self.commit = env.get("AI_GATEWAY_COMMIT", "")    # the image's own, not a setting: ai_gateway/Dockerfile
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
+        self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
                            env.get("FIRESTORE_DATABASE") or "ai-gateway", self.google)
@@ -341,7 +343,7 @@ class Gateway:
             return text(400, why)
         day, month = self.periods(now)
         line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "run": run[:200],
-                "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "kr": 0.0}
+                "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "usd": 0.0}
         if self.store.read(CONTROL).get("paused"):
             return self.refuse("paused", line)
         files = [part for part in req["contents"][0]["parts"] if "inline_data" in part]
@@ -359,22 +361,23 @@ class Gateway:
             self.refused_by_google(day, line["at"], status)
             return status, {"Content-Type": kind}, got
         most = req["generationConfig"]["maxOutputTokens"]
-        worst = self.rate * (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
+        worst = (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
         self.lapse(now)
         name = uuid.uuid4().hex
         for _ in range(RACES):
             (d, d_at), (m, m_at) = self.store.snapshot(day), self.store.snapshot(month)
-            raised = bool(d.get("raised"))
+            raised, before = bool(d.get("raised")), self.before(now, m)
             limit, counts = self.limits(raised), {"day": d, "month": m}
-            if over := next((k for k, c in counts.items() if c.get("spent", 0.0) + worst > limit[k]), None):
+            spent = {k: c.get("spent_usd", 0.0) + before[k] for k, c in counts.items()}
+            if over := next((k for k in counts if spent[k] + worst > limit[k]), None):
                 key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
                 self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
                 return self.refuse(over, line)
-            if any(c.get("spent", 0.0) + c.get("held", 0.0) + worst > limit[k] for k, c in counts.items()):
+            if any(spent[k] + c.get("held_usd", 0.0) + worst > limit[k] for k, c in counts.items()):
                 return text(429, BUSY, **{"Retry-After": str(WAIT)})     # fits once the requests under way end
-            if self.store.commit([self.store.bump(day, {"held": worst}, d_at),
-                                  self.store.bump(month, {"held": worst}, m_at),
-                                  self.store.write(f"holds/{name}", line | {"kr": worst, "day": day,
+            if self.store.commit([self.store.bump(day, {"held_usd": worst}, d_at),
+                                  self.store.bump(month, {"held_usd": worst}, m_at),
+                                  self.store.write(f"holds/{name}", line | {"usd": worst, "day": day,
                                                                             "month": month})]) is not None:
                 break
         else:
@@ -382,12 +385,11 @@ class Gateway:
         try:
             status, kind, got = http("POST", f"{self.vertex}/{model}:generateContent", body, google, 900)
         except OSError as e:     # no answer: whether Google counted it is unknown, so the hold stays counted
-            self.settle(name, day, month, worst, worst, line | {"status": 0, "kr": worst})
+            self.settle(name, day, month, worst, worst, line | {"status": 0, "usd": worst})
             return text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again.")
         tokens, usd = cost(p, json.loads(got).get("usageMetadata") or {}) if status == 200 else ({}, 0.0)
-        spent = self.settle(name, day, month, worst, self.rate * usd, line | tokens | {"status": status,
-                                                                                        "kr": self.rate * usd})
-        if spent is not None and status == 200 and spent >= TOLD_AT * limit["day"]:
+        today = self.settle(name, day, month, worst, usd, line | tokens | {"status": status, "usd": usd})
+        if today is not None and status == 200 and today + before["day"] >= TOLD_AT * limit["day"]:
             self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", line["at"])
         self.refused_by_google(day, line["at"], status)
         return status, {"Content-Type": kind}, got
@@ -426,19 +428,19 @@ class Gateway:
         self.bucket.join(sha, pieces)
         return text(201, f"The AI gateway has the file {sha}.")
 
-    def count(self, name: str, day: str, month: str, worst: float, kr: float, line: dict) -> list[dict]:
-        """The writes that put the cost kr in place of the hold `name` and write the request's line under the same
+    def count(self, name: str, day: str, month: str, worst: float, usd: float, line: dict) -> list[dict]:
+        """The writes that put the cost usd in place of the hold `name` and write the request's line under the same
         name: a commit of them fails when the hold is already gone, so a request is counted once."""
-        return [self.store.remove(f"holds/{name}"), self.store.bump(day, {"held": -worst, "spent": kr}),
-                self.store.bump(month, {"held": -worst, "spent": kr}), self.store.write(f"lines/{name}", line)]
+        return [self.store.remove(f"holds/{name}"), self.store.bump(day, {"held_usd": -worst, "spent_usd": usd}),
+                self.store.bump(month, {"held_usd": -worst, "spent_usd": usd}), self.store.write(f"lines/{name}", line)]
 
-    def settle(self, name: str, day: str, month: str, worst: float, kr: float, line: dict) -> float | None:
+    def settle(self, name: str, day: str, month: str, worst: float, usd: float, line: dict) -> float | None:
         """Puts the real cost in place of the hold and writes the request's line. When the hold lapsed meanwhile, or the
         store fails here, the worst case is counted when the hold lapses, never less than the real cost, and the answer
         still goes back. Today's spent after, or None."""
         try:
-            if done := self.store.commit(self.count(name, day, month, worst, kr, line)):
-                return done[1]["spent"]
+            if done := self.store.commit(self.count(name, day, month, worst, usd, line)):
+                return done[1]["spent_usd"]
             why = "its hold had lapsed, or Firestore refused the commit"
         except (StoreError, OSError) as e:
             why = str(e)
@@ -447,11 +449,42 @@ class Gateway:
 
     def lapse(self, now: datetime) -> None:
         """Counts each hold as old as LAPSE as spent at its worst case, with a line that says it lapsed: no request
-        holds it any more, and its request may have reached Vertex AI."""
+        holds it any more, and its request may have reached Vertex AI. A hold of the code before, in kronor, holds no
+        worst case in dollars, and its line then counts as before() counts it."""
         start = (now - timedelta(seconds=LAPSE)).astimezone(UTC).isoformat(timespec="seconds")
         for name, hold in self.store.query("holds", "LESS_THAN_OR_EQUAL", start):
             line = {k: v for k, v in hold.items() if k not in ("day", "month")} | {"status": 0, "lapsed": True}
-            self.store.commit(self.count(name, hold["day"], hold["month"], hold["kr"], hold["kr"], line))
+            worst = hold.get("usd", 0.0)
+            self.store.commit(self.count(name, hold["day"], hold["month"], worst, worst, line))
+
+    def before(self, now: datetime, month: dict) -> dict[str, float]:
+        """What the code before this one, which counted in kronor until December 2026, counted today and this month, in
+        dollars: each line it wrote, from the line's tokens and the price list, never from its kronor. A line of a
+        request that lapsed or got no answer holds no tokens, so it counts nothing. Nothing in a month whose document,
+        `month`, that code did not count in. Once none of its requests is under way it writes no more lines, so each
+        process reads them once a day; until then at each call."""
+        if "spent" not in month:
+            return {"day": 0.0, "month": 0.0}
+        day, _ = self.periods(now)
+        if day in self.settled:
+            return self.settled[day]
+        holds = self.store.query("holds", "GREATER_THAN_OR_EQUAL", "")       # all, whatever clock wrote them
+        under_way = any("kr" in hold for _, hold in holds)    # read before the lines: one that ends in between is read
+        midnight = now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+        since = {k: t.astimezone(UTC).isoformat(timespec="seconds")
+                 for k, t in (("day", midnight), ("month", midnight.replace(day=1)))}
+        spent = dict.fromkeys(since, 0.0)
+        for _, x in self.store.query("lines", "GREATER_THAN_OR_EQUAL", since["month"]):
+            if "kr" in x:
+                p = price(self.prices, x["model"], datetime.fromisoformat(x["at"]).astimezone(ZONE).date().isoformat())
+                assert p, f"the code before counted {x['model']} at a price this list no longer has"
+                _, usd = cost(p, {"promptTokenCount": x["input"] + x["cached"], "cachedContentTokenCount": x["cached"],
+                                  "candidatesTokenCount": x["answer"], "thoughtsTokenCount": x["thinking"]})
+                for k, start in since.items():
+                    spent[k] += usd if x["at"] >= start else 0.0
+        if not under_way:
+            self.settled[day] = spent
+        return spent
 
     def refuse(self, why: str, line: dict) -> Reply:
         try:
@@ -480,34 +513,33 @@ class Gateway:
         now = self.clock()
         day, month = self.periods(now)
         d, m, paused = self.store.read(day), self.store.read(month), self.store.read(CONTROL).get("paused")
-        limit = self.limits(bool(d.get("raised")))
-        runs: dict[str, dict[str, list]] = {}     # run -> step -> [asked, refused, kronor], in the order first seen
+        limit, before = self.limits(bool(d.get("raised"))), self.before(now, m)
+        runs: dict[str, dict[str, list]] = {}     # run -> step -> [asked, refused, dollars], in the order first seen
         since = (now - timedelta(minutes=15)).astimezone(UTC).isoformat(timespec="seconds")
         for _, x in sorted(self.store.query("lines", "GREATER_THAN_OR_EQUAL", since), key=lambda x: x[1].get("at", "")):
             s = runs.setdefault(x.get("run", ""), {}).setdefault(x.get("step", ""), [0, 0, 0.0])
             s[1 if x.get("refused") else 0] += 1
-            s[2] += x.get("kr", 0.0)
+            s[2] += x.get("usd", 0.0)
         rows = "".join(f"<tr><th colspan=4>{html.escape(r or 'no run named')}</th></tr>"
-                       + "".join(f"<tr><td>{html.escape(st)}</td><td>{n}</td><td>{no or ''}</td><td>{kronor(k)}</td>"
+                       + "".join(f"<tr><td>{html.escape(st)}</td><td>{n}</td><td>{no or ''}</td><td>{dollars(k)}</td>"
                                  "</tr>" for st, (n, no, k) in steps.items())
                        for r, steps in runs.items())
 
-        def meter(name: str, doc: dict, lim: float) -> str:
-            spent = doc.get("spent", 0.0)
-            return (f"<h2>{name}</h2><p class=big>{kronor(spent)} <span>of {kronor(lim)}</span></p>"
+        def meter(name: str, spent: float, lim: float) -> str:
+            return (f"<h2>{name}</h2><p class=big>{dollars(spent)} <span>of {dollars(lim)}</span></p>"
                     f"<meter min=0 max={lim} high={TOLD_AT * lim} value={spent}></meter>")
 
-        held = d.get("held", 0.0)
+        held = d.get("held_usd", 0.0)
 
         raise_form = ("<p>Today's limit is raised once.</p>" if d.get("raised") else
-                      f"<form method=post action=/raise><button>Raise today's limit by {kronor(self.step)}</button>"
+                      f"<form method=post action=/raise><button>Raise today's limit by {dollars(self.step)}</button>"
                       "</form>")
         toggle = ("<form method=post action=/resume><button>Resume</button></form>" if paused else
                   "<form method=post action=/pause><button>Pause</button></form>")
         return (PAGE.format(state="Paused" if paused else "Open")
-                + meter("Today", d, limit["day"])
-                + (f"<p>{kronor(held)} held for requests not yet answered</p>" if held > 0.005 else "")
-                + meter("This month", m, limit["month"])
+                + meter("Today", d.get("spent_usd", 0.0) + before["day"], limit["day"])
+                + (f"<p>{dollars(held)} held for requests not yet answered</p>" if held > 0.005 else "")
+                + meter("This month", m.get("spent_usd", 0.0) + before["month"], limit["month"])
                 + "<h2>Last 15 minutes</h2>"
                 + (f"<table><tr><td>Step</td><td>Asked</td><td>Refused</td><td>Cost</td></tr>{rows}</table>"
                    if rows else "<p>No requests.</p>")

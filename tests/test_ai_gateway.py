@@ -35,8 +35,7 @@ NOON = datetime(2026, 12, 12, 11, 0, tzinfo=UTC)
 PRICE: dict = serve.price(json.loads((ROOT / "ai_gateway" / "model_prices.json").read_text())["prices"], MODEL,
                           "2026-12-12") or {}
 PROMPT, MOST = 1000, 1000                                 # tokens countTokens gives, and the request's maxOutputTokens
-RATE = 2                                                  # kronor per dollar here, so a cost left in dollars shows
-WORST = RATE * (PROMPT * PRICE["input"] + MOST * PRICE["output"]) / 1e6               # in kronor
+WORST = (PROMPT * PRICE["input"] + MOST * PRICE["output"]) / 1e6                      # in US dollars
 BODY = {"contents": [{"role": "user", "parts": [{"text": "TENDER-TEXT-THAT-STAYS-WITH-THE-MODEL"}]}],
         "generationConfig": {"maxOutputTokens": MOST}}
 SMALL = BODY | {"generationConfig": {"maxOutputTokens": MOST // 10}}   # its worst case is a quarter of WORST
@@ -111,10 +110,9 @@ class Clock:
 
 
 def settings(day: float = 10.0, month: float = 100.0, step: float = 1.0) -> dict[str, str]:
-    return {"AI_GATEWAY_TOKEN": "caller-token", "PAGE_KEY": "owner-key", "SEK_PER_USD": str(RATE),
-            "GOOGLE_CLOUD_PROJECT": "p", "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token",
-            "FILES_BUCKET": "b", "DAY_LIMIT": str(day * WORST), "MONTH_LIMIT": str(month * WORST),
-            "DAY_STEP": str(step * WORST)}
+    return {"AI_GATEWAY_TOKEN": "caller-token", "PAGE_KEY": "owner-key", "GOOGLE_CLOUD_PROJECT": "p",
+            "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token", "FILES_BUCKET": "b",
+            "DAY_LIMIT_USD": str(day * WORST), "MONTH_LIMIT_USD": str(month * WORST), "DAY_STEP_USD": str(step * WORST)}
 
 
 def gateway(day: float = 10.0, month: float = 100.0, step: float = 1.0, clock=None) -> serve.Gateway:
@@ -181,7 +179,7 @@ def lines(cloud: Cloud) -> dict[str, dict]:
 
 def counted(cloud: Cloud, doc: str = TODAY) -> float:
     """What the counts hold against a limit: spent plus room held for requests under way."""
-    return kept(cloud, doc).get("spent", 0.0) + kept(cloud, doc).get("held", 0.0)
+    return kept(cloud, doc).get("spent_usd", 0.0) + kept(cloud, doc).get("held_usd", 0.0)
 
 
 def dead_hold(cloud: Cloud, d: serve.Gateway) -> None:
@@ -324,7 +322,7 @@ def test_requests_held_back_only_by_each_others_holds_all_get_through_and_nobody
     d = gateway(day=2.5)
     got = side_by_side(cloud, d, monkeypatch, 4)
     assert all(isinstance(g, dict) for g in got) and len(got) == 4 and cloud.told == []
-    assert kept(cloud)["spent"] == pytest.approx(WORST) == pytest.approx(counted(cloud))   # four answers of a quarter
+    assert kept(cloud)["spent_usd"] == pytest.approx(WORST) == pytest.approx(counted(cloud))    # four of a quarter
     assert not any(kept(cloud, n).get("refused") for n in cloud.docs if "/lines/" in n)
 
 
@@ -336,8 +334,14 @@ def test_a_request_that_cannot_fit_beside_what_is_spent_is_refused_and_the_limit
     got = side_by_side(cloud, gateway(day=2.4), monkeypatch, 3)
     assert sum(isinstance(g, dict) for g in got) == 2
     assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
-    assert kept(cloud)["spent"] == pytest.approx(2 * WORST) == pytest.approx(counted(cloud))
+    assert kept(cloud)["spent_usd"] == pytest.approx(2 * WORST) == pytest.approx(counted(cloud))
     assert sorted(t["level"] for t in cloud.told) == ["day-100", "day-80"]
+
+
+def test_a_request_whose_worst_case_reaches_the_limits_exactly_is_answered(cloud):
+    """A limit is what may be spent: a request whose worst case takes the day and the month exactly to their limits is
+    answered, neither refused nor told to wait."""
+    assert ask(gateway(day=1, month=1))[0] == 200
 
 
 def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(cloud, monkeypatch):
@@ -407,10 +411,11 @@ def test_a_lapsed_hold_is_then_counted_as_spent_at_its_worst_case_and_its_line_s
     clock.at = NOON + LONGEST
     assert ask(d, step="next")[0] == 200
     for doc in (TODAY, MONTH):
-        assert kept(cloud, doc)["spent"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud, doc))
+        assert kept(cloud, doc)["spent_usd"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud, doc))
     dead, after = lines(cloud)["dead"], lines(cloud)["next"]
-    assert dead["lapsed"] is True and dead["kr"] == pytest.approx(WORST) and dead["at"] == NOON.isoformat()
-    assert "lapsed" not in after and sum(x["kr"] for x in lines(cloud).values()) == pytest.approx(kept(cloud)["spent"])
+    assert dead["lapsed"] is True and dead["usd"] == pytest.approx(WORST) and dead["at"] == NOON.isoformat()
+    assert "lapsed" not in after
+    assert sum(x["usd"] for x in lines(cloud).values()) == pytest.approx(kept(cloud)["spent_usd"])
     assert "held for requests" not in owner(d, "GET", "/")[2].decode()
 
 
@@ -430,7 +435,7 @@ def test_a_request_answered_after_its_hold_lapsed_is_counted_once(cloud, capsys)
     cloud.model = late
     status, _, got = ask(d, step="late")
     assert status == 200 and json.loads(got)["usageMetadata"] == usage(100)
-    assert kept(cloud)["spent"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud))
+    assert kept(cloud)["spent_usd"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud))
     assert {step: bool(x.get("lapsed")) for step, x in lines(cloud).items()} == {"late": True, "next": False}
     assert "lapsed" in capsys.readouterr().err
 
@@ -478,7 +483,7 @@ def test_side_by_side_requests_still_cannot_both_pass_a_limit_when_they_find_a_l
     assert sum(isinstance(g, dict) for g in got) == 3
     assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
     assert [step for step, x in lines(cloud).items() if x.get("lapsed")] == ["dead"]
-    assert kept(cloud)["spent"] == pytest.approx(WORST + 3 * WORST / 4) == pytest.approx(counted(cloud))
+    assert kept(cloud)["spent_usd"] == pytest.approx(WORST + 3 * WORST / 4) == pytest.approx(counted(cloud))
 
 
 def test_requests_side_by_side_that_all_fit_are_all_answered_while_firestore_takes_its_time(cloud, monkeypatch):
@@ -493,7 +498,7 @@ def test_requests_side_by_side_that_all_fit_are_all_answered_while_firestore_tak
         t.start()
     for t in threads:
         t.join()
-    assert got == [200] * 16 and kept(cloud)["spent"] == pytest.approx(4 * WORST) == pytest.approx(counted(cloud))
+    assert got == [200] * 16 and kept(cloud)["spent_usd"] == pytest.approx(4 * WORST) == pytest.approx(counted(cloud))
 
 
 def test_side_by_side_requests_on_either_side_of_midnight_still_cannot_both_pass_the_month_limit(cloud, monkeypatch):
@@ -512,8 +517,8 @@ def test_each_kind_of_token_is_counted_at_its_own_price(cloud):
     cloud.model = model(answer=100, prompt=1000, cached=600, thinking=300)
     status, _, _ = ask(gateway())
     assert status == 200
-    real = RATE * (400 * PRICE["input"] + 600 * PRICE["cached_input"] + 400 * PRICE["output"]) / 1e6
-    assert kept(cloud)["spent"] == pytest.approx(real) == pytest.approx(counted(cloud))
+    real = (400 * PRICE["input"] + 600 * PRICE["cached_input"] + 400 * PRICE["output"]) / 1e6
+    assert kept(cloud)["spent_usd"] == pytest.approx(real) == pytest.approx(counted(cloud))
     [line] = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
     assert {k: line[k] for k in ("input", "cached", "answer", "thinking")} == {
         "input": 400, "cached": 600, "answer": 100, "thinking": 300}
@@ -594,7 +599,7 @@ def test_on_a_day_after_earlier_spend_the_phone_is_told_at_eighty_percent_by_wha
     assert ask(d)[0] == 200
     clock.at = NOON + timedelta(days=1)
     assert ask(d)[0] == 200 and cloud.told == []
-    assert kept(cloud, MONTH)["spent"] >= serve.TOLD_AT * d.day
+    assert kept(cloud, MONTH)["spent_usd"] >= serve.TOLD_AT * d.day
     assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
 
 
@@ -646,11 +651,11 @@ def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud)
     """The hold counts the request's own maxOutputTokens, from 1 up to the most the reader names."""
     seen = []
     answer = cloud.model
-    cloud.model = lambda body: seen.append(kept(cloud)["held"]) or answer(body)
+    cloud.model = lambda body: seen.append(kept(cloud)["held_usd"]) or answer(body)
     d = gateway(day=100)
     for n in (1, 3 * MOST, serve.MAX_OUT):
         assert ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": n}})[0] == 200
-    assert seen == pytest.approx([RATE * (PROMPT * PRICE["input"] + n * PRICE["output"]) / 1e6
+    assert seen == pytest.approx([(PROMPT * PRICE["input"] + n * PRICE["output"]) / 1e6
                                   for n in (1, 3 * MOST, serve.MAX_OUT)])
 
 
@@ -662,7 +667,7 @@ def test_no_answer_from_google_keeps_the_hold_counted(cloud):
     cloud.model = silent
     status, headers, _ = ask(gateway())
     assert status == 502 and "X-AI-Gateway" not in headers
-    assert kept(cloud)["spent"] == pytest.approx(WORST) == pytest.approx(counted(cloud))
+    assert kept(cloud)["spent_usd"] == pytest.approx(WORST) == pytest.approx(counted(cloud))
 
 
 def test_a_requests_line_names_the_run_and_step_its_headers_name_and_none_when_they_name_none(cloud):
@@ -685,7 +690,8 @@ def test_held_is_never_below_zero_and_spent_never_falls_when_a_request_gets_no_a
 
     def watched(method, url, body):
         out = handle(method, url, body)
-        seen.append([(kept(cloud, doc).get("held", 0.0), kept(cloud, doc).get("spent", 0.0)) for doc in (TODAY, MONTH)])
+        seen.append([(kept(cloud, doc).get("held_usd", 0.0), kept(cloud, doc).get("spent_usd", 0.0))
+                     for doc in (TODAY, MONTH)])
         return out
 
     monkeypatch.setattr(cloud, "handle", watched)
@@ -725,7 +731,7 @@ def test_a_google_429_passes_through_unchanged_and_holds_nothing(cloud):
     cloud.model = lambda body: (429, busy)
     status, headers, got = ask(gateway())
     assert status == 429 and "X-AI-Gateway" not in headers and json.loads(got) == busy
-    assert counted(cloud) == pytest.approx(0) and kept(cloud)["spent"] == 0
+    assert counted(cloud) == pytest.approx(0) and kept(cloud)["spent_usd"] == 0
 
 
 def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
@@ -759,7 +765,7 @@ def test_version_answers_anyone_the_commit_of_the_image_and_nothing_else(cloud):
 
 
 def test_the_page_shows_the_counts_and_the_owner_pauses_resumes_and_raises_today_once(cloud):
-    """The page shows today and the month in kronor and the last quarter of an hour by step. Pause refuses requests
+    """The page shows today and the month in US dollars and the last quarter of an hour by step. Pause refuses requests
     and resume lets them through. Raising today's limit adds one step, once."""
     clock = Clock(NOON - timedelta(minutes=20))
     d = gateway(day=1.2, step=0.5, clock=clock)
@@ -767,7 +773,7 @@ def test_the_page_shows_the_counts_and_the_owner_pauses_resumes_and_raises_today
     clock.at = NOON + timedelta(days=1)
     assert [ask(d, step="frame")[0], ask(d, step="posts-1")[0]] == [200, 429]
     page = owner(d, "GET", "/")[2].decode()
-    assert "AI gateway: Open" in page and "frame" in page and "posts-1" in page and "old" not in page and " kr" in page
+    assert "AI gateway: Open" in page and "frame" in page and "posts-1" in page and "old" not in page and "$" in page
     assert owner(d, "POST", "/pause")[0] == 303 and "AI gateway: Paused" in owner(d, "GET", "/")[2].decode()
     assert ask(d)[0] == 429
     owner(d, "POST", "/resume")
@@ -909,7 +915,7 @@ def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_ins
         for p in files.values()]}], "generationConfig": BODY["generationConfig"]}
     c, held = Cloud(), []
     answer = c.model
-    c.model = lambda b: held.append(kept(c)["held"]) or answer(b)
+    c.model = lambda b: held.append(kept(c)["held_usd"]) or answer(b)
     monkeypatch.setattr(urllib.request, "urlopen", c.urlopen)
     d = gateway(day=1e6, month=1e6)
     for s, p in files.items():
@@ -917,8 +923,8 @@ def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_ins
     assert ask(d, body=naming(files))[0] == 200
     [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
     tokens, usd = serve.cost(PRICE, answer(inside)[1]["usageMetadata"])
-    assert held == [pytest.approx(RATE * (c.tokens(inside) * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
-    assert kept(c)["spent"] == pytest.approx(RATE * usd) and tokens["input"] > 3000 * 4 // 3 // 4
+    assert held == [pytest.approx((c.tokens(inside) * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
+    assert kept(c)["spent_usd"] == pytest.approx(usd) and tokens["input"] > 3000 * 4 // 3 // 4
     assert {k: line[k] for k in tokens} == tokens
 
 
@@ -991,13 +997,134 @@ def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_m
     assert str(stopped.value).removeprefix("the AI gateway needs ").split(", ") == ["GITHUB_TOKEN", "FILES_BUCKET"]
 
 
+def test_the_ai_gateway_does_not_start_with_its_limits_in_kronor_and_none_in_us_dollars():
+    """The settings of the code before this one: the limits in kronor, and SEK_PER_USD. Read as dollars they would be
+    limits some ten times too high, so the AI gateway stops at its start and answers no request. Cloud Run then keeps
+    the revision before, which reads them in kronor."""
+    kronor = {k.removesuffix("_USD"): v for k, v in settings().items()} | {"SEK_PER_USD": "10"}
+    with pytest.raises(SystemExit) as stopped:
+        serve.Gateway(kronor)
+    assert str(stopped.value) == "the AI gateway needs DAY_LIMIT_USD, MONTH_LIMIT_USD, DAY_STEP_USD"
+
+
+KRONOR = 1e6 * WORST    # a figure of the code before: read as dollars, it passes every limit here
+AFTER = NOON + timedelta(minutes=34, seconds=56)                       # 12:34:56 in Stockholm, when the code changed
+CACHED, THOUGHT = PROMPT // 2, MOST // 2               # cached input and thinking of one line of the code before
+OLD = ((PROMPT - CACHED) * PRICE["input"] + CACHED * PRICE["cached_input"] + MOST * PRICE["output"]) / 1e6  # its cost
+
+
+def counted_in_kronor(d: serve.Gateway) -> None:
+    """The store as the code before this one leaves it at AFTER: today's and the month's counts and each line in
+    kronor, the line with its tokens; a request that lapsed holds only its worst case."""
+    def line(at: str, **tokens) -> dict:
+        return {"at": at, "model": MODEL, "run": "r", "step": "s", "input": 0, "cached": 0, "answer": 0, "thinking": 0,
+                "status": 200, "kr": KRONOR} | tokens
+
+    d.store.put("days/2026-12-12", {"spent": KRONOR, "held": 0.0})
+    d.store.put("months/2026-12", {"spent": KRONOR, "held": 0.0})
+    for n, fields in enumerate([
+            line("2026-12-11T23:00:00+00:00", input=PROMPT, answer=MOST),         # today begins in Stockholm: WORST
+            line("2026-12-12T11:30:00+00:00", input=PROMPT - CACHED, cached=CACHED, answer=MOST - THOUGHT,
+                 thinking=THOUGHT),                                               # today, OLD, in the page's quarter
+            line("2026-12-05T10:00:00+00:00", input=2 * PROMPT, answer=2 * MOST),
+            line("2026-11-30T23:00:00+00:00", input=PROMPT, answer=MOST),         # 1 Dec begins in Stockholm
+            line("2026-11-30T22:59:59+00:00", input=PROMPT, answer=MOST),         # 30 Nov there
+            line("2026-12-11T21:06:00+00:00", status=0, lapsed=True)]):
+        d.store.put(f"lines/old-{n}", fields)
+
+
+def meters(raw: bytes) -> dict[str, float]:
+    """What the page's meters show as spent, by their heading."""
+    return {name: float(value) for name, value in
+            re.findall(r"<h2>([^<]+)</h2><p class=big>.*?</p><meter [^>]*value=([^>]+)>", raw.decode())}
+
+
+def test_after_the_change_today_and_the_month_count_what_the_lines_of_the_code_before_cost_by_their_tokens(cloud):
+    """The code before counted in kronor. No figure of its counts or lines is read: today and the month start from
+    what each of its lines cost by its tokens and the price list, in Stockholm's day and month, and count on in
+    dollars. Its lapsed request, which holds only its worst case in kronor, counts nothing. The page's last quarter of
+    an hour shows its line and no cost, as it has none in dollars, and nothing held."""
+    d = gateway(day=5, month=6, clock=Clock(AFTER))
+    counted_in_kronor(d)
+    raw = owner(d, "GET", "/")[2]
+    assert meters(raw) == pytest.approx({"Today": WORST + OLD, "This month": 4 * WORST + OLD})
+    assert steps(raw) == {"s": ["1", "", "$0.00"]} and "held for" not in shown(raw)
+    assert ask(d)[0] == 200                 # its worst case fits beside the month's 4 WORST + OLD
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST + OLD + WORST / 4,
+                                                             "This month": 4 * WORST + OLD + WORST / 4})
+    status, headers, said = ask(d)
+    assert (status, headers.get("X-AI-Gateway")) == (429, "refused") and said.decode().startswith(serve.WHY["month"])
+    assert kept(cloud)["spent_usd"] == kept(cloud, MONTH)["spent_usd"] == pytest.approx(WORST / 4)
+    assert kept(cloud)["spent"] == kept(cloud, MONTH)["spent"] == KRONOR
+
+
+def test_on_the_day_of_the_change_the_phone_is_told_at_eighty_percent_by_what_both_codes_spent_today(cloud):
+    """Today's notice at 80 % counts what the code before spent today, by its lines' tokens, beside what this code
+    spends: this code's first answer, far below 80 % alone, tells day-80."""
+    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
+    d = gateway(day=3, clock=Clock(AFTER))
+    counted_in_kronor(d)
+    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
+
+
+def test_each_process_reads_the_lines_of_the_code_before_once_a_day_once_none_of_its_requests_is_under_way(
+        cloud, monkeypatch):
+    """With none of its requests under way the code before writes no more lines, so what they cost is read once a day
+    in each process, not at each request, each try to hold or each look at the page. The next day starts at nothing
+    of it, and its month stays."""
+    reads, handle = [], cloud.handle
+
+    def counting(method, url, body):
+        if url.endswith(":runQuery") and b"2026-11-30T23:00:00+00:00" in (body or b""):   # the month's lines
+            reads.append(url)
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", counting)
+    clock = Clock(AFTER)
+    d = gateway(day=5, month=6, clock=clock)
+    counted_in_kronor(d)
+    assert [owner(d, "GET", "/")[0], ask(d)[0], ask(d)[0], owner(d, "GET", "/")[0]] == [200, 200, 429, 200]
+    assert len(reads) == 1
+    clock.at = AFTER + timedelta(days=1)
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": 0.0, "This month": 4 * WORST + OLD + WORST / 4})
+    assert ask(d)[0] == 429 and len(reads) == 2
+
+
+def test_a_request_of_the_code_before_under_way_at_the_change_counts_once_its_line_is_written(cloud):
+    """While a request of the code before is under way its line can still come, so its lines are read again until
+    none is; then that line counts."""
+    d = gateway(clock=Clock(AFTER))
+    counted_in_kronor(d)
+    start = (AFTER - timedelta(minutes=5)).isoformat(timespec="seconds")
+    old = {"at": start, "model": MODEL, "run": "r", "step": "old", "input": 0, "cached": 0, "answer": 0, "thinking": 0,
+           "kr": KRONOR}
+    d.store.put("holds/old", old | {"day": "days/2026-12-12", "month": "months/2026-12"})
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST + OLD, "This month": 4 * WORST + OLD})
+    d.store.drop("holds/old")                                   # the code before is answered and writes its line
+    d.store.put("lines/old", old | {"input": PROMPT, "answer": MOST, "status": 200})
+    assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": 2 * WORST + OLD, "This month": 5 * WORST + OLD})
+
+
+def test_a_hold_of_the_code_before_lapses_as_its_lines_count_and_fails_no_request(cloud):
+    """A request under way when the code changed holds room in kronor. Once its hold lapses it goes, and its line counts
+    as the lines of the code before do, by its tokens, of which a hold has none."""
+    d = gateway()
+    d.store.put("holds/old", {"at": (NOON - LONGEST).isoformat(), "model": MODEL, "run": "r", "step": "old",
+                              "input": 0, "cached": 0, "answer": 0, "thinking": 0, "kr": KRONOR,
+                              "day": "days/2026-12-12", "month": "months/2026-12"})
+    assert ask(d)[0] == 200
+    assert [n for n in cloud.docs if "/holds/" in n] == []
+    assert lines(cloud)["old"]["lapsed"] is True and "usd" not in lines(cloud)["old"]
+    assert kept(cloud)["spent_usd"] == pytest.approx(WORST / 4) == pytest.approx(counted(cloud))
+
+
 def test_the_page_on_a_day_with_no_request_shows_nothing_spent(cloud):
     d = gateway()
     status, _, raw = owner(d, "GET", "/")
     page = shown(raw)
     assert status == 200 and "AI gateway: Open" in page and "No requests." in page
-    assert f"Today 0,00 kr of {serve.kronor(d.day)}" in page
-    assert f"This month 0,00 kr of {serve.kronor(d.month)}" in page
+    assert f"Today $0.00 of {serve.dollars(d.day)}" in page
+    assert f"This month $0.00 of {serve.dollars(d.month)}" in page
 
 
 def test_the_page_while_a_request_is_under_way_shows_what_it_holds(cloud):
@@ -1018,7 +1145,7 @@ def test_the_page_while_a_request_is_under_way_shows_what_it_holds(cloud):
     finally:
         go.set()
         asking.join()
-    assert f"{serve.kronor(WORST)} held for requests not yet answered" in during
+    assert f"{serve.dollars(WORST)} held for requests not yet answered" in during
     assert "held for requests" not in shown(owner(d, "GET", "/")[2])
 
 
@@ -1035,9 +1162,9 @@ def test_the_page_shows_each_step_asked_or_refused_and_one_google_did_not_answer
     cloud.model = answer
     owner(d, "POST", "/pause")
     assert ask(d, step="posts-1")[0] == 429
-    assert steps(owner(d, "GET", "/")[2]) == {"frame": ["1", "", serve.kronor(WORST / 4)],
-                                              "krav": ["1", "", serve.kronor(WORST)],
-                                              "posts-1": ["0", "1", serve.kronor(0)]}
+    assert steps(owner(d, "GET", "/")[2]) == {"frame": ["1", "", serve.dollars(WORST / 4)],
+                                              "krav": ["1", "", serve.dollars(WORST)],
+                                              "posts-1": ["0", "1", serve.dollars(0)]}
 
 
 def test_an_access_token_from_the_metadata_server_is_not_used_once_it_has_expired(cloud, monkeypatch):
@@ -1146,7 +1273,7 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
         status, headers, _ = over_http(port, "POST", "/login", b"key=owner-key")
         assert status == 303 and headers["Set-Cookie"].startswith("gateway=owner-key;")
         signed_in = {"Cookie": "gateway=owner-key"}
-        assert f"Today 0,00 kr of {serve.kronor(1.2 * WORST)}" in shown(over_http(port, "GET", "/", b"", signed_in)[2])
+        assert f"Today $0.00 of {serve.dollars(1.2 * WORST)}" in shown(over_http(port, "GET", "/", b"", signed_in)[2])
         assert [over_http(port, "PUT", f"/files/{sha(x)}", x, caller)[0] for x in (a, b)] == [201, 201]
         joined = json.dumps({"pieces": [sha(a), sha(b)]}).encode()
         assert over_http(port, "POST", f"/files/{whole}", joined, caller)[0] == 201

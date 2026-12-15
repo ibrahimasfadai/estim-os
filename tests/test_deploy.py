@@ -373,7 +373,8 @@ def golive(clone: tuple[Path, Path], here: Path, project: dict, host: str = "est
            **settings}
     run = subprocess.run(["bash", str(repo / "deploy" / "golive.sh"), host], capture_output=True, text=True,
                          stdin=subprocess.DEVNULL, env=env)
-    calls = [json.loads(line) for line in (here / "calls.jsonl").read_text().splitlines()]
+    noted = here / "calls.jsonl"
+    calls = [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
     return run, calls, json.loads((here / "project.json").read_text())
 
 
@@ -396,6 +397,20 @@ def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_and_key_on
     assert (tmp_path / "run" / "secret-ai-gateway-token").read_text() == TOKEN
     assert (tmp_path / "run" / "secret-identity-api-key").read_text() == KEY + "\n"    # as gcloud prints a value
     assert shown(run, calls) == []
+
+
+@pytest.mark.parametrize(("main_at", "said"), [
+    ("f" * 40, f"this clone is at {{head}}, not main's newest {'f' * 40}, so nothing ran: run git checkout main && "
+     "git pull, then this again"),
+    ("unreachable", "could not ask GitHub for main's newest commit, so nothing ran: run this again where GitHub "
+     "answers"),
+], ids=["behind-main", "without-github"])
+def test_a_clone_that_is_not_mains_newest_stops_the_run_before_it_asks_google_anything(clone, tmp_path, main_at, said):
+    """Cloud Shell keeps an earlier clone, and golive.sh puts its clone's commit on the machine: from a clone behind
+    main, or from a branch that is on GitHub, it would put that code over main's and say it was done."""
+    run, calls, project = golive(clone, tmp_path / "run", NEW, MAIN_AT=main_at)
+    assert (run.returncode, run.stdout, calls, project) == (1, "", [], NEW)
+    assert run.stderr == f"golive.sh: {said.format(head=head(clone))}\n"
 
 
 def test_an_api_key_google_will_not_make_stops_the_run_with_what_gcloud_said(clone, tmp_path):

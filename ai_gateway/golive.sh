@@ -3,23 +3,25 @@
 # gcloud as an owner of the project and with gh as the owner of the repository, from Cloud Shell or with no agent
 # running. It prints no key or token and can run again: what exists is kept and what is missing is made.
 #
-# First go-live, when the service ai-gateway does not exist yet: it asks for the limits and the keys, makes the service
-# with them, writes AI_GATEWAY_URL and AI_GATEWAY_TOKEN to $ESTIM_DATA/.env and makes the pinned issue. On a live AI
-# gateway it asks nothing, and every setting and the caller's token stay as they are. Either way it then grants the
-# deploy by merge (.github/workflows/ai-gateway-deploy.yml) and puts this commit's code on the AI gateway with
-# ai_gateway/deploy.sh, the one way code gets there.
+# First go-live, when the service ai-gateway does not exist yet: it asks for the limits in US dollars and the keys,
+# makes the service with them, writes AI_GATEWAY_URL and AI_GATEWAY_TOKEN to $ESTIM_DATA/.env and makes the pinned issue.
+# On a live AI gateway it asks for the limits in US dollars only while the service holds none, and every other setting
+# and the caller's token stay as they are. Either way it then grants the deploy by merge
+# (.github/workflows/ai-gateway-deploy.yml) and puts this commit's code on the AI gateway with ai_gateway/deploy.sh, the
+# one way code gets there. Last it takes away the settings of the code before, which counted in kronor.
 set -euo pipefail
 cd "$(dirname "$0")"
 # What it grants and deploys is this clone's commit, so the clone must be main's newest before anything is asked or
 # changed: an earlier clone, as Cloud Shell keeps one, would put older code and rights over newer and say it was done.
-git fetch --quiet origin main 2>/dev/null || {
+HERE=$(git rev-parse HEAD)
+MAIN=$(git ls-remote origin refs/heads/main 2>/dev/null) || MAIN=
+MAIN=${MAIN%%$'\t'*}
+if [ -z "$MAIN" ]; then
   echo "golive.sh: could not ask GitHub for main's newest commit, so nothing ran: run this again where GitHub" \
     "answers" >&2
   exit 1
-}
-HERE=$(git rev-parse HEAD) NEWEST=$(git rev-parse FETCH_HEAD)
-if [ "$HERE" != "$NEWEST" ]; then
-  echo "golive.sh: this clone is at $HERE, not main's newest $NEWEST, so nothing ran: run git checkout main &&" \
+elif [ "$HERE" != "$MAIN" ]; then
+  echo "golive.sh: this clone is at $HERE, not main's newest $MAIN, so nothing ran: run git checkout main &&" \
     "git pull, then this again" >&2
   exit 1
 fi
@@ -41,24 +43,40 @@ REPO_ID=$(gh api "repos/$REPO" --jq .id)
 NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
 LIVE=$(gcloud run services describe ai-gateway --region="$REGION" --format='value(status.url)' "${in_project[@]}" \
   2>/dev/null || true)
+limits() {    # the three limits, which the AI gateway counts in US dollars as Google prices the models
+  read -r -p "Day limit in US dollars: " DAY
+  read -r -p "Month limit in US dollars: " MONTH
+  read -r -p "Step in US dollars by which the page raises today's limit, once a day: " STEP
+  for n in "$DAY" "$MONTH" "$STEP"; do
+    [[ $n =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "not a number: $n" >&2; exit 1; }
+  done
+}
 
+DAY= ASK= KRONOR=
 if [ -z "$LIVE" ]; then
   LOCATION=$(setting GOOGLE_CLOUD_LOCATION)
-  read -r -p "Day limit in kronor: " DAY
-  read -r -p "Month limit in kronor: " MONTH
-  read -r -p "Step in kronor by which the page raises today's limit, once a day: " STEP
-  read -r -p "Kronor per US dollar: " RATE
+  limits
   read -r -s -p "Page key for your phone, at least 20 characters (not shown): " PAGE_KEY && echo
   read -r -s -p "GitHub fine-grained token for $REPO with Actions: read and write, nothing else (not shown): " \
     GITHUB_TOKEN && echo
-  for n in "$DAY" "$MONTH" "$STEP" "$RATE"; do
-    [[ $n =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "not a number: $n" >&2; exit 1; }
-  done
   [ ${#PAGE_KEY} -ge 20 ] || { echo "the page key is shorter than 20 characters" >&2; exit 1; }
   [ -n "$GITHUB_TOKEN" ] || { echo "no GitHub token" >&2; exit 1; }
   AI_GATEWAY_TOKEN=$(openssl rand -hex 32)
 else
-  echo "The AI gateway is live at $LIVE: it gets this code, and every setting stays."
+  echo "The AI gateway is live at $LIVE: it gets this code, and its keys and tokens stay."
+  # The settings' names alone: their values hold the keys and the tokens.
+  NAMES=";$(gcloud run services describe ai-gateway --region="$REGION" \
+    --format='value(spec.template.spec.containers[0].env[].name)' "${in_project[@]}");"
+  for name in DAY_LIMIT_USD MONTH_LIMIT_USD DAY_STEP_USD; do
+    [[ $NAMES == *";$name;"* ]] || ASK=1
+  done
+  if [ -n "$ASK" ]; then
+    echo "It holds no limits in US dollars yet, and this code counts in nothing else."
+    limits
+  fi
+  for name in DAY_LIMIT MONTH_LIMIT DAY_STEP SEK_PER_USD; do
+    [[ $NAMES != *";$name;"* ]] || KRONOR+=${KRONOR:+,}$name
+  done
 fi
 
 echo "1/7 Switching on Cloud Run, Artifact Registry, Firestore, Cloud Storage and Vertex AI."
@@ -97,7 +115,8 @@ gcloud storage buckets describe "gs://$BUCKET" "${in_project[@]}" >/dev/null 2>&
 umask 077
 RULE=$(mktemp)
 ENVS=$(mktemp)
-trap 'rm -f "$RULE" "$ENVS"' EXIT
+KEEP=$(mktemp)
+trap 'rm -f "$RULE" "$ENVS" "$KEEP"' EXIT
 echo '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 7}}]}' > "$RULE"
 gcloud storage buckets update "gs://$BUCKET" --lifecycle-file="$RULE" --uniform-bucket-level-access \
   --public-access-prevention --clear-soft-delete "${in_project[@]}"
@@ -120,7 +139,7 @@ if [ -z "$LIVE" ]; then
     printf 'GITHUB_TOKEN: %s\n' "$(quoted "$GITHUB_TOKEN")"
     printf 'GITHUB_REPO: "%s"\nGOOGLE_CLOUD_PROJECT: "%s"\nVERTEX_LOCATION: "%s"\nFILES_BUCKET: "%s"\n' "$REPO" \
       "$PROJECT" "${LOCATION:-eu}" "$BUCKET"
-    printf 'DAY_LIMIT: "%s"\nMONTH_LIMIT: "%s"\nDAY_STEP: "%s"\nSEK_PER_USD: "%s"\n' "$DAY" "$MONTH" "$STEP" "$RATE"
+    printf 'DAY_LIMIT_USD: "%s"\nMONTH_LIMIT_USD: "%s"\nDAY_STEP_USD: "%s"\n' "$DAY" "$MONTH" "$STEP"
   } > "$ENVS"
   # Google's sample container holds the service until step 7 puts this commit's code there.
   gcloud run deploy ai-gateway --image=us-docker.pkg.dev/cloudrun/container/hello --region="$REGION" \
@@ -142,14 +161,22 @@ if [ -z "$LIVE" ]; then
     gh variable set AI_GATEWAY_ISSUE --repo "$REPO" --body "$ISSUE"
   fi
 else
+  # The code that runs until step 7 reads the settings in kronor, so they go only once this commit's code runs.
   gcloud run services update ai-gateway --region="$REGION" --no-invoker-iam-check \
-    --update-env-vars="FILES_BUCKET=$BUCKET" "${in_project[@]}"
+    --update-env-vars="FILES_BUCKET=$BUCKET${DAY:+,DAY_LIMIT_USD=$DAY,MONTH_LIMIT_USD=$MONTH,DAY_STEP_USD=$STEP}" \
+    "${in_project[@]}"
 fi
 
-echo "6/7 The deploy by merge: the repository ai-gateway for the AI gateway's images, and the account $DEPLOYER,"
-echo "    which may deploy the service ai-gateway and nothing else, for a run on main of $REPO."
+echo "6/7 The deploy by merge: the repository ai-gateway for the AI gateway's images, which keeps the newest 5, and the"
+echo "    account $DEPLOYER, which may deploy the service ai-gateway and nothing else, for a run on main of $REPO."
 gcloud artifacts repositories describe ai-gateway --location="$REGION" "${in_project[@]}" >/dev/null 2>&1 ||
   gcloud artifacts repositories create ai-gateway --repository-format=docker --location="$REGION" "${in_project[@]}"
+# Each deploy pushes an image. Artifact Registry keeps what a keep rule names even where a delete rule names it too, and
+# applies the rules about a day after they are set (README, Deploy).
+echo '[{"name": "delete-older", "action": {"type": "Delete"}, "condition": {"tagState": "any"}},
+  {"name": "keep-newest", "action": {"type": "Keep"}, "mostRecentVersions": {"keepCount": 5}}]' > "$KEEP"
+gcloud artifacts repositories set-cleanup-policies ai-gateway --location="$REGION" --policy="$KEEP" --no-dry-run \
+  "${in_project[@]}" >/dev/null
 gcloud iam service-accounts describe "$DEPLOYER" "${in_project[@]}" >/dev/null 2>&1 ||
   gcloud iam service-accounts create ai-gateway-deploy --display-name="estim-os AI gateway deploy from GitHub" \
     "${in_project[@]}"
@@ -177,6 +204,10 @@ fi
 
 echo "7/7 This commit's code on the AI gateway: ai_gateway/deploy.sh."
 REGION=$REGION PROJECT=$PROJECT ./deploy.sh
+if [ -n "$KRONOR" ]; then
+  echo "    The code that ran before counted in kronor. Its settings go: $KRONOR."
+  gcloud run services update ai-gateway --region="$REGION" --remove-env-vars="$KRONOR" "${in_project[@]}"
+fi
 
 if [ -z "$LIVE" ]; then
   echo "Done. Open $URL on your phone and sign in with the page key. Then run the checks in ai_gateway/README.md."

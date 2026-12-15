@@ -217,12 +217,15 @@ itself; the data is on a disk of its own and only `estim` reaches it. In Cloud S
 project, with the host name the firm will use:
 
 ```
-git clone https://github.com/<owner>/estim-os.git && cd estim-os
+[ -d estim-os ] || git clone https://github.com/<owner>/estim-os.git
+cd estim-os && git checkout main && git pull --ff-only
 deploy/golive.sh --print estim.example.se    # the commands it would run, and it runs none
 deploy/golive.sh estim.example.se
 ```
 
-`deploy/golive.sh` asks nothing. It makes what is missing and changes nothing that is right: the identity
+`deploy/golive.sh` puts its clone's commit on the machine, so it stops before it asks Google anything unless that commit
+is `main`'s newest on GitHub; the second line brings a clone Cloud Shell kept from an earlier day there. It asks
+nothing. It makes what is missing and changes nothing that is right: the identity
 `estim-server`, which may read the secret `ai-gateway-token` (the AI gateway's caller token, copied from the AI gateway
 once) and the secret `identity-api-key`, read the accounts and the log-in's settings, and add a file to the bucket
 `<project>-estim-backups`, and nothing else; the API key `estim-login`, which reaches Google's log-in service only,

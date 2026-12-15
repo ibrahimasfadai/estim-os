@@ -282,6 +282,7 @@ REGION = "europe-north1"
 HOST = f"{REGION}-docker.pkg.dev"
 SAMPLE = "us-docker.pkg.dev/cloudrun/container/hello"    # Google's sample container, which runs no code of ours
 DEPLOYER = f"ai-gateway-deploy@{ID}.iam.gserviceaccount.com"
+ENV_NAMES = "value(spec.template.spec.containers[0].env[].name)"    # the settings' names, as gcloud prints them
 
 
 def environment(dockerfile: str, given: dict[str, str]) -> dict[str, str]:
@@ -341,7 +342,7 @@ def serve(gw: dict, image: str | None) -> bool:
 
 def updated(items: str) -> dict[str, str]:
     """--update-env-vars' K=V,K=V as {K: V}."""
-    return pairs(items.split(","))
+    return pairs(items.split(",")) if items else {}
 
 
 def gh(args: list[str], project: dict) -> int:
@@ -452,6 +453,7 @@ def gateway(args: list[str], project: dict, path: Path) -> int | None:
     images      {image: {"files": folder, "env": the image's environment, "pushed": bool}}, as docker built them
     port        where the AI gateway answers; pid, the code that answers there; pids, all that ever did
     repository  whether the repository ai-gateway in Artifact Registry is there
+    cleanup     the cleanup rules of that repository as golive.sh sets them, and whether they only try (optional)
     account     whether the account ai-gateway-deploy is there
     access      the access token gcloud gives
     builder     the member that holds roles/run.builder on the project, as the deploy from source left it (optional)
@@ -485,6 +487,10 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
             if not there:
                 return fail("ERROR: (gcloud.run.services.describe) Cannot find service [ai-gateway]")
             print(url)
+        case ["run", "services", "describe", "ai-gateway"] if opts.get("format") == ENV_NAMES:
+            if not there:
+                return fail("ERROR: (gcloud.run.services.describe) Cannot find service [ai-gateway]")
+            print(";".join(gw["settings"]))
         case ["run", "deploy", "ai-gateway"]:
             image = opts["image"]
             if image != SAMPLE and not gw["images"].get(image, {}).get("pushed"):
@@ -508,8 +514,17 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
         case ["run", "services", "update", "ai-gateway"]:
             if not there:
                 return fail("ERROR: (gcloud.run.services.update) Cannot find service [ai-gateway]")
-            gw["settings"] |= updated(opts.get("update-env-vars", ""))
-            serve(gw, gw.get("image"))
+            # A new revision with the settings changed, which takes the traffic only once it starts.
+            before, image, gw["image"] = gw["settings"], gw.get("image"), None
+            gone = opts.get("remove-env-vars", "").split(",")
+            gw["settings"] = {k: v for k, v in (before | updated(opts.get("update-env-vars", ""))).items()
+                              if k not in gone}
+            if not serve(gw, image):
+                gw["settings"], gw["image"] = before, image
+                serve(gw, image)
+                return fail("ERROR: (gcloud.run.services.update) Revision 'ai-gateway-00003-xyz' is not ready and "
+                            "cannot serve traffic. The user-provided container failed to start and listen on the port.")
+            gw["image"] = image
         case ["run", "services", "add-iam-policy-binding", "ai-gateway"] if not there:
             return fail("ERROR: (gcloud.run.services.add-iam-policy-binding) Cannot find service [ai-gateway]")
         case ["artifacts", "repositories", "describe", "ai-gateway"]:
@@ -518,8 +533,11 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
             if gw["repository"]:
                 return fail("ERROR: (gcloud.artifacts.repositories.create) ALREADY_EXISTS")
             gw["repository"] = True
-        case ["artifacts", "repositories", "add-iam-policy-binding", "ai-gateway"] if not gw["repository"]:
+        case ["artifacts", "repositories", "add-iam-policy-binding" | "set-cleanup-policies", "ai-gateway"] if not gw[
+                "repository"]:
             return missing("locations/europe-north1/repositories/ai-gateway")
+        case ["artifacts", "repositories", "set-cleanup-policies", "ai-gateway"]:
+            gw["cleanup"] = {"policies": json.loads(Path(opts["policy"]).read_text()), "dry run": "dry-run" in opts}
         case ["iam", "service-accounts", "describe", name] if name == DEPLOYER:
             return 0 if gw["account"] else missing(f"serviceAccounts/{name}")
         case ["iam", "service-accounts", "create", "ai-gateway-deploy"]:

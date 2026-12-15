@@ -443,7 +443,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
 function LegendSource({ sf, short, openRef }: { sf: SymFile; short: (d: string) => string; openRef: (r: import('../types/bundle').Ref) => void }) {
   const src = sf.legend.find((l) => l.src)?.src
   if (!src) return <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>Beteckningar lästa ur ritningens text</div>
-  return <button className="b" onClick={() => openRef(src)} style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2, textDecoration: 'underline', textUnderlineOffset: 3, textDecorationColor: 'rgba(23,22,43,.25)' }}>{src.label ?? refLabel(src, short, () => 2)}</button>
+  return <button className="b" onClick={() => openRef(src)} style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2, textDecoration: 'underline', textUnderlineOffset: 3, textDecorationColor: 'rgba(23,22,43,.25)' }}>{refLabel(src, short, () => 2)}</button>
 }
 
 /** The rectangles. Memoised so hover and counter updates never re-render 1 500 nodes. */

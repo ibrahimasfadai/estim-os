@@ -1,7 +1,10 @@
 name: rehearse
-# Each pull request makes the server on a fresh Ubuntu machine, the runner, and proves it through https://localhost
-# (deploy/rehearse.sh): the server rests on more than deploy/, on api/, the reader, setup and the app's build. No Google:
-# Caddy's own certificate, the invented runs, the stand-in AI gateway.
+# Each pull request makes the server on a fresh Ubuntu machine, the runner, as main's deploy/machine.sh makes the live
+# one, then deploys its own commit over that as the merge will, and proves it through https://localhost
+# (deploy/rehearse.sh): the server rests on more than deploy/, on api/, the reader, requirements.txt and the app's
+# build. A second runner installs the commit on a machine that has nothing yet, as deploy/golive.sh does on a new one;
+# machine.sh fails there unless the server answers. No Google: Caddy's own certificate, the invented runs, the
+# stand-in AI gateway.
 on: pull_request
 
 jobs:
@@ -11,9 +14,27 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          fetch-depth: 2    # the merge with main, and the main it was made on
+      - name: the runner's own apt sources go, as a fresh Ubuntu machine has only Ubuntu's
+        run: sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -print -delete
+      - name: the server as main's own deploy/machine.sh makes it
+        run: |
+          git worktree add --quiet --detach "$RUNNER_TEMP/main" HEAD^1
+          sudo "$RUNNER_TEMP/main/deploy/machine.sh" --rehearse
+      - run: sudo deploy/rehearse.sh
+      - if: failure()
+        run: |
+          sudo journalctl -u estim -u estim-backup -u caddy --no-pager -n 200
+          sudo journalctl -t estim-deploy --no-pager -n 100
+  fresh:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
       - name: the runner's own apt sources go, as a fresh Ubuntu machine has only Ubuntu's
         run: sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -print -delete
       - run: sudo deploy/machine.sh --rehearse
-      - run: sudo deploy/rehearse.sh
       - if: failure()
-        run: sudo journalctl -u estim -u estim-backup -u caddy --no-pager -n 200
+        run: sudo journalctl -u estim -u caddy --no-pager -n 200

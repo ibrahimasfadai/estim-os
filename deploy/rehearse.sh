@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root under sudo, after
-# deploy/machine.sh --rehearse. It starts the stand-ins of the AI gateway and Google's log-in on the ports machine.sh
-# wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server, then deploys again,
-# while a reading starts and while one runs, which must change nothing, a commit whose server exits at start, which
-# must fail, and once more; the last three as a merge to main does, with deploy/ship.sh. Each proof prints a line; the
-# first that fails ends it.
+# The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root under sudo, after main's
+# deploy/machine.sh --rehearse set the machine up as the live server is. It deploys this commit over that, as the merge
+# will, with a probe of the server each second, and starts the stand-ins of the AI gateway and Google's log-in on the
+# ports machine.sh wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server,
+# then deploys again: while a reading starts and while one runs, which must change nothing; sudo estim-rollback by
+# hand, under a reading; this commit back; a commit whose server exits at start, which must be red and leave the
+# version before answering; one whose lock has a hash changed, which must be red before the server stops; and a
+# commit after this one. All but the first two as a merge to main does, with deploy/ship.sh. Each proof prints a
+# line; the first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
 CA=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
-TENDER="$CODE/app/e2e-live/tender/Brf Lönnen/Beskrivning.pdf"
+TENDER="$CODE/current/app/e2e-live/tender/Brf Lönnen/Beskrivning.pdf"
 STANDIN=http://127.0.0.1:8796 GOOGLE=http://127.0.0.1:8795
 EMAIL=rehearsal@example.com PASSWORD=rehearsal-password
 JAR=$(mktemp -d)
-trap 'pkill -f tests/standin || true; rm -rf "$JAR" "${SHIP:-}"' EXIT
+trap 'pkill -f tests/standin || true; kill "${WATCH:-}" 2>/dev/null || true; rm -rf "$JAR" "${SHIP:-}"' EXIT
 
 ok() { echo "ok: $*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
@@ -45,6 +48,30 @@ ready() {  # waits until the app answers through Caddy, a minute at most
   for _ in $(seq 60); do [ -f "$CA" ] && web -f -o /dev/null "$URL/" 2>/dev/null && return; sleep 1; done
   fail "$URL/ does not answer"
 }
+# A probe of the server through Caddy each second, from watch until unanswered, which sets gap to how many seconds it
+# went without the server's own answer to /api/projects, 401; Caddy answers 502 while the server does not.
+watch() {
+  while :; do
+    sleep 1 &
+    echo "$(date +%s.%N) $(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 2 --cacert "$CA" "$URL/api/projects")"
+    wait $!
+  done > "$JAR/probe" &
+  WATCH=$!
+}
+unanswered() {
+  kill "$WATCH"
+  wait "$WATCH" 2>/dev/null || true
+  WATCH=
+  gap=$(awk 'NR > 1 && code != 401 { gap += $1 - at } { at = $1; code = $2 } END { printf "%.0f", gap }' "$JAR/probe")
+}
+restart() {  # the probe saw no more than a restart; main's deploy that built after the stop was 11 to 18 s here
+  [ "$gap" -le 5 ] || fail "$*: the server went $gap s without an answer, more than the 5 s of a restart"
+}
+links() { echo "$(readlink "$CODE/current") $(readlink "$CODE/previous" || true)"; }    # the version and the one before
+mark() {  # the cursor of the deploys' last line in the journal so far
+  journalctl --sync
+  journalctl -t estim-deploy -n 1 --show-cursor --no-pager | sed -n 's/^-- cursor: //p'
+}
 # deploy/ship.sh as .github/workflows/deploy.yml runs it, as the runner's own user, from a clone whose main is this
 # commit. Its gcloud reaches this machine as that user, who may sudo, as the real one reaches the server as the deploy
 # account; ship.sh gives machine.sh only the commit, and machine.sh finds the rest where the rehearsal left it.
@@ -75,9 +102,38 @@ main_at() {  # main of that origin, and the clone ship.sh runs from, at the comm
   runuser -u "$RUNNER" -- git -C "$SHIP/estim-os" fetch --quiet origin
   runuser -u "$RUNNER" -- git -C "$SHIP/estim-os" checkout --quiet --force --detach "$1"
 }
+variant() {  # a commit after this one whose file $2 is what stdin gives, on the branch rehearsal-$1 of this checkout
+  runuser -u "$RUNNER" -- env GIT_INDEX_FILE="$SHIP/index" bash -c 'set -e; cd "$1"; git read-tree HEAD
+    git update-index --cacheinfo "100644,$(git hash-object -w --stdin),$3"
+    commit=$(git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit-tree "$(git write-tree)" \
+      -p HEAD -m "rehearsal: $2")
+    git update-ref "refs/heads/rehearsal-$2" "$commit"
+    echo "$commit"' _ "$HERE/.." "$1" "$2"
+}
+commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
+RELEASE=$CODE/releases/$commit
 
-(cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin.py" "${STANDIN##*:}" &)
-(cd / && runuser -u nobody -- "$CODE/.venv/bin/python" -I "$CODE/tests/standin_identity.py" "${GOOGLE##*:}" &)
+# The server as main's deploy/machine.sh set it up, and this commit deployed over it as the merge will deploy it.
+ready
+main=$(readlink "$CODE/current" || echo "$CODE")    # one checkout in $CODE itself before releases
+watch
+"$HERE/machine.sh" --rehearse > "$JAR/deploy" 2>&1 ||
+  { cat "$JAR/deploy"; fail "the deploy of this commit over the server as main set it up failed"; }
+unanswered
+ready
+[ "$(links)" = "$RELEASE $main" ] || fail "after the deploy over main's, current and previous are $(links)"
+restart "the deploy over main's"
+ok "this commit deployed over the server as main's deploy/machine.sh set it up answers, $gap s without an answer," \
+  "and main's version is the one before"
+installed=$("$RELEASE/.venv/bin/python" -I -m pip list --format=freeze --disable-pip-version-check |
+  grep -v '^pip==' | tr 'A-Z_' 'a-z-' | sort)
+locked=$(grep -oE '^[A-Za-z0-9_.-]+==[^ ]+' "$RELEASE/requirements.txt" | tr 'A-Z_' 'a-z-' | sort)
+[ "$installed" = "$locked" ] || fail "the server's Python packages are not requirements.txt's: $installed"
+[ ! -e "$RELEASE/app/node_modules" ] || fail "the app's packages are left in $RELEASE/app/node_modules"
+ok "the server's Python packages are requirements.txt's and no other, and no package the app's build took is left"
+
+(cd / && runuser -u nobody -- "$RELEASE/.venv/bin/python" -I "$RELEASE/tests/standin.py" "${STANDIN##*:}" &)
+(cd / && runuser -u nobody -- "$RELEASE/.venv/bin/python" -I "$RELEASE/tests/standin_identity.py" "${GOOGLE##*:}" &)
 for at in "$STANDIN/" "$GOOGLE/standin"; do
   for _ in $(seq 30); do curl -sS -o /dev/null "$at" 2>/dev/null && break; sleep 1; done
 done
@@ -160,7 +216,7 @@ copy=$DATA/rehearsal-copy
 as_estim mkdir -p "$copy"
 as_estim cp "$DATA/state/estim.db" "$copy/"
 estim restore "$newest" --state "$copy" >/dev/null
-[ "$(as_estim "$CODE/.venv/bin/python" -I -c 'import sqlite3, sys
+[ "$(as_estim "$RELEASE/.venv/bin/python" -I -c 'import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 print(db.execute("SELECT count(*) FROM pins WHERE slug = ?", sys.argv[2:]).fetchone()[0],
       db.execute("SELECT count(*) FROM logins").fetchone()[0])' "$copy/estim.db" brf-lonnen)" = "1 0" ] ||
@@ -175,6 +231,7 @@ grep -q 'a reading runs' "$JAR/deploy" || { cat "$JAR/deploy"; fail "the deploy 
 pkill -u estim -x sleep
 wait "$starting" || true
 ready
+[ "$(links)" = "$RELEASE $main" ] || fail "a deploy while a reading started moved current or previous: $(links)"
 ok "a deploy while a reading starts, before it holds its lock, changes nothing, and the server goes on"
 
 curl -sS -o /dev/null -d '{"hold": ["frame"]}' "$STANDIN/standin"
@@ -185,37 +242,26 @@ grep -q '^ship.sh: a reading runs on the server, so this deploy changed nothing'
 ready
 [ "$(state rehearsal-2 "$run")" = running ] || fail "the reading did not outlive the server's stop and start"
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the server is not back"
+[ "$(links)" = "$RELEASE $main" ] || fail "a deploy while a reading ran moved current or previous: $(links)"
 ok "a deploy from GitHub while a reading runs changes nothing, the reading and the server go on, and it says why"
+
+reading=$(pgrep -u estim -f pipeline/run.py)
+watch
+estim-rollback > "$JAR/back" 2>&1 ||
+  { cat "$JAR/back"; journalctl -u estim --no-pager -n 30; fail "estim-rollback failed"; }
+unanswered
+ready
+[ "$(links)" = "$main $RELEASE" ] || fail "after estim-rollback, current and previous are $(links)"
+restart "estim-rollback"
+[ "$(state rehearsal-2 "$run")" = running ] || fail "the reading did not outlive the rollback"
+[[ "$(tr '\0' ' ' < "/proc/$reading/cmdline")" == "$RELEASE/.venv/bin/python -I $RELEASE/pipeline/run.py "* ]] ||
+  fail "the reading runs on other code than it started with: $(tr '\0' ' ' < "/proc/$reading/cmdline")"
+ok "sudo estim-rollback puts main's version back, which answers, $gap s without an answer, while a reading goes on" \
+  "on the code it started with"
 curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
 curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
 
-# A commit whose server exits at start, on a branch of this checkout, which machine.sh fetches from. A deploy of one
-# said "runs on the server" and left 502 on 14 Dec 2026 (#81, finding 2). Only the server exits: the next deploy backs
-# up with serve.py backup before the code moves, and a serve.py that fails at import fails that too, so every deploy.
-commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
-fails=$(runuser -u "$RUNNER" -- env GIT_INDEX_FILE="$SHIP/index" bash -c 'set -e; cd "$1"; git read-tree HEAD
-  blob=$({ printf "%s\n" "import sys" \
-    "if \"--public\" in sys.argv: raise SystemExit(\"rehearsal: a server that does not start\")"; cat api/serve.py; } |
-    git hash-object -w --stdin)
-  git update-index --cacheinfo "100644,$blob,api/serve.py"
-  fails=$(git -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit-tree "$(git write-tree)" -p HEAD \
-    -m "rehearsal: a server that does not start")
-  git update-ref refs/heads/rehearsal-fails "$fails"
-  echo "$fails"' _ "$HERE/..")
-main_at "$fails"
-since=$(date '+%Y-%m-%d %H:%M:%S')
-if ship > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
-grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
-  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
-journalctl --sync
-journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
-grep -q '^machine.sh: the server does not answer on 127.0.0.1:8787 30 s after its start' "$JAR/journal" ||
-  { tail -5 "$JAR/journal"; fail "the machine's journal does not say that the server did not answer"; }
-! grep -q '^Done:' "$JAR/journal" || fail "the machine's journal ends the deploy of a server that does not start"
-status=$(web -o /dev/null -w '%{http_code}' "$URL/")
-[ "$status" = 502 ] || fail "after the deploy of a server that does not start, $URL/ answers $status, not 502"
-ok "a deploy of a commit whose server exits at start is red, and leaves the server down until the next deploy"
 main_at "$commit"
 before=$(backups)
 # apt's lists lock for 15 s and dpkg's for 40 s, as the machine's own apt runs hold them at first boot and each day
@@ -225,17 +271,22 @@ fcntl.lockf(lists, fcntl.LOCK_EX); fcntl.lockf(dpkg, fcntl.LOCK_EX)
 time.sleep(15); lists.close(); time.sleep(25)' /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend &
 apt_busy=$!
 sleep 1
-since=$(date '+%Y-%m-%d %H:%M:%S')
+since=$(mark)
+watch
 ship > "$JAR/deploy" 2>&1 ||
-  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the deploy after the reading failed"; }
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the deploy after the rollback failed"; }
+unanswered
 wait "$apt_busy"
 journalctl --sync
-journalctl -t estim-deploy --since "$since" --no-pager --output=cat > "$JAR/journal"
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
 grep -q 'Could not get lock /var/lib/apt/lists/lock' "$JAR/journal" || fail "the deploy did not meet apt's lock"
 [ "$(backups)" -gt "$before" ] || fail "the deploy made no backup first"
 ready
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the session ended with the deploy"
-ok "a deploy from GitHub of a commit that starts waits for apt's locks, backs up first, and the sessions stay"
+[ "$(links)" = "$RELEASE $main" ] || fail "after this commit's deploy from GitHub, current and previous are $(links)"
+restart "this commit's deploy from GitHub"
+ok "a deploy from GitHub of this commit after the rollback waits for apt's locks, backs up first, $gap s without an" \
+  "answer, and the sessions stay"
 grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
 [ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server." ] ||
@@ -243,6 +294,69 @@ grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
 settings=$(stat -c '%U %a' /etc/estim/deploy)
 [ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
 ok "it found the host and the rest where the setup left them, for root alone, and the machine spoke only to its journal"
+
+# A commit whose server exits at start, on a branch of this checkout, which machine.sh fetches from. A deploy of one
+# said "runs on the server" and left 502 on 14 Dec 2026 (#81, finding 2).
+fails=$({ printf '%s\n' "import sys" \
+  "if \"--public\" in sys.argv: raise SystemExit(\"rehearsal: a server that does not start\")"
+  cat "$HERE/../api/serve.py"; } | variant fails api/serve.py)
+main_at "$fails"
+since=$(mark)
+watch
+if ship > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
+unanswered
+grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
+journalctl --sync
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
+grep -qx "machine.sh: the server of $fails does not answer on 127.0.0.1:8787 30 s after its start, so $RELEASE runs \
+again: sudo journalctl -u estim" "$JAR/journal" ||
+  { tail -5 "$JAR/journal"; fail "the machine's journal does not say that the server did not answer and went back"; }
+! grep -q '^Done:' "$JAR/journal" || fail "the machine's journal ends the deploy of a server that does not start"
+ready
+[ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the version before is not back"
+[ "$(links)" = "$RELEASE $main" ] || fail "after the deploy that went back, current and previous are $(links)"
+ok "a deploy of a commit whose server exits at start is red, and the version before answers again, $gap s without" \
+  "an answer"
+
+# The lock with typing-extensions's one hash changed, as a wheel that is not the one requirements.txt pins
+sum=$(grep -A1 '^typing-extensions==' "$HERE/../requirements.txt" | grep -o 'sha256:[0-9a-f]*')
+changed=${sum%?}$([ "${sum: -1}" = 0 ] && echo 1 || echo 0)
+tampered=$(sed "s/$sum/$changed/" "$HERE/../requirements.txt" | variant tampered requirements.txt)
+main_at "$tampered"
+pid=$(systemctl show -p MainPID --value estim)
+since=$(mark)
+watch
+if ship > "$JAR/deploy" 2>&1; then fail "a deploy whose lock has a hash changed went on"; fi
+unanswered
+grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
+journalctl --sync
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat > "$JAR/journal"
+grep -q 'THESE PACKAGES DO NOT MATCH THE HASHES' "$JAR/journal" &&
+  grep -qx "machine.sh: the packages of $tampered are not the ones requirements.txt pins, so the server runs on as it \
+was" "$JAR/journal" || { tail -20 "$JAR/journal"; fail "the machine's journal does not say that a hash did not match"; }
+[ "$(systemctl show -p MainPID --value estim)" = "$pid" ] && [ "$gap" = 0 ] ||
+  fail "the server stopped for a deploy whose lock has a hash changed, $gap s without an answer"
+[ "$(links)" = "$RELEASE $main" ] || fail "after the deploy whose install failed, current and previous are $(links)"
+ok "a deploy whose lock has one package's hash changed is red before the server stops: it answered throughout"
+
+# A commit after this one, as the next merge brings it: the version before becomes this commit's, and the rest goes.
+next=$(variant next README.md < "$HERE/../README.md")
+main_at "$next"
+watch
+ship > "$JAR/deploy" 2>&1 ||
+  { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the next deploy failed"; }
+unanswered
+ready
+[ "$(links)" = "$CODE/releases/$next $RELEASE" ] || fail "after the next deploy, current and previous are $(links)"
+restart "the next deploy"
+left="$(ls -A "$CODE" | tr '\n' ' ')/ $(ls -A "$CODE/releases" | tr '\n' ' ')"
+[ "$left" = "current previous releases / $commit $next " ] ||
+  [ "$left" = "current previous releases / $next $commit " ] || fail "$CODE holds more than the two versions: $left"
+[ ! -e /root/.cache/ms-playwright ] || fail "the browser the old layout's ./setup downloaded is still there"
+ok "a deploy of a commit after this one, $gap s without an answer, keeps this one as the version before and deletes" \
+  "the other folders of code"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \

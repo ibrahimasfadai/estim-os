@@ -472,8 +472,9 @@ def count_flags(posts, index, dup, overlap) -> list:
         if drawn is None or drawn == q:
             continue
         has = f"{q:g} {p.get('unit') or ''}".strip() if isinstance(q, int | float) else "ingen mängd"
+        line = f"{nr} {p.get('name') or ''}".strip()
         out.append({"id": f"count-{nr}", "kind": "motstrid",
-                    "title": f"{nr} {p.get('name') or ''}: koden räknar {drawn:g}, läsningen har {has}",
+                    "title": f"{line}: koden räknar {drawn:g}, läsningen har {has}",
                     "desc": f"Koden räknar etiketterna som mängden citerar, på varje ritningsblad den citerar, och får "
                             f"{drawn:g}. Läsningen har {has}.",
                     "refs": [dict(r) for r in refs], "posts": [nr]})

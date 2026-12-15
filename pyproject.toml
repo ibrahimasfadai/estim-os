@@ -16,6 +16,7 @@ ignore_names = [
   "log_message",    # http.server calls it to log each request
   "send_error",    # http.server calls it for a request it cannot read or whose method the handler has not
   "request_queue_size",    # socketserver reads it as the listen backlog
+  "_covered_lines",    # mutmut plants only in the lines it holds, .github/scripts/faults.py
 ]
 
 [tool.pyright]

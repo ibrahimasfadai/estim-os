@@ -94,12 +94,14 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# The review, the deploy, and each workflow that starts on pull_request_target, as it must be. Comments are left out of
-# the comparison, and a prompt is compared by the expressions it holds, so its words can change without a change here.
+# The check, the review, the deploy, and each workflow that starts on pull_request_target, as it must be. Comments are
+# left out of the comparison, and a prompt is compared by the expressions it holds, so its words can change without a
+# change here.
 # The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
 # Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone. The nightly runs on
 # main by schedule and by hand only; its first job reads, its session has no shell and no gh and writes one file, the
-# address reaches only the probe, and only the second job writes, to the one issue.
+# address reaches only the probe, and only the second job writes, to the one issue. The check runs the pull request's
+# code with a token that only reads and no secret.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -281,6 +283,74 @@ jobs:
           ISSUE: ${{ vars.NIGHTLY_ISSUE }}
           BODY: ${{ needs.check.outputs.body }}
         run: printf '%s\\n' "$BODY" | gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -
+""", "check.yml": """
+name: check
+on: pull_request
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read    # the secret scan lists the commits of the pull request
+    env:
+      ESTIM_DATA: /tmp/estim-data-empty    # no private data and no key here
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          fetch-depth: 0    # the secret scan reads every commit of the pull request
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7    # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false    # the job only reads; a finding fails the step and is in its log
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020    # v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
+      - run: ./setup
+      - run: bunx playwright install-deps chromium
+        working-directory: app
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/pyright
+      - run: .venv/bin/vulture
+      - run: .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
+      - run: bun run typecheck
+        working-directory: app
+      - run: bun run lint
+        working-directory: app
+      - run: bun run unused
+        working-directory: app
+      - run: bun run test
+        working-directory: app
+      - run: bun run validate
+        working-directory: app
+      - run: bun run e2e:live
+        working-directory: app
+  faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30    # the step stops mutmut after 20 minutes
+    permissions:
+      contents: read
+    env:
+      ESTIM_DATA: /tmp/estim-data-empty    # as in the job above: no private data and no key here
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          fetch-depth: 2    # the merge with main and the main it was made on: their difference is the pull request
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020    # v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
+      - run: ./setup
+      - name: faults planted in the Python lines the pull request changed, and the ones no test caught
+        run: .venv/bin/python .github/scripts/faults.py HEAD^1
 """}
 
 
@@ -302,10 +372,12 @@ def shape(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
-def test_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_request_target_are_the_shape_written_here(flow):
+def test_the_check_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_request_target_are_the_shape_written_here(
+        flow):
     """They run with the secrets and a token that writes, on what a pull request brings, or with Google's token for the
-    server: a step that runs the head's code, a wider permission, a secret in another step or the prompt, another
-    model, another trigger, two deploys at once, or a private value written into the file is a change made here too."""
+    server, or run what a pull request brings: a step that runs the head's code, a wider permission, a secret in another
+    step or the prompt, another model, another trigger, two deploys at once, or a private value written into the file
+    is a change made here too."""
     text = flow.read_text()
     if flow.name in SHAPES or "pull_request_target" in text:
         assert shape(text) == shape(SHAPES.get(flow.name, ""))
@@ -788,4 +860,235 @@ Tests that ran it: tests/test_grade.py::test_grade
 ## pipeline/check.py:8 (no tests; curve, 7 faults)
 
 No test ran this function inside pytest's process.
+"""
+
+
+spec = importlib.util.spec_from_file_location("faults", ROOT / ".github" / "scripts" / "faults.py")
+assert spec and spec.loader
+faults = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(faults)
+GRADE = 'def grade(score):\n    if score >= 60:\n        return "pass"\n    return "fail"\n'
+CURVE = "\n\ndef curve(score):\n    return min(score + 5, 100)\n"
+
+
+def git_env(root: Path) -> dict[str, str]:
+    """git and faults.py in a repository made at root, without the user's git config."""
+    return {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(root), "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a",
+            "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
+
+
+def pull(root: Path, head: dict[str, str], config: str = "", *seconds: str) -> tuple[subprocess.CompletedProcess, Path]:
+    """faults.py on a repository made here, against its first commit: grade has a test that never asks at its boundary,
+    curve has none, and the head writes the files given. Returns the run, whose output is the job's log, and the job's
+    summary."""
+    env = git_env(root)
+    files = {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["pipeline"]\n'
+                               'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n' + config,
+             "pipeline/__init__.py": "", "pipeline/check.py": GRADE + CURVE, "README.md": "A tender.\n",
+             "tests/test_grade.py": 'from pipeline.check import grade\n\n\ndef test_grade():\n'
+                                    '    assert grade(80) == "pass"\n    assert grade(10) == "fail"\n'}
+    for commit in (files, head):
+        for name, text in commit.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        subprocess.run("git init -q && git add -A && git commit -qm c", shell=True, cwd=root, env=env, check=True)
+    done = subprocess.run([sys.executable, ROOT / ".github" / "scripts" / "faults.py", "HEAD~1", *seconds], cwd=root,
+                          env=env, capture_output=True, text=True)
+    return done, root / "summary.md"
+
+
+def test_the_faults_job_plants_in_the_lines_the_head_changed_and_lists_each_one_no_test_caught(tmp_path):
+    """The head changes grade's second and fourth lines and adds bonus, which no test runs; grade's third line and curve
+    are as they were. So mutmut plants in those lines alone: the test catches both faults in "failed", both at the
+    boundary survive, and bonus is one entry for its two."""
+    done, summary = pull(tmp_path, {
+        "pipeline/check.py": GRADE.replace("60", "50").replace('"fail"', '"failed"') + CURVE
+        + "\n\ndef bonus(score):\n    return score * 2\n",
+        "tests/test_grade.py": 'from pipeline.check import grade\n\n\ndef test_grade():\n'
+                               '    assert grade(80) == "pass"\n    assert grade(10) == "failed"\n'})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == PLANTED
+    assert done.stdout.endswith(PLANTED + "\n")    # agents read the log; the summary is shown only in a browser
+
+
+def test_the_faults_job_is_green_and_plants_nothing_when_the_head_adds_no_python_that_mutmut_plants_in(tmp_path):
+    """The head removes curve, adds a test, a note in pipeline/ and a file mutmut is told to leave: Python changed, but
+    no line mutmut plants in was added or changed, so it does not run."""
+    done, summary = pull(tmp_path, {"pipeline/check.py": GRADE, "pipeline/notes.md": "def f(x):\n    return x\n",
+                                    "pipeline/vendored/lib.py": "def f(x):\n    return x + 1\n",
+                                    "tests/test_more.py": "def test_more():\n    assert True\n"},
+                         'do_not_mutate = ["pipeline/vendored/*"]\n')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == ("## Planted faults\n\nThis head adds or changes no Python line that mutmut plants "
+                                   "in (pyproject.toml, [tool.mutmut]), so no fault was planted.\n")
+    assert done.stdout == summary.read_text() + "\n"
+    assert not (tmp_path / "mutants").exists()
+
+
+def test_the_faults_job_lists_a_function_no_test_runs_when_it_is_all_the_head_changed(tmp_path):
+    """mutmut stops when no test runs any function it planted in; that is a list of one function, not a failure."""
+    done, summary = pull(tmp_path, {"pipeline/check.py": GRADE + CURVE.replace("+ 5", "+ 6")})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == UNSEEN
+    assert done.stdout.endswith(UNSEEN + "\n")
+
+
+def test_the_faults_job_stops_mutmut_at_its_time_and_says_how_many_faults_it_did_not_run(tmp_path):
+    """The test of grade hangs under a fault, so no fault is done within the 5 seconds given: the job is green, and its
+    summary counts the two faults as not run in time, not as caught."""
+    done, summary = pull(tmp_path, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+        "tests/test_grade.py": 'import os\nimport time\n\nfrom pipeline.check import grade\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST", "").startswith("pipeline."):\n'
+                               '        time.sleep(60)\n    assert grade(80) == "pass"\n'}, "", "5")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == LATE
+    assert done.stdout.endswith(LATE + "\n")
+
+
+def test_the_faults_job_is_red_and_writes_no_list_when_its_time_runs_out_before_mutmut_has_run_the_tests(tmp_path):
+    """mutmut's stats run is stopped after a test that runs no changed function: mutmut exits, and the job is red with
+    no list, not a list of the changed functions as if no test ran them."""
+    done, summary = pull(tmp_path, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+        "tests/test_grade.py": 'import os\nimport time\n\nfrom pipeline.check import grade\n\n\ndef test_first():\n'
+                               '    assert True\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST") == "stats":\n        time.sleep(60)\n'
+                               '    assert grade(80) == "pass"\n'}, "", "5")
+    assert done.returncode != 0 and "failed to collect stats" in done.stdout, done.stdout + done.stderr
+    assert not summary.exists() and "## Planted faults" not in done.stdout
+
+
+def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_fails(tmp_path):
+    """mutmut stops at its clean run, as it does on a test that fails only under it: the job is red, and its summary
+    holds no list that could read as every fault caught."""
+    done, summary = pull(tmp_path, {"pipeline/check.py": GRADE.replace("60", "50") + CURVE},
+                         'pytest_add_cli_args_clean_run = ["-k", "no_test_has_this_name"]\n')
+    assert done.returncode != 0 and "Failed to run clean test" in done.stdout
+    assert not summary.exists() and "## Planted faults" not in done.stdout
+
+
+def test_the_faults_job_is_red_and_writes_no_list_when_mutmut_times_no_test(tmp_path):
+    """The head's test file raises at import, so mutmut's stats run collects and times no test, and mutmut exits: the
+    job is red with no list, not a list of the changed functions as if no test ran them."""
+    done, summary = pull(tmp_path, {"pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+                                    "tests/test_grade.py": 'raise RuntimeError("this file cannot be collected")\n'})
+    assert done.returncode != 0 and "failed to collect stats" in done.stdout, done.stdout + done.stderr
+    assert not summary.exists() and "## Planted faults" not in done.stdout
+
+
+def test_the_faults_job_is_red_when_mutmut_left_a_fault_it_planted_unrun(tmp_path, monkeypatch, capsys):
+    """mutmut returns on Ctrl-C, as when a step's time runs out, with the faults it has not run yet not checked."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setattr(faults, "changed", lambda base: {CHECK: {2}})
+    fault = {"path": CHECK, "line": 2, "function": "grade", "change": ["-a", "+b"], "tests": ["t"]}
+    monkeypatch.setattr(faults, "plant", lambda lines, seconds: [
+        fault | {"name": "pipeline.check.x_grade__mutmut_1", "status": "survived"},
+        fault | {"name": "pipeline.check.x_grade__mutmut_2", "status": "not checked"}])
+    with pytest.raises(SystemExit) as stopped:
+        faults.main("main")
+    assert stopped.value.code and "pipeline.check.x_grade__mutmut_2" in str(stopped.value.code)
+    assert not (tmp_path / "summary.md").exists() and capsys.readouterr().out == ""
+
+
+def test_the_faults_job_counts_a_fault_under_which_pytest_stops_as_run_and_not_as_left_unrun(tmp_path):
+    """pytest exits as interrupted when a test raises KeyboardInterrupt, or its collection fails, under a fault: mutmut
+    ran it and the tests did not pass, so it is counted and not listed, as a timeout is. The step's own stop cannot give
+    this: it signals mutmut's process alone, and mutmut drops the result of each fault still running."""
+    done, summary = pull(tmp_path, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE,
+        "tests/test_grade.py": 'import os\n\nfrom pipeline.check import grade\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST", "").startswith("pipeline."):\n'
+                               '        raise KeyboardInterrupt\n    assert grade(80) == "pass"\n'})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == STOPPED
+
+
+def test_the_faults_job_gives_mutmut_twenty_minutes_as_check_yml_runs_it(tmp_path, monkeypatch):
+    """check.yml names no time (its shape is pinned above), so the default is the job's bound, inside its
+    timeout-minutes: 30. A shorter one would cut the list of every slow head and stay green."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(faults, "changed", lambda base: {CHECK: {2}})
+    given = []
+    monkeypatch.setattr(faults, "plant", lambda lines, seconds: given.append(seconds) or [])
+    faults.main("HEAD^1")
+    assert given == [20 * 60]
+
+
+def test_the_faults_job_plants_only_in_the_heads_lines_when_its_branch_is_behind_the_base(tmp_path, monkeypatch):
+    """main changed curve after the branch left it, and the branch changed grade, as when `faults.py origin/main` is
+    run on a branch behind main: only grade's line is the branch's."""
+    env = git_env(tmp_path)
+
+    def git(command: str) -> None:
+        subprocess.run(command, shell=True, cwd=tmp_path, env=env, check=True)
+
+    def commit(text: str) -> None:
+        (tmp_path / "pipeline").mkdir(exist_ok=True)
+        (tmp_path / "pipeline" / "check.py").write_text(text)
+        git("git add -A && git commit -qm c")
+
+    (tmp_path / "pyproject.toml").write_text('[tool.mutmut]\nsource_paths = ["pipeline"]\n')
+    git("git init -q -b main")
+    commit(GRADE + CURVE)
+    git("git checkout -qb branch")
+    commit(GRADE.replace("60", "50") + CURVE)
+    git("git checkout -q main")
+    commit(GRADE + CURVE.replace("+ 5", "+ 6"))
+    git("git checkout -q branch")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    assert faults.changed("main") == {CHECK: {2}}
+
+
+PLANTED = """## Planted faults
+
+mutmut planted 6 faults in the Python lines this head changed: 2 killed, 2 no tests, 2 survived. Below is each fault \
+that survived the tests that ran it, and each function no test ran, once for all its faults.
+
+### pipeline/check.py:2, survived (pipeline.check.x_grade__mutmut_1)
+
+Tests that ran it: tests/test_grade.py::test_grade
+
+```diff
+-    if score >= 50:
++    if score > 50:
+```
+
+### pipeline/check.py:2, survived (pipeline.check.x_grade__mutmut_2)
+
+Tests that ran it: tests/test_grade.py::test_grade
+
+```diff
+-    if score >= 50:
++    if score >= 51:
+```
+
+### pipeline/check.py:12, no tests (bonus, 2 faults)
+
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
+"""
+
+
+UNSEEN = """## Planted faults
+
+mutmut planted 7 faults in the Python lines this head changed: 7 no tests. Below is each fault that survived the tests \
+that ran it, and each function no test ran, once for all its faults.
+
+### pipeline/check.py:8, no tests (curve, 7 faults)
+
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
+"""
+LATE = """## Planted faults
+
+mutmut planted 2 faults in the Python lines this head changed: 2 not run in 5 seconds. Below is each fault that \
+survived the tests that ran it, and each function no test ran, once for all its faults.
+"""
+STOPPED = """## Planted faults
+
+mutmut planted 2 faults in the Python lines this head changed: 2 check was interrupted by user. Below is each fault \
+that survived the tests that ran it, and each function no test ran, once for all its faults.
 """

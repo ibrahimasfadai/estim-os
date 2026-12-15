@@ -128,8 +128,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    the output limit. Check takes each page's summary by its page number. And beside them, a request given the
    calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
    sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
-   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), and the posts
-   that rest on it.
+   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts
+   that rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
+   (`null` when it says no such thing).
    An answer that ends with a finish reason other than `STOP`, or is not JSON, is kept in
    `calls/<nn>-<step>.incomplete.json` and stops the run.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
@@ -182,8 +183,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
    post's row. A product at `R` becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of
    the reading's own tables at `R` that prints a number, stay `R` only when code's count of the labels their own refs
-   name is the product's quantity or one of the row's numbers. `B` is left alone. The hours are counted after. Nothing
-   here fails a run.
+   name is the product's quantity or one of the row's numbers. `B` is left alone. The hours are counted after. A count
+   taken from a drawing, one that quotes a drawing page and whose `src` did not check, is a minimum when its `guide`
+   checked, and so is each post it names; its mark stays. On the school the frame description says the plans are a
+   guide and the contractor places the sensors, and the sensor counts read as counted. The app shows such a count and
+   post as `minst`, and a click shows the tender's line. Nothing here fails a run.
 ## Run folder
 
 | Path | Content |
@@ -198,6 +202,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/manifest.json` | `Manifest` |
 | `b/labels.json` | code's label index, `{doc: {page: {label: [[x, y], ...]}}}`, each page of A3 or larger without its legend's rows (see Check); the app draws a count's marks from it |
 | `b/overlaps.json` | the drawing pages that show one part of a floor with an earlier page, `{doc: {page: {d, p, at: {label: [[x, y], ...]}}}}`, by code's label index (see Check); a count over both pages counts the places in `at` once, in the check, the app and the scorecard. A result built before it counted every place of each page |
+| `b/minimums.json` | the counts and posts shown as a minimum, `{counts: {row id of the counts table: guide}, posts: {post nr: [guide, ...]}}`, each guide the checked line where the tender says the drawing the count was taken from is only a guide (see Check); the app and the scorecard read it. A result built before it shows no minimum |
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |

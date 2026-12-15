@@ -81,7 +81,7 @@ def check(q):
     intake = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "a", "kind": "pdf",
                          "pages": [{"p": 1, "text": "\ufffe".join(line[4] for line in BROKEN)}]}]}
     draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": q}]}]}
-    bundle, report = build(draft, intake, {"D1": [BROKEN]}, "test", "2026-01-01T00:00:00+00:00", {}, {})
+    bundle, report, _ = build(draft, intake, {"D1": [BROKEN]}, "test", "2026-01-01T00:00:00+00:00", {}, {})
     return bundle["krav"][0]["refs"], report
 
 

@@ -39,7 +39,7 @@ ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 
 
 
 def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", labels=None, edit=None):
-    """(bundle, report, label index) of the invented tender, 19 h in 2 posts, as the check step builds them.
+    """(bundle, report, minimums, label index) of the invented tender, 19 h in 2 posts, as the check step builds them.
     Post 1.1, 6 st, cites the (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the
     quote qty on page 2, by default line 0. Page 2 is a drawing when labels is its label index, in b/labels.json. The
     list has an entry K1, K2 ... per item of entries; by default K1 cites page 1 line 1 and the outline row of post 1.1
@@ -71,10 +71,11 @@ BASE = {"calls": {}, "parts": digests(result()[0]), "quotes dropped": 2, "hours"
 
 def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
     """A finished run of result(**kw), built from no call record."""
-    bundle, checked, index = result(**kw)
+    bundle, checked, least, index = result(**kw)
     run = runs / "brf-test" / run_id
     (run / "b" / "lines").mkdir(parents=True, exist_ok=True)
     (run / "b" / "labels.json").write_text(json.dumps(index))
+    (run / "b" / "minimums.json").write_text(json.dumps(least))
     (run / "intake.json").write_text(json.dumps(INTAKE))
     (run / "b" / "lines" / "D1.json").write_text(json.dumps(LINES))
     (run / "bundle.json").write_text(json.dumps(bundle))
@@ -671,6 +672,42 @@ def test_an_offer_row_that_is_off_shows_what_code_counts(tmp_path, count, index,
     key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}     # post 1.1 is 6 st
     out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare", index=index)
     assert f"brf-test: offer row r1 off: offer {count}, result 6 (1.1), {says}" in out.stdout
+
+
+GUIDE = {"d": "D1", "p": 1, "q": "Skyltning sker enligt beställarens anvisning."}    # code checks only that it is there
+
+
+def guided(draft):
+    """Post 1.1's 6 st as a count taken from the drawing on page 2, with a guide quote that checks."""
+    draft["tallies"] = [{"what": "Laddboxar", "n": 6, "refs": [{"d": "D1", "p": 2, "q": "källare"}], "posts": ["1.1"],
+                         "guide": dict(GUIDE)}]
+
+
+@pytest.mark.parametrize(("count", "change", "off", "above"), [
+    pytest.param(8, None, "0", "1", id="an offer above a minimum is counted apart"),
+    pytest.param(4, None, "1", "0", id="an offer below a minimum is off"),
+    pytest.param(8, lambda run: (run / "b" / "minimums.json").unlink(), "1", "0",
+                 id="a result built before minimums shows none"),
+])
+def test_an_offer_row_above_a_post_shown_as_a_minimum_is_counted_apart_from_counts_off(tmp_path, count, change, off,
+                                                                                       above):
+    """Post 1.1 is 6 st and rests on a count from the drawing that the tender calls a guide."""
+    key = {"rows": [{"id": "r1", "what": "Laddbox", "count": count, "unit": "st"}]}
+    out = scorecard(tmp_path, {}, key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare",
+                    index={"källare": SPOTS * 2}, edit=guided, change=change)
+    assert (cell(out, "offer counts off"), cell(out, "offer counts above a minimum")) == (off, above)
+    says = "above a minimum" if above == "1" else "off"
+    assert f"brf-test: offer row r1 {says}: offer {count}, result 6 (1.1), code 6 agrees with the result" in out.stdout
+
+
+def test_offer_counts_above_a_minimum_is_not_compared_with_the_baseline(tmp_path):
+    key = {"rows": [{"id": "r1", "what": "Laddbox", "count": 8, "unit": "st"}]}
+    bundle = result(qty="källare", labels={"källare": SPOTS * 2}, edit=guided)[0]
+    base = {**BASE, "parts": digests(bundle), "counted rows": 1, "offer rows missing": 0, "offer counts off": 0}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check", key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare",
+                    index={"källare": SPOTS * 2}, edit=guided)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert cell(out, "offer counts above a minimum") == "1"
 
 
 def built_from_a_frame(run: Path) -> Path:

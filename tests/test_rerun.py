@@ -73,7 +73,7 @@ WIRE = {"krav": "89cd1364fbed3b8663fd5574349884c215b8066e8bc4c6341ced20e436ee9eb
         "review-b": "0f1a0291f00a8e3529880e26208d20f0afe176a38303dbcd27ac7211482a3b67",
         "form": "000cc7bf99538e430caf89312860a20f986905d772f1969808d5dc6e8f011ae9",
         "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b",
-        "antal": "46d7e8f1fc40bd1640296eb4f8cee7b8bccb604c46e244c6287f6816b68ffbe3"}
+        "antal": "63614a032a07d20f52e0b6425b862884cc0aa81d3e925ef62ac524c43a4556ce"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -797,6 +797,20 @@ def test_a_continue_whose_pdf_is_gone_is_refused_plainly_and_asks_nothing(world)
     end = json.loads((first / "events.jsonl").read_text().splitlines()[-1])
     assert (end["outcome"], end["reason"]) == ("refused", "missing")
     assert len(world["sent"]) == sent
+
+
+def test_a_built_result_keeps_the_counts_it_shows_as_a_minimum_for_the_app_and_the_scorecard(world, monkeypatch):
+    """A count taken from a drawing page whose guide quote checks is a minimum, and so is the post it names: the run
+    writes them with their guide in b/minimums.json, which the app and the scorecard read."""
+    guide = {"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}     # code checks only that the quote stands on its page
+    tally = {"what": "Laddboxar", "n": 14, "refs": [{"d": "D2", "p": 1, "q": "Witty"}], "posts": ["1.1"],
+             "guide": guide}
+    monkeypatch.setitem(ANSWERS, "antal", ('{"tallies": [...]}', {"tallies": [tally]}))
+    monkeypatch.setattr(run, "labels", lambda data: {"D2": {"1": {"Witty": [[12.5, 40.0]]}}})
+    first = run.main(world["args"])
+    assert json.loads((first / "b" / "minimums.json").read_text()) == {"counts": {"n1": guide},
+                                                                       "posts": {"1.1": [guide]}}
+    assert scorecard.built_minimums(first) == {"1.1"}
 
 
 def test_a_built_result_keeps_the_label_index_and_the_overlapping_pages_it_was_built_with(world, monkeypatch):

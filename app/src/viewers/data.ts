@@ -1,7 +1,7 @@
 /** Cached fetches for viewer assets (lines, tables). Each file is fetched once per session. */
 import { useEffect, useState } from 'react'
 import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
-import type { LabelIndex, Overlaps } from '../lib/marks'
+import type { LabelIndex, Minimums, Overlaps } from '../lib/marks'
 import { API, api, asset } from '../projects'
 
 const cache = new Map<string, Promise<unknown>>()
@@ -41,3 +41,7 @@ const NO_OVERLAPS: Overlaps = {}
  * null while loading, when the fetch fails and without the backend. Code counts nothing until both it and the label
  * index are in, or it would count a place two overlapping sheets share twice. */
 export const useOverlaps = (id: ProjectId) => useJson<Overlaps>(API ? asset.overlaps(id) : null, NO_OVERLAPS)
+const NO_MINIMUMS: Minimums = { counts: {}, posts: {} }
+/** The counts and posts the run's result shows as a minimum: none for a result built before the run wrote them, and
+ * null while loading, when the fetch fails and without the backend. */
+export const useMinimums = (id: ProjectId) => useJson<Minimums>(API ? asset.minimums(id) : null, NO_MINIMUMS)

@@ -31,6 +31,19 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
   )
 }
 
+/** "minst" before a count the result shows as a minimum (b/minimums.json): a click selects the line sel and shows
+ * why, the tender's line that says the drawing the count was taken from is only a guide. */
+export function AtLeast({ sel, why }: { sel: string; why: Ref }) {
+  const { select } = useProject()
+  return (
+    <button type="button" className="b" data-testid="least" title={why.q}
+      onClick={(e) => { e.stopPropagation(); select(sel, why) }} onKeyDown={(e) => e.stopPropagation()}
+      style={{ fontSize: 'inherit', color: 'inherit', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.28)', textUnderlineOffset: 3 }}>
+      minst
+    </button>
+  )
+}
+
 /** Underlined source link ("E-BSK s. 13"); label names it when the line has more than one source on a page. */
 export function RefLink({ r, label, onClick, stop }: { r: Ref; label?: string; onClick: () => void; stop?: boolean }) {
   const { doc } = useProject()

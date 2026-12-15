@@ -1,8 +1,9 @@
 """The marks of the counts the calculation rests on, of the posts that rest on them, of the products and of the rows of
 the reading's own tables: stated by the line that states the count, counted when code's count of the drawing labels it
 quotes gets its number, never surer for a post than for its number, and never surer for a product than its posts.
-Driven through build() on an invented tender: D1 is a description, D2 page 1 a drawing with the labels
-LB three times and SK once, and D2 page 2 a duplicate of page 1."""
+A count taken from a drawing that the tender calls a guide is a minimum, and so are the posts that rest on it.
+Driven through build() on an invented tender: D1 is a description that says the drawings are a guide, D2 page 1 a
+drawing with the labels LB three times and SK once, and D2 page 2 a duplicate of page 1."""
 import sys
 from pathlib import Path
 
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.check import build, code_count, count_table, drawing_counts, place_marks, post_marks
 
 DRAWING = ["Plan 1", "LB", "LB", "LB", "SK"]
-TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats"]
+TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats", "Ritningarna är vägledande"]
 LINES = {"D1": [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(TEXT)]],
          "D2": [[[10, 10 + 3 * i, 20, 2, t] for i, t in enumerate(DRAWING)]] * 2}
 INTAKE = {"files": [
@@ -102,25 +103,25 @@ def row(bundle, what):
     pytest.param("Grupper", "SM", None, id="a count without a number is unknown"),
 ])
 def test_a_count_is_stated_by_its_line_and_counted_by_codes_count_of_its_labels(built, what, lvl, drawn):
-    bundle, _ = built
+    bundle, *_ = built
     r = row(bundle, what)
     assert (r["lvl"], r["cells"].get("drawn")) == (lvl, drawn)
 
 
 def test_the_models_raw_counts_do_not_stay_in_the_bundle(built):
-    bundle, _ = built
+    bundle, *_ = built
     assert "tallies" not in bundle
     assert [t["id"] for t in bundle["tables"]] == ["counts", "plan"]
 
 
 def test_the_table_shows_codes_number_and_the_report_counts_each_mark(built):
-    bundle, report = built
+    bundle, report, _ = built
     assert [c["k"] for c in bundle["tables"][0]["cols"]] == ["what", "n", "drawn", "how"]
     assert report["counts"] == {"stated": 2, "counted": 2, "worked_out": 4, "unknown": 2}
 
 
 def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
-    table, _ = count_table([{"what": "Laddboxar", "n": 3, "refs": [ref("D2", 1, "LB")]}], set(),
+    table, *_ = count_table([{"what": "Laddboxar", "n": 3, "refs": [ref("D2", 1, "LB")]}], set(),
                            {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {})
     assert table is not None
     assert [c["k"] for c in table["cols"]] == ["what", "n", "how"]
@@ -138,7 +139,7 @@ def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
     pytest.param("1.9", "A", id="an assumed post stays assumed where code gets its number"),
 ])
 def test_a_post_never_shows_a_surer_mark_than_holds_for_its_number(built, nr, lvl):
-    bundle, _ = built
+    bundle, *_ = built
     assert next(p for p in bundle["posts"] if p["nr"] == nr)["lvl"] == lvl
 
 
@@ -152,7 +153,7 @@ def test_a_post_never_shows_a_surer_mark_than_holds_for_its_number(built, nr, lv
     pytest.param("P7", "R", id="a product is judged by its posts' marks, never by a number that happens to be equal"),
 ])
 def test_a_product_is_no_surer_than_the_posts_it_names(built, pid, lvl):
-    bundle, _ = built
+    bundle, *_ = built
     assert next(p for p in bundle["products"] if p["id"] == pid)["lvl"] == lvl
 
 
@@ -164,7 +165,7 @@ def test_a_product_is_no_surer_than_the_posts_it_names(built, pid, lvl):
     pytest.param("t5", "B", id="a stated row is not touched"),
 ])
 def test_a_row_of_the_readings_own_table_is_counted_only_where_code_confirms_it(built, rid, lvl):
-    bundle, _ = built
+    bundle, *_ = built
     table = next(t for t in bundle["tables"] if t["id"] == "plan")
     assert next(r for r in table["rows"] if r["id"] == rid)["lvl"] == lvl
 
@@ -189,12 +190,12 @@ def test_a_product_drops_where_a_post_it_names_is_unknown():
 
 def test_the_flags_are_the_readings_own(built):
     """A count to confirm is no reservation in the offer: the post's mark, the counts table and its row say it."""
-    bundle, _ = built
+    bundle, *_ = built
     assert [f["id"] for f in bundle["flags"]] == ["F1"]
 
 
 def test_the_hours_by_mark_follow_the_lowered_marks(built):
-    _, report = built
+    _, report, _ = built
     assert report["hours"] == 29.0
     assert report["hours_by_lvl"] == {"R": 3.0, "A": 21.0, "B": 5.0}
 
@@ -213,3 +214,65 @@ ROW = {("D5", 1): {"LA4": [[10, 20]] * 3}, ("D5", 2): {"LA4": [[40, 20]] * 4, "L
 def test_a_quote_that_holds_several_labels_counts_those_the_line_quotes_alone(quotes, code):
     refs = [{"d": "D5", "p": p, "q": q} for p, q in quotes]
     assert code_count(drawing_counts(refs, ROW, {}, {})) == code
+
+
+GUIDE = ref("D1", 1, "Ritningarna är vägledande")
+GUIDED = [
+    {"what": "Laddboxar enligt planen", "n": 3, "refs": [ref("D2", 1, "LB")], "posts": ["1.1", "1.9"], "guide": GUIDE},
+    {"what": "Laddboxar på kopian", "n": 3, "refs": [ref("D2", 2, "LB")], "posts": ["1.1"], "guide": GUIDE},
+    {"what": "Skyltar", "n": 2, "refs": [ref("D2", 1, "SK")], "posts": ["1.2"],
+     "guide": ref("D1", 1, "Ritningarna är skisser")},
+    {"what": "Armaturer", "n": 4, "refs": [ref("D2", 1, "Plan 1")], "posts": ["1.4"], "guide": None},
+    {"what": "Uttag", "n": 5, "refs": [ref("D1", 1, "Uttag i garage")], "posts": ["1.5"], "guide": GUIDE},
+    {"what": "Laddboxar per plats", "n": 3, "src": ref("D1", 1, "En laddbox per parkeringsplats"), "posts": ["1.6"],
+     "guide": GUIDE},
+    {"what": "Laddboxar angivna och räknade", "n": 3, "src": ref("D1", 1, "Laddboxar 3 st"),
+     "refs": [ref("D2", 1, "LB")], "posts": ["1.7"], "guide": GUIDE},
+    {"what": "Skyltar på bladet", "n": 1, "refs": [ref("D2", 1, "SK")], "posts": ["1.8"],
+     "guide": ref("D2", 1, "Plan 1")},
+]
+
+
+def build_counts(tallies):
+    return build({"posts": [dict(p) for p in POSTS], "tallies": tallies}, INTAKE, LINES, "brf-test",
+                 "2026-01-01T00:00:00+00:00", LABELS, {})
+
+
+@pytest.fixture(scope="module")
+def guided():
+    return build_counts([{**r, "refs": list(r.get("refs") or [])} for r in GUIDED])
+
+
+@pytest.mark.parametrize(("what", "guide"), [
+    pytest.param("Laddboxar enligt planen", GUIDE, id="a count from a drawing whose guide quote checks"),
+    pytest.param("Laddboxar på kopian", GUIDE, id="a count from a copy of a drawing page"),
+    pytest.param("Skyltar på bladet", ref("D2", 1, "Plan 1"), id="a guide printed on the drawing itself"),
+    pytest.param("Skyltar", None, id="a guide quote that does not stand on the page"),
+    pytest.param("Armaturer", None, id="a guide of null"),
+    pytest.param("Uttag", None, id="a count that quotes no drawing page"),
+    pytest.param("Laddboxar per plats", None, id="a count a line states, with no drawing"),
+    pytest.param("Laddboxar angivna och räknade", None, id="a count a line states, also counted on a drawing"),
+])
+def test_a_count_from_a_drawing_the_tender_calls_a_guide_is_a_minimum(guided, what, guide):
+    bundle, _, minimums = guided
+    assert minimums["counts"].get(row(bundle, what)["id"]) == guide
+
+
+def test_each_post_that_rests_on_a_minimum_is_one_with_each_guide_once(guided):
+    _, _, minimums = guided
+    assert minimums["posts"] == {"1.1": [GUIDE], "1.9": [GUIDE], "1.8": [ref("D2", 1, "Plan 1")]}
+
+
+def test_a_guide_quote_that_does_not_stand_on_the_page_is_dropped_and_listed(guided):
+    _, report, _ = guided
+    assert [d["ref"]["q"] for d in report["dropped"]] == ["Ritningarna är skisser"]
+
+
+def test_a_minimum_leaves_each_mark_and_number_as_a_result_built_before_shows_them(guided):
+    """An answer without guide, as every stored one, gives no minimum; with guide the table and the posts are the
+    same, though the guide's line counts as cited on its page."""
+    bundle, report, _ = guided
+    before, was, none = build_counts([{k: v for k, v in r.items() if k != "guide"} | {"refs": list(r.get("refs") or [])}
+                                      for r in GUIDED])
+    assert (bundle["tables"], bundle["posts"], report["counts"]) == (before["tables"], before["posts"], was["counts"])
+    assert none == {"counts": {}, "posts": {}}

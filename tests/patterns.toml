@@ -157,6 +157,11 @@ patterns = [
 ]
 
 [[format]]
+file = "app/src/lib/docnames.ts"
+reason = "Splits a text into words, runs of letters and digits, to find the reading's own code for a document (D4) and to see whether the tender's page text prints that code as a word too. It reads the tender for a token, not for meaning; a text that holds a code the tender prints is left as it is."
+patterns = ['/[\p{L}\p{N}]+/gu']
+
+[[format]]
 file = "app/src/lib/format.ts"
 reason = "Puts thousand separators in a number."
 patterns = ['/\B(?=(\d{3})+(?!\d))/g']

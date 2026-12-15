@@ -17,7 +17,7 @@
   "settings": [],
   "crew": { "mont": 1, "hoursPerWeek": 40 },
   "flags": [
-    { "id": "F1", "kind": "saknas", "title": "Ritning E-01 saknas", "desc": "Beskrivningen visar laddplatsernas placering på ritning E-01, som inte finns i underlaget. Kabellängderna är antagna.", "posts": ["1.2"], "refs": [{ "d": "D1", "p": 1, "q": "Laddplatsernas placering redovisas på ritning E-01" }] },
+    { "id": "F1", "kind": "saknas", "title": "Ritning E-01 saknas", "desc": "Enligt D1 s. 1 redovisas laddplatsernas placering på ritning E-01, som inte finns i underlaget. Kabellängderna är antagna.", "posts": ["1.2"], "refs": [{ "d": "D1", "p": 1, "q": "Laddplatsernas placering redovisas på ritning E-01" }] },
     { "id": "F2", "kind": "motstrid", "title": "Effekt per laddbox: 11 kW mot 22 kW", "desc": "Laddboxarna anges till 11 kW men avsäkras för 22 kW. Vilket som gäller avgör kabelarean.", "posts": ["1.1", "1.2"], "refs": [{ "d": "D1", "p": 1, "q": "Laddboxarna ska klara 11 kW" }, { "d": "D1", "p": 1, "q": "Varje laddbox avsäkras för 22 kW" }] },
     { "id": "F3", "kind": "notering", "title": "Arbete i garage i drift", "desc": "Garaget används medan arbetet pågår. Avstängning och skydd av parkerade bilar ingår inte i timmarna.", "posts": ["1.1"], "refs": [{ "d": "D1", "p": 1, "q": "Arbetet utförs i garage som är i drift" }] }
   ],

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The hook is a net for a session that forgets the check. It is not a wall against a session that tries to get past it.
 
-The hook before a post to GitHub: a check of form, which does not judge whether a text is true. Claude Code runs it
-before each shell command and each T3 tool that posts, see .claude/settings.json, and gives it the call on stdin.
+The hook before a post or a push to GitHub: a check of form, which does not judge whether a text is true. Claude
+Code runs it before each shell command and each T3 tool that posts, see .claude/settings.json, and gives it the call
+on stdin.
 
 It finds each text the call sends to GitHub and refuses the call, with exit 2 and each finding on stderr, when
   - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue, with --road for the road
@@ -10,6 +11,8 @@ It finds each text the call sends to GitHub and refuses the call, with exit 2 an
   - the guard $ESTIM_DATA/reviews/tools/github_text_guard.py finds a private value in any text, or is missing;
   - it cannot find the text: the text comes from stdin, the shell would change it, or its file is missing or named
     by another part of the command.
+It refuses a git push with force, and a git push that does not run under tools/as-agent.sh, which would go out under
+the owner's login. A command the hook cannot read is no push to it.
 Any other call passes and prints nothing.
 """
 import json
@@ -58,6 +61,7 @@ OPERATORS = ("&>>", "<<<", "<<-", "&&", "||", "|&", ";;", ">>", "<<", ">&", "<&"
              "<", ">", "\n")
 SHELLS = {"bash", "sh", "zsh", "dash"}
 PIPES = ("|", "|&")
+FORCE = {"--force", "-f", "--force-with-lease", "--force-if-includes"}
 
 
 @dataclass(frozen=True)
@@ -348,6 +352,40 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
     return out + [text for args, at in posts for text in texts_of_gh(args, at, named)]
 
 
+def pushes(command: str, agent: bool = False) -> list[str]:
+    """What is wrong with each git push in a shell command: run alone, after a runner such as tools/as-agent.sh, with
+    git -C, or in a script of bash -c or eval. agent: the command runs under tools/as-agent.sh."""
+    try:
+        parsed = list(commands(tokens(command)))
+    except ValueError:
+        return []
+    out = []
+    for words, _, _, _ in parsed:
+        texts = [w.text for w in words]
+        runner = next((n for n, t in enumerate(texts) if Path(t).name == "as-agent.sh"), len(texts))
+        shell = next((n for n, t in enumerate(texts[:-1]) if t == "-c" and any(v in SHELLS for v in texts[:n])), None)
+        if shell is not None:
+            out += pushes(texts[shell + 1], agent or runner < shell)
+        elif texts and texts[0] == "eval":
+            out += pushes(" ".join(texts[1:]), agent)
+        at = next((n for n, t in enumerate(texts) if t == "git"), None)
+        if at is None:
+            continue
+        verb = at + 1
+        while verb < len(texts) and texts[verb].startswith("-"):
+            verb += 2 if texts[verb] == "-C" else 1
+        if texts[verb:verb + 1] != ["push"]:
+            continue
+        push = " ".join(["git push", *texts[verb + 1:]])
+        if any(a in FORCE or a.startswith(("--force-with-lease=", "+")) for a in texts[verb + 1:]):
+            out.append(f"{push}: a push with force rewrites a branch on GitHub. Never force-push: fix forward with a "
+                       "new commit.")
+        if not (agent or runner < at):
+            out.append(f"{push}: the push does not run under tools/as-agent.sh, so it goes out under the owner's "
+                       f"GitHub login. Push as the agent: tools/as-agent.sh {push}")
+    return out
+
+
 def texts_of_tool(name: str, given: dict) -> list[Text]:
     keys = TOOLS[name]
     return [Text(path, keys[last], value) for path, value in leaves(given) if (last := path.split(".")[-1]) in keys]
@@ -386,17 +424,20 @@ def findings(texts: list[Text], guard: Path) -> list[str]:
 def main() -> int:
     call = json.load(sys.stdin)
     name, given = call.get("tool_name", ""), call.get("tool_input") or {}
+    pushed: list[str] = []
     if name == "Bash":
         command = given.get("command", "")
         texts = texts_of_command(command, Path(call["cwd"]) if call.get("cwd") else None) if "gh" in command else []
+        pushed = pushes(command) if "push" in command else []
     else:
         texts = texts_of_tool(name, given) if name in TOOLS else []
     found = findings(texts, GUARD) if texts else []
     if found:
         print("Not posted. Fix each line below and post again. The writing rules are in tools/plain_text.py.",
               *found, sep="\n", file=sys.stderr)
-        return 2
-    return 0
+    if pushed:
+        print("Not pushed. Fix each line below and push again.", *pushed, sep="\n", file=sys.stderr)
+    return 2 if found or pushed else 0
 
 
 if __name__ == "__main__":

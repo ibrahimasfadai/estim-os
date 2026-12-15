@@ -192,7 +192,7 @@ def from_file(where: str, kind: Kind, word: Token, cwd: Path | None, named: set[
         return Text(where, kind, None, "the path holds a $ or a backtick, or a cd before it went to such a folder",
                     "Write the file's path out in full, with no $ or backtick, and write the file in an earlier "
                     "command.")
-    if path in named:
+    if path in named or Path(path.name) in named:
         return Text(where, kind, None, f"another part of this command names {word.text} and may change it",
                     "Write the file in one command and post it in the next.")
     try:
@@ -319,14 +319,14 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
         if re.search(r"\bgh\b[\s\S]*\b(issue|pr|api)\b", command):
             return [Text("the command", "guard", None, f"the hook cannot read it, with {error}")]
         return []
-    named: set[Path] = set()    # each path another part of the command names, which it may change
+    named: set[Path] = set()    # each path another part of the command names, which it may change; a $ path by its name
     posts: list[tuple[list[Token], Path | None]] = []
     out: list[Text] = []
     folders: list[Path | None] = []    # the folder outside each subshell open here
     for words, targets, before, after in parsed:
         at = next((n for n, w in enumerate(words) if w.text == "gh" or w.text.endswith("/gh")), None)
         group = words[at + 1].text if at is not None and at + 1 < len(words) else ""
-        if at is not None and (at == 0 or group in ("issue", "pr", "api")):
+        if at is not None and group in ("issue", "pr", "api"):
             if any(w.text == "xargs" for w in words[:at]):
                 out.append(Text("xargs gh", "guard", None, "xargs adds words to the gh call that the hook cannot see"))
             posts.append((words[at + 1:], cwd))
@@ -338,6 +338,7 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
         elif words and words[0].text == "eval":
             out += texts_of_command(" ".join(w.text for w in words[1:]), cwd)
         named |= {p for w in words + targets if (p := resolve(cwd, w))}
+        named |= {Path(Path(w.text).name) for w in words + targets if w.expands}
         if words and words[0].text == "cd" and before not in PIPES and after not in PIPES:
             cwd = resolve(cwd, words[1] if len(words) > 1 else Token("~"))
         if after == "(":

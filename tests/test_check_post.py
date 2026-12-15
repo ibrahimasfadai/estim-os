@@ -80,6 +80,8 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("cp bad.md body.md && gh issue comment 5 --body-file body.md"), "names body.md"),
     (bash("sed -i '' s/part/bit/ good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
     (bash("cat good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
+    (bash('cp bad.md "$D/good.md" && gh issue comment 5 --body-file good.md'), "names good.md and may"),
+    (bash("gh release download v1 -p notes.md -O good.md && gh issue comment 5 --body-file good.md"), "names good.md"),
     (bash("(cd sub && ls); gh issue comment 5 --body-file note.md"), "there is no text file at"),
     (bash("cd sub | cat; gh issue comment 5 --body-file note.md"), "there is no text file at"),
     (bash('gh issue edit 5 -b"One; two."'), "-b: line 1: P2"),

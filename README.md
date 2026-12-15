@@ -192,6 +192,8 @@ part in the hook. It does not catch:
 - a shell that reads its script from a heredoc, a here-string or a pipe
 - `pushd`, `popd`, and a `cd` after `{`, `if`, `then`, `do`, `!`, `command` or `builtin`, which the hook does not follow
 - a command that changes the posted file by naming its folder, as `cp bad.md sub`
+- a glob in another part of the command, as `sed -i '' s/a/b/ *.md`
+- a word with `$` that ends in a name other than the posted file's, as `cp bad.md "$F"`
 - the road rules for a `gh issue edit` of several issues, unless the road issue comes first
 
 The writing check by hand, and the questions a fresh reader of the road issue answers:

@@ -36,6 +36,11 @@ export interface DrawingCount { sheets: Sheet[]; code: number | null }
 
 export const sheetSum = (s: Sheet) => s.labels.reduce((n, l) => n + l.at.length, 0)
 
+/** Why code has no count on a sheet where no label is named. A sheet read from the picture (the manifest's `ocr`) can
+ * keep labels from its text layer; only one without any is why its text is a picture. */
+export const noCountWhy = (s: Sheet, picture: boolean) =>
+  !s.bare ? 'citatet är inte en enda etikett' : picture ? 'bladets text är en bild' : 'bladet har inga etiketter som text'
+
 /** null for a line whose quantity quotes no drawing page. A quote names a label when each of its words is that one
  * label of the page. A quote whose words are several labels of the page names those of them that another quote of the
  * line names alone. Where the line quotes two sheets that overlap and names a label on both, the later sheet leaves out

@@ -15,7 +15,7 @@ import { StatusGlyph } from '../../ui/StatusGlyph'
 import type { GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
 import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
-import { COUNTS, drawingCount, sheetSum } from '../../lib/marks'
+import { COUNTS, drawingCount, noCountWhy, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
 
@@ -219,8 +219,8 @@ function Why({ refs, chips }: { refs: Ref[]; chips: Chips }) {
 }
 
 /** For a line whose quantity quotes a drawing: each sheet with the labels code counts there and their sum, or why code
- * has no count, and code's count beside the reading's. On a sheet read from the picture (the manifest's `ocr`) the
- * labels are no text, whether it is a scan or a sheet whose text a CAD program drew as lines. */
+ * has no count (noCountWhy), and code's count beside the reading's. A sheet read from the picture is a scan or a sheet
+ * whose text a CAD program drew as lines; the manifest's `ocr` does not tell them apart, so both read the same. */
 function DrawingCountRows({ p }: { p: Post }) {
   const { id, b, m, openRef, doc } = useProject()
   const labels = useLabels(id)
@@ -244,7 +244,7 @@ function DrawingCountRows({ p }: { p: Post }) {
               <span className="num">{s.labels.map((l) => `${l.label} ${fmtNum(l.at.length)}`).join(' + ')} = <span data-testid="sheet-sum">{fmtNum(sheetSum(s))}</span></span>
               {s.shared && <span data-testid="sheet-shared" style={{ color: 'var(--ink-2)' }}>{fmtNum(s.shared.n)} till står också på {refLabel({ d: s.shared.d, p: s.shared.p }, short, pages)} och räknas där</span>}
             </>
-            : <span style={{ color: 'var(--ink-2)' }}>Koden kunde inte räkna, {m.docs[s.d]?.ocr?.includes(s.p) ? 'bladets text är en bild' : s.bare ? 'bladet har inga etiketter som text' : 'citatet är inte en enda etikett'}</span>}
+            : <span style={{ color: 'var(--ink-2)' }}>Koden kunde inte räkna, {noCountWhy(s, !!m.docs[s.d]?.ocr?.includes(s.p))}</span>}
         </span>
       ))}
       <span data-testid="drawing-total" className="num" style={{ color: count.code !== null && count.code !== p.q ? 'var(--S-fg)' : undefined }}>

@@ -1,7 +1,8 @@
 """The cloud around the AI gateway, faked for the tests and a local run: the Firestore calls the AI gateway makes, as
 the Firestore emulator answers them; the metadata server's token; the Cloud Storage bucket of the files; Vertex AI's
 countTokens and generateContent, which read a file named by a gs:// URI from that bucket; GitHub's workflow dispatch.
-Cloud.handle answers every request. The tests route urlopen to it, and
+Like Google, it refuses a request that lacks what Google needs (Cloud.refusal). Cloud.handle answers every other
+request. The tests route urlopen to both, and
 
     python ai_gateway/fake.py 8799
 
@@ -18,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.response
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -42,12 +43,42 @@ class Cloud:
         self.told: list[dict] = []           # the inputs of each workflow GitHub was asked to dispatch
         self.objects: dict[str, bytes] = {}  # Cloud Storage: <bucket>/<object> -> its bytes
         self.asked: list[dict] = []          # each generateContent body as Vertex AI got it
+        self.issued: dict[str, float] = {}   # the metadata server: each access token it gave -> when it expires
+        self.lifetime = 3600                 # seconds an access token lasts
         self.lock = threading.Lock()
+
+    def refusal(self, method: str, url: str, headers: Mapping[str, str]) -> tuple[int, dict | bytes] | None:
+        """Google's answer to a request that lacks what it needs, or None. The metadata server takes GET alone, with
+        Metadata-Flavor: Google; Vertex AI, Firestore and Cloud Storage take a bearer token the metadata server gave
+        and that has not expired."""
+        path = urllib.parse.urlsplit(url).path
+        h = {k.lower(): v for k, v in headers.items()}
+        if "/computeMetadata/" in path:
+            if method != "GET":
+                return 405, b"Method not allowed"
+            return None if h.get("metadata-flavor") == "Google" else (403, b"Missing Metadata-Flavor:Google header.")
+        if path.endswith("/dispatches"):
+            return None
+        auth = h.get("authorization", "")
+        with self.lock:
+            if auth.startswith("Bearer ") and self.issued.get(auth.removeprefix("Bearer "), 0.0) > time.time():
+                return None
+        if "/storage/v1/b/" in path:
+            why = ("authError", "Invalid Credentials") if auth else ("required", "Login Required")
+            return 401, {"error": {"errors": [{"domain": "global", "reason": why[0], "message": why[1],
+                                               "locationType": "header", "location": "Authorization"}],
+                                   "code": 401, "message": why[1]}}
+        return 401, {"error": {"code": 401, "status": "UNAUTHENTICATED", "message": "Request had invalid "
+                               "authentication credentials. Expected OAuth 2 access token, login cookie or other valid "
+                               "authentication credential."}}
 
     def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict | list | bytes]:
         path = urllib.parse.urlsplit(url).path
         if "/computeMetadata/" in path:
-            return 200, {"access_token": "fake-google-token", "expires_in": 3600}
+            with self.lock:
+                token = f"fake-google-token-{len(self.issued) + 1}"
+                self.issued[token] = time.time() + self.lifetime
+            return 200, {"access_token": token, "expires_in": self.lifetime, "token_type": "Bearer"}
         if "/storage/v1/b/" in path:
             with self.lock:
                 return self.storage(method, url, body or b"")
@@ -158,7 +189,8 @@ class Cloud:
     def urlopen(self, req: urllib.request.Request, timeout: float | None = None):
         """urllib.request.urlopen, answered by this cloud."""
         data = req.data if isinstance(req.data, bytes) else None
-        status, out = self.handle(req.get_method(), req.full_url, data)
+        status, out = (self.refusal(req.get_method(), req.full_url, dict(req.header_items()))
+                       or self.handle(req.get_method(), req.full_url, data))
         raw = out if isinstance(out, bytes) else json.dumps(out).encode()
         headers = email.message.Message()
         headers["Content-Type"] = "application/json"
@@ -167,11 +199,14 @@ class Cloud:
         return urllib.response.addinfourl(io.BytesIO(raw), headers, req.full_url, status)
 
 
-def serve(cloud: Cloud, port: int) -> None:
+def server(cloud: Cloud, port: int) -> ThreadingHTTPServer:
+    """The cloud over HTTP on 127.0.0.1:port, any free port for 0; serve_forever serves it."""
     class Handler(BaseHTTPRequestHandler):
         def answer(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            status, out = cloud.handle(self.command, f"http://fake{self.path}", body)
+            url = f"http://fake{self.path}"
+            status, out = (cloud.refusal(self.command, url, dict(self.headers.items()))
+                           or cloud.handle(self.command, url, body))
             raw = out if isinstance(out, bytes) else json.dumps(out).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -184,8 +219,8 @@ def serve(cloud: Cloud, port: int) -> None:
         def log_message(self, format, *args):
             print(f"{time.strftime('%H:%M:%S')} fake cloud: {self.requestline}", flush=True)
 
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
 if __name__ == "__main__":
-    serve(Cloud(), int(sys.argv[1]))
+    server(Cloud(), int(sys.argv[1])).serve_forever()

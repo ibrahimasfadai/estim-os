@@ -5,8 +5,13 @@ import base64
 import contextlib
 import email.message
 import hashlib
+import http.client
 import io
 import json
+import os
+import re
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -21,7 +26,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PAUSE = time.sleep                                         # the real one, for a test that patches the reader's
 sys.path.insert(0, str(ROOT))
-from ai_gateway import serve  # noqa: E402
+from ai_gateway import fake, serve  # noqa: E402
 from ai_gateway.fake import Cloud  # noqa: E402
 from pipeline import read  # noqa: E402
 
@@ -118,6 +123,17 @@ def google_refuses(cloud: Cloud, monkeypatch) -> dict[str, int]:
 
 def owner(d: serve.Gateway, method: str, path: str, key: str = "owner-key") -> serve.Reply:
     return d.handle(method, path, {"Cookie": f"gateway={key}"}, b"")
+
+
+def shown(raw: bytes) -> str:
+    """The text the owner sees of a page."""
+    return " ".join(re.sub(r"<(style|title)>.*?</\1>|<[^>]*>", " ", raw.decode(), flags=re.S).split())
+
+
+def steps(raw: bytes) -> dict[str, list[str]]:
+    """Asked, refused and cost of each step a page shows for the last quarter of an hour."""
+    rows = [re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row) for row in re.findall(r"<tr>(.*?)</tr>", raw.decode())]
+    return {r[0]: r[1:] for r in rows if len(r) == 4 and r[0] != "Step"}
 
 
 def kept(cloud: Cloud, doc: str = TODAY) -> dict:
@@ -364,9 +380,9 @@ def test_a_lapsed_hold_is_then_counted_as_spent_at_its_worst_case_and_its_line_s
     assert "held for requests" not in owner(d, "GET", "/")[2].decode()
 
 
-def test_a_request_answered_after_its_hold_lapsed_is_counted_once(cloud):
+def test_a_request_answered_after_its_hold_lapsed_is_counted_once(cloud, capsys):
     """A request whose answer comes after its hold lapsed was counted at its worst case when it lapsed. Its answer still
-    reaches the caller, and the count does not take it again."""
+    reaches the caller, the count does not take it again, and the log says why its real cost was not counted."""
     clock = Clock()
     d = gateway(clock=clock)
     answer = cloud.model
@@ -382,6 +398,7 @@ def test_a_request_answered_after_its_hold_lapsed_is_counted_once(cloud):
     assert status == 200 and json.loads(got)["usageMetadata"] == usage(100)
     assert kept(cloud)["spent"] == pytest.approx(WORST + WORST / 4) == pytest.approx(counted(cloud))
     assert {step: bool(x.get("lapsed")) for step, x in lines(cloud).items()} == {"late": True, "next": False}
+    assert "lapsed" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("told", ["wait", "refused"])
@@ -638,11 +655,12 @@ def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
     PAGE_KEY sets. The AI gateway does not start when the two are the same."""
     d = gateway()
     assert [ask(d, token="")[0], ask(d, token="owner-key")[0]] == [401, 401] and kept(cloud) == {}
-    assert b"Sign in" in owner(d, "GET", "/", key="caller-token")[2]
+    assert "AI gateway: Sign in" in shown(owner(d, "GET", "/", key="caller-token")[2])
     assert owner(d, "POST", "/pause", key="caller-token")[0] == 404 and ask(d)[0] == 200
     _, wrong, _ = d.handle("POST", "/login", {}, b"key=caller-token")
     _, right, _ = d.handle("POST", "/login", {}, b"key=owner-key")
-    assert "Set-Cookie" not in wrong and right["Set-Cookie"].startswith("gateway=owner-key;")
+    assert "Set-Cookie" not in wrong and wrong["Location"] == right["Location"] == "/"
+    assert right["Set-Cookie"].startswith("gateway=owner-key;")
     assert "HttpOnly" in right["Set-Cookie"] and "SameSite=Strict" in right["Set-Cookie"]
     with pytest.raises(SystemExit):
         serve.Gateway(settings() | {"AI_GATEWAY_TOKEN": "same", "PAGE_KEY": "same"})
@@ -866,3 +884,193 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
     assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
     assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
     assert cloud.objects[f"b/{sha(big)}"] == big
+
+
+def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():
+    with pytest.raises(SystemExit) as stopped:
+        serve.Gateway({k: v for k, v in settings().items() if k not in ("GITHUB_TOKEN", "FILES_BUCKET")})
+    assert str(stopped.value).removeprefix("the AI gateway needs ").split(", ") == ["GITHUB_TOKEN", "FILES_BUCKET"]
+
+
+def test_the_page_on_a_day_with_no_request_shows_nothing_spent(cloud):
+    d = gateway()
+    status, _, raw = owner(d, "GET", "/")
+    page = shown(raw)
+    assert status == 200 and "AI gateway: Open" in page and "No requests." in page
+    assert f"Today 0,00 kr of {serve.kronor(d.day)}" in page
+    assert f"This month 0,00 kr of {serve.kronor(d.month)}" in page
+
+
+def test_the_page_while_a_request_is_under_way_shows_what_it_holds(cloud):
+    d, reached, go = gateway(), threading.Event(), threading.Event()
+    answer = cloud.model
+
+    def under_way(body):
+        reached.set()
+        go.wait(5)
+        return answer(body)
+
+    cloud.model = under_way
+    asking = threading.Thread(target=ask, args=(d,))
+    asking.start()
+    try:
+        assert reached.wait(5)
+        during = shown(owner(d, "GET", "/")[2])
+    finally:
+        go.set()
+        asking.join()
+    assert f"{serve.kronor(WORST)} held for requests not yet answered" in during
+    assert "held for requests" not in shown(owner(d, "GET", "/")[2])
+
+
+def test_the_page_shows_each_step_asked_or_refused_and_one_google_did_not_answer_at_its_worst_case(cloud):
+    """A request Google did not answer may have been billed, so the page counts it at its worst case, as the meter
+    does."""
+    def silent(body):
+        raise TimeoutError
+
+    d = gateway()
+    assert ask(d, step="frame")[0] == 200
+    answer, cloud.model = cloud.model, silent
+    assert ask(d, step="krav")[0] == 502
+    cloud.model = answer
+    owner(d, "POST", "/pause")
+    assert ask(d, step="posts-1")[0] == 429
+    assert steps(owner(d, "GET", "/")[2]) == {"frame": ["1", "", serve.kronor(WORST / 4)],
+                                              "krav": ["1", "", serve.kronor(WORST)],
+                                              "posts-1": ["0", "1", serve.kronor(0)]}
+
+
+def test_an_access_token_from_the_metadata_server_is_not_used_once_it_has_expired(cloud, monkeypatch):
+    d = gateway()
+    assert ask(d)[0] == 200
+    later = time.time() + cloud.lifetime
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert ask(d)[0] == 200
+
+
+def test_the_fake_cloud_refuses_what_google_refuses(cloud, monkeypatch):
+    """The metadata server takes GET alone, with Metadata-Flavor: Google; Vertex AI, Firestore and Cloud Storage take
+    only a bearer token the metadata server gave, until it expires. So a gateway that leaves either out fails here as
+    it would at Google."""
+    meta = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+    flavor = {"Metadata-Flavor": "Google"}
+    assert serve.http("GET", meta)[0] == 403 and serve.http("get", meta, headers=flavor)[0] == 405
+    status, _, got = serve.http("GET", meta, headers=flavor)
+    token = json.loads(got)["access_token"]
+    assert status == 200
+    vertex = "https://aiplatform.eu.rep.googleapis.com/v1/projects/p/locations/eu/publishers/google/models/m"
+    for method, url, found in [("GET", f"https://firestore.googleapis.com/v1/{TODAY}", 404),
+                               ("GET", "https://storage.googleapis.com/storage/v1/b/b/o/x?fields=name", 404),
+                               ("POST", f"{vertex}:countTokens", 200)]:
+        body = b"{}" if method == "POST" else None
+        for bearer in ({}, {"Authorization": "Bearer made-up"}, {"Authorization": token}):
+            assert serve.http(method, url, body, bearer)[0] == 401, (url, bearer)
+        assert serve.http(method, url, body, {"Authorization": f"Bearer {token}"})[0] == found, url
+        later = time.time() + cloud.lifetime
+        with monkeypatch.context() as m:
+            m.setattr(time, "time", lambda later=later: later)
+            assert serve.http(method, url, body, {"Authorization": f"Bearer {token}"})[0] == 401, url
+    srv = fake.server(cloud, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        assert [over_http(port, "GET", "/computeMetadata/v1/token")[0], over_http(port, "GET", f"/v1/{TODAY}")[0]] == [
+            403, 401]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def unused_port() -> int:
+    """A port of this machine that nothing listens on, so a connection to it is refused at once."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextlib.contextmanager
+def program(cloud: Cloud, env: dict[str, str]):
+    """ai_gateway/serve.py started as the program it is, with env and the cloud on this machine: the port it answers
+    on, and its log once it has stopped. A request it sends elsewhere goes to a port of this machine that refuses it."""
+    srv = fake.server(cloud, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    here, away, port, log = f"http://127.0.0.1:{srv.server_address[1]}", f"http://127.0.0.1:{unused_port()}", \
+        unused_port(), []
+    env = {"PATH": os.environ["PATH"], "PORT": str(port), "FIRESTORE_HOST": here, "STORAGE_HOST": here,
+           "VERTEX_HOST": here, "GITHUB_API": here, "TOKEN_URL": f"{here}/computeMetadata/v1/token",
+           "http_proxy": away, "https_proxy": away, "no_proxy": "127.0.0.1", **env}
+    proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "ai_gateway" / "serve.py")], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        until = time.monotonic() + 15
+        while True:
+            with contextlib.suppress(OSError):
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            assert proc.poll() is None, proc.communicate()[1]
+            assert time.monotonic() < until
+            PAUSE(0.05)
+        yield port, log
+    finally:
+        proc.terminate()
+        log.append(proc.communicate(timeout=10)[1])
+        srv.shutdown()
+        srv.server_close()
+
+
+def over_http(port: int, method: str, path: str, body: bytes = b"", headers: dict | None = None):
+    """(status, headers, body) of one request to the program on port."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body, headers or {})
+        r = conn.getresponse()
+        return r.status, r.headers, r.read()
+    finally:
+        conn.close()
+
+
+def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is_pointed_at(cloud, monkeypatch):
+    """Each route once, over HTTP, as Cloud Run starts the AI gateway: the owner signs in, the caller hands over a file
+    in two pieces, joins them and asks with the whole file, the phone is told at 80 % through the GitHub the settings
+    name, and the owner pauses, resumes and raises. When Firestore fails, the caller gets 503 and the log says what
+    failed."""
+    cloud.model = model(answer=MOST)                    # an answer costs WORST: past 80 % of 1.2 WORST
+    a, b = b"%PDF-1.4 first half " * 50, b"second half %%EOF" * 50
+    whole = sha(a + b)
+    caller = {"Authorization": "Bearer caller-token"}
+    with program(cloud, settings(day=1.2)) as (port, log):
+        status, headers, page = over_http(port, "GET", "/")
+        assert status == 200 and "AI gateway: Sign in" in shown(page)
+        status, headers, _ = over_http(port, "POST", "/login", b"key=wrong")
+        assert (status, headers["Location"], headers["Set-Cookie"]) == (303, "/", None)
+        status, headers, _ = over_http(port, "POST", "/login", b"key=owner-key")
+        assert status == 303 and headers["Set-Cookie"].startswith("gateway=owner-key;")
+        signed_in = {"Cookie": "gateway=owner-key"}
+        assert f"Today 0,00 kr of {serve.kronor(1.2 * WORST)}" in shown(over_http(port, "GET", "/", b"", signed_in)[2])
+        assert [over_http(port, "PUT", f"/files/{sha(x)}", x, caller)[0] for x in (a, b)] == [201, 201]
+        joined = json.dumps({"pieces": [sha(a), sha(b)]}).encode()
+        assert over_http(port, "POST", f"/files/{whole}", joined, caller)[0] == 201
+        assert over_http(port, "GET", f"/files/{whole}", b"", caller)[0] == 200
+        asked = {"contents": [{"role": "user", "parts": [*BODY["contents"][0]["parts"], {"inline_data": {
+            "mime_type": "application/pdf", "sha256": whole}}]}], "generationConfig": BODY["generationConfig"]}
+        status, _, got = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(asked).encode(),
+                                   caller | {"X-Run": "brf-test/r1", "X-Step": "krav"})
+        assert (status, json.loads(got)) == (200, cloud.model(asked)[1])
+        assert cloud.asked[0]["contents"][0]["parts"][-1] == {"fileData": {"mimeType": "application/pdf",
+                                                                            "fileUri": f"gs://b/{whole}"}}
+        assert cloud.told == [{"level": "day-80"}]
+        assert over_http(port, "POST", "/pause", b"", signed_in)[0] == 303
+        status, headers, _ = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(),
+                                       caller | {"X-Run": "brf-test/r1", "X-Step": "posts-1"})
+        assert (status, headers["X-AI-Gateway"]) == (429, "refused")
+        assert [over_http(port, "POST", path, b"", signed_in)[0] for path in ("/resume", "/raise")] == [303, 303]
+        page = shown(over_http(port, "GET", "/", b"", signed_in)[2])
+        assert "AI gateway: Open" in page and "Today's limit is raised once." in page
+        handle = cloud.handle
+        monkeypatch.setattr(cloud, "handle", lambda m, u, body: (500, {"error": {"code": 500, "status": "INTERNAL"}})
+                            if "/documents" in u else handle(m, u, body))
+        status, _, said = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(),
+                                    caller | {"X-Run": "brf-test/r1", "X-Step": "posts-2"})
+        assert (status, said) == (503, b"The AI gateway cannot count this request now. Try again later.")
+    assert f"POST /generate/{MODEL}: StoreError: Firestore answered 500" in log[0]

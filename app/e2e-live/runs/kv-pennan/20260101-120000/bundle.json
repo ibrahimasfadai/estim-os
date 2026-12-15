@@ -1,0 +1,121 @@
+{
+ "meta": {
+  "name": "Kv. Pennan – Belysning",
+  "client": "Fastighets AB Pennan",
+  "kind": "Ombyggnad",
+  "deadline": "2026-02-01",
+  "contract": "Totalentreprenad",
+  "role": "Underentreprenör el",
+  "status": "Under kalkyl",
+  "kpi": {
+   "label": "plan",
+   "count": 1
+  },
+  "id": "kv-pennan",
+  "addedAt": "2026-01-01T12:00:00+00:00"
+ },
+ "docs": [
+  {
+   "id": "D1",
+   "name": "E-20 Belysning plan 1",
+   "short": "E-20",
+   "group": "EL",
+   "type": "Ritning",
+   "file": "E-20 Belysning.pdf",
+   "kind": "pdf",
+   "view": "page",
+   "relevant": true,
+   "pages": [
+    {
+     "status": "read",
+     "summary": "Belysning plan 1.",
+     "lines": 2,
+     "used": 1,
+     "by": {
+      "posts": 1,
+      "krav": 0,
+      "flags": 0,
+      "other": 0
+     }
+    }
+   ]
+  }
+ ],
+ "sections": [
+  {
+   "k": "1",
+   "name": "Belysning"
+  }
+ ],
+ "posts": [
+  {
+   "nr": "1.1",
+   "sec": "1",
+   "name": "Armatur B1, infälld LED",
+   "q": 3,
+   "unit": "st",
+   "t": 0.8,
+   "lvl": "A",
+   "refs": [],
+   "qtyRefs": [
+    {
+     "d": "D1",
+     "p": 1,
+     "q": "B1"
+    }
+   ]
+  }
+ ],
+ "overview": {
+  "scopeIn": [
+   "Belysning plan 1"
+  ],
+  "scopeOut": [],
+  "lead": "Ny belysning på plan 1."
+ },
+ "files": [
+  {
+   "name": "E-20 Belysning.pdf",
+   "pages": 1,
+   "doc": "D1"
+  }
+ ],
+ "krav": [],
+ "settings": [],
+ "flags": [],
+ "checklist": [],
+ "tables": [],
+ "products": [],
+ "fill": [],
+ "crew": {
+  "mont": 2,
+  "hoursPerWeek": 40
+ },
+ "reading": {
+  "rows": [
+   {
+    "label": "E-20 Belysning.pdf",
+    "pages": 1
+   }
+  ],
+  "steps": [
+   "Läser 1 filer",
+   "Bygger kalkylen · 1 poster i 1 moment"
+  ],
+  "summary": [
+   "2 h i 1 poster",
+   "0 flaggor"
+  ]
+ },
+ "anbud": {
+  "title": "Anbudsformulär",
+  "docTitle": "Anbudsformulär",
+  "recipient": "",
+  "sections": [],
+  "exports": []
+ },
+ "copy": {},
+ "search": {
+  "suggest": []
+ }
+}

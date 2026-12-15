@@ -269,3 +269,16 @@ def test_a_file_of_two_pictures_reads_the_first_and_lists_the_second_as_not_read
     bundle, *_ = build({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())},
                       "test", "2026-01-01T00:00:00+00:00", {}, {})
     assert [(u["label"], u["files"]) for u in bundle["unrendered"]] == [("TIF, bild 2 och följande", 1)]
+
+
+def test_the_file_check_counts_the_drawing_pages_of_a_file_read_from_the_picture():
+    """Code counts no label on such a page, so the estimator asks the client for the drawing as a PDF with its text. A
+    page of text read from its picture is no drawing, and a drawing that prints its text is not counted."""
+    data = {"files": [
+        {"id": "D1", "name": "Plan.pdf", "bytes": 9, "kind": "pdf", "pages": [
+            {"p": 1, "drawing": True, "ocr": True}, {"p": 2, "drawing": True}, {"p": 3, "ocr": True},
+            {"p": 4, "drawing": True, "ocr": True}]},
+        {"id": "D2", "name": "Beskrivning.pdf", "bytes": 9, "kind": "pdf", "pages": [{"p": 1, "ocr": True}]},
+        {"id": "D3", "name": "Skiss.png", "bytes": 9, "kind": "image",
+         "pages": [{"p": 1, "drawing": True, "ocr": True}]}]}
+    assert [f.get("ocr_drawings") for f in file_check(data)] == [2, None, 1]

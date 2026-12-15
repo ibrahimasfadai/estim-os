@@ -202,10 +202,18 @@ def test_a_post_where_code_counts_another_number_gets_a_conflict_with_both_count
     assert report["flags"] == 4
 
 
-def test_a_post_without_a_quantity_where_code_counts_says_the_reading_has_none():
-    flags = count_flags([dict(post("2.4", None, "SM", ref("D2", 1, "LB")), unit="")], {("D2", 1): {"LB": [[0, 0]]}},
-                        {}, {})
-    assert [f["title"] for f in flags] == ["2.4 Post 2.4: koden räknar 1, läsningen har ingen mängd"]
+def test_each_post_where_code_counts_another_number_names_both_counts_and_one_without_a_quantity_says_so():
+    """Called on its own, so a planted fault meets the test: the fixture above builds once per module."""
+    lb = ref("D2", 1, "LB")
+    posts = ["not a post", post("2.1", 1, "R", lb), dict(post("2.2", 2.5, "R", lb), unit="m"),
+             dict(post("2.4", None, "SM", lb), unit=""), post("2.5", 2, "R")]
+    assert count_flags(posts, {("D2", 1): {"LB": [[0, 0]]}}, {}, {}) == [
+        {"id": "count-2.2", "kind": "motstrid", "title": "2.2 Post 2.2: koden räknar 1, läsningen har 2.5 m",
+         "desc": "Koden räknar etiketterna som mängden citerar, på varje ritningsblad den citerar, och får 1. "
+                 "Läsningen har 2.5 m.", "refs": [lb], "posts": ["2.2"]},
+        {"id": "count-2.4", "kind": "motstrid", "title": "2.4 Post 2.4: koden räknar 1, läsningen har ingen mängd",
+         "desc": "Koden räknar etiketterna som mängden citerar, på varje ritningsblad den citerar, och får 1. "
+                 "Läsningen har ingen mängd.", "refs": [lb], "posts": ["2.4"]}]
 
 
 def test_the_hours_by_mark_follow_the_lowered_marks(built):

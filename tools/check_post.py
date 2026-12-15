@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""The hook before a post to GitHub: a check of form, which does not judge whether a text is true. Claude Code runs it
+before each shell command and each T3 tool that posts, see .claude/settings.json, and gives it the call on stdin.
+
+It finds each text the call sends to GitHub and refuses the call, with exit 2 and each finding on stderr, when
+  - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue, with --road for the road
+    issue's body; a comment whose first line starts with **Handover is not held to it yet;
+  - the guard $ESTIM_DATA/reviews/tools/github_text_guard.py finds a private value in any text, or is missing;
+  - it cannot find the text: the text comes from stdin, the shell would change it, or its file is missing or written
+    by the same command.
+Any other call passes and prints nothing.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from plain_text import check
+
+ROAD = 3    # the issue whose body is the road, held to R1 to R7 as well
+GUARD = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser() / "reviews/tools/github_text_guard.py"
+Kind = Literal["guard", "issue", "comment", "road"]    # the checks on a text: the guard alone, or the writing check too
+
+TEXT = {"--title": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "file", "-F": "file"}
+CLOSE = {"--comment": "body", "-c": "body"}
+MERGE = {"--subject": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "file", "-F": "file"}
+# (group, verb) of gh: the kind of its body, the flags that give a text, and whether it posts nothing without one
+POSTS: dict[tuple[str, str], tuple[Kind, dict[str, str], bool]] = {
+    ("issue", "create"): ("issue", TEXT, True), ("issue", "edit"): ("issue", TEXT, False),
+    ("issue", "comment"): ("comment", TEXT, True), ("issue", "close"): ("comment", CLOSE, False),
+    ("issue", "reopen"): ("comment", CLOSE, False),
+    ("pr", "create"): ("guard", TEXT, True), ("pr", "edit"): ("guard", TEXT, False),
+    ("pr", "comment"): ("guard", TEXT, True), ("pr", "review"): ("guard", TEXT, False),
+    ("pr", "close"): ("guard", CLOSE, False), ("pr", "reopen"): ("guard", CLOSE, False),
+    ("pr", "merge"): ("guard", MERGE, False),
+}
+API_VALUES = {"-X", "--method", "-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview",
+              "--cache"}
+FIELDS = {"-f": False, "--raw-field": False, "-F": True, "--field": True}    # True: a value @<file> reads the file
+TOOLS: dict[str, dict[str, Kind]] = {    # the T3 tools that post, and the kind of each key that holds a text
+    "mcp__t3-code__comment_on_issue": {"body": "comment"},
+    "mcp__t3-code__create_issue": {"title": "guard", "body": "issue"},
+    "mcp__t3-code__pull_request_create": {"title": "guard", "body": "guard"},
+    "mcp__t3-code__pull_request_update": {"title": "guard", "body": "guard"},
+    "mcp__t3-code__pull_request_respond": {"body": "guard"},
+    "mcp__t3-code__pull_request_review": {"body": "guard"},    # its own, and each line comment's
+}
+OPERATORS = ("&>>", "<<<", "<<-", "&&", "||", "|&", ";;", ">>", "<<", ">&", "<&", "&>", ">|", ";", "&", "|", "(", ")",
+             "<", ">", "\n")
+WRAPPERS = {"env", "command", "exec", "time", "nohup", "builtin"}
+
+
+@dataclass(frozen=True)
+class Token:
+    text: str
+    op: bool = False    # an operator: it ends a command, or redirects
+    expands: bool = False    # a $ or a backtick outside single quotes: the shell may change the word
+
+
+@dataclass(frozen=True)
+class Text:
+    where: str    # how the call gives it
+    kind: Kind
+    text: str | None    # None when the hook cannot find it, and then why
+    why: str = ""
+
+
+def line_end(command: str, i: int) -> int:
+    end = command.find("\n", i)
+    return len(command) if end < 0 else end
+
+
+def tokens(command: str) -> list[Token]:
+    """The command's words and operators as the shell splits them, with quotes taken off, and comments and heredoc
+    bodies left out. Raises ValueError on an open quote."""
+    out: list[Token] = []
+    word: list[str] = []
+    started = expands = False
+    delimiter: str | None = None    # the op <<, <<- waits for its word
+    heredocs: list[tuple[str, bool]] = []    # each delimiter, and whether its op strips tabs
+    i = 0
+
+    def end() -> None:
+        nonlocal word, started, expands, delimiter
+        if started:
+            out.append(Token("".join(word), expands=expands))
+            if delimiter:
+                heredocs.append(("".join(word), delimiter == "<<-"))
+                delimiter = None
+        word, started, expands = [], False, False
+
+    while i < len(command):
+        c = command[i]
+        if c == "\\":
+            if command[i + 1:i + 2] not in ("\n", ""):
+                word.append(command[i + 1])
+                started = True
+            i += 2
+        elif c == "'":
+            close = command.find("'", i + 1)
+            if close < 0:
+                raise ValueError("an open single quote")
+            word.append(command[i + 1:close])
+            started, i = True, close + 1
+        elif c == '"':
+            started, i = True, i + 1
+            while command[i:i + 1] != '"':
+                if i >= len(command):
+                    raise ValueError("an open double quote")
+                if command[i] == "\\" and command[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
+                    word.append(command[i + 1].strip("\n"))
+                    i += 2
+                    continue
+                expands = expands or command[i] in "$`"
+                word.append(command[i])
+                i += 1
+            i += 1
+        elif c in " \t\r":
+            end()
+            i += 1
+        elif c == "#" and not started:
+            i = line_end(command, i)
+        elif op := next((o for o in OPERATORS if command.startswith(o, i)), None):
+            if op[0] in "<>" and "".join(word).isdigit():    # the 2 of 2>&1 names a file descriptor
+                word, started = [], False
+            end()
+            out.append(Token(op, op=True))
+            delimiter = op if op in ("<<", "<<-") else delimiter
+            i += len(op)
+            for mark, tabs in heredocs if op == "\n" else []:
+                while i < len(command):
+                    end_at = line_end(command, i)
+                    line, i = command[i:end_at], end_at + 1
+                    if (line.lstrip("\t") if tabs else line) == mark:
+                        break
+            heredocs = [] if op == "\n" else heredocs
+        else:
+            word.append(c)
+            started, expands, i = True, expands or c in "$`", i + 1
+    end()
+    return out
+
+
+def commands(toks: list[Token]) -> Iterator[tuple[list[Token], list[tuple[str, Token]]]]:
+    """Each simple command: its words, and each redirection with its word."""
+    words: list[Token] = []
+    redirects: list[tuple[str, Token]] = []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t.op and ("<" in t.text or ">" in t.text):
+            redirects.append((t.text, toks[i + 1] if i + 1 < len(toks) else Token("")))
+            i += 2
+            continue
+        if t.op:
+            yield words, redirects
+            words, redirects = [], []
+        else:
+            words.append(t)
+        i += 1
+    yield words, redirects
+
+
+def resolve(cwd: Path | None, word: Token) -> Path | None:
+    """The path a word names, or None when the shell would change it or the folder is unknown."""
+    path = Path(word.text).expanduser()
+    if word.expands or (cwd is None and not path.is_absolute()):
+        return None
+    return (cwd / path if cwd else path).resolve()
+
+
+def from_file(where: str, kind: Kind, word: Token, cwd: Path | None, written: set[Path]) -> Text:
+    if word.text == "-":
+        return Text(where, kind, None, "the text comes from stdin")
+    path = resolve(cwd, word)
+    if path is None:
+        return Text(where, kind, None, "the path holds a $ or a backtick, or a cd before it went to such a folder")
+    if path in written:
+        return Text(where, kind, None, f"this command writes {word.text} itself: write it in one command and post it "
+                                       "in the next")
+    try:
+        return Text(where, kind, path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return Text(where, kind, None, f"there is no text file at {path}")
+
+
+def inline(where: str, kind: Kind, word: Token) -> Text:
+    if word.expands:
+        return Text(where, kind, None, "the text holds a $ or a backtick, which the shell may change")
+    return Text(where, kind, word.text)
+
+
+def issue_number(word: str) -> int | None:
+    found = re.fullmatch(r"#?(\d+)|https://github\.com/[^/]+/[^/]+/issues/(\d+)", word)
+    return int(found[1] or found[2]) if found else None
+
+
+def flags(args: list[Token], valued: set[str]) -> tuple[list[tuple[str, Token]], list[Token]]:
+    """The flags among valued with their values, as --flag value or --flag=value, and the other words."""
+    given, rest = [], []
+    i = 0
+    while i < len(args):
+        name, eq, value = args[i].text.partition("=") if args[i].text.startswith("--") else (args[i].text, "", "")
+        if name in valued:
+            given.append((name, Token(value, expands=args[i].expands) if eq else
+                          args[i + 1] if i + 1 < len(args) else Token("")))
+            i += 1 if eq else 2
+        else:
+            rest.append(args[i])
+            i += 1
+    return given, rest
+
+
+def texts_of_gh(args: list[Token], cwd: Path | None, written: set[Path]) -> list[Text]:
+    if args and args[0].text == "api":
+        return texts_of_api(args[1:], cwd, written)
+    if len(args) < 2 or (args[0].text, args[1].text) not in POSTS:
+        return []
+    kind, valued, needs_text = POSTS[args[0].text, args[1].text]
+    given, rest = flags(args[2:], set(valued))
+    number = next((n for w in rest if (n := issue_number(w.text)) is not None), None)
+    if (args[0].text, args[1].text) == ("issue", "edit") and number == ROAD:
+        kind = "road"
+    out = []
+    for flag, word in given:
+        role = valued[flag]
+        where = f"{flag} {word.text}" if role == "file" else flag
+        own: Kind = "guard" if role == "title" else kind
+        out.append(from_file(where, own, word, cwd, written) if role == "file" else inline(where, own, word))
+    if needs_text and not any(valued[f] != "title" for f, _ in given):
+        out.append(Text(f"gh {args[0].text} {args[1].text}", kind, None, "it names no body"))
+    return out
+
+
+def endpoint_kind(endpoint: str) -> Kind:
+    """The kind of a body sent to a REST endpoint of GitHub."""
+    parts = endpoint.split("?")[0].strip("/").split("/")
+    if "issues" not in parts:
+        return "guard"
+    rest = parts[parts.index("issues") + 1:]
+    if not rest:
+        return "issue"
+    if rest[0] == "comments" or rest[1:] == ["comments"]:
+        return "comment"
+    if len(rest) == 1 and rest[0].isdigit():
+        return "road" if int(rest[0]) == ROAD else "issue"
+    return "guard"
+
+
+def leaves(value: object, path: str = "") -> Iterator[tuple[str, str]]:
+    """Each string in a JSON value, with its path."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            yield from leaves(inner, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for n, inner in enumerate(value):
+            yield from leaves(inner, f"{path}[{n}]")
+
+
+def texts_of_api(args: list[Token], cwd: Path | None, written: set[Path]) -> list[Text]:
+    given, rest = flags(args, set(FIELDS) | API_VALUES | {"--input"})
+    endpoint = next((w.text for w in rest if not w.text.startswith("-")), "")
+    kind = endpoint_kind(endpoint)
+    out = []
+    for flag, word in given:
+        if flag == "--input":
+            text = from_file(f"--input {word.text}", "guard", word, cwd, written)
+            if text.text is None:
+                out.append(text)
+                continue
+            try:
+                found = list(leaves(json.loads(text.text)))
+            except ValueError:
+                found = [("", text.text)]
+            out += [Text(f"{text.where} {key}".strip(), kind if key == "body" else "guard", value)
+                    for key, value in found]
+        elif flag in FIELDS:
+            key, _, value = word.text.partition("=")
+            own: Kind = kind if key == "body" else "guard"
+            if FIELDS[flag] and value.startswith("@"):
+                out.append(from_file(f"field {key}", own, Token(value[1:], expands=word.expands), cwd, written))
+            else:
+                out.append(inline(f"field {key}", own, Token(value, expands=word.expands)))
+    return out
+
+
+def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
+    """Each text that a shell command sends to GitHub through gh, run alone or after tools/as-agent.sh."""
+    try:
+        parsed = list(commands(tokens(command)))
+    except ValueError as error:
+        if re.search(r"\bgh\b[\s\S]*\b(issue|pr|api)\b", command):
+            return [Text("the command", "guard", None, f"the hook cannot read it, with {error}")]
+        return []
+    written: set[Path] = set()
+    posts = []
+    for words, redirects in parsed:
+        written |= {p for op, w in redirects if ">" in op and not w.text.isdigit() and (p := resolve(cwd, w))}
+        while words and (re.match(r"[A-Za-z_]\w*=", words[0].text) or words[0].text in WRAPPERS
+                         or words[0].text.endswith("as-agent.sh")):
+            words = words[1:]
+        if not words:
+            continue
+        if words[0].text == "cd":
+            cwd = resolve(cwd, words[1] if len(words) > 1 else Token("~"))
+        elif words[0].text == "tee":
+            written |= {p for w in words[1:] if not w.text.startswith("-") and (p := resolve(cwd, w))}
+        elif words[0].text == "gh" or words[0].text.endswith("/gh"):
+            posts.append((words[1:], cwd))
+    return [text for args, at in posts for text in texts_of_gh(args, at, written)]
+
+
+def texts_of_tool(name: str, given: dict) -> list[Text]:
+    keys = TOOLS[name]
+    return [Text(path, keys[last], value) for path, value in leaves(given) if (last := path.split(".")[-1]) in keys]
+
+
+def private(texts: list[Text], guard: Path) -> list[str]:
+    """The guard's findings, each named by where its text is and its line, without the guard's pattern."""
+    if not guard.is_file():
+        return [f"the guard {guard} is missing, so nothing goes to GitHub from this machine until it is back"]
+    with tempfile.TemporaryDirectory() as folder:
+        paths = [str(Path(folder) / str(n)) for n in range(len(texts))]
+        for path, text in zip(paths, texts, strict=True):
+            Path(path).write_text(text.text or "", encoding="utf-8")
+        run = subprocess.run([sys.executable, "-I", str(guard), *paths], capture_output=True, text=True, check=False)
+    out = []
+    for line in run.stdout.splitlines():
+        path, _, rest = line.partition(":")
+        if path in paths:
+            out.append(f"{texts[paths.index(path)].where}: line {rest.split(':')[0]}: a private value")
+    if run.returncode and not out:
+        out.append(f"the guard {guard} failed with exit {run.returncode}: {run.stderr.strip()[-200:]}")
+    return out
+
+
+def findings(texts: list[Text], guard: Path) -> list[str]:
+    out = [f"{t.where}: the hook cannot find the text, as {t.why}. Pass the text as a file: --body-file <file>, "
+           "or -F body=@<file> for gh api." for t in texts if t.text is None]
+    found = [t for t in texts if t.text is not None]
+    for t in found:
+        if t.text is None or t.kind == "guard" or (t.kind == "comment" and t.text.startswith("**Handover")):
+            continue
+        out += [f"{t.where}: line {f.line}: {f.rule} {f.says}" if f.line else f"{t.where}: {f.rule} {f.says}"
+                for f in check(t.text, road=t.kind == "road")]
+    return out + (private(found, guard) if found else [])
+
+
+def main() -> int:
+    call = json.load(sys.stdin)
+    name, given = call.get("tool_name", ""), call.get("tool_input") or {}
+    if name == "Bash":
+        command = given.get("command", "")
+        texts = texts_of_command(command, Path(call["cwd"]) if call.get("cwd") else None) if "gh" in command else []
+    else:
+        texts = texts_of_tool(name, given) if name in TOOLS else []
+    found = findings(texts, GUARD) if texts else []
+    if found:
+        print("Not posted. Fix each line below and post again. The writing rules are in tools/plain_text.py.",
+              *found, sep="\n", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

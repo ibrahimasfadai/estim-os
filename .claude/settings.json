@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__t3-code__comment_on_issue|mcp__t3-code__create_issue|mcp__t3-code__pull_request_create|mcp__t3-code__pull_request_update|mcp__t3-code__pull_request_respond|mcp__t3-code__pull_request_review",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3.12 -I \"$CLAUDE_PROJECT_DIR\"/tools/check_post.py",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

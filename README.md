@@ -17,6 +17,7 @@ estimator's changes. The app shows the result and every source.
 | `setup`, `dev` | the commands below |
 | `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
+| `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server; a red one opens an issue that mentions the owner |
@@ -73,6 +74,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `IDENTITY_API_KEY`, on the server | `deploy/machine.sh` | `api/serve.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db`: the change log, the pins, the sessions and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
+| `reviews/tools/github_text_guard.py`, which holds the private values | you | `tools/check_post.py` |
 
 The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
 nothing to check, and the run goes on.
@@ -155,6 +157,28 @@ key.
 
 The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
 refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.
+
+## Posts to GitHub
+
+Claude Code runs `tools/check_post.py` before each shell command and each T3 tool that posts, as
+`.claude/settings.json` sets. It finds each text that the call sends to GitHub with `gh issue`, `gh pr` or `gh api`,
+alone or after `tools/as-agent.sh`. It refuses the call, and gives back each finding with its line, when:
+
+- an issue's body or a comment on an issue breaks a rule of `tools/plain_text.py`. That is a check of form, which does
+  not judge whether a text is true. The road issue's body is held to its road rules as well. A comment that starts
+  with `**Handover` is not held to it yet.
+- the guard `$ESTIM_DATA/reviews/tools/github_text_guard.py` finds a private value in any text, or is missing. It holds
+  the private values, so it stays out of the repository.
+- it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`, written by an earlier
+  command than the one that posts.
+
+A call that posts nothing passes and prints nothing. The writing check by hand, and the questions a fresh reader of the
+road issue answers:
+
+```
+python3.12 -I tools/plain_text.py [--road] <file>
+python3.12 -I tools/plain_text.py --reader
+```
 
 ## Deploy
 

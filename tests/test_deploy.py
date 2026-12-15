@@ -3,11 +3,14 @@ can be run. LIST below is that list, command for command, as the shell reads it,
 Google Cloud is made here too, on purpose. Where the list alone does not say why, a test says it: the ports open to
 everyone, SSH only through Google's IAP, the runs of GitHub Actions that get the deploy account. What the list cannot
 show, the choice of a zone, the way of the token and the key, the log-in's settings changed in one step and never
-twice, where the deploy account's grants sit, and the outside check, is held by real runs against
-tests/standin_gcloud.py, a project in a file. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to
+twice, where the deploy account's and estim-golive's grants sit, which run of GitHub's becomes which account, and the
+outside check, is held by real runs against tests/standin_gcloud.py, a project in a file; gcloud itself, with no
+account, checks the words of every call those runs make. .github/workflows/golive.yml's step runs golive.sh that way
+too, and shows nothing private. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to
 main, runs here against a gcloud that says what the real one says and more. deploy/machine.sh, which makes the server
 on the machine, is rehearsed in .github/workflows/rehearse.yml, through deploy/ship.sh too; what no rehearsal can see
 is held in its text here."""
+import concurrent.futures
 import ipaddress
 import json
 import re
@@ -33,12 +36,28 @@ MASK = ("client.permissions.disabledUserSignup,client.permissions.disabledUserDe
         "signIn.email.passwordRequired,passwordPolicyConfig")
 DEPLOY = "estim-deploy@PROJECT.iam.gserviceaccount.com"
 MAPPING = "google.subject=assertion.sub,attribute.repository_id=assertion.repository_id"
+GOLIVE = "estim-golive@PROJECT.iam.gserviceaccount.com"
+# What estim-golive may do, as golive.sh grants it: all that golive.sh does.
+RUNNER_ROLES = ["roles/serviceusage.serviceUsageAdmin", "roles/resourcemanager.projectIamAdmin",
+                "roles/iam.serviceAccountAdmin", "roles/iam.workloadIdentityPoolAdmin", "roles/storage.admin",
+                "roles/run.viewer", "roles/secretmanager.admin", "roles/serviceusage.apiKeysAdmin",
+                "roles/firebaseauth.admin", "roles/compute.admin", "roles/iam.serviceAccountUser",
+                "roles/iam.roleAdmin", "roles/iap.admin", "roles/monitoring.editor", "roles/compute.osAdminLogin",
+                "roles/iap.tunnelResourceAccessor", "roles/logging.logWriter"]
 
 
 def condition(repository: str) -> str:
     """The condition on the provider: only main of the repository, for a push or a start by hand, gets a token."""
     return (f"assertion.repository_id == '{repository}' && assertion.ref == 'refs/heads/main' && "
             "(assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch')")
+
+
+def run_condition(repository: str, name: str) -> str:
+    """The condition on the provider golive: only the job of golive.yml on main of the repository, started by hand, in
+    its environment golive, gets a token."""
+    return (f"assertion.repository_id == '{repository}' && assertion.ref == 'refs/heads/main' && "
+            "assertion.event_name == 'workflow_dispatch' && assertion.environment == 'golive' && "
+            f"assertion.workflow_ref == '{name}/.github/workflows/golive.yml@refs/heads/main'")
 
 
 IAP_TUNNEL = "https://iap.googleapis.com/v1/projects/PROJECT_NUMBER/iap_tunnel/zones/europe-north1-a/instances/estim"
@@ -68,10 +87,21 @@ def alert(channel: str, host: str = "estim.example.se") -> dict:
 
 
 UPTIME = "--path=/api/projects --validate-ssl=true --period=1 --timeout=10"
+GRANTS = "\n".join(f"gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{GOLIVE} --role={role} "
+                   f"--condition=None {P}" for role in RUNNER_ROLES)
 LIST = f"""
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com storage.googleapis.com \
   identitytoolkit.googleapis.com apikeys.googleapis.com monitoring.googleapis.com iam.googleapis.com \
   iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com {P}
+gcloud iam service-accounts create estim-golive '--display-name=estim-os golive.sh from GitHub' {P}
+{GRANTS}
+gcloud iam workload-identity-pools create golive --location=global '--display-name=golive.yml on GitHub' {P}
+gcloud iam workload-identity-pools providers create-oidc golive --location=global --workload-identity-pool=golive \
+  --issuer-uri=https://token.actions.githubusercontent.com --attribute-mapping=google.subject=assertion.sub \
+  {shlex.quote("--attribute-condition=" + run_condition("REPOSITORY_ID", "OWNER/REPOSITORY"))} {P}
+gcloud iam service-accounts add-iam-policy-binding {GOLIVE} \
+  --member=principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/golive\
+/subject/SUB_CLAIM_PREFIX:environment:golive --role=roles/iam.workloadIdentityUser {P}
 gcloud iam service-accounts create estim-server '--display-name=estim-os server' {P}
 gcloud storage buckets create gs://PROJECT-estim-backups --location=EU --uniform-bucket-level-access \
   --public-access-prevention {P}
@@ -302,13 +332,16 @@ QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - 
 
 @pytest.fixture(scope="module")
 def clone(tmp_path_factory) -> tuple[Path, Path]:
-    """A clean clone of golive.sh whose commit is on its https origin, and a folder first on the PATH with the stand-ins
-    of gcloud and curl, a git whose fetch reaches nothing, as origin/main is set by hand, and a sleep that waits not."""
+    """A clean clone of golive.sh and golive-run.sh whose commit is on its https origin, and a folder first on the PATH
+    with the stand-ins of gcloud and curl, a git whose fetch reaches nothing, as origin/main is set by hand, and whose
+    ls-remote says main is at $MAIN_AT, else at the clone's commit, and fails when $MAIN_AT is unreachable, and a sleep
+    that waits not."""
     tmp = tmp_path_factory.mktemp("golive")
     repo, bin_ = tmp / "estim-os", tmp / "bin"
     (repo / "deploy").mkdir(parents=True)
     bin_.mkdir()
-    shutil.copy(ROOT / "deploy" / "golive.sh", repo / "deploy")
+    for name in ("golive.sh", "golive-run.sh"):
+        shutil.copy(ROOT / "deploy" / name, repo / "deploy")
     git = shutil.which("git")
     assert git
     for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "-"],
@@ -318,7 +351,11 @@ def clone(tmp_path_factory) -> tuple[Path, Path]:
     standin = shlex.quote(str(ROOT / "tests" / "standin_gcloud.py"))
     for name, body in [("gcloud", f'exec {shlex.quote(sys.executable)} -I {standin} "$@"'),
                        ("curl", f'exec {shlex.quote(sys.executable)} -I {standin} curl "$@"'),
-                       ("git", f'[ "$1" = fetch ] && exit 0\nexec {shlex.quote(git)} "$@"'), ("sleep", "exit 0")]:
+                       ("git", f'[ "$1" = fetch ] && exit 0\n'
+                               f'[ "$1" = ls-remote ] && [ "${{MAIN_AT:-}}" = unreachable ] && exit 128\n'
+                               f'[ "$1" = ls-remote ] && printf "%s\\trefs/heads/main\\n" '
+                               f'"${{MAIN_AT:-$({shlex.quote(git)} rev-parse HEAD)}}" && exit 0\n'
+                               f'exec {shlex.quote(git)} "$@"'), ("sleep", "exit 0")]:
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
         (bin_ / name).chmod(0o755)
     (bin_ / "python3").symlink_to(sys.executable)
@@ -594,6 +631,142 @@ def test_a_second_run_changes_nothing_of_the_deploy_from_github_and_sets_back_a_
     assert made_for_the_deploy(calls) == []
 
 
+RUNS = f"projects/{NUMBER}/locations/global/workloadIdentityPools/golive"
+OWNER_ID = 581204    # as the stand-in has GitHub give the id of the owner example
+SUBJECT = f"repo:example@{OWNER_ID}/estim-os@{REPOSITORY}"    # how the repository's runs name themselves to Google
+
+
+def test_a_new_project_gets_estim_golive_for_one_subject_in_a_pool_of_its_own_and_the_deploy_account_gains_nothing(
+        clone, tmp_path):
+    run, calls, _ = golive(clone, tmp_path / "run", NEW)
+    assert run.returncode == 0, run.stderr
+    assert [g for g in grants(calls) if GOLIVE in g[0] + g[2]] == sorted(
+        [(f"iam service-accounts {GOLIVE}", "roles/iam.workloadIdentityUser",
+          f"principal://iam.googleapis.com/{RUNS}/subject/{SUBJECT}:environment:golive")]
+        + [("projects PROJECT", role, f"serviceAccount:{GOLIVE}") for role in RUNNER_ROLES])
+    assert to_deploy(calls) == TO_DEPLOY
+    [made] = [c for c in calls if c[:4] == ["iam", "workload-identity-pools", "providers", "create-oidc"]
+              and c[4] == "golive"]
+    assert options(made) == {"--location": "global", "--workload-identity-pool": "golive",
+                             "--issuer-uri": "https://token.actions.githubusercontent.com",
+                             "--attribute-mapping": "google.subject=assertion.sub",
+                             "--attribute-condition": run_condition(str(REPOSITORY), "example/estim-os"),
+                             "--project": "PROJECT", "--quiet": ""}
+    assert shown(run, calls) == []
+
+
+def test_a_repository_whose_runs_name_themselves_otherwise_stops_the_run_before_anything_is_made(clone, tmp_path):
+    """The one grant to estim-golive names the subject in GitHub's default form; a repository whose runs name themselves
+    otherwise would never match it, so the run says why and asks Google nothing."""
+    run, calls, project = golive(clone, tmp_path / "run", NEW | {"subject": "custom"})
+    assert run.returncode == 1
+    assert run.stderr == ("golive.sh: the runs of example/estim-os name themselves otherwise than by GitHub's default: "
+                          "\n")
+    assert {c[0] for c in calls} == {"curl"} and project == NEW | {"subject": "custom"}
+
+
+def job(file: str, ref: str = "refs/heads/main", event: str = "workflow_dispatch", environment: str = "",
+        repository: str = "example/estim-os", prefix: str = SUBJECT, repository_id: int = REPOSITORY) -> dict:
+    """The claims of GitHub's token for a job of the workflow file, as GitHub's page on them gives them: the subject
+    names the environment when the job names one, else a pull request, else the ref."""
+    sub = (f"{prefix}:environment:{environment}" if environment else f"{prefix}:pull_request"
+           if event.startswith("pull_request") else f"{prefix}:ref:{ref}")
+    claims = {"repository_id": str(repository_id), "ref": ref, "event_name": event, "sub": sub,
+              "workflow_ref": f"{repository}/.github/workflows/{file}@{ref}"}
+    return claims | ({"environment": environment} if environment else {})
+
+
+def admitted(condition: str, claims: dict) -> bool:
+    """Google reads the condition as CEL; its == && || read alike in Python. A claim the token lacks is no value."""
+    cel = condition.replace("&&", "and").replace("||", "or")
+    return eval(re.sub(r"assertion\.(\w+)", r"claims.get('\1')", cel), {"__builtins__": {}}, {"claims": claims})
+
+
+GOLIVE_JOB = job("golive.yml", environment="golive")
+
+
+@pytest.mark.parametrize("claims", [
+    GOLIVE_JOB | {"repository_id": str(REPOSITORY + 1)},
+    GOLIVE_JOB | {"ref": "refs/heads/k-golive"},
+    GOLIVE_JOB | {"event_name": "push"},
+    GOLIVE_JOB | {"environment": "production"},
+    {k: v for k, v in GOLIVE_JOB.items() if k != "environment"},
+    GOLIVE_JOB | {"workflow_ref": "example/estim-os/.github/workflows/deploy.yml@refs/heads/main"},
+    GOLIVE_JOB | {"workflow_ref": "example/estim-os/.github/workflows/golive.yml@refs/heads/k-golive"},
+], ids=["another-repository", "another-branch", "a-push", "another-environment", "no-environment", "another-file",
+        "the-file-of-another-branch"])
+def test_the_provider_golive_lets_in_golive_yml_on_main_by_hand_in_its_environment_and_nothing_else(made_new, claims):
+    """Each claim the condition golive.sh sets on the provider golive names is checked on its own."""
+    [condition] = [options(c)["--attribute-condition"] for c in made_new
+                   if c[:5] == ["iam", "workload-identity-pools", "providers", "create-oidc", "golive"]]
+    assert admitted(condition, GOLIVE_JOB)
+    assert not admitted(condition, claims)
+
+
+def becomes(calls: list[list[str]], claims: dict) -> set[str]:
+    """The accounts a job with the claims can become, by the providers and the grants the run made. Google lets the
+    token in through a provider whose condition holds, and names the job in that provider's pool by its subject and by
+    each attribute the provider maps; an account is reached when its Workload Identity User grants name the job."""
+    names = set()
+    for c in calls:
+        if c[:4] != ["iam", "workload-identity-pools", "providers", "create-oidc"]:
+            continue
+        o = options(c)
+        if not admitted(o["--attribute-condition"], claims):
+            continue
+        pool = f"iam.googleapis.com/projects/{NUMBER}/locations/global/workloadIdentityPools/"
+        pool += o["--workload-identity-pool"]
+        names.add(f"principalSet://{pool}/*")
+        for pair in o["--attribute-mapping"].split(","):
+            target, _, claim = pair.partition("=assertion.")
+            names.add(f"principal://{pool}/subject/{claims[claim]}" if target == "google.subject"
+                      else f"principalSet://{pool}/{target}/{claims[claim]}")
+    return {where.split()[-1].split("@")[0] for where, role, member in grants(calls)
+            if role == "roles/iam.workloadIdentityUser" and member in names}
+
+
+# Each kind of run GitHub can start here, and the accounts its job can become. A job that names the environment golive
+# starts only once the owner approves it, so before that it has no token at all; and GitHub lets only main run there.
+FORK = {"repository": "someone/estim-os", "prefix": f"repo:someone@7/estim-os@{REPOSITORY + 1}",
+        "repository_id": REPOSITORY + 1}
+RUNS_OF_GITHUB = {
+    "a push to main": (job("deploy.yml", event="push"), {"estim-deploy"}),
+    "deploy.yml by hand on main": (job("deploy.yml"), {"estim-deploy"}),
+    "a pull request, from a branch or a fork": (job("check.yml", "refs/pull/7/merge", "pull_request"), set()),
+    "pull_request_target, on main": (job("review.yml", event="pull_request_target"), set()),
+    "golive.yml by hand on another branch": (job("golive.yml", "refs/heads/k-golive", environment="golive"), set()),
+    "golive.yml by hand on main, approved": (GOLIVE_JOB, {"estim-deploy", "estim-golive"}),
+    "another workflow by hand on main, in golive": (job("other.yml", environment="golive"), {"estim-deploy"}),
+    "another workflow on a push to main, in golive": (job("other.yml", event="push", environment="golive"),
+                                                      {"estim-deploy"}),
+    "a schedule on main, in golive": (job("golive.yml", event="schedule", environment="golive"), set()),
+    "golive.yml by hand on main of a fork": (job("golive.yml", environment="golive", **FORK), set()),
+}
+
+
+@pytest.fixture(scope="module")
+def made_new(clone, tmp_path_factory) -> list[list[str]]:
+    """The calls of a run on a new project."""
+    run, calls, _ = golive(clone, tmp_path_factory.mktemp("new") / "run", NEW)
+    assert run.returncode == 0, run.stderr
+    return calls
+
+
+@pytest.mark.parametrize("run_of_github", RUNS_OF_GITHUB)
+def test_only_golive_yml_by_hand_on_main_in_its_environment_becomes_estim_golive(made_new, run_of_github):
+    claims, accounts = RUNS_OF_GITHUB[run_of_github]
+    assert becomes(made_new, claims) == accounts
+
+
+def test_a_second_run_changes_nothing_of_estim_golive_and_sets_back_its_condition(clone, tmp_path):
+    _, _, project = golive(clone, tmp_path / "first", NEW)
+    run, calls, _ = golive(clone, tmp_path / "second", project | {"made": True})
+    assert run.returncode == 0, run.stderr
+    assert [c for c in calls if {"create", "create-oidc"} & set(c) and {"golive", "estim-golive"} & set(c)] == []
+    [set_back] = [c for c in calls if c[:5] == ["iam", "workload-identity-pools", "providers", "update-oidc", "golive"]]
+    assert options(set_back)["--attribute-condition"] == run_condition(str(REPOSITORY), "example/estim-os")
+
+
 def watching(project: dict) -> tuple[list[dict], list[tuple[str, str]], list[dict]]:
     """The uptime checks without the names Google gives them, each email channel as its type and address, and the
     alerting policies without their names."""
@@ -674,16 +847,25 @@ def test_a_run_with_no_alert_email_and_no_account_stops_before_it_makes_anything
 
 
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"
+GOLIVE_FLOW = ROOT / ".github" / "workflows" / "golive.yml"
 
 
-def test_the_run_prints_the_actions_secrets_the_deploy_reads_and_no_secret_of_googles(clone, tmp_path):
+def secrets(flow: Path) -> set[str]:
+    return set(re.findall(r"\$\{\{ secrets\.(\w+) \}\}", flow.read_text()))
+
+
+def test_the_run_prints_the_actions_secrets_the_deploy_and_golive_yml_read_and_no_secret_of_googles(clone, tmp_path):
+    """golive.yml's own are secrets of its environment golive, which a job reads only once the owner approves it."""
     run, calls, _ = golive(clone, tmp_path / "run", NEW)
     lines = [shlex.split(line) for line in run.stdout.splitlines() if line.startswith("  gh secret set ")]
     assert {w[w.index("--repo") + 1] for w in lines} == {"example/estim-os"}
-    told = {w[3]: w[w.index("--body") + 1] for w in lines}
-    assert told == {"DEPLOY_PROVIDER": f"{POOL}/providers/estim-os-main", "DEPLOY_ACCOUNT": DEPLOY,
-                    "DEPLOY_PROJECT": "PROJECT", "DEPLOY_ZONE": ZONES[0]}
-    assert sorted(told) == sorted(set(re.findall(r"\$\{\{ secrets\.(\w+) \}\}", WORKFLOW.read_text())))
+    told = {(w[3], w[w.index("--env") + 1] if "--env" in w else ""): w[w.index("--body") + 1] for w in lines}
+    assert told == {("DEPLOY_PROVIDER", ""): f"{POOL}/providers/estim-os-main", ("DEPLOY_ACCOUNT", ""): DEPLOY,
+                    ("DEPLOY_PROJECT", ""): "PROJECT", ("DEPLOY_ZONE", ""): ZONES[0],
+                    ("PROBE_HOST", ""): "estim.example.se", ("GOLIVE_PROVIDER", "golive"): f"{RUNS}/providers/golive",
+                    ("GOLIVE_ACCOUNT", "golive"): GOLIVE, ("ALERT_EMAIL", "golive"): "owner@example.com"}
+    assert secrets(WORKFLOW) == {name for name, _ in told if name.startswith("DEPLOY_")}
+    assert secrets(GOLIVE_FLOW) == {name for name, env in told if env} | {"DEPLOY_PROJECT", "PROBE_HOST"}
     assert shown(run, calls) == []
 
 
@@ -808,3 +990,151 @@ def test_a_run_for_a_commit_main_has_moved_past_changes_nothing(shipping):
     assert done.returncode == 0, done.stderr
     assert f"main is at {newer} now" in done.stdout
     assert calls == []
+
+
+# golive.yml's step, as GitHub runs it, with these as its secrets. Its log is public: none of them, nor the project's
+# number, the zones, the address, the account it runs as, or a token or key of Google's, may show in it.
+MARK = "secret-project-4471"
+HOST_MARK = "estim-4471.example.se"
+EMAIL_MARK = "alerts-4471@example.com"
+RUN_TOKEN = "the-runs-token"    # GitHub's token of the run, which its API asks of a runner's address
+PRIVATE = [MARK, "880011223344", *ZONES, "203.0.113.5", HOST_MARK, EMAIL_MARK, TOKEN, KEY, ACCESS, BROWSER, RUN_TOKEN]
+SECRETS = NEW | {"number": "880011223344", "account": f"estim-golive@{MARK}.iam.gserviceaccount.com",
+                 "limited": RUN_TOKEN}
+# The credentials file google-github-actions/auth writes, in its shape.
+CREDENTIALS = json.dumps({
+    "type": "external_account", "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+    "audience": "//iam.googleapis.com/projects/880011223344/locations/global/workloadIdentityPools/golive/providers/"
+                "golive",
+    "token_url": "https://sts.googleapis.com/v1/token",
+    "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
+                                         f"estim-golive@{MARK}.iam.gserviceaccount.com:generateAccessToken",
+    "credential_source": {"url": "http://127.0.0.1:9/token", "headers": {"Authorization": "Bearer not-a-token"},
+                          "format": {"type": "json", "subject_token_field_name": "value"}}})
+SHELL = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]    # as a run step's shell on GitHub
+
+
+def from_github(clone: tuple[Path, Path], here: Path, project: dict,
+                **settings: str) -> tuple[subprocess.CompletedProcess, list, dict]:
+    """golive.yml's step that runs golive.sh, in the clone as in GitHub's checkout, with the secrets above and the
+    settings; gives the run, each call's words, the project."""
+    repo, bin_ = clone
+    [step] = re.findall(r"^\s+- run: (deploy/\S+)$", GOLIVE_FLOW.read_text(), re.M)
+    here.mkdir()
+    (here / "project.json").write_text(json.dumps(project))
+    (here / "gha-creds-1.json").write_text(CREDENTIALS)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(here), "STANDIN": str(here), "STANDIN_PROJECT": MARK,
+           "CREDENTIALS": str(here / "gha-creds-1.json"), "DEPLOY_PROJECT": MARK, "PROBE_HOST": HOST_MARK,
+           "ALERT_EMAIL": EMAIL_MARK, "GITHUB_RUN_ID": "4242", "GITHUB_ACTIONS": "true", "GH_TOKEN": RUN_TOKEN,
+           **settings}
+    run = subprocess.run([*SHELL, step], cwd=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+    noted = here / "calls.jsonl"
+    calls = [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
+    return run, calls, json.loads((here / "project.json").read_text())
+
+
+def head(clone: tuple[Path, Path]) -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone[0], capture_output=True, text=True).stdout.strip()
+
+
+def test_golive_yml_runs_golive_sh_whose_words_go_to_cloud_logging_and_says_one_line_with_nothing_private(clone,
+                                                                                                          tmp_path):
+    run, calls, project = from_github(clone, tmp_path / "run", SECRETS)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == (f"golive-run.sh: golive.sh ran to its end: Google holds what it makes, and {head(clone)} "
+                          "runs on the server. What it said is in Cloud Logging of the project, the log golive.\n")
+    assert run.stderr == ""
+    assert [s for s in PRIVATE if s in run.stdout + run.stderr] == []
+    assert calls[:2] == [["auth", "login", f"--cred-file={tmp_path}/run/gha-creds-1.json", "--quiet"],
+                         ["auth", "print-access-token"]]
+    # The runner's key pair is new each run: what it leaves on estim-golive ends, as the deploy's does.
+    reached = [c for c in calls if c[:2] in (["compute", "ssh"], ["compute", "scp"])]
+    assert reached and all("--ssh-key-expire-after=1h" in c for c in reached)
+    [kept] = [c for c in calls if c[:2] == ["logging", "write"]]
+    assert kept[2] == "golive" and kept[4:] == ["--severity=NOTICE", f"--project={MARK}", "--quiet"]
+    assert kept[3].startswith(f"Run 4242 of {head(clone)}, exit 0:\n1/12 ")
+    assert [s for s in (MARK, ZONES[0], "203.0.113.5", HOST_MARK, EMAIL_MARK) if s not in kept[3]] == []
+    assert watching(project)[1] == [("email", EMAIL_MARK)]    # whom ALERT_EMAIL names, not the account it runs as
+
+
+STOPPED = ("golive.sh stopped in step 9 of 12 (exit 1). The steps before it are done and stay, and a run again "
+           "changes nothing that is right. What it said is in Cloud Logging of the project, the log golive.")
+READING = ("a reading runs on the server, so golive.sh's last step changed nothing there and the server runs as it "
+           "did; its steps in Google are done. Run this workflow again once the reading has ended. What it said is in "
+           "Cloud Logging of the project, the log golive.")
+NO_ANSWER = ("golive.sh stopped before its first step (exit 1). The steps before it are done and stay, and a run again "
+             "changes nothing that is right. What it said is in Cloud Logging of the project, the log golive.")
+NO_TOKEN = ("Google gave this run no token for estim-golive, so nothing ran. Look at the condition of the provider "
+            "golive and its grant to the job's subject (README, Deploy), and at the environment's secrets "
+            "GOLIVE_PROVIDER and GOLIVE_ACCOUNT.")
+UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs on the server. Cloud Logging did not "
+        "take what it said, so that is lost; run it again to see it.")
+
+
+REFUSED = (f"ERROR: (gcloud.auth.print-access-token) ('Unable to acquire impersonated credentials', 'Permission "
+           f"iam.serviceAccounts.getAccessToken denied on estim-golive@{MARK}.iam.gserviceaccount.com')")
+
+
+@pytest.mark.parametrize(("start", "settings", "said", "kept"), [
+    (SECRETS | {"refuse": f"ERROR: (gcloud.compute.instances.create) Quota 'CPUS' exceeded in projects/{MARK}"}, {},
+     STOPPED, "ERROR"),
+    (SECRETS | {"reading": True}, {}, READING, "ERROR"),
+    (SECRETS, {"GH_TOKEN": ""}, NO_ANSWER, "ERROR"),
+    (SECRETS | {"logging": f"ERROR: (gcloud.logging.write) PERMISSION_DENIED on projects/{MARK}"}, {}, UNKEPT,
+     "NOTICE"),
+    (SECRETS, {"ALERT_EMAIL": ""}, "the Actions secret ALERT_EMAIL is empty or not set, so nothing ran", None),
+    (SECRETS, {"PROBE_HOST": ""}, "the Actions secret PROBE_HOST is empty or not set, so nothing ran", None),
+    (SECRETS, {"DEPLOY_PROJECT": ""}, "the Actions secret DEPLOY_PROJECT is empty or not set, so nothing ran", None),
+    (SECRETS, {"MAIN_AT": "f" * 40}, f"main is at {'f' * 40} now, after {{head}}, so nothing ran. Start this workflow "
+     "again: Actions, golive, Run workflow.", None),
+    (SECRETS, {"MAIN_AT": "unreachable"}, "GitHub did not say which commit main is at, so nothing ran", None),
+    (SECRETS, {"CREDENTIALS": "/nonexistent/gha-creds-1.json"},
+     "gcloud did not take the account's credentials, so nothing ran", None),
+    (SECRETS | {"unbound": REFUSED}, {}, NO_TOKEN, None),
+], ids=["a-step-fails", "a-reading-runs", "no-token-for-githubs-api", "no-log", "no-alert-email", "no-host",
+        "no-project", "main-moved-on", "github-says-nothing-of-main", "no-credentials", "google-gives-no-token"])
+def test_a_run_from_github_that_does_not_end_is_red_and_says_why_in_one_line_with_nothing_private(
+        clone, tmp_path, start, settings, said, kept):
+    """kept: the severity golive.sh's words went to Cloud Logging at, or None when golive.sh did not run."""
+    run, calls, project = from_github(clone, tmp_path / "run", start, **settings)
+    assert run.returncode == 1
+    assert run.stdout == ""
+    assert run.stderr == f"golive-run.sh: {said.format(head=head(clone))}\n"
+    assert [s for s in PRIVATE if s in run.stdout + run.stderr] == []
+    assert [c[4] for c in calls if c[:2] == ["logging", "write"]] == ([f"--severity={kept}"] if kept else [])
+    assert kept or ({c[1] for c in calls} <= {"login", "print-access-token"} and project == start)
+
+
+REAL_GCLOUD = shutil.which("gcloud")
+
+
+def checked(words: list[str], config: Path) -> tuple[list[str], int, str]:
+    """What gcloud, with no account and its config in a folder of its own, does with the words."""
+    assert REAL_GCLOUD
+    run = subprocess.run([REAL_GCLOUD, *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
+                         env={"PATH": f"{Path(REAL_GCLOUD).parent}:/usr/bin:/bin", "HOME": str(config),
+                              "CLOUDSDK_CONFIG": str(config / "gcloud")})
+    return words, run.returncode, run.stderr
+
+
+@pytest.mark.skipif(REAL_GCLOUD is None, reason="no gcloud on this machine")
+def test_gcloud_takes_the_words_of_every_call_a_run_from_github_makes_on_a_new_project_and_on_one_it_made(clone,
+                                                                                                        tmp_path):
+    """gcloud checks a call's words before it asks for an account, so each call that gets as far as the missing account
+    is one gcloud takes; the log-in, which needs none, it takes whole."""
+    words, project = [], SECRETS
+    for run in ("new", "again"):
+        ran, calls, project = from_github(clone, tmp_path / run, project)
+        assert ran.returncode == 0, ran.stderr
+        words += [c for c in calls if c[0] != "curl" and c not in words]
+    assert {tuple(c[:3]) for c in words} >= {("iam", "workload-identity-pools", "providers"),
+                                             ("logging", "write", "golive"),
+                                             ("auth", "login", f"--cred-file={tmp_path}/new/gha-creds-1.json")}
+    assert any(c[3:4] == ["update-oidc"] for c in words)    # the second run sets the provider golive back
+    configs = [tmp_path / f"config-{i}" for i in range(len(words))]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(checked, words, configs))
+    refused = [(" ".join(w), code, said.strip()[-300:]) for w, code, said in results
+               if (code, w[:2]) != (0, ["auth", "login"])
+               and "You do not currently have an active account selected" not in said]
+    assert refused == []

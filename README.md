@@ -20,6 +20,7 @@ estimator's changes. The app shows the result and every source.
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server; a red one opens an issue that mentions the owner |
+| `.github/workflows/golive.yml` | started by hand on `main` and approved by the owner, runs `deploy/golive.sh` in Google Cloud as the account `estim-golive`, and keeps what it says in the project's Cloud Logging |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 | `.github/workflows/nightly.yml` | each night on `main`, or started by hand there: mutmut plants faults in one part of the Python code, Claude says which of those no test caught are real gaps, a probe asks the web address from outside, and the issue that the variable `NIGHTLY_ISSUE` names is rewritten with it; red when mutmut or the probe failed or Claude wrote nothing, and then it comments on that issue, mentioning the owner |
@@ -176,21 +177,22 @@ once) and the secret `identity-api-key`, read the accounts and the log-in's sett
 kept in `identity-api-key`; the log-in's settings (below); that bucket, in the EU, private, each file deleted after 30
 days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
 `35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
-the machine `estim`; the deploy account `estim-deploy` with its log-in from GitHub (below); and the outside check
-(below). Then it runs
+the machine `estim`; the deploy account `estim-deploy` with its log-in from GitHub (below); the account
+`estim-golive` with its log-in from GitHub for `golive.yml` (below); and the outside check (below). Then it runs
 `deploy/machine.sh` on the machine, which installs the commit it is run from and keeps the host, the repository, the
-bucket and the AI gateway's address in `/etc/estim/deploy`. It prints the address, the machine's zone and the four
-Actions secrets of the deploy as `gh secret set` lines; none is a key. Set them as an admin of the repository. Point
-the host name at the address with an A record; once the name resolves, Caddy gets the certificate.
+bucket and the AI gateway's address in `/etc/estim/deploy`. It prints the address, the machine's zone, and the Actions
+secrets of the deploy and of `golive.yml` as `gh secret set` lines; none is a key. Set them as an admin of the
+repository. Point the host name at the address with an A record; once the name resolves, Caddy gets the certificate.
+Once the script has run in Cloud Shell, `golive.yml` runs it from GitHub (below).
 
 The outside check is Google's uptime check `estim`: each minute, from each of Google's regions, it asks
-`https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502
-when the server does not. When two regions or more see it fail for 4 minutes, the alerting policy `estim` mails the
-owner, and again when it answers; with Google's own delays that is about 7 minutes, and at most about 13, plus the
-mail's way. A deploy's restart, under 3 minutes, mails no one. It mails `ALERT_EMAIL`, by default the account that
-runs the script: `ALERT_EMAIL=<email> deploy/golive.sh <host>`. It sees a stopped server, one that cannot start, and
-Caddy down, but not a full data disk, as the server answers 401 without reading it. A run sets back the check and the
-policy when they were changed in the console.
+`https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502 when
+the server does not. When two regions or more see it fail for 4 minutes, the alerting policy `estim` mails the owner,
+and again when it answers; with Google's own delays that is about 7 minutes, and at most about 13, plus the mail's way.
+A deploy's restart, under 3 minutes, mails no one. It mails `ALERT_EMAIL`, by default the account that runs the script,
+and from `golive.yml` its secret: `ALERT_EMAIL=<email> deploy/golive.sh <host>`. It sees a stopped server, one that
+cannot start, and Caddy down, but not a full data disk, as the server answers 401 without reading it. A run sets back
+the check and the policy when they were changed in the console.
 
 From then on each merge to `main` puts its commit on the server, and nobody opens Cloud Shell for it:
 `.github/workflows/deploy.yml` runs `deploy/ship.sh`, which runs `deploy/machine.sh <commit>` on the machine as the
@@ -217,6 +219,45 @@ the data, add to the bucket, and change the code that takes the passwords. When 
 organisation, run `deploy/golive.sh` once from a clone of its new address, so the machine fetches from there, and allow
 `google-github-actions/auth` if the organisation limits actions. The deploy, like the machine, reads the repository
 without a login, so it must stay public.
+
+A change in Google, a new step of `deploy/golive.sh` or a setting it sets back, needs no Cloud Shell:
+`.github/workflows/golive.yml` runs the script from GitHub once the owner approves. In GitHub: Actions, **golive**,
+**Run workflow** on `main`; then on the run's page **Review deployments**, tick **golive**, **Approve and deploy**. It
+starts by hand only and runs only on `main`. Its first job stops the run unless the environment `golive` waits for the
+owner's approval alone and takes `main` alone, as GitHub makes an environment a job names anew, with no rules, when it
+is gone. Only an admin of the repository sets those rules, once, before its secrets. The owner both starts and approves,
+so the owner's own approval counts. `<owner-id>` is the owner's number, which `gh api users/<owner> --jq .id` gives:
+
+```
+echo '{"prevent_self_review": false, "reviewers": [{"type": "User", "id": <owner-id>}], "deployment_branch_policy":
+  {"protected_branches": false, "custom_branch_policies": true}}' |
+  gh api -X PUT repos/<owner>/estim-os/environments/golive --input -
+gh api -X POST repos/<owner>/estim-os/environments/golive/deployment-branch-policies -f name=main -f type=branch
+```
+
+Its second job runs `deploy/golive-run.sh` as the account `estim-golive`, which Google gives only to a job of this
+repository, by its id, on `main`, of `golive.yml` on `main`, started by hand, in the environment `golive`: the condition
+on the provider `golive`, in a pool of its own, and a grant to the one subject such a job has. A push, a pull request, a
+fork, another workflow or branch, or a job outside the environment gets nothing, and the deploy account's runs reach
+nothing in that pool. `estim-golive` may do all that the script does, and as that includes granting roles on the
+project, it may give itself any other: it is an owner of the project in all but the name. It is not Owner itself, which
+Google grants only in its console to a project that is in no organization. The owner's approval is what holds it. A run
+that reaches a step whose role it lacks stops there, red, and says the step; what the steps before it made stays, and a
+run again changes nothing that is right. Add the role to `RUNNER_ROLES` in `deploy/golive.sh`: the next run grants it in
+step 2, before the step that needs it, but Google takes typically 2 minutes and at times 7 or more to apply a grant, so
+that run may stop at the same step once more. The run's log is public and the script names the project, the zone, the
+address, the accounts and the email, so `golive-run.sh` shows none of it. All the script says goes to the project's
+Cloud Logging, the log `golive` (Logs Explorer, `logName="projects/<project>/logs/golive"`), which only those who may
+see the project read, and the run's log says one line of its own. It reads the Actions secrets `DEPLOY_PROJECT` and
+`PROBE_HOST`, and in the environment `GOLIVE_PROVIDER`, `GOLIVE_ACCOUNT` and `ALERT_EMAIL`, and stops at once, having
+changed nothing, when one is empty. It asks GitHub's API with the run's own token, which only reads, as GitHub answers a
+runner's address 60 calls an hour without one. When Google gives the run no token for `estim-golive`, it says so in its
+own line and runs nothing; look then at the provider's condition, its grant to the job's subject and the two secrets of
+the environment. The key a runner makes to reach the machine ends on `estim-golive` after an hour, as the deploy's does;
+the owner's key in Cloud Shell keeps no end. A run approved after `main` moved on changes nothing and says to start it
+again, as the script puts its commit on the server. While a reading runs, its last step changes nothing on the server
+and the run is red; its steps in Google are done, so start it again once the reading has ended. One runs at a time. Like
+a run in Cloud Shell, it does not wait for a deploy that runs at the same time.
 
 The machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give. When
 Google answers that a zone has none (`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the blank disk it made

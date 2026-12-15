@@ -1,15 +1,17 @@
 """The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment,
-the review runs Claude with a secret on what a pull request brings, and the deploy gets Google's token for the server.
-These keep that safe, and each fails a test here: an action is used at one commit, never at a tag that can move; what
-an event carries never becomes part of a shell command; a workflow that starts on a comment runs only for the owner; a
-workflow on pull_request_target runs only for a branch of this repository; the review, the deploy and any workflow on
-pull_request_target are line for line the shape written here, so a change to what they run or may do is made in this
-test too; and a pull request's head is checked out only into a folder of its own, without the token. The review puts
-only Claude's line comments on a pull request; its last step writes the review of the head into the job's summary and
-is red without one. The discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made
-here. The nightly is the shape written here too, as it runs Claude with a secret and holds the address of the app; its
-plain steps (.github/scripts/nightly.py) are tested with mutmut on a part made here and an app on this machine with a
-certificate made here, and the probe never names the host."""
+the review runs Claude with a secret on what a pull request brings, the deploy gets Google's token for the server, and
+golive gets one for the whole project. These keep that safe, and each fails a test here: an action is used at one
+commit, never at a tag that can move; what an event carries never becomes part of a shell command; a workflow that
+starts on a comment runs only for the owner; a workflow on pull_request_target runs only for a branch of this
+repository; the review, the deploy, golive and any workflow on pull_request_target are line for line the shape written
+here, so a change to what they run or may do is made in this test too; and a pull request's head is checked out only
+into a folder of its own, without the token. golive's first job stops the run unless the environment its second waits
+in waits for the owner alone and takes main alone. The review puts only Claude's line comments on a pull request; its
+last step writes the review of the head into the job's summary and is red without one. The discussion's two plain steps
+(.github/scripts/discuss.py) are tested with an AI gateway made here. The nightly is the shape written here too, as it
+runs Claude with a secret and holds the address of the app; its plain steps (.github/scripts/nightly.py) are tested with
+mutmut on a part made here and an app on this machine with a certificate made here, and the probe never names the
+host."""
 import datetime
 import http.server
 import importlib.util
@@ -19,6 +21,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import textwrap
 import threading
 from pathlib import Path
 
@@ -94,14 +97,17 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# The check, the review, the deploy, and each workflow that starts on pull_request_target, as it must be. Comments are
-# left out of the comparison, and a prompt is compared by the expressions it holds, so its words can change without a
-# change here.
+# The check, the review, the deploy, golive, and each workflow that starts on pull_request_target, as it must be.
+# Comments are left out of the comparison, and a prompt is compared by the expressions it holds, so its words can
+# change without a change here.
 # The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
 # Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone. The nightly runs on
 # main by schedule and by hand only; its first job reads, its session has no shell and no gh and writes one file, the
 # address reaches only the probe, and only the second job writes, to the one issue. The check runs the pull request's
-# code with a token that only reads and no secret.
+# code with a token that only reads and no secret. golive runs on main and by hand only, one at a time with none
+# stopped halfway; its first job only reads the environment's rules, and its second waits in the environment golive,
+# takes what is private only from Actions secrets, and passes deploy/golive-run.sh nothing but the credentials, the
+# run's token, which only reads, the project, the host and whom the outside check mails.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -205,6 +211,64 @@ jobs:
         run: >-
           gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} failed"
           --body "@$OWNER The deploy of $GITHUB_SHA to the server failed: $RUN. Its log says why in one line."
+""", "golive.yml": """
+name: golive
+on:
+  workflow_dispatch:
+concurrency:
+  group: golive
+  cancel-in-progress: false
+jobs:
+  rules:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: the environment golive waits for the owner alone and takes main alone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          at="repos/$GITHUB_REPOSITORY/environments/golive"
+          environment=$(gh api "$at") || {
+            echo "::error::GitHub has no environment golive: an admin makes it with its rules (README, Deploy)"
+            exit 1
+          }
+          jq -e --argjson owner "$OWNER_ID" '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]
+            | [.type, .reviewer.id]] == [["User", $owner]]' <<< "$environment" > /dev/null ||
+            { echo "::error::the environment golive does not wait for the owner's approval alone"; exit 1; }
+          jq -e '.deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}' \\
+            <<< "$environment" > /dev/null && branches=$(gh api "$at/deployment-branch-policies") &&
+            jq -e '[.branch_policies[] | [.name, .type]] == [["main", "branch"]]' <<< "$branches" > /dev/null ||
+            { echo "::error::the environment golive takes more than main"; exit 1; }
+  golive:
+    needs: rules
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: golive
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.GOLIVE_PROVIDER }}
+          service_account: ${{ secrets.GOLIVE_ACCOUNT }}
+          export_environment_variables: false
+      - run: deploy/golive-run.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          PROBE_HOST: ${{ secrets.PROBE_HOST }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
 """, "nightly.yml": """
 name: nightly
 on:
@@ -405,9 +469,9 @@ def shape(text: str) -> list[str]:
 def test_the_check_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_request_target_are_the_shape_written_here(
         flow):
     """They run with the secrets and a token that writes, on what a pull request brings, or with Google's token for the
-    server, or run what a pull request brings: a step that runs the head's code, a wider permission, a secret in another
-    step or the prompt, another model, another trigger, two deploys at once, or a private value written into the file
-    is a change made here too."""
+    server or the project, or run what a pull request brings: a step that runs the head's code, a wider permission, a
+    secret in another step or the prompt, another model, another trigger, two deploys at once, a job out of its
+    environment, or a private value written into the file is a change made here too."""
     text = flow.read_text()
     if flow.name in SHAPES or "pull_request_target" in text:
         assert shape(text) == shape(SHAPES.get(flow.name, ""))
@@ -742,6 +806,63 @@ def test_a_red_deploy_or_night_mentions_the_owner_with_a_link_to_its_run(tmp_pat
     *said, body = json.loads((tmp_path / "args").read_text())
     assert said == RED[flow]
     assert body.startswith("@owner ") and f" {link}. " in body
+
+
+# The environment golive as GitHub's REST API gives it once its rules are set (README, Deploy), in the shape of real
+# answers, the ids invented: the owner, and no one else, approves, and only the branch main may run there.
+OWNER_ID = 581204
+OWNER = {"type": "User", "reviewer": {"login": "owner", "id": OWNER_ID}}
+APPROVES = {"id": 8, "type": "required_reviewers", "prevent_self_review": False, "reviewers": [OWNER]}
+RULES = {"id": 7, "name": "golive", "can_admins_bypass": True,
+         "protection_rules": [APPROVES, {"id": 9, "type": "branch_policy"}],
+         "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}}
+MAIN = {"id": 10, "name": "main", "type": "branch"}
+NO_ENVIRONMENT = "::error::GitHub has no environment golive: an admin makes it with its rules (README, Deploy)"
+NOT_THE_OWNER = "::error::the environment golive does not wait for the owner's approval alone"
+NOT_MAIN = "::error::the environment golive takes more than main"
+
+
+@pytest.mark.parametrize(("environment", "branches", "red"), [
+    (RULES, [MAIN], None),
+    (None, [MAIN], NO_ENVIRONMENT),
+    (RULES | {"protection_rules": RULES["protection_rules"][1:]}, [MAIN], NOT_THE_OWNER),
+    (RULES | {"protection_rules": [{"id": 8, "type": "required_reviewers", "reviewers": [
+        {"type": "User", "reviewer": {"login": "someone", "id": 99}}]}]}, [MAIN], NOT_THE_OWNER),
+    (RULES | {"protection_rules": [{"id": 8, "type": "required_reviewers", "reviewers": [
+        OWNER, {"type": "User", "reviewer": {"login": "someone", "id": 99}}]}]}, [MAIN], NOT_THE_OWNER),
+    (RULES | {"protection_rules": [{"id": 8, "type": "required_reviewers", "reviewers": [
+        {"type": "Team", "reviewer": {"slug": "owners", "id": OWNER_ID}}]}]}, [MAIN], NOT_THE_OWNER),
+    (RULES | {"deployment_branch_policy": None}, None, NOT_MAIN),
+    (RULES | {"deployment_branch_policy": {"protected_branches": True, "custom_branch_policies": False}}, None,
+     NOT_MAIN),
+    (RULES, [MAIN, {"id": 11, "name": "release/*", "type": "branch"}], NOT_MAIN),
+    (RULES, [MAIN | {"type": "tag"}], NOT_MAIN),
+    (RULES, [], NOT_MAIN),
+], ids=["set", "gone", "no-reviewer", "someone-else", "and-someone-else", "a-team", "any-branch", "protected-branches",
+        "and-another-branch", "a-tag-main", "no-branch"])
+def test_golive_stops_before_its_wait_unless_the_environment_waits_for_the_owner_alone_and_takes_main_alone(
+        tmp_path, environment, branches, red):
+    """GitHub makes an environment a job names anew, with no rules, when it is gone, and only an admin sets its rules,
+    so the first job, which waits for no one, reads them as anyone may and stops the run when they are not so."""
+    [run] = runs(jobs((ROOT / ".github" / "workflows" / "golive.yml").read_text())["rules"])
+    answers = {"repos/o/r/environments/golive": environment,
+               "repos/o/r/environments/golive/deployment-branch-policies":
+                   None if branches is None else {"total_count": len(branches), "branch_policies": branches}}
+    (tmp_path / "answers.json").write_text(json.dumps(answers))
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                  f"answer = json.load(open({str(tmp_path / 'answers.json')!r})).get(sys.argv[2])\n"
+                  "if sys.argv[1:2] != ['api'] or len(sys.argv) != 3 or answer is None:\n"
+                  "    sys.exit(print('gh: Not Found (HTTP 404)', file=sys.stderr) or 1)\n"
+                  "print(json.dumps(answer))\n")
+    gh.chmod(0o755)
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "GH_TOKEN": "not-a-token", "GITHUB_REPOSITORY": "o/r",
+           "OWNER_ID": str(OWNER_ID)}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+    done = subprocess.run([*shell, textwrap.dedent(run.removeprefix("|\n"))], cwd=tmp_path, env=env,
+                          capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == ((0, "") if red is None else (1, f"{red}\n"))
 
 
 @pytest.fixture

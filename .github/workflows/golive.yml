@@ -1,0 +1,69 @@
+name: golive
+# Runs deploy/golive.sh from GitHub once the owner approves (README, Deploy), so a change in Google needs no Cloud
+# Shell: Actions, golive, Run workflow on main; then on the run's page Review deployments, golive, Approve and deploy.
+# It starts by hand only and runs only on main. Its second job waits in the environment golive, whose rules only an
+# admin of the repository sets: the owner approves, and only main may run there. The first job reads those rules and
+# stops the run when they are not so, as GitHub makes an environment a job names anew, with no rules, when it is gone.
+# Google gives the account estim-golive's token only to the second job, on main of this repository, started by hand, in
+# that environment, by the condition golive.sh sets on its provider golive, in a pool of its own. The log is public:
+# deploy/golive-run.sh puts all golive.sh says in the project's Cloud Logging and says one line here, and the project,
+# the host, the account and the email are Actions secrets.
+on:
+  workflow_dispatch:
+
+# One at a time, none stopped halfway.
+concurrency:
+  group: golive
+  cancel-in-progress: false
+
+jobs:
+  rules:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read    # the environment's rules, which anyone may read on a public repository
+    steps:
+      - name: the environment golive waits for the owner alone and takes main alone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          at="repos/$GITHUB_REPOSITORY/environments/golive"
+          environment=$(gh api "$at") || {
+            echo "::error::GitHub has no environment golive: an admin makes it with its rules (README, Deploy)"
+            exit 1
+          }
+          jq -e --argjson owner "$OWNER_ID" '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]
+            | [.type, .reviewer.id]] == [["User", $owner]]' <<< "$environment" > /dev/null ||
+            { echo "::error::the environment golive does not wait for the owner's approval alone"; exit 1; }
+          jq -e '.deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}' \
+            <<< "$environment" > /dev/null && branches=$(gh api "$at/deployment-branch-policies") &&
+            jq -e '[.branch_policies[] | [.name, .type]] == [["main", "branch"]]' <<< "$branches" > /dev/null ||
+            { echo "::error::the environment golive takes more than main"; exit 1; }
+  golive:
+    needs: rules
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04    # with gcloud
+    timeout-minutes: 45    # a first run on an empty project took 6 min 20 s on 14 Dec 2026
+    environment: golive
+    permissions:
+      contents: read
+      actions: read    # how the repository's runs name themselves to Google, which golive.sh asks GitHub
+      id-token: write    # GitHub's token for this job, which Google trades for estim-golive's
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093    # v3.0.0
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.GOLIVE_PROVIDER }}
+          service_account: ${{ secrets.GOLIVE_ACCOUNT }}
+          export_environment_variables: false    # they would list the project in each later step's log
+      - run: deploy/golive-run.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          GH_TOKEN: ${{ github.token }}    # GitHub's API answers a runner's address 60 calls an hour without it
+          DEPLOY_PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          PROBE_HOST: ${{ secrets.PROBE_HOST }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}

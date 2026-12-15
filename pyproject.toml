@@ -24,6 +24,7 @@ include = ["api", "ai_gateway", "eval", "pipeline", "tests"]
 exclude = ["pipeline/docx_render"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
+reportConstantRedefinition = "error"    # a test file's second MARKED once took the place of its first
 venvPath = "."
 venv = ".venv"
 

@@ -2,7 +2,7 @@
 import type { CSSProperties } from 'react'
 import { FileText, ScanSearch, RotateCcw } from 'lucide-react'
 import { refsOf, useProject } from '../../context'
-import { chipNames, distinct, refKey } from '../../../lib/refs'
+import { chipNames, distinct, refKey, refLabel } from '../../../lib/refs'
 import type { Post, Ref } from '../../../types/bundle'
 import type { PostCalc } from '../../../types/calc'
 import { fmtNum, fmtT } from '../../../lib/format'
@@ -35,13 +35,8 @@ export function formulaText(p: Post, c: PostCalc): string {
 }
 
 export function useRefText() {
-  const { b } = useProject()
-  return (r: Ref) => {
-    if (r.label) return r.label
-    const d = b.docs.find((x) => x.id === r.d)
-    if (!d) return r.d
-    return d.pages.length <= 1 ? d.short : `${d.short} s. ${r.p}`
-  }
+  const { doc } = useProject()
+  return (r: Ref) => refLabel(r, (d) => doc(d)?.short ?? d, (d) => doc(d)?.pages.length ?? 0)
 }
 
 /** The drawing ref for "Visa på ritningen": qFrom first, else the first ref with symbols. */

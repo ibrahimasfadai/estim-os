@@ -56,7 +56,13 @@ test('a sheet read from the picture is why code has no count only when code foun
   expect([noCountWhy(labelled, true), noCountWhy(labelled, false)]).toEqual(['citatet är inte en enda etikett', 'citatet är inte en enda etikett'])
 })
 
-test('a quote of several labels names those of them that another quote of the line names alone', () => {
+test('a line of two labels, each quoted on another sheet, counts both on each sheet', () => {
+  expect(count({ d: 'D2', p: 1, q: 'A2' }, { d: 'D2', p: 2, q: 'A1' })).toEqual({
+    code: 9, sheets: [['D2', 1, 'A2 2, A1 4', false], ['D2', 2, 'A1 3', false]],
+  })
+})
+
+test('a quote of several labels counts those of them that another quote of the line names alone', () => {
   expect(count({ d: 'D2', p: 2, q: 'A1' }, { d: 'D2', p: 1, q: 'A1 A2 A1' })).toEqual({
     code: 7, sheets: [['D2', 2, 'A1 3', false], ['D2', 1, 'A1 4', false]],
   })
@@ -72,7 +78,7 @@ test('a place that two overlapping sheets both print counts once, on the earlier
   })
   expect(shared({ d: 'D4', p: 1, q: 'A1' }, { d: 'D4', p: 2, q: 'A1' })).toEqual([null, { d: 'D4', p: 1, n: 1 }])
   expect(count({ d: 'D4', p: 1, q: 'A1' }, { d: 'D4', p: 2, q: 'A1' }, { d: 'D4', p: 2, q: 'A2' })).toEqual({
-    code: 4, sheets: [['D4', 1, 'A1 2', false], ['D4', 2, 'A1 1, A2 1', false]],
+    code: 4, sheets: [['D4', 1, 'A1 2, A2 1', false], ['D4', 2, 'A1 1, A2 0', false]],
   })
   expect(count({ d: 'D4', p: 2, q: 'A1' })).toEqual({ code: 2, sheets: [['D4', 2, 'A1 2', false]] })
   expect(shared({ d: 'D4', p: 2, q: 'A1' })).toEqual([null])

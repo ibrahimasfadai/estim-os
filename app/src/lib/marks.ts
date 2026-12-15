@@ -1,7 +1,7 @@
 /**
  * What code counts on a drawing for a line, from code's label index (b/labels.json, see pipeline/README.md): every
- * label the line's quantity quotes, on each sheet, with every place it is printed, and a place that two sheets of one
- * floor both print (b/overlaps.json) once. Code only compares identical strings;
+ * label the line's quantity quotes alone, on each sheet where its quotes name labels, with every place it is printed,
+ * and a place that two sheets of one floor both print (b/overlaps.json) once. Code only compares identical strings;
  * which label a line counts is what the reading quoted. eval/scorecard.py counts by the same rules (drawing_counts).
  */
 import type { Doc, Post, Rect, Ref } from '../types/bundle'
@@ -41,17 +41,15 @@ export const sheetSum = (s: Sheet) => s.labels.reduce((n, l) => n + l.at.length,
 export const noCountWhy = (s: Sheet, picture: boolean) =>
   !s.bare ? 'citatet är inte en enda etikett' : picture ? 'bladets text är en bild' : 'bladet har inga etiketter som text'
 
-/** null for a line whose quantity quotes no drawing page. A quote names a label when each of its words is that one
- * label of the page. A quote whose words are several labels of the page names those of them that another quote of the
- * line names alone. Where the line quotes two sheets that overlap and names a label on both, the later sheet leaves out
- * the places of it that stand on both. */
+/** null for a line whose quantity quotes no drawing page. A quote names labels when each of its words is a label of
+ * the page. Each label that a quote names alone is counted on every sheet where a quote of the line names labels, where
+ * the sheet holds it, so a line of two labels quoted each on other sheets counts both on all of them. Where the line
+ * quotes two sheets that overlap and counts a label on both, the later sheet leaves out the places of it that stand on
+ * both. */
 export function drawingCount(post: Post, index: LabelIndex, docs: Doc[], overlaps: Overlaps): DrawingCount | null {
   const sheets: Sheet[] = []
   const alone = new Set<string>()
-  const several: [Sheet, Record<string, [number, number][]>, string[]][] = []
-  const name = (s: Sheet, page: Record<string, [number, number][]>, w: string) => {
-    if (!s.labels.some((l) => l.label === w)) s.labels.push({ label: w, at: page[w] })
-  }
+  const named = new Map<Sheet, Record<string, [number, number][]>>()
   for (const r of post.qtyRefs ?? []) {
     const dup = docs.find((x) => x.id === r.d)?.pages[r.p - 1]?.duplicateOf
     const [d, p] = dup ? [dup.d, dup.p] : [r.d, r.p]
@@ -61,9 +59,10 @@ export function drawingCount(post: Post, index: LabelIndex, docs: Doc[], overlap
     if (!s) sheets.push((s = { d, p, labels: [], bare: Object.keys(page).length === 0 }))
     const words = [...new Set((r.q ?? '').split(/\s+/).filter(Boolean))]
     if (!words.length || !words.every((w) => Object.hasOwn(page, w))) continue
-    if (words.length === 1) { alone.add(words[0]); name(s, page, words[0]) } else several.push([s, page, words])
+    named.set(s, page)
+    if (words.length === 1) alone.add(words[0])
   }
-  for (const [s, page, words] of several) for (const w of words) if (alone.has(w)) name(s, page, w)
+  for (const [s, page] of named) for (const w of alone) if (Object.hasOwn(page, w)) s.labels.push({ label: w, at: page[w] })
   if (!sheets.length) return null
   for (const s of sheets) {
     const o = overlaps[s.d]?.[String(s.p)]

@@ -5,13 +5,28 @@ post where code counts another number is a conflict that names both counts.
 A count taken from a drawing that the tender calls a guide is a guide count, and so are the posts that rest on it.
 Driven through build() on an invented tender: D1 is a description that says the drawings are a guide, D2 page 1 a
 drawing with the labels LB three times and SK once, and D2 page 2 a duplicate of page 1."""
+import json
+import random
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.check import build, code_count, count_flags, count_table, drawing_counts, place_marks, post_marks
+from pipeline.check import (
+    build,
+    code_count,
+    count_flags,
+    count_table,
+    drawing_counts,
+    label_index,
+    place_marks,
+    post_marks,
+)
+
+APP = Path(__file__).resolve().parents[1] / "app"
 
 DRAWING = ["Plan 1", "LB", "LB", "LB", "SK"]
 TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats", "Ritningarna är vägledande"]
@@ -233,13 +248,47 @@ ROW = {("D5", 1): {"LA4": [[10, 20]] * 3}, ("D5", 2): {"LA4": [[40, 20]] * 4, "L
     pytest.param([(1, "LA4"), (2, "LA4 LA4 LA4 LA4 LC7")], 7, id="a quote of labels names the one quoted alone"),
     pytest.param([(2, "LA4 LC7"), (1, "LA4")], 7, id="also when the quote alone comes after it"),
     pytest.param([(1, "LA4"), (2, "LA4 LC7"), (2, "LC7")], 8, id="and each of them that is quoted alone"),
+    pytest.param([(1, "LA4"), (2, "LC7")], 8, id="a label quoted alone on one sheet counts on each sheet of labels"),
     pytest.param([(2, "LA4 LA4 LA4 LA4 LC7")], None, id="a line whose every quote holds two labels has no count"),
     pytest.param([(1, "LA4"), (2, "LA4 rum")], None, id="a quote with a word that is no label names nothing"),
     pytest.param([(1, "Plan 1"), (1, "LA4")], 3, id="and leaves the next quote of the line counted"),
 ])
-def test_a_quote_that_holds_several_labels_counts_those_the_line_quotes_alone(quotes, code):
+def test_each_label_a_line_quotes_alone_counts_on_every_sheet_where_it_quotes_labels(quotes, code):
     refs = [{"d": "D5", "p": p, "q": q} for p, q in quotes]
     assert code_count(drawing_counts(refs, ROW, {}, {})) == code
+
+
+SHEETS = {"D1": {"1": {"A1": [[10, 10], [20, 10]], "A2": [[30, 10]], "B1": [[40, 10]] * 3},
+                 "2": {"A1": [[80, 50], [60, 10]], "B1": [[81, 50]]},
+                 "3": {"A1": [[10, 50], [50, 50]], "A2": [[11, 50]], "B1": [[12, 50]]}}}
+SHARE = {"D1": {"3": {"d": "D1", "p": 2, "at": {"A1": [[10, 50]], "B1": [[12, 50]]}}}}
+
+
+def test_the_app_counts_each_line_as_check_does():
+    """drawingCount in app/src/lib/marks.ts, compiled with the app's tsc and run by node, counts 400 random lines as
+    drawing_counts here, label by label on each sheet: the app marks what check counts and flags. D1 pages 1 to 3 are
+    sheets, page 3 shows one part of a floor with page 2, D2 page 1 is a copy of D1 page 1 and D3 page 1 is text."""
+    rnd, pages = random.Random(9), [("D1", 1), ("D1", 2), ("D1", 3), ("D2", 1), ("D3", 1)]
+    words = ["A1", "A2", "B1", "Plan", "rum"]
+    lines = [[{"d": d, "p": p, "q": " ".join(rnd.choices(words, k=rnd.choice((1, 1, 1, 2, 3))))}
+              for d, p in rnd.choices(pages, k=rnd.randrange(1, 5))] for _ in range(400)]
+    docs = [{"id": "D1", "pages": [{}] * 3}, {"id": "D2", "pages": [{"duplicateOf": {"d": "D1", "p": 1}}]},
+            {"id": "D3", "pages": [{}]}]
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([str(APP / "node_modules/.bin/tsc"), "--outDir", tmp, "--target", "es2022", "--module",
+                        "commonjs", "--skipLibCheck", str(APP / "src/lib/marks.ts")], check=True)
+        marks = next(Path(tmp).rglob("marks.js"))
+        script = (f"const {{drawingCount}} = require({json.dumps(str(marks))});"
+                  "const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
+                  "console.log(JSON.stringify(c.lines.map((refs) => drawingCount({qtyRefs: refs}, c.index, c.docs, "
+                  "c.share)?.sheets.map((s) => [s.d, s.p, Object.fromEntries(s.labels.map((l) => [l.label, "
+                  "l.at.length]))]) ?? [])));")
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True,
+                             input=json.dumps({"lines": lines, "index": SHEETS, "docs": docs, "share": SHARE}))
+    app = [{(d, p): found for d, p, found in sheets} for sheets in json.loads(out.stdout)]
+    check = [drawing_counts(refs, label_index(SHEETS), {("D2", 1): ("D1", 1)}, SHARE) for refs in lines]
+    assert app == check
+    assert sum(code_count(c) is not None for c in check) > 100      # 121 get a count, so the comparison has teeth
 
 
 GUIDE = ref("D1", 1, "Ritningarna är vägledande")

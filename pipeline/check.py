@@ -357,29 +357,29 @@ def overlaps(intake, labels) -> dict:
 
 
 def drawing_counts(refs, index, dup, overlap) -> dict:
-    """The drawing pages refs quote, {(doc, page): {label: hits}}, a duplicate page as its original. A quote names a
-    label when each of its words is that one label of the page's index. A quote whose words are several labels of the
-    page names those of them that another quote of refs names alone: on the school a line quoted a luminaire's label
-    alone on four sheets and, on the fifth, a row of four of them and one of another kind, and code counted nothing
-    there. A page where no quote names one is empty: code has no count there. Where refs quote two pages that overlap,
-    as overlap (overlaps) says, and name a label on both, the later page leaves out the places of it that stand on both.
-    The rules of drawingCount in app/src/lib/marks.ts."""
-    out, alone, several = {}, set(), []
+    """The drawing pages refs quote, {(doc, page): {label: hits}}, a duplicate page as its original. A quote names
+    labels when each of its words is a label of the page's index. Each label that a quote names alone is counted on
+    every page where a quote of refs names labels, where the page holds it: on the school a line of two luminaires
+    quoted one of them on four sheets and the other on a fifth, each also stands on sheets quoted for the other, and
+    code counted 30 of the 35 the label list holds. A label that no quote names alone is not counted: on the school a
+    line quoted a row of four of its luminaires and one of another kind. A page where no quote names labels is empty,
+    and code has no count there: on the school a line for taking down the old luminaires quoted a note on one sheet,
+    which also prints the new luminaire the line quotes on another. Where refs quote two pages that overlap, as overlap
+    (overlaps) says, and count a label on both, the later page leaves out the places of it that stand on both. The
+    rules of drawingCount in app/src/lib/marks.ts."""
+    out, alone, named = {}, set(), set()
     for r in refs:
         key = dup.get((r["d"], r["p"]), (r["d"], r["p"]))
         if key not in index:
             continue
-        found = out.setdefault(key, {})
+        out.setdefault(key, {})
         words = set(str(r.get("q") or "").split())
-        if not words or not words <= index[key].keys():
-            continue
-        if len(words) == 1:
-            alone |= words
-            found.update((w, len(index[key][w])) for w in words)
-        else:
-            several.append((key, words))
-    for key, words in several:
-        out[key].update((w, len(index[key][w])) for w in words & alone)
+        if words and words <= index[key].keys():
+            named.add(key)
+            if len(words) == 1:
+                alone |= words
+    for key in named:
+        out[key].update((w, len(index[key][w])) for w in alone & index[key].keys())
     for d, pages in overlap.items():
         for p, o in pages.items():
             key, other = (d, int(p)), (o["d"], o["p"])

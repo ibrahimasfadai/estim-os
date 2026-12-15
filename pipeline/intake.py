@@ -1,18 +1,20 @@
 """Intake (code only): a tender folder -> intake.json and the source panel's files under b/.
 
-Every file gets a sha256 and a kind; zips are unpacked. Each page of a PDF, DOCX or spreadsheet gets its text, its
-line boxes (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A page whose text equals an earlier
-page and that looks the same drawn small is marked as a duplicate. Pages larger than A3 are drawings, and the request
-carries every short text run of each with a letter and a digit, with its position in percent of the page. Code counts
-with its own index of such runs (labels): on every page of A3 or larger, without the rows of a legend, and with a label
-printed over other text read from its own line. Code only counts identical strings; what a label means is the model's
-job. DOCX pages come from the vendored renderer (docx_render/VENDORED.md); when it cannot lay a file out, the text is
-stacked on plain pages and the manifest marks the doc `approx`. A spreadsheet is drawn on plain pages as its sheets'
-rows, each cell as its address and the text Excel shows (sheet_pages).
+Every file gets a sha256 and a kind, a PDF by its content whatever its name; zips are unpacked. Each page of a PDF, DOCX
+or spreadsheet gets its text, its line boxes (b/lines/<doc>.json, a LinesFile) and an image (b/pages, b/thumbs). A note
+typed over a PDF page is in the page's text after the printed lines, each of its lines over the note's box, and in no
+label index (_notes). A page whose text equals an earlier page and that looks the same drawn small is marked as a
+duplicate. Pages larger than A3 are drawings, and the request carries every short text run of each with a letter and a
+digit, with its position in percent of the page. Code counts with its own index of such runs (labels): on every page of
+A3 or larger, without the rows of a legend, and with a label printed over other text read from its own line. Code only
+counts identical strings; what a label means is the model's job. DOCX pages come from the vendored renderer
+(docx_render/VENDORED.md); when it cannot lay a file out, the text is stacked on plain pages and the manifest marks the
+doc `approx`. A spreadsheet is drawn on plain pages as its sheets' rows, each cell as its address and the text Excel
+shows (sheet_pages).
 A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than one for every OCR_PATHS vector paths it
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
-(tessdata/VENDORED.md). Its printed lines stay as printed; each read line that printed lines do not cover by half is
-added after them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
+(tessdata/VENDORED.md). Its printed lines and notes stay; each read line that they do not cover by half is added after
+them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
 `ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
 A file that intake does not read, or cannot open, is listed as unread with why. The file check (file_check) is what
 code knows of each file before the model reads anything; run.py writes it again beside the result.
@@ -319,6 +321,26 @@ def labels(data: dict) -> dict:
     return out
 
 
+def _notes(page, frame: _Frame):
+    """Each line of the notes typed over the page, as [x, y, w, h, text] in percent over its note's whole box: a
+    FreeText annotation, the one kind the PDF shows as text on the page, with text of its own. A mark of another kind
+    keeps its text in a pop-up or as a description the page does not show."""
+    out = []
+    for k in range(pdfium_c.FPDFPage_GetAnnotCount(page.raw)):
+        annot = pdfium_c.FPDFPage_GetAnnot(page.raw, k)
+        if pdfium_c.FPDFAnnot_GetSubtype(annot) == pdfium_c.FPDF_ANNOT_FREETEXT:
+            rect = pdfium_c.FS_RECTF()
+            pdfium_c.FPDFAnnot_GetRect(annot, rect)
+            box = frame.pct(*frame.box(rect.left, rect.bottom, rect.right, rect.top))
+            size = pdfium_c.FPDFAnnot_GetStringValue(annot, b"Contents", None, 0)
+            buf = ctypes.create_string_buffer(size)
+            pdfium_c.FPDFAnnot_GetStringValue(annot, b"Contents", ctypes.cast(buf, pdfium_c.FPDF_WIDESTRING), size)
+            text = buf.raw[:-2].decode("utf-16-le", "ignore")
+            out += [[*box, t] for t in map(str.strip, text.splitlines()) if t]
+        pdfium_c.FPDFPage_CloseAnnot(annot)
+    return out
+
+
 def pdf_pages(path: Path, doc: str, b: Path):
     pdf = pdfium.PdfDocument(str(path))
     pages, lines = [], []
@@ -327,20 +349,20 @@ def pdf_pages(path: Path, doc: str, b: Path):
         w, h = page.get_size()
         tp = page.get_textpage()
         frame = _Frame(page, w, h)
-        entry = {"p": i + 1, "w": round(w), "h": round(h), "text": tp.get_text_range()}
+        text = tp.get_text_range()
+        entry = {"p": i + 1, "w": round(w), "h": round(h), "text": text}
         drawing = max(w, h) > A3_LONG_SIDE_PT
         if drawing:
             entry["drawing"] = True
             entry["labels"] = _labels(_runs(tp, frame), frame)
-        chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
-        if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
-            lines.append(printed)
-        else:
+        chars, notes = len("".join(text.split())), _notes(page, frame)
+        printed, read = _pdf_lines(tp, frame) + notes, []
+        if chars < OCR_BELOW or chars * OCR_PATHS <= sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
             picture = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType]
             read = [ln for ln in _ocr_lines(picture) if 2 * _under(ln, printed) < ln[2] * ln[3]]
-            lines.append(printed + read)
-            head = [entry["text"]] if chars else []
-            entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in read]), True
+            entry["ocr"] = True
+        lines.append(printed + read)
+        entry["text"] = "\n".join(([text] if chars else []) + [ln[4] for ln in notes + read])
         scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
         _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
         pages.append(entry)
@@ -604,8 +626,12 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
 
 
 def _reader(path: Path):
-    """(kind, reader) of a file, or ("unread", None). A workbook saved under the old .xls name is read as the xlsx it
-    is; a file in the old binary Excel format has no reader."""
+    """(kind, reader) of a file, or ("unread", None). A file is a PDF whatever its name when its PDF header starts
+    within its first 1024 bytes, where pdfium looks for it. A workbook saved under the old .xls name is read as the
+    xlsx it is; a file in the old binary Excel format has no reader."""
+    with path.open("rb") as f:
+        if b"%PDF" in f.read(1024 + len(b"%PDF")):
+            return "pdf", pdf_pages
     suffix = path.suffix.lower()
     if suffix == ".xls" and not zipfile.is_zipfile(path):
         return "unread", None

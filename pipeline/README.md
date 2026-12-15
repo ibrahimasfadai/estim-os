@@ -84,11 +84,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    them into a folder that is deleted after. If one matches a `role: "estimate"` entry in `$ESTIM_DATA/MANIFEST.json`
    (`--keys`), the run is refused: its folder holds only its lock and its events, which end with the refusal. Without
    that file the guard says in one line that it had nothing to check, and the run goes on.
-2. Intake (`intake.py`). Text, line boxes and an image per page. PDF lines come from the text layer, rotation applied. A
-   PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector paths it draws (text
-   drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on this machine
-   (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`). Its printed lines stay; each read line that they
-   do not cover by half is added after them, and the page is marked `"ocr": true`. `b/manifest.json` lists such pages
+2. Intake (`intake.py`). Text, line boxes and an image per page. A file whose PDF header starts within its first 1024
+   bytes is a PDF whatever its name. PDF lines come from the text layer, rotation applied. A note typed over a page (a
+   FreeText annotation, the one kind a PDF shows as text on the page) adds each of its lines after the printed ones,
+   over the note's box, to the lines and to the page text, but to no label index. The text of a mark of another kind,
+   which the page does not show (a comment in a pop-up, a stamp's name, a CAD program's hidden copy of text it drew as
+   lines), is not read. A PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector
+   paths it draws (text drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on
+   this machine (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`). Its printed lines and notes stay;
+   each read line that they do not cover by half is added after them, and the page is marked `"ocr": true`. `b/manifest.json` lists such pages
    under the doc's `ocr`, and the app says under a quote from one that its text is machine-read. DOCX pages come from
    the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails on a file, the text is stacked on
    plain pages and the manifest marks the doc `"approx": true`. A spreadsheet (`.xlsx`, a workbook saved under the

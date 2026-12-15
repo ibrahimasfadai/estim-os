@@ -4,13 +4,16 @@ stand-in can hold a step's request until it is let go, refuse it as the AI gatew
 of the AI gateway's account. Every file here is invented."""
 import contextlib
 import hashlib
+import http.client
 import json
 import os
+import random
 import signal
 import subprocess
 import sys
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -24,11 +27,30 @@ from test_rerun import pdf  # noqa: E402
 
 from api import serve  # noqa: E402
 from api.identity import Google  # noqa: E402
+from api.reading import CHUNK, MAX_PART_HEAD  # noqa: E402
 from api.store import Store  # noqa: E402
 
 SPEC = pdf(["Arbetet omfattar 14 laddboxar."])
 TENDER = [("Beskrivning.pdf", SPEC), ("kopia/Beskrivning.pdf", SPEC), ("Plan garage.dwg", b"\x00dwg"),
           ("Trasig.pdf", b"not a pdf")]
+BOUNDARY = b"estim-test-boundary"
+DELIMITER = b"\r\n--" + BOUNDARY                          # what ends a part's bytes
+
+
+def head(name: str) -> bytes:
+    """The header of a file part, as a browser writes it."""
+    return (f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            'Content-Type: application/octet-stream').encode()
+
+
+def opening(part_head: bytes) -> bytes:
+    """What comes before a part's bytes in the body."""
+    return b"--" + BOUNDARY + b"\r\n" + part_head + b"\r\n\r\n"
+
+
+def multipart(parts: list[tuple[bytes, bytes]]) -> bytes:
+    """A multipart/form-data body of these parts, each its header and its bytes."""
+    return b"".join(opening(h) + raw + b"\r\n" for h, raw in parts) + b"--" + BOUNDARY + b"--\r\n"
 
 
 class Api:
@@ -49,12 +71,23 @@ class Api:
         return status, json.loads(data)
 
     def upload(self, slug: str, files: list[tuple[str, bytes]], query: str = "") -> tuple[int, dict]:
-        boundary = "estim-test-boundary"
-        body = b"".join(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
-                        f'Content-Type: application/octet-stream\r\n\r\n'.encode() + raw + b"\r\n"
-                        for name, raw in files)
-        return self.call("POST", f"/api/projects/{slug}{query}", body + f"--{boundary}--\r\n".encode(),
-                         f"multipart/form-data; boundary={boundary}")
+        return self.send(slug, multipart([(head(name), raw) for name, raw in files]), query)
+
+    def send(self, slug: str, body: bytes, query: str = "") -> tuple[int, dict]:
+        return self.call("POST", f"/api/projects/{slug}{query}", body,
+                         f"multipart/form-data; boundary={BOUNDARY.decode()}")
+
+    def begin(self, slug: str, length: int) -> http.client.HTTPConnection:
+        """An upload of a body of length bytes whose headers are sent: the test sends the body with send and reads the
+        answer with getresponse."""
+        c = self.client
+        conn = http.client.HTTPConnection("127.0.0.1", c.port, timeout=30)
+        conn.putrequest("POST", f"/api/projects/{slug}")
+        for k, v in {"Origin": c.origin, "Cookie": f"{c.name}={c.cookie}", "Content-Length": str(length),
+                     "Content-Type": f"multipart/form-data; boundary={BOUNDARY.decode()}"}.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        return conn
 
     def status(self, slug: str, run_id: str) -> dict:
         return self.call("GET", f"/api/projects/{slug}/runs/{run_id}")[1]
@@ -112,6 +145,16 @@ def world(tmp_path, monkeypatch):
     stop_readings(data)
     gw.close()
     api.close()
+
+
+@pytest.fixture
+def east_of_utc():
+    """The API's local time hours off UTC, whatever this machine's is."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TZ", "Asia/Kolkata")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 @pytest.fixture(scope="module")
@@ -200,6 +243,114 @@ def test_a_project_name_that_is_not_a_plain_slug_is_refused_and_nothing_is_store
     status, said = api.upload(slug, [("Beskrivning.pdf", SPEC)])
     assert status == 400 and "slug" in said["error"]
     assert files(tmp_path) == before and gw.asked == []
+
+
+@pytest.mark.usefixtures("east_of_utc")
+def test_files_of_a_few_mib_are_stored_byte_for_byte_wherever_they_end_against_the_pieces_an_upload_is_read_in(world):
+    """The API reads an upload in pieces of CHUNK bytes. Six files of about a MiB each end so that the delimiter after
+    each starts exactly on a piece's edge, a byte either side of it, or is cut by the edge half way, after all but its
+    last byte, or just after it. The run is named by the time in UTC."""
+    api, _, data = world
+    shifts = [0, -1, 1, -len(DELIMITER) // 2, 1 - len(DELIMITER), -len(DELIMITER)]
+    sent, at, rand = [], 0, random.Random(81)
+    for i, shift in enumerate(shifts):
+        at += len(opening(head(f"D{i + 1}.bin")))
+        sent.append((f"D{i + 1}.bin", rand.randbytes((i + 1) * CHUNK + shift - at)))
+        at = (i + 1) * CHUNK + shift + 2
+    body = multipart([(head(name), raw) for name, raw in sent])
+    assert [body.index(raw) + len(raw) - (i + 1) * CHUNK for i, (_, raw) in enumerate(sent)] == shifts
+    before = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    status, made = api.send("brf-test", body)
+    assert status == 202 and before <= made["run_id"] <= datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    tender = data / "projects" / "brf-test" / "tender"
+    assert files(tender) == {tender / name: raw for name, raw in sent}
+
+
+def test_a_file_is_stored_as_its_bytes_come_in_and_not_held_until_the_upload_has_ended(world):
+    """So an upload of 4 GiB never sits in memory: the first file is on disk while the end of the second is on its
+    way."""
+    api, _, data = world
+    rand = random.Random(82)
+    first, second = rand.randbytes(5 * CHUNK // 2), rand.randbytes(2 * CHUNK)
+    body = multipart([(head("D1.bin"), first), (head("D2.bin"), second)])
+    upload = api.begin("brf-test", len(body))
+    try:
+        upload.send(body[:-100])
+        until(lambda: first in files(data / "projects").values(), 10)
+        upload.send(body[-100:])
+        status = upload.getresponse().status
+    finally:
+        upload.close()
+    tender = data / "projects" / "brf-test" / "tender"
+    assert status == 202 and files(tender) == {tender / "D1.bin": first, tender / "D2.bin": second}
+
+
+def long_head(size: int) -> tuple[bytes, bytes]:
+    """A file part's header of size bytes, and before it a file whose bytes put that header's end exactly on the edge
+    of the first piece the upload is read in, so its blank line has not come in when the piece is read."""
+    padded = head("D2.bin") + b"\r\nX-Pad: "
+    padded += b"x" * (size - len(padded))
+    return padded, random.Random(83).randbytes(CHUNK - len(opening(head("D1.bin"))) - len(DELIMITER + b"\r\n") - size)
+
+
+def test_a_part_header_that_fills_its_limit_up_to_a_piece_s_edge_is_read(world):
+    api, _, data = world
+    second, first = long_head(MAX_PART_HEAD)
+    body = multipart([(head("D1.bin"), first), (second, SPEC)])
+    assert body.index(second) + len(second) == CHUNK
+    assert api.send("brf-test", body)[0] == 202
+    tender = data / "projects" / "brf-test" / "tender"
+    assert files(tender) == {tender / "D1.bin": first, tender / "D2.bin": SPEC}
+
+
+def test_a_part_header_past_its_limit_is_refused_and_nothing_is_stored(world, tmp_path):
+    """A part's header may hold MAX_PART_HEAD bytes in memory and no more."""
+    api, gw, _ = world
+    second, first = long_head(MAX_PART_HEAD + 1)
+    before = files(tmp_path)
+    assert api.send("brf-test", multipart([(head("D1.bin"), first), (second, SPEC)]))[0] == 400
+    assert files(tmp_path) == before and gw.asked == []
+
+
+def test_a_file_name_that_is_not_utf_8_is_stored_with_its_bytes(world):
+    """A browser writes the name in UTF-8; a name in Latin-1 is taken with the byte UTF-8 lacks replaced."""
+    api, _, data = world
+    latin = 'Content-Disposition: form-data; name="file"; filename="Ritning \xe5.pdf"'.encode("latin-1")
+    assert api.send("brf-test", multipart([(latin, SPEC)]))[0] == 202
+    assert list(files(data / "projects" / "brf-test" / "tender").values()) == [SPEC]
+
+
+def test_an_upload_to_a_name_another_upload_took_while_it_came_in_is_refused_and_leaves_the_other_as_it_is(world):
+    """The app then uploads under the next name."""
+    api, _, data = world
+    late = multipart([(head("Sen.pdf"), SPEC)])
+    upload = api.begin("brf-test", len(late))
+    try:
+        upload.send(late[:-1])
+        until(lambda: (data / "projects").is_dir() and any((data / "projects").iterdir()))
+        assert api.upload("brf-test", TENDER)[0] == 202
+        upload.send(late[-1:])
+        answer = upload.getresponse()
+        status, said = answer.status, json.loads(answer.read())
+    finally:
+        upload.close()
+    assert status == 409 and "exists" in said["error"]
+    tender = data / "projects" / "brf-test" / "tender"
+    assert files(tender) == {tender / name: raw for name, raw in TENDER}
+    assert [p.name for p in (data / "projects").iterdir()] == ["brf-test"]
+
+
+def test_an_upload_whose_reading_cannot_start_says_why_in_the_server_s_log(world, capsys):
+    """The log's last error is why the run's folder could not be made, not one of the clean-up after it."""
+    api, _, data = world
+    (data / "runs").chmod(0o555)
+    try:
+        with contextlib.suppress(http.client.HTTPException, OSError):
+            api.upload("brf-test", TENDER)
+    finally:
+        (data / "runs").chmod(0o755)
+    errors = [line for line in capsys.readouterr().err.splitlines() if "Error: " in line and not line.startswith(" ")]
+    assert errors[-1] == f"PermissionError: [Errno 13] Permission denied: '{data / 'runs' / 'brf-test'}'"
 
 
 def test_an_upload_with_no_file_is_refused_and_makes_no_project(world, tmp_path):

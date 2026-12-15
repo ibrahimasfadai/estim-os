@@ -51,15 +51,18 @@ off". The numbers in SIZES fail when they move either way. They are what an esti
 the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the entries of the list and its
 contract terms, the checklist, the products and the rows of the counts table. The baseline's "calls" are the records
 its numbers were built from, as report.json lists them. A run built from the same records gives the same result, so
-there each number in SIZES must equal its baseline. A run built from other records is another reading. It fails when
-one of them is at most half or at least double its baseline, and a baseline of 0 wants 0. No other reading moved one
-that far: in 17 groups of whole readings of one request, 43 readings, the most was the flags, by 1.75 times. The hours
-marked B moved by up to 3.5 times, so they are not a number of their own. On the same records the hours, A and R fix
-them.
+there each number in SIZES must equal its baseline, and so must each top-level part of bundle.json: the baseline's
+"parts" holds the sha256 of each, of its JSON with keys sorted and of meta without addedAt, the time the run was made.
+A changed, new or missing part fails and is named. A run built from other records is another reading. It fails when
+one of the numbers in SIZES is at most half or at least double its baseline, and a baseline of 0 wants 0; its parts
+are not compared. No other reading moved a number that far: in 17 groups of whole readings of one request, 43
+readings, the most was the flags, by 1.75 times. The hours marked B moved by up to 3.5 times, so they are not a number
+of their own. On the same records the hours, A and R fix them.
 
 It exits 1 when a job has no finished run, its newest run with a report is not finished, it has a key and no labels
-for it as it is now, a number has no baseline or fails as above, the baseline holds a number this run did not produce,
-the baseline has no calls, or misses.json holds known misses of a tender that jobs.json does not list.
+for it as it is now, a number has no baseline or fails as above, a part fails as above, the baseline holds a number
+this run did not produce, the baseline has no calls, or no parts for a run built from its records, or misses.json holds
+known misses of a tender that jobs.json does not list.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -108,6 +111,13 @@ def at_a_glance(report: dict, bundle: dict) -> dict:
             "posts": len(bundle["posts"]), "flags": len(bundle["flags"]), "entries": len(bundle["krav"]),
             "contract terms": sum(k.get("cat") == "villkor" for k in bundle["krav"]),
             "checklist": len(bundle["checklist"]), "products": len(bundle["products"]), "counted rows": len(counted)}
+
+
+def digests(bundle: dict) -> dict:
+    """{each top-level part of the bundle: the sha256 of its JSON with keys sorted}, of meta without addedAt."""
+    meta = {k: v for k, v in bundle["meta"].items() if k != "addedAt"}
+    return {k: hashlib.sha256(json.dumps(meta if k == "meta" else v, ensure_ascii=False, sort_keys=True).encode())
+            .hexdigest() for k, v in bundle.items()}
 
 
 def reported(runs: Path, slug: str) -> list:
@@ -269,13 +279,14 @@ def offer_rows(key: dict, trials: list, posts: list) -> tuple[dict, list]:
     return groups, off
 
 
-def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Counter, a: argparse.Namespace) -> bool:
+def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, a: argparse.Namespace) -> bool:
     """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
     misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest run with a report is not
     finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), the baseline has no
-    calls, a number has no baseline or fails as the module says, or the baseline holds a number this run did not
-    produce. calls is {slug: the records its run was built from}."""
+    calls, or no parts for a run built from its records, a number or a part fails as the module says, a number has no
+    baseline, or the baseline holds a number this run did not produce. built is {slug: {"calls": the records its run was
+    built from, "parts": digests of its bundle}}."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
@@ -305,14 +316,14 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
             cmd = shlex.join([".venv/bin/python", "-I", "eval/label.py", slug, *runs])
             print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
                   f"Label it, then check again: {cmd}")
-        mine, now = baseline.get(slug, {}), calls[slug]
+        mine, now, parts = baseline.get(slug, {}), built[slug]["calls"], built[slug]["parts"]
         same = mine.get("calls") == now
         if "calls" not in mine:
             failed.add(slug)
             print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Add "calls": '
                   f'{json.dumps(now)} under "{slug}" in {path}.')
         for name in mine:
-            if name != "calls" and name not in counts[slug]:
+            if name not in built[slug] and name not in counts[slug]:
                 failed.add(slug)
                 print(f'FAIL {slug}: {name} is in the baseline but this run did not produce it. Find out why, or '
                       f'remove "{name}" under "{slug}" in {path}.')
@@ -335,8 +346,23 @@ def check(jobs: list, counts: dict, calls: dict, unlabelled: dict, unjudged: Cou
                       "baseline and write the reason in a Measured comment.")
             elif n < was:
                 print(f"{slug}: {name} {n:g}, baseline {was}. Better than the baseline: lower it to {n:g} in {path}.")
+        if same and "parts" not in mine:
+            failed.add(slug)
+            print(f'FAIL {slug}: the baseline has no "parts", the sha256 of each part of the result built from its '
+                  f'records. Add "parts": {json.dumps(parts)} under "{slug}" in {path}.')
+        elif same:
+            was = mine["parts"]
+            for part in sorted(was.keys() | parts.keys()):
+                if was.get(part) != parts.get(part):
+                    failed.add(slug)
+                    fix = f'set "{part}": "{parts[part]}"' if part in parts else f'remove "{part}"'
+                    print(f'FAIL {slug}: the part "{part}" of the result '
+                          + ("is new" if part not in was else "is gone" if part not in parts else "changed")
+                          + ". Its run was built from the records the baseline was, so code changed it. Fix the "
+                          f'change, or {fix} under "parts" of "{slug}" in {path} and write the reason in a Measured '
+                          "comment.")
         if "calls" in mine and not same:
-            old, entry = mine["calls"], json.dumps({**counts[slug], "calls": now}, ensure_ascii=False)
+            old, entry = mine["calls"], json.dumps({**counts[slug], **built[slug]}, ensure_ascii=False)
             steps = sorted({step_of(r) for r in old.keys() | now.keys() if old.get(r) != now.get(r)})
             print(f"{slug}: its run was built from other records than the baseline (steps {', '.join(steps)}), so "
                   f"{', '.join(SIZES)} are compared within half to double of the baseline, not exactly."
@@ -356,7 +382,7 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
-    cols, rows, counts, calls, unlabelled, lists = [], {}, {}, {}, {}, []
+    cols, rows, counts, built, unlabelled, lists = [], {}, {}, {}, {}, []
     listed = {job["slug"] for job in jobs}
     unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
 
@@ -395,7 +421,8 @@ def main(argv=None):
         put("E-nummer the list lacks", j, str(len(lacking)))
         if lacking:
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
-        counts[slug], calls[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}, r["calls"]
+        counts[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}
+        built[slug] = {"calls": r["calls"], "parts": digests(bundle)}
         index, dup = label_index(built_labels(run)), duplicates(bundle)
         drawn = {p["nr"]: (p, s) for p in bundle["posts"] if (s := drawing_counts(p.get("qtyRefs") or [], index, dup))}
         code = {nr: code_count(s) for nr, (_, s) in drawn.items()}
@@ -445,7 +472,7 @@ def main(argv=None):
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
     print("", *lists, sep="\n")
-    if a.check and not check(jobs, counts, calls, unlabelled, unjudged, a):
+    if a.check and not check(jobs, counts, built, unlabelled, unjudged, a):
         sys.exit(1)
 
 

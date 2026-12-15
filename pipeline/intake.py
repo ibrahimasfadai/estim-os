@@ -335,7 +335,7 @@ def _notes(page, frame: _Frame):
             size = pdfium_c.FPDFAnnot_GetStringValue(annot, b"Contents", None, 0)
             buf = ctypes.create_string_buffer(size)
             pdfium_c.FPDFAnnot_GetStringValue(annot, b"Contents", ctypes.cast(buf, pdfium_c.FPDF_WIDESTRING), size)
-            text = buf.raw[:-2].decode("utf-16-le", "ignore")
+            text = buf.raw[:-2].decode("utf-16-le", "ignore")     # pdfium passes on half a broken character
             out += [[*box, t] for t in map(str.strip, text.splitlines()) if t]
         pdfium_c.FPDFPage_CloseAnnot(annot)
     return out
@@ -349,20 +349,23 @@ def pdf_pages(path: Path, doc: str, b: Path):
         w, h = page.get_size()
         tp = page.get_textpage()
         frame = _Frame(page, w, h)
-        text = tp.get_text_range()
-        entry = {"p": i + 1, "w": round(w), "h": round(h), "text": text}
+        entry = {"p": i + 1, "w": round(w), "h": round(h), "text": tp.get_text_range()}
         drawing = max(w, h) > A3_LONG_SIDE_PT
         if drawing:
             entry["drawing"] = True
             entry["labels"] = _labels(_runs(tp, frame), frame)
-        chars, notes = len("".join(text.split())), _notes(page, frame)
-        printed, read = _pdf_lines(tp, frame) + notes, []
-        if chars < OCR_BELOW or chars * OCR_PATHS <= sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
+        chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
+        notes = _notes(page, frame)
+        printed += notes
+        if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
+            lines.append(printed)
+            entry["text"] = "\n".join([entry["text"]] + [ln[4] for ln in notes])
+        else:
             picture = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType]
             read = [ln for ln in _ocr_lines(picture) if 2 * _under(ln, printed) < ln[2] * ln[3]]
-            entry["ocr"] = True
-        lines.append(printed + read)
-        entry["text"] = "\n".join(([text] if chars else []) + [ln[4] for ln in notes + read])
+            lines.append(printed + read)
+            head = [entry["text"]] if chars else []
+            entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in notes + read]), True
         scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
         _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
         pages.append(entry)

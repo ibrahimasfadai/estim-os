@@ -4,7 +4,8 @@ Plane, as a formula in a geotechnical memo prints them.
 
 A note typed over a page is in the page's text after the printed lines, each of its lines over the note's box on the
 page as it is shown, so a quote of it checks there; the text of a mark of another kind, which the page does not show,
-is not. A file is read as a PDF by its content whatever its name, as a sheet saved as `Plan 3. pdf`."""
+is not. On a page read from its picture the note is there once, though the reader sees it drawn. A file is read as a PDF
+by its content whatever its name, as a sheet saved as `Plan 3. pdf`."""
 import json
 import sys
 from pathlib import Path
@@ -43,10 +44,11 @@ def pdf(lines, annots=(), rotate=0) -> bytes:
     return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
-def annot(subtype: str, rect: str, contents: str) -> str:
-    """An annotation dictionary whose text is `contents`, written as UTF-16 as a PDF writes text outside Latin-1."""
-    return (f"<< /Type /Annot /Subtype /{subtype} /Rect [{rect}] /DA (/Helv 10 Tf 0 g) "
-            f"/Contents <FEFF{contents.encode('utf-16-be').hex()}> >>")
+def annot(subtype: str, rect: str, contents: str, size: int = 10) -> str:
+    """An annotation dictionary whose text is `contents`, written as UTF-16 as a PDF writes text outside Latin-1, a lone
+    half of a character as a broken file holds it."""
+    return (f"<< /Type /Annot /Subtype /{subtype} /Rect [{rect}] /DA (/Helv {size} Tf 0 g) "
+            f"/Contents <FEFF{contents.encode('utf-16-be', 'surrogatepass').hex()}> >>")
 
 
 def read(tmp_path: Path, name: str, raw: bytes):
@@ -75,16 +77,23 @@ def test_a_letter_outside_the_basic_plane_is_read_and_a_quote_of_it_checks(tmp_p
 ])
 def test_a_note_typed_over_the_page_is_in_its_text_where_it_stands_and_a_quote_of_it_checks(tmp_path, rotate, box):
     raw = pdf(["Plan 3, kraft och belysning i garaget", "Skala 1:100"], [
-        annot("FreeText", "400 700 560 740", "Ändras: uttaget flyttas\r enligt mötet 4 maj \r\r"),
+        annot("FreeText", "400 700 560 740", "Ändras: uttaget flyttas\r\r enligt mötet 4 maj"),
         annot("Square", "60 60 20 40", "QX17"),                     # a CAD program's copy of text it drew as lines
-        annot("Highlight", "72 760 300 772", "Gäller det även plan 4?")], rotate)   # a comment in a pop-up
+        annot("Highlight", "72 760 300 772", "Gäller det även plan 4?"),     # a comment in a pop-up
+        annot("FreeText", "72 100 200 130", "Kabel\ud800 dras i tak")], rotate)
     f, lines = read(tmp_path, "Plan 3.pdf", raw)
     printed, note, rest = f["pages"][0]["text"].partition("\nÄndras: uttaget flyttas")
     assert sorted(printed.splitlines()) == ["Plan 3, kraft och belysning i garaget", "Skala 1:100"]
-    assert note and rest == "\nenligt mötet 4 maj"
+    assert note and rest == "\nenligt mötet 4 maj\nKabel dras i tak"
     assert resolve_quote(lines, 1, "Ändras: uttaget flyttas") == [box]
     assert resolve_quote(lines, 1, "enligt mötet 4 maj") == [box]
     assert resolve_quote(lines, 1, "QX17") is None and resolve_quote(lines, 1, "plan 4?") is None
+
+
+def test_a_note_on_a_page_read_from_its_picture_is_in_its_text_once(tmp_path):
+    note = annot("FreeText", "100 600 500 700", "Utgår helt\r enligt mötet 4 maj", 24)
+    page = read(tmp_path, "Plan 3.pdf", pdf([], [note]))[0]["pages"][0]
+    assert page["ocr"] and page["text"] == "Utgår helt\nenligt mötet 4 maj"
 
 
 @pytest.mark.parametrize("name, junk, kind", [
@@ -94,5 +103,5 @@ def test_a_note_typed_over_the_page_is_in_its_text_where_it_stands_and_a_quote_o
 ])
 def test_a_pdf_is_known_by_its_content_whatever_its_name(tmp_path, name, junk, kind):
     f, _ = read(tmp_path, name, b"\0" * junk + pdf(["Plan 3, uttag och belysning i garaget"]))
-    assert f["kind"] == kind
+    assert (f["kind"], f.get("reason")) == (kind, None if kind == "pdf" else "type")
     assert [p["text"] for p in f["pages"]] == (["Plan 3, uttag och belysning i garaget"] if kind == "pdf" else [])

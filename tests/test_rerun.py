@@ -1,7 +1,7 @@
 """A run end to end on an invented tender: a DOCX and a PDF product sheet. The run asks for the list of what the tender
 asks first and builds the calculation from it. The AI gateway (ai_gateway/) is faked at its edge, so the tests spend
-nothing: urlopen answers with canned JSON. ESTIM_DATA points at a scratch folder without a manifest, so the runs also
-show the defaults: runs/ and .env come from there."""
+nothing: urlopen answers with canned JSON, and only to a request of the shape the AI gateway takes. ESTIM_DATA points
+at a scratch folder without a manifest, so the runs also show the defaults: runs/ and .env come from there."""
 import email.message
 import hashlib
 import io
@@ -19,6 +19,7 @@ from docx import Document
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from ai_gateway import serve  # noqa: E402
 from eval import scorecard  # noqa: E402
 from pipeline import read, run  # noqa: E402
 
@@ -134,6 +135,7 @@ def world(tmp_path, monkeypatch):
 
     def urlopen(req, timeout):
         assert req.full_url == URL
+        assert serve.unlike_reader(json.loads(req.data)) == ""
         parts = json.loads(req.data)["contents"][0]["parts"]
         step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in parts[-1]["text"])
         answer = answer(parts[-1]["text"]) if callable(answer) else answer

@@ -40,6 +40,35 @@ WORST = RATE * (PROMPT * PRICE["input"] + MOST * PRICE["output"]) / 1e6         
 BODY = {"contents": [{"role": "user", "parts": [{"text": "TENDER-TEXT-THAT-STAYS-WITH-THE-MODEL"}]}],
         "generationConfig": {"maxOutputTokens": MOST}}
 SMALL = BODY | {"generationConfig": {"maxOutputTokens": MOST // 10}}   # its worst case is a quarter of WORST
+TURN, SET = BODY["contents"], BODY["generationConfig"]
+FILE = {"mime_type": "application/pdf", "sha256": "0" * 64}
+# Bodies the reader never sends: each is refused with 400 before the AI gateway reads, holds, counts or asks anything
+UNLIKE_READER = [b"not json", b"[]", b"[" * 100_000, b"\xff", b'{"contents": [], "generationConfig": []}',
+                 b'{"contents": ' + json.dumps(TURN).encode() + b', "generationConfig": {"maxOutputTokens": 1e999}}',
+                 *(json.dumps(body).encode() for body in [
+                     *({"contents": TURN, "generationConfig": {"maxOutputTokens": n}}
+                       for n in (-10 ** 9, -1, 0, 0.5, float(MOST), str(MOST), True, None, serve.MAX_OUT + 1, 10 ** 9)),
+                     {"contents": TURN}, {"contents": TURN, "generationConfig": {}},
+                     {"contents": TURN, "generationConfig": []},
+                     {"contents": TURN, "generation_config": {"max_output_tokens": 8}},
+                     *({"contents": TURN, "generationConfig": SET, k: v} for k, v in (
+                         ("systemInstruction", {"parts": [{"text": "x"}]}),
+                         ("system_instruction", {"parts": [{"text": "x"}]}), ("tools", [{"googleSearch": {}}]),
+                         ("cachedContent", "projects/p/locations/eu/cachedContents/1"))),
+                     *({"contents": TURN, "generationConfig": SET | setting} for setting in (
+                         {"responseSchema": {"type": "OBJECT"}}, {"responseMimeType": 1},
+                         {"thinkingConfig": {"thinkingBudget": 100_000}}, {"thinkingConfig": "high"})),
+                     *({"contents": [{"role": "user", "parts": [part]}], "generationConfig": SET} for part in (
+                         {"fileData": {"mimeType": "application/pdf", "fileUri": "gs://another-bucket/x.pdf"}},
+                         {"fileData": {"mimeType": "application/pdf", "fileUri": "https://example.invalid/x.pdf"}},
+                         {"file_data": {"mime_type": "application/pdf", "file_uri": f"gs://b/{'0' * 64}"}},
+                         {"inline_data": {"mime_type": "application/pdf", "data": "JVBERi0="}},
+                         {"inline_data": FILE | {"data": "JVBERi0="}}, {"inline_data": FILE | {"sha256": "0" * 63}},
+                         {"inline_data": FILE | {"sha256": ["0"] * 64}}, {"text": "x", "inline_data": FILE},
+                         {"text": 1}, "x")),
+                     {"contents": TURN * 2, "generationConfig": SET},
+                     {"contents": [{"role": "model", "parts": [{"text": "x"}]}], "generationConfig": SET},
+                     {"contents": [{"role": "user", "parts": [{"text": "x"}], "x": 1}], "generationConfig": SET}])]
 TODAY = "projects/p/databases/ai-gateway/documents/days/2026-12-12"
 MONTH = "projects/p/databases/ai-gateway/documents/months/2026-12"
 LONGEST = timedelta(minutes=30)       # Cloud Run ends a request 30 minutes after it starts (golive.sh: --timeout 1800)
@@ -92,9 +121,14 @@ def gateway(day: float = 10.0, month: float = 100.0, step: float = 1.0, clock=No
     return serve.Gateway(settings(day, month, step), clock or Clock())
 
 
+def given(raw: bytes):
+    """A request's body as the AI gateway reads it: its bytes, or None when they are more than the route takes."""
+    return lambda most: raw if len(raw) <= most else None
+
+
 def ask(d: serve.Gateway, step: str = "krav", token: str = "caller-token", body: dict = BODY) -> serve.Reply:
     return d.handle("POST", f"/generate/{MODEL}", {"Authorization": f"Bearer {token}", "X-Run": "brf-test/r1",
-                                                   "X-Step": step}, json.dumps(body).encode())
+                                                   "X-Step": step}, given(json.dumps(body).encode()))
 
 
 # Google's answer when it refuses the AI gateway's account or its permission; 403 as it was on 13 Dec 2026 (billing),
@@ -122,7 +156,7 @@ def google_refuses(cloud: Cloud, monkeypatch) -> dict[str, int]:
 
 
 def owner(d: serve.Gateway, method: str, path: str, key: str = "owner-key") -> serve.Reply:
-    return d.handle(method, path, {"Cookie": f"gateway={key}"}, b"")
+    return d.handle(method, path, {"Cookie": f"gateway={key}"}, given(b""))
 
 
 def shown(raw: bytes) -> str:
@@ -185,7 +219,7 @@ def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep, files: dict | Non
             return cloud.urlopen(req, timeout)
         sent.append(req.get_header("X-step") or f"{req.get_method()} {req.full_url.removeprefix('https://ai-gateway.test')}")
         status, headers, out = d.handle(req.get_method(), req.full_url.removeprefix("https://ai-gateway.test"),
-                                        dict(req.header_items()), req.data)
+                                        dict(req.header_items()), given(req.data or b""))
         message = email.message.Message()
         for k, v in headers.items():
             message[k] = v
@@ -223,7 +257,7 @@ def naming(files: dict[str, Path], types: tuple[str, ...] = ()) -> dict:
 
 
 def file_route(d: serve.Gateway, method: str, name: str, raw: bytes = b"", token: str = "caller-token") -> serve.Reply:
-    return d.handle(method, f"/files/{name}", {"Authorization": f"Bearer {token}"}, raw)
+    return d.handle(method, f"/files/{name}", {"Authorization": f"Bearer {token}"}, given(raw))
 
 
 def side_by_side_posts(vertex: read.Vertex, body: dict, n: int) -> list:
@@ -609,15 +643,15 @@ def test_no_other_answer_of_google_tells_the_phone_of_its_account(cloud):
 
 
 def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud):
-    """The hold counts the request's own maxOutputTokens, and the model's largest answer when it names none."""
+    """The hold counts the request's own maxOutputTokens, from 1 up to the most the reader names."""
     seen = []
     answer = cloud.model
     cloud.model = lambda body: seen.append(kept(cloud)["held"]) or answer(body)
     d = gateway(day=100)
-    ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": 3 * MOST}})
-    ask(d, body={"contents": BODY["contents"]})
+    for n in (1, 3 * MOST, serve.MAX_OUT):
+        assert ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": n}})[0] == 200
     assert seen == pytest.approx([RATE * (PROMPT * PRICE["input"] + n * PRICE["output"]) / 1e6
-                                  for n in (3 * MOST, serve.MAX_OUT)])
+                                  for n in (1, 3 * MOST, serve.MAX_OUT)])
 
 
 def test_no_answer_from_google_keeps_the_hold_counted(cloud):
@@ -629,6 +663,50 @@ def test_no_answer_from_google_keeps_the_hold_counted(cloud):
     status, headers, _ = ask(gateway())
     assert status == 502 and "X-AI-Gateway" not in headers
     assert kept(cloud)["spent"] == pytest.approx(WORST) == pytest.approx(counted(cloud))
+
+
+def test_a_requests_line_names_the_run_and_step_its_headers_name_and_none_when_they_name_none(cloud):
+    d = gateway()
+    assert ask(d, step="krav")[0] == 200
+    assert d.handle("POST", f"/generate/{MODEL}", {"Authorization": "Bearer caller-token"},
+                    given(json.dumps(BODY).encode()))[0] == 200
+    assert {step: line["run"] for step, line in lines(cloud).items()} == {"krav": "brf-test/r1", "": ""}
+
+
+def test_held_is_never_below_zero_and_spent_never_falls_when_a_request_gets_no_answer_or_its_hold_lapses(
+        cloud, monkeypatch):
+    """After every write to the counts: a request Google does not answer, a request whose handler stops after its hold,
+    that hold's lapse, and each body the reader never sends, sent while Google does not answer and while the handler
+    stops. Today's and this month's held is never below 0 and their spent never falls."""
+    def silent(body):
+        raise TimeoutError
+
+    seen, handle, answer, clock = [], cloud.handle, cloud.model, Clock()
+
+    def watched(method, url, body):
+        out = handle(method, url, body)
+        seen.append([(kept(cloud, doc).get("held", 0.0), kept(cloud, doc).get("spent", 0.0)) for doc in (TODAY, MONTH)])
+        return out
+
+    monkeypatch.setattr(cloud, "handle", watched)
+    d = gateway(clock=clock)
+    for model in (silent, stops):
+        cloud.model = model
+        for raw in UNLIKE_READER:
+            assert d.handle("POST", f"/generate/{MODEL}", {"Authorization": "Bearer caller-token"},
+                            given(raw))[0] == 400
+    assert seen == []
+    cloud.model = silent
+    assert ask(d, step="silent")[0] == 502
+    dead_hold(cloud, d)
+    clock.at = NOON + LONGEST
+    cloud.model = answer
+    assert ask(d, step="after")[0] == 200
+    assert {step: line.get("lapsed") for step, line in lines(cloud).items()} == {"silent": None, "dead": True,
+                                                                                 "after": None}
+    for doc in (0, 1):
+        held, spent = [s[doc][0] for s in seen], [s[doc][1] for s in seen]
+        assert min(held) >= 0 and held[-1] == 0 and spent == sorted(spent) and spent[-1] > 0
 
 
 def test_a_price_that_starts_later_is_not_used_before_it_starts():
@@ -657,8 +735,10 @@ def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
     assert [ask(d, token="")[0], ask(d, token="owner-key")[0]] == [401, 401] and kept(cloud) == {}
     assert "AI gateway: Sign in" in shown(owner(d, "GET", "/", key="caller-token")[2])
     assert owner(d, "POST", "/pause", key="caller-token")[0] == 404 and ask(d)[0] == 200
-    _, wrong, _ = d.handle("POST", "/login", {}, b"key=caller-token")
-    _, right, _ = d.handle("POST", "/login", {}, b"key=owner-key")
+    _, wrong, _ = d.handle("POST", "/login", {}, given(b"key=caller-token"))
+    _, right, _ = d.handle("POST", "/login", {}, given(b"key=owner-key"))
+    for form in (b"", b"other=owner-key", b"key=owner-key&" + bytes(serve.FORM)):
+        assert d.handle("POST", "/login", {}, given(form))[:2] == (303, {"Location": "/"})
     assert "Set-Cookie" not in wrong and wrong["Location"] == right["Location"] == "/"
     assert right["Set-Cookie"].startswith("gateway=owner-key;")
     assert "HttpOnly" in right["Set-Cookie"] and "SameSite=Strict" in right["Set-Cookie"]
@@ -777,6 +857,7 @@ def test_a_name_that_is_not_a_sha256_is_refused_and_reaches_neither_the_bucket_n
     pieces = json.dumps({"pieces": [s, s]}).encode()
     assert [file_route(d, m, n, raw if m == "PUT" else pieces)[0] for n in names for m in ("GET", "PUT", "POST")] == [
         404] * 3 * len(names)
+    assert [file_route(d, "POST", s, json.dumps({"pieces": [n]}).encode())[0] for n in names] == [409] * len(names)
     named = [*names, f"{s}?alt=media", f"{s}&name=x"]
     assert [ask(d, body=naming({n: Path()}))[0] for n in named] == [400] * len(named)
     assert asked == [] and cloud.asked == [] and kept(cloud) == {}
@@ -809,26 +890,24 @@ def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_byt
 
 def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_inside(monkeypatch, tmp_path):
     """The fake model's tokens grow with what the request holds, as Vertex AI's do. A request that names its files
-    holds back and counts what the same request with the files' bytes inside does."""
+    holds back and counts what Vertex AI counts for the same request with the files' bytes inside."""
     files = tender(tmp_path, 3000, 5000)
     inside = {"contents": [{"role": "user", "parts": BODY["contents"][0]["parts"] + [
         {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(p.read_bytes()).decode()}}
         for p in files.values()]}], "generationConfig": BODY["generationConfig"]}
-
-    def asked(body: dict, handed: dict[str, Path]) -> tuple:
-        c, held = Cloud(), []
-        answer = c.model
-        c.model = lambda b: held.append(kept(c)["held"]) or answer(b)
-        monkeypatch.setattr(urllib.request, "urlopen", c.urlopen)
-        d = gateway(day=1e6, month=1e6)
-        for s, p in handed.items():
-            file_route(d, "PUT", s, p.read_bytes())
-        assert ask(d, body=body)[0] == 200
-        [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
-        return held, kept(c)["spent"], {k: line[k] for k in ("input", "cached", "answer", "thinking")}
-
-    by_name = asked(naming(files), files)
-    assert by_name == asked(inside, {}) and by_name[2]["input"] > 3000 * 4 // 3 // 4
+    c, held = Cloud(), []
+    answer = c.model
+    c.model = lambda b: held.append(kept(c)["held"]) or answer(b)
+    monkeypatch.setattr(urllib.request, "urlopen", c.urlopen)
+    d = gateway(day=1e6, month=1e6)
+    for s, p in files.items():
+        file_route(d, "PUT", s, p.read_bytes())
+    assert ask(d, body=naming(files))[0] == 200
+    [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
+    tokens, usd = serve.cost(PRICE, answer(inside)[1]["usageMetadata"])
+    assert held == [pytest.approx(RATE * (c.tokens(inside) * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
+    assert kept(c)["spent"] == pytest.approx(RATE * usd) and tokens["input"] > 3000 * 4 // 3 // 4
+    assert {k: line[k] for k in tokens} == tokens
 
 
 def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over_and_asks_again_once(
@@ -875,7 +954,15 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
     assert 4 * sum(sizes) / 3 >= 71.3 * 2 ** 20
     d, seen = gateway(day=1e6, month=1e6), []
     handle = d.handle
-    monkeypatch.setattr(d, "handle", lambda m, p, h, b: seen.append((m, p, len(b or b""))) or handle(m, p, h, b))
+
+    def watched(method, path, headers, body):
+        def read(most):
+            raw = body(most)
+            seen.append((method, path, len(raw or b"")))
+            return raw
+        return handle(method, path, headers, read)
+
+    monkeypatch.setattr(d, "handle", watched)
     reader(cloud, d, monkeypatch, PAUSE)
     read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "krav", [], read.LIST)
     asked = [n for m, path, n in seen if path.startswith("/generate/")]
@@ -1074,3 +1161,51 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
                                     caller | {"X-Run": "brf-test/r1", "X-Step": "posts-2"})
         assert (status, said) == (503, b"The AI gateway cannot count this request now. Try again later.")
     assert f"POST /generate/{MODEL}: StoreError: Firestore answered 500" in log[0]
+
+
+def test_a_request_the_reader_never_sends_is_refused_over_http_and_the_cloud_is_asked_nothing(cloud, monkeypatch):
+    """Each body the reader never sends, to the AI gateway started as the program it is: 400 with one sentence that
+    says what is wrong, and the AI gateway asks Firestore, Cloud Storage, Vertex AI and GitHub nothing, so nothing is
+    held, counted or told. Then a request of the reader's shape is answered."""
+    asked, refusal = [], cloud.refusal
+    monkeypatch.setattr(cloud, "refusal", lambda method, url, headers: asked.append(url) or refusal(method, url,
+                                                                                                    headers))
+    caller = {"Authorization": "Bearer caller-token", "X-Run": "brf-test/r1", "X-Step": "krav"}
+    with program(cloud, settings()) as (port, _):
+        for raw in UNLIKE_READER:
+            status, headers, said = over_http(port, "POST", f"/generate/{MODEL}", raw, caller)
+            assert (status, headers["Content-Type"]) == (400, "text/plain; charset=utf-8"), raw[:100]
+            assert said.endswith(b".") and b". " not in said, said
+        assert asked == [] and cloud.docs == {} and cloud.asked == [] and cloud.told == []
+        assert over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(), caller)[0] == 200
+
+
+def declared(port: int, method: str, path: str, length: str, headers: dict | None = None) -> int:
+    """The status the program answers within a second to a request that declares a body of Content-Length length and
+    sends none of it."""
+    head = "".join(f"{k}: {v}\r\n" for k, v in ({"Content-Length": length} | (headers or {})).items())
+    with socket.create_connection(("127.0.0.1", port), timeout=1) as s:
+        s.sendall(f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{head}\r\n".encode())
+        return int(s.recv(100).split(b" ", 2)[1])
+
+
+def test_the_token_is_checked_before_the_body_is_read_and_no_body_longer_than_its_route_takes_is_read(cloud):
+    """A request that declares a body and sends none of it is answered at once, since the AI gateway reads no body
+    before it needs it: 401 on a caller's route without the token, 413 with the token for a body longer than the route
+    takes, 400 for a Content-Length that is not a length, and no sign-in for a form longer than a key. A file piece as
+    large as the reader's is taken whole."""
+    caller = {"Authorization": "Bearer caller-token"}
+    piece = bytes(read.PIECE)
+    d = gateway()
+    assert [d.handle("POST", f"/generate/{MODEL}", caller, given(bytes(serve.ASKED + 1)))[0],
+            d.handle("PUT", f"/files/{sha(b'')}", caller, given(bytes(read.PIECE + 1)))[0],
+            d.handle("POST", f"/generate/{MODEL}", caller, given(bytes(serve.ASKED)))[0]] == [413, 413, 400]
+    with program(cloud, settings()) as (port, _):
+        assert [declared(port, "POST", f"/generate/{MODEL}", str(2 ** 20)),
+                declared(port, "PUT", f"/files/{sha(b'')}", str(2 ** 20))] == [401, 401]
+        assert [declared(port, "POST", f"/generate/{MODEL}", str(serve.ASKED + 1), caller),
+                declared(port, "PUT", f"/files/{sha(b'')}", str(read.PIECE + 1), caller)] == [413, 413]
+        assert [declared(port, "POST", f"/generate/{MODEL}", n) for n in ("-1", "abc", "1.5", "0x10")] == [400] * 4
+        assert declared(port, "POST", "/login", str(2 ** 20)) == 303
+        assert over_http(port, "PUT", f"/files/{sha(piece)}", piece, caller)[0] == 201
+    assert list(cloud.objects) == [f"b/{sha(piece)}"] and cloud.docs == {}

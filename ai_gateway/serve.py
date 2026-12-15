@@ -14,7 +14,9 @@ A request names each file of the tender by the sha256 of its bytes. The caller h
 /files/<sha256>; the AI gateway keeps it in the bucket FILES_BUCKET only under the sha256 of its bytes, and puts it in
 each request as a Cloud Storage reference. The bucket deletes each file 7 days after it was put there.
 
-Callers hold AI_GATEWAY_TOKEN. The page at / shows the counts to the owner, who signs in with PAGE_KEY."""
+A request of any other shape than the one pipeline/read.py sends is refused with 400 before anything is held, counted
+or asked. Callers hold AI_GATEWAY_TOKEN, checked before a body is read. The page at / shows the counts to the owner, who
+signs in with PAGE_KEY."""
 import hashlib
 import hmac
 import html
@@ -37,7 +39,11 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count are the owner's
-MAX_OUT = 65536                         # the answer's token limit when a request names none
+MAX_OUT = 65536                         # the most answer tokens a request may name: the reader's (pipeline/read.py)
+ASKED = 4 * 2 ** 20                     # bytes a model request may carry: over ten times the largest of the 485
+                                        # requests the reader had sent by 15 Dec 2026 (377 kB)
+PIECE = 16 * 2 ** 20                    # bytes a file request may carry: the reader's pieces (pipeline/read.py)
+FORM = 2 ** 12                          # bytes the sign-in form may carry
 TOLD_AT = 0.8                           # the share of the day's limit at which the owner's phone is told
 WAIT = 30                               # seconds a request that fits waits while requests under way hold the rest
 LAPSE = 1800                            # seconds from a request's start after which its hold lapses: Cloud Run has
@@ -220,8 +226,47 @@ class Bucket:
         return f"gs://{self.name}/{sha}"
 
 
-def is_sha(name: str) -> bool:
-    return len(name) == 64 and set(name) <= set("0123456789abcdef")
+def is_sha(name: object) -> bool:
+    return isinstance(name, str) and len(name) == 64 and set(name) <= set("0123456789abcdef")
+
+
+def unlike_reader(req: Any) -> str:
+    """What sets req apart from a request pipeline/read.py sends, in one sentence, or "" when nothing does. The reader
+    sends one turn of the user whose parts are texts and files named by sha256, and generationConfig with
+    maxOutputTokens, responseMimeType and thinkingConfig.thinkingLevel. The AI gateway counts and asks only such a
+    request, so no part or setting reaches the model that the count leaves out."""
+    if not (isinstance(req, dict) and req.keys() == {"contents", "generationConfig"}):
+        return "A request holds contents and generationConfig, and nothing else."
+    turns, gen = req["contents"], req["generationConfig"]
+    if not (isinstance(turns, list) and len(turns) == 1 and isinstance(turns[0], dict)
+            and turns[0].keys() == {"role", "parts"} and turns[0]["role"] == "user"
+            and isinstance(turns[0]["parts"], list)):
+        return 'contents is one turn of the user, [{"role": "user", "parts": [...]}].'
+    if n := next((n for n, part in enumerate(turns[0]["parts"], 1) if not is_part(part)), 0):
+        return (f'Part {n} is neither {{"text": <text>}} nor {{"inline_data": {{"mime_type": <type>, "sha256": <the '
+                "sha256 of the file's bytes, 64 lowercase hex digits>}}}}.")
+    think = gen.get("thinkingConfig", {}) if isinstance(gen, dict) else None
+    if not (isinstance(gen, dict) and "maxOutputTokens" in gen
+            and gen.keys() <= {"maxOutputTokens", "responseMimeType", "thinkingConfig"}
+            and isinstance(gen.get("responseMimeType", ""), str)
+            and isinstance(think, dict) and think.keys() <= {"thinkingLevel"}
+            and isinstance(think.get("thinkingLevel", ""), str)):
+        return ("generationConfig holds maxOutputTokens, may hold responseMimeType and thinkingConfig with "
+                "thinkingLevel, and holds nothing else.")
+    if type(most := gen["maxOutputTokens"]) is not int or not 1 <= most <= MAX_OUT:
+        return f"maxOutputTokens is a whole number from 1 to {MAX_OUT}."
+    return ""
+
+
+def is_part(part: Any) -> bool:
+    """A part the reader sends: a text, or a file named by the sha256 of its bytes."""
+    if not (isinstance(part, dict) and len(part) == 1):
+        return False
+    if "text" in part:
+        return isinstance(part["text"], str)
+    ref = part.get("inline_data")
+    return (isinstance(ref, dict) and ref.keys() == {"mime_type", "sha256"} and isinstance(ref["mime_type"], str)
+            and is_sha(ref["sha256"]))
 
 
 def missing(shas: list[str]) -> Reply:
@@ -281,22 +326,25 @@ class Gateway:
         return {"day": self.day + (self.step if raised else 0.0), "month": self.month}
 
     def generate(self, model: str, body: bytes, run: str, step: str) -> Reply:
-        """Holds back the worst cost, asks Vertex AI, counts the real cost and returns its answer unchanged."""
+        """Holds back the worst cost, asks Vertex AI, counts the real cost and returns its answer unchanged. A request
+        the reader would not send is refused before anything is held, counted or asked."""
         now = self.clock()
         p = price(self.prices, model, now.astimezone(ZONE).date().isoformat())
         if p is None:
             return text(400, f"The AI gateway has no price for the model {model}, so it cannot count it.")
+        try:
+            req = json.loads(body)
+        except (ValueError, RecursionError):
+            return text(400, "A request is a JSON object.")
+        if why := unlike_reader(req):
+            return text(400, why)
         day, month = self.periods(now)
         line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "run": run[:200],
                 "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "kr": 0.0}
         if self.store.read(CONTROL).get("paused"):
             return self.refuse("paused", line)
-        req = json.loads(body)
-        files = [part for c in req.get("contents") or [] for part in c.get("parts") or []
-                 if "sha256" in (part.get("inline_data") or {})]
+        files = [part for part in req["contents"][0]["parts"] if "inline_data" in part]
         named = list(dict.fromkeys(part["inline_data"]["sha256"] for part in files))
-        if not all(map(is_sha, named)):
-            return text(400, "A request names each file by the sha256 of its bytes, 64 lowercase hex digits.")
         if lacking := [sha for sha in named if not self.bucket.has(sha)]:
             return missing(lacking)
         for part in files:
@@ -304,13 +352,12 @@ class Gateway:
             part["fileData"] = {"mimeType": ref["mime_type"], "fileUri": self.bucket.uri(ref["sha256"])}
         body = json.dumps(req).encode()
         google = {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
-        counted = {k: req[k] for k in ("contents", "systemInstruction", "tools") if k in req}
-        status, kind, got = http("POST", f"{self.vertex}/{model}:countTokens", json.dumps(counted).encode(), google,
-                                 120)
+        status, kind, got = http("POST", f"{self.vertex}/{model}:countTokens",
+                                 json.dumps({"contents": req["contents"]}).encode(), google, 120)
         if status != 200:
             self.refused_by_google(day, line["at"], status)
             return status, {"Content-Type": kind}, got
-        most = int((req.get("generationConfig") or {}).get("maxOutputTokens") or MAX_OUT)
+        most = req["generationConfig"]["maxOutputTokens"]
         worst = self.rate * (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
         self.lapse(now)
         name = uuid.uuid4().hex
@@ -369,7 +416,7 @@ class Gateway:
             return text(400, 'POST /files/<sha256> takes {"pieces": [sha256, ...]}.')
         whole = hashlib.sha256()
         for piece in pieces:
-            raw = self.bucket.read(piece) if isinstance(piece, str) and is_sha(piece) else None
+            raw = self.bucket.read(piece) if is_sha(piece) else None
             if raw is None:
                 return missing([str(piece)])
             whole.update(raw)
@@ -466,20 +513,24 @@ class Gateway:
                 + toggle + raise_form
                 + f"<p class=small>{now.astimezone(ZONE):%Y-%m-%d %H:%M}</p>")
 
-    def handle(self, method: str, path: str, headers: Mapping[str, str], body: bytes) -> Reply:
+    def handle(self, method: str, path: str, headers: Mapping[str, str], body: Callable[[int], bytes | None]) -> Reply:
         """Every route. Callers present AI_GATEWAY_TOKEN as a bearer token; the page takes the cookie set by signing in
-        with PAGE_KEY."""
+        with PAGE_KEY. body(most) reads the request's body, or gives None when it is longer than most bytes: a caller's
+        is read only once its token is checked."""
         h = {k.lower(): v for k, v in headers.items()}
         path = urllib.parse.urlsplit(path).path
         if path.startswith(("/generate/", "/files/")):
             if not hmac.compare_digest(h.get("authorization", "").encode(), f"Bearer {self.caller}".encode()):
                 return text(401, "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token.")
+            most = ASKED if path.startswith("/generate/") else PIECE
+            if (raw := body(most)) is None:
+                return text(413, f"The AI gateway takes at most {most} bytes in one request here.")
             if method == "POST" and path.startswith("/generate/"):
-                return self.generate(path.removeprefix("/generate/"), body, h.get("x-run", ""), h.get("x-step", ""))
+                return self.generate(path.removeprefix("/generate/"), raw, h.get("x-run", ""), h.get("x-step", ""))
             if method in ("GET", "PUT", "POST") and path.startswith("/files/"):
-                return self.files(method, path.removeprefix("/files/"), body)
+                return self.files(method, path.removeprefix("/files/"), raw)
         if method == "POST" and path == "/login":
-            given = urllib.parse.parse_qs(body.decode()).get("key", [""])[0]
+            given = urllib.parse.parse_qs((body(FORM) or b"").decode()).get("key", [""])[0]
             if not hmac.compare_digest(given.encode(), self.key.encode()):
                 return 303, {"Location": "/"}, b""
             return 303, {"Location": "/", "Set-Cookie": f"gateway={urllib.parse.quote(self.key)}; Path=/; "
@@ -516,9 +567,14 @@ def main() -> None:
 
     class Handler(BaseHTTPRequestHandler):
         def answer(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            length = self.headers.get("Content-Length") or "0"
             try:
-                status, headers, out = gateway.handle(self.command, self.path, dict(self.headers.items()), body)
+                if not length.isdecimal():
+                    status, headers, out = text(400, "Content-Length is the length of the body, a whole number.")
+                else:
+                    status, headers, out = gateway.handle(
+                        self.command, self.path, dict(self.headers.items()),
+                        lambda most: self.rfile.read(int(length)) if int(length) <= most else None)
             except (StoreError, OSError, ValueError, KeyError) as e:
                 print(f"{self.command} {urllib.parse.urlsplit(self.path).path}: {type(e).__name__}: {e}",
                       file=sys.stderr, flush=True)

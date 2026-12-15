@@ -120,7 +120,9 @@ def _place(ref, lines):
 
 def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
     """Keep each ref under refs, qtyRefs, src or guide that resolves (moved to the page it resolves on) and list it in
-    cited as (kind, doc, page, quote); drop the rest. A src or guide of null is no ref: it goes without a note."""
+    cited as (kind, doc, page, quote); drop the rest. A src or guide of null is no ref: it goes without a note. A kept
+    ref loses the label the model wrote on it, so the app names it by its document and page, never by the reading's
+    code."""
     if isinstance(node, list):
         for x in node:
             verify_refs(x, lines, tally, dropped, cited, kind, item)
@@ -138,6 +140,7 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
         page, ref["q"] = found
         tally["verified" if page == ref.get("p") else "moved"] += 1
         ref["p"] = page
+        ref.pop("label", None)
         cited.append((kind, ref["d"], page, ref["q"]))
         return True
 

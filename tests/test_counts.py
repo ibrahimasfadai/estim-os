@@ -230,6 +230,7 @@ GUIDED = [
      "refs": [ref("D2", 1, "LB")], "posts": ["1.7"], "guide": GUIDE},
     {"what": "Skyltar på bladet", "n": 1, "refs": [ref("D2", 1, "SK")], "posts": ["1.8"],
      "guide": ref("D2", 1, "Plan 1")},
+    {"what": "Rum enligt planen", "n": None, "refs": [ref("D2", 1, "LB")], "posts": ["1.3"], "guide": GUIDE},
 ]
 
 
@@ -252,6 +253,7 @@ def guided():
     pytest.param("Uttag", None, id="a count that quotes no drawing page"),
     pytest.param("Laddboxar per plats", None, id="a count a line states, with no drawing"),
     pytest.param("Laddboxar angivna och räknade", None, id="a count a line states, also counted on a drawing"),
+    pytest.param("Rum enligt planen", None, id="a count without a number"),
 ])
 def test_a_count_from_a_drawing_the_tender_calls_a_guide_is_a_minimum(guided, what, guide):
     bundle, _, minimums = guided

@@ -184,8 +184,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    post's row. A product at `R` becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of
    the reading's own tables at `R` that prints a number, stay `R` only when code's count of the labels their own refs
    name is the product's quantity or one of the row's numbers. `B` is left alone. The hours are counted after. A count
-   taken from a drawing, one that quotes a drawing page and whose `src` did not check, is a minimum when its `guide`
-   checked, and so is each post it names; its mark stays. On the school the frame description says the plans are a
+   taken from a drawing, one with a number that quotes a drawing page and whose `src` did not check, is a minimum when
+   its `guide` checked, and so is each post it names; its mark stays. On the school the frame description says the plans are a
    guide and the contractor places the sensors, and the sensor counts read as counted. The app shows such a count and
    post as `minst`, and a click shows the tender's line. Nothing here fails a run.
 ## Run folder

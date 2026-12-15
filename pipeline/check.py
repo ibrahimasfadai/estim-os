@@ -395,10 +395,11 @@ def count_table(rows, nrs, index, dup, overlap):
     another number, it is the reading's own (A) and shows code's number beside its own. Otherwise it is stated (B) when
     src, the line the reading says states it in digits or in words, checked, and counted (R) when code gets its number.
     Every other count is A: on a tender with an AF the reading listed 10 risers, as counted, where the sketch prints 11.
-    A count keeps the posts that exist. A count taken from a drawing, one that quotes a drawing page and that no line
-    states, is a minimum when guide, the line where the tender says that drawing is only a guide, checked, and so is
-    each post it names: on the school the frame description says the plans are a guide and the contractor places the
-    sensors, and the sensor counts read as counted. The minimums are {"counts": {row id: guide}, "posts": {post nr:
+    A count keeps the posts that exist. A count taken from a drawing, one with a number that quotes a drawing page and
+    that no line states, is a minimum when guide, the line where the tender says that drawing is only a guide, checked,
+    and so is each post it names: on the school the frame description says the plans are a guide and the contractor
+    places the sensors, and the sensor counts read as counted. A count without a number is none: on the school a list of
+    rooms quoted a plan and named an hours post. The minimums are {"counts": {row id: guide}, "posts": {post nr:
     [guide, ...]}}, b/minimums.json; the mark stays. Run it after the refs are checked."""
     out, marks, least = [], {"B": 0, "R": 0, "A": 0, "SM": 0}, {"counts": {}, "posts": {}}
     for r in rows:
@@ -418,7 +419,7 @@ def count_table(rows, nrs, index, dup, overlap):
                  "how": str(r.get("how") or "").strip()}
         out.append({"id": f"n{len(out) + 1}", "cells": cells, "lvl": lvl, "refs": refs,
                     **({"posts": posts} if posts else {})})
-        if isinstance(guide := r.get("guide"), dict) and sheets and not src:
+        if isinstance(guide := r.get("guide"), dict) and sheets and not src and n is not None:
             least["counts"][out[-1]["id"]] = guide
             for nr in posts:
                 if guide not in (held := least["posts"].setdefault(nr, [])):

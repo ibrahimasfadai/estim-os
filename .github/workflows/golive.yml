@@ -48,6 +48,7 @@ jobs:
     environment: golive
     permissions:
       contents: read
+      actions: read    # how the repository's runs name themselves to Google, which golive.sh asks GitHub
       id-token: write    # GitHub's token for this job, which Google trades for estim-golive's
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
@@ -62,6 +63,7 @@ jobs:
       - run: deploy/golive-run.sh
         env:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          GH_TOKEN: ${{ github.token }}    # GitHub's API answers a runner's address 60 calls an hour without it
           DEPLOY_PROJECT: ${{ secrets.DEPLOY_PROJECT }}
           PROBE_HOST: ${{ secrets.PROBE_HOST }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}

@@ -34,6 +34,8 @@ account   the account gcloud is signed in as, or null for none; a log-in with a 
           is refused
 reading   true while a reading runs on the machine, so deploy/machine.sh there exits 75 (optional)
 logging   an error every write to Cloud Logging fails with (optional)
+limited   a token of GitHub's: its API then answers only a call with it, as it does an address over its limit for
+          calls without one (optional)
 watch     Cloud Monitoring: {"checks": [uptime check], "channels": [notification channel], "policies": [alerting
           policy]}, each as gcloud's flags or the policy's JSON gave it, with the name Google gives it"""
 import json
@@ -81,10 +83,13 @@ IAP = "https://iap.googleapis.com/v1/projects/{number}/iap_tunnel/zones/{zone}/i
 OWNER = 581204    # the id GitHub gives the owner example
 
 
-def github(url: str, project: dict) -> int:
-    """curl -fsSL to GitHub's API for the repository: its id and name, and the subject its runs' tokens carry, as
-    GitHub gives them."""
+def github(url: str, project: dict, sent: dict[str, str]) -> int:
+    """curl -fsSL to GitHub's API for the repository, the headers on stdin if any: its id and name, and the subject its
+    runs' tokens carry, as GitHub gives them."""
     repository = "https://api.github.com/repos/example/estim-os"
+    if project.get("limited") and sent.get("Authorization") != f"Bearer {project['limited']}":
+        print("curl: (22) The requested URL returned error: 403", file=sys.stderr)
+        return 22
     if url not in (repository, f"{repository}/actions/oidc/customization/sub") or project["github"] is None:
         print("curl: (22) The requested URL returned error: 404", file=sys.stderr)
         return 22
@@ -110,7 +115,7 @@ def tunnel(project: dict, zone: str, method: str, body: str) -> dict | None:
 
 def curl(args: list[str], project: dict, path: Path) -> int:
     """curl -X <method> -H @- <url> [--data-binary <body>] to Admin v2 of Identity Platform or to IAP, the headers on
-    stdin; or curl -fsSL <url> to GitHub's API."""
+    stdin; or curl -fsSL [-H @-] <url> to GitHub's API."""
     method, url, body, headers = "GET", "", None, ""
     words = iter(args)
     for w in words:
@@ -122,10 +127,10 @@ def curl(args: list[str], project: dict, path: Path) -> int:
             body = next(words)
         elif not w.startswith("-"):
             url = w
+    sent = dict(line.split(": ", 1) for line in sys.stdin.read().splitlines() if line) if headers == "@-" else {}
     if url.startswith("https://api.github.com/"):
-        return github(url, project)
+        return github(url, project, sent)
     assert headers == "@-", "the headers come on stdin"
-    sent = dict(line.split(": ", 1) for line in sys.stdin.read().splitlines() if line)
     if sent.get("Authorization") != f"Bearer {project['access']}":
         return refused(401, "Request is missing required authentication credential.")
     if sent.get("X-Goog-User-Project") != ID:

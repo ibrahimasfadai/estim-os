@@ -107,7 +107,7 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # code with a token that only reads and no secret. golive runs on main and by hand only, one at a time with none
 # stopped halfway; its first job only reads the environment's rules, and its second waits in the environment golive,
 # takes what is private only from Actions secrets, and passes deploy/golive-run.sh nothing but the credentials, the
-# project, the host and whom the outside check mails.
+# run's token, which only reads, the project, the host and whom the outside check mails.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -250,6 +250,7 @@ jobs:
     environment: golive
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -264,6 +265,7 @@ jobs:
       - run: deploy/golive-run.sh
         env:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          GH_TOKEN: ${{ github.token }}
           DEPLOY_PROJECT: ${{ secrets.DEPLOY_PROJECT }}
           PROBE_HOST: ${{ secrets.PROBE_HOST }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}

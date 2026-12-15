@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs deploy/golive.sh from GitHub as the account estim-golive (README, Deploy), as .github/workflows/golive.yml does
 # once the owner has approved its run: in a checkout of main's newest commit, with the account's credentials file in
-# $CREDENTIALS, the project in $DEPLOY_PROJECT, the host in $PROBE_HOST and whom the outside check mails in $ALERT_EMAIL.
+# $CREDENTIALS, the run's token for GitHub's API in $GH_TOKEN, the project in $DEPLOY_PROJECT, the host in $PROBE_HOST
+# and whom the outside check mails in $ALERT_EMAIL.
 #
 # Its log is public. golive.sh names the project, the zone, the address, the accounts and the email, so nothing it says
 # is shown here: all of it goes to the project's own Cloud Logging, the log golive, which those who may see the project

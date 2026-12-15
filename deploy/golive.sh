@@ -52,6 +52,15 @@ hushed() {
   said=$("$@" 2>&1) || { echo "$said" >&2; return 1; }
 }
 has() { [ -z "$PRINT" ] && "$@" >/dev/null 2>&1; }    # with --print nothing exists
+# GitHub's API for the repository, with the token of the run of GitHub Actions it is in, on stdin, where there is one:
+# GitHub answers an address 60 calls an hour without one, and a runner shares its address.
+repository() {
+  if [ -n "${GH_TOKEN:-}" ]; then
+    printf 'Authorization: Bearer %s\n' "$GH_TOKEN" | curl -fsSL -H @- "https://api.github.com/repos/$GITHUB$1"
+  else
+    curl -fsSL "https://api.github.com/repos/$GITHUB$1"
+  fi
+}
 
 if [ -n "$PRINT" ]; then
   PROJECT=${GOOGLE_CLOUD_PROJECT:-PROJECT} REPO=REPOSITORY GATEWAY=AI_GATEWAY_URL
@@ -67,7 +76,7 @@ else
   GITHUB=${GITHUB%.git}
   # The id stays when the repository is renamed or moves to another owner; its name does not. The name as GitHub spells
   # it is the one in its runs' tokens.
-  REPO_ID=$(curl -fsSL "https://api.github.com/repos/$GITHUB" |
+  REPO_ID=$(repository "" |
     python3 -c 'import json, sys; r = json.load(sys.stdin); print(r["id"], r["full_name"])') ||
     die "GitHub gives no id of $GITHUB"
   NAME=${REPO_ID#* } REPO_ID=${REPO_ID%% *}
@@ -75,7 +84,7 @@ else
   [[ $NAME =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "GitHub gives no name of $GITHUB: $NAME"
   # How a run of the repository names itself to Google, the subject of its token: GitHub's default form, which this
   # repository's runs have in its newer spelling with the owner's and the repository's ids.
-  SUBJECT=$(curl -fsSL "https://api.github.com/repos/$GITHUB/actions/oidc/customization/sub" |
+  SUBJECT=$(repository /actions/oidc/customization/sub |
     python3 -c 'import json, sys; s = json.load(sys.stdin); print(s["sub_claim_prefix"] if s["use_default"] else "")') ||
     die "GitHub does not say how the runs of $GITHUB name themselves"
   [[ $SUBJECT =~ ^repo:[^:]+$ ]] || die "the runs of $GITHUB name themselves otherwise than by GitHub's default: $SUBJECT"

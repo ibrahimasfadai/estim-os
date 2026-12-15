@@ -982,8 +982,10 @@ def test_a_run_for_a_commit_main_has_moved_past_changes_nothing(shipping):
 MARK = "secret-project-4471"
 HOST_MARK = "estim-4471.example.se"
 EMAIL_MARK = "alerts-4471@example.com"
-PRIVATE = [MARK, "880011223344", *ZONES, "203.0.113.5", HOST_MARK, EMAIL_MARK, TOKEN, KEY, ACCESS, BROWSER]
-SECRETS = NEW | {"number": "880011223344", "account": f"estim-golive@{MARK}.iam.gserviceaccount.com"}
+RUN_TOKEN = "the-runs-token"    # GitHub's token of the run, which its API asks of a runner's address
+PRIVATE = [MARK, "880011223344", *ZONES, "203.0.113.5", HOST_MARK, EMAIL_MARK, TOKEN, KEY, ACCESS, BROWSER, RUN_TOKEN]
+SECRETS = NEW | {"number": "880011223344", "account": f"estim-golive@{MARK}.iam.gserviceaccount.com",
+                 "limited": RUN_TOKEN}
 # The credentials file google-github-actions/auth writes, in its shape.
 CREDENTIALS = json.dumps({
     "type": "external_account", "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
@@ -1008,7 +1010,7 @@ def from_github(clone: tuple[Path, Path], here: Path, project: dict,
     (here / "gha-creds-1.json").write_text(CREDENTIALS)
     env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(here), "STANDIN": str(here), "STANDIN_PROJECT": MARK,
            "CREDENTIALS": str(here / "gha-creds-1.json"), "DEPLOY_PROJECT": MARK, "PROBE_HOST": HOST_MARK,
-           "ALERT_EMAIL": EMAIL_MARK, "GITHUB_RUN_ID": "4242", **settings}
+           "ALERT_EMAIL": EMAIL_MARK, "GITHUB_RUN_ID": "4242", "GH_TOKEN": RUN_TOKEN, **settings}
     run = subprocess.run([*SHELL, step], cwd=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
     noted = here / "calls.jsonl"
     calls = [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
@@ -1040,6 +1042,8 @@ STOPPED = ("golive.sh stopped in step 9 of 12 (exit 1). The steps before it are 
 READING = ("a reading runs on the server, so golive.sh's last step changed nothing there and the server runs as it "
            "did; its steps in Google are done. Run this workflow again once the reading has ended. What it said is in "
            "Cloud Logging of the project, the log golive.")
+NO_ANSWER = ("golive.sh stopped before its first step (exit 1). The steps before it are done and stay, and a run again "
+             "changes nothing that is right. What it said is in Cloud Logging of the project, the log golive.")
 UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs on the server. Cloud Logging did not "
         "take what it said, so that is lost; run it again to see it.")
 
@@ -1048,6 +1052,7 @@ UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs
     (SECRETS | {"refuse": f"ERROR: (gcloud.compute.instances.create) Quota 'CPUS' exceeded in projects/{MARK}"}, {},
      STOPPED, True),
     (SECRETS | {"reading": True}, {}, READING, True),
+    (SECRETS, {"GH_TOKEN": ""}, NO_ANSWER, True),
     (SECRETS | {"logging": f"ERROR: (gcloud.logging.write) PERMISSION_DENIED on projects/{MARK}"}, {}, UNKEPT, True),
     (SECRETS, {"ALERT_EMAIL": ""}, "the Actions secret ALERT_EMAIL is empty or not set, so nothing ran", False),
     (SECRETS, {"PROBE_HOST": ""}, "the Actions secret PROBE_HOST is empty or not set, so nothing ran", False),
@@ -1056,8 +1061,8 @@ UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs
      "again: Actions, golive, Run workflow.", False),
     (SECRETS, {"CREDENTIALS": "/nonexistent/gha-creds-1.json"},
      "gcloud did not take the account's credentials, so nothing ran", False),
-], ids=["a-step-fails", "a-reading-runs", "no-log", "no-alert-email", "no-host", "no-project", "main-moved-on",
-        "no-credentials"])
+], ids=["a-step-fails", "a-reading-runs", "no-token-for-githubs-api", "no-log", "no-alert-email", "no-host",
+        "no-project", "main-moved-on", "no-credentials"])
 def test_a_run_from_github_that_does_not_end_is_red_and_says_why_in_one_line_with_nothing_private(
         clone, tmp_path, start, settings, said, ran):
     run, calls, project = from_github(clone, tmp_path / "run", start, **settings)

@@ -237,23 +237,24 @@ gh api -X POST repos/<owner>/estim-os/environments/golive/deployment-branch-poli
 
 Its second job runs `deploy/golive-run.sh` as the account `estim-golive`, which Google gives only to a job of this
 repository, by its id, on `main`, of `golive.yml` on `main`, started by hand, in the environment `golive`: the condition
-on the provider `golive`, in a pool of its own, and a grant to the one subject such a job has. A push, a pull request,
-a fork, another workflow or branch, or a job outside the environment gets nothing, and the deploy account's runs reach
+on the provider `golive`, in a pool of its own, and a grant to the one subject such a job has. A push, a pull request, a
+fork, another workflow or branch, or a job outside the environment gets nothing, and the deploy account's runs reach
 nothing in that pool. `estim-golive` may do all that the script does, and as that includes granting roles on the
 project, it may give itself any other: it is an owner of the project in all but the name. It is not Owner itself, which
-Google grants only in its console to a project that is in no organization. The owner's approval is what holds it. A
-run that reaches a step whose role it lacks stops there, red, and says the step; what the steps before it made stays,
-and a run again changes nothing that is right. Add the role to `RUNNER_ROLES` in `deploy/golive.sh`: the next run grants
-it in step 2, before the step that needs it, but Google takes typically 2 minutes and at times 7 or more to apply a
-grant, so that run may stop at the same step once more. The run's log is public and the script names the project, the
-zone, the address, the accounts and the email, so `golive-run.sh` shows none of it. All the script says goes to the
-project's Cloud Logging, the log `golive` (Logs Explorer, `logName="projects/<project>/logs/golive"`), which only those
-who may see the project read, and the run's log says one line of its own. It reads the Actions secrets `DEPLOY_PROJECT`
-and `PROBE_HOST`, and in the environment `GOLIVE_PROVIDER`, `GOLIVE_ACCOUNT` and `ALERT_EMAIL`, and stops at once,
-having changed nothing, when one is empty. A run approved after `main` moved on changes nothing and says to start it
+Google grants only in its console to a project that is in no organization. The owner's approval is what holds it. A run
+that reaches a step whose role it lacks stops there, red, and says the step; what the steps before it made stays, and a
+run again changes nothing that is right. Add the role to `RUNNER_ROLES` in `deploy/golive.sh`: the next run grants it in
+step 2, before the step that needs it, but Google takes typically 2 minutes and at times 7 or more to apply a grant, so
+that run may stop at the same step once more. The run's log is public and the script names the project, the zone, the
+address, the accounts and the email, so `golive-run.sh` shows none of it. All the script says goes to the project's
+Cloud Logging, the log `golive` (Logs Explorer, `logName="projects/<project>/logs/golive"`), which only those who may
+see the project read, and the run's log says one line of its own. It reads the Actions secrets `DEPLOY_PROJECT` and
+`PROBE_HOST`, and in the environment `GOLIVE_PROVIDER`, `GOLIVE_ACCOUNT` and `ALERT_EMAIL`, and stops at once, having
+changed nothing, when one is empty. It asks GitHub's API with the run's own token, which only reads, as GitHub answers a
+runner's address 60 calls an hour without one. A run approved after `main` moved on changes nothing and says to start it
 again, as the script puts its commit on the server. While a reading runs, its last step changes nothing on the server
-and the run is red; its steps in Google are done, so start it again once the reading has ended. One runs at a time.
-Like a run in Cloud Shell, it does not wait for a deploy that runs at the same time.
+and the run is red; its steps in Google are done, so start it again once the reading has ended. One runs at a time. Like
+a run in Cloud Shell, it does not wait for a deploy that runs at the same time.
 
 The machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give. When
 Google answers that a zone has none (`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the blank disk it made

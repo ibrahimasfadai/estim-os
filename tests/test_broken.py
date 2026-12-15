@@ -34,7 +34,9 @@ def rezipped(raw: bytes, edits: dict) -> bytes:
 
 def workbook(edits: dict) -> bytes:
     wb = openpyxl.Workbook()
-    wb.active["A1"] = "Kabel"
+    ws = wb.active
+    assert ws is not None
+    ws["A1"] = "Kabel"
     buf = io.BytesIO()
     wb.save(buf)
     return rezipped(buf.getvalue(), edits)
@@ -117,7 +119,7 @@ def read(tmp_path: Path, files: dict[str, bytes]) -> list[tuple]:
 
 def test_a_tender_with_a_broken_workbook_and_a_zip_with_a_broken_file_is_read_with_the_two_listed_as_unread(tmp_path):
     zip_ = changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD}, "Lista.csv")
-    assert read(tmp_path, {"Beskrivning.csv": GOOD, "Bilagor.zip": zip_,
+    assert read(tmp_path, {"Beskrivning.csv": b"Artikel;Antal\nDosa;3\n", "Bilagor.zip": zip_,
                            "Mängd.xlsx": workbook({"xl/worksheets/sheet1.xml": mismatched})}) == [
         ("Beskrivning.csv", "csv", None), ("Bilagor.zip/Plan.csv", "csv", None),
         ("Bilagor.zip/Lista.csv", "unread", "broken"), ("Mängd.xlsx", "unread", "broken")]
@@ -140,7 +142,8 @@ def test_a_tender_with_a_broken_workbook_and_a_zip_with_a_broken_file_is_read_wi
 ], ids=["xlsx-xml", "xlsx-entity", "xlsx-no-workbook", "xls-xml", "docx-xml", "docx-no-document", "csv-long-field",
         "png-short-header", "png-chunk-type"])
 def test_a_file_that_does_not_open_is_listed_as_unread_and_the_rest_is_read(tmp_path, name, raw):
-    assert read(tmp_path, {"Bra.csv": GOOD, name: raw}) == [("Bra.csv", "csv", None), (name, "unread", "broken")]
+    listed = read(tmp_path, {"Bra.csv": GOOD, name: raw})
+    assert listed == sorted([("Bra.csv", "csv", None), (name, "unread", "broken")])
     why = next(f["why"] for f in json.loads((tmp_path / "run" / "files.json").read_text()) if f["name"] == name)
     assert why.startswith("the file cannot be opened: ") and str(tmp_path) not in why
 

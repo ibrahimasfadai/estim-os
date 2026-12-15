@@ -16,8 +16,9 @@ draws (text drawn as outlines under a short printed title), is read from its pic
 (tessdata/VENDORED.md). Its printed lines and notes stay; each read line that they do not cover by half is added after
 them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
 `ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
-A file that intake does not read, or cannot open, is listed as unread with why. The file check (file_check) is what
-code knows of each file before the model reads anything; run.py writes it again beside the result.
+A file that intake does not read, cannot open, or cannot unpack from its zip is listed as unread with why, and the rest
+is read. The file check (file_check) is what code knows of each file before the model reads anything; run.py writes it
+again beside the result.
 """
 import bisect
 import csv
@@ -34,11 +35,11 @@ from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+import docx
 import openpyxl
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import tesserocr
-from docx.opc.exceptions import PackageNotFoundError
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -58,7 +59,6 @@ TESSDATA = Path(__file__).parent / "tessdata"
 PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the lines it holds
 NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
-OPEN_ERRORS = (pdfium.PdfiumError, zipfile.BadZipFile, PackageNotFoundError)
 ZIP_ROOM = 4 << 30     # what a tender's zips unpack to at most, together: what an upload may hold (api/reading.py)
 
 
@@ -374,7 +374,9 @@ def pdf_pages(path: Path, doc: str, b: Path):
 
 
 class Unreadable(Exception):
-    """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest."""
+    """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest. A reader
+    raises it where a library opens the file, for any error the library raises there; an error in intake's own code
+    after the file opened still ends the reading."""
 
 
 def image_pages(path: Path, doc: str, b: Path):
@@ -387,7 +389,7 @@ def image_pages(path: Path, doc: str, b: Path):
             count = getattr(im, "n_frames", 1)
             dpi = float((im.info.get("dpi") or (72, 72))[0]) or 72.0
             picture = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im.convert("RGBA")).convert("RGB")
-    except (OSError, Image.DecompressionBombError) as e:
+    except Exception as e:
         raise Unreadable(str(e)) from None
     w, h = picture.width * 72 / dpi, picture.height * 72 / dpi
     lines = _ocr_lines(picture.convert("L"))
@@ -477,9 +479,13 @@ def _shown(v, fmt: str) -> str:
 def _workbook(path: Path):
     """(name, hidden, rows) of each sheet with content, a row as (hidden, [(cell address, text)]) of its cells with
     text. Read from the bytes, so that a workbook saved under the old .xls name opens too."""
+    raw = path.read_bytes()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")       # openpyxl warns about the styles and extensions it does not read
-        wb = openpyxl.load_workbook(io.BytesIO(path.read_bytes()), data_only=True)
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        except Exception as e:
+            raise Unreadable(str(e)) from None
     out = []
     for ws in wb.worksheets:
         rows = [(bool(ws.row_dimensions[r].hidden), cells) for r, row in enumerate(ws.iter_rows(), 1)
@@ -496,7 +502,11 @@ def _csv(path: Path):
         dialect = csv.Sniffer().sniff(text[:4096], ";,\t")
     except csv.Error:
         dialect = csv.excel
-    rows = [(False, cells) for n, record in enumerate(csv.reader(io.StringIO(text), dialect), 1)
+    try:
+        records = list(csv.reader(io.StringIO(text), dialect))
+    except csv.Error as e:                    # a field longer than the csv module reads
+        raise Unreadable(str(e)) from None
+    rows = [(False, cells) for n, record in enumerate(records, 1)
             if (cells := [(f"{get_column_letter(i + 1)}{n}", t) for i, v in enumerate(record)
                           if (t := " ".join(v.split()))])]
     return [(None, False, rows)] if rows else []
@@ -564,6 +574,10 @@ def docx_pages(path: Path, doc: str, b: Path):
     from pipeline.docx_render.document import SourceDocument
     from pipeline.docx_render.glue import word_pages
     raw = path.read_bytes()
+    try:
+        docx.Document(io.BytesIO(raw))       # word_pages opens it again: it is vendored as it is
+    except Exception as e:
+        raise Unreadable(str(e)) from None
     texts = word_pages(str(path))
     try:
         r = DR.render(raw, SourceDocument.from_page_texts(doc, path.name, texts, raw))
@@ -594,8 +608,11 @@ def _looks_same(b: Path, page: tuple[str, int], earlier: tuple[str, int]) -> boo
 def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | None = None) -> int:
     """Each file under root as (name, path, why it is not read or None), a zip's files in its place. A zip is unpacked
     under work/unzipped a file at a time, and a file of it that would land outside the zip's folder is left out. A zip
-    that cannot be unpacked, holds no file, or would unpack to more than the zips before it left of ZIP_ROOM is listed
-    itself, and nothing of it is written. Returns the room left."""
+    that cannot be opened, holds no file, or would unpack to more than the zips before it left of ZIP_ROOM is listed
+    itself, and nothing of it is written. Each file of a zip is first unpacked to <zip folder>.parts/<n> and then moved
+    into the zip's folder; one that zipfile cannot unpack, or that cannot be moved there (a name too long for the disk,
+    or one the zip also gives a folder), stays in .parts and is listed after the zip's other files with why. Returns the
+    room left."""
     room = ZIP_ROOM if room is None else room
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.name.startswith("."):
@@ -604,11 +621,13 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
         if path.suffix.lower() != ".zip":
             out.append((rel, path, None))
             continue
-        if not zipfile.is_zipfile(path):
+        try:
+            z = zipfile.ZipFile(path)
+        except Exception:
             out.append((rel, path, ("zip", "the zip file cannot be unpacked")))
             continue
         dest = work / "unzipped" / hashlib.sha256(rel.encode()).hexdigest()[:12]
-        with zipfile.ZipFile(path) as z:
+        with z:
             inside = dest.resolve()
             files = [(info, target) for info in z.infolist()
                      if not info.is_dir() and inside in (target := (dest / info.filename).resolve()).parents]
@@ -620,11 +639,20 @@ def _collect(root: Path, work: Path, out: list, prefix: str = "", room: int | No
                 out.append((rel, path, ("zip-large", "the tender's zip files would unpack to more than an upload may "
                                                      f"hold, {ZIP_ROOM / (1 << 30):g} GiB")))
                 continue
-            for info, target in files:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(info) as src, target.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
+            parts, broken = dest.with_name(dest.name + ".parts"), []
+            parts.mkdir(parents=True, exist_ok=True)
+            for n, (info, target) in enumerate(files):
+                part = parts / str(n)
+                try:
+                    with part.open("wb") as dst, z.open(info) as src:
+                        shutil.copyfileobj(src, dst)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    part.replace(target)
+                except Exception as e:
+                    broken.append((f"{rel}/{target.relative_to(inside)}", part,
+                                   ("broken", f"the file cannot be unpacked: {e}")))
         room = _collect(dest, work, out, rel + "/", room - size)
+        out += broken
     return room
 
 
@@ -663,25 +691,28 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
     b = run / "b"
     found = []
     _collect(root, run, found)
-    files, seen_file, seen_page, manifest = [], {}, {}, {}
+    files, seen_file, seen_page, manifest, ids = [], {}, {}, {}, 0
     for rel, path, unread in found:
         sha = _sha256(path)
         f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
         files.append(f)
-        if sha in seen_file:
+        if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
             f["duplicate_of"] = seen_file[sha]
             f["kind"], f["pages"] = "duplicate", []
             continue
-        f["id"] = seen_file[sha] = f"D{len(seen_file) + 1}"
+        ids += 1
+        f["id"] = f"D{ids}"
+        if not unread:
+            seen_file[sha] = f["id"]
         kind, reader = _reader(path)
-        if reader is None:
+        if unread or reader is None:
             f["kind"], f["pages"] = "unread", []
             f["reason"], f["why"] = unread or _unread(path)
             continue
         f["kind"] = kind
         try:
             f["pages"], lines, approx = reader(path, f["id"], b)
-        except (Unreadable, *OPEN_ERRORS) as e:
+        except (Unreadable, pdfium.PdfiumError) as e:
             f["kind"], f["pages"], f["reason"] = "unread", [], "broken"
             f["why"] = "the file cannot be opened: " + str(e).replace(str(path), path.name)
             continue

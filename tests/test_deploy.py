@@ -18,6 +18,9 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -1018,6 +1021,89 @@ def test_a_line_from_the_machine_that_is_not_the_counts_alone_is_not_shown(shipp
     assert done.stdout.splitlines()[1] == (f"{script}: stored results: not rebuilt, or the rebuild said no counts; the "
                                            "machine's journal says why: sudo journalctl -u estim-rebuild")
     assert [s for s in [*SAID, "brf-lonnen"] if s in done.stdout + done.stderr] == []
+
+
+# deploy/machine.sh's gateway_name, as its last step runs it on the machine, against an AI gateway made here.
+GREEN = "ship.sh: the app on the server reaches the AI gateway ai-gateway, the production one."
+
+
+def named(tmp_path: Path, answers: list[tuple[float, int, str]], *settings: str) -> tuple[str, list[str], float]:
+    """gateway_name with $DATA/.env naming an AI gateway that gives GET /name the answers in turn, each as (seconds it
+    waits first, status, body), and the last again and again, or an address where nothing listens when there are none;
+    with the settings, as NAME_EVERY=0.2, after machine.sh's own. Gives what it said, the Authorization of each ask,
+    and the seconds it took."""
+    asked: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.headers.get("Authorization", ""))
+            late, status, body = answers[min(len(asked), len(answers)) - 1]
+            time.sleep(late)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode())
+            except OSError:    # curl gave up on it
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    if answers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    else:
+        server.server_close()
+    (tmp_path / ".env").write_text(f"AI_GATEWAY_URL=http://127.0.0.1:{port}\nAI_GATEWAY_TOKEN=server-token\n")
+    text = (ROOT / "deploy" / "machine.sh").read_text()
+    [own] = re.findall(r"^NAME_WAIT=\S+ NAME_EVERY=\S+", text, re.M)
+    [function] = re.findall(r"^gateway_name\(\) \{\n.*?^\}\n", text, re.S | re.M)
+    script = "\n".join(["set -euo pipefail", f"DATA={shlex.quote(str(tmp_path))}", own, *settings, function,
+                        "gateway_name"])
+    start = time.monotonic()
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120)
+    if answers:
+        server.shutdown()
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip(), asked, time.monotonic() - start
+
+
+@pytest.mark.parametrize("answers", [
+    [(11, 200, "ai-gateway"), (0, 200, "ai-gateway")],
+    [(0, 404, "Not here."), (0, 404, "Not here."), (0, 200, "ai-gateway")],
+    [(0, 504, "upstream request timeout"), (0, 200, "ai-gateway")],
+], ids=["later-than-curl-waits", "the-code-before-get-name", "cloud-runs-timeout"])
+def test_a_cold_start_or_the_code_before_get_name_is_asked_again_and_the_deploy_ends_green(shipping, tmp_path,
+                                                                                          answers):
+    """On a cold start Cloud Run holds the request until an instance listens, which may take it 4 minutes; the
+    gateway's code from before GET /name answers 404 until its deploy lands. Each ask carries the server's token."""
+    name, asked, _ = named(tmp_path, answers, "NAME_EVERY=0.2")
+    assert name == "ai-gateway" and asked == ["Bearer server-token"] * len(answers)
+    repo, env = shipping
+    done, _ = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {name}"})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[-1] == GREEN
+
+
+@pytest.mark.parametrize(("answers", "said"), [
+    ([(0, 200, "ai-gateway-dev")], "ai-gateway-dev"),
+    ([(0, 401, "The AI gateway needs the caller's token")], ""),
+    ([(0, 500, "")], ""),
+], ids=["a-wrong-name", "the-token-refused", "another-failure"])
+def test_a_name_or_a_refusal_is_final_at_the_first_ask(tmp_path, answers, said):
+    name, asked, _ = named(tmp_path, answers)
+    assert (name, len(asked)) == (said, 1)
+
+
+def test_no_answer_is_asked_again_only_for_the_wait_and_no_ai_gateway_at_the_address_not_at_all(tmp_path):
+    """The wait is NAME_WAIT, here a second. Where nothing listens, the first ask ends it: the rehearsal's machine has
+    no AI gateway until it starts the stand-in."""
+    name, asked, took = named(tmp_path, [(0, 404, "Not here.")], "NAME_WAIT=1 NAME_EVERY=0.2")
+    assert name == "" and len(asked) >= 3 and 1 <= took < 10
+    name, asked, took = named(tmp_path, [])
+    assert (name, asked) == ("", []) and took < 5
 
 
 @pytest.mark.parametrize(("machine", "refuse", "said"), [

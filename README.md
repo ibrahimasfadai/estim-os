@@ -274,7 +274,7 @@ ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**)
 its end it asks the server on 127.0.0.1:8787: when that does not answer within 30 s, it points the links back, starts
 the version before, and is red. Its last line names the AI gateway the app on the server reaches: the one at the address
 in the server's `.env` answers the token there `GET /name`, and the deploy is red unless that is `ai-gateway`, the
-production one. It keeps the two folders the links name and deletes the others. A red deploy opens an
+production one. A 404, a 504 or no answer is asked again for 4 minutes, the time Cloud Run gives an instance to start. It keeps the two folders the links name and deletes the others. A red deploy opens an
 issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
 never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).

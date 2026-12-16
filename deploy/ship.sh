@@ -33,8 +33,8 @@ reaches() {
     ai-gateway-dev) fail "the app on the server reaches the AI gateway ai-gateway-dev, not the production one," \
       "ai-gateway: deploy/golive.sh sets the address and the token it reaches it with (README, Deploy)" ;;
     *) fail "the AI gateway at the server's address gives the server's token no name of an AI gateway of this" \
-      "project: it refused the token, did not answer, or runs code older than GET /name. deploy/golive.sh sets the" \
-      "address and the token (README, Deploy)" ;;
+      "project: it refused the token, or for 4 minutes did not answer or ran code older than GET /name." \
+      "deploy/golive.sh sets the address and the token (README, Deploy)" ;;
   esac
 }
 COMMIT=$(git rev-parse HEAD)

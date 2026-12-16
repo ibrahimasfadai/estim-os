@@ -38,6 +38,7 @@ BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb    #
 CADDY_SIGNER_SHA256=783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00    # Caddy's apt signing key
 CADDY_REPO=https://dl.cloudsmith.io/public/caddy/stable
 SETTINGS=/etc/estim/deploy    # only root writes it: a run as root reads it as shell
+NAME_WAIT=240 NAME_EVERY=5    # how long gateway_name below asks again, Cloud Run's 4 minutes to start, and how often
 
 die() { echo "machine.sh: $*" >&2; exit 1; }
 # The machine's own apt runs, at first boot and each day, hold apt's locks. apt-get install waits for dpkg's with
@@ -88,6 +89,28 @@ rebuilt() {
   systemctl start estim-rebuild.service ||
     echo "the results were not rebuilt, so each stays as it was: journalctl -u estim-rebuild" >&2
   cat /run/estim-rebuilt 2>/dev/null || true
+}
+# The name the AI gateway at the address in $DATA/.env gives the token there, GET /name, with the token to curl on
+# stdin; nothing when it gives none. A name or a refusal is final at once. A 404, as from the code before GET /name, and
+# an answer that is a timeout, as on a cold start, are asked again every NAME_EVERY s until NAME_WAIT s have passed:
+# none within 10 s, an empty or a cut one, or a 504, which Cloud Run gives a request that its time, "including the
+# container startup time", ran out on. Its instances "must listen for requests within 4 minutes after being started",
+# and the request waits for one "pending in a queue" (https://cloud.google.com/run/docs/container-contract), so a cold
+# start is a late answer; a refused connection or an unknown host is no AI gateway at that address, and is not asked
+# again.
+gateway_name() {
+  local out code end=$((SECONDS + NAME_WAIT))
+  while :; do
+    out=$(sed -n 's/^AI_GATEWAY_TOKEN=/Authorization: Bearer /p' "$DATA/.env" | curl -sS --max-time 10 -H @- \
+      -w '\n%{http_code}' "$(sed -n 's/^AI_GATEWAY_URL=//p' "$DATA/.env")/name" 2>/dev/null) && code=0 || code=$?
+    case ${out##*$'\n'} in
+      200) echo "${out%$'\n'*}"; return ;;
+      404 | 504) ;;
+      *) [[ " 28 52 56 " == *" $code "* ]] || return 0 ;;    # curl: timed out, an empty answer, a cut answer
+    esac
+    [ "$SECONDS" -lt "$end" ] || return 0
+    sleep "$NAME_EVERY"
+  done
 }
 
 echo "1/11 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
@@ -399,10 +422,8 @@ if [[ $keep != *" $CODE "* ]]; then    # the layout before releases, and the bro
   rm -rf /root/.cache/ms-playwright
 fi
 
-# The address and the token from the server's own settings, the token to curl on stdin. A name only in the form Cloud
-# Run gives one, as deploy/ship.sh says it in a public log.
-gateway=$(sed -n 's/^AI_GATEWAY_TOKEN=/Authorization: Bearer /p' "$DATA/.env" |
-  curl -sS --fail --max-time 10 -H @- "$(sed -n 's/^AI_GATEWAY_URL=//p' "$DATA/.env")/name" 2>/dev/null) || gateway=
+# A name only in the form Cloud Run gives one, as deploy/ship.sh says it in a public log.
+gateway=$(gateway_name)
 [[ $gateway =~ ^[a-z][-a-z0-9]{0,62}$ ]] || gateway=
 echo "$gateway" > /run/estim-gateway
 echo "11/11 The AI gateway at the address in $DATA/.env names itself to the token there: ${gateway:-no name}."

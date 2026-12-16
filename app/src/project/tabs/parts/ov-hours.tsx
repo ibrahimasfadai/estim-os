@@ -20,7 +20,7 @@ export function HoursCard() {
   const kpi = b.meta.kpi
   const tLine = `Tider per enhet: ${tSource()} för ${nT} poster` + (ser ? (ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : ` · ingen serieeffekt${kpi && kpiUnit(kpi.label) === 'lgh' ? ` för ${kpi.count} lika lägenheter` : ''}`) : '')
   const unknown = unknownPosts(b, calc)
-  const assumed = assumedNote(calc), leftOut = leftOutNote(b, calc), unread = unreadNote(files)
+  const assumed = assumedNote(b, calc), leftOut = leftOutNote(b, calc), unread = unreadNote(files)
   const total = <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
   const optTxt = optLetters.length ? (optLetters.length === 1 ? `Option ${optLetters[0]}` : `Optioner ${optLetters.slice(0, -1).join(', ')} och ${optLetters[optLetters.length - 1]}`) : plural(opts.length, 'post', 'poster')
 
@@ -30,7 +30,11 @@ export function HoursCard() {
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px 28px', flexWrap: 'wrap' }}>
           {total}
           <span data-testid="ov-total-notes" className="num" style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 14, fontSize: 14, color: 'var(--ink-2)' }}>
-            {assumed && <span>{assumed}</span>}
+            {assumed && (
+              <button className="b" data-testid="ov-assumed" onClick={() => go('moment', null, true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink)', textAlign: 'left', minHeight: 28 }}>
+                <StatusGlyph kind="half" /><span>{assumed}</span><Arrow />
+              </button>
+            )}
             {leftOut && <span>{leftOut}</span>}
             {unread && <span data-testid="ov-total-unread">{unread}</span>}
           </span>

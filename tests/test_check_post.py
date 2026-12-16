@@ -132,6 +132,7 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("tools/as-agent.sh git push --force-if-includes origin HEAD"), "a push with force"),
     (bash("tools/as-agent.sh git push origin +HEAD:b"), "git push origin +HEAD:b: a push with force"),
     (bash("tools/as-agent.sh git -C sub push --force-with-lease origin HEAD"), "a push with force"),
+    (bash("tools/as-agent.sh git -c color.ui=never --git-dir .git push --force"), "a push with force"),
     (bash("bash -c 'tools/as-agent.sh git push --force'"), "a push with force"),
     (bash("tools/as-agent.sh bash -c 'git push -f'"), "a push with force"),
     (bash("git -C sub push origin HEAD"), "does not run under tools/as-agent.sh"),
@@ -282,7 +283,10 @@ SENT = ["cd work && tools/as-agent.sh git push",
         "tools/as-agent.sh git --no-pager -C work push origin HEAD",
         "cd work && tools/as-agent.sh bash -c 'git push origin HEAD'",
         "cd work && eval tools/as-agent.sh git push",
-        "cd work && (cd .. && ls) && tools/as-agent.sh git push origin HEAD"]
+        "cd work && (cd .. && ls) && tools/as-agent.sh git push origin HEAD",
+        "(cd work && tools/as-agent.sh git push origin HEAD)",
+        "(cd work; (cd ..) && tools/as-agent.sh git push origin HEAD) && ls",
+        "tools/as-agent.sh git -c color.ui=never -C work push origin HEAD"]
 
 
 @pytest.mark.parametrize("command", SENT, ids=[f"sent-{n}" for n in range(len(SENT))])
@@ -329,12 +333,35 @@ def test_a_push_sends_what_its_refs_and_options_reach(hook, clone, args, says):
     assert (code, says in err) == (2, True) if says else (code, err) == (0, "")
 
 
-def test_a_push_in_a_folder_the_hook_is_not_told_or_that_is_missing_or_no_repository_is_not_read(hook, clone,
-                                                                                                  monkeypatch):
-    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+# A push from a repository the hook cannot tell, whose commits could be anyone's
+UNPLACED = ["pushd work && tools/as-agent.sh git push origin HEAD",
+            "eval cd work && tools/as-agent.sh git push origin HEAD",
+            "eval 'cd work' && tools/as-agent.sh git push origin HEAD",
+            "builtin cd work && tools/as-agent.sh git push origin HEAD",
+            "if cd work; then tools/as-agent.sh git push origin HEAD; fi",
+            "{ cd work; tools/as-agent.sh git push origin HEAD; }",
+            "cd work & tools/as-agent.sh git push origin HEAD",
+            'cd "$HOME/work" && tools/as-agent.sh git push origin HEAD',
+            "cd nowhere; tools/as-agent.sh git push origin HEAD",
+            "tools/as-agent.sh git --git-dir=work/.git push origin HEAD",
+            "tools/as-agent.sh git --work-tree work --git-dir work/.git push origin HEAD",
+            "GIT_DIR=work/.git tools/as-agent.sh git push origin HEAD",
+            "export GIT_DIR=$PWD/work/.git; cd work && tools/as-agent.sh git push origin HEAD",
+            "export GIT_DIR=work/.git; tools/as-agent.sh bash -c 'cd /tmp && git push origin HEAD'"]
+
+
+@pytest.mark.parametrize("command", UNPLACED, ids=[f"unplaced-{n}" for n in range(len(UNPLACED))])
+def test_a_push_from_a_repository_the_hook_cannot_tell_is_refused(hook, clone, command):
+    code, out, err = hook(bash(command))
+    assert (code, out) == (2, "")
+    assert "the hook cannot tell which repository it pushes from" in err
+
+
+def test_a_push_the_hook_is_given_no_folder_for_is_refused_and_one_from_no_repository_passes(hook, clone,
+                                                                                             monkeypatch):
     monkeypatch.chdir(clone)
-    assert hook({**bash("tools/as-agent.sh git push origin HEAD"), "cwd": ""}) == (0, "", "")
-    assert hook(bash("cd nowhere && tools/as-agent.sh git push origin HEAD")) == (0, "", "")
+    code, _, err = hook({**bash("tools/as-agent.sh git push origin HEAD"), "cwd": ""})
+    assert (code, "the hook cannot tell which repository it pushes from" in err) == (2, True)
     assert hook(bash("tools/as-agent.sh git push origin no-such-branch")) == (0, "", "")
 
 

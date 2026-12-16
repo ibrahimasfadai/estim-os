@@ -13,7 +13,8 @@ It finds each text the call sends to GitHub and refuses the call, with exit 2 an
     by another part of the command.
 It refuses a git push with force, a git push that does not run under tools/as-agent.sh, which would go out under the
 owner's login, and a push of a commit that another than the agent made or committed, which shows on GitHub as that
-login's. A command the hook cannot read is no push to it.
+login's, or of a commit the hook cannot see because it cannot tell the repository or read the refs. A command the
+hook cannot read is no push to it.
 Any other call passes and prints nothing.
 """
 import json
@@ -64,6 +65,9 @@ SHELLS = {"bash", "sh", "zsh", "dash"}
 PIPES = ("|", "|&")
 FORCE = {"--force", "-f", "--force-with-lease", "--force-if-includes"}
 PUSH_VALUES = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}    # the options of git push with a value
+GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}    # and of git
+PLACES = ("GIT_DIR=", "GIT_WORK_TREE=")    # set, they name the repository git reads in place of the folder
+MOVES = {"cd", "pushd", "popd"}
 AGENT_EMAIL = "368634022+estim-os-agent[bot]@users.noreply.github.com"    # tools/as-agent.sh commits as it
 
 
@@ -355,13 +359,11 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
     return out + [text for args, at in posts for text in texts_of_gh(args, at, named)]
 
 
-def strangers(cwd: Path | None, args: list[str]) -> list[str] | None:
+def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
-    args are the words after push, of a push without force. The commits sent are those its refs reach and no branch of
-    a remote this clone has fetched holds. Empty for a push that sends no commit, or whose folder is unknown, missing or
-    no repository; None when git cannot read its refs in a repository."""
-    if cwd is None or not cwd.is_dir() or {"-d", "--delete"} & set(args):
-        return []
+    args are the words after push, of a push without force or delete, run in the folder cwd. The commits sent are those
+    its refs reach and no branch of a remote this clone has fetched holds. Empty for a push that sends no commit, or
+    whose folder is no repository; None when git cannot read its refs in a repository."""
     plain, skip = [], False
     for a in args:
         if not skip and not a.startswith("-"):
@@ -394,10 +396,10 @@ def strangers(cwd: Path | None, args: list[str]) -> list[str] | None:
     return out
 
 
-def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[str]:
+def pushes(command: str, cwd: Path | None = None, agent: bool = False, placed: bool = False) -> list[str]:
     """What is wrong with each git push in a shell command: run alone, after a runner such as tools/as-agent.sh, with
-    git -C, or in a script of bash -c or eval. cwd: the folder the command starts in. agent: the command runs under
-    tools/as-agent.sh."""
+    git -C, or in a script of bash -c or eval. cwd: the folder the command starts in, None when unknown. agent: the
+    command runs under tools/as-agent.sh. placed: GIT_DIR or GIT_WORK_TREE is set for it."""
     try:
         parsed = list(commands(tokens(command)))
     except ValueError:
@@ -406,41 +408,47 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[s
     folders: list[Path | None] = []    # the folder outside each subshell open here
     for words, _, before, after in parsed:
         texts = [w.text for w in words]
+        if before == "(":
+            folders.append(cwd)
+        elif before == ")" and folders:
+            cwd = folders.pop()
+        placed = placed or any(t.startswith(PLACES) for t in texts)
         runner = next((n for n, t in enumerate(texts) if Path(t).name == "as-agent.sh"), len(texts))
         shell = next((n for n, t in enumerate(texts[:-1]) if t == "-c" and any(v in SHELLS for v in texts[:n])), None)
         if shell is not None:
-            out += pushes(texts[shell + 1], cwd, agent or runner < shell)
-        elif texts and texts[0] == "eval":
-            out += pushes(" ".join(texts[1:]), cwd, agent)
-        if texts and texts[0] == "cd" and before not in PIPES and after not in PIPES:
+            out += pushes(texts[shell + 1], cwd, agent or runner < shell, placed)
+        elif texts[:1] == ["eval"]:
+            out += pushes(" ".join(texts[1:]), cwd, agent, placed)
+        if texts[:1] == ["cd"] and before not in PIPES and after not in (*PIPES, "&"):
             cwd = resolve(cwd, words[1] if len(words) > 1 else Token("~"))
-        if after == "(":
-            folders.append(cwd)
-        elif after == ")" and folders:
-            cwd = folders.pop()
+        elif MOVES & set(texts[:2]) or (texts[:1] == ["eval"] and MOVES & set(" ".join(texts[1:]).split())):
+            cwd = None    # pushd, popd, a cd after builtin, {, if or !, in a pipe, with & or in eval: not followed
         at = next((n for n, t in enumerate(texts) if t == "git"), None)
         if at is None:
             continue
-        verb = at + 1
+        verb, folder, elsewhere = at + 1, cwd, placed
         while verb < len(texts) and texts[verb].startswith("-"):
-            verb += 2 if texts[verb] == "-C" else 1
+            elsewhere = elsewhere or texts[verb].partition("=")[0] in ("--git-dir", "--work-tree")
+            if texts[verb] == "-C" and verb + 1 < len(words):
+                folder = resolve(folder, words[verb + 1])
+            verb += 2 if texts[verb] in GIT_VALUES else 1
         if texts[verb:verb + 1] != ["push"]:
             continue
-        folder = cwd
-        for n in range(at + 1, verb):
-            if texts[n] == "-C":
-                folder = resolve(folder, words[n + 1])
-        push = " ".join(["git push", *texts[verb + 1:]])
-        forced = any(a in FORCE or a.startswith(("--force-with-lease=", "+")) for a in texts[verb + 1:])
+        args = texts[verb + 1:]
+        push = " ".join(["git push", *args])
+        forced = any(a in FORCE or a.startswith(("--force-with-lease=", "+")) for a in args)
         if forced:
             out.append(f"{push}: a push with force rewrites a branch on GitHub. Never force-push: fix forward with a "
                        "new commit.")
         if not (agent or runner < at):
             out.append(f"{push}: the push does not run under tools/as-agent.sh, so it goes out under the owner's "
                        f"GitHub login. Push as the agent: tools/as-agent.sh {push}")
-        elif forced:
+        elif forced or {"-d", "--delete"} & set(args):
             continue
-        elif (made := strangers(folder, texts[verb + 1:])) is None:
+        elif elsewhere or folder is None or not folder.is_dir():
+            out.append(f"{push}: the hook cannot tell which repository it pushes from, so it cannot tell who made the "
+                       "commits it sends. Name the repository by its folder, as a plain path after cd or git -C.")
+        elif (made := strangers(folder, args)) is None:
             out.append(f"{push}: the hook cannot read which commits it sends, so it cannot tell who made them. Name "
                        "what it pushes by a branch, a tag or HEAD.")
         elif made:

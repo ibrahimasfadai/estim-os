@@ -5,6 +5,7 @@ of the AI gateway's account. Every file here is invented."""
 import contextlib
 import hashlib
 import http.client
+import io
 import json
 import os
 import random
@@ -26,6 +27,7 @@ from standin import PROVIDER, REFUSED, Gateway  # noqa: E402
 from standin_identity import Identity  # noqa: E402
 from test_broken import changed_after_zipping, mismatched, workbook  # noqa: E402
 from test_rerun import pdf  # noqa: E402
+from test_scans import drawn  # noqa: E402
 
 from api import serve  # noqa: E402
 from api.identity import Google  # noqa: E402
@@ -550,6 +552,41 @@ def test_a_reading_whose_process_died_is_listed_as_not_read_with_no_end(world):
     status, listed = api.call("GET", "/api/projects")
     assert status == 200 and [(p["name"], p["reading"]) for p in listed] == [
         ("brf-test", {"running": False, "end": None})]
+
+
+def scans(n: int) -> bytes:
+    """A PDF of n scanned pages with no text layer: intake reads each page from its picture, which takes it a while."""
+    page, raw = drawn()[0], io.BytesIO()
+    page.save(raw, "PDF", resolution=200, save_all=True, append_images=[page] * (n - 1))
+    return raw.getvalue()
+
+
+def test_a_reading_cut_while_its_files_are_read_in_reads_only_the_files_left_when_it_is_continued(world):
+    """The process is killed while intake reads the third file, as on 16 Dec 2026 two intake runs of the largest test
+    tender were killed with the session that started them, after 39 minutes, and had kept nothing. Until the reading
+    is continued, no process reads it and it has no end and no file check, which the wait screen says as a reading
+    stopped unexpectedly whose read part is kept, with a button to go on (gone in app/src/app/reading.ts). Retry reads
+    the files left: the two read before the cut are not drawn again, and every file is read."""
+    api, _, data = world
+    tender = [("A.pdf", pdf(["Arbetet omfattar 14 laddboxar."])), ("B.pdf", pdf(["Kabelstegar monteras."])),
+              ("C.pdf", scans(4))]
+    _, made = api.upload("brf-test", tender)
+    run = data / "runs" / "brf-test" / made["run_id"]
+    until(lambda: (run / "b" / "pages" / "D3-1.webp").is_file())
+    os.kill(int((run / "lock").read_text()), signal.SIGKILL)
+    cut = api.ended("brf-test", made["run_id"])
+    assert not (run / "intake.json").is_file()
+    assert cut["files"] is None and [(e["step"], e["event"]) for e in cut["events"]] == [
+        ("run", "start"), ("guard", "start"), ("guard", "end"), ("intake", "start")]
+    drawn_before = {p: p.stat().st_mtime_ns for p in (run / "b" / "pages").glob("D[12]-*.webp")}
+    assert len(drawn_before) == 2
+    assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")[0] == 202
+    done = api.ended("brf-test", made["run_id"])
+    assert done["events"][-1]["outcome"] == "done"
+    assert {p: p.stat().st_mtime_ns for p in drawn_before} == drawn_before
+    assert [(f["name"], f["kind"], f["pages"]) for f in done["files"]] == [
+        ("A.pdf", "pdf", 1), ("B.pdf", "pdf", 1), ("C.pdf", "pdf", 4)]
+    assert not (run / "intake").exists()
 
 
 def test_a_project_read_twice_without_a_result_is_listed_by_its_latest_reading(world):

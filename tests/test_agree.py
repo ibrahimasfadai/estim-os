@@ -129,3 +129,20 @@ def test_an_answer_without_every_row_is_asked_again(tmp_path):
     out = agree(tmp_path, [printed(ANSWER[1:]), printed(ANSWER)])
     assert out.returncode == 0, out.stdout + out.stderr
     assert cells(out.stdout)["in one reading only"] == "1 (7.1 %)"
+
+
+def test_the_main_contractors_kind_is_another_partys(tmp_path):
+    one = [row("Huvudentreprenören gräver", "huvudentreprenör", 2), row("Montera sex laddboxar", "huvudentreprenör", 0)]
+    two = [row("Beställaren gräver", "annans", 2), row("Montera 6 laddboxar", "arbete", 0)]
+    (tmp_path / "eval").mkdir(parents=True)
+    (tmp_path / "eval" / "jobs.json").write_text(json.dumps([{"slug": "brf-test"}]))
+    store(tmp_path, "runs/brf-test/20260101-000000", one)
+    store(tmp_path, "runs/brf-test/20260101-000001", two)
+    texts = {"A1": one[0]["text"], "A2": one[1]["text"], "B1": two[0]["text"], "B2": two[1]["text"]}
+    answer = [{"id": a, "match": [b], "text": [texts[b]], "whole": True, "reason": "Samma sak."}
+              for a, b in [("A1", "B1"), ("A2", "B2"), ("B1", "A1"), ("B2", "A2")]]
+    got = agree(tmp_path, [printed(answer)])
+    assert got.returncode == 0, got.stdout + got.stderr
+    rows = cells(got.stdout)
+    assert rows["same row, quoted alike"] == "2 (50.0 %)"     # the main contractor's against another party's
+    assert rows["another party in one"] == "2 (50.0 %)"       # the main contractor's against work

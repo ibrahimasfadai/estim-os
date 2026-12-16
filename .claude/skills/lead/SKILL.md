@@ -43,8 +43,8 @@ request's link. Then one line per decision made without asking. Then "Nothing is
 Hand on in three cases. The issue is closed. This session compacted once, which a hook says. The user corrected the same
 thing twice. An issue is free when it is open, not blocked, and no unsettled thread's title starts with `Lead #<n>:`
 (`t3_thread_list`). Free issues come in this order: the lead's own milestone if it has one, then the open milestones by
-date, earliest first, each by lowest number. A lead or the morning run starts leads only while fewer than two run, the
-two sessions of a handshake counting as one. The user may start more.
+date, earliest first, each by lowest number. A lead or the morning run starts leads only while fewer than two run. A
+lead does not count itself, and the two sessions of a handshake count as one. The user may start more.
 1. On the same issue, the old lead writes a handover note of at most 15 lines: what is done, the failed attempts, each
    decision made without asking, the running workers' threads, the next step. For the next issue, do only steps 2 and 5.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
@@ -63,4 +63,4 @@ two sessions of a handshake counting as one. The user may start more.
 
 **Close.** When every done line is ticked, stop each worker still running and close the issue and its open pull
 requests. Send the closing message. It names the kept branch of each pull request closed unmerged, and says so if
-nothing starts. Start leads on free issues by step 2 until two run besides this one, and do the chores of step 5.
+nothing starts. Start leads on free issues by step 2 while Handshake allows, and do the chores of step 5.

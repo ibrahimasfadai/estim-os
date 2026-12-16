@@ -74,6 +74,9 @@ Regler:
 # step -> (the keys its answer may set, the closing instruction)
 # The list comes first and alone, so what the tender asks is written before any calculation exists. Its kinds are a
 # fixed list, and two of them name text that only looks like an obligation, so the model can say what an entry is.
+# The main contractor has a kind of its own: on a total contract every stored list typed some duties of TE (BAS-P, the
+# site manager, notices to residents) as another party's, as annans was all there was for a party other than the
+# electrical contractor. Three wordings that made them villkor took priced work out of the calculation with them.
 LIST = (("krav",),
         "Svara nu ENDAST med {\"krav\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg ur listan. krav är "
         "varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. "
@@ -86,7 +89,11 @@ LIST = (("krav",),
         "arbete: något elentreprenören ska utföra.\n"
         "material: något elentreprenören ska leverera, eller ett krav på det som levereras.\n"
         "villkor: något elentreprenören ska iaktta, till exempel en regel, en tid eller ett ansvar.\n"
-        "annans: något som någon annan än elentreprenören ska göra eller leverera.\n"
+        "huvudentreprenör: något som underlaget lägger på huvudentreprenören (totalentreprenören, "
+        "generalentreprenören, TE, GE) när den är en annan part än elentreprenören, och som varken är elarbete, "
+        "elmaterial eller en annan disciplins arbete.\n"
+        "annans: något som någon annan än elentreprenören och huvudentreprenören ska göra eller leverera, och en "
+        "annan disciplins arbete.\n"
         "produktdata: det ett produktblad eller en tillverkare anger om en produkt, till exempel en egenskap, ett mått "
         "eller en monteringsanvisning. Det lägger inget på elentreprenören utöver att leverera produkten.\n"
         "ritningsnot: en anteckning på en annan disciplins ritning (arkitekt, bygg, VVS) som inte lägger något på "

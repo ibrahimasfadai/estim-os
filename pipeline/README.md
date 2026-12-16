@@ -116,7 +116,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
    whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
-   list (`arbete`, `material`, `villkor`, `annans`, `produktdata`, `ritningsnot`). A second request, given the list,
+   list (`arbete`, `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`,
+   `produktdata`, `ritningsnot`). A second request, given the list,
    adds each contract term that is not yet a row of its own, also one addressed to the main contractor, as `villkor`;
    a term the tender itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a
    term that needs an amount, percentage or date the tender gives nowhere.

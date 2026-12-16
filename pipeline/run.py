@@ -227,7 +227,8 @@ def rebuild(run: Path) -> dict[str, bytes]:
         raise Stop("record", "the records in calls/ are not the ones its result was built from")
     reader = Reader(run, data, meta["settings"]["model"], meta["settings"]["thinking"], stored=True)
     files, checked = result(run, data, read(reader), meta["created"])
-    files = {**files, "report.json": report(run, meta, checked), "bundle.json": files["bundle.json"]}
+    bundle = files.pop("bundle.json")
+    files |= {"report.json": report(run, meta, checked), "bundle.json": bundle}
     return {path: dump(value) for path, value in files.items()}
 
 

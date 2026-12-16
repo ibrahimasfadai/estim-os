@@ -93,6 +93,11 @@ def test_a_rebuild_asks_nothing_also_when_a_request_differs_and_builds_from_the_
         **before, "bundle.json": (r / "bundle.json").read_bytes()}
 
 
+def test_a_rebuild_puts_bundle_json_in_place_after_every_other_file_of_the_result(made):
+    """The API serves a run by its bundle.json, so the new one goes in once the rest of the result is there."""
+    assert list(run.rebuild(made["run"]))[-2:] == ["report.json", "bundle.json"]
+
+
 def test_a_result_the_code_builds_the_same_is_not_written_again(made, capsys):
     r = made["run"]
     seen = {p: p.stat().st_mtime_ns for p in r.rglob("*")}

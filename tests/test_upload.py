@@ -415,6 +415,23 @@ def test_an_upload_whose_reading_cannot_start_is_refused_keeps_nothing_and_its_n
     assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
 
 
+def test_a_reading_that_began_and_ended_before_the_api_saw_its_lock_is_kept(world, tmp_path):
+    """Only a process that ended before it began is a reading that could not start; one that wrote that it began is
+    the reading's own, however soon it ended."""
+    api, _, data = world
+    began = {"at": "2026-01-01T12:00:00+00:00", "step": "run", "event": "start"}
+    python = tmp_path / "python"
+    python.write_text(f"#!/bin/sh\necho '{json.dumps(began)}' >> \"$8/$4/$6/events.jsonl\"\n")
+    python.chmod(0o755)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sys, "executable", str(python))
+        status, made = api.upload("brf-test", TENDER)
+    assert status == 202
+    assert api.status("brf-test", made["run_id"]) == {"run_id": made["run_id"], "running": False, "files": None,
+                                                      "events": [began]}
+    assert (data / "projects" / "brf-test" / "tender").is_dir()
+
+
 def test_a_retry_whose_reading_cannot_start_is_refused_and_leaves_the_run_as_it_was(world, tmp_path, capsys):
     api, gw, data = world
     gw.hold.add("frame")

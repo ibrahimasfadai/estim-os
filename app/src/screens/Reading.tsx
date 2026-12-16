@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { Ban, Check, ChevronDown, ChevronUp, Copy, FileText, FileX, Image, Pause, Sheet, X } from 'lucide-react'
 import { runAction, runStatus } from '../projects'
-import { PHASE, fileRows, filesLine, phaseOf, runState, view, type FileRow, type Phase, type RunStatus, type View } from '../app/reading'
+import { PHASE, fileRows, filesLine, phaseOf, runState, uploadPhase, view, type FileRow, type Phase, type RunStatus, type View } from '../app/reading'
 import { refreshProjects, send, setRunState, useReadings } from '../app/readings'
 import { fmtNum } from '../lib/format'
 
@@ -115,7 +115,7 @@ export default function Reading({ slug }: { slug: string }) {
 }
 
 function uploadView(files: number, failed: number | null): View {
-  const phase: Phase = failed === null ? 'uploading' : 'upload-failed'
+  const phase = uploadPhase(failed)
   return { phase, title: phase === 'uploading' ? `Laddar upp ${fmtNum(files)} ${files === 1 ? 'fil' : 'filer'}` : PHASE[phase].title, note: PHASE[phase].note, side: [], record: [] }
 }
 

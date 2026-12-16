@@ -3,7 +3,7 @@
 import { create } from 'zustand'
 import { API, isUnfinished, listProjects, uploadTender, type Unfinished } from '../projects'
 import { useStore } from '../state/store'
-import { phaseOf, type Phase, type RunState } from './reading'
+import { phaseOf, uploadPhase, type Phase, type RunState } from './reading'
 import { slugFor, type Drop } from './upload'
 
 interface Sending { name: string; drop: Drop; failed: number | null }
@@ -79,6 +79,6 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
 export function useReadingOf(id: string | undefined): { name: string; phase: Phase; addedAt?: string } | null {
   const sending = useReadings((s) => (id ? s.sending[id] : undefined))
   const entry = useReadings((s) => s.list.find((r) => r.id === id))
-  if (sending) return { name: sending.name, phase: sending.failed === null ? 'uploading' : 'upload-failed' }
+  if (sending) return { name: sending.name, phase: uploadPhase(sending.failed) }
   return entry ? { name: entry.name, phase: phaseOf(entry.reading), addedAt: entry.addedAt } : null
 }

@@ -294,6 +294,9 @@ back=\$(readlink "\$CODE/previous") || { echo "estim-rollback: there is no versi
 now=\$(readlink "\$CODE/current")
 point previous "\$now"
 point current "\$back"
+# systemd refuses a sixth start within 10 s, a limit for a server that dies at each start: a rollback just after one
+# would be refused too, so its own start clears the count.
+systemctl reset-failed estim.service
 systemctl restart estim.service
 if ! answers; then
   echo "estim-rollback: \$back does not answer on 127.0.0.1:8787 30 s after its start: journalctl -u estim" >&2

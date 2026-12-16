@@ -52,7 +52,9 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: `bunx vite build --outDir ${q(DIST)} --emptyOutDir && ${q(python)} -I ${q(join(repo, 'api/serve.py'))} --runs ${q(runs)} --projects ${q(join(scratch, 'projects'))} --state ${q(state)} --app ${q(DIST)} --port ${API_PORT}`,
+      // a SIGTERM to the backend is followed by a new one 2 s later, as when a deploy stops and starts the server
+      // (deploy/machine.sh); any other end is the end. api.pid names the backend's process for the spec that stops it.
+      command: `bunx vite build --outDir ${q(DIST)} --emptyOutDir && while ${q(python)} -I ${q(join(repo, 'api/serve.py'))} --runs ${q(runs)} --projects ${q(join(scratch, 'projects'))} --state ${q(state)} --app ${q(DIST)} --port ${API_PORT} & echo $! > ${q(join(scratch, 'api.pid'))}; wait $!; [ $? = 143 ]; do sleep 2; done`,
       cwd: root,
       // a reading asks the stand-in, a log-in the stand-in of Google's, and no answer key or address of the owner's data is
       // read

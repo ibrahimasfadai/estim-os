@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eval.scorecard import digests, to_label  # noqa: E402
+from eval.scorecard import HELD, digests, to_label  # noqa: E402
 from pipeline.check import build  # noqa: E402
 from pipeline.read import FORMAT, records  # noqa: E402
 
@@ -83,9 +83,9 @@ def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
     return run
 
 
-def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
-              unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None, change=None,
-              edit=None):
+def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, holds=None, key=None,
+              labels=None, unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None,
+              change=None, edit=None):
     """The scorecard's output on make_run's run, which change, when given, is called with first."""
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
                    labels=index, edit=edit)
@@ -94,7 +94,8 @@ def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
-    for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "keys" / "brf-test.json", key),
+    for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "holds.json", holds),
+                        (tmp / "eval" / "keys" / "brf-test.json", key),
                         (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels)):
         if value is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,11 +185,13 @@ def fails(out) -> list:
     return [x for x in out.stdout.splitlines() if x.startswith("FAIL")]
 
 
-def test_known_misses_of_a_tender_no_job_lists_fail_and_name_it(tmp_path):
-    out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": 0}}, "--check",
-                    misses=[{**miss(), "slug": "kv-test"}] * 2)
+@pytest.mark.parametrize("name", ["misses", "holds"])
+def test_known_cases_of_a_tender_no_job_lists_fail_and_name_it(tmp_path, name):
+    count = {"known misses silent": 0, **dict.fromkeys(HELD, 0)}
+    out = scorecard(tmp_path, {"brf-test": {**BASE, **count}}, "--check",
+                    **{"misses": [], "holds": [], name: [{**miss(), "slug": "kv-test", "kind": "range"}] * 2})
     assert out.returncode == 1
-    assert fails(out) == [f"FAIL kv-test: {tmp_path / 'eval' / 'misses.json'} holds 2 known misses of it, but "
+    assert fails(out) == [f"FAIL kv-test: {tmp_path / 'eval' / f'{name}.json'} holds 2 cases of it, but "
                           f"{tmp_path / 'jobs.json'} does not list it, so they are never judged. Add it to "
                           f"{tmp_path / 'jobs.json'}."]
 
@@ -433,6 +436,91 @@ def test_a_silent_known_miss_more_than_the_baseline_fails(tmp_path):
                     misses=[miss((1, "Skyltning sker"))])
     assert out.returncode == 1
     assert "FAIL brf-test: known misses silent 1, baseline 0." in out.stdout
+
+
+# ---- known holds ----
+
+def hold(kind, *where, id="h1"):
+    """A known hold of kind at these (page, quote) places."""
+    return {**miss(*where, id=id), "kind": kind}
+
+
+def ranged(*posts):
+    """An edit that marks these posts A with a range of 4 to 8 and has them quote page 1 line 1."""
+    def edit(d):
+        for p in d["posts"]:
+            if p["nr"] in posts:
+                p.update(lvl="A", estimate={"q": 6, "lo": 4, "hi": 8, "basis": ""},
+                         refs=[{"d": "D1", "p": 1, "q": "ska montera sex laddboxar"}])
+    return edit
+
+
+def flagged(kind, *quotes, posts=("1.1",)):
+    """An edit that adds a flag of kind that names posts and quotes these lines of page 1."""
+    return lambda d: d.update(flags=[{**FLAG, "kind": kind, "posts": list(posts),
+                                      "refs": [{"d": "D1", "p": 1, "q": q} for q in quotes]}])
+
+
+@pytest.mark.parametrize(("kind", "place", "holder"), [
+    pytest.param("range", "ska montera sex", ranged("1.1"), id="a post marked A with a range"),
+    pytest.param("stated total", "Lastbalansering ingår", flagged("motstrid", "Lastbalansering ingår"),
+                 id="a contradiction flag that names a post"),
+    pytest.param("missing sheet", "Skyltning sker", flagged("saknas", "Skyltning sker"),
+                 id="a flag of what is missing"),
+])
+def test_a_known_hold_counts_while_its_item_quotes_it_and_falls_when_the_item_is_taken_out(tmp_path, kind, place,
+                                                                                           holder):
+    holds = [hold(kind, (1, place)), {**hold(kind, id="other"), "slug": "kv-test"}]
+    assert cell(scorecard(tmp_path, {}, holds=holds, edit=holder), f"known holds: {kind}") == "1 of 1"
+    out = scorecard(tmp_path, {}, holds=holds)
+    assert (cell(out, f"known holds: {kind}"), f"brf-test: known holds not held: h1 ({kind})" in out.stdout) == (
+        "0 of 1", True)
+
+
+@pytest.mark.parametrize(("holder", "kind"), [
+    pytest.param(lambda d: (ranged("1.1")(d), d["posts"][0].update(lvl="B")), "range", id="a post marked B"),
+    pytest.param(lambda d: (ranged("1.1")(d), d["posts"][0]["estimate"].update(lo=6, hi=6)), "range",
+                 id="an estimate that is no range"),
+    pytest.param(lambda d: (ranged("1.1")(d), d["posts"][0].update(unit="m")), "range", id="a length"),
+    pytest.param(flagged("motstrid", "Lastbalansering ingår", posts=()), "stated total",
+                 id="a contradiction flag that names no post"),
+    pytest.param(flagged("notering", "Lastbalansering ingår"), "stated total", id="a note"),
+])
+def test_an_item_of_another_shape_holds_no_case(tmp_path, holder, kind):
+    place = "ska montera sex" if kind == "range" else "Lastbalansering ingår"
+    out = scorecard(tmp_path, {}, holds=[hold(kind, (1, place))], edit=holder)
+    assert cell(out, f"known holds: {kind}") == "0 of 1"
+
+
+def test_two_range_cases_at_the_same_line_need_a_post_each(tmp_path):
+    holds = [hold("range", (1, "ska montera sex")), hold("range", (1, "montera sex laddboxar"), id="h2")]
+    assert cell(scorecard(tmp_path, {}, holds=holds, edit=ranged("1.1", "1.2")), "known holds: range") == "2 of 2"
+    assert cell(scorecard(tmp_path, {}, holds=holds, edit=ranged("1.1")), "known holds: range") == "1 of 2"
+
+
+def test_one_flag_holds_every_missing_sheet_it_quotes(tmp_path):
+    holds = [hold("missing sheet", (1, "Skyltning sker")), hold("missing sheet", (1, "Arbetet omfattar"), id="h2")]
+    out = scorecard(tmp_path, {}, holds=holds, edit=flagged("saknas", "Skyltning sker", "Arbetet omfattar"))
+    assert cell(out, "known holds: missing sheet") == "2 of 2"
+
+
+def test_a_known_hold_lost_fails_and_one_kept_passes(tmp_path):
+    holds = [hold("missing sheet", (1, "Skyltning sker"))]
+    kept = {"brf-test": {**BASE, **dict.fromkeys(HELD, 0)}}
+    assert scorecard(tmp_path, kept, "--check", holds=holds).returncode == 0
+    out = scorecard(tmp_path, {"brf-test": {**kept["brf-test"], "known holds: missing sheet": 1}}, "--check",
+                    holds=holds)
+    assert out.returncode == 1
+    assert fails(out) == ["FAIL brf-test: known holds: missing sheet 0, baseline 1. A case the results held is lost. "
+                          "Fix the change that lost it, or lower the baseline and write the reason in a Measured "
+                          "comment."]
+
+
+def test_a_known_hold_of_no_kind_says_so(tmp_path):
+    out = scorecard(tmp_path, {}, holds=[hold("count error", (1, "Skyltning sker"))])
+    assert out.returncode == 1
+    assert out.stderr.strip() == (f"h1 in {tmp_path / 'eval' / 'holds.json'}: the kind is none of range, stated total, "
+                                  "missing sheet. Correct it.")
 
 
 # ---- the firm's offer, row by row ----

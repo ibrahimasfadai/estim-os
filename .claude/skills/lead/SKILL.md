@@ -41,8 +41,7 @@ Nobody starts a lead by hand. Hand on in three cases. The issue is closed. This 
 says. The user corrected the same thing twice. A lead that finishes hands on to a free issue in its own milestone.
 Failing that, to the first free issue in the open milestone with the earliest date. Failing that, nothing starts. An
 issue is free when it is open, not blocked, and no unsettled thread's title starts with `Lead #<n>:`. See
-`t3_thread_list`. An issue's title is a sentence that is true when the issue is done, with no code in front. At most
-two leads run at once, and the two sessions of a handshake count as one.
+`t3_thread_list`. At most two leads run at once, and the two sessions of a handshake count as one.
 1. On the same issue, the old lead writes a handover note of at most 15 lines: what is done, the failed attempts, each
    decision made without asking, the running workers' threads, the next step. For the next issue, do only steps 2 and 5.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from

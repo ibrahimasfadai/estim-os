@@ -1025,13 +1025,15 @@ def test_a_line_from_the_machine_that_is_not_the_counts_alone_is_not_shown(shipp
 
 # deploy/machine.sh's gateway_name, as its last step runs it on the machine, against an AI gateway made here.
 GREEN = "ship.sh: the app on the server reaches the AI gateway ai-gateway, the production one."
+[OWN] = re.findall(r"^NAME_WAIT=(\d+) NAME_EVERY=(\d+)", (ROOT / "deploy" / "machine.sh").read_text(), re.M)
+WAIT, EVERY = map(int, OWN)
 
 
-def named(tmp_path: Path, answers: list[tuple[float, int, str]], *settings: str) -> tuple[str, list[str], float]:
+def named(tmp_path: Path, answers: list[tuple[float, int, str]]) -> tuple[str, list[str], int]:
     """gateway_name with $DATA/.env naming an AI gateway that gives GET /name the answers in turn, each as (seconds it
-    waits first, status, body), and the last again and again, or an address where nothing listens when there are none;
-    with the settings, as NAME_EVERY=0.2, after machine.sh's own. Gives what it said, the Authorization of each ask,
-    and the seconds it took."""
+    waits first, status, body), and the last again and again, or an address where nothing listens when there are none.
+    It tells the time by a clock that only its sleep moves on, so a slow machine asks as often as a fast one. Gives what
+    it said, the Authorization of each ask, and the seconds it slept."""
     asked: list[str] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -1058,16 +1060,16 @@ def named(tmp_path: Path, answers: list[tuple[float, int, str]], *settings: str)
         server.server_close()
     (tmp_path / ".env").write_text(f"AI_GATEWAY_URL=http://127.0.0.1:{port}\nAI_GATEWAY_TOKEN=server-token\n")
     text = (ROOT / "deploy" / "machine.sh").read_text()
-    [own] = re.findall(r"^NAME_WAIT=\S+ NAME_EVERY=\S+", text, re.M)
     [function] = re.findall(r"^gateway_name\(\) \{\n.*?^\}\n", text, re.S | re.M)
-    script = "\n".join(["set -euo pipefail", f"DATA={shlex.quote(str(tmp_path))}", own, *settings, function,
-                        "gateway_name"])
-    start = time.monotonic()
+    clock = ["unset SECONDS; SECONDS=0", "sleep() { SECONDS=$((SECONDS + $1)); }"]    # unset, SECONDS counts no more
+    script = "\n".join(["set -euo pipefail", f"DATA={shlex.quote(str(tmp_path))}",
+                        f"NAME_WAIT={WAIT} NAME_EVERY={EVERY}", *clock, function,
+                        'gateway_name; echo "$SECONDS" >&2'])
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120)
     if answers:
         server.shutdown()
     assert done.returncode == 0, done.stderr
-    return done.stdout.strip(), asked, time.monotonic() - start
+    return done.stdout.strip(), asked, int(done.stderr)
 
 
 @pytest.mark.parametrize("answers", [
@@ -1079,8 +1081,8 @@ def test_a_cold_start_or_the_code_before_get_name_is_asked_again_and_the_deploy_
                                                                                           answers):
     """On a cold start Cloud Run holds the request until an instance listens, which may take it 4 minutes; the
     gateway's code from before GET /name answers 404 until its deploy lands. Each ask carries the server's token."""
-    name, asked, _ = named(tmp_path, answers, "NAME_EVERY=0.2")
-    assert name == "ai-gateway" and asked == ["Bearer server-token"] * len(answers)
+    name, asked, slept = named(tmp_path, answers)
+    assert (name, asked, slept) == ("ai-gateway", ["Bearer server-token"] * len(answers), EVERY * (len(answers) - 1))
     repo, env = shipping
     done, _ = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {name}"})
     assert done.returncode == 0, done.stderr
@@ -1093,17 +1095,18 @@ def test_a_cold_start_or_the_code_before_get_name_is_asked_again_and_the_deploy_
     ([(0, 500, "")], ""),
 ], ids=["a-wrong-name", "the-token-refused", "another-failure"])
 def test_a_name_or_a_refusal_is_final_at_the_first_ask(tmp_path, answers, said):
-    name, asked, _ = named(tmp_path, answers)
-    assert (name, len(asked)) == (said, 1)
+    name, asked, slept = named(tmp_path, answers)
+    assert (name, len(asked), slept) == (said, 1, 0)
 
 
-def test_no_answer_is_asked_again_only_for_the_wait_and_no_ai_gateway_at_the_address_not_at_all(tmp_path):
-    """The wait is NAME_WAIT, here a second. Where nothing listens, the first ask ends it: the rehearsal's machine has
-    no AI gateway until it starts the stand-in."""
-    name, asked, took = named(tmp_path, [(0, 404, "Not here.")], "NAME_WAIT=1 NAME_EVERY=0.2")
-    assert name == "" and len(asked) >= 3 and 1 <= took < 10
-    name, asked, took = named(tmp_path, [])
-    assert (name, asked) == ("", []) and took < 5
+def test_no_answer_is_asked_again_every_step_until_the_wait_is_over_and_no_ai_gateway_at_the_address_not_at_all(
+        tmp_path):
+    """The server asks at once and every NAME_EVERY s after, the last when NAME_WAIT s have passed, and then gives no
+    name. Where nothing listens, the first ask ends it: the rehearsal's machine has no AI gateway until it starts the
+    stand-in."""
+    name, asked, slept = named(tmp_path, [(0, 404, "Not here.")])
+    assert name == "" and WAIT <= slept < WAIT + EVERY and len(asked) == slept // EVERY + 1
+    assert named(tmp_path, []) == ("", [], 0)
 
 
 @pytest.mark.parametrize(("machine", "refuse", "said"), [

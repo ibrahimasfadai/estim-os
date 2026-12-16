@@ -243,7 +243,9 @@ nothing that is right: the API key `estim-login`, which reaches Google's log-in 
 `identity-api-key`; the log-in's settings (below); the network `estim` with two rules, 80 and 443 from anywhere and 22
 only from IAP's `35.235.240.0/20`; a snapshot each night of each data disk, kept 14 days in the region; the deploy
 account `estim-deploy` with its log-in from GitHub (below); the account `estim-golive` with its log-in from GitHub for
-`golive.yml` (below); and the outside check (below). Then each server, from the same steps with its name as the only
+`golive.yml` (below); and the outside check (below). Google may not see a new account for a minute or more, so each
+grant asks again every 5 s while Google says it does not exist, and stops the run after 5 minutes (`deploy/known.sh`);
+a run again goes on from what it made. Then each server, from the same steps with its name as the only
 difference, `estim` for the live one and `estim-dev` for the development one: the identity `<name>-server`, which may
 read its AI gateway's caller token (copied from that AI gateway once, into the secret `ai-gateway-token` for the live
 server and `ai-gateway-dev-token` for the development one) and the secret `identity-api-key`, read the accounts and the

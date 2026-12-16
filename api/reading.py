@@ -24,12 +24,17 @@ MAX_UPLOAD = 4 << 30
 CHUNK = 1 << 20
 MAX_PART_HEAD = 16 << 10
 GONE = ".removing-"
+NOT_STARTED = "the reading could not start; the server's log says why"
 
 
 class Refused(Exception):
-    def __init__(self, status: int, why: str):
+    """A request refused with status and why, which the browser gets; logged, when given, goes to the server's log and
+    not to the browser."""
+
+    def __init__(self, status: int, why: str, logged: str | None = None):
         super().__init__(why)
         self.status = status
+        self.logged = logged
 
 
 def folder(runs: Path, slug: str, run_id: str) -> Path | None:
@@ -46,8 +51,8 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
     """Store a multipart/form-data body of length bytes as the tender of the new project slug, start its reading and
     return the run id. Each file part goes to projects/<slug>/tender/ at the path its filename names; who uploaded it,
     when, and the name the project is shown by, when given, to projects/<slug>/upload.json. The files land in a folder
-    of their own first, which becomes the project only when every file is in: a refused upload leaves nothing. Raises
-    Refused."""
+    of their own first, which becomes the project only when every file is in: a refused upload leaves nothing, also one
+    whose reading could not start. Raises Refused."""
     if not SLUG.fullmatch(slug):
         raise Refused(400, f"a project slug is 1 to 63 of a-z, 0-9 and -, starting with a letter or digit: {slug!r}")
     if length is None:
@@ -73,7 +78,12 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
                 raise Refused(409, f"project {slug} exists; an upload makes a new project")
             staging.rename(projects / slug)
             run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-            start(projects, runs, slug, run_id)
+            try:
+                start(projects, runs, slug, run_id)
+            except Refused:
+                shutil.rmtree(runs / slug, ignore_errors=True)
+                (projects / slug).rename(staging)
+                raise
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -156,17 +166,33 @@ def place(tender: Path, name: str) -> Path:
 
 def start(projects: Path, runs: Path, slug: str, run_id: str) -> None:
     """Start pipeline/run.py on the project's tender as a process of its own, which outlives the API, its output in
-    the run's log.txt. Returns when the process holds the run's lock or has ended, ten seconds at most."""
+    the run's log.txt. Returns when the process holds the run's lock or has begun and ended, ten seconds at most. Raises
+    Refused (503) when the reading could not start: the run's folder or the process could not be made, or the process
+    ended before it began; why goes to the server's log."""
     run = runs / slug / run_id
-    run.mkdir(parents=True, exist_ok=True)
-    with (run / "log.txt").open("ab") as log:
-        proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "pipeline" / "run.py"),
-                                 str(projects / slug / "tender"), slug, "--run-id", run_id, "--runs", str(runs)],
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        run.mkdir(parents=True, exist_ok=True)
+        begun = starts(run)
+        with (run / "log.txt").open("ab") as log:
+            proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "pipeline" / "run.py"),
+                                     str(projects / slug / "tender"), slug, "--run-id", run_id, "--runs", str(runs)],
+                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+    except OSError as e:
+        raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} could not start: {type(e).__name__}: {e}") from None
     threading.Thread(target=proc.wait, daemon=True).start()
     until = time.monotonic() + 10
     while proc.poll() is None and holder(run) is None and time.monotonic() < until:
         time.sleep(0.02)
+    if proc.poll() is not None and starts(run) == begun:
+        said = (run / "log.txt").read_text(errors="replace").strip().splitlines()[-1:] or ["nothing"]
+        raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} ended before it began, with exit status "
+                                        f"{proc.returncode}; its log ends: {said[0]}")
+
+
+def starts(run: Path) -> int:
+    """How many times a process has begun to read run."""
+    return sum(e["step"] == "run" and e["event"] == "start" for e in events(run))
 
 
 def holder(run: Path) -> int | None:

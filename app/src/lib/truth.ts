@@ -268,14 +268,18 @@ export function unreadNote(files: FileCheck[] | null, live = LIVE): string | nul
   const drawings = unread.every((f) => f.reason === 'dwg')
   return `utan ${drawings ? plural(unread.length, 'ritning', 'ritningar') : plural(unread.length, 'fil', 'filer')} som inte kunde läsas`
 }
-/** Share of the total's hours on posts of level A, in whole percent; null without hours. */
-export function assumedPct(calc: CalcResult): number | null {
-  if (!(calc.total > 0)) return null
-  const a = Object.values(calc.posts).reduce((s, c) => s + (c.inTotal && c.lvl === 'A' ? c.h : 0), 0)
-  return Math.round((a / calc.total) * 100)
+/** The posts whose hours count in the total and rest on an assumed quantity, in bundle order: the result gave the
+ * quantity level A and the estimator has not set it. A time the estimator set leaves the quantity assumed. */
+export const assumedPosts = (b: Pick<ProjectBundle, 'posts'>, calc: CalcResult) =>
+  b.posts.filter((p) => { const c = calc.posts[p.nr]; return !!c && c.inTotal && p.lvl === 'A' && !c.qOverridden && c.h > 0 }).map((p) => p.nr)
+/** Share of the total's hours on assumed quantities, in whole percent and at least 1; null when none. */
+export function assumedPct(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult): number | null {
+  const a = assumedPosts(b, calc).reduce((s, nr) => s + calc.posts[nr].h, 0)
+  return a > 0 && calc.total > 0 ? Math.max(1, Math.round((a / calc.total) * 100)) : null
 }
-/** Beside the hours total with the backend. */
-export function assumedNote(calc: CalcResult, live = LIVE): string | null {
-  const pct = live ? assumedPct(calc) : null
-  return pct == null ? null : `${fmtNum(pct)} % av timmarna bygger på antagna mängder`
+/** Beside the hours total with the backend, when hours rest on assumed quantities: "79 % av timmarna bygger på antagna
+ * mängder · 20 poster". null when none do, or without it. */
+export function assumedNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, live = LIVE): string | null {
+  const pct = live ? assumedPct(b, calc) : null
+  return pct == null ? null : `${fmtNum(pct)} % av timmarna bygger på antagna mängder · ${plural(assumedPosts(b, calc).length, 'post', 'poster')}`
 }

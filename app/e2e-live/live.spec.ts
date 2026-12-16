@@ -279,6 +279,32 @@ test('an open row shows each post that takes it, with its hours, and keeps the l
   await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
 })
 
+test('the hours say how much rests on assumed quantities and lead to those posts; a result with none says nothing', async ({ page }) => {
+  await page.goto(`${P}/oversikt`)
+  const assumed = page.getByRole('region', { name: 'Timmar' }).getByTestId('ov-assumed')
+  await expect(assumed).toHaveText('53 % av timmarna bygger på antagna mängder · 2 poster→')
+  await assumed.click()
+  await expect(page).toHaveURL(new RegExp(`${P}/moment\\?mangd=antagen$`))
+  const only = page.getByTestId('mo-assumed')
+  await expect(only).toHaveAttribute('aria-pressed', 'true')
+  await expect(only).toHaveText('Antagna mängder 2')
+  for (const nr of ['1.2', '1.3']) await expect(page.getByTestId(`post-${nr}`), nr).toBeVisible()
+  for (const nr of ['1.1', '1.4', '1.5', '1.6', '1.7']) await expect(page.getByTestId(`post-${nr}`), nr).toHaveCount(0)
+  await only.click()
+  await expect(page).toHaveURL(new RegExp(`${P}/moment$`))
+  await expect(only).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByTestId('post-1.1')).toBeVisible()
+
+  // every quantity of this result is stated
+  await page.goto('/p/kv-asken/oversikt')
+  await expect(page.getByTestId('ov-total')).toBeVisible()
+  await expect(page.getByTestId('ov-assumed')).toHaveCount(0)
+  await expect(page.locator('main')).not.toContainText('antagna mängder')
+  await page.goto('/p/kv-asken/moment')
+  await expect(page.getByTestId('post-1.1')).toBeVisible()
+  await expect(page.getByTestId('mo-assumed')).toHaveCount(0)
+})
+
 test('every hours total names the post it leaves out', async ({ page }) => {
   const note = 'utan 1 post med okänd mängd'
   await page.goto(`${P}/oversikt`)

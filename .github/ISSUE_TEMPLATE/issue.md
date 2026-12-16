@@ -1,0 +1,27 @@
+---
+name: Issue
+about: One piece of work, with its goal and what is true when it is done
+---
+<!--
+Title: <PREFIX>: <the work in plain technical words>
+
+- The prefix is the issue's milestone: MVP, OPS, DRAW or TOOLS. Leave out the prefix when the issue has no milestone.
+- Name the work in 60 characters or fewer. Say what is true at the end under Done, not in the title.
+- Add no running number. The issue's own number is its id.
+
+Example: OPS: Auto-deploy merges to dev, manual GitHub releases to prod
+-->
+
+## Goal
+
+<!-- One paragraph: what changes for an estimator, and why. -->
+
+## Done
+
+<!-- One line for each thing that is true when the work is done. Write no status, dates or account of the work. -->
+
+- [ ]
+
+## Out
+
+<!-- One line for each thing the goal leaves out, with a link to the issue that gives the reason. Delete this section when nothing is left out. -->

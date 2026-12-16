@@ -208,9 +208,9 @@ class Stop(Exception):
     """The run cannot go on; the message says why and what was kept. reason names why in one word an app can name:
     setting (no address or token for the AI gateway), gateway (the AI gateway refused), provider (Google refused the AI
     gateway's account or its permission), held (it kept the request waiting too long), request (it answered with an
-    error that is not tried again), tries (every try failed), handover (a file could not be handed over), incomplete
-    (the answer is cut off or no JSON), only (--only met a step with no record) or record (a rebuild met a step with no
-    record)."""
+    error that is not tried again), tries (every try failed), handover (a file could not be handed over), cut (the
+    answer reached the model's answer limit), incomplete (the answer ended for another reason or is no JSON), only
+    (--only met a step with no record) or record (a rebuild met a step with no record)."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -544,8 +544,8 @@ class Reader:
         if answer is None:
             bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
             save(bad, record)
-            raise Stop("incomplete", f"{step}: the answer is not complete ({record['finish']}); its raw text is kept "
-                       f"in {bad}")
+            raise Stop("cut" if finish == "MAX_TOKENS" else "incomplete",
+                       f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
         if old:
             self.put_aside(old)
         save(path, record)

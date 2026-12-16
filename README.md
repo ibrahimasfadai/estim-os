@@ -162,8 +162,8 @@ refuses a key that others can read. The key never goes into the repository, a Gi
 The hook of Posts to GitHub refuses a push with force, a push not run under the tool, and a push of a commit that
 another login made or committed. GitHub shows a commit under its author's login, whoever pushes it, so a plain
 `git commit`, made with this machine's git identity, still shows under that login when the tool pushes it. It
-refuses a push from a repository it cannot tell as well: after a `cd` it does not follow, to a `$` path, or with
-`GIT_DIR` or `--git-dir`.
+also refuses a push from a repository it cannot tell, as after a `cd` it does not follow, to a `$` path, or with
+`GIT_DIR` or `--git-dir`, and a push to a remote named by its URL or path in place of its name.
 
 ## Posts to GitHub
 

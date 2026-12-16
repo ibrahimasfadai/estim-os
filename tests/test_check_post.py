@@ -341,6 +341,9 @@ UNPLACED = ["pushd work && tools/as-agent.sh git push origin HEAD",
             "eval 'cd work' && tools/as-agent.sh git push origin HEAD",
             "builtin cd work && tools/as-agent.sh git push origin HEAD",
             "if cd work; then tools/as-agent.sh git push origin HEAD; fi",
+            "if ! cd work; then exit 1; fi; tools/as-agent.sh git push origin HEAD",
+            "{ builtin cd work; tools/as-agent.sh git push origin HEAD; }",
+            "if true; then command cd work; fi && tools/as-agent.sh git push origin HEAD",
             "{ cd work; tools/as-agent.sh git push origin HEAD; }",
             "cd work & tools/as-agent.sh git push origin HEAD",
             'cd "$HOME/work" && tools/as-agent.sh git push origin HEAD',
@@ -386,6 +389,19 @@ def test_a_push_sends_what_another_remote_holds_and_the_remote_it_pushes_to_does
         code, _, err = hook(bash(f"tools/as-agent.sh git -C work {push}"))
         assert (code, MADE in err) == (2, True)
     assert hook(bash("tools/as-agent.sh git -C work push mine HEAD")) == (0, "", "")
+
+
+def test_a_push_that_names_no_remote_is_read_against_the_remote_git_pushes_to(hook, clone, tmp_path):
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "mine.git")
+    git(clone, "remote", "add", "mine", str(tmp_path / "mine.git"))
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "push", "-q", "origin", "HEAD:x")
+    assert hook(bash("tools/as-agent.sh git -C work push")) == (0, "", "")
+    for key in "remote.pushDefault", "branch.main.pushRemote":
+        git(clone, "config", key, "mine")
+        code, _, err = hook(bash("tools/as-agent.sh git -C work push"))
+        assert (code, MADE in err) == (2, True)
+        git(clone, "config", "--unset", key)
 
 
 def test_a_name_git_gives_in_another_encoding_or_a_signature_it_shows_does_not_stop_the_check(hook, clone, tmp_path):

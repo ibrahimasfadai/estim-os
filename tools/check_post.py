@@ -363,7 +363,7 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
 def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
     args are the words after push, of a push without force or delete, run in the folder cwd. The commits sent are those
-    its refs reach and no fetched branch of the remote it pushes to holds, origin when it names none. Empty for a push
+    its refs reach and no fetched branch of the remote it pushes to holds, as git finds that remote. Empty for a push
     that sends no commit, or whose folder is no repository; None when it names the remote by other than its name, or
     git cannot read its refs."""
     plain, skip = [], False
@@ -389,8 +389,11 @@ def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     if names.returncode:
         return []    # no repository, where git push fails too
     repo = next((b for a, b in pairwise(args) if a == "--repo"), None)    # git reads it when no remote is named
-    repo = repo or next((a.removeprefix("--repo=") for a in args if a.startswith("--repo=")), "origin")
-    remote = plain[0] if plain else repo
+    repo = repo or next((a.removeprefix("--repo=") for a in args if a.startswith("--repo=")), None)
+    if not (remote := plain[0] if plain else repo):    # the branch's push remote, else origin, as git push takes it
+        heads = subprocess.run(["git", "for-each-ref", "--format=%(HEAD)%(push:remotename)", "refs/heads"], cwd=cwd,
+                               capture_output=True, text=True, check=False).stdout.splitlines()
+        remote = next((h[1:] for h in heads if h.startswith("*")), "") or "origin"
     if remote not in names.stdout.split():
         return None
     run = subprocess.run(["git", "log", "--no-show-signature", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not",
@@ -431,8 +434,8 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False, placed: b
             out += pushes(" ".join(texts[1:]), cwd, agent, placed)
         if texts[:1] == ["cd"] and before not in PIPES and after not in (*PIPES, "&"):
             cwd = resolve(cwd, words[1] if len(words) > 1 else Token("~"))
-        elif MOVES & set(texts[:2]) or (texts[:1] == ["eval"] and MOVES & set(" ".join(texts[1:]).split())):
-            cwd = None    # pushd, popd, a cd after builtin, {, if or !, in a pipe, with & or in eval: not followed
+        elif MOVES & set(texts) or (texts[:1] == ["eval"] and MOVES & set(" ".join(texts[1:]).split())):
+            cwd = None    # pushd, popd, a cd behind another word, in a pipe, with & or in eval: not followed
         at = next((n for n, t in enumerate(texts) if t == "git"), None)
         if at is None:
             continue

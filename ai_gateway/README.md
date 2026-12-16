@@ -169,8 +169,10 @@ up its own limit and an estimator's upload is still read. They differ in three s
 `ai-gateway-dev`, so each keeps its own counts, pause and notices, and what one spends never fills the other's limit.
 Each holds its own `DAY_LIMIT_USD`, `MONTH_LIMIT_USD` and `DAY_STEP_USD`, changed as under Settings with its own name;
 the development AI gateway starts with the production one's. Both run as the identity `ai-gateway@<project>` and keep
-the files in one bucket, under the sha256 of their bytes, so a file handed to one is there for the other. Nothing in
-the code asks which one it is.
+the files in one bucket, under the sha256 of their bytes, so a file handed to one is there for the other. The code does
+nothing otherwise for either. It only sends its service's name with a notice (The phone), and
+`.github/workflows/ai-gateway-notify.yml` takes `ai-gateway` and `ai-gateway-dev` alone, so a service of another name
+needs its name added there, or its notices are refused.
 
 `golive-dev.sh` makes the development AI gateway, once, in Cloud Shell, signed in as an owner of the project:
 

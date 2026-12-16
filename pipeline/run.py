@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from pipeline import Refused, data_dir, event, load, save, step_events, why  # noqa: E402
+from pipeline import Refused, data_dir, dump, event, load, save, step_events, why  # noqa: E402
 from pipeline.check import build, overlaps  # noqa: E402
 from pipeline.intake import READ, file_check, guard, intake, labels, summary  # noqa: E402
 from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
@@ -178,30 +178,70 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
         raise SystemExit(f"--only {a.only}: this reading has no such step; its steps are "
                          + ", ".join(step_of(name) for name in records(run)))
     reader.put_aside_unused()
-    lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json")
-             for f in data["files"] if f["kind"] in READ}
     with step_events(run, "check"):
-        index = labels(data)
-        save(run / "b" / "labels.json", index)     # code's label index: the app draws a count's marks from it
-        save(run / "b" / "overlaps.json", overlap := overlaps(data, index))   # and counts a shared place once
-        bundle, checked, guided = build(draft, data, lines, a.slug, meta["created"], index, overlap)
-    save(run / "b" / "guides.json", guided)     # the counts and posts the app shows as "ca", with the tender's line
-    save(run / "b" / "files.json", file_check(data))     # the result's file check: see pipeline/README.md
-    save(run / "bundle.json", bundle)
+        files, checked = result(run, data, draft, meta["created"])
+    for path, value in files.items():
+        save(run / path, value)
     log_invocation("done")
-    calls = [load(run / "calls" / name) for name in records(run)]
-    report = {"slug": a.slug, "run_id": run.name, "model": a.model, "thinking": a.thinking,
-              "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
-              "requests": len(calls), "calls": records(run),
-              "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output", "thoughts")},
-              **checked}
-    save(run / "report.json", report)
-    q = report["quotes"]
+    save(run / "report.json", told := report(run, meta, checked))
+    q = told["quotes"]
     print(f"done: {run}\n  this invocation: {reader.live} requests, {time.time() - t0:.0f} s"
-          f"\n  run: {report['requests']} requests, wall {report['wall_seconds']:.0f} s; "
+          f"\n  run: {told['requests']} requests, wall {told['wall_seconds']:.0f} s; "
           f"quotes verified {q['verified']}, moved {q['moved']}, dropped {q['dropped']}; "
-          f"{report['posts']} posts, {report['hours']} h", flush=True)
+          f"{told['posts']} posts, {told['hours']} h", flush=True)
     return run
+
+
+def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict]:
+    """The files of the run's result but report.json, by their paths in the run, built by check from its intake and
+    the model's draft, bundle.json last; and what check counted, for the report."""
+    lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json") for f in data["files"] if f["kind"] in READ}
+    index = labels(data)
+    overlap = overlaps(data, index)
+    bundle, checked, guided = build(draft, data, lines, run.parent.name, created, index, overlap)
+    return {"b/labels.json": index,     # code's label index: the app draws a count's marks from it
+            "b/overlaps.json": overlap,     # and counts a shared place once
+            "b/guides.json": guided,     # the counts and posts the app shows as "ca", with the tender's line
+            "b/files.json": file_check(data),     # the result's file check: see pipeline/README.md
+            "bundle.json": bundle}, checked
+
+
+def report(run: Path, meta: dict, checked: dict) -> dict:
+    """report.json of a result built from every record in the run's calls/ (see pipeline/README.md)."""
+    calls = [load(run / "calls" / name) for name in records(run)]
+    return {"slug": run.parent.name, "run_id": run.name, "model": meta["settings"]["model"],
+            "thinking": meta["settings"]["thinking"],
+            "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
+            "requests": len(calls), "calls": records(run),
+            "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output", "thoughts")},
+            **checked}
+
+
+def rebuild(run: Path) -> dict[str, bytes]:
+    """The result of a finished run as this code builds it from the run's intake and the answers its records hold,
+    each file by its path in the run, report.json and then bundle.json last. It asks nothing, also when a step's
+    request differs from its record, and writes nothing. Raises Stop when the records now in calls/ are not the ones
+    the stored result was built from, or a step has none, and Refused when a PDF is no longer where intake.json says."""
+    meta, data = load(run / "run.json"), load(run / "intake.json")
+    if load(run / "report.json").get("calls") != records(run):
+        raise Stop("record", "the records in calls/ are not the ones its result was built from")
+    reader = Reader(run, data, meta["settings"]["model"], meta["settings"]["thinking"], stored=True)
+    files, checked = result(run, data, read(reader), meta["created"])
+    files = {**files, "report.json": report(run, meta, checked), "bundle.json": files["bundle.json"]}
+    return {path: dump(value) for path, value in files.items()}
+
+
+def put(run: Path, files: dict[str, bytes]) -> Path:
+    """Put each file in the run by its path, in one rename, in the order given, and keep each file it replaces at the
+    same path in a new folder replaced-<time> of the run, which it returns. The replaced file is linked there first,
+    so its path never lacks a file."""
+    kept = run / f"replaced-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')}"
+    for path, data in files.items():
+        if (run / path).is_file():
+            (kept / path).parent.mkdir(parents=True, exist_ok=True)
+            (kept / path).hardlink_to(run / path)
+        save(run / path, data)
+    return kept
 
 
 def plan(run: Path, settings: dict, fresh: bool) -> Path:

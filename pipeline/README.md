@@ -20,7 +20,8 @@ refuse other flags. A request carries the answers of the steps it takes, so each
 asked again too. A finished run with unchanged code makes no model request and writes the
 same `bundle.json`. A record that no step uses any more also moves aside, so the result is built from every record in
 `calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo intake and ask every step again.
-The old records move to `calls-<time>/`.
+The old records move to `calls-<time>/`. `deploy/rebuild.py` builds a finished run's result again with this code from
+its intake and records, and asks nothing, also when a step's request differs from its record (README, Deploy).
 
 Three flags work on a stored run:
 
@@ -218,6 +219,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
+| `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |
 | `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
 
 ## Reasons

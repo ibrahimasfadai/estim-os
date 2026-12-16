@@ -209,7 +209,8 @@ class Stop(Exception):
     setting (no address or token for the AI gateway), gateway (the AI gateway refused), provider (Google refused the AI
     gateway's account or its permission), held (it kept the request waiting too long), request (it answered with an
     error that is not tried again), tries (every try failed), handover (a file could not be handed over), incomplete
-    (the answer is cut off or no JSON) or only (--only met a step with no record)."""
+    (the answer is cut off or no JSON), only (--only met a step with no record) or record (a rebuild met a step with no
+    record)."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -430,11 +431,13 @@ class Vertex:
 class Reader:
     """Asks each step whose request differs from the one its record holds. With plan it asks nothing: it notes each
     such step and the first part of its request that differs, and goes on with the stored answers. With only it gives
-    every other step its stored answer, asks that one step when its request differs, and stops the reading there."""
+    every other step its stored answer, asks that one step when its request differs, and stops the reading there. With
+    stored it asks nothing and gives every step the answer its record holds, also when its request differs."""
 
     def __init__(self, run: Path, intake: dict, model: str, thinking: str, plan: bool = False,
-                 only: str | None = None):
+                 only: str | None = None, stored: bool = False):
         self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
+        self.stored = stored
         self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
         self.tender, self.files = tender_parts(intake, run / "b" / "pages")
         self.pages = [(f["id"], p["p"]) for f in intake["files"] for p in f.get("pages") or []]
@@ -453,7 +456,9 @@ class Reader:
         keys, label = spec
         old = self.found.get(step)
         record = load(old) if old else None
-        if self.only not in (None, step):
+        if self.stored and record is None:
+            raise Stop("record", f"step {step} has no record to give its answer")
+        if self.stored or self.only not in (None, step):
             if record is None:
                 raise Stop("only", f"--only {self.only}: step {step} before it has no record to give its answer")
             return self._keys(json.loads(record["answer"]), keys)

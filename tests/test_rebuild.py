@@ -1,0 +1,201 @@
+"""A finished result built again by the code that runs, from the intake and the answers its run holds
+(deploy/rebuild.py, README Deploy), on the invented tender of tests/test_rerun.py. After the run is made, the model
+refuses every request and notes it: a rebuild asks nothing, also when a step's request differs from its record. A
+merged fix to check is a wrapper of the build that run.py calls."""
+import fcntl
+import json
+import shutil
+import sys
+import threading
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import test_rerun  # noqa: E402
+
+from api import reading  # noqa: E402
+from api.store import Invalid, Store  # noqa: E402
+from deploy import rebuild as rebuilding  # noqa: E402
+from pipeline import read, run, save  # noqa: E402
+
+world = test_rerun.world
+COUNTS = "{} rebuilt, {} the same, {} cannot be built, {} kept for a stored change, {} being read\n"
+
+
+@pytest.fixture
+def made(world, monkeypatch) -> dict:
+    """A finished run of the invented tender, the store of its changes with the run pinned, and from then on a model
+    that refuses every request, each noted in `asked`."""
+    first = run.main(world["args"])
+    asked = []
+
+    def refuse(req, timeout):
+        asked.append(req.full_url)
+        raise test_rerun.http_error(429, test_rerun.REFUSED, **{"X-AI-Gateway": "refused"})
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    runs, state = world["data"] / "runs", world["data"] / "state"
+    store = Store(runs, state)
+    assert store.pinned("brf-test") == first.name
+    return {"run": first, "runs": runs, "state": state, "store": store, "asked": asked, "args": world["args"]}
+
+
+def rebuilt(m: dict) -> list[str]:
+    return rebuilding.main(["--runs", str(m["runs"]), "--state", str(m["state"])])
+
+
+def otherwise(monkeypatch, change) -> None:
+    """From now on check builds each result otherwise, as after a merged fix: change takes the bundle and changes it."""
+    built = run.build
+
+    def build(*args):
+        bundle, checked, guided = built(*args)
+        change(bundle)
+        return bundle, checked, guided
+
+    monkeypatch.setattr(run, "build", build)
+
+
+def files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def change(m: dict, kind: str, key: str, value) -> dict:
+    """An estimator's change of the run, stored as the app sends it."""
+    body = {"id": str(uuid.uuid4()), "run_id": m["run"].name, "kind": kind, "key": key, "value": value}
+    return m["store"].add("brf-test", m["run"].name, body, "estimator@example.com")[0]
+
+
+def test_a_rebuild_asks_nothing_also_when_a_request_differs_and_builds_from_the_records(made, monkeypatch, capsys):
+    """After a merge that changes the wording of the section request and how check builds, a continued run would ask
+    that step again. A rebuild asks nothing: the new result carries the record's answers and the new check, the file
+    it replaced is kept byte for byte, and nothing else of the run changes, its records, events and run.json too."""
+    r = made["run"]
+    monkeypatch.setattr(read, "POSTS", (read.POSTS[0], read.POSTS[1] + " Skriv kort."))
+    otherwise(monkeypatch, lambda b: b["meta"].update(name="Byggd av den nya koden"))
+    run.main([*made["args"], "--run-id", r.name, "--plan"])
+    assert "posts-1: asked, the closing instruction" in capsys.readouterr().out
+    before = files(r)
+    assert rebuilt(made) == ["rebuilt"]
+    assert made["asked"] == []
+    assert capsys.readouterr().out == COUNTS.format(1, 0, 0, 0, 0)
+    bundle = json.loads((r / "bundle.json").read_bytes())
+    assert bundle["meta"]["name"] == "Byggd av den nya koden"
+    assert [(p["nr"], p["name"], p["q"]) for p in bundle["posts"]] == [("1.1", "Laddbox Witty Pro", 14)]
+    kept, = r.glob("replaced-*")
+    assert files(kept) == {"bundle.json": before["bundle.json"]}
+    assert {k: v for k, v in files(r).items() if not k.startswith(kept.name)} == {
+        **before, "bundle.json": (r / "bundle.json").read_bytes()}
+
+
+def test_a_result_the_code_builds_the_same_is_not_written_again(made, capsys):
+    r = made["run"]
+    seen = {p: p.stat().st_mtime_ns for p in r.rglob("*")}
+    assert rebuilt(made) == ["same"]
+    assert {p: p.stat().st_mtime_ns for p in r.rglob("*")} == seen
+    assert capsys.readouterr().out == COUNTS.format(0, 1, 0, 0, 0)
+
+
+@pytest.mark.parametrize(("kind", "key", "value", "drop"), [
+    ("override", "1.1", {"q": 20}, lambda b: b.update(posts=[])),
+    ("signoff", "K1", {"ok": True}, lambda b: b.update(krav=[k for k in b["krav"] if k["id"] != "K1"])),
+    ("reviewed", "1", "2026-12-16T10:00:00Z", lambda b: b.update(sections=[])),
+], ids=["post", "requirement", "section"])
+def test_a_change_whose_key_the_new_result_lacks_keeps_the_old_result(made, monkeypatch, capsys, kind, key, value,
+                                                                       drop):
+    r = made["run"]
+    change(made, kind, key, value)
+    otherwise(monkeypatch, drop)
+    before = files(r)
+    assert rebuilt(made) == ["kept"]
+    assert files(r) == before and not list(r.glob("replaced-*"))
+    said = capsys.readouterr()
+    assert said.out == COUNTS.format(0, 0, 0, 1, 0)
+    assert f"the new result lacks {dict(override='overrides', signoff='signoff', reviewed='reviewed')[kind]} {key}" \
+        in said.err
+
+
+def test_a_change_whose_key_the_new_result_keeps_or_the_old_one_lacked_too_does_not_hold_it_back(made, monkeypatch):
+    change(made, "override", "1.1", {"q": 20})
+    change(made, "accepted", "D1:LB1", "2026-12-16T10:00:00Z")     # no drawing label of the old result
+    otherwise(monkeypatch, lambda b: b["meta"].update(name="Byggd av den nya koden"))
+    assert rebuilt(made) == ["rebuilt"]
+
+
+def test_a_change_sent_while_the_rebuild_checks_and_renames_waits_and_is_checked_against_the_new_result(made):
+    """The rebuild holds the log's write lock from its check of the keys to its last rename. A change sent meanwhile
+    waits, and is then checked against the bundle.json the rebuild left: a post the new result lacks is refused, so no
+    change lands between the check and the rename."""
+    r, got = made["run"], {}
+
+    def send():
+        try:
+            got["stored"] = change(made, "override", "1.1", {"q": 3})
+        except Invalid as e:
+            got["refused"] = str(e)
+
+    with made["store"].closed("brf-test", r.name):
+        sender = threading.Thread(target=send)
+        sender.start()
+        time.sleep(0.5)
+        assert sender.is_alive() and got == {}
+        save(r / "bundle.json", {**json.loads((r / "bundle.json").read_bytes()), "posts": []})
+    sender.join(10)
+    assert got == {"refused": f"no post 1.1 in brf-test/{r.name}"}
+
+
+def test_a_run_a_reading_holds_is_not_touched_and_the_api_sees_a_rebuild_hold_its_run_as_a_reading_starting(
+        made, monkeypatch, capsys):
+    """A reading holds its run's lock, with its pid in it: the rebuild leaves that run as it is. The rebuild holds the
+    lock too, while it builds and renames, so a reading of the run waits for it; it writes no pid, so the API's cancel
+    sends it no signal, and a retry or a removal of the run is refused while it runs."""
+    r = made["run"]
+    otherwise(monkeypatch, lambda b: b["meta"].update(name="Byggd av den nya koden"))
+    before = files(r)
+    with (r / "lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock.write("4242")
+        lock.flush()
+        assert rebuilt(made) == ["busy"]
+        assert capsys.readouterr().out == COUNTS.format(0, 0, 0, 0, 1)
+        assert files(r) == {**before, "lock": b"4242"}
+        lock.truncate(0)
+    seen, built = [], rebuilding.rebuild
+
+    def watched(run_folder: Path) -> dict:
+        seen.append(reading.holder(run_folder))
+        for refused in (reading.cancel, lambda f: reading.retry(made["runs"].parent / "projects", made["runs"], f)):
+            with pytest.raises(reading.Refused) as e:
+                refused(run_folder)
+            seen.append(e.value.status)
+        return built(run_folder)
+
+    monkeypatch.setattr(rebuilding, "rebuild", watched)
+    assert rebuilt(made) == ["rebuilt"] and seen == [0, 409, 409]
+
+
+def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
+    """A run made before its records were kept, one whose record a step has none of, and one whose records are not the
+    ones its result was built from: each result stays as it is, and the rebuild says why."""
+    runs, r = made["runs"], made["run"]
+    shutil.copytree(ROOT / "app" / "e2e-live" / "runs" / "kv-asken", runs / "kv-asken")
+    missing, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
+    (missing / "calls" / "09-antal.json").rename(tmp_path / "antal.json")
+    told = json.loads((missing / "report.json").read_bytes())
+    save(missing / "report.json", {**told, "calls": {k: v for k, v in told["calls"].items() if k != "09-antal.json"}})
+    (moved / "calls" / "09-antal.json").rename(tmp_path / "antal-2.json")
+    folders = (runs / "kv-asken" / "20260101-120000", missing, moved)
+    before = [files(p) for p in folders]
+    assert rebuilt(made) == ["same", "unbuilt", "unbuilt", "unbuilt"]
+    assert [files(p) for p in folders] == [{**f, "lock": b""} for f in before]     # the lock it held, empty
+    said = capsys.readouterr()
+    assert said.out == COUNTS.format(0, 1, 3, 0, 0)
+    assert "brf-test/20990101-000001: cannot be built: Stop: step antal has no record to give its answer" in said.err
+    assert "brf-test/20990101-000002: cannot be built: Stop: the records in calls/ are not the ones its result was " \
+        "built from" in said.err
+    assert "kv-asken/20260101-120000: cannot be built: FileNotFoundError" in said.err

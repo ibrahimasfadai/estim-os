@@ -439,18 +439,21 @@ def test_a_busy_vertex_is_waited_out(world):
 @pytest.mark.parametrize(("finish", "reason"), [("MAX_TOKENS", "cut"), ("SAFETY", "incomplete")])
 def test_an_answer_cut_at_the_answer_limit_ends_the_run_with_its_own_reason_and_it_continues(world, finish, reason):
     """The frame's answer reaches the model's answer limit and is cut off in the middle. The run stops, keeps the cut
-    text beside the records, and the frame's failure and the run's end say why in one word, cut, which the app says to
-    the estimator in its own words. An answer that ends for another reason keeps the word incomplete. Once a cut
-    answer said incomplete too, and the app could say only that something went wrong. --run-id asks the frame again
-    and finishes."""
+    text beside the records and says where, and the frame's failure and the run's end say why in one word, cut, which
+    the app says to the estimator in its own words. An answer that ends for another reason keeps the word incomplete.
+    Once a cut answer said incomplete too, and the app could say only that something went wrong. --run-id asks the
+    frame again and finishes."""
     world["finish"] = lambda step: finish if step == "frame" else "STOP"
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as ended:
         run.main(world["args"])
     [stopped] = (world["data"] / "runs" / "brf-test").iterdir()
+    kept = stopped / "calls" / "03-frame.incomplete.json"
+    assert str(ended.value) == (f"stopped: frame: the answer is not complete ({finish}); its raw text is kept in "
+                                f"{kept}\nrerun with --run-id {stopped.name} to continue")
     told = [json.loads(line) for line in (stopped / "events.jsonl").read_text().splitlines()]
     assert [(e["step"], e["event"], e.get("outcome"), e["reason"]) for e in told[-2:]] == [
         ("frame", "fail", None, reason), ("run", "end", "stopped", reason)]
-    assert json.loads((stopped / "calls" / "03-frame.incomplete.json").read_text())["finish"] == finish
+    assert json.loads(kept.read_text())["finish"] == finish
     world["finish"] = lambda step: "STOP"
     run.main([*world["args"], "--run-id", stopped.name])
     assert [step for step, _, _ in world["sent"][:4]] == ["krav", "villkor", "frame", "frame"]

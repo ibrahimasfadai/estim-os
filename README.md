@@ -21,6 +21,7 @@ estimator's changes. The app shows the result and every source.
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server; a red one opens an issue that mentions the owner |
+| `.github/workflows/rollback.yml` | started by hand on `main`, puts the version that ran before the last deploy back on the server, never beside a deploy |
 | `.github/workflows/golive.yml` | started by hand on `main` and approved by the owner, runs `deploy/golive.sh` in Google Cloud as the account `estim-golive`, and keeps what it says in the project's Cloud Logging |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
@@ -272,14 +273,21 @@ issue that mentions the owner, so the GitHub app on the owner's phone pushes it.
 never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
 
-To go back to the version before, on the machine (`gcloud compute ssh estim --zone <zone> --tunnel-through-iap`):
-`sudo estim-rollback`. It swaps `current` and `previous`, starts the server on the version before, and says which
-folder runs; run again, it goes forward. A reading goes on to its end on the code it started with. Every version
-reads the same data in `/srv/estim`, and going back leaves it as it is, so the version before reads what the newer one
-wrote. A commit that changes how the data is kept, a table of `estim.db` or a file of a run, says whether the version
-before still reads it; where it does not, going back needs the data as it was too: `estim.db` from the backup the
-deploy made before it stopped the server (below), the runs from the disk's snapshot, and what changed since is lost.
-The next merge deploys over a rollback as over any other version.
+To go back to the version before, nobody signs in to Google or to the machine: in GitHub, Actions, **rollback**, **Run
+workflow** on `main`. `.github/workflows/rollback.yml` runs `deploy/rollback.sh`, which runs `sudo estim-rollback` on
+the machine as the deploy account, reached as a deploy reaches it. It swaps `current` and `previous` and starts the
+server on the version before, and the run's log says in one line which commit runs and which is the version before; run
+again, it goes forward. It is red when there is no version before, and then changes nothing, and when the version before
+does not answer within 30 s, which a run again undoes. It waits in the deploy's own group, so it never runs beside a
+deploy: started while a deploy runs, it waits for it. Of the deploys and rollbacks waiting, only the one started last
+runs, so a merge while a rollback waits takes its place, and a rollback started while a deploy waits takes that deploy's
+place: `main`'s newest commit then lands with the next merge, or a start of **deploy** by hand. On the machine
+(`gcloud compute ssh estim --zone <zone> --tunnel-through-iap`), `sudo estim-rollback` does the same by hand. A reading
+goes on to its end on the code it started with. Every version reads the same data in `/srv/estim`, and going back leaves
+it as it is, so the version before reads what the newer one wrote. A commit that changes how the data is kept, a table
+of `estim.db` or a file of a run, says whether the version before still reads it; where it does not, going back needs
+the data as it was too: `estim.db` from the backup the deploy made before it stopped the server (below), the runs from
+the disk's snapshot, and what changed since is lost. The next merge deploys over a rollback as over any other version.
 
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition
@@ -377,10 +385,11 @@ Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu 
 `.github/workflows/rehearse.yml` runs `main`'s own `deploy/machine.sh --rehearse`, which uses Caddy's own certificate
 for `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` deploys the pull request's commit over it
 as the merge will, proves the server through `https://localhost`, with the stand-ins of the AI gateway and Google's
-log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after `sudo estim-rollback`, a
-commit whose server does not start, a lock with a hash changed, and a commit after it. It says how many seconds each
-deploy left the server without an answer, by a probe each second. A second runner installs the pull request's commit
-on a machine that has nothing yet, as `deploy/golive.sh` does on a new one.
+log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after a rollback, a commit whose
+server does not start, a lock with a hash changed, and a commit after it. It rolls back with `deploy/rollback.sh` as
+`rollback.yml` does: under a reading, with no version before, and to a version whose server does not start. It says
+how many seconds each deploy left the server without an answer, by a probe each second. A second runner installs the
+pull request's commit on a machine that has nothing yet, as `deploy/golive.sh` does on a new one.
 
 ## Evaluate
 

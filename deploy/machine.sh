@@ -17,13 +17,13 @@
 # The service user estim runs api/serve.py --public on 127.0.0.1:8787 and the readings it starts. Each commit's code,
 # with its Python packages as requirements.txt pins them by hash and the app built, is a folder of its own,
 # /opt/estim/releases/<commit>, which root owns; /opt/estim/current names the one the server runs and
-# /opt/estim/previous the one before, and sudo estim-rollback swaps them. Every version reads the same data in
-# /srv/estim, which only estim reaches. Caddy takes https on 80 and 443. Run again, it first does all that leaves the
-# server running, the new commit's folder built beside the running one among it, then backs up, stops the server, and
-# points current at the new folder only when no reading runs; else it starts the server again as it was and fails
-# with 75. It ends by asking the server: when that does not answer within 30 s, it puts the version before back and
-# fails. It keeps the two versions the links name and deletes the other folders, the layout of one checkout in
-# /opt/estim itself among them once neither link names it.
+# /opt/estim/previous the one before, and sudo estim-rollback swaps them, by hand or from GitHub by deploy/rollback.sh.
+# Every version reads the same data in /srv/estim, which only estim reaches. Caddy takes https on 80 and 443. Run
+# again, it first does all that leaves the server running, the new commit's folder built beside the running one among
+# it, then backs up, stops the server, and points current at the new folder only when no reading runs; else it starts
+# the server again as it was and fails with 75. It ends by asking the server: when that does not answer within 30 s,
+# it puts the version before back and fails. It keeps the two versions the links name and deletes the other folders,
+# the layout of one checkout in /opt/estim itself among them once neither link names it.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive
@@ -284,18 +284,23 @@ EOF
 cat > /usr/local/sbin/estim-rollback <<EOF
 #!/bin/bash
 # sudo estim-rollback: the version that ran before the last deploy runs again, on the same data (README, Deploy), and
-# the one that ran becomes the version before. A reading goes on to its end on the code it started with.
+# the one that ran becomes the version before. A reading goes on to its end on the code it started with. With no
+# version before it changes nothing and exits 3, and it exits 4 when the version before does not answer: then, run
+# again, it goes forward. deploy/rollback.sh tells them apart.
 set -euo pipefail
 CODE=$CODE HOST=$HOST
 $(declare -f point answers)
-back=\$(readlink "\$CODE/previous") || { echo "estim-rollback: there is no version before this one" >&2; exit 1; }
+back=\$(readlink "\$CODE/previous") || { echo "estim-rollback: there is no version before this one" >&2; exit 3; }
 now=\$(readlink "\$CODE/current")
 point previous "\$now"
 point current "\$back"
+# systemd refuses a sixth start within 10 s, a limit for a server that dies at each start: a rollback just after one
+# would be refused too, so its own start clears the count.
+systemctl reset-failed estim.service
 systemctl restart estim.service
 if ! answers; then
   echo "estim-rollback: \$back does not answer on 127.0.0.1:8787 30 s after its start: journalctl -u estim" >&2
-  exit 1
+  exit 4
 fi
 echo "estim-rollback: \$back runs, and \$now is the version before."
 EOF

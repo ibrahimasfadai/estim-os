@@ -1,0 +1,36 @@
+name: rollback
+# The version that ran before the last deploy runs again (README, Deploy), started by hand on main: deploy/rollback.sh
+# runs sudo estim-rollback on the machine as the deploy account, which reaches it as deploy.yml does, so nobody signs
+# in to Google or to the machine for it. Run again, it goes forward, and the next merge deploys over it. The log is
+# public: the project, the zone and the account are Actions secrets, and rollback.sh shows nothing that Google or the
+# machine says but which commits run.
+on: workflow_dispatch
+
+# The deploy's own group, as GitHub keeps one group for all the workflows of the repository: a rollback never runs
+# beside a deploy and waits for one under way, and of the deploys and rollbacks waiting, the one started last goes.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04    # with gcloud
+    permissions:
+      contents: read
+      id-token: write    # GitHub's token for this run, which Google trades for the deploy account's
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093    # v3.0.0
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_ACCOUNT }}
+          export_environment_variables: false    # they would list the project in each later step's log
+      - run: deploy/rollback.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          ZONE: ${{ secrets.DEPLOY_ZONE }}

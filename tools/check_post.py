@@ -362,8 +362,8 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
 def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
     args are the words after push, of a push without force or delete, run in the folder cwd. The commits sent are those
-    its refs reach and no branch of a remote this clone has fetched holds. Empty for a push that sends no commit, or
-    whose folder is no repository; None when git cannot read its refs in a repository."""
+    its refs reach and no fetched branch of the remote it pushes to holds, origin when it names none. Empty for a push
+    that sends no commit, or whose folder is no repository; None when git cannot read its refs in a repository."""
     plain, skip = [], False
     for a in args:
         if not skip and not a.startswith("-"):
@@ -383,8 +383,9 @@ def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     refs += ["--tags"] if "--tags" in args else []
     if not refs:
         return []
-    run = subprocess.run(["git", "log", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not", "--remotes", "--"],
-                         cwd=cwd, capture_output=True, text=True, check=False)
+    remote = f"--remotes={plain[0] if plain else 'origin'}"
+    run = subprocess.run(["git", "log", "--no-show-signature", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not",
+                          remote, "--"], cwd=cwd, capture_output=True, text=True, errors="replace", check=False)
     if run.returncode:
         inside = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=cwd, capture_output=True, check=False)
         return None if inside.returncode == 0 else []

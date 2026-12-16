@@ -373,5 +373,31 @@ def test_a_push_of_the_agents_commits_or_of_commits_github_has_passes(hook, clon
     assert hook(bash("cd work && tools/as-agent.sh git push origin HEAD")) == (0, "", "")
 
 
+def test_a_push_sends_what_another_remote_holds_and_the_remote_it_pushes_to_does_not(hook, clone, tmp_path):
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "mine.git")
+    git(clone, "remote", "add", "mine", str(tmp_path / "mine.git"))
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "push", "-q", "mine", "HEAD:x")
+    for push in ("push origin HEAD", "push", "push origin"):
+        code, _, err = hook(bash(f"tools/as-agent.sh git -C work {push}"))
+        assert (code, MADE in err) == (2, True)
+    assert hook(bash("tools/as-agent.sh git -C work push mine HEAD")) == (0, "", "")
+
+
+def test_a_name_git_gives_in_another_encoding_or_a_signature_it_shows_does_not_stop_the_check(hook, clone, tmp_path):
+    git(clone, "config", "i18n.logOutputEncoding", "ISO-8859-1")
+    bjorn = ("Bj\u00f6rn", "b@example.invalid")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=bjorn)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin HEAD"))
+    assert (code, "by Bj\ufffdrn: made outside the agent" in err) == (2, True)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / "key")], check=True)
+    git(clone, "config", "--unset", "i18n.logOutputEncoding")
+    for key, value in ("gpg.format", "ssh"), ("user.signingkey", str(tmp_path / "key")), ("log.showSignature", "true"):
+        git(clone, "config", key, value)
+    git(clone, "commit", "-q", "-S", "--allow-empty", "-m", "signed outside the agent", author=SOMEONE)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin HEAD"))
+    assert (code, "2 of the commits it sends" in err, "signed outside the agent" in err) == (2, True, True)
+
+
 def test_the_hook_knows_the_agent_by_the_email_tools_as_agent_commits_with():
     assert f'BOT_EMAIL="{check_post.AGENT_EMAIL}"' in (ROOT / "tools/as-agent.sh").read_text()

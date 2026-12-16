@@ -133,11 +133,13 @@ def git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def clone(tmp_path) -> tuple[Path, Path]:
-    """A clone of GitHub's copy, on main, with ai_gateway/ as it is here, committed and pushed, and a folder first on
-    the PATH with the stand-ins of gcloud, docker and gh."""
+    """A clone of GitHub's copy, on main, with ai_gateway/ as it is here and deploy/known.sh, which its golive.sh
+    reads, committed and pushed, and a folder first on the PATH with the stand-ins of gcloud, docker and gh."""
     repo, bin_ = tmp_path / "estim-os", tmp_path / "bin"
     (repo / "ai_gateway").mkdir(parents=True)
+    (repo / "deploy").mkdir()
     bin_.mkdir()
+    shutil.copy2(ROOT / "deploy" / "known.sh", repo / "deploy")
     for name in ("serve.py", "model_prices.json", "Dockerfile", "build.sh", "deploy.sh", "golive.sh", "golive-dev.sh",
                  "try.sh"):
         shutil.copy2(ROOT / "ai_gateway" / name, repo / "ai_gateway")
@@ -201,14 +203,14 @@ def tried(clone: tuple[Path, Path], google: Path) -> tuple[subprocess.CompletedP
     return run, calls(google)[before:]
 
 
-def golive(clone: tuple[Path, Path], google: Path, answers: str = "",
-           script: str = "golive.sh") -> tuple[subprocess.CompletedProcess, list]:
+def golive(clone: tuple[Path, Path], google: Path, answers: str = "", script: str = "golive.sh",
+           **settings: str) -> tuple[subprocess.CompletedProcess, list]:
     """ai_gateway/golive.sh, or another of its scripts, as the owner runs it in Cloud Shell, with the answers on
-    stdin."""
+    stdin and the settings in its environment."""
     before = len(calls(google))
     run = subprocess.run(["bash", str(clone[0] / "ai_gateway" / script)], capture_output=True, text=True,
                          input=answers, env=environment(clone, google, GOOGLE_CLOUD_PROJECT=ID,
-                                                        ESTIM_DATA=str(google / "data")))
+                                                        ESTIM_DATA=str(google / "data"), **settings))
     return run, calls(google)[before:]
 
 
@@ -687,6 +689,25 @@ def test_a_first_go_live_makes_the_service_with_its_settings_and_then_deploys_wi
     assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))
     assert [options(c)["--image"] for c in made if c[:2] == ["run", "deploy"]] == [SAMPLE, gateway["image"]]
     assert [s for s in (PAGE_KEY, GITHUB_TOKEN, settings["AI_GATEWAY_TOKEN"]) if s in run.stdout + run.stderr] == []
+
+
+def test_a_first_go_live_asks_again_for_a_grant_to_its_new_deploy_account_until_google_sees_it(clone, google, tmp_path):
+    """Google refused a new account's first grant on 16 Dec 2026, the moment after it made it (deploy/known.sh). Here
+    it refuses the new account ai-gateway-deploy's first two, and the run tells the time by a sleep that waits not and
+    notes its seconds."""
+    (google / "project.json").write_text(json.dumps(project(None, provider=False, repository=False, account=False)
+                                                    | {"lag": 2}))
+    (tmp_path / "clock").mkdir()
+    (tmp_path / "clock" / "sleep").write_text('#!/bin/sh\necho "$1" >> "$STANDIN/slept"\n')
+    (tmp_path / "clock" / "sleep").chmod(0o755)
+    run, made = golive(clone, google, ANSWERS, PATH=f"{tmp_path / 'clock'}:{clone[1]}:/usr/bin:/bin")
+    assert run.returncode == 0, run.stderr
+    assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))
+    [every] = re.findall(r"^KNOWN_WAIT=\d+ KNOWN_EVERY=(\d+)$", (ROOT / "deploy" / "known.sh").read_text(), re.M)
+    assert (google / "slept").read_text().split() == [every] * 2
+    assert state(google)["accounts"] == {DEPLOYER: 0}
+    first = next(c for c in made if "add-iam-policy-binding" in c and f"--member=serviceAccount:{DEPLOYER}" in c)
+    assert made.count(first) == 3
 
 
 REAL_GCLOUD = shutil.which("gcloud")

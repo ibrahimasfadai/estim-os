@@ -55,6 +55,8 @@ hushed() {
   said=$("$@" 2>&1) || { echo "$said" >&2; return 1; }
 }
 has() { [ -z "$PRINT" ] && "$@" >/dev/null 2>&1; }    # with --print nothing exists
+. deploy/known.sh    # known, which each grant below goes through: an account it names may be moments old
+[ -z "$PRINT" ] || known() { run "$@"; }    # with --print it prints the grant
 # GitHub's API for the repository, with the token of the run of GitHub Actions it is in, on stdin, where there is one:
 # GitHub answers an address 60 calls an hour without one, and a runner shares its address.
 repository() {
@@ -160,7 +162,7 @@ RUN_CONDITION+=" assertion.workflow_ref == '$NAME/.github/workflows/golive.yml@r
 has gcloud iam service-accounts describe "$GOLIVE" "${P[@]}" ||
   quiet gcloud iam service-accounts create estim-golive --display-name="estim-os golive.sh from GitHub" "${P[@]}"
 for role in "${RUNNER_ROLES[@]}"; do
-  quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$GOLIVE" --role="$role" \
+  known gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$GOLIVE" --role="$role" \
     --condition=None "${P[@]}"
 done
 has gcloud iam workload-identity-pools describe golive --location=global "${P[@]}" ||
@@ -176,7 +178,7 @@ else
   quiet gcloud iam workload-identity-pools providers create-oidc "${RUN_OIDC[@]}" "${P[@]}"
 fi
 # One subject: a job of this repository in the environment golive, whose rules on GitHub ask the owner.
-quiet gcloud iam service-accounts add-iam-policy-binding "$GOLIVE" \
+known gcloud iam service-accounts add-iam-policy-binding "$GOLIVE" \
   --member="principal://iam.googleapis.com/$RUNS/subject/$SUBJECT:environment:golive" \
   --role=roles/iam.workloadIdentityUser "${P[@]}"
 
@@ -276,14 +278,14 @@ else
 fi
 has gcloud iam service-accounts describe "$DEPLOY" "${P[@]}" ||
   quiet gcloud iam service-accounts create estim-deploy --display-name="estim-os deploy from GitHub" "${P[@]}"
-quiet gcloud iam service-accounts add-iam-policy-binding "$DEPLOY" \
+known gcloud iam service-accounts add-iam-policy-binding "$DEPLOY" \
   --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/$REPO_ID" \
   --role=roles/iam.workloadIdentityUser "${P[@]}"
 # gcloud compute ssh reads the project's settings, which Google grants only on the project: that one permission.
 has gcloud iam roles describe estimDeploy "${P[@]}" ||
   quiet gcloud iam roles create estimDeploy --title="estim-os deploy: the project's settings for gcloud compute ssh" \
     --permissions=compute.projects.get --stage=GA "${P[@]}"
-quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$DEPLOY" \
+known gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$DEPLOY" \
   --role="projects/$PROJECT/roles/estimDeploy" --condition=None "${P[@]}"
 
 echo "6/8 The outside check estim: each minute, from each of Google's regions, https://$HOST/api/projects on a"
@@ -377,9 +379,9 @@ server() {
   echo "    settings, and add a backup, nothing else."
   has gcloud iam service-accounts describe "$sa" "${P[@]}" ||
     quiet gcloud iam service-accounts create "$name-server" --display-name="estim-os server $name" "${P[@]}"
-  quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$sa" \
+  known gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$sa" \
     --role=roles/firebaseauth.viewer --condition=None "${P[@]}"
-  quiet gcloud secrets add-iam-policy-binding "$KEY" --member="serviceAccount:$sa" \
+  known gcloud secrets add-iam-policy-binding "$KEY" --member="serviceAccount:$sa" \
     --role=roles/secretmanager.secretAccessor "${P[@]}"
 
   echo "    Its backups' store: the bucket $bucket in the EU, private, each backup deleted 30 days after it came."
@@ -388,7 +390,7 @@ server() {
       --public-access-prevention "${P[@]}"
   quiet gcloud storage buckets update "gs://$bucket" --lifecycle-file=deploy/backup-lifecycle.json \
     --uniform-bucket-level-access --public-access-prevention --clear-soft-delete "${P[@]}"
-  quiet gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$sa" \
+  known gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$sa" \
     --role=roles/storage.objectCreator "${P[@]}"
 
   echo "    The token of the AI gateway $gateway in Secret Manager as $secret, in $REGION."
@@ -397,7 +399,7 @@ server() {
       '|' python3 -c "$TOKEN_OF" \
       '|' gcloud secrets create "$secret" --replication-policy=user-managed --locations="$REGION" --data-file=- \
       "${P[@]}"
-  quiet gcloud secrets add-iam-policy-binding "$secret" --member="serviceAccount:$sa" \
+  known gcloud secrets add-iam-policy-binding "$secret" --member="serviceAccount:$sa" \
     --role=roles/secretmanager.secretAccessor "${P[@]}"
 
   echo "    The fixed outside address $name, and the machine $name: $MACHINE, Ubuntu 24.04 LTS, the address, its"
@@ -429,9 +431,9 @@ server() {
 
   echo "    The deploy account may log in to the machine $name as root through IAP."
   # OS Login lets no one onto a machine that runs as an identity who may not act as that identity.
-  quiet gcloud iam service-accounts add-iam-policy-binding "$sa" --member="serviceAccount:$DEPLOY" \
+  known gcloud iam service-accounts add-iam-policy-binding "$sa" --member="serviceAccount:$DEPLOY" \
     --role=roles/iam.serviceAccountUser "${P[@]}"
-  quiet gcloud compute instances add-iam-policy-binding "$name" --zone="$ZONE" --member="serviceAccount:$DEPLOY" \
+  known gcloud compute instances add-iam-policy-binding "$name" --zone="$ZONE" --member="serviceAccount:$DEPLOY" \
     --role=roles/compute.osAdminLogin "${P[@]}"
   tunnel=https://iap.googleapis.com/v1/projects/$NUMBER/iap_tunnel/zones/$ZONE/instances/$name
   if [ -n "$PRINT" ]; then

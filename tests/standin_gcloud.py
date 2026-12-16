@@ -11,6 +11,9 @@ for a full zone did on 13 Dec 2026. Its list of disks also holds estim-data-old 
 project:
 
 made      the identities, buckets, secrets, network, rules, addresses and snapshot schedule are there
+accounts  {account: how many grants that name it Google still refuses}, for each account a create made (optional)
+lag       how many of the first grants that name a new account Google refuses as if the account did not exist, as it
+          refused estim-dev-server's first grant on 16 Dec 2026, made the moment before (optional, 0 when not set)
 disks     {disk: {zone: that disk in that zone, as {"policies": [...], "stamped": bool, "labels": {...}}}}
 machines  {machine: {zone: the disk attached to that machine in that zone}}
 full      the zones that have no machine to give
@@ -644,6 +647,28 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
     return 0
 
 
+def unseen(args: list[str], project: dict, path: Path) -> int | None:
+    """A create of an account, noted with the grants that name it Google will refuse; and Google's answer to one of
+    those grants. None for any other call, and for a create, which the project's other cases then take."""
+    words = [a for a in args if not a.startswith("--")]
+    member = pairs([a.removeprefix("--") for a in args if a.startswith("--")]).get("member", "")
+    accounts = project.get("accounts", {})
+    if words[:3] == ["iam", "service-accounts", "create"]:
+        project["accounts"] = accounts | {f"{words[3]}@{ID}.iam.gserviceaccount.com": project.get("lag", 0)}
+        path.write_text(json.dumps(project))
+        return None
+    if "add-iam-policy-binding" not in words:
+        return None
+    named = (words[-1], member.removeprefix("serviceAccount:"))
+    late = next((a for a, left in accounts.items() if left and a in named), None)
+    if late is None:
+        return None
+    accounts[late] -= 1
+    path.write_text(json.dumps(project))
+    command = ".".join(words[:words.index("add-iam-policy-binding") + 1])
+    return fail(f"ERROR: (gcloud.{command}) INVALID_ARGUMENT: Service account {late} does not exist.")
+
+
 def main(args: list[str]) -> int:
     with (HERE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps(args) + "\n")
@@ -651,6 +676,8 @@ def main(args: list[str]) -> int:
     project = json.loads(path.read_text())
     if args[:1] == ["curl"]:
         return curl(args[1:], project, path)
+    if (refused := unseen(args, project, path)) is not None:
+        return refused
     if "gateway" in project and (done := gateway(args, project, path)) is not None:
         return done
     if project.get("unbound") and args[:2] != ["auth", "login"]:
@@ -756,6 +783,8 @@ def main(args: list[str]) -> int:
             path.write_text(json.dumps(project))
         case ["iam", "service-accounts", "describe", name] if name == f"estim-deploy@{ID}.iam.gserviceaccount.com":
             return 0 if deploy["account"] else missing(f"serviceAccounts/{name}")
+        case ["iam", "service-accounts", "describe", name]:
+            return 0 if project["made"] or name in project.get("accounts", {}) else missing(f"serviceAccounts/{name}")
         case ["iam", "service-accounts", "create", "estim-deploy"]:
             deploy["account"] = True
             path.write_text(json.dumps(project))

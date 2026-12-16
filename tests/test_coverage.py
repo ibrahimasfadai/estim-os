@@ -54,6 +54,26 @@ def test_a_quote_found_on_another_page_of_its_doc_counts_as_moved_and_points_the
     assert [r["p"] for r in bundle["posts"][0]["refs"]] == [1, 1, 1]
 
 
+def test_a_quote_stays_on_its_own_last_page_though_an_earlier_page_prints_it_and_one_past_the_end_moves():
+    """A heading every page prints opens where the reading quoted it; a page the doc does not have is no page."""
+    pages = [["Laddplatser i garaget"], ["Laddplatser i garaget", "Lastbalansering ingår"]]
+    lines = {"D1": [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(page)] for page in pages]}
+    intake = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "b", "kind": "pdf",
+                         "pages": [{"p": n, "text": "\n".join(page)} for n, page in enumerate(pages, 1)]}]}
+    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 1, "unit": "st", "t": 1, "lvl": "B",
+                        "refs": [ref("Laddplatser i garaget", p=2), ref("Lastbalansering ingår", p=3)]}]}
+    bundle, report, _ = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+    assert bundle["posts"][0]["refs"] == [ref("Laddplatser i garaget", p=2), ref("Lastbalansering ingår", p=2)]
+    assert report["quotes"] == {"verified": 1, "moved": 1, "dropped": 0}
+
+
+def test_a_source_without_a_quote_is_dropped_and_the_check_goes_on():
+    """A ref the model wrote without q is listed as having no quote, and the rest of the result is built."""
+    bundle, report = run(posts=[{"d": "D1", "p": 1}, ref("Arbetet omfattar")])
+    assert bundle["posts"][0]["refs"] == [ref("Arbetet omfattar")]
+    assert [(d["ref"], d["why"]) for d in report["dropped"]] == [({"d": "D1", "p": 1}, "no quote")]
+
+
 def sources(node):
     """Every source in node: a dict with a doc and a page, wherever it stands."""
     if isinstance(node, list):
@@ -61,6 +81,15 @@ def sources(node):
     if not isinstance(node, dict):
         return []
     return ([node] if "d" in node and "p" in node else []) + [s for v in node.values() for s in sources(v)]
+
+
+@pytest.mark.parametrize("meta", [{}, {"status": "Klar att skicka", "name": "Laddplatser"}],
+                         ids=["none", "the model's"])
+def test_the_status_is_code_s_whatever_the_model_wrote(meta):
+    """The tender holds no status, so a result just read is under calculation, and the model's other facts stay."""
+    bundle, _, _ = build({"meta": meta}, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+    assert bundle["meta"] == {**meta, "id": "brf-test", "addedAt": "2026-01-01T00:00:00+00:00", "deadline": "",
+                              "status": "Under kalkyl"}
 
 
 def test_a_source_keeps_its_doc_page_and_quote_and_loses_the_label_the_model_wrote():
@@ -92,6 +121,37 @@ def test_a_post_of_unknown_quantity_outside_hours_or_proposed_adds_no_hours(lvl)
                        {**post, "nr": "1.2", "name": "Kabel", "q": 4, "t": 2, "lvl": lvl}]}
     _, report, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
     assert (report["hours"], report["hours_by_section"]) == (3.0, {"1": 3.0})     # 2 st × 1.5 h of post 1.1 only
+
+
+def report_of(*posts):
+    """The report of a result with these posts, each at B in section 1 unless it says otherwise."""
+    draft = {"posts": [{"sec": "1", "name": p["nr"], "unit": "st", "lvl": "B", "refs": [], **p} for p in posts]}
+    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})[1]
+
+
+def test_a_post_outside_the_contract_adds_no_hours():
+    """An option or an exclusion is shown in the list, never in the total."""
+    report = report_of({"nr": "1.1", "q": 2, "t": 1.5}, {"nr": "1.2", "q": 4, "t": 2, "outside": True})
+    assert (report["hours"], report["hours_by_section"]) == (3.0, {"1": 3.0})
+
+
+def test_a_percent_post_takes_its_rate_of_the_hours_it_names_and_not_its_quantity_times_its_rate():
+    """Its base is the hours of the sections and posts before it that it names, whatever quantity it shows."""
+    report = report_of({"nr": "1.1", "q": 2, "t": 1.5}, {"nr": "2.1", "sec": "2", "q": 10, "t": 2},
+                       {"nr": "3.1", "sec": "3", "unit": "%", "q": 10, "t": 0.1,
+                        "pctOf": {"secs": ["1"], "posts": ["2.1"], "label": "Moment 1 och post 2.1"}})
+    assert (report["hours"], report["hours_by_section"]) == (25.3, {"1": 3.0, "2": 20.0, "3": 2.3})
+
+
+def test_a_post_with_no_quantity_or_no_time_adds_no_hours():
+    """A quantity or a time of 0 is none, never 1."""
+    report = report_of({"nr": "1.1", "q": 2, "t": 1.5}, {"nr": "1.2", "q": 0, "t": 2}, {"nr": "1.3", "q": 4, "t": 0})
+    assert report["hours"] == 3.0
+
+
+def test_the_report_gives_the_total_hours_to_one_decimal():
+    """The project list shows the report's hours (api/store.py)."""
+    assert report_of({"nr": "1.1", "q": 6, "t": 0.42})["hours"] == 2.5
 
 
 # ---- what each page gave ----

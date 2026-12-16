@@ -29,7 +29,7 @@ PARTS = {
     "pipeline/check.py": ["pipeline/check.py"],
     "pipeline/intake.py": ["pipeline/intake.py"],
     "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/read.py", "pipeline/run.py"],
-    "eval/": ["eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
+    "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
     "api/serve.py": ["api/serve.py"],
     "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/reading.py", "api/store.py"],
     "ai_gateway/": ["ai_gateway/serve.py"],
@@ -176,7 +176,7 @@ def body(old: str, part: str, wrote: str, counts: dict | None, probed: str, run:
         last[part] = {"date": today.isoformat(), "mutants": sum(counts.values()),
                       "not_caught": sum(counts.get(s, 0) for s in NOT_CAUGHT), "real": int(real[1]) if real else None}
         said = (f"Tonight it planted faults in `{part}` with mutmut and kept the ones no test caught; Claude read "
-                "each and says whether it is a real gap. The owner picks what is fixed.")
+                "each and says whether it is a real gap. The user picks what is fixed.")
     rows = ["| Part | Last covered | Faults planted | Not caught | Real gaps |", "|---|---|---|---|---|"]
     for p in PARTS:
         s = last.get(p)

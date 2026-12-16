@@ -1,8 +1,9 @@
 /**
  * Hours engine. Owner: U2. Port of calcFor in Main.dc.html (1770–1824), hours only:
  *  - quantity precedence: override > formula > qFrom (symbol boxes) > estimate > q
- *  - level transitions: an estimator override turns SM into SC and everything else into I;
- *    an accepted Förslag (SP) becomes I
+ *  - level transitions: the level says where the quantity comes from, or for a % post the rate. When the estimator
+ *    sets it, SM becomes SC and everything else I; a time per unit alone leaves the level. An accepted Förslag (SP)
+ *    becomes I
  *  - SM without a quantity set by the estimator, EXT and outside/option posts never count in the total
  *  - % posts (pctOf) are computed after all other posts, in bundle order, so a % post can build on
  *    earlier % posts (arbetsledning on top of the tillägg)
@@ -145,7 +146,7 @@ export function computeCalc(b: ProjectBundle, st: ProjState, symCounts: Record<s
     const overridden = qOv || tOv
 
     let lvl: RuntimeLvl = p.lvl
-    if (overridden) lvl = p.lvl === 'SM' ? 'SC' : 'I'
+    if (qOv || (p.pctOf && tOv)) lvl = p.lvl === 'SM' ? 'SC' : 'I'
     else if (p.lvl === 'SP') {
       const codesOk = p.qFrom ? p.qFrom.codes.every((c) => accepted[`${p.qFrom!.doc}:${c}`]) : false
       if (accepted[p.nr] || codesOk) lvl = 'I'

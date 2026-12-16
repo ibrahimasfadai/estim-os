@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,6 +25,7 @@ CHUNK = 1 << 20
 MAX_PART_HEAD = 16 << 10
 GONE = ".removing-"
 NOT_STARTED = "the reading could not start; the server's log says why"
+BEGIN = 60
 
 
 class Refused(Exception):
@@ -166,9 +167,9 @@ def place(tender: Path, name: str) -> Path:
 
 def start(projects: Path, runs: Path, slug: str, run_id: str) -> None:
     """Start pipeline/run.py on the project's tender as a process of its own, which outlives the API, its output in
-    the run's log.txt. Returns when the process holds the run's lock or has begun and ended, ten seconds at most. Raises
-    Refused (503) when the reading could not start: the run's folder or the process could not be made, or the process
-    ended before it began; why goes to the server's log."""
+    the run's log.txt. Returns when the process holds the run's lock or has begun and ended. Raises Refused (503) when
+    the reading could not start: the run's folder or the process could not be made, the process ended before it began,
+    or it had not begun after BEGIN seconds, and is stopped; why goes to the server's log."""
     run = runs / slug / run_id
     try:
         run.mkdir(parents=True, exist_ok=True)
@@ -181,8 +182,13 @@ def start(projects: Path, runs: Path, slug: str, run_id: str) -> None:
     except OSError as e:
         raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} could not start: {type(e).__name__}: {e}") from None
     threading.Thread(target=proc.wait, daemon=True).start()
-    until = time.monotonic() + 10
-    while proc.poll() is None and holder(run) is None and time.monotonic() < until:
+    until = time.monotonic() + BEGIN
+    while proc.poll() is None and holder(run) is None:
+        if time.monotonic() > until:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} had not begun after {BEGIN} s, so it was stopped")
         time.sleep(0.02)
     if proc.poll() is not None and starts(run) == begun:
         said = (run / "log.txt").read_text(errors="replace").strip().splitlines()[-1:] or ["nothing"]

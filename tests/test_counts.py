@@ -198,6 +198,14 @@ def test_a_post_in_percent_keeps_its_mark():
     assert p["lvl"] == "R"
 
 
+def test_a_post_outside_the_hours_or_proposed_keeps_its_mark_where_code_counts_another_number():
+    """Only a post at B or R can show a surer mark than holds: EXT is outside the hours, SP is not yet taken."""
+    lb = ref("D2", 1, "LB")
+    posts = [post("2.7", 2, "EXT", lb), post("2.8", 2, "SP", lb)]
+    post_marks(posts, [], {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {})
+    assert [p["lvl"] for p in posts] == ["EXT", "SP"]
+
+
 def test_a_product_drops_where_a_post_it_names_is_unknown():
     pr = product("P9", 2, "R", ["2.3"], SCHEDULE)
     place_marks([pr], [], [post("2.3", 2, "SM")], {}, {}, {})

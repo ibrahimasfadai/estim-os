@@ -45,6 +45,7 @@ import openpyxl
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import tesserocr
+from docx.oxml.exceptions import InvalidXmlError
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -386,7 +387,7 @@ def pdf_pages(path: Path, doc: str, b: Path):
 
 class Unreadable(Exception):
     """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest. A reader
-    raises it where a library opens the file, for the errors the library raises on a damaged file; an error in
+    raises it where a library opens or reads the file, for the errors the library raises on a damaged file; an error in
     intake's own code after the file opened, or a fault of this machine, still ends the reading."""
 
 
@@ -593,7 +594,10 @@ def docx_pages(path: Path, doc: str, b: Path):
         raise                               # this machine's fault, not the file's
     except Exception as e:
         raise Unreadable(str(e)) from None
-    texts = word_pages(str(path))
+    try:
+        texts = word_pages(str(path))
+    except (ValueError, InvalidXmlError) as e:   # what python-docx raises on a table it cannot walk
+        raise Unreadable(str(e)) from None
     try:
         r = DR.render(raw, SourceDocument.from_page_texts(doc, path.name, texts, raw))
         drawn = [(w, h, img) for w, h, img in r.pages]

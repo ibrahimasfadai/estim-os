@@ -21,9 +21,12 @@ export default function Reading({ slug }: { slug: string }) {
   const [status, setStatus] = useState<RunStatus | null>(null)
   const [poke, setPoke] = useState(0)
   const [busy, setBusy] = useState(false)
+  // the API answered the last retry from this screen with 503: the reading could not start, and the run is as it was
+  const [unstarted, setUnstarted] = useState(false)
   const run = entry?.run_id
 
-  // Ask how the reading stands while it is read; once it ends, ask again only after a retry.
+  // Ask how the reading stands while it is read, and while no process reads it and it has no end, as when the server is
+  // back from a deploy before the reading it started holds its lock; once it ends, ask again only after a retry.
   useEffect(() => {
     if (!run) return
     let live = true
@@ -36,7 +39,7 @@ export default function Reading({ slug }: { slug: string }) {
         setStatus(s)
         setRunState(slug, runState(s))
         const phase = phaseOf(runState(s))
-        if (phase === 'done') { await refreshProjects(); again = false } else again = phase === 'reading'
+        if (phase === 'done') { await refreshProjects(); again = false } else again = phase === 'reading' || phase === 'gone'
       } catch { /* the API is away for a moment: ask again */ }
       if (live && again) timer = setTimeout(tick, POLL)
     }
@@ -53,11 +56,12 @@ export default function Reading({ slug }: { slug: string }) {
     return () => window.removeEventListener('beforeunload', stay)
   }, [uploading])
 
-  const v: View | null = sending
-    ? uploadView(sending.drop.files.length, sending.failed)
-    : status?.run_id === run && status ? view(status)
-      : entry ? view({ run_id: entry.run_id, running: entry.reading.running, files: null, events: entry.reading.end ? [entry.reading.end] : [] })
-        : null
+  const read = status?.run_id === run && status ? view(status)
+    : entry ? view({ run_id: entry.run_id, running: entry.reading.running, files: null, events: entry.reading.end ? [entry.reading.end] : [] })
+      : null
+  const v: View | null = sending ? uploadView(sending.drop.files.length, sending.failed)
+    : read && unstarted && read.phase !== 'reading' ? { ...read, phase: 'failed', title: PHASE.failed.title, note: PHASE.failed.note }
+      : read
   if (!v) return null
   const p = PHASE[v.phase]
   const act = v.phase === 'upload-failed' && sending?.failed === 413 ? null : p.act
@@ -66,7 +70,8 @@ export default function Reading({ slug }: { slug: string }) {
     if (act === 'upload') return void send(slug, (s) => nav(`/p/${s}/oversikt`, { replace: true }))
     if (!run || !act) return
     setBusy(true)
-    await runAction(slug, run, act)
+    const answer = await runAction(slug, run, act)
+    setUnstarted(act === 'retry' && answer === 503)
     setBusy(false)
     setPoke((n) => n + 1)
   }

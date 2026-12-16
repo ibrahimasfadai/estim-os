@@ -471,6 +471,22 @@ def test_a_known_false_flag_held_more_than_the_baseline_fails_and_is_named(tmp_p
     assert "brf-test: the result holds the known false flags f1" in out.stdout
 
 
+def test_known_false_flags_of_a_tender_no_job_lists_fail_and_name_it(tmp_path):
+    base = {**BASE, "known false flags held": 0}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check", false_flags=[{**FALSE, "slug": "kv-test"}] * 2)
+    assert out.returncode == 1
+    assert fails(out) == [f"FAIL kv-test: {tmp_path / 'eval' / 'false_flags.json'} holds 2 known false flags of it, "
+                          f"but {tmp_path / 'jobs.json'} does not list it, so they are never judged. Add it to "
+                          f"{tmp_path / 'jobs.json'}."]
+
+
+def test_a_known_false_flag_whose_place_the_run_does_not_print_names_its_file(tmp_path):
+    wrong = {**FALSE, "where": [{"file": NAME, "p": 2, "q": "sex laddboxar"}]}
+    out = scorecard(tmp_path, {}, false_flags=[wrong])
+    assert out.returncode == 1
+    assert f"f1 in {tmp_path / 'eval' / 'false_flags.json'}: run " in out.stderr
+
+
 # ---- the firm's offer, row by row ----
 
 def trial(**posts):

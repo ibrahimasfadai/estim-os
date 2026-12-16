@@ -88,7 +88,7 @@ It exits 1 when a job has no finished run, its newest run with a report is not f
 for it as it is now, a step's output is above NEAR_LIMIT of its limit, a number has no baseline or fails as above, a
 part fails as above, the baseline holds a number this run did not produce, the baseline has no calls, or no parts for a
 run built from its records, an answer its run was built from repeats an example value of the result format, or
-misses.json holds known misses of a tender that jobs.json does not list.
+misses.json or false_flags.json holds known misses or false flags of a tender that jobs.json does not list.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -355,9 +355,10 @@ def tender_enr(lines: dict) -> set:
     return found
 
 
-def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list) -> list:
+def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list, name="misses.json") -> list:
     """Per miss, (doc, page, line indexes) of each of its places in the run's lines, a duplicate page as its original.
-    Exits when a place names no one file of the run or its page does not print its quote."""
+    Exits, naming the file the misses come from, when a place names no one file of the run or its page does not print
+    its quote."""
     by_file = {}
     for d in bundle["docs"]:
         by_file.setdefault(unicodedata.normalize("NFC", d["file"]), []).append(d["id"])
@@ -367,7 +368,7 @@ def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list) -> lis
         d, p = dup.get((found[0], w["p"]), (found[0], w["p"])) if len(found) == 1 else (None, 0)
         span = quote_span(lines[d], p, w["q"]) if d else None
         if span is None:
-            sys.exit(f'{miss["id"]} in {EVAL / "misses.json"}: run {run} has no one file "{w["file"]}" whose page '
+            sys.exit(f'{miss["id"]} in {EVAL / name}: run {run} has no one file "{w["file"]}" whose page '
                      f'{w["p"]} prints its quote. Correct the place.')
         return d, p, span
 
@@ -398,7 +399,7 @@ def false_flags(run: Path, bundle: dict, known: list) -> list:
     lines, dup = page_lines(run, bundle), duplicates(bundle)
     quoted = [covered(lines, dup, f) for f in bundle["flags"] if f["kind"] == "motstrid"]
     return [any(all(not used.get((d, p), set()).isdisjoint(span) for d, p, span in where) for used in quoted)
-            for where in places(run, bundle, lines, dup, known)]
+            for where in places(run, bundle, lines, dup, known, "false_flags.json")]
 
 
 def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
@@ -450,20 +451,20 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
           a: argparse.Namespace) -> bool:
     """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
-    misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest run with a report is not
-    finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a step of its run
-    (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the baseline has no
-    calls, or no parts for a run built from its records, a number or a part fails as the module says, a number has no
-    baseline, the baseline holds a number this run did not produce, or an answer its run was built from repeats an
-    example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls": the
-    records its run was built from, "parts": digests of its bundle}}."""
+    misses or false flags and no job (unjudged: {(file, what it holds, slug): count}), a job has no finished run, its
+    newest run with a report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run
+    id}), a step of its run (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the
+    baseline has no calls, or no parts for a run built from its records, a number or a part fails as the module says, a
+    number has no baseline, the baseline holds a number this run did not produce, or an answer its run was built from
+    repeats an example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls":
+    the records its run was built from, "parts": digests of its bundle}}."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
-    for slug, n in sorted(unjudged.items()):
+    for (name, what, slug), n in sorted(unjudged.items()):
         ok = False
-        print(f"FAIL {slug}: {EVAL / 'misses.json'} holds {n} known misses of it, but {a.jobs} does not list it, so "
-              f"they are never judged. Add it to {a.jobs}.")
+        print(f"FAIL {slug}: {EVAL / name} holds {n} known {what} of it, but {a.jobs} does not list it, so they are "
+              f"never judged. Add it to {a.jobs}.")
     failed = set()
     for job in jobs:
         slug = job["slug"]
@@ -567,7 +568,9 @@ def main(argv=None):
     falses = json.loads((EVAL / "false_flags.json").read_text()) if (EVAL / "false_flags.json").is_file() else None
     cols, rows, counts, built, unlabelled, lists, tokens, repeated = [], {}, {}, {}, {}, [], {}, {}
     listed = {job["slug"] for job in jobs}
-    unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
+    unjudged = Counter((name, what, m["slug"]) for name, what, known in (("misses.json", "misses", misses),
+                                                                         ("false_flags.json", "false flags", falses))
+                       for m in known or [] if m["slug"] not in listed)
 
     def put(label, j, value):
         rows.setdefault(label, [""] * len(jobs))[j] = value

@@ -197,7 +197,8 @@ export const optionOnly = (p: Pick<Product, 'posts'>, posts: Pick<Post, 'nr' | '
 
 /** A page the pipeline read from its picture (the manifest's `ocr`): a quote from it shows Tesseract's reading, not
  * the print, and the check compared the quote with that reading, so a character can be wrong. Said under such a
- * quote wherever it is shown with its source, and on the page's row in Underlag. null for a page that prints its text. */
+ * quote wherever it is shown with its source, and on the page's row in Underlag when the page has text. null for a page
+ * that prints its text. */
 export const machineRead = (m: Pick<Manifest, 'docs'>, d: string, p: number): string | null =>
   m.docs[d]?.ocr?.includes(p) ? 'Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.' : null
 

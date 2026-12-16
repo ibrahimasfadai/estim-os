@@ -1,13 +1,14 @@
-// Owner: U3. Underlag on a result whose pages code counted (truth.ts hasCoverage): the files that could not be read and
-// those whose drawing pages were read from the picture, then every document page by page with what the page gave and
-// the requirements on it that no post takes, and the estimator's reports of what is missing.
+// Owner: U3. Underlag on a result whose pages code counted (truth.ts hasCoverage): the files that could not be read,
+// those whose drawing pages were read from the picture and those read from the picture with no text on any page, then
+// every document page by page with what the page gave and the requirements on it that no post takes, and the
+// estimator's reports of what is missing.
 import { useMemo, useState } from 'react'
 import type { Doc, Krav, PageInfo, ProjectBundle, Ref } from '../../../types/bundle'
 import { useProject } from '../../context'
 import { reportMissing, type Missing } from '../../../state/store'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { kravKey, machineRead, unreadFiles } from '../../../lib/truth'
-import { fileRows, type FileRow } from '../../../app/reading'
+import { allEmpty, fileRows, type FileRow } from '../../../app/reading'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 const GRID = '52px minmax(0,1fr) 120px 170px'
@@ -36,6 +37,7 @@ export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string,
 export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void }) {
   const { id, files, st, doc } = useProject()
   const unread = fileRows(unreadFiles(files)), pictures = fileRows((files ?? []).filter((f) => f.ocr_drawings)), groups = b.unrendered ?? []
+  const empty = fileRows((files ?? []).filter(allEmpty))
   const nUnread = unread.length + groups.reduce((a, u) => a + u.files, 0)
   const reports = Object.entries(st.missing ?? {})
   // a requirement row signed "Stämmer inte" on Leveranskrav says what is missing too
@@ -79,6 +81,10 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
         <SubHead title="Ritningar med texten som bild" count={plural(pictures.length, 'fil', 'filer')} />
         {pictures.map((r) => <FileAsk key={r.name} r={r} glyph="half" testid="ul-picture-file" />)}
       </div>}
+      {empty.length > 0 && <div id="ul-empty" style={{ scrollMarginTop: 16 }}>
+        <SubHead title="Filer där ingen text hittades" count={plural(empty.length, 'fil', 'filer')} />
+        {empty.map((r) => <FileAsk key={r.name} r={r} glyph="half" testid="ul-empty-file" />)}
+      </div>}
 
       <div style={{ ...row, padding: '22px 18px 10px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)' }}>
         <span>Sida</span><span>Innehåll</span><span>Rader kopplade</span><span>Citat</span>
@@ -106,7 +112,6 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
 function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport: () => void; form: React.ReactNode }) {
   const { doc, m, target } = useProject()
   const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
-  const note = machineRead(m, d.id, p)
   const on = target?.d === d.id && target.p === p
   if (pg.duplicateOf) {
     const o = pg.duplicateOf
@@ -120,6 +125,7 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
     )
   }
   const lines = pg.lines ?? 0, used = pg.used ?? 0
+  const note = lines ? machineRead(m, d.id, p) : m.docs[d.id]?.ocr?.includes(p) ? 'Sidan är en bild, och maskinläsningen hittade ingen text på den.' : null
   const by = BY.filter(([k]) => pg.by?.[k])
   const quotes = by.reduce((a, [k]) => a + (pg.by?.[k] ?? 0), 0)
   return (

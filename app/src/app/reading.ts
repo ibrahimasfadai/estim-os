@@ -23,6 +23,8 @@ export interface FileCheck {
   reason?: UnreadReason
   /** The drawing pages intake read from the picture with no label in their text layer: code finds none to count. */
   ocr_drawings?: number
+  /** The pages intake read from the picture and found no text on, such as the blank back of a scanned sheet. */
+  ocr_empty?: number
 }
 export interface RunStatus { run_id: string; running: boolean; files: FileCheck[] | null; events: RunEvent[] }
 /** How a reading stands: whether a process reads it now, and the run event its last invocation ended with. */
@@ -207,14 +209,20 @@ const UNREAD: Record<UnreadReason, string> = {
 /** A file whose drawing pages were read from the picture, said in the form of a file that is not read. */
 const pictures = (n: number) => `${plural(n, 'ritningssida', 'ritningssidor')} har texten som bild. Be beställaren om ${n === 1 ? 'den' : 'dem'} som PDF med text.`
 
+/** A file's pages read from the picture with no text found; an image file is its one picture. */
+const empty = (f: FileCheck) => `Ingen text hittades på ${f.kind === 'image' ? 'bilden' : plural(f.ocr_empty ?? 0, 'sida', 'sidor')}`
+/** A file read from the picture whose every page has no text: nothing in it can be quoted. */
+export const allEmpty = (f: FileCheck) => f.pages > 0 && f.ocr_empty === f.pages
+
 /** A file's path in the tender folder, its folder (empty at the top) and its own name: the name stays readable where
  * the path is too long for a line. */
 export interface FileRow { name: string; folder: string; file: string; text: string; kind: FileCheck['kind'] }
-/** Each file as the check found it: what it is and its pages, the file it repeats, or why it is not read, and what to
- * ask the client for a drawing read from the picture. A file that is not read comes first, then one whose drawing
- * pages were read from the picture, then a copy, then the rest in the check's order. */
+/** Each file as the check found it: what it is and its pages, the file it repeats, or why it is not read, what to
+ * ask the client for a drawing read from the picture, and on how many pages read from the picture no text was found.
+ * A file that is not read comes first, then one whose drawing pages were read from the picture or that has no text on
+ * any page, then a copy, then the rest in the check's order. */
 export function fileRows(files: FileCheck[]): FileRow[] {
-  const rank = (f: FileCheck) => (f.kind === 'unread' ? 0 : f.ocr_drawings ? 1 : f.kind === 'duplicate' ? 2 : 3)
+  const rank = (f: FileCheck) => (f.kind === 'unread' ? 0 : f.ocr_drawings || allEmpty(f) ? 1 : f.kind === 'duplicate' ? 2 : 3)
   return [...files].sort((a, b) => rank(a) - rank(b)).map((f) => ({
     name: f.name,
     folder: f.name.slice(0, Math.max(0, f.name.lastIndexOf('/'))),
@@ -223,7 +231,7 @@ export function fileRows(files: FileCheck[]): FileRow[] {
     text: f.kind === 'unread' ? (f.reason && UNREAD[f.reason]) || 'Filen läses inte'
       : f.kind === 'duplicate' ? `Samma fil som ${f.duplicate_of ?? 'en annan'}`
         : [f.kind === 'image' ? KIND_WORD.image : `${KIND_WORD[f.kind]} · ${plural(f.pages, 'sida', 'sidor')}`,
-          f.ocr_drawings ? pictures(f.ocr_drawings) : ''].filter(Boolean).join('. '),
+          f.ocr_empty ? empty(f) : '', f.ocr_drawings ? pictures(f.ocr_drawings) : ''].filter(Boolean).join('. '),
   }))
 }
 /** "4 filer, 3 sidor · 1 läses inte · 1 dubblett" */

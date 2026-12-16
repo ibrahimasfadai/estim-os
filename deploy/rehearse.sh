@@ -303,10 +303,12 @@ restart "the rollback from GitHub"
   fail "the reading runs on other code than it started with: $(tr '\0' ' ' < "/proc/$reading/cmdline")"
 ok "a rollback from GitHub puts main's version back, which answers, $gap s without an answer, while a reading goes" \
   "on on the code it started with"
-[ "$(cat "$JAR/back")" = "rollback.sh: ${main##*/} runs on the server, and $commit is the version before.
-rollback.sh: stored results: not rebuilt, or the rebuild said no counts; the machine's journal says why: sudo \
-journalctl -u estim-rebuild" ] ||
-  fail "the rollback from GitHub said other than its own line: $(cat "$JAR/back")"
+# main's code builds the finished upload's result as this commit's did, or otherwise when this commit changes the build
+back="rollback.sh: ${main##*/} runs on the server, and $commit is the version before.
+rollback.sh: stored results:"
+again=
+for n in 0 1; do [ "$(cat "$JAR/back")" = "$back $(counts $n $((1 - n)))" ] && again=$n; done
+[ "$again" ] || fail "the rollback from GitHub said other than its two lines: $(cat "$JAR/back")"
 journalctl --sync
 journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat |
   grep -qx "estim-rollback: $main runs, and $RELEASE is the version before." ||
@@ -344,7 +346,7 @@ ok "a deploy from GitHub of this commit after the rollback waits for apt's locks
 grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
 [ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server.
-ship.sh: stored results: $(counts 0 2)" ] ||
+ship.sh: stored results: $(counts $again $((2 - again)))" ] ||
   fail "the deploy from GitHub said more than its own line: $(cat "$JAR/deploy")"
 settings=$(stat -c '%U %a' /etc/estim/deploy)
 [ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
@@ -453,7 +455,7 @@ ok "a deploy of a commit after this one, $gap s without an answer, keeps this on
   { cat "$JAR/deploy"; journalctl -u estim-rebuild --no-pager -n 20; fail "the next deploy rebuilt otherwise"; }
 name=$(web -b "$JAR/session" "$URL/api/projects/rehearsal-1" | json 'd["meta"]["name"]')
 [ "$name" = "rehearsal: built otherwise" ] || fail "the result the app gets is not the next commit's build: $name"
-replaced=$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*')
+replaced=$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*' | sort | tail -n 1)    # the newest
 cmp -s "$replaced/bundle.json" "$JAR/bundle" || fail "the result the rebuild replaced is not kept byte for byte"
 [ "$(cat /run/estim-rebuilt)" = "$(counts 2 0)" ] ||
   { cat /run/estim-rebuilt; fail "/run/estim-rebuilt holds more than the rebuild's line of counts"; }
@@ -472,7 +474,8 @@ restart "the rollback from the next commit"
 [ "$(cat "$JAR/back")" = "rollback.sh: $commit runs on the server, and $next is the version before.
 rollback.sh: stored results: $(counts 2 0)" ] || { cat "$JAR/back"; fail "the rollback said other than its two lines"; }
 cmp -s "$first/bundle.json" "$JAR/bundle" || fail "the rollback did not build the upload's result back as it was"
-[ "$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*' | wc -l)" = 2 ] || fail "a replaced result was not kept"
+[ "$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*' | wc -l)" = $((2 + 2 * again)) ] ||
+  fail "a replaced result was not kept"
 ok "a rollback from it builds the results back, byte for byte, $gap s without an answer, and keeps what it replaced"
 
 for i in $(seq 20); do

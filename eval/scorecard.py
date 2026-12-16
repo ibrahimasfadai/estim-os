@@ -47,6 +47,14 @@ prints how many such lines there are, on how many code counts every page, and on
 from the line's quantity; after the table it lists those lines, and for each offer row whose count is off the count code
 gets for its posts. None of these is compared with the baseline.
 
+It counts the answers of the run's records that repeat an example value of the result format, and lists each repeat
+under the table. The examples are read from the format the record's request sent, so an old answer is judged by the
+format it was given and a new example needs no new code: each value in quotes in a comment, by the field the comment
+stands on, each key: value of an object written in a comment, and each number after "e.g.". A repeat is a value of the
+answer, under that field's name, equal to one of its examples, which the tender text the request sent does not print,
+case and runs of white space aside: nothing but the format gives it. On 16 Dec 2026 every stored frame answer, 100 of
+100, set the project's status to an example the format offered, and no tender prints it.
+
 Last it prints the tokens of each job's run from the records its result was built from: per step the input, the cached
 part of it and its share, the thinking, the answer, and the output, which is the thinking and the answer together, also
 as a share of the output limit the step's request names; then their sums, which are the sums in report.json. A report
@@ -75,7 +83,8 @@ of their own. On the same records the hours, A and R fix them.
 It exits 1 when a job has no finished run, its newest run with a report is not finished, it has a key and no labels
 for it as it is now, a step's output is above NEAR_LIMIT of its limit, a number has no baseline or fails as above, a
 part fails as above, the baseline holds a number this run did not produce, the baseline has no calls, or no parts for a
-run built from its records, or misses.json holds known misses of a tender that jobs.json does not list.
+run built from its records, an answer its run was built from repeats an example value of the result format, or
+misses.json holds known misses of a tender that jobs.json does not list.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -105,12 +114,17 @@ from pipeline.check import (  # noqa: E402
     quote_span,
     verify_refs,
 )
-from pipeline.read import records, step_of  # noqa: E402
+from pipeline.read import FORMAT, records, step_of  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
 ENR_LABEL = re.compile(r"\bE[\s.-]*(?:nr|nummer)\b", re.I)
 ENR = re.compile(r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)")
+FIELD = re.compile(r"\s*(\w+)\??\s*:")
+QUOTED = re.compile(r"\"([^\"\n]+)\"|'([^'\n]+)'")
+OBJECT = re.compile(r"\{[^{}]*\}")
+PAIR = re.compile(r"(\w+)\s*:\s*(?:'([^'\n]*)'|\"([^\"\n]*)\"|(-?\d+(?:\.\d+)?))")
+EG_NUMBER = re.compile(r"\be\.g\.\s*(-?\d+(?:\.\d+)?)")
 OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows trials disagree", "offer counts off",
          "offer counts above a guide count")
 SIZES = ("hours", "hours A", "hours R", "posts", "flags", "entries", "contract terms", "checklist", "products",
@@ -135,6 +149,59 @@ def digests(bundle: dict) -> dict:
     meta = {k: v for k, v in bundle["meta"].items() if k != "addedAt"}
     return {k: hashlib.sha256(json.dumps(meta if k == "meta" else v, ensure_ascii=False, sort_keys=True).encode())
             .hexdigest() for k, v in bundle.items()}
+
+
+def examples(fmt: str) -> dict:
+    """{field: its example values} in the result format fmt: each value in quotes in a comment, by the field of the line
+    the comment ends or, for a comment of its own, of the line after it; each key: value of an object written in a
+    comment, by its key; and each number after "e.g."."""
+    found, comment, block = {}, None, []
+    for line in fmt.splitlines():
+        if block or line.lstrip().startswith("/*"):
+            block.append(line)
+            if "*/" in line:
+                comment, block = " ".join(block), []
+            continue
+        code, _, tail = line.partition("//")
+        field, texts, comment = FIELD.match(code), [t for t in (comment, tail) if t], None
+        if not field:
+            continue
+        for text in texts:
+            for m in QUOTED.finditer(text):
+                found.setdefault(field.group(1), set()).add(m.group(1) or m.group(2))
+            for m in EG_NUMBER.finditer(text):
+                found.setdefault(field.group(1), set()).add(float(m.group(1)))
+            for obj in OBJECT.findall(text):
+                for key, single, double, number in PAIR.findall(obj):
+                    found.setdefault(key, set()).add(float(number) if number else single or double)
+    return found
+
+
+def plain(text: str) -> str:
+    """text without case and with each run of white space as one space, as composed characters."""
+    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def repeats(record: dict) -> set:
+    """(field, value) of each value of the record's answer that equals an example value of that field in the result
+    format its request sent, and that the tender text its request sent does not print, case and runs of white space
+    aside: a value nothing but the format gives."""
+    parts = record["request"]["contents"][0]["parts"]
+    found, tender, out = examples(parts[0]["text"].split(FORMAT, 1)[1]), plain(parts[1]["text"]), set()
+
+    def walk(value, key: str):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, k)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, key)
+        elif (not isinstance(value, bool) and value in found.get(key, ())
+              and plain(value if isinstance(value, str) else f"{value:g}") not in tender):
+            out.add((key, value))
+
+    walk(json.loads(record["answer"]), "")
+    return out
 
 
 def step_tokens(run: Path, names) -> list[dict]:
@@ -348,7 +415,7 @@ def offer_rows(key: dict, trials: list, posts: list, guided: set, code: dict) ->
     return groups, off
 
 
-def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, tokens: dict,
+def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, tokens: dict, repeated: dict,
           a: argparse.Namespace) -> bool:
     """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
@@ -356,8 +423,9 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
     finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a step of its run
     (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the baseline has no
     calls, or no parts for a run built from its records, a number or a part fails as the module says, a number has no
-    baseline, or the baseline holds a number this run did not produce. built is {slug: {"calls": the records its run was
-    built from, "parts": digests of its bundle}}."""
+    baseline, the baseline holds a number this run did not produce, or an answer its run was built from repeats an
+    example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls": the
+    records its run was built from, "parts": digests of its bundle}}."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
@@ -394,6 +462,11 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
                       f"thinking, {100 * s['output'] / s['limit']:.0f} % of its limit {s['limit']} and more than "
                       f"{100 * NEAR_LIMIT:.0f} %. An answer cut at the limit stops the reading. Make the step write "
                       "less, or raise NEAR_LIMIT in eval/scorecard.py and write the reason in a Measured comment.")
+        if repeated[slug]:
+            failed.add(slug)
+            print(f"FAIL {slug}: {len(repeated[slug])} answers repeat an example value of the result format that the "
+                  f"tender does not print: {'; '.join(repeated[slug])}. Take the value out of app/src/types/bundle.ts, "
+                  "or say in words what goes there, and ask the steps again.")
         mine, now, parts = baseline.get(slug, {}), built[slug]["calls"], built[slug]["parts"]
         same = mine.get("calls") == now
         if "calls" not in mine:
@@ -460,7 +533,7 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
-    cols, rows, counts, built, unlabelled, lists, tokens = [], {}, {}, {}, {}, [], {}
+    cols, rows, counts, built, unlabelled, lists, tokens, repeated = [], {}, {}, {}, {}, [], {}, {}
     listed = {job["slug"] for job in jobs}
     unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
 
@@ -502,6 +575,12 @@ def main(argv=None):
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}
         built[slug] = {"calls": r["calls"], "parts": digests(bundle)}
         tokens[slug] = step_tokens(run, r["calls"])
+        repeated[slug] = [f"{step_of(name)} " + ", ".join(sorted(f"{f} {json.dumps(v, ensure_ascii=False)}"
+                                                                  for f, v in found))
+                          for name in r["calls"] if (found := repeats(json.loads((run / "calls" / name).read_text())))]
+        put("answers repeating a format example", j, f"{len(repeated[slug])} of {len(r['calls'])}")
+        lists.append(f"{slug}: answers repeating an example of the result format that the tender does not print: "
+                     + ("; ".join(repeated[slug]) or "none"))
         index, dup, overlap = label_index(built_labels(run)), duplicates(bundle), built_overlaps(run)
         drawn = {p["nr"]: (p, s) for p in bundle["posts"]
                  if (s := drawing_counts(p.get("qtyRefs") or [], index, dup, overlap))}
@@ -553,7 +632,7 @@ def main(argv=None):
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
     print("", *lists, *(line for slug, steps in tokens.items() for line in ["", *token_lines(slug, steps)]), sep="\n")
-    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, a):
+    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, repeated, a):
         sys.exit(1)
 
 

@@ -43,6 +43,7 @@ PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run ta
 # Pages summarised by one request. In the frame, the summaries of 400 pages were 62 % of an answer that reached the
 # output limit; a request of 100 pages used at most 27 %.
 PAGES = 100
+FORMAT = "\nKONTRAKT (TypeScript)\n"   # in every request, the result format follows this line
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
 varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
@@ -435,7 +436,7 @@ class Reader:
     def __init__(self, run: Path, intake: dict, model: str, thinking: str, plan: bool = False,
                  only: str | None = None):
         self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
-        self.head = [{"text": TASK + "\nKONTRAKT (TypeScript)\n" + CONTRACT.read_text()}]
+        self.head = [{"text": TASK + FORMAT + CONTRACT.read_text()}]
         self.tender, self.files = tender_parts(intake, run / "b" / "pages")
         self.pages = [(f["id"], p["p"]) for f in intake["files"] for p in f.get("pages") or []]
         self.found = {step_of(name): run / "calls" / name for name in records(run)}

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from eval.scorecard import digests, to_label  # noqa: E402
 from pipeline.check import build  # noqa: E402
-from pipeline.read import records  # noqa: E402
+from pipeline.read import FORMAT, records  # noqa: E402
 
 NAME = "Beskrivning Ålgården.pdf"
 PAGES = [["Arbetet omfattar laddplatser i garaget.",
@@ -759,15 +759,33 @@ def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_
     assert "--run-id 20260101-000000" in out.stdout and "no finished run in" not in out.stdout
 
 
-def asked(*usages, limit=65536):
+# An invented result format: an example by a field, two on one, an object and a number, one in a comment of its own,
+# and a list of the values a field takes, which is written without quotes.
+CONTRACT = """export interface Meta {
+  status: string           // "Under kalkyl" | "Klar att skicka"
+  name: string
+  kpi: { label: string; count: number }  // e.g. {label:'lägenheter', count:82}
+  t: number                // hours per unit, e.g. 0.10
+  /** The E-nummer as the documents print it, e.g. "24 803 65", when they print one */
+  enr?: string
+  unit: string             // st, m, h ...
+}
+"""
+
+
+def asked(*usages, limit=65536, answer=None, tender="Arbetet omfattar laddplatser i garaget."):
     """A change that gives make_run's run a record per (step, input, cached, output, thinking) in usages, each request
-    naming the output limit limit, and a report that lists them, as pipeline/run.py writes them."""
+    naming the output limit limit and sending CONTRACT and the tender text tender, each answer answer ({} when None),
+    and a report that lists them, as pipeline/run.py writes them."""
     def change(run):
         (run / "calls").mkdir()
+        parts = [{"text": "Instruktioner" + FORMAT + CONTRACT}, {"text": "FÖRFRÅGNINGSUNDERLAG\n" + tender}]
         for n, (step, prompt, cached, output, thoughts) in enumerate(usages, 1):
             (run / "calls" / f"{n:02d}-{step}.json").write_text(json.dumps(
                 {"step": step, "usage": {"prompt": prompt, "cached": cached, "output": output, "thoughts": thoughts},
-                 "request": {"generationConfig": {"maxOutputTokens": limit}}}))
+                 "answer": json.dumps(answer or {}, ensure_ascii=False),
+                 "request": {"contents": [{"role": "user", "parts": parts}],
+                             "generationConfig": {"maxOutputTokens": limit}}}))
         report = json.loads((run / "report.json").read_text())
         (run / "report.json").write_text(json.dumps({**report, "calls": records(run)}))
     return change
@@ -801,3 +819,41 @@ def test_a_step_whose_output_is_above_90_percent_of_its_limit_fails(tmp_path, ou
                     change=asked(("frame", 90000, 0, output, 3000), limit=10000))
     fail = f"FAIL brf-test: step frame wrote {output} output tokens, 3000 of them thinking, 90 % of its limit 10000"
     assert (out.returncode, fail in out.stdout) == ((1, True) if output > 9000 else (0, False)), out.stdout
+
+
+# ---- values only the result format gives ----
+
+def frame(tmp_path, answer, tender="Arbetet omfattar laddplatser i garaget."):
+    return scorecard(tmp_path, {"brf-test": BASE}, "--check", change=asked(("frame", 1, 0, 1, 0), answer=answer,
+                                                                           tender=tender))
+
+
+@pytest.mark.parametrize("answer, repeat", [
+    ({"meta": {"status": "Under kalkyl"}}, 'status "Under kalkyl"'),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82"),
+    ({"posts": [{"t": 0.1}]}, "t 0.1"),
+    ({"products": [{"enr": "24 803 65"}]}, 'enr "24 803 65"'),
+], ids=["by its field", "in an object", "a number", "in a comment of its own"])
+def test_an_answer_that_repeats_an_example_the_tender_does_not_print_fails(tmp_path, answer, repeat):
+    """The examples come from the result format the record's request sent: a value of the answer that equals an
+    example of its field, and that the tender does not print, can only come from the format."""
+    out = frame(tmp_path, answer)
+    assert out.returncode == 1, out.stdout
+    assert fails(out) == [f"FAIL brf-test: 1 answers repeat an example value of the result format that the tender does "
+                          f"not print: frame {repeat}. Take the value out of app/src/types/bundle.ts, or say in words "
+                          "what goes there, and ask the steps again."]
+    assert cell(out, "answers repeating a format example") == "1 of 1"
+
+
+@pytest.mark.parametrize("answer, tender", [
+    ({"meta": {"status": "Under kalkyl"}}, "Projektet är UNDER\n KALKYL hos beställaren."),
+    ({"meta": {"name": "Under kalkyl"}}, "Arbetet omfattar laddplatser i garaget."),
+    ({"posts": [{"unit": "st"}]}, "Arbetet omfattar laddplatser i garaget."),
+    ({"meta": {"status": "Klar"}}, "Arbetet omfattar laddplatser i garaget."),
+], ids=["the tender prints it", "another field", "a list of values without quotes", "not an example"])
+def test_an_answer_that_takes_a_value_elsewhere_passes(tmp_path, answer, tender):
+    """A value the tender prints, case and line breaks aside, may come from the tender; an example counts only under
+    its own field; and a value in a list written without quotes is no example."""
+    out = frame(tmp_path, answer, tender)
+    assert out.returncode == 0, out.stdout
+    assert cell(out, "answers repeating a format example") == "0 of 1"

@@ -14,12 +14,12 @@ The run's checkout may be behind `origin/main`, so it reads every file with `git
 4. For each, `gh issue list --milestone "<title>" --state open --json number,title,body,blockedBy`. Count the ticked and
    the open done lines in the bodies' `## Done` sections.
 5. `gh pr list --state merged --search "merged:>=<since>" --json number,title,body`. A pull request belongs to the
-   milestone of the issue its body names.
+   milestone of the issue its body names, open or closed: `gh issue view <n> --json milestone`.
 6. What waits for the user: a question in a lead's thread, from `t3_pending_request` with `list`.
 
 ## Start a lead
 Read Handshake in `.claude/skills/lead/SKILL.md`. Its rule says whether a lead may start and on which issue. If one may,
-start it by step 2. If not, start none.
+start one by step 2. If not, start none.
 
 ## The update
 The run's last message is the update. One block for each milestone, in the order above:
@@ -33,6 +33,6 @@ The run's last message is the update. One block for each milestone, in the order
 - Next free issue: #<n> <title>, or none
 ```
 
-The next free issue is the lowest-numbered issue that Handshake calls free. Then one line: the leads that run, with their
-links, and the lead started, or that none started and why. Sentences stay under 25 words. Give no time or size guess, and
-no short names for tenders, sessions or packages.
+The next free issue is the lowest-numbered open issue that is neither blocked nor taken, as Handshake says. Then one
+line: the leads that run, with their links, and the lead started, or that none started and why. Sentences stay under 25
+words. Give no time or size guess, and no short names for tenders, sessions or packages.

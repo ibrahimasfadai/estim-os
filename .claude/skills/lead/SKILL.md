@@ -30,9 +30,9 @@ dates of past events. Measurements go in the pull request. A decision or a thing
 with the technical reason.
 
 **Decisions.** Decide order and method yourself, and report each choice in the closing message. Ask the user only for
-money, a download or install, deleting data, a force-push, or taking something out of the goal that could be built.
-Remove a done line nothing can meet. Ask with `AskUserQuestion`, so T3 shows the thread as waiting. Say the decision,
-your recommendation, and what goes on meanwhile.
+the issue of Start step 1, money, a download or install, deleting data, a force-push, or taking something out of the
+goal that could be built. Remove a done line nothing can meet. Ask with `AskUserQuestion`, so T3 shows the thread as
+waiting. Say the decision, your recommendation, and what goes on meanwhile.
 
 **The three messages to the user.** Plain words, no short names for tenders, sessions or packages, sentences under 25
 words, no time or size guess unless asked. Started: one line. A decision is yours: the decision, the recommendation,

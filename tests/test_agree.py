@@ -146,3 +146,20 @@ def test_the_main_contractors_kind_is_another_partys(tmp_path):
     rows = cells(got.stdout)
     assert rows["same row, quoted alike"] == "2 (50.0 %)"     # the main contractor's against another party's
     assert rows["another party in one"] == "2 (50.0 %)"       # the main contractor's against work
+
+
+def test_with_runs_the_answers_of_that_folder_count_alone_to_the_request_last_asked(tmp_path):
+    """A trial keeps its answers outside runs/, each copy with the records of the reading it was copied from: an
+    older request's answers moved aside in the same run folder, asked before."""
+    tender(tmp_path)
+    for n, krav in enumerate([ONE, TWO]):
+        store(tmp_path, f"trial/{n}/brf-test/20250101-00000{n}", krav, request="the new request")
+        aside = tmp_path / "trial" / str(n) / "brf-test" / f"20250101-00000{n}" / "calls-20241201-000000"
+        aside.mkdir()
+        (aside / "01-krav.json").write_text(json.dumps({
+            "model": "m", "started": "20241201-00000" + str(n), "request": {"contents": "an old request"},
+            "answer": json.dumps({"krav": [ONE, TWO][1 - n][:2]}, ensure_ascii=False)}, ensure_ascii=False))
+    mine = agree(tmp_path, [printed(ANSWER)], "--runs", str(tmp_path / "trial"))
+    assert mine.returncode == 0, mine.stdout + mine.stderr
+    assert cells(mine.stdout)["pairs"] == "1"
+    assert cells(mine.stdout)["changes what is priced"] == "5 (35.7 %)"

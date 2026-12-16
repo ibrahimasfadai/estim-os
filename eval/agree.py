@@ -1,7 +1,8 @@
 """How two readings of the same tender differ on the list of what the tender asks. For each job in
 $ESTIM_DATA/eval/jobs.json it takes the stored answers of the krav step under runs/ and slices/ to one request, byte for
 byte, each distinct answer once: the request of the newest record under runs/<slug>/ among those with two or more
-distinct answers. Every two of them are a pair.
+distinct answers. With --runs DIR it takes the answers under DIR alone, to the request of the newest of them by the
+time each was asked, as a trial keeps its answers outside runs/. Every two of them are a pair.
 
 A fresh Claude session sees both lists of a pair and names, for every row, each row of the other reading that asks
 any of what it asks, copies their texts, and says whether together they ask all of it; a copy that is not the named
@@ -22,7 +23,7 @@ priced in one and info in the other, and work or material with a part or the who
 printed lines that the rows of both answers cite, of those either cites. With --out it writes one file per job with
 the rows of every pair side by side and their quotes.
 
-Run: .venv/bin/python -I eval/agree.py [--out DIR] [--model MODEL] [--answers FILE]
+Run: .venv/bin/python -I eval/agree.py [--runs DIR] [--out DIR] [--model MODEL] [--answers FILE]
 """
 import argparse
 import hashlib
@@ -58,21 +59,23 @@ def status(cat) -> str:
     return "priced" if cat in PRICED else "party" if cat in ("annans", "huvudentreprenör") else "info"
 
 
-def readings(slug: str) -> list[dict]:
+def readings(slug: str, root: Path | None = None) -> list[dict]:
     """The distinct answers to the request of slug's newest record under runs/ among requests with two or more
-    distinct answers, oldest first, each {sha, path, started, krav, run}."""
+    distinct answers, oldest first, each {sha, path, started, krav, run}. With root, of the answers under root alone,
+    the newest by the time it was asked."""
     answers: dict[str, dict[str, dict]] = {}
     newest: dict[str, str] = {}
-    for path in sorted([*DATA.glob(f"runs/{slug}/*/calls*/*-krav.json"),
-                        *DATA.glob(f"slices/**/{slug}/*/calls*/*-krav.json")]):
+    paths = root.glob(f"**/{slug}/*/calls*/*-krav.json") if root else [
+        *DATA.glob(f"runs/{slug}/*/calls*/*-krav.json"), *DATA.glob(f"slices/**/{slug}/*/calls*/*-krav.json")]
+    for path in sorted(paths):
         run = path.parent.parent
         if not (run / "b" / "lines").is_dir():
             continue
         record = json.loads(path.read_text())
         request = hashlib.sha256(json.dumps([record.get("model"), record["request"]], sort_keys=True).encode())
         request = request.hexdigest()
-        if path.is_relative_to(DATA / "runs"):
-            newest[request] = max(newest.get(request, ""), run.name)
+        if root or path.is_relative_to(DATA / "runs"):
+            newest[request] = max(newest.get(request, ""), record.get("started", "") if root else run.name)
         sha = hashlib.sha256(record["answer"].encode()).hexdigest()[:12]
         answers.setdefault(request, {}).setdefault(sha, {
             "sha": sha, "path": path, "started": record.get("started", ""), "run": run,
@@ -230,6 +233,7 @@ def sheet(slug: str, done: list[dict]) -> str:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--runs", type=Path, help="count the answers under this folder alone, as a trial keeps them")
     ap.add_argument("--out", type=Path, help="the folder for one file per job with the rows side by side")
     ap.add_argument("--model", default="opus", help="the model the session runs on (default: opus)")
     ap.add_argument("--answers", type=Path, help="for the tests: a JSON list of what `claude -p` printed, used in "
@@ -245,7 +249,7 @@ def main(argv=None):
         slug = job["slug"]
         with ThreadPoolExecutor(1 if canned else 4) as pool:
             done = list(pool.map(lambda p, s=slug: pair(s, p[0], p[1], ask, a.model),
-                                 itertools.combinations(readings(slug), 2)))
+                                 itertools.combinations(readings(slug, a.runs), 2)))
         table[slug] = {k: sum(list(p["kind"].values()).count(k) for p in done) for k in KINDS}
         priced[slug] = {k: sum(p["kind"][i] == k for p in done for i in p["priced"]) for k in PRICED_TOO}
         lines[slug] = (sum(p["lines"][0] for p in done), sum(p["lines"][1] for p in done), len(done))

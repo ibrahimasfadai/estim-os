@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -354,16 +355,16 @@ QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - 
 
 @pytest.fixture(scope="module")
 def clone(tmp_path_factory) -> tuple[Path, Path]:
-    """A clean clone of golive.sh and golive-run.sh whose commit is on its https origin, and a folder first on the PATH
-    with the stand-ins of gcloud and curl, a git whose fetch reaches nothing, as origin/main is set by hand, and whose
-    ls-remote says main is at $MAIN_AT, else at the clone's commit, and fails when $MAIN_AT is unreachable, and a sleep
-    that waits not."""
+    """A clean clone of deploy/'s scripts whose commit is on its https origin, and a folder first on the PATH with the
+    stand-ins of gcloud and curl, a git whose fetch reaches nothing, as origin/main is set by hand, and whose ls-remote
+    says main is at $MAIN_AT, else at the clone's commit, and fails when $MAIN_AT is unreachable, and a sleep that waits
+    not and notes in $STANDIN/slept the seconds it was given."""
     tmp = tmp_path_factory.mktemp("golive")
     repo, bin_ = tmp / "estim-os", tmp / "bin"
     (repo / "deploy").mkdir(parents=True)
     bin_.mkdir()
-    for name in ("golive.sh", "golive-run.sh"):
-        shutil.copy(ROOT / "deploy" / name, repo / "deploy")
+    for script in (ROOT / "deploy").glob("*.sh"):
+        shutil.copy(script, repo / "deploy")
     git = shutil.which("git")
     assert git
     for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "-"],
@@ -377,7 +378,7 @@ def clone(tmp_path_factory) -> tuple[Path, Path]:
                                f'[ "$1" = ls-remote ] && [ "${{MAIN_AT:-}}" = unreachable ] && exit 128\n'
                                f'[ "$1" = ls-remote ] && printf "%s\\trefs/heads/main\\n" '
                                f'"${{MAIN_AT:-$({shlex.quote(git)} rev-parse HEAD)}}" && exit 0\n'
-                               f'exec {shlex.quote(git)} "$@"'), ("sleep", "exit 0")]:
+                               f'exec {shlex.quote(git)} "$@"'), ("sleep", 'echo "$1" >> "$STANDIN/slept"')]:
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
         (bin_ / name).chmod(0o755)
     (bin_ / "python3").symlink_to(sys.executable)
@@ -506,6 +507,69 @@ def test_a_run_over_a_live_server_that_runs_a_version_leaves_it_and_makes_the_de
     assert put_on(calls) == ["estim-dev"]
     assert [c for c in calls if c[:2] == ["compute", "scp"] and c[3].startswith("estim:")] == []
     assert project["machines"] == servers(ZONES[0])
+
+
+def known_wait() -> tuple[int, int]:
+    """KNOWN_WAIT and KNOWN_EVERY of deploy/known.sh: how long golive.sh asks again for a grant Google refuses as one
+    to what does not exist, and how often."""
+    [own] = re.findall(r"^KNOWN_WAIT=(\d+) KNOWN_EVERY=(\d+)$", (ROOT / "deploy" / "known.sh").read_text(), re.M)
+    return int(own[0]), int(own[1])
+
+
+def slept(here: Path) -> list[int]:
+    """The seconds of each sleep of the run with the stand-in's folder here: the clock it tells the time by, which the
+    stand-in's sleep moves on without waiting."""
+    noted = here / "slept"
+    return [int(s) for s in noted.read_text().split()] if noted.exists() else []
+
+
+NEW_ACCOUNTS = [GOLIVE, DEPLOY, SA, DEV_SA]    # the accounts golive.sh makes on a new project
+
+
+def test_a_grant_to_an_account_google_does_not_see_yet_is_asked_again_until_it_does_and_the_run_ends(clone, tmp_path):
+    """Google refused estim-dev-server's first grant the moment after it made the account, as one to an account that
+    does not exist (16 Dec 2026, golive's run 49833998242). Here it refuses each new account's first two grants: each is
+    asked again with the same words every KNOWN_EVERY s, and nothing else of the run changes. The calls are counted, as
+    the calls of a pipeline run at once."""
+    _, plain, _ = golive(clone, tmp_path / "plain", NEW)
+    run, calls, project = golive(clone, tmp_path / "late", NEW | {"lag": 2})
+    assert run.returncode == 0, run.stderr
+    firsts = [next(json.dumps(c) for c in plain if "add-iam-policy-binding" in c and any(a in w for w in c))
+              for a in NEW_ACCOUNTS]
+    assert Counter(map(json.dumps, calls)) == Counter(map(json.dumps, plain)) + Counter(dict.fromkeys(firsts, 2))
+    assert slept(tmp_path / "late") == [known_wait()[1]] * 2 * len(NEW_ACCOUNTS)
+    assert run.stdout.count("Google does not see yet what was just made") == len(NEW_ACCOUNTS)
+    assert project["accounts"] == dict.fromkeys(NEW_ACCOUNTS, 0)
+    assert project["machines"] == servers(ZONES[0]) and put_on(calls) == ["estim", "estim-dev"]
+
+
+def test_an_account_google_does_not_see_for_the_whole_wait_stops_the_run_red_and_the_next_run_makes_the_rest(
+        clone, tmp_path):
+    """Google does not see the new account estim-dev-server for all of the wait, which the run tells by its sleeps. It
+    stops red and leaves what golive's run 49833998242 left: the live server as it was, the account, and nothing else
+    of the development server. The next run, once Google sees the account, makes the rest."""
+    _, _, first = golive(clone, tmp_path / "first", NEW)
+    live = first | {"machines": {"estim": first["machines"]["estim"]},
+                    "disks": {"estim-data": first["disks"]["estim-data"]}, "iap": {"estim": first["iap"]["estim"]},
+                    "ran": {"estim": OLDER_LIVE}, "accounts": {a: 0 for a in first["accounts"] if a != DEV_SA},
+                    "lag": 1000}
+    run, _, half = golive(clone, tmp_path / "stopped", live)
+    wait, _ = known_wait()
+    assert run.returncode == 1
+    assert run.stderr.splitlines()[-2:] == [
+        f"ERROR: (gcloud.projects.add-iam-policy-binding) INVALID_ARGUMENT: Service account {DEV_SA} does not exist.",
+        f"golive.sh: Google still says so after {wait} s, so the run stopped; what it made stays: run it again later"]
+    assert sum(slept(tmp_path / "stopped")) == wait
+    assert half == live | {"accounts": live["accounts"] | {DEV_SA: half["accounts"][DEV_SA]}}
+
+    seen = half | {"accounts": dict.fromkeys(half["accounts"], 0)}
+    run, calls, project = golive(clone, tmp_path / "again", seen)
+    assert run.returncode == 0, run.stderr
+    assert [c for c in calls if c[:3] == ["iam", "service-accounts", "create"]] == []
+    assert project["machines"] == servers(ZONES[0])
+    assert project["ran"] == {"estim": OLDER_LIVE,
+                              "estim-dev": words_of("estim-dev", "dev.estim.example.se", "ai-gateway-dev", head(clone))}
+    assert slept(tmp_path / "again") == []
 
 
 def test_a_live_machine_that_does_not_say_whether_it_runs_a_version_gets_nothing_and_stops_the_run(clone, tmp_path):

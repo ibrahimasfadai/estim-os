@@ -444,12 +444,21 @@ Claude Code session twice and stores both answers for the run, with a hash of th
 scorecard counts a row as lacking only when both say so. `eval/label.py <slug>` asks only when the stored answers are
 missing or made for other rows or posts.
 
-With `--check` it exits non-zero when a count is worse than in the baseline, when a test tender has no finished run,
-when the newest run of a test tender with a report is not finished, when a run has no labels, or labels made for
-other rows or posts, or when the known misses name a tender that the test tenders do not list; the failing line says
-what to do. It also compares what an estimator sees at a glance: the hours, those marked A and R, the posts, flags,
-entries, contract terms, checklist, products and counted rows. The baseline keeps the records its numbers were built
-from and a digest of each part of the result. A run built from the same records must give each of these numbers
-exactly and each part unchanged, and a failing line names the part; a run built from other records, another reading,
-fails when one of the numbers is half or less or double or more, which no reading of one request has done. It needs
-the private data, so it runs on your machine and not in the check on the pull request.
+For each known hold, a place where today's results do what an estimator relies on and no other check sees, it counts the
+cases the result holds, per kind: a range that a post of a count shows marked A, a contradiction flag that names a post
+and quotes a stated total, and a flag that lists a missing sheet. A case is held when the quote of such an item covers
+its place. Each range case needs a post of its own; one flag may list several sheets. The cases not held are listed
+under the table. The known holds are data too, in `$ESTIM_DATA/eval/holds.json`. On a run built from other records than
+the baseline, another reading, a range case not held fails only when it shows as a firm count: the posts that quote the
+most of its lines, more than half of them, hold a count marked B. A reading that writes the work as a length, as hours
+or in another post loses an estimator nothing; on 43 stored results 17 did that, and none showed a range firm.
+
+With `--check` it exits non-zero when a count is worse than in the baseline, a count of known holds below it as above,
+when a test tender has no finished run, when the newest run of a test tender with a report is not finished, when a run
+has no labels, or labels made for other rows or posts, or when the known misses or holds name a tender that the test
+tenders do not list; the failing line says what to do. It also compares what an estimator sees at a glance: the hours,
+those marked A and R, the posts, flags, entries, contract terms, checklist, products and counted rows. The baseline
+keeps the records its numbers were built from and a digest of each part of the result. A run built from the same records
+must give each of these numbers exactly and each part unchanged, and a failing line names the part; a run built from
+other records, another reading, fails when one of the numbers is half or less or double or more, which no reading of one
+request has done. It needs the private data, so it runs on your machine and not in the check on the pull request.

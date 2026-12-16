@@ -14,8 +14,9 @@ disable-model-invocation: true
 
 ## Work
 - Split the issue into briefs, one pull request each. A brief holds the goal in one paragraph, the bar (which check must
-  pass), where to start reading, and the rule for the worker's last message. It says to branch from `origin/main`. For a
-  change a user can see, the bar includes a look at a real result in the browser, and the hand-back shows it.
+  pass), where to start reading, and the rule for the worker's last message. It says to branch from `origin/main` and to
+  put `Part of #<n>` in the pull request's body, which is how a successor finds it. For a change a user can see, the bar
+  includes a look at a real result in the browser, and the hand-back shows it.
 - Start each worker with `delegate_task` in its own worktree. Any number, run, code reading, look at a screen or code
   change you need is a brief. Judge a hand-back by the pull request's check, the review on it, and numbers from a job or
   the worker's script. If no job gives the number a done line needs, brief a worker for it. Merge when the bar is met.
@@ -51,10 +52,10 @@ and the two sessions of a handshake count as one.
 4. The old lead answers once: "matches", or where in the issue it has put the correction.
 5. The old lead answers every open message from the user. It settles the thread, removes the worktree and deletes the
    branch of each worker whose pull request is merged or closed, and leaves running workers to the successor. It tells
-   the user in one line who took over, with its link, and settles its own thread.
+   the user in one line who took over, with its link, and settles its own thread with `t3_thread_organize`.
 6. With no answer at the wake-up, the successor reads the predecessor's last messages with `t3_thread_read`. It takes
    over any message from the user that got no answer, goes on from the issue, and says so in its start line.
 
-**Close.** When every done line is ticked, close the issue, delete the status comment and send the closing message,
-which says so if the issue has no milestone or no issue in it is free. Hand on to the next issue if there is one, do
-the chores of step 5, and settle with `t3_thread_organize`.
+**Close.** When every done line is ticked, stop each worker still running and close the issue and its open pull
+requests. Delete the status comment and send the closing message, which says so if the issue has no milestone or no
+issue in it is free. Hand on to the next issue if there is one, and do the chores of step 5.

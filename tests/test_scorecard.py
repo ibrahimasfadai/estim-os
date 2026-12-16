@@ -836,8 +836,10 @@ def frame(tmp_path, answer, tender="Arbetet omfattar laddplatser i garaget."):
     ({"products": [{"enr": "24 803 65"}]}, 'enr "24 803 65"', "Arbetet omfattar laddplatser i garaget."),
     ({"posts": [{"formula": {"expr": "lgh*2", "label": "uttag"}}]}, 'expr "lgh*2"', "Två uttag per lägenhet."),
     ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82", "Huset byggdes 1982, med 820 m kabel."),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82", "Kabeln är 1,82 m lång."),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82", "[etikettlista D2 sida 1]\nE1: 1 st @ 82.0,4.3"),
 ], ids=["by its field", "in an object", "a number", "in a comment of its own", "in the object of its field",
-        "inside a longer number"])
+        "inside a longer number", "inside a decimal", "in a drawing label's place"])
 def test_an_answer_that_repeats_an_example_the_tender_does_not_print_fails(tmp_path, answer, repeat, tender):
     """The examples come from the result format the record's request sent: a value of the answer that equals an
     example of its field, and that the tender does not print as a whole word or number, can only come from the
@@ -857,8 +859,11 @@ def test_an_answer_that_repeats_an_example_the_tender_does_not_print_fails(tmp_p
     ({"meta": {"status": "Klar"}}, "Arbetet omfattar laddplatser i garaget."),
     ({"legend": [{"count": 82}]}, "Arbetet omfattar laddplatser i garaget."),
     ({"posts": [{"t": 0.1}]}, "Tiden är 0,1 h per uttag."),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "Huset har 82 lägenheter, 3,5 rum i snitt."),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "Antalet lägenheter är 82."),
 ], ids=["the tender prints it", "another field", "a list of values without quotes", "not an example",
-        "an object's key in another object", "a decimal comma"])
+        "an object's key in another object", "a decimal comma", "a number before a comma",
+        "a number at the end of a sentence"])
 def test_an_answer_that_takes_a_value_elsewhere_passes(tmp_path, answer, tender):
     """A value the tender prints, case and line breaks aside and a number with a decimal comma, may come from the
     tender; an example counts only under its own field, and a key of an object only in that field's object; and a

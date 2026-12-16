@@ -183,11 +183,17 @@ def plain(text: str) -> str:
 
 
 def prints(text: str, value: str) -> bool:
-    """text holds value whole, not as a part of a longer word or number."""
+    """text holds value whole, not as a part of a longer word or number. A number goes on past a decimal point or comma
+    that a digit follows, so 82 is not whole in 1,82 or in a drawing label's place 82.0,40.3."""
+    def goes_on(edge: str, beyond: str) -> bool:
+        """beyond, the two characters past value's edge character edge, go on with it as one word or number."""
+        return edge.isalnum() and (beyond[:1].isalnum()
+                                   or (edge.isdigit() and beyond[:1] in ".," and beyond[1:2].isdigit()))
+
     at = text.find(value)
     while at >= 0:
-        before, after = text[at - 1:at], text[at + len(value):at + len(value) + 1]
-        if not ((value[:1].isalnum() and before.isalnum()) or (value[-1:].isalnum() and after.isalnum())):
+        end = at + len(value)
+        if not (goes_on(value[:1], text[max(at - 2, 0):at][::-1]) or goes_on(value[-1:], text[end:end + 2])):
             return True
         at = text.find(value, at + 1)
     return False

@@ -45,6 +45,7 @@ import openpyxl
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import tesserocr
+from docx.oxml.exceptions import InvalidXmlError
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
@@ -595,7 +596,7 @@ def docx_pages(path: Path, doc: str, b: Path):
         raise Unreadable(str(e)) from None
     try:
         texts = word_pages(str(path))
-    except ValueError as e:                 # what python-docx raises on a table it cannot walk
+    except (ValueError, InvalidXmlError) as e:   # what python-docx raises on a table it cannot walk
         raise Unreadable(str(e)) from None
     try:
         r = DR.render(raw, SourceDocument.from_page_texts(doc, path.name, texts, raw))

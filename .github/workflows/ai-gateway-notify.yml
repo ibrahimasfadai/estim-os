@@ -2,7 +2,7 @@ name: ai-gateway-notify
 # The AI gateway (ai_gateway/serve.py) starts this when the day's cost passes 80 % of its limit, when a limit is first
 # reached, and the first time in a day Google refuses its account or its permission. It comments as github-actions[bot] on the pinned issue that the repository variable AI_GATEWAY_ISSUE
 # names, mentioning the owner, so the GitHub app on the owner's phone pushes it. The AI gateway sends the level and
-# nothing else.
+# its name, ai-gateway or ai-gateway-dev (ai_gateway/README.md, Two AI gateways), and nothing else.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +10,11 @@ on:
         type: choice
         required: true
         options: [day-80, day-100, month-100, provider]
+      gateway:
+        type: choice
+        required: false
+        default: ai-gateway    # what the AI gateway's code before this input sent nothing for
+        options: [ai-gateway, ai-gateway-dev]
 
 permissions:
   issues: write
@@ -21,6 +26,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           LEVEL: ${{ inputs.level }}
+          GATEWAY: ${{ inputs.gateway }}
           ISSUE: ${{ vars.AI_GATEWAY_ISSUE }}
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -30,4 +36,4 @@ jobs:
             month-100) said="This month's limit is reached. The AI gateway refuses model requests until the month ends, or until the month's limit is raised." ;;
             provider) said="Google refuses the AI gateway's account or its permission (HTTP 401 or 403), so every reading stops at its first request. Check the billing and the rights of the Google Cloud project; a reading continues once Google answers." ;;
           esac
-          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "@$OWNER AI gateway: $said"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "@$OWNER AI gateway $GATEWAY: $said"

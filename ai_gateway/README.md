@@ -134,10 +134,11 @@ limit once. The page takes the cookie that signing in with `PAGE_KEY` sets; `AI_
 At 80 % of today's limit, at the first refusal at today's limit, at the first refusal at the month's limit, and the
 first time in a day Google refuses the AI gateway's account or its permission (Vertex AI answers 401 or 403, as it did
 for billing on 13 Dec 2026), the AI gateway starts the workflow `.github/workflows/ai-gateway-notify.yml` with the level:
-`day-80`, `day-100`, `month-100` or `provider`. Google's answer still goes back to the caller unchanged, and the reader
-stops the reading with the reason `provider`. The workflow comments on the
-pinned issue `AI_GATEWAY_ISSUE` as github-actions[bot] and mentions the owner, and the GitHub app pushes it. The
-repository is public, so the comments are public; they hold no amount. A level is told once, also across restarts.
+`day-80`, `day-100`, `month-100` or `provider`, and its name, the service's `K_SERVICE` that Cloud Run sets, so a
+notice of the development AI gateway says so. Google's answer still goes back to the caller unchanged, and the reader
+stops the reading with the reason `provider`. The workflow comments on the pinned issue `AI_GATEWAY_ISSUE` as
+github-actions[bot] and mentions the owner, and the GitHub app pushes it. The repository is public, so the comments are
+public; they hold no amount. A level is told once, also across restarts.
 Raising today's limit makes its 80 % and its refusal new levels.
 
 ## Settings

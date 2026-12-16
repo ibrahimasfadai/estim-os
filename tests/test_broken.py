@@ -70,6 +70,11 @@ def span_not_a_number(xml: bytes) -> bytes:
     return xml.replace(b"<w:tcPr>", b'<w:tcPr><w:gridSpan w:val="x"/>', 1)
 
 
+def span_missing(xml: bytes) -> bytes:
+    """The table's first cell spanning columns with no number of them given."""
+    return xml.replace(b"<w:tcPr>", b"<w:tcPr><w:gridSpan/>", 1)
+
+
 def external_entity(xml: bytes) -> bytes:
     """The XML with its cell text taken from a file outside the workbook, which the parser does not fetch."""
     return b'<!DOCTYPE r [<!ENTITY e SYSTEM "file:///nonexistent">]>' + xml.replace(b"Kabel", b"&e;", 1)
@@ -163,12 +168,13 @@ def test_a_tender_with_a_broken_workbook_and_a_zip_with_a_broken_file_is_read_wi
      "There is no item named 'word/document.xml'"),
     ("Beskrivning.docx", document({"word/document.xml": merged_from_above}), "no tr above topmost tr in w:tbl"),
     ("Beskrivning.docx", document({"word/document.xml": span_not_a_number}), "invalid literal for int()"),
+    ("Beskrivning.docx", document({"word/document.xml": span_missing}), "required 'w:val' attribute not present"),
     ("Lista.csv", b"Artikel;" + b"x" * 200_000 + b"\n", "field larger than field limit"),
     ("Plan.png", png(ihdr_bytes=8), "Truncated IHDR chunk"),
     ("Plan.png", png(second_chunk=b"\x11\xa1#B"), "broken PNG file"),
 ], ids=["xlsx-xml", "xlsx-entity", "xlsx-no-workbook", "xls-xml", "docx-xml", "docx-no-document",
-        "docx-table-merged-from-above", "docx-table-span-not-a-number", "csv-long-field", "png-short-header",
-        "png-chunk-type"])
+        "docx-table-merged-from-above", "docx-table-span-not-a-number", "docx-table-span-missing", "csv-long-field",
+        "png-short-header", "png-chunk-type"])
 def test_a_file_that_does_not_open_is_listed_as_unread_and_the_rest_is_read(tmp_path, name, raw, said):
     listed = read(tmp_path, {"Bra.csv": GOOD, name: raw})
     assert listed == sorted([("Bra.csv", "csv", None), (name, "unread", "broken")])

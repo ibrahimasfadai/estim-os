@@ -3,6 +3,8 @@
 // drawing in a format that is not read, and a copy of the description in a folder whose name is too long for a phone's
 // line. The project brf-lonnen exists, so each upload is made brf-lonnen-2, -3 ... by the app.
 import { test, expect, type Page } from '@playwright/test'
+import { chmodSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATEWAY } from './env'
 
@@ -90,6 +92,24 @@ test('a name taken a moment ago is passed by, and a reading cancelled from the s
   await standin({})
   await page.getByTestId('reading-retry').click()
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+})
+
+test('an upload whose reading cannot start says so, and is read when sent again under the same name', async ({ page }) => {
+  // the API's runs folder takes no new run, as on a full or read-only data disk
+  const runs = join(process.env.ESTIM_LIVE_STATE!, 'runs')
+  const mode = statSync(runs).mode
+  chmodSync(runs, 0o555)
+  let slug = ''
+  try {
+    slug = await drop(page)
+    await expect(now(page)).toHaveText('Läsningen kunde inte starta')
+    await expect(page.getByTestId('reading-note')).toHaveText('Det beror inte på filerna, och inget är sparat. Försök igen om en stund.')
+  } finally {
+    chmodSync(runs, mode)
+  }
+  await page.getByTestId('reading-upload').click()
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+  expect(page.url()).toContain(`/p/${slug}/`)
 })
 
 test('a reading the AI gateway stops is paused, and can be continued later', async ({ page }) => {

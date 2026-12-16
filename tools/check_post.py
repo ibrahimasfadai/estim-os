@@ -355,19 +355,21 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
     return out + [text for args, at in posts for text in texts_of_gh(args, at, named)]
 
 
-def strangers(cwd: Path | None, args: list[str]) -> list[str]:
+def strangers(cwd: Path | None, args: list[str]) -> list[str] | None:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
     args are the words after push, of a push without force. The commits sent are those its refs reach and no branch of
-    a remote this clone has fetched holds. Empty for a push that sends no commit, and for one whose folder or refs git
-    cannot read."""
-    if cwd is None or {"-d", "--delete"} & set(args):
+    a remote this clone has fetched holds. Empty for a push that sends no commit, or whose folder is unknown, missing or
+    no repository; None when git cannot read its refs in a repository."""
+    if cwd is None or not cwd.is_dir() or {"-d", "--delete"} & set(args):
         return []
     plain, skip = [], False
     for a in args:
         if not skip and not a.startswith("-"):
             plain.append(a)
         skip = not skip and a in PUSH_VALUES
-    sources = [spec.partition(":")[0] for spec in plain[1:]]
+    sources, specs = [], iter(plain[1:])
+    for spec in specs:    # git reads "tag <name>" as the tag's refspec
+        sources.append(f"refs/tags/{next(specs, '')}" if spec == "tag" else spec.partition(":")[0])
     if "--mirror" in args:
         refs = ["--all"]
     elif {"--all", "--branches"} & set(args):
@@ -382,7 +384,8 @@ def strangers(cwd: Path | None, args: list[str]) -> list[str]:
     run = subprocess.run(["git", "log", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not", "--remotes", "--"],
                          cwd=cwd, capture_output=True, text=True, check=False)
     if run.returncode:
-        return []
+        inside = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=cwd, capture_output=True, check=False)
+        return None if inside.returncode == 0 else []
     out = []
     for line in run.stdout.splitlines():
         sha, author, committer, name, subject = line.split("\0")
@@ -435,7 +438,12 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[s
         if not (agent or runner < at):
             out.append(f"{push}: the push does not run under tools/as-agent.sh, so it goes out under the owner's "
                        f"GitHub login. Push as the agent: tools/as-agent.sh {push}")
-        elif not forced and (made := strangers(folder, texts[verb + 1:])):
+        elif forced:
+            continue
+        elif (made := strangers(folder, texts[verb + 1:])) is None:
+            out.append(f"{push}: the hook cannot read which commits it sends, so it cannot tell who made them. Name "
+                       "what it pushes by a branch, a tag or HEAD.")
+        elif made:
             out.append(f"{push}: {len(made)} of the commits it sends were not made by the agent, so GitHub shows them "
                        "under another login: " + "; ".join(made) + ". They are not on GitHub yet, so make them again "
                        "as the agent and push: tools/as-agent.sh git rebase --exec 'git commit --amend --no-edit "

@@ -309,14 +309,16 @@ def test_the_refusal_names_each_commit_another_made_or_committed_and_how_to_make
 
 
 # main is the agent's; feature and the tag v1 each hold a commit made outside the agent, which only they reach
-REFS = [("push origin feature", True), ("push -o ci.skip origin feature", True), ("push --all origin", True),
-        ("push --branches origin", True), ("push --mirror origin", True), ("push origin --tags", True),
-        ("push origin HEAD", False), ("push origin --follow-tags", False), ("push origin -d feature", False),
-        ("push origin --delete feature", False), ("push origin :feature", False)]
+MADE, UNREAD = "were not made by the agent", "the hook cannot read which commits it sends"
+REFS = [("push origin feature", MADE), ("push -o ci.skip origin feature", MADE), ("push --all origin", MADE),
+        ("push --branches origin", MADE), ("push --mirror origin", MADE), ("push origin --tags", MADE),
+        ("push origin tag v1", MADE), ("push origin no-such-branch", UNREAD), ("push origin HEAD", ""),
+        ("push origin --follow-tags", ""), ("push origin -d feature", ""), ("push origin --delete feature", ""),
+        ("push origin :feature", "")]
 
 
-@pytest.mark.parametrize(("args", "refused"), REFS, ids=[a for a, _ in REFS])
-def test_a_push_sends_what_its_refs_and_options_reach(hook, clone, args, refused):
+@pytest.mark.parametrize(("args", "says"), REFS, ids=[a for a, _ in REFS])
+def test_a_push_sends_what_its_refs_and_options_reach(hook, clone, args, says):
     git(clone, "checkout", "-q", "-b", "feature")
     git(clone, "commit", "-q", "--allow-empty", "-m", "on feature", author=SOMEONE)
     git(clone, "checkout", "-q", "--detach", "main")
@@ -324,13 +326,16 @@ def test_a_push_sends_what_its_refs_and_options_reach(hook, clone, args, refused
     git(clone, "tag", "-a", "v1", "-m", "v1")
     git(clone, "checkout", "-q", "main")
     code, _, err = hook(bash(f"tools/as-agent.sh git -C work {args}"))
-    assert (code, "were not made by the agent" in err) == ((2, True) if refused else (0, False))
+    assert (code, says in err) == (2, True) if says else (code, err) == (0, "")
 
 
-def test_a_push_in_a_folder_the_hook_is_not_told_is_not_read(hook, clone, monkeypatch):
+def test_a_push_in_a_folder_the_hook_is_not_told_or_that_is_missing_or_no_repository_is_not_read(hook, clone,
+                                                                                                  monkeypatch):
     git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
     monkeypatch.chdir(clone)
     assert hook({**bash("tools/as-agent.sh git push origin HEAD"), "cwd": ""}) == (0, "", "")
+    assert hook(bash("cd nowhere && tools/as-agent.sh git push origin HEAD")) == (0, "", "")
+    assert hook(bash("tools/as-agent.sh git push origin no-such-branch")) == (0, "", "")
 
 
 def test_a_push_of_the_agents_commits_or_of_commits_github_has_passes(hook, clone):

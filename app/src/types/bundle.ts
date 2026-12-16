@@ -3,6 +3,8 @@
  * Changes here need the lead's sign-off: every agent builds against this file.
  *
  * Units: hours (h). Never kronor, except AF terms quoted verbatim (Quote.quote === true).
+ * A value in quotes in a comment is an example from another project: eval/scorecard.py fails an answer that repeats one
+ * its tender does not print. A list of the values a field takes is written without quotes.
  * Rects are percentages of the page or sheet: [x, y, w, h], origin top-left, 0–100.
  */
 
@@ -28,7 +30,7 @@ export interface Ref {
   r?: Rect[]           // explicit boxes, only when the page has no text layer
   sym?: { codes: string[]; preset?: string }  // drawing symbols to highlight
   rows?: string[]      // table row ids (xlsx docs)
-  label?: string       // short chip text, e.g. "E-BSK s. 13"
+  label?: string       // short chip text; the check step drops it, and the app names the doc and page
 }
 
 export interface Norm {
@@ -39,12 +41,12 @@ export interface Norm {
 }
 
 export interface Post {
-  nr: string           // "6.1"
-  sec: string          // section key, "6"
+  nr: string           // the section key, a dot and the number of the post in its section
+  sec: string          // section key
   name: string
   q: number | null     // quantity; null = missing (lvl SM)
-  unit: string         // "st", "m", "h", "%", "lgh", ...
-  t: number            // hours per unit (for unit "%" this is the rate, e.g. 0.10)
+  unit: string         // st, m, h, %, lgh ...
+  t: number            // hours per unit (for unit % this is the rate, as a fraction of 1)
   lvl: Lvl
   norm?: Norm          // Sektionsdata basis
   add?: { h: number; label: string }   // added on top of the norm, e.g. {h:0.14,label:'infälld, DALI'}
@@ -82,8 +84,8 @@ export interface Doc {
   id: string
   name: string
   short: string
-  group: string            // 'EL' | 'AF' | 'A' | 'Övriga' | ...
-  type: string             // "Teknisk beskrivning el", "Ritning", "Anbudsformulär", ...
+  group: string            // EL, AF, A, Övriga ...
+  type: string             // Teknisk beskrivning el, Ritning, Anbudsformulär ...
   file: string             // file name as shown (anonymised)
   kind: 'pdf' | 'xlsx' | 'docx'
   view: 'page' | 'deepzoom' | 'table'
@@ -134,7 +136,7 @@ export interface Product {
    * when the digits are in a checked quote of refs. */
   enr?: string
   q: number | null         // how many to buy, in unit; null = unknown
-  unit: string             // "st", "m", ...
+  unit: string             // st, m ...
   lvl: 'B' | 'R' | 'A' | 'SM'  // where the count comes from, as a post's lvl
   img?: string; refs: Ref[]; posts: string[]
 }
@@ -170,7 +172,7 @@ export interface AnbudSection {
   quote?: { text: string; ref: Ref }  // e.g. grant note, quoted
 }
 export interface AnbudSpec {
-  title: string            // "Anbud" or "Offert"
+  title: string            // Anbud or Offert
   docTitle: string         // title on the exported document
   recipient: string        // anonymised client
   sections: AnbudSection[]
@@ -179,14 +181,14 @@ export interface AnbudSpec {
 
 export interface Meta {
   id: ProjectId
-  name: string             // "Bilhallen Kv. Kolven"
-  client: string           // "Mälardalens Bil AB"
-  kind: string             // "Ombyggnad i drift"
+  name: string             // the project's name, as the tender writes it
+  client: string           // the client, as the tender names it
+  kind: string             // the kind of work, as the tender states it, or "" when it does not
   place?: string
   deadline: string         // ISO date, anbud/offert due
-  contract: string         // "Totalentreprenad, riktpris 50/50"
-  role: string             // "Underentreprenör el"
-  status: string           // "Under kalkyl" | "Klar att skicka"
+  contract: string         // the form of contract, as the tender states it, or "" when it does not
+  role: string             // the electrician's role in the contract, as the tender states it, or "" when it does not
+  status: string           // set by code (pipeline/check.py), never by the model
   kpi: { label: string; count: number }  // e.g. {label:'lägenheter', count:82}
   addedAt: string          // ISO datetime shown as "läst"
 }

@@ -83,6 +83,15 @@ def sources(node):
     return ([node] if "d" in node and "p" in node else []) + [s for v in node.values() for s in sources(v)]
 
 
+@pytest.mark.parametrize("meta", [{}, {"status": "Klar att skicka", "name": "Laddplatser"}],
+                         ids=["none", "the model's"])
+def test_the_status_is_code_s_whatever_the_model_wrote(meta):
+    """The tender holds no status, so a result just read is under calculation, and the model's other facts stay."""
+    bundle, _, _ = build({"meta": meta}, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+    assert bundle["meta"] == {**meta, "id": "brf-test", "addedAt": "2026-01-01T00:00:00+00:00", "deadline": "",
+                              "status": "Under kalkyl"}
+
+
 def test_a_source_keeps_its_doc_page_and_quote_and_loses_the_label_the_model_wrote():
     """A label the model writes on a source, as "D1 s. 3", is what the app's chip and the exported file would show in
     place of the document's name and page."""

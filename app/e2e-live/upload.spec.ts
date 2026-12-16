@@ -3,7 +3,7 @@
 // drawing in a format that is not read, and a copy of the description in a folder whose name is too long for a phone's
 // line. The project brf-lonnen exists, so each upload is made brf-lonnen-2, -3 ... by the app.
 import { test, expect, type Page } from '@playwright/test'
-import { chmodSync, readFileSync, statSync } from 'node:fs'
+import { chmodSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATEWAY } from './env'
@@ -11,6 +11,8 @@ import { GATEWAY } from './env'
 const TENDER = fileURLToPath(new URL('./tender/Brf Lönnen', import.meta.url))
 const standin = (what: object) => fetch(`${GATEWAY}/standin`, { method: 'POST', body: JSON.stringify(what) })
 const now = (page: Page) => page.getByTestId('reading-now')
+/** systemctl stop with KillMode=process, as deploy/machine.sh stops the server: the server's process, not the reading's */
+const stopServer = () => process.kill(Number(readFileSync(join(process.env.ESTIM_LIVE_STATE!, 'api.pid'), 'utf8')), 'SIGTERM')
 
 /** Choose the tender folder on Nytt projekt; the project opens within two seconds. Its slug. */
 async function drop(page: Page): Promise<string> {
@@ -73,8 +75,7 @@ test('a reading goes on while a deploy stops and starts the server, its screen s
   const note = await page.getByTestId('reading-note').textContent()
   const asked = (r: { url: () => string }) => r.url().includes('/runs/')
   const away = page.waitForEvent('requestfailed', asked)
-  // systemctl stop with KillMode=process, as deploy/machine.sh stops the server: the server's process, not the reading's
-  process.kill(Number(readFileSync(join(process.env.ESTIM_LIVE_STATE!, 'api.pid'), 'utf8')), 'SIGTERM')
+  stopServer()
   await away
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
   await expect(page.getByTestId('reading-note')).toHaveText(note!)
@@ -85,6 +86,30 @@ test('a reading goes on while a deploy stops and starts the server, its screen s
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('reading')).toHaveCount(0)
+})
+
+test('an upload whose answer is lost as a deploy stops the server is read under its name, and its screen follows the reading once it begins', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  // the server starts the reading and stops before its answer reaches the browser
+  await page.route('**/api/projects/*?name=*', async (route) => {
+    await route.fetch()
+    stopServer()
+    await route.abort('connectionreset')
+  })
+  // and is back before the reading holds its lock: twice no process reads it, and it has no event
+  let unbegun = 2
+  await page.route('**/api/projects/*/runs/*', async (route) => {
+    const r = await route.fetch().catch(() => null)
+    if (!r) return route.abort()
+    const s = await r.json()
+    await route.fulfill({ response: r, json: unbegun-- > 0 ? { ...s, running: false, events: [] } : s })
+  })
+  const slug = await drop(page)
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  expect(page.url()).toContain(`/p/${slug}/`)
+
+  await standin({ go: true })
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
 })
 
 test('a name taken a moment ago is passed by, and a reading cancelled from the screen continues from it to the result', async ({ page }) => {
@@ -131,6 +156,39 @@ test('an upload whose reading cannot start says so, and is read when sent again 
   await page.getByTestId('reading-upload').click()
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
   expect(page.url()).toContain(`/p/${slug}/`)
+})
+
+test('a reading continued from its screen that cannot start says it stopped, on its own screen alone, and continues once it can', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  // another project, whose reading was cancelled
+  const other = await drop(page)
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  await page.getByTestId('reading-cancel').click()
+  await expect(now(page)).toHaveText('Läsningen är avbruten')
+  const slug = await drop(page)
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  await page.getByTestId('reading-cancel').click()
+  await expect(now(page)).toHaveText('Läsningen är avbruten')
+  // the run's log takes no line, as on a read-only data disk, so the API answers the retry 503
+  const runs = join(process.env.ESTIM_LIVE_STATE!, 'runs', slug)
+  const log = join(runs, readdirSync(runs)[0], 'log.txt')
+  chmodSync(log, 0o444)
+  try {
+    await page.getByTestId('reading-retry').click()
+    await expect(now(page)).toHaveText('Läsningen stannade')
+    await expect(page.getByTestId('reading-note')).toHaveText('Något gick fel. Det som redan är läst finns kvar, och du kan försöka igen.')
+    await expect(page.getByTestId('reading-record')).toContainText('Gick igenom avtalsvillkoren')
+    // the other project, opened from the side, tells its own reading
+    await page.getByTestId(`nav-project-${other}`).click()
+    await expect(page).toHaveURL(new RegExp(`/p/${other}/oversikt$`))
+    await expect(now(page)).toHaveText('Läsningen är avbruten')
+    await page.getByTestId(`nav-project-${slug}`).click()
+  } finally {
+    chmodSync(log, 0o644)
+  }
+  await standin({})
+  await page.getByTestId('reading-retry').click()
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
 })
 
 test('a reading the AI gateway stops is paused, and can be continued later', async ({ page }) => {

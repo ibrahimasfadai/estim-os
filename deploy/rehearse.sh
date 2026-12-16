@@ -304,9 +304,8 @@ restart "the rollback from GitHub"
 ok "a rollback from GitHub puts main's version back, which answers, $gap s without an answer, while a reading goes" \
   "on on the code it started with"
 [ "$(cat "$JAR/back")" = "rollback.sh: ${main##*/} runs on the server, and $commit is the version before.
-rollback.sh: stored results: not rebuilt, or the rebuild said no counts; the machine's journal says why: sudo \
-journalctl -u estim-rebuild" ] ||
-  fail "the rollback from GitHub said other than its own line: $(cat "$JAR/back")"
+rollback.sh: stored results: $(counts 0 1)" ] ||
+  fail "the rollback from GitHub said other than its two lines: $(cat "$JAR/back")"
 journalctl --sync
 journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat |
   grep -qx "estim-rollback: $main runs, and $RELEASE is the version before." ||

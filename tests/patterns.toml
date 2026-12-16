@@ -271,6 +271,17 @@ patterns = [
 
 [[format]]
 file = "eval/scorecard.py"
+reason = "Reads the example values out of the comments of the result format a request sent, by the field each comment stands on, to count answers that repeat one. It reads the format, never tender text; the tender is only searched for the example's own words."
+patterns = [
+  'r"\s*(\w+)\??\s*:"',
+  '''r"\"([^\"\n]+)\"|'([^'\n]+)'"''',
+  'r"\{[^{}]*\}"',
+  '''r"(\w+)\s*:\s*(?:'([^'\n]*)'|\"([^\"\n]*)\"|(-?\d+(?:\.\d+)?))"''',
+  'r"\be\.g\.\s*(-?\d+(?:\.\d+)?)"',
+]
+
+[[format]]
+file = "eval/scorecard.py"
 reason = "Names the fields of an answer key's row and the states of a known miss; they read the scorecard's own data, never tender text."
 patterns = [
   '("id", "what", "count", "unit", "code", "group")',

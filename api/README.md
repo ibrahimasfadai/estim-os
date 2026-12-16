@@ -218,13 +218,13 @@ twice the largest tender here (2.1 GiB on 12 Dec 2026), and a file of any size w
 The API starts `pipeline/run.py <projects>/<slug>/tender <slug> --run-id <run_id> --runs <runs>` as a process of its
 own, in a session of its own, so it outlives the API; what it prints goes to the run's `log.txt`. The request returns
 when the process holds the run's lock. It answers 503 when the reading could not start: the run's folder or the process
-could not be made, as on a full disk, or the process ended before it began, as when the pipeline cannot load. The
-server's log says why, and the browser gets only that it could not start. Everything the API tells of a reading it
-reads from the run folder, so the API can stop and start again without losing one: the lock, which the process that
-reads the run holds with its pid in it, the file check `files.json` and the events `events.jsonl` (see
-`pipeline/README.md`). Cancel sends SIGTERM to that pid: the process writes the event that it was cancelled and ends at
-once, and the folder stays as it is. Retry starts the same command again, and `--run-id` continues the run: a step
-whose answer is stored is not asked again.
+could not be made, as on a full disk, the process ended before it began, as when the pipeline cannot load, or it had not
+begun after a minute, when the API stops it. The server's log says why, and the browser gets only that it could not
+start. Everything the API tells of a reading it reads from the run folder, so the API can stop and start again without
+losing one: the lock, which the process that reads the run holds with its pid in it, the file check `files.json` and the
+events `events.jsonl` (see `pipeline/README.md`). Cancel sends SIGTERM to that pid: the process writes the event that it
+was cancelled and ends at once, and the folder stays as it is. Retry starts the same command again, and `--run-id`
+continues the run: a step whose answer is stored is not asked again.
 
 No event the API sends carries its `why`, in the run's status and in the list alike. `why` is English for the owner
 and can hold Google's whole answer, its project number among it; the app says why from `reason`. The run folder's

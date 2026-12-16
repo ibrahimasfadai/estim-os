@@ -3,8 +3,8 @@ name: morning
 description: The procedure of the run each morning at 07:00, which writes one goal update for each open milestone and starts a lead when one is free. For "Morning run".
 disable-model-invocation: true
 ---
-The run starts in the project's main checkout, which may be behind `origin/main`. It reads every file there with
-`git show origin/main:<path>`, after `git fetch origin`. It writes nothing on GitHub and changes no file.
+The run's checkout may be behind `origin/main`, so it reads every file with `git show origin/main:<path>`, after
+`git fetch origin`. It writes nothing on GitHub and changes no file.
 
 ## Gather
 1. Pin this thread with `t3_thread_organize`. `t3_thread_list` gives this thread's id and the unsettled lead threads.

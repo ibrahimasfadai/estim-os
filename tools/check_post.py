@@ -357,8 +357,9 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
 
 def strangers(cwd: Path | None, args: list[str]) -> list[str]:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
-    args are the words after push. The commits sent are those its refs reach and no branch of a remote this clone has
-    fetched holds. Empty for a push that sends no commit, and for one whose folder or refs git cannot read."""
+    args are the words after push, of a push without force. The commits sent are those its refs reach and no branch of
+    a remote this clone has fetched holds. Empty for a push that sends no commit, and for one whose folder or refs git
+    cannot read."""
     if cwd is None or {"-d", "--delete"} & set(args):
         return []
     plain, skip = [], False
@@ -366,18 +367,25 @@ def strangers(cwd: Path | None, args: list[str]) -> list[str]:
         if not skip and not a.startswith("-"):
             plain.append(a)
         skip = not skip and a in PUSH_VALUES
-    sources = [spec.lstrip("+").partition(":")[0] for spec in plain[1:]]
-    refs = (["--branches"] if {"--all", "--branches", "--mirror"} & set(args) else
-            [s for s in sources if s] if sources else ["HEAD"])
+    sources = [spec.partition(":")[0] for spec in plain[1:]]
+    if "--mirror" in args:
+        refs = ["--all"]
+    elif {"--all", "--branches"} & set(args):
+        refs = ["--branches"]
+    elif sources or "--tags" in args:
+        refs = [s for s in sources if s]
+    else:
+        refs = ["HEAD"]
+    refs += ["--tags"] if "--tags" in args else []
     if not refs:
         return []
     run = subprocess.run(["git", "log", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not", "--remotes", "--"],
-                         cwd=cwd, capture_output=True, text=True, errors="replace", check=False)
+                         cwd=cwd, capture_output=True, text=True, check=False)
     if run.returncode:
         return []
     out = []
     for line in run.stdout.splitlines():
-        sha, author, committer, name, subject = line.split("\0", 4)
+        sha, author, committer, name, subject = line.split("\0")
         if author != AGENT_EMAIL or committer != AGENT_EMAIL:
             out.append(f"{sha} by {name}: {subject}")
     return out
@@ -405,13 +413,15 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[s
         at = next((n for n, t in enumerate(texts) if t == "git"), None)
         if at is None:
             continue
-        verb, folder = at + 1, cwd
+        verb = at + 1
         while verb < len(texts) and texts[verb].startswith("-"):
-            if texts[verb] == "-C" and verb + 1 < len(words):
-                folder = resolve(folder, words[verb + 1])
             verb += 2 if texts[verb] == "-C" else 1
         if texts[verb:verb + 1] != ["push"]:
             continue
+        folder = cwd
+        for n in range(at + 1, verb):
+            if texts[n] == "-C":
+                folder = resolve(folder, words[n + 1])
         push = " ".join(["git push", *texts[verb + 1:]])
         forced = any(a in FORCE or a.startswith(("--force-with-lease=", "+")) for a in texts[verb + 1:])
         if forced:

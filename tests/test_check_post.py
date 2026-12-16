@@ -275,25 +275,67 @@ def clone(tmp_path):
     return work
 
 
-def test_a_push_of_a_commit_another_login_made_or_committed_is_refused_with_the_commit_named(hook, clone):
+# A push that sends the commit made outside the agent on top of main, with the folder found as the shell finds it
+SENT = ["cd work && tools/as-agent.sh git push",
+        "cd work && tools/as-agent.sh git push -u origin HEAD 2>&1 | tail -1",
+        "cd && cd work && tools/as-agent.sh git push origin",
+        "tools/as-agent.sh git --no-pager -C work push origin HEAD",
+        "cd work && tools/as-agent.sh bash -c 'git push origin HEAD'",
+        "cd work && eval tools/as-agent.sh git push"]
+
+
+@pytest.mark.parametrize("command", SENT, ids=[f"sent-{n}" for n in range(len(SENT))])
+def test_a_push_that_sends_a_commit_another_login_made_is_refused(hook, clone, command):
     git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
-    code, out, err = hook(bash("cd work && tools/as-agent.sh git push -u origin HEAD 2>&1 | tail -1"))
+    code, out, err = hook(bash(command))
     assert (code, out) == (2, "")
-    assert "git push -u origin HEAD: 1 of the commits it sends were not made by the agent" in err
-    assert "by Someone Else: made outside the agent" in err
+    assert "1 of the commits it sends were not made by the agent" in err
+
+
+def test_the_refusal_names_each_commit_another_made_or_committed_and_how_to_make_it_again(hook, clone, tmp_path):
+    (tmp_path / "message").write_bytes(b"made outside the agent, f\xf6r hand")    # Latin-1, which git gives as UTF-8
+    git(clone, "commit", "-q", "--allow-empty", "-F", str(tmp_path / "message"), author=SOMEONE)
     git(clone, "commit", "-q", "--allow-empty", "-m", "amended outside the agent", committer=SOMEONE)
-    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin HEAD:feature"))
-    assert code == 2
-    assert "2 of the commits it sends" in err
-    assert "by estim-os-agent[bot]: amended outside the agent" in err
+    log = ["git", "-C", str(clone), "log", "--format=%h", "-2"]
+    amended, made = subprocess.run(log, capture_output=True, text=True, check=True).stdout.split()
+    assert hook(bash("cd work && tools/as-agent.sh git push origin HEAD:feature")) == (2, "", (
+        "Not pushed. Fix each line below and push again.\n"
+        "git push origin HEAD:feature: 2 of the commits it sends were not made by the agent, so GitHub shows them "
+        f"under another login: {amended} by estim-os-agent[bot]: amended outside the agent; {made} by Someone Else: "
+        "made outside the agent, f\u00f6r hand. They are not on GitHub yet, so make them again as the agent and push: "
+        "tools/as-agent.sh git rebase --exec 'git commit --amend --no-edit --reset-author' <the commit before the "
+        "first of them>. If GitHub has them already, git fetch and push again.\n"))
 
 
-def test_a_push_of_the_agents_commits_a_delete_or_commits_github_has_passes(hook, clone):
+# main is the agent's; feature and the tag v1 each hold a commit made outside the agent, which only they reach
+REFS = [("push origin feature", True), ("push -o ci.skip origin feature", True), ("push --all origin", True),
+        ("push --branches origin", True), ("push --mirror origin", True), ("push origin --tags", True),
+        ("push origin HEAD", False), ("push origin --follow-tags", False), ("push origin -d feature", False),
+        ("push origin --delete feature", False), ("push origin :feature", False)]
+
+
+@pytest.mark.parametrize(("args", "refused"), REFS, ids=[a for a, _ in REFS])
+def test_a_push_sends_what_its_refs_and_options_reach(hook, clone, args, refused):
+    git(clone, "checkout", "-q", "-b", "feature")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "on feature", author=SOMEONE)
+    git(clone, "checkout", "-q", "--detach", "main")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "under a tag", author=SOMEONE)
+    git(clone, "tag", "-a", "v1", "-m", "v1")
+    git(clone, "checkout", "-q", "main")
+    code, _, err = hook(bash(f"tools/as-agent.sh git -C work {args}"))
+    assert (code, "were not made by the agent" in err) == ((2, True) if refused else (0, False))
+
+
+def test_a_push_in_a_folder_the_hook_is_not_told_is_not_read(hook, clone, monkeypatch):
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    monkeypatch.chdir(clone)
+    assert hook({**bash("tools/as-agent.sh git push origin HEAD"), "cwd": ""}) == (0, "", "")
+
+
+def test_a_push_of_the_agents_commits_or_of_commits_github_has_passes(hook, clone):
     git(clone, "commit", "-q", "--allow-empty", "-m", "made as the agent")
     assert hook(bash("cd work && tools/as-agent.sh git push -u origin HEAD")) == (0, "", "")
     git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
-    assert hook(bash("tools/as-agent.sh git -C work push origin --delete feature")) == (0, "", "")
-    assert hook(bash("tools/as-agent.sh git -C work push origin :feature")) == (0, "", "")
     git(clone, "push", "-q", "origin", "HEAD:merged")
     assert hook(bash("cd work && tools/as-agent.sh git push origin HEAD")) == (0, "", "")
 

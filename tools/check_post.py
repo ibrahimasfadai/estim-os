@@ -11,8 +11,9 @@ It finds each text the call sends to GitHub and refuses the call, with exit 2 an
   - the guard $ESTIM_DATA/reviews/tools/github_text_guard.py finds a private value in any text, or is missing;
   - it cannot find the text: the text comes from stdin, the shell would change it, or its file is missing or named
     by another part of the command.
-It refuses a git push with force, and a git push that does not run under tools/as-agent.sh, which would go out under
-the owner's login. A command the hook cannot read is no push to it.
+It refuses a git push with force, a git push that does not run under tools/as-agent.sh, which would go out under the
+owner's login, and a push of a commit that another than the agent made or committed, which shows on GitHub as that
+login's. A command the hook cannot read is no push to it.
 Any other call passes and prints nothing.
 """
 import json
@@ -62,6 +63,8 @@ OPERATORS = ("&>>", "<<<", "<<-", "&&", "||", "|&", ";;", ">>", "<<", ">&", "<&"
 SHELLS = {"bash", "sh", "zsh", "dash"}
 PIPES = ("|", "|&")
 FORCE = {"--force", "-f", "--force-with-lease", "--force-if-includes"}
+PUSH_VALUES = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}    # the options of git push with a value
+AGENT_EMAIL = "368634022+estim-os-agent[bot]@users.noreply.github.com"    # tools/as-agent.sh commits as it
 
 
 @dataclass(frozen=True)
@@ -352,37 +355,77 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
     return out + [text for args, at in posts for text in texts_of_gh(args, at, named)]
 
 
-def pushes(command: str, agent: bool = False) -> list[str]:
+def strangers(cwd: Path | None, args: list[str]) -> list[str]:
+    """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
+    args are the words after push. The commits sent are those its refs reach and no branch of a remote this clone has
+    fetched holds. Empty for a push that sends no commit, and for one whose folder or refs git cannot read."""
+    if cwd is None or {"-d", "--delete"} & set(args):
+        return []
+    plain, skip = [], False
+    for a in args:
+        if not skip and not a.startswith("-"):
+            plain.append(a)
+        skip = not skip and a in PUSH_VALUES
+    sources = [spec.lstrip("+").partition(":")[0] for spec in plain[1:]]
+    refs = (["--branches"] if {"--all", "--branches", "--mirror"} & set(args) else
+            [s for s in sources if s] if sources else ["HEAD"])
+    if not refs:
+        return []
+    run = subprocess.run(["git", "log", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not", "--remotes", "--"],
+                         cwd=cwd, capture_output=True, text=True, errors="replace", check=False)
+    if run.returncode:
+        return []
+    out = []
+    for line in run.stdout.splitlines():
+        sha, author, committer, name, subject = line.split("\0", 4)
+        if author != AGENT_EMAIL or committer != AGENT_EMAIL:
+            out.append(f"{sha} by {name}: {subject}")
+    return out
+
+
+def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[str]:
     """What is wrong with each git push in a shell command: run alone, after a runner such as tools/as-agent.sh, with
-    git -C, or in a script of bash -c or eval. agent: the command runs under tools/as-agent.sh."""
+    git -C, or in a script of bash -c or eval. cwd: the folder the command starts in. agent: the command runs under
+    tools/as-agent.sh."""
     try:
         parsed = list(commands(tokens(command)))
     except ValueError:
         return []
     out = []
-    for words, _, _, _ in parsed:
+    for words, _, before, after in parsed:
         texts = [w.text for w in words]
         runner = next((n for n, t in enumerate(texts) if Path(t).name == "as-agent.sh"), len(texts))
         shell = next((n for n, t in enumerate(texts[:-1]) if t == "-c" and any(v in SHELLS for v in texts[:n])), None)
         if shell is not None:
-            out += pushes(texts[shell + 1], agent or runner < shell)
+            out += pushes(texts[shell + 1], cwd, agent or runner < shell)
         elif texts and texts[0] == "eval":
-            out += pushes(" ".join(texts[1:]), agent)
+            out += pushes(" ".join(texts[1:]), cwd, agent)
+        if texts and texts[0] == "cd" and before not in PIPES and after not in PIPES:
+            cwd = resolve(cwd, words[1] if len(words) > 1 else Token("~"))
         at = next((n for n, t in enumerate(texts) if t == "git"), None)
         if at is None:
             continue
-        verb = at + 1
+        verb, folder = at + 1, cwd
         while verb < len(texts) and texts[verb].startswith("-"):
+            if texts[verb] == "-C" and verb + 1 < len(words):
+                folder = resolve(folder, words[verb + 1])
             verb += 2 if texts[verb] == "-C" else 1
         if texts[verb:verb + 1] != ["push"]:
             continue
         push = " ".join(["git push", *texts[verb + 1:]])
-        if any(a in FORCE or a.startswith(("--force-with-lease=", "+")) for a in texts[verb + 1:]):
+        forced = any(a in FORCE or a.startswith(("--force-with-lease=", "+")) for a in texts[verb + 1:])
+        if forced:
             out.append(f"{push}: a push with force rewrites a branch on GitHub. Never force-push: fix forward with a "
                        "new commit.")
         if not (agent or runner < at):
             out.append(f"{push}: the push does not run under tools/as-agent.sh, so it goes out under the owner's "
                        f"GitHub login. Push as the agent: tools/as-agent.sh {push}")
+        elif not forced and (made := strangers(folder, texts[verb + 1:])):
+            out.append(f"{push}: {len(made)} of the commits it sends were not made by the agent, so GitHub shows them "
+                       "under another login: " + "; ".join(made) + ". They are not on GitHub yet, so make them again "
+                       "as the agent and push: tools/as-agent.sh git rebase --exec 'git commit --amend --no-edit "
+                       "--reset-author' <the commit before the first of them>. If GitHub has them already, git fetch "
+                       "and push again.")
     return out
 
 
@@ -428,7 +471,7 @@ def main() -> int:
     if name == "Bash":
         command = given.get("command", "")
         texts = texts_of_command(command, Path(call["cwd"]) if call.get("cwd") else None) if "gh" in command else []
-        pushed = pushes(command) if "push" in command else []
+        pushed = pushes(command, Path(call["cwd"]) if call.get("cwd") else None) if "push" in command else []
     else:
         texts = texts_of_tool(name, given) if name in TOOLS else []
     found = findings(texts, GUARD) if texts else []

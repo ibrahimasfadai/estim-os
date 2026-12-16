@@ -249,3 +249,54 @@ def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(tmp_
     runner = subprocess.run(["/bin/sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True,
                             text=True, env={**env, "GITHUB_ACTIONS": "true", "PATH": "/nonexistent"}, check=False)
     assert (runner.returncode, runner.stdout, runner.stderr) == (0, "", "")    # a runner has no guard, nor python3.12
+
+
+AGENT = ("estim-os-agent[bot]", check_post.AGENT_EMAIL)
+SOMEONE = ("Someone Else", "someone@example.invalid")
+
+
+def git(where: Path, *args: str, author: tuple[str, str] = AGENT, committer: tuple[str, str] | None = None) -> None:
+    by = committer or author
+    env = {**os.environ, "GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1], "GIT_COMMITTER_NAME": by[0],
+           "GIT_COMMITTER_EMAIL": by[1]}
+    subprocess.run(["git", "-c", "commit.gpgsign=false", "-C", str(where), *args], env=env, check=True,
+                   capture_output=True)
+
+
+@pytest.fixture
+def clone(tmp_path):
+    """work/, a clone whose origin, remote.git, holds the agent's one commit on main."""
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "remote.git")
+    git(tmp_path, "init", "-q", "-b", "main", "work")
+    work = tmp_path / "work"
+    git(work, "commit", "-q", "--allow-empty", "-m", "on GitHub")
+    git(work, "remote", "add", "origin", str(tmp_path / "remote.git"))
+    git(work, "push", "-q", "-u", "origin", "main")
+    return work
+
+
+def test_a_push_of_a_commit_another_login_made_or_committed_is_refused_with_the_commit_named(hook, clone):
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    code, out, err = hook(bash("cd work && tools/as-agent.sh git push -u origin HEAD 2>&1 | tail -1"))
+    assert (code, out) == (2, "")
+    assert "git push -u origin HEAD: 1 of the commits it sends were not made by the agent" in err
+    assert "by Someone Else: made outside the agent" in err
+    git(clone, "commit", "-q", "--allow-empty", "-m", "amended outside the agent", committer=SOMEONE)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin HEAD:feature"))
+    assert code == 2
+    assert "2 of the commits it sends" in err
+    assert "by estim-os-agent[bot]: amended outside the agent" in err
+
+
+def test_a_push_of_the_agents_commits_a_delete_or_commits_github_has_passes(hook, clone):
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made as the agent")
+    assert hook(bash("cd work && tools/as-agent.sh git push -u origin HEAD")) == (0, "", "")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    assert hook(bash("tools/as-agent.sh git -C work push origin --delete feature")) == (0, "", "")
+    assert hook(bash("tools/as-agent.sh git -C work push origin :feature")) == (0, "", "")
+    git(clone, "push", "-q", "origin", "HEAD:merged")
+    assert hook(bash("cd work && tools/as-agent.sh git push origin HEAD")) == (0, "", "")
+
+
+def test_the_hook_knows_the_agent_by_the_email_tools_as_agent_commits_with():
+    assert f'BOT_EMAIL="{check_post.AGENT_EMAIL}"' in (ROOT / "tools/as-agent.sh").read_text()

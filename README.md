@@ -159,6 +159,10 @@ key.
 The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
 refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.
 
+The hook of Posts to GitHub refuses a push with force, a push not run under the tool, and a push of a commit that
+another login made or committed. GitHub shows a commit under its author's login, whoever pushes it, so a plain
+`git commit` pushed by the tool still shows the owner's.
+
 ## Posts to GitHub
 
 The hook is a net for a session that forgets the check. It is not a wall against a session that tries to get past it.

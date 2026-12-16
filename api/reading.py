@@ -136,6 +136,8 @@ def receive(body, length: int, boundary: bytes, tender: Path) -> list[str]:
             path = place(tender, name)
             with path.open("xb") as f:
                 upto(delim, f.write)
+        except (TimeoutError, ConnectionError):     # the connection's, while the next piece is read
+            raise
         except OSError as e:
             raise Refused(400, f"the file {name!r} cannot be stored: {e.strerror}") from None
         names.append(name)

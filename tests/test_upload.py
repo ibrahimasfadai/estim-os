@@ -286,6 +286,41 @@ def test_a_file_is_stored_as_its_bytes_come_in_and_not_held_until_the_upload_has
     assert status == 202 and files(tender) == {tender / "D1.bin": first, tender / "D2.bin": second}
 
 
+def test_an_upload_that_takes_longer_than_the_limit_is_stored_while_its_pieces_keep_coming(world, monkeypatch):
+    """The limit counts from the last piece and not from the start, so a slow line's upload of any size ends well; the
+    test shortens it to a second and pauses half of one between the pieces."""
+    api, _, data = world
+    monkeypatch.setattr(serve.Handler, "timeout", 1)
+    raw = random.Random(81).randbytes(3 * CHUNK)
+    body = multipart([(head("D1.bin"), raw)])
+    upload = api.begin("brf-test", len(body))
+    t = time.monotonic()
+    try:
+        for i in range(6):
+            upload.send(body[len(body) * i // 6:len(body) * (i + 1) // 6])
+            time.sleep(0.5)
+        status = upload.getresponse().status
+    finally:
+        upload.close()
+    tender = data / "projects" / "brf-test" / "tender"
+    assert status == 202 and files(tender) == {tender / "D1.bin": raw} and time.monotonic() - t > 2
+
+
+def test_an_upload_whose_pieces_stop_for_longer_than_the_limit_is_closed_unanswered_and_leaves_nothing(
+        world, monkeypatch, capsys):
+    api, _, data = world
+    monkeypatch.setattr(serve.Handler, "timeout", 1)
+    body = multipart([(head("D1.bin"), random.Random(81).randbytes(3 * CHUNK))])
+    upload = api.begin("brf-test", len(body))
+    try:
+        upload.send(body[:CHUNK])
+        assert upload.sock.recv(1) == b""
+    finally:
+        upload.close()
+    assert not (data / "projects").exists() or list((data / "projects").iterdir()) == []
+    assert "Request timed out" in capsys.readouterr().err
+
+
 def long_head(size: int) -> tuple[bytes, bytes]:
     """A file part's header of size bytes, and before it a file whose bytes put that header's end exactly on the edge
     of the first piece the upload is read in, so its blank line has not come in when the piece is read."""

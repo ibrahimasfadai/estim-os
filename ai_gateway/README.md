@@ -224,9 +224,11 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
    pins the issue. Then it makes the deploy by merge and puts this commit's code on the service (Deploy, below). Its
    caller's token reaches the server alone, through `deploy/golive.sh`, and no developer's machine.
 3. Open the printed address on your phone, sign in, add it to the home screen.
-4. Check, from a developer's machine, which asks the development AI gateway (Two AI gateways), that a reading stops on
-   the AI gateway's refusal. This also sends today's refusal notice to your phone, so it proves the phone too, and
-   today it is not sent again:
+4. Make the development AI gateway with `golive-dev.sh` in Cloud Shell, and give this machine its address and token
+   with `tools/dev-gateway.sh` (Two AI gateways). Then check on it that a reading stops on the AI gateway's refusal.
+   This checks the development AI gateway only: it runs production's image, and no developer's machine
+   holds production's token. It also sends today's refusal notice to your phone, so it proves the phone too, and today
+   it is not sent again:
 
    ```
    gcloud run services update ai-gateway-dev --region europe-north1 --update-env-vars DAY_LIMIT_USD=0

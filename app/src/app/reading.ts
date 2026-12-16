@@ -79,8 +79,14 @@ export const PHASE: Record<Phase, { title: string; note: string; short: string; 
 const REFUSED: Record<string, string> = {
   'answer-key': 'En av filerna är ett av firmans egna anbud. Ladda upp mappen igen utan den filen.',
 }
+const FAILED: Record<string, string> = {
+  cut: 'Ett steg i läsningen fick mer att skriva än det rymmer och blev inte klart. Det händer med mycket stora underlag. Det som redan är läst finns kvar, och du kan försöka igen.',
+}
 /** The note of an ended reading, by the reason its end gives where the phase has more than one. */
-export const endNote = (phase: Phase, end: RunEvent | null) => (phase === 'refused' && REFUSED[end?.reason ?? '']) || PHASE[phase].note
+export const endNote = (phase: Phase, end: RunEvent | null) => {
+  const reason = end?.reason ?? ''
+  return (phase === 'refused' && REFUSED[reason]) || (phase === 'failed' && Object.hasOwn(FAILED, reason) && FAILED[reason]) || PHASE[phase].note
+}
 
 const WAIT: Record<string, string> = {
   held: 'Väntar på sin tur. Läsningen fortsätter av sig själv.',

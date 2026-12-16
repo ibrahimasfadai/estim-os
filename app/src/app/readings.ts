@@ -66,12 +66,29 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
       mark(slug, null)
       return
     }
+    if (UNANSWERED.has(status) && (await kept(slug))) return mark(slug, null)
     if (status !== 409 || tries > 20) return mark(slug, { ...own, failed: status })
     const next = slugFor(own.name, new Set([...taken(), slug]))
     mark(slug, null)
     mark(next, own)
     slug = next
     at(slug)
+  }
+}
+
+/** An upload the API did not answer: nothing did, or the proxy in front of it did. The API may have started its reading
+ * and stopped before it could answer, as when a deploy stops the server. */
+const UNANSWERED = new Set([0, 502])
+
+/** Whether the API keeps the project slug, read from its list once it answers again. */
+async function kept(slug: string): Promise<boolean> {
+  for (;;) {
+    try {
+      await refreshProjects()
+      return useReadings.getState().list.some((r) => r.id === slug) || useStore.getState().added.includes(slug)
+    } catch {
+      await new Promise((r) => setTimeout(r, 1000))
+    }
   }
 }
 

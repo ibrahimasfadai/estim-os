@@ -16,8 +16,10 @@ The answers are kept in $ESTIM_DATA/eval/agree/<slug>/<answer>-<answer>.json wit
 whose file holds an answer to what would be sent now is not asked again, so a second run counts the same.
 
 It prints per job and in all the rows of each kind and their share of all rows of the pairs, for a part or a row in
-one reading only also those of work or material, and the printed lines that the rows of both answers cite, of those
-either cites. With --out it writes one file per job with the rows of every pair side by side and their quotes.
+one reading only also those of work or material, the rows that change what an estimator prices (another party in one,
+priced in one and info in the other, and work or material with a part or the whole in one reading only), and the
+printed lines that the rows of both answers cite, of those either cites. With --out it writes one file per job with
+the rows of every pair side by side and their quotes.
 
 Run: .venv/bin/python -I eval/agree.py [--out DIR] [--model MODEL] [--answers FILE]
 """
@@ -260,6 +262,9 @@ def main(argv=None):
         show(name, table, k)
         if k in PRICED_TOO:
             show(f"{name}, work or material", priced, k)
+    for c in cols:
+        priced[c]["moves"] = table[c]["party"] + table[c]["priced"] + priced[c]["part"] + priced[c]["only"]
+    show("changes what is priced", priced, "moves")
     print(f'{"lines both cite, of either":{width}}  ' + "  ".join(
         f"{lines[c][0]} of {lines[c][1]}".rjust(22) for c in cols))
     if table["all"]["unjudged"]:

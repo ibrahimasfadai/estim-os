@@ -95,7 +95,8 @@ def test_each_row_gets_its_kind_and_a_second_run_counts_the_same_without_asking(
         "split or joined differently": "4 (28.6 %)", "another party in one": "2 (14.3 %)",
         "priced in one, info in the other": "2 (14.3 %)", "a part in one reading only": "1 (7.1 %)",
         "a part in one reading only, work or material": "0 (0.0 %)", "in one reading only": "1 (7.1 %)",
-        "in one reading only, work or material": "1 (7.1 %)", "not judged": "0 (0.0 %)"}
+        "in one reading only, work or material": "1 (7.1 %)", "not judged": "0 (0.0 %)",
+        "changes what is priced": "5 (35.7 %)"}
     assert got["lines both cite, of either"] == "5 of 7"
     sheet = (tmp_path / "out" / "brf-test.md").read_text()
     assert "Beställaren gräver för kabel." in sheet and "- names **A5**" in sheet

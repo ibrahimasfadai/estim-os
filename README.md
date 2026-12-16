@@ -288,9 +288,10 @@ unit `estim-rebuild` with the server's limits. So a merged fix in `pipeline/chec
 stored; a fix that needs a new answer or a new intake does not. It asks the model nothing, also when a step's request
 differs from its record. A result built the same is not written. One built otherwise is put in place a file at a time,
 each in one rename, `bundle.json` last, and each file it replaces is kept in the run's `replaced-<time>/`. A result
-stays as it is when the code cannot build it, as a run made before its records were kept, when it would lose a key
-that an estimator's stored change points to, and while a reading holds its run. A change sent while it checks the keys
-and puts a result in place waits, and is then checked against the new result. The deploy's log, and the rollback's,
+stays as it is when the code cannot build it, as a run made before its records were kept, when it would lose a key that
+an estimator's stored change points to, while a reading holds its run, and when putting it in place fails, as on a full
+disk: then the files already put in place are taken back, and the other runs go on. A change sent while it checks the
+keys and puts a result in place waits, and is then checked against the new result. The deploy's log, and the rollback's,
 say its counts alone in a second line; what it did to each run is in the machine's journal (`sudo journalctl -u
 estim-rebuild`). A version from before `deploy/rebuild.py` builds none, so a rollback to it leaves each result as the
 newer version built it. On the machine, `sudo systemctl start estim-rebuild` runs it by hand.

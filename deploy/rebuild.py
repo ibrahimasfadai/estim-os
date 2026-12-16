@@ -3,8 +3,9 @@ deploy/machine.sh and estim-rollback do each time a version starts (README, Depl
 when a step's request differs from its record. A result built the same is not written. One built otherwise is put in
 place a file at a time, each in one rename, bundle.json last, and each file it replaces is kept in the run's
 replaced-<time>/. A result stays as it is when this code cannot build it, when it would lose a key that an estimator's
-stored change points to, and while a reading holds its run. What it does to each run goes to stderr, by the run's
-name; the last line, on stdout, is the counts alone.
+stored change points to, while a reading holds its run, and when anything else fails, a full disk or a broken file:
+then each file already put in place is taken back, and the other runs go on. What it does to each run goes to stderr,
+by the run's name; the last line, on stdout, is the counts alone.
 
 Run: .venv/bin/python -I deploy/rebuild.py [--runs runs] [--state state]
 """
@@ -23,7 +24,7 @@ from pipeline.run import put, rebuild  # noqa: E402
 
 # what came of a run -> its words in the line of counts, which deploy/ship.sh and deploy/rollback.sh pass on
 OUTCOMES = {"rebuilt": "rebuilt", "same": "the same", "unbuilt": "cannot be built", "kept": "kept for a stored change",
-            "busy": "being read"}
+            "busy": "being read", "failed": "failed"}
 
 
 def counts(outcomes: list[str]) -> str:
@@ -73,7 +74,10 @@ def main(argv=None) -> list[str]:
     a = ap.parse_args(argv)
     store, outcomes = Store(a.runs, a.state), []
     for run in finished(a.runs):
-        outcome, why = one(store, run)
+        try:
+            outcome, why = one(store, run)
+        except Exception as e:     # put took back what it had put in place, so the result is as it was
+            outcome, why = "failed", f"{type(e).__name__}: {e}"
         print(f"{run.parent.name}/{run.name}: {OUTCOMES[outcome]}" + (f": {why}" if why else ""), file=sys.stderr)
         outcomes.append(outcome)
     print(counts(outcomes), flush=True)

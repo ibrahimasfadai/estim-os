@@ -973,7 +973,8 @@ def test_ship_puts_mains_commit_on_the_machine_as_golive_does_and_passes_it_only
     done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0"})
     assert done.returncode == 0, done.stderr
     assert done.stdout == (f"ship.sh: {head} runs on the server.\nship.sh: stored results: 2 rebuilt, 1 the same, 3 "
-                           "cannot be built, 0 kept for a stored change, 0 being read\n") and done.stderr == ""
+                           "cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n")
+    assert done.stderr == ""
     assert calls == [
         ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
         ["compute", "scp", "deploy/machine.sh", "estim:estim-machine.sh", *SHIP_FLAGS],

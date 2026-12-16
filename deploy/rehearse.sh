@@ -118,7 +118,9 @@ variant() {  # a commit after this one whose file $2 is what stdin gives, on the
 commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
 RELEASE=$CODE/releases/$commit
 invented=$(find "$DATA/runs" -mindepth 2 -maxdepth 2 -type d | wc -l)    # made with no records of their answers
-counts() { echo "$1 rebuilt, $2 the same, $invented cannot be built, 0 kept for a stored change, 0 being read"; }
+counts() {
+  echo "$1 rebuilt, $2 the same, $invented cannot be built, 0 kept for a stored change, 0 being read, 0 failed"
+}
 
 # The server as main's deploy/machine.sh set it up, and this commit deployed over it as the merge will deploy it.
 ready

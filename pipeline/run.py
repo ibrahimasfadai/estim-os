@@ -235,13 +235,29 @@ def rebuild(run: Path) -> dict[str, bytes]:
 def put(run: Path, files: dict[str, bytes]) -> Path:
     """Put each file in the run by its path, in one rename, in the order given, and keep each file it replaces at the
     same path in a new folder replaced-<time> of the run, which it returns. The replaced file is linked there first,
-    so its path never lacks a file."""
+    so its path never lacks a file. When a file cannot be put in place, each one put before it is taken back by
+    rename, which needs no free space, so the result is as it was, and the error is raised again."""
     kept = run / f"replaced-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')}"
-    for path, data in files.items():
-        if (run / path).is_file():
-            (kept / path).parent.mkdir(parents=True, exist_ok=True)
-            (kept / path).hardlink_to(run / path)
-        save(run / path, data)
+    begun = []
+    try:
+        for path, data in files.items():
+            begun.append(path)
+            if (run / path).is_file():
+                (kept / path).parent.mkdir(parents=True, exist_ok=True)
+                (kept / path).hardlink_to(run / path)
+            save(run / path, data)
+    except BaseException:
+        for path in reversed(begun):
+            old, new = kept / path, run / path
+            if not old.is_file():
+                new.unlink(missing_ok=True)     # this put made it, as the run had no such file
+            elif new.is_file() and old.samefile(new):
+                old.unlink()     # the new file never went in: the link is all there is to take back
+            else:
+                old.replace(new)
+        for folder in sorted([kept, *kept.rglob("*")] if kept.is_dir() else [], reverse=True):
+            folder.rmdir()
+        raise
     return kept
 
 

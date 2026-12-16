@@ -15,7 +15,8 @@ fail() { echo "rollback.sh: $*" >&2; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
 # The line of counts deploy/rebuild.py said last on the machine, shown only when it is counts and these words: no name
 # of a project, run or file the machine knows reaches this log.
-COUNTS='^[0-9]+ rebuilt, [0-9]+ the same, [0-9]+ cannot be built, [0-9]+ kept for a stored change, [0-9]+ being read$'
+COUNTS='^[0-9]+ rebuilt, [0-9]+ the same, [0-9]+ cannot be built, [0-9]+ kept for a stored change, '
+COUNTS+='[0-9]+ being read, [0-9]+ failed$'
 results() {
   if [[ $1 =~ $COUNTS ]]; then say "stored results: $1"; else
     say "stored results: not rebuilt, or the rebuild said no counts; the machine's journal says why:" \

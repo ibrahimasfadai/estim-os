@@ -161,6 +161,19 @@ def test_a_csv_is_one_sheet_whose_cells_are_addressed_as_in_excel(tmp_path):
     assert len(report["dropped"]) == 1 and bundle["docs"][0]["kind"] == "xlsx"
 
 
+def test_a_csv_from_swedish_excel_is_read_by_its_semicolons_and_a_list_of_one_column_keeps_each_row_whole(tmp_path):
+    """Swedish Excel writes Windows-1252, semicolons and decimal commas: the file is read, its rows split at the
+    semicolons and its numbers keep their commas. A list of one column has no delimiter and keeps each row whole."""
+    sheet = "Pos;Benämning;Mängd;Tid h\n1.1;Kabel EKK 3G1,5;120;0,05\n1.2;Uttag 2-pol;48;0,35\n"
+    data, _, _ = read(tmp_path, {"Mängdförteckning.csv": sheet.encode("cp1252"),
+                                 "Ritningsförteckning.csv": b"Plan 1 kraft\nPlan 2 belysning\nPlan 3 tele\n"})
+    priced, listed = [p["text"].splitlines() for f in data["files"] for p in f["pages"]]
+    assert [len(row.split("\t")) for row in priced] == [4, 4, 4]
+    assert priced[1:] == ["A2: 1.1\tB2: Kabel EKK 3G1,5\tC2: 120\tD2: 0,05",
+                          "A3: 1.2\tB3: Uttag 2-pol\tC3: 48\tD3: 0,35"]
+    assert listed == ["A1: Plan 1 kraft", "A2: Plan 2 belysning", "A3: Plan 3 tele"]
+
+
 @pytest.mark.parametrize("make, kind", [
     (workbook, "xlsx"),                                                        # a workbook under the old name
     (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504), "unread"),               # the old binary format

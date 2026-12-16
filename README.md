@@ -252,11 +252,14 @@ EU, private, each file deleted after 30 days; the fixed address `<name>`; the di
 `<name>`. The development machine goes in the live one's zone. Then it runs `deploy/machine.sh` on the live server only
 when that runs no version yet, so a version the live server runs stays, and on the development server each time.
 `deploy/machine.sh` installs the commit it is run from and keeps the host, the repository, the bucket, the AI gateway's
-address and its token's secret in `/etc/estim/deploy`. It prints the two addresses, the machines' zone, and the Actions
-secrets of the deploy and of `golive.yml` as `gh secret set` lines; none is a key. Set them as an admin of the
-repository. Point the host name at the live server's address and `dev.<host>` at the development server's, each with an
-A record; once a name resolves, Caddy gets its certificate. Once the script has run in Cloud Shell, `golive.yml` runs it
-from GitHub (below).
+address and its token's secret in `/etc/estim/deploy`, so a run changes none of those on a live server that runs a
+version. To give it a new host name or repository address, set `HOST` or `SOURCE` in that file on the machine and run
+`sudo bash /opt/estim/current/deploy/machine.sh $(basename $(readlink /opt/estim/current))` there: it puts the version
+it runs in place again with them, as a deploy does, so not while a reading runs. `deploy/golive.sh` prints the two
+addresses, the machines' zone, and the Actions secrets of the deploy and of `golive.yml` as `gh secret set` lines; none
+is a key. Set them as an admin of the repository. Point the host name at the live server's address and `dev.<host>`
+at the development server's, each with an A record; once a name resolves, Caddy gets its certificate. Once the script
+has run in Cloud Shell, `golive.yml` runs it from GitHub (below).
 
 The outside check is Google's uptime check `estim`, of the live server alone: each minute, from each of Google's
 regions, it asks `https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502 when
@@ -324,8 +327,9 @@ repository is renamed or moves to another owner, as its secrets do. The account 
 `estim-dev` as root through IAP, granted on each machine, act as `estim-server` and `estim-dev-server`, which a log-in
 to a machine with that identity needs, and read the project's settings, the one grant on the project, as `gcloud
 compute ssh` reads them. It reads no secret, bucket or account itself. As root on a machine it can do all that server
-can: read its two secrets, the accounts and the data, add to its bucket, and change the code that takes the passwords. When the repository moves to the firm's
-organisation, run `deploy/golive.sh` once from a clone of its new address, so the machine fetches from there, and allow
+can: read its two secrets, the accounts and the data, add to its bucket, and change the code that takes the passwords.
+When the repository moves to the firm's organisation, run `deploy/golive.sh` once from a clone of its new address, so
+the development server fetches from there, set the live server's `SOURCE` as above, and allow
 `google-github-actions/auth` if the organisation limits actions. The deploy, like the machine, reads the repository
 without a login, so it must stay public.
 

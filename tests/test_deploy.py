@@ -485,7 +485,7 @@ def test_a_second_run_makes_nothing_and_puts_this_commit_on_the_development_serv
     assert again == made
     assert [c for c in calls if {"create", "create-oidc"} & set(c)] == []
     assert put_on(calls) == ["estim-dev"]
-    assert "The live server runs a version already: it stays." in run.stdout
+    assert "The live server runs a version already: it stays, with its host and repository" in run.stdout
 
 
 # The live server as it is before its first run of golive.sh from this commit: its machine runs an older commit, put

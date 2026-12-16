@@ -484,7 +484,7 @@ SSH=(--zone="$ZONE" --tunnel-through-iap ${GITHUB_ACTIONS:+--ssh-key-expire-afte
 if fresh estim; then
   put estim "$HOST" ai-gateway "$GATEWAY"
 else
-  echo "    The live server runs a version already: it stays."
+  echo "    The live server runs a version already: it stays, with its host and repository (README, Deploy)."
 fi
 
 echo "8/8 The development server, set up as the live one is in its zone, at https://dev.$HOST, which calls the"

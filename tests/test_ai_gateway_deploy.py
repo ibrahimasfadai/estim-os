@@ -1,10 +1,12 @@
 """ai_gateway/deploy.sh, which .github/workflows/ai-gateway-deploy.yml runs on a merge to main, ai_gateway/golive.sh,
 the owner's one run that grants it and deploys with it, and ai_gateway/golive-dev.sh, which makes the development AI
-gateway beside the production one, run for real against tests/standin_gcloud.py: Cloud Run, Firestore's databases,
-Artifact Registry, docker and gh in a file, where a deploy runs the image's own serve.py with the service's settings at
-the service's address, beside the cloud of ai_gateway/fake.py. gcloud itself, with no
-account, checks the words of every call they make. No test here reaches the real Cloud Run: the first merge after the
-owner's run is its proof (ai_gateway/README.md, Deploy)."""
+gateway beside the production one and gives GitHub its address and token, run for real against
+tests/standin_gcloud.py: Cloud Run, Firestore's databases, Artifact Registry, docker and gh in a file, where a deploy
+runs the image's own serve.py with the service's settings at the service's address, beside the cloud of
+ai_gateway/fake.py. tools/dev-gateway.sh, which brings that address and token to a developer's machine through
+.github/workflows/dev-gateway.yml, runs against the same stand-in, which runs the workflow's step as GitHub would.
+gcloud itself, with no account, checks the words of every call they make. No test here reaches the real Cloud Run: the
+first merge after the owner's run is its proof (ai_gateway/README.md, Deploy)."""
 import concurrent.futures
 import contextlib
 import json
@@ -14,6 +16,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -490,6 +493,68 @@ def test_golive_dev_sh_makes_the_development_ai_gateway_beside_production_and_ea
     assert [ask(google, "/version", name=name) for name in GATEWAYS] == [(200, commit)] * 2
 
 
+def developer(clone: tuple[Path, Path], google: Path) -> subprocess.CompletedProcess:
+    """tools/dev-gateway.sh as a developer runs it, with gh signed in, on the data folder of the stand-in's folder."""
+    return subprocess.run(["bash", str(ROOT / "tools" / "dev-gateway.sh")], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, env=environment(clone, google, ESTIM_DATA=str(google / "data")))
+
+
+def on_github(google: Path, url: str, token: str) -> None:
+    """The Actions variable AI_GATEWAY_URL and secret AI_GATEWAY_TOKEN, as an admin set them."""
+    now = state(google)
+    now["variables"], now["secrets"] = {"AI_GATEWAY_URL": url}, {"AI_GATEWAY_TOKEN": token}
+    (google / "project.json").write_text(json.dumps(now))
+
+
+KEPT = f"GOOGLE_CLOUD_PROJECT={ID}\nAI_GATEWAY_URL=http://127.0.0.1:9\nAI_GATEWAY_TOKEN=kept-token-55e0\n"
+
+
+def test_a_developers_machine_gets_the_development_ai_gateways_address_and_token_and_nothing_shows_the_token(
+        clone, google, running):
+    """golive-dev.sh gives GitHub the development AI gateway's address and token, the token on stdin, and
+    tools/dev-gateway.sh brings them to a developer's .env through .github/workflows/dev-gateway.yml, sealed with a key
+    that never leaves the machine. The token is in no output, in no word of a call and in no artifact; the rest of .env
+    stays, and the line that was there before goes."""
+    beside, _ = golive(clone, google, script="golive-dev.sh")
+    assert beside.returncode == 0, beside.stderr
+    url = f"http://127.0.0.1:{served(google, 'ai-gateway-dev')['port']}"
+    assert (state(google)["variables"], state(google)["secrets"]) == ({"AI_GATEWAY_URL": url},
+                                                                      {"AI_GATEWAY_TOKEN": DEV_CALLER})
+    (google / "data" / ".env").write_text(KEPT)
+    run = developer(clone, google)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == (f"dev-gateway.sh: {google / 'data' / '.env'} asks the development AI gateway, "
+                          "ai-gateway-dev, with its token, which was shown nowhere.\n")
+    assert (google / "data" / ".env").read_text() == (f"GOOGLE_CLOUD_PROJECT={ID}\nAI_GATEWAY_URL={url}\n"
+                                                      f"AI_GATEWAY_TOKEN={DEV_CALLER}\n")
+    assert stat.S_IMODE((google / "data" / ".env").stat().st_mode) == 0o600
+    [dispatched] = state(google)["runs"]
+    assert dispatched["ok"] and list(dispatched["artifacts"]) == ["sealed"]
+    shown = beside.stdout + beside.stderr + run.stdout + run.stderr + json.dumps(calls(google)) + json.dumps(dispatched)
+    assert DEV_CALLER not in shown and CALLER not in shown
+    assert list((google / "tmp").iterdir()) == []    # the key pair and what it opened are gone
+
+
+@pytest.mark.parametrize(("gateway", "token", "named"), [
+    ("ai-gateway", CALLER, "ai-gateway"),
+    ("ai-gateway-dev", CALLER, "no name"),
+    ("ai-gateway", DEV_CALLER, "no name"),
+], ids=["production-as-github-held-it-before-golive-dev", "productions-token", "productions-address"])
+def test_a_developers_machine_takes_no_production_address_or_token_and_keeps_its_env_as_it_was(
+        clone, google, running, gateway, token, named):
+    """What GitHub holds is written only when the AI gateway at its address names itself ai-gateway-dev to its token,
+    and each AI gateway refuses the other's token: production's address or token, or both, never reach .env."""
+    on_github(google, f"http://127.0.0.1:{served(google, gateway)['port']}", token)
+    (google / "data" / ".env").write_text(KEPT)
+    run = developer(clone, google)
+    assert run.returncode == 1
+    assert run.stderr == (f"dev-gateway.sh: the AI gateway at GitHub's AI_GATEWAY_URL answers GitHub's "
+                          f"AI_GATEWAY_TOKEN with {named}, not ai-gateway-dev, so {google / 'data' / '.env'} stays as "
+                          "it was: ai_gateway/golive-dev.sh sets the two (ai_gateway/README.md, Two AI gateways)\n")
+    assert (google / "data" / ".env").read_text() == KEPT
+    assert token not in run.stdout + run.stderr
+
+
 def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deploys_with_the_same_script(clone, google,
                                                                                                       cloud):
     settings = live(cloud)
@@ -618,9 +683,7 @@ def test_a_first_go_live_makes_the_service_with_its_settings_and_then_deploys_wi
             } == {"DAY_LIMIT_USD": "5", "MONTH_LIMIT_USD": "50", "DAY_STEP_USD": "1", "PAGE_KEY": PAGE_KEY,
                   "GITHUB_TOKEN": GITHUB_TOKEN}
     assert not {"DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD"} & set(settings)
-    env = dict(line.split("=", 1) for line in (google / "data" / ".env").read_text().splitlines())
-    assert env == {"AI_GATEWAY_URL": f"http://127.0.0.1:{gateway['port']}",
-                   "AI_GATEWAY_TOKEN": settings["AI_GATEWAY_TOKEN"]}
+    assert not (google / "data" / ".env").exists()    # production's token goes to the server alone, not to this machine
     assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))
     assert [options(c)["--image"] for c in made if c[:2] == ["run", "deploy"]] == [SAMPLE, gateway["image"]]
     assert [s for s in (PAGE_KEY, GITHUB_TOKEN, settings["AI_GATEWAY_TOKEN"]) if s in run.stdout + run.stderr] == []

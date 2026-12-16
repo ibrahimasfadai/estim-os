@@ -17,6 +17,7 @@ estimator's changes. The app shows the result and every source.
 | `setup`, `dev` | the commands below |
 | `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
+| `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
@@ -24,6 +25,7 @@ estimator's changes. The app shows the result and every source.
 | `.github/workflows/rollback.yml` | started by hand on `main`, puts the version that ran before the last deploy back on the server, never beside a deploy |
 | `.github/workflows/golive.yml` | started by hand on `main` and approved by the owner, runs `deploy/golive.sh` in Google Cloud as the account `estim-golive`, and keeps what it says in the project's Cloud Logging |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
+| `.github/workflows/dev-gateway.yml` | started by `tools/dev-gateway.sh`, seals the development AI gateway's address and token with that run's key |
 | `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 | `.github/workflows/nightly.yml` | each night on `main`, or started by hand there: mutmut plants faults in one part of the Python code, Claude says which of those no test caught are real gaps, a probe asks the web address from outside, and the issue that the variable `NIGHTLY_ISSUE` names is rewritten with it; red when mutmut or the probe failed or Claude wrote nothing, and then it comments on that issue, mentioning the owner |
 
@@ -31,6 +33,7 @@ estimator's changes. The app shows the result and every source.
 
 ```
 ./setup                                                   # once, and after a dependency changes
+tools/dev-gateway.sh                                      # once: the development AI gateway in $ESTIM_DATA/.env
 ./dev                                                     # the API on your data and the app, until Ctrl-C
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
@@ -39,9 +42,12 @@ estimator's changes. The app shows the result and every source.
 server installs it, and `requirements-dev.txt`, and installs the app's packages and the browser for the app's e2e
 tests.
 
-A run asks Gemini through the AI gateway (`ai_gateway/README.md`), which counts every request against the owner's limits
-and calls Vertex AI as its own identity. Its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, come from
-`$ESTIM_DATA/.env` (see Data).
+A run asks Gemini through an AI gateway (`ai_gateway/README.md`), which counts every request against its limits and
+calls Vertex AI as its own identity. A developer's machine asks the development AI gateway, `ai-gateway-dev`; only the
+app on the server asks the production one, so development never uses up an estimator's limit. `tools/dev-gateway.sh`,
+run once with gh signed in, writes its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, to
+`$ESTIM_DATA/.env`: a workflow seals them with a key the script made for that run, and the script opens them here, so
+the token is never shown. It writes nothing unless that AI gateway names itself `ai-gateway-dev` to that token.
 
 `./dev` starts the API on `$ESTIM_DATA`, the app, which sends `/api` and `/b` to it, and the stand-in of Google's
 log-in service, `tests/standin_identity.py`, which holds the accounts; then it prints the address to open and how to add
@@ -72,9 +78,9 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
 | `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
+| `.env` with the development AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `tools/dev-gateway.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
-| `.env` with `GOOGLE_CLOUD_PROJECT` and `IDENTITY_API_KEY`, on the server | `deploy/machine.sh` | `api/serve.py`, for each variable not set in the environment |
+| `.env` with the production AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, `GOOGLE_CLOUD_PROJECT` and `IDENTITY_API_KEY`, on the server | `deploy/machine.sh` | `pipeline/read.py` and `api/serve.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db`: the change log, the pins, the sessions and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
 | `reviews/tools/github_text_guard.py`, which holds the private values | you | `tools/check_post.py` |
@@ -266,7 +272,9 @@ or a hash that does not match, leaves the server running as it was. Then the dep
 for that restart alone. While a reading runs it changes nothing, and its run is red and says so; once the reading has
 ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**), which deploys `main` as it is. At
 its end it asks the server on 127.0.0.1:8787: when that does not answer within 30 s, it points the links back, starts
-the version before, and is red. It keeps the two folders the links name and deletes the others. A red deploy opens an
+the version before, and is red. Its last line names the AI gateway the app on the server reaches: the one at the address
+in the server's `.env` answers the token there `GET /name`, and the deploy is red unless that is `ai-gateway`, the
+production one. A 404, a 504 or no answer is asked again for 4 minutes, the time Cloud Run gives an instance to start. It keeps the two folders the links name and deletes the others. A red deploy opens an
 issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
 never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).

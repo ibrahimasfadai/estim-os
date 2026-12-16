@@ -25,7 +25,9 @@
 # it puts the version before back and fails. It keeps the two versions the links name and deletes the other folders,
 # the layout of one checkout in /opt/estim itself among them once neither link names it. Each time a version starts,
 # by a deploy or by sudo estim-rollback, and answers, the code it runs builds each finished result again from the
-# answers the run holds, deploy/rebuild.py, while the server answers.
+# answers the run holds, deploy/rebuild.py, while the server answers. Last it asks the AI gateway at the address in
+# $DATA/.env, with the token there, its name, GET /name, and keeps it in /run/estim-gateway, where deploy/ship.sh reads
+# it: the app on the server reaches the AI gateway that answers so.
 set -euo pipefail
 umask 022
 export HOME=/root DEBIAN_FRONTEND=noninteractive
@@ -36,6 +38,7 @@ BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb    #
 CADDY_SIGNER_SHA256=783dfee04b19e851a928cd87b34710213ebbe7628f98d9f34595ab83be578c00    # Caddy's apt signing key
 CADDY_REPO=https://dl.cloudsmith.io/public/caddy/stable
 SETTINGS=/etc/estim/deploy    # only root writes it: a run as root reads it as shell
+NAME_WAIT=240 NAME_EVERY=5    # how long gateway_name below asks again, Cloud Run's 4 minutes to start, and how often
 
 die() { echo "machine.sh: $*" >&2; exit 1; }
 # The machine's own apt runs, at first boot and each day, hold apt's locks. apt-get install waits for dpkg's with
@@ -87,8 +90,30 @@ rebuilt() {
     echo "the results were not rebuilt, so each stays as it was: journalctl -u estim-rebuild" >&2
   cat /run/estim-rebuilt 2>/dev/null || true
 }
+# The name the AI gateway at the address in $DATA/.env gives the token there, GET /name, with the token to curl on
+# stdin; nothing when it gives none. A name or a refusal is final at once. A 404, as from the code before GET /name, and
+# an answer that is a timeout, as on a cold start, are asked again every NAME_EVERY s until NAME_WAIT s have passed:
+# none within 10 s, an empty or a cut one, or a 504, which Cloud Run gives a request that its time, "including the
+# container startup time", ran out on. Its instances "must listen for requests within 4 minutes after being started",
+# and the request waits for one "pending in a queue" (https://cloud.google.com/run/docs/container-contract), so a cold
+# start is a late answer; a refused connection or an unknown host is no AI gateway at that address, and is not asked
+# again.
+gateway_name() {
+  local out code end=$((SECONDS + NAME_WAIT))
+  while :; do
+    out=$(sed -n 's/^AI_GATEWAY_TOKEN=/Authorization: Bearer /p' "$DATA/.env" | curl -sS --max-time 10 -H @- \
+      -w '\n%{http_code}' "$(sed -n 's/^AI_GATEWAY_URL=//p' "$DATA/.env")/name" 2>/dev/null) && code=0 || code=$?
+    case ${out##*$'\n'} in
+      200) echo "${out%$'\n'*}"; return ;;
+      404 | 504) ;;
+      *) [[ " 28 52 56 " == *" $code "* ]] || return 0 ;;    # curl: timed out, an empty answer, a cut answer
+    esac
+    [ "$SECONDS" -lt "$end" ] || return 0
+    sleep "$NAME_EVERY"
+  done
+}
 
-echo "1/10 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
+echo "1/11 Packages: git, Python 3.12, Caddy from its own repository, and unattended security updates."
 apt_update
 apt_install git curl unzip python3.12 python3.12-venv unattended-upgrades
 install -d -m 755 /etc/apt/keyrings
@@ -120,7 +145,7 @@ if [ "$(bun --version 2>/dev/null)" != "$BUN_VERSION" ]; then
   rm -rf "$tmp"
 fi
 
-echo "2/10 The service user estim, and the data in $DATA that only it reaches."
+echo "2/11 The service user estim, and the data in $DATA that only it reaches."
 id estim >/dev/null 2>&1 ||
   useradd --system --user-group --home-dir "$DATA" --no-create-home --shell /usr/sbin/nologin estim
 install -d -m 700 "$DATA"
@@ -139,7 +164,7 @@ chmod 700 "$DATA"
 for d in runs projects state backups tmp; do install -d -o estim -g estim -m 700 "$DATA/$d"; done
 
 if [ -z "$REHEARSE" ]; then
-  echo "3/10 The AI gateway's address and token, and the project and API key of Google's log-in, in $DATA/.env."
+  echo "3/11 The AI gateway's address and token, and the project and API key of Google's log-in, in $DATA/.env."
   meta() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1"; }
   field() { python3 -c "import base64, json, sys; d = json.load(sys.stdin); print($1)"; }
   access=$(meta instance/service-accounts/default/token | field 'd["access_token"]')
@@ -160,7 +185,7 @@ GOOGLE_CLOUD_PROJECT=$project
 IDENTITY_API_KEY=$key"
 else
   # PROJECT and KEY of tests/standin_identity.py, and the ports deploy/rehearse.sh starts the stand-ins on
-  echo "3/10 A rehearsal: the stand-ins of the AI gateway and Google's log-in in $DATA/.env, not Google."
+  echo "3/11 A rehearsal: the stand-ins of the AI gateway and Google's log-in in $DATA/.env, not Google."
   settings="AI_GATEWAY_URL=http://127.0.0.1:8796
 AI_GATEWAY_TOKEN=rehearsal
 GOOGLE_CLOUD_PROJECT=standin-project
@@ -172,7 +197,7 @@ fi
 chown estim:estim "$DATA/.env.new"
 mv "$DATA/.env.new" "$DATA/.env"
 
-echo "4/10 Caddy: https://$HOST to 127.0.0.1:8787, restarted only when that changed."
+echo "4/11 Caddy: https://$HOST to 127.0.0.1:8787, restarted only when that changed."
 cat > /etc/caddy/Caddyfile.new <<EOF
 {
 	# No admin endpoint: a process on this machine could otherwise change where requests go.
@@ -192,7 +217,7 @@ else
   systemctl restart caddy
 fi
 
-echo "5/10 The commit $COMMIT in $RELEASE, its packages as requirements.txt and app/bun.lock pin them, and the app" \
+echo "5/11 The commit $COMMIT in $RELEASE, its packages as requirements.txt and app/bun.lock pin them, and the app" \
   "built there, with the server still running."
 # The layout before releases was one checkout in $CODE itself: it is the version that runs, and current names it.
 [ -L "$CODE/current" ] || [ ! -d "$CODE/.venv" ] || point current "$CODE"
@@ -219,7 +244,7 @@ if [ -n "$REHEARSE" ] && [ -z "$(ls -A "$DATA/runs")" ]; then
   runuser -u estim -- cp -r "$RELEASE/app/e2e-live/runs/." "$DATA/runs/"
 fi
 
-echo "6/10 The server, its daily backup, its rebuild of the results, and the commands estim and estim-rollback, all" \
+echo "6/11 The server, its daily backup, its rebuild of the results, and the commands estim and estim-rollback, all" \
   "on the version current names."
 cat > /etc/systemd/system/estim.service <<EOF
 [Unit]
@@ -349,7 +374,7 @@ systemctl restart estim-backup.timer
 
 # Nothing above stops the server or moves what it runs, so a failure up to here leaves it running as it was.
 if [ -n "$INSTALLED" ]; then
-  echo "7/10 A backup, and the server stopped while no reading runs."
+  echo "7/11 A backup, and the server stopped while no reading runs."
   systemctl start estim-backup.service
   systemctl stop estim.service
   # A reading is a process the server started that outlives it, and it takes its lock only once it is running, so a
@@ -362,10 +387,10 @@ if [ -n "$INSTALLED" ]; then
     exit 75    # not a failure of the deploy: deploy/ship.sh tells it apart
   fi
 else
-  echo "7/10 A new machine: nothing to back up or stop."
+  echo "7/11 A new machine: nothing to back up or stop."
 fi
 
-echo "8/10 The server on $RELEASE, answering on 127.0.0.1:8787 within 30 s, or the version before runs again."
+echo "8/11 The server on $RELEASE, answering on 127.0.0.1:8787 within 30 s, or the version before runs again."
 was=$(readlink "$CODE/current" || true) before=$(readlink "$CODE/previous" || true)
 if [ "$was" != "$RELEASE" ]; then
   [ -z "$was" ] || point previous "$was"
@@ -384,11 +409,11 @@ if ! answers; then
     "journalctl -u estim"
 fi
 
-echo "9/10 Each finished result built again by the code of $COMMIT, from the answers its run holds, while the server" \
+echo "9/11 Each finished result built again by the code of $COMMIT, from the answers its run holds, while the server" \
   "answers."
 rebuilt
 
-echo "10/10 The two versions current and previous name kept, and the other folders of code deleted."
+echo "10/11 The two versions current and previous name kept, and the other folders of code deleted."
 keep=" $(readlink -e "$CODE/current") $(readlink -e "$CODE/previous" || true) "
 shopt -s nullglob
 for folder in "$CODE"/releases/*; do [[ $keep == *" $folder "* ]] || rm -rf "$folder"; done
@@ -396,5 +421,11 @@ if [[ $keep != *" $CODE "* ]]; then    # the layout before releases, and the bro
   find "$CODE" -mindepth 1 -maxdepth 1 ! -name releases ! -name current ! -name previous -exec rm -rf {} +
   rm -rf /root/.cache/ms-playwright
 fi
+
+# A name only in the form Cloud Run gives one, as deploy/ship.sh says it in a public log.
+gateway=$(gateway_name)
+[[ $gateway =~ ^[a-z][-a-z0-9]{0,62}$ ]] || gateway=
+echo "$gateway" > /run/estim-gateway
+echo "11/11 The AI gateway at the address in $DATA/.env names itself to the token there: ${gateway:-no name}."
 
 echo "Done: https://$HOST serves $COMMIT."

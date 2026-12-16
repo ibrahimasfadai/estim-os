@@ -49,6 +49,7 @@ import io
 import itertools
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -60,6 +61,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(os.environ["STANDIN"])
+FLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 ID = os.environ.get("STANDIN_PROJECT", "PROJECT")
 STAMP = "2026-12-13T13:39:14.355-08:00"
 OLD = {"name": "estim-data-old", "zone": "europe-north1-a", "stamped": True, "labels": {"estim": "data"}}
@@ -309,10 +311,11 @@ def answers(port: int) -> str | None:
         return None
 
 
-def serve(gw: dict, service: dict, image: str | None) -> bool:
-    """Runs the image as Cloud Run runs a revision: serve.py from the image's files, with the service's settings over
-    the image's environment, at the service's port, in place of what ran there. False, and what ran before runs again,
-    when it does not answer within 10 s, as Cloud Run keeps the revision before when a new one does not start."""
+def serve(gw: dict, name: str, service: dict, image: str | None) -> bool:
+    """Runs the image as Cloud Run runs a revision of the service of that name: serve.py from the image's files, with
+    the service's settings over the image's environment and K_SERVICE its name, at the service's port, in place of what
+    ran there. False, and what ran before runs again, when it does not answer within 10 s, as Cloud Run keeps the
+    revision before when a new one does not start."""
     if service.get("pid"):
         with contextlib.suppress(ProcessLookupError):
             os.kill(service["pid"], signal.SIGTERM)
@@ -324,7 +327,8 @@ def serve(gw: dict, service: dict, image: str | None) -> bool:
     if image is None or image == SAMPLE:
         return True
     built = gw["images"][image]
-    env = {"PATH": "/usr/bin:/bin"} | built["env"] | service["settings"] | {"PORT": str(service["port"])}
+    env = {"PATH": "/usr/bin:/bin"} | built["env"] | service["settings"] | {"PORT": str(service["port"]),
+                                                                             "K_SERVICE": name}
     child = subprocess.Popen([sys.executable, "-I", "serve.py"], cwd=built["files"], env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     gw["pids"].append(child.pid)
@@ -336,7 +340,7 @@ def serve(gw: dict, service: dict, image: str | None) -> bool:
             break
         time.sleep(0.05)
     child.kill()
-    serve(gw, service, service.get("image"))
+    serve(gw, name, service, service.get("image"))
     return False
 
 
@@ -351,10 +355,28 @@ def updated(items: str) -> dict[str, str]:
     return pairs(items.split(",")) if items else {}
 
 
+def dispatched(flow: str, inputs: dict[str, str], project: dict) -> dict:
+    """A run of the workflow, as GitHub runs it when started by hand with the inputs: its one step's shell with the
+    env that step names from the inputs, the repository's variables and its secrets, in a folder of its own, and then
+    the file upload-artifact keeps. Gives {"ok": whether the step passed, "artifacts": {name: [file, base64 of it]}}."""
+    text = (FLOWS / flow).read_text()
+    known = {"inputs": inputs, "vars": project.get("variables", {}), "secrets": project.get("secrets", {})}
+    env = {k: known[where].get(name, "") for k, where, name in
+           re.findall(r"^\s+(\w+): \$\{\{ (inputs|vars|secrets)\.(\w+) \}\}$", text, re.M)}
+    [script] = re.findall(r"^( +)run: \|\n((?:\1  .*\n)+)", text, re.M)
+    kept = re.findall(r"uses: actions/upload-artifact@.*\n\s+with:\n\s+name: (\S+)\n\s+path: (\S+)", text)
+    with tempfile.TemporaryDirectory() as here:
+        step = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script[1]], cwd=here,
+                              env={"PATH": os.environ["PATH"]} | env, capture_output=True, stdin=subprocess.DEVNULL)
+        return {"ok": step.returncode == 0, "artifacts": {} if step.returncode else {
+            name: [path, base64.b64encode((Path(here) / path).read_bytes()).decode()] for name, path in kept}}
+
+
 def gh(args: list[str], project: dict) -> int:
-    """gh as ai_gateway/golive.sh calls it, signed in as the owner of example/estim-os: the repository's name and
-    id, its variables, and the pinned issue."""
-    variables = project.get("variables", {})
+    """gh as ai_gateway/golive.sh, ai_gateway/golive-dev.sh and tools/dev-gateway.sh call it, signed in as an admin
+    of example/estim-os: the repository's name and id, its variables and secrets, the pinned issue, and the runs of a
+    workflow started by hand, each a run of dispatched() that the project keeps in "runs"."""
+    variables, runs = project.get("variables", {}), project.setdefault("runs", [])
     flags = {a: b for a, b in itertools.pairwise(args) if a.startswith("--")}
     match args:
         case ["repo", "view", *_]:
@@ -367,6 +389,19 @@ def gh(args: list[str], project: dict) -> int:
             print(variables[name])
         case ["variable", "set", name, *_]:
             project["variables"] = variables | {name: flags["--body"]}
+        case ["secret", "set", name, *_]:    # without --body gh takes the secret from stdin, as given
+            project["secrets"] = project.get("secrets", {}) | {name: sys.stdin.read()}
+        case ["workflow", "run", flow, *_]:
+            fields = dict(b.split("=", 1) for a, b in itertools.pairwise(args) if a == "-f")
+            runs.append(dispatched(flow, fields, project))
+            print(f"https://github.com/example/estim-os/actions/runs/{len(runs)}")
+        case ["run", "watch", number, "--exit-status"]:
+            return 0 if runs[int(number) - 1]["ok"] else 1
+        case ["run", "download", number, *_]:
+            if flags["--name"] not in (kept := runs[int(number) - 1]["artifacts"]):
+                return fail("no artifact matches any of the names or patterns provided")
+            file, data = kept[flags["--name"]]
+            (Path(flags["--dir"]) / file).write_bytes(base64.b64decode(data))
         case ["issue", "create", *_]:
             print("https://github.com/example/estim-os/issues/7")
         case ["issue", "pin", *_]:
@@ -520,9 +555,9 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
                 service["settings"] = {k: json.loads(v) for k, _, v in (line.partition(": ") for line in
                                        Path(opts["env-vars-file"]).read_text().splitlines())}
             if gw.get("down"):
-                serve(gw, service, None)
+                serve(gw, name, service, None)
             elif not gw.get("stuck"):
-                if not serve(gw, service, image):
+                if not serve(gw, name, service, image):
                     return fail(f"ERROR: (gcloud.run.deploy) Revision '{name}-00002-xyz' is not ready and cannot "
                                 "serve traffic. The user-provided container failed to start and listen on the port.")
                 service["image"] = image
@@ -534,9 +569,9 @@ def cloud_run(args: list[str], gw: dict) -> int | None:
             gone = opts.get("remove-env-vars", "").split(",")
             service["settings"] = {k: v for k, v in (before | updated(opts.get("update-env-vars", ""))).items()
                                    if k not in gone}
-            if not serve(gw, service, image):
+            if not serve(gw, name, service, image):
                 service["settings"], service["image"] = before, image
-                serve(gw, service, image)
+                serve(gw, name, service, image)
                 return fail(f"ERROR: (gcloud.run.services.update) Revision '{name}-00003-xyz' is not ready and "
                             "cannot serve traffic. The user-provided container failed to start and listen on the port.")
             service["image"] = image

@@ -506,7 +506,7 @@ def offer_rows(key: dict, trials: list, posts: list, guided: set, code: dict) ->
 
 
 def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, tokens: dict, repeated: dict,
-          loose: dict, a: argparse.Namespace) -> bool:
+          shown: dict, a: argparse.Namespace) -> bool:
     """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
     misses or holds and no job (unjudged: {(file name, slug): cases}), a job has no finished run, its newest run with a
@@ -515,8 +515,8 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
     calls, or no parts for a run built from its records, a number or a part fails as the module says, a number has no
     baseline, the baseline holds a number this run did not produce, or an answer its run was built from repeats an
     example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls": the records
-    its run was built from, "parts": digests of its bundle}}. loose is {slug: {name in HELD: its cases not shown firm}},
-    compared in place of the count on a run built from other records."""
+    its run was built from, "parts": digests of its bundle}}. shown is {slug: {name in HELD: its cases shown firm}}: on
+    a run built from other records such a count fails above 0 in place of the count held."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
@@ -582,13 +582,13 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
                         "set it in the baseline and write the reason in a Measured comment." if same else
                         "That is half or less, or double or more, and no other reading of one request moved it that "
                         "far. Find out why."))
-            elif name in HELD and not same and name in loose.get(slug, {}):
-                if loose[slug][name] < was:
+            elif name in HELD and not same and name in shown.get(slug, {}):
+                if shown[slug][name]:
                     failed.add(slug)
-                    print(f"FAIL {slug}: {name}, {was - loose[slug][name]:g} of {was} shown as a firm count. Its run "
-                          "was built from other records, and a post marked B covers most of the case's places, so a "
-                          "range now shows as stated. Fix the change that lost the range, or lower the baseline and "
-                          "write the reason in a Measured comment.")
+                    print(f"FAIL {slug}: {name}, {shown[slug][name]:g} shown as a firm count. Its run was built from "
+                          "other records, and a post marked B covers most of the case's places, so a range now shows "
+                          "as stated. Fix the change that lost the range, or take the case out of holds.json when the "
+                          "tender states the count, and write the reason in a Measured comment.")
             elif name in HELD:
                 if n < was:
                     failed.add(slug)
@@ -643,7 +643,7 @@ def main(argv=None):
         sys.exit(f"{', '.join(odd)} in {EVAL / 'holds.json'}: the kind is none of {', '.join(HOLDS)}. Correct it.")
     if twice := sorted(i for i, n in Counter(h["id"] for h in holds or []).items() if n > 1):
         sys.exit(f"{', '.join(twice)} in {EVAL / 'holds.json'}: more than one case has this id. Give each its own.")
-    cols, rows, counts, built, unlabelled, lists, tokens, repeated, loose = [], {}, {}, {}, {}, [], {}, {}, {}
+    cols, rows, counts, built, unlabelled, lists, tokens, repeated, shown = [], {}, {}, {}, {}, [], {}, {}, {}
     listed = {job["slug"] for job in jobs}
     unjudged = Counter((name, m["slug"]) for name, cases in (("misses.json", misses), ("holds.json", holds))
                        for m in cases or [] if m["slug"] not in listed)
@@ -720,7 +720,7 @@ def main(argv=None):
                 put(name, j, f"{sum(h['id'] in held for h in of)} of {len(of)}")
                 counts[slug][name] = sum(h["id"] in held for h in of)
                 if HOLDS[kind][2] is not None:
-                    loose.setdefault(slug, {})[name] = sum(h["id"] not in firm for h in of)
+                    shown.setdefault(slug, {})[name] = sum(h["id"] in firm for h in of)
             lists.append(f"{slug}: known holds not held: " + ("; ".join(
                 f"{h['id']} ({h['kind']}{', shown firm' if h['id'] in firm else ''})" for h in mine
                 if h["id"] not in held) or "none"))
@@ -755,7 +755,7 @@ def main(argv=None):
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
     print("", *lists, *(line for slug, steps in tokens.items() for line in ["", *token_lines(slug, steps)]), sep="\n")
-    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, repeated, loose, a):
+    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, repeated, shown, a):
         sys.exit(1)
 
 

@@ -513,8 +513,15 @@ def test_on_a_new_reading_a_range_shown_as_a_firm_count_fails(tmp_path):
     """Post 1.1 quotes the case's line as a count marked B, with no range."""
     out = scorecard(tmp_path, holding(), "--check", holds=[hold("range", (1, "ska montera sex"))])
     assert out.returncode == 1
-    assert "FAIL brf-test: known holds: range, 1 of 1 shown as a firm count." in out.stdout
+    assert "FAIL brf-test: known holds: range, 1 shown as a firm count." in out.stdout
     assert "brf-test: known holds not held: h1 (range, shown firm)" in out.stdout
+
+
+def test_on_a_new_reading_a_range_shown_firm_fails_when_the_baseline_holds_fewer_than_listed(tmp_path):
+    """The baseline holds 1 of 2 range cases. Post 1.1 shows one as a count marked B, and no post quotes the other."""
+    holds = [hold("range", (1, "ska montera sex")), hold("range", (1, "Skyltning sker"), id="h2")]
+    out = scorecard(tmp_path, holding(), "--check", holds=holds)
+    assert "FAIL brf-test: known holds: range, 1 shown as a firm count." in out.stdout
 
 
 def test_on_the_same_records_a_range_case_written_as_a_length_fails(tmp_path):

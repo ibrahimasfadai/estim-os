@@ -111,7 +111,8 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # deploy/golive-run.sh nothing but the credentials, the run's token, which only reads, the project, the host and whom
 # the outside check mails. The AI gateway's deploy runs on main and by hand only, for a push that changes ai_gateway/,
 # once the repository variable golive.sh sets is on, one at a time, deploys main's newest commit, takes the project
-# only from an Actions secret, and passes ai_gateway/deploy.sh nothing but the credentials and the project.
+# only from an Actions secret, and passes ai_gateway/deploy.sh nothing but the two AI gateways' names, the
+# credentials and the project.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -275,7 +276,7 @@ jobs:
           workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
           service_account: ai-gateway-deploy@${{ secrets.DEPLOY_PROJECT }}.iam.gserviceaccount.com
           export_environment_variables: false
-      - run: ai_gateway/deploy.sh
+      - run: ai_gateway/deploy.sh ai-gateway ai-gateway-dev
         env:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}

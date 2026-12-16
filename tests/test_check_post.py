@@ -281,7 +281,8 @@ SENT = ["cd work && tools/as-agent.sh git push",
         "cd && cd work && tools/as-agent.sh git push origin",
         "tools/as-agent.sh git --no-pager -C work push origin HEAD",
         "cd work && tools/as-agent.sh bash -c 'git push origin HEAD'",
-        "cd work && eval tools/as-agent.sh git push"]
+        "cd work && eval tools/as-agent.sh git push",
+        "cd work && (cd .. && ls) && tools/as-agent.sh git push origin HEAD"]
 
 
 @pytest.mark.parametrize("command", SENT, ids=[f"sent-{n}" for n in range(len(SENT))])

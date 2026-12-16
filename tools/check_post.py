@@ -400,6 +400,7 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[s
     except ValueError:
         return []
     out = []
+    folders: list[Path | None] = []    # the folder outside each subshell open here
     for words, _, before, after in parsed:
         texts = [w.text for w in words]
         runner = next((n for n, t in enumerate(texts) if Path(t).name == "as-agent.sh"), len(texts))
@@ -410,6 +411,10 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False) -> list[s
             out += pushes(" ".join(texts[1:]), cwd, agent)
         if texts and texts[0] == "cd" and before not in PIPES and after not in PIPES:
             cwd = resolve(cwd, words[1] if len(words) > 1 else Token("~"))
+        if after == "(":
+            folders.append(cwd)
+        elif after == ")" and folders:
+            cwd = folders.pop()
         at = next((n for n, t in enumerate(texts) if t == "git"), None)
         if at is None:
             continue

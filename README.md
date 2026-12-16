@@ -222,11 +222,12 @@ python3.12 -I tools/plain_text.py <file>
 
 ## Deploy
 
-The firm opens the app on one machine in Google Cloud, in the AI gateway's project and region (`europe-north1`). There
-`api/serve.py --public` listens on 127.0.0.1:8787 as the user `estim`, which cannot write the code, and starts the
-readings; they write on disk nothing but their data. Caddy takes https on 80 and 443 with a certificate it gets by
-itself; the data is on a disk of its own and only `estim` reaches it. In Cloud Shell, signed in as an owner of the
-project, with the host name the firm will use:
+The firm opens the app on the live server, one machine in Google Cloud, in the AI gateways' project and region
+(`europe-north1`). The development server is a second machine there, set up the same way, at `dev.<host>`, which calls
+the development AI gateway (`ai_gateway/README.md`, Two AI gateways). On each, `api/serve.py --public` listens on
+127.0.0.1:8787 as the user `estim`, which cannot write the code, and starts the readings; they write on disk nothing but
+their data. Caddy takes https on 80 and 443 with a certificate it gets by itself; the data is on a disk of its own and
+only `estim` reaches it. In Cloud Shell, signed in as an owner of the project, with the host name the firm will use:
 
 ```
 [ -d estim-os ] || git clone https://github.com/<owner>/estim-os.git
@@ -235,25 +236,33 @@ deploy/golive.sh --print estim.example.se    # the commands it would run, and it
 deploy/golive.sh estim.example.se
 ```
 
-`deploy/golive.sh` puts its clone's commit on the machine, so it stops before it asks Google anything unless that commit
-is `main`'s newest on GitHub; the second line brings a clone Cloud Shell kept from an earlier day there. It asks
-nothing. It makes what is missing and changes nothing that is right: the identity
-`estim-server`, which may read the secret `ai-gateway-token` (the AI gateway's caller token, copied from the AI gateway
-once) and the secret `identity-api-key`, read the accounts and the log-in's settings, and add a file to the bucket
-`<project>-estim-backups`, and nothing else; the API key `estim-login`, which reaches Google's log-in service only,
-kept in `identity-api-key`; the log-in's settings (below); that bucket, in the EU, private, each file deleted after 30
-days; the network `estim` with two rules, 80 and 443 from anywhere and 22 only from IAP's
-`35.235.240.0/20`; a fixed address; the disk `estim-data`, with a snapshot each night kept 14 days in the region; and
-the machine `estim`; the deploy account `estim-deploy` with its log-in from GitHub (below); the account
-`estim-golive` with its log-in from GitHub for `golive.yml` (below); and the outside check (below). Then it runs
-`deploy/machine.sh` on the machine, which installs the commit it is run from and keeps the host, the repository, the
-bucket and the AI gateway's address in `/etc/estim/deploy`. It prints the address, the machine's zone, and the Actions
-secrets of the deploy and of `golive.yml` as `gh secret set` lines; none is a key. Set them as an admin of the
-repository. Point the host name at the address with an A record; once the name resolves, Caddy gets the certificate.
-Once the script has run in Cloud Shell, `golive.yml` runs it from GitHub (below).
+`deploy/golive.sh` puts its clone's commit on the development server, so it stops before it asks Google anything unless
+that commit is `main`'s newest on GitHub; the second line brings a clone Cloud Shell kept from an earlier day there. It
+asks nothing, and stops before it makes anything when either AI gateway is missing. It makes what is missing and changes
+nothing that is right: the API key `estim-login`, which reaches Google's log-in service only, kept in the secret
+`identity-api-key`; the log-in's settings (below); the network `estim` with two rules, 80 and 443 from anywhere and 22
+only from IAP's `35.235.240.0/20`; a snapshot each night of each data disk, kept 14 days in the region; the deploy
+account `estim-deploy` with its log-in from GitHub (below); the account `estim-golive` with its log-in from GitHub for
+`golive.yml` (below); and the outside check (below). Then each server, from the same steps with its name as the only
+difference, `estim` for the live one and `estim-dev` for the development one: the identity `<name>-server`, which may
+read its AI gateway's caller token (copied from that AI gateway once, into the secret `ai-gateway-token` for the live
+server and `ai-gateway-dev-token` for the development one) and the secret `identity-api-key`, read the accounts and the
+log-in's settings, and add a file to its own bucket `<project>-<name>-backups`, and nothing else; that bucket, in the
+EU, private, each file deleted after 30 days; the fixed address `<name>`; the disk `<name>-data`; and the machine
+`<name>`. The development machine goes in the live one's zone. Then it runs `deploy/machine.sh` on the live server only
+when that runs no version yet, so a version the live server runs stays, and on the development server each time.
+`deploy/machine.sh` installs the commit it is run from and keeps the host, the repository, the bucket, the AI gateway's
+address and its token's secret in `/etc/estim/deploy`, so a run changes none of those on a live server that runs a
+version. To give it a new host name or repository address, set `HOST` or `SOURCE` in that file on the machine and run
+`sudo bash /opt/estim/current/deploy/machine.sh $(basename $(readlink /opt/estim/current))` there: it puts the version
+it runs in place again with them, as a deploy does, so not while a reading runs. `deploy/golive.sh` prints the two
+addresses, the machines' zone, and the Actions secrets of the deploy and of `golive.yml` as `gh secret set` lines; none
+is a key. Set them as an admin of the repository. Point the host name at the live server's address and `dev.<host>`
+at the development server's, each with an A record; once a name resolves, Caddy gets its certificate. Once the script
+has run in Cloud Shell, `golive.yml` runs it from GitHub (below).
 
-The outside check is Google's uptime check `estim`: each minute, from each of Google's regions, it asks
-`https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502 when
+The outside check is Google's uptime check `estim`, of the live server alone: each minute, from each of Google's
+regions, it asks `https://<host>/api/projects` on a valid certificate and wants 401, which only the server gives; Caddy answers 502 when
 the server does not. When two regions or more see it fail for 4 minutes, the alerting policy `estim` mails the owner,
 and again when it answers; with Google's own delays that is about 7 minutes, and at most about 13, plus the mail's way.
 A deploy's restart, under 3 minutes, mails no one. It mails `ALERT_EMAIL`, by default the account that runs the script,
@@ -314,12 +323,13 @@ it. On the machine, `sudo systemctl start estim-rebuild` runs it by hand.
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition
 on the provider `estim-os-main` of the pool `github`. It names the repository by its id, which stays when the
-repository is renamed or moves to another owner, as its secrets do. The account may log in to the machine `estim` as
-root through IAP, granted on that machine, act as `estim-server`, which a log-in to a machine with that identity needs,
-and read the project's settings, the one grant on the project, as `gcloud compute ssh` reads them. It reads no secret,
-bucket or account itself. As root on the machine it can do all the server can: read the two secrets, the accounts and
-the data, add to the bucket, and change the code that takes the passwords. When the repository moves to the firm's
-organisation, run `deploy/golive.sh` once from a clone of its new address, so the machine fetches from there, and allow
+repository is renamed or moves to another owner, as its secrets do. The account may log in to the machines `estim` and
+`estim-dev` as root through IAP, granted on each machine, act as `estim-server` and `estim-dev-server`, which a log-in
+to a machine with that identity needs, and read the project's settings, the one grant on the project, as `gcloud
+compute ssh` reads them. It reads no secret, bucket or account itself. As root on a machine it can do all that server
+can: read its two secrets, the accounts and the data, add to its bucket, and change the code that takes the passwords.
+When the repository moves to the firm's organisation, run `deploy/golive.sh` once from a clone of its new address, so
+the development server fetches from there, set the live server's `SOURCE` as above, and allow
 `google-github-actions/auth` if the organisation limits actions. The deploy, like the machine, reads the repository
 without a login, so it must stay public.
 
@@ -358,17 +368,18 @@ runner's address 60 calls an hour without one. When Google gives the run no toke
 own line and runs nothing; look then at the provider's condition, its grant to the job's subject and the two secrets of
 the environment. The key a runner makes to reach the machine ends on `estim-golive` after an hour, as the deploy's does;
 the owner's key in Cloud Shell keeps no end. A run approved after `main` moved on changes nothing and says to start it
-again, as the script puts its commit on the server. While a reading runs, its last step changes nothing on the server
-and the run is red; its steps in Google are done, so start it again once the reading has ended. One runs at a time. Like
+again, as the script puts its commit on the development server. While a reading runs there, its last step changes
+nothing on it and the run is red; its steps in Google are done, so start it again once the reading has ended. One runs at a time. Like
 a run in Cloud Shell, it does not wait for a deploy that runs at the same time.
 
-The machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give. When
-Google answers that a zone has none (`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the blank disk it made
-there unused, as it deletes nothing, and tries the next zone. Any other failure stops it. Once the machine is made,
-every run goes to it in its zone and labels its disk `estim=data`. If the machine is gone, the script makes it again
-only in the zone of the disk with that label, which holds the data, and it stops if two zones have one. It does not go
-by the disk's last attach: Google stamps that on the disk a create names even when it refuses the create for a full
-zone.
+The live machine and its disk go in one zone, the first of `europe-north1-a`, `-b` and `-c` that has a machine to give,
+and the development machine and its disk in the same zone. When Google answers that a zone has none
+(`ZONE_RESOURCE_POOL_EXHAUSTED`), the script says so, leaves the blank disk it made there unused, as it deletes nothing,
+and tries the next zone the machine may go to. Any other failure stops it. Once a machine is made, every run goes to it
+in its zone and labels its disk `estim=data`. If a machine is gone, the script makes it again only in the zone of its
+disk with that label, which holds the data, and it stops if two zones have one; made again, it runs no version, so it
+takes the commit. It does not go by the disk's last attach: Google stamps that on the disk a create names even when it
+refuses the create for a full zone.
 
 The log-in is Google's: Firebase Authentication, which Google Cloud calls Identity Platform (Accounts in
 `api/README.md`). `deploy/golive.sh` sets it up through Google's API as the one who runs it, whose access token goes to
@@ -393,8 +404,10 @@ copy in the bucket, each deleted after 30 days. The bucket's copy brings back `e
 change the estimators made, for 30 days and even with the machine and its disk gone, but not the uploaded tenders or
 their readings; no one stays logged in, and the accounts are Google's. The disk's snapshot brings back the whole disk
 as it was that night, the tenders, the readings and `estim.db` together, for 14 days: make a disk from it
-(`gcloud compute disks create`, `--source-snapshot`) and put it in place of `estim-data`. To restore `estim.db` from
-the bucket, in Cloud Shell and then on the machine:
+(`gcloud compute disks create`, `--source-snapshot`) and put it in place of `estim-data`. The development server's
+backups go to its own bucket, `<project>-estim-dev-backups`, and each of its snapshots names its own disk,
+`estim-dev-data`, as its source, so nothing it writes is in the live server's. To restore the live server's `estim.db` from the bucket, in Cloud Shell
+and then on the machine:
 
 ```
 gcloud storage cp gs://<project>-estim-backups/estim-<time>.db .

@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Puts estim-os on a machine of its own in Google Cloud behind https, and moves it to this checkout's commit (README,
-# Deploy). It also makes what lets a merge to main put its commit on the machine by itself
-# (.github/workflows/deploy.yml): the deploy account, and its log-in from GitHub for main of this clone's repository
-# only; what lets GitHub run this script once the owner approves (.github/workflows/golive.yml): the account
-# estim-golive, and its log-in from GitHub for that workflow's job alone; and the outside check, which mails the owner
-# when https://<host> stops answering. Run it once in Cloud Shell, signed in as an owner of the AI gateway's project,
-# from a clone at main's newest commit, which it checks first, and from then on by golive.yml:
+# Puts estim-os on two machines of its own in Google Cloud behind https (README, Deploy): the live server, which the
+# firm uses, and the development server, set up as the live one is, which calls the development AI gateway. It moves
+# the development server to this checkout's commit, and the live server only when that runs no version yet. It also
+# makes what lets a merge to main put its commit on a machine by itself (.github/workflows/deploy.yml): the deploy
+# account, and its log-in from GitHub for main of this clone's repository only; what lets GitHub run this script once
+# the owner approves (.github/workflows/golive.yml): the account estim-golive, and its log-in from GitHub for that
+# workflow's job alone; and the outside check, which mails the owner when https://<host> stops answering. Run it once
+# in Cloud Shell, signed in as an owner of the AI gateways' project, from a clone at main's newest commit, which it
+# checks first, and from then on by golive.yml:
 #
 #   [ALERT_EMAIL=<email>] deploy/golive.sh <host>
 #                                     makes what is missing and changes nothing that is right, puts this commit on the
-#                                     machine with deploy/machine.sh, and prints the address to point <host> at and the
-#                                     Actions secrets the deploy from GitHub reads; the check mails ALERT_EMAIL, by
-#                                     default the account gcloud is signed in as
+#                                     machines with deploy/machine.sh as above, and prints the addresses to point <host>
+#                                     and dev.<host> at and the Actions secrets the deploy from GitHub reads; the check
+#                                     mails ALERT_EMAIL, by default the account gcloud is signed in as
 #   deploy/golive.sh --print <host>   prints the commands it runs on a project that has none of it, and runs nothing
 #
-# It asks nothing and prints no secret. Run again while a reading runs, it changes nothing on the machine and fails.
+# It asks nothing and prints no secret. Run again while a reading runs on the development server, it changes nothing
+# there and fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "golive.sh: $*" >&2; exit 1; }
@@ -24,7 +27,7 @@ if [ "${1:-}" = --print ]; then PRINT=1; shift; fi
 HOST=$1
 [[ $HOST =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "not a host name: $HOST"
 REGION=europe-north1
-ZONES=("$REGION-a" "$REGION-b" "$REGION-c")    # the machine and its disk go in the first that has a machine to give
+ZONES=("$REGION-a" "$REGION-b" "$REGION-c")    # the live machine goes in the first that has a machine to give
 # Measured 13 Dec 2026: intake peaked at 0.4 GiB on the largest test tender and 2.1 GiB on a 485 MiB tender, so two
 # readings at once and the server fit in 8 GB and not in 4.
 MACHINE=e2-standard-2
@@ -61,9 +64,13 @@ repository() {
     curl -fsSL "https://api.github.com/repos/$GITHUB$1"
   fi
 }
+gateway_url() {    # the address of the AI gateway $1, or nothing
+  gcloud run services describe "$1" --region="$REGION" --format='value(status.url)' --project="$PROJECT" 2>/dev/null ||
+    true
+}
 
 if [ -n "$PRINT" ]; then
-  PROJECT=${GOOGLE_CLOUD_PROJECT:-PROJECT} REPO=REPOSITORY GATEWAY=AI_GATEWAY_URL
+  PROJECT=${GOOGLE_CLOUD_PROJECT:-PROJECT} REPO=REPOSITORY GATEWAY=AI_GATEWAY_URL DEV_GATEWAY=AI_GATEWAY_DEV_URL
   NUMBER=PROJECT_NUMBER GITHUB=OWNER/REPOSITORY REPO_ID=REPOSITORY_ID EMAIL=ALERT_EMAIL
   NAME=$GITHUB SUBJECT=SUB_CLAIM_PREFIX
 else
@@ -96,57 +103,55 @@ else
   [[ $SUBJECT =~ ^repo:[^:]+$ ]] || die "the runs of $GITHUB name themselves otherwise than by GitHub's default: $SUBJECT"
   PROJECT=${GOOGLE_CLOUD_PROJECT:-$(gcloud config get-value project 2>/dev/null)}
   [ -n "$PROJECT" ] || die "no GOOGLE_CLOUD_PROJECT and no project in gcloud's config"
-  GATEWAY=$(gcloud run services describe ai-gateway --region="$REGION" --format='value(status.url)' \
-    --project="$PROJECT" 2>/dev/null) || true
+  GATEWAY=$(gateway_url ai-gateway)
   [ -n "$GATEWAY" ] || die "no AI gateway in $PROJECT: ai_gateway/golive.sh comes first"
+  DEV_GATEWAY=$(gateway_url ai-gateway-dev)
+  [ -n "$DEV_GATEWAY" ] || die "no development AI gateway in $PROJECT: ai_gateway/golive-dev.sh comes first"
   NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
   EMAIL=${ALERT_EMAIL:-$(gcloud config get-value account 2>/dev/null)}
   [ -n "$EMAIL" ] || die "no ALERT_EMAIL and no account in gcloud's config: the outside check has no one to mail"
 fi
 P=(--project="$PROJECT" --quiet)
-SA=estim-server@$PROJECT.iam.gserviceaccount.com
 DEPLOY=estim-deploy@$PROJECT.iam.gserviceaccount.com
 POOL=projects/$NUMBER/locations/global/workloadIdentityPools/github
 PROVIDER=$POOL/providers/estim-os-main
 GOLIVE=estim-golive@$PROJECT.iam.gserviceaccount.com
 RUNS=projects/$NUMBER/locations/global/workloadIdentityPools/golive
-BUCKET=$PROJECT-estim-backups
-SECRET=ai-gateway-token
 KEY=identity-api-key
 # What estim-golive may do, each role for the steps below that need it. Granting roles on the project is among it, so
 # it may give itself any other role: it is an owner of the project in all but the name. Not Owner itself, which Google
 # grants only in its console to a project that is in no organization.
 RUNNER_ROLES=(
-  roles/serviceusage.serviceUsageAdmin     # 1, and the log-in's requests in 6
-  roles/resourcemanager.projectIamAdmin    # 2, 6 and 10: the grants on the project
-  roles/iam.serviceAccountAdmin            # 2, 3 and 10: the accounts, and who may act as them
-  roles/iam.workloadIdentityPoolAdmin      # 2 and 10: the log-ins from GitHub
-  roles/storage.admin                      # 4
-  roles/run.viewer                         # 5: the AI gateway's token, read from its service
-  roles/secretmanager.admin                # 5 and 6
-  roles/serviceusage.apiKeysAdmin          # 6
-  roles/firebaseauth.admin                 # 6: the log-in's settings
-  roles/compute.admin                      # 7, 8, 9, 10 and 12
-  roles/iam.serviceAccountUser             # 9 and 12: the machine runs as its identity
-  roles/iam.roleAdmin                      # 10: the deploy account's role
-  roles/iap.admin                          # 10: the deploy account's tunnel
-  roles/monitoring.editor                  # 11
-  roles/compute.osAdminLogin               # 12: root on the machine, as the deploy account has it
-  roles/iap.tunnelResourceAccessor         # 12: SSH through IAP
+  roles/serviceusage.serviceUsageAdmin     # 1, and the log-in's requests in 3
+  roles/resourcemanager.projectIamAdmin    # 2, 5, 7 and 8: the grants on the project
+  roles/iam.serviceAccountAdmin            # 2, 5, 7 and 8: the accounts, and who may act as them
+  roles/iam.workloadIdentityPoolAdmin      # 2 and 5: the log-ins from GitHub
+  roles/storage.admin                      # 7 and 8: the backups' buckets
+  roles/run.viewer                         # 7 and 8: the AI gateways' tokens, read from their services
+  roles/secretmanager.admin                # 3, 7 and 8
+  roles/serviceusage.apiKeysAdmin          # 3
+  roles/firebaseauth.admin                 # 3: the log-in's settings
+  roles/compute.admin                      # 4, 7 and 8
+  roles/iam.serviceAccountUser             # 7 and 8: each machine runs as its identity
+  roles/iam.roleAdmin                      # 5: the deploy account's role
+  roles/iap.admin                          # 7 and 8: the deploy account's tunnels
+  roles/monitoring.editor                  # 6
+  roles/compute.osAdminLogin               # 7 and 8: root on the machines, as the deploy account has it
+  roles/iap.tunnelResourceAccessor         # 7 and 8: SSH through IAP
   roles/logging.logWriter                  # what this script says, which golive.yml keeps in Cloud Logging
 )
 
-echo "1/12 Switching on Compute Engine, Secret Manager, IAP, Cloud Storage, Google's log-in service, API keys, Cloud"
-echo "     Monitoring, and for the runs from GitHub IAM, its tokens for accounts, the exchange of GitHub's token, and"
-echo "     OS Login."
+echo "1/8 Switching on Compute Engine, Secret Manager, IAP, Cloud Storage, Google's log-in service, API keys, Cloud"
+echo "    Monitoring, and for the runs from GitHub IAM, its tokens for accounts, the exchange of GitHub's token, and"
+echo "    OS Login."
 quiet gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
   storage.googleapis.com identitytoolkit.googleapis.com apikeys.googleapis.com monitoring.googleapis.com \
   iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com oslogin.googleapis.com "${P[@]}"
 
-echo "2/12 This script from GitHub: the account $GOLIVE, which a run of GitHub Actions gets only for"
-echo "     .github/workflows/golive.yml on main of $NAME (id $REPO_ID), started by hand, in its environment golive,"
-echo "     where it waits for the owner's approval. It may do all this script does, and comes first, so that a run"
-echo "     from GitHub gives it a role a later step needs once this script names the role."
+echo "2/8 This script from GitHub: the account $GOLIVE, which a run of GitHub Actions gets only for"
+echo "    .github/workflows/golive.yml on main of $NAME (id $REPO_ID), started by hand, in its environment golive,"
+echo "    where it waits for the owner's approval. It may do all this script does, and comes first, so that a run"
+echo "    from GitHub gives it a role a later step needs once this script names the role."
 # Its log-in has a pool of its own: Google names a run by the pool its token came through, not by the provider, so
 # the subject below is reached through no other provider, and estim-os-main's runs reach nothing in this pool.
 RUN_CONDITION="assertion.repository_id == '$REPO_ID' && assertion.ref == 'refs/heads/main' &&"
@@ -175,41 +180,14 @@ quiet gcloud iam service-accounts add-iam-policy-binding "$GOLIVE" \
   --member="principal://iam.googleapis.com/$RUNS/subject/$SUBJECT:environment:golive" \
   --role=roles/iam.workloadIdentityUser "${P[@]}"
 
-echo "3/12 The machine's identity $SA: it may read the two secrets, the accounts and the log-in's settings, and add a"
-echo "     backup, nothing else."
-has gcloud iam service-accounts describe "$SA" "${P[@]}" ||
-  quiet gcloud iam service-accounts create estim-server --display-name="estim-os server" "${P[@]}"
-
-echo "4/12 The backups' store: the bucket $BUCKET in the EU, private, each backup deleted 30 days after it came."
-has gcloud storage buckets describe "gs://$BUCKET" "${P[@]}" ||
-  quiet gcloud storage buckets create "gs://$BUCKET" --location=EU --uniform-bucket-level-access \
-    --public-access-prevention "${P[@]}"
-quiet gcloud storage buckets update "gs://$BUCKET" --lifecycle-file=deploy/backup-lifecycle.json \
-  --uniform-bucket-level-access --public-access-prevention --clear-soft-delete "${P[@]}"
-quiet gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
-  --role=roles/storage.objectCreator "${P[@]}"
-
-echo "5/12 The AI gateway's token in Secret Manager as $SECRET, in $REGION, which the machine's identity may read."
-TOKEN_OF='import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '\
-'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
-has gcloud secrets describe "$SECRET" "${P[@]}" ||
-  quiet gcloud run services describe ai-gateway --region="$REGION" --format=json "${P[@]}" '|' python3 -c "$TOKEN_OF" \
-    '|' gcloud secrets create "$SECRET" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
-quiet gcloud secrets add-iam-policy-binding "$SECRET" --member="serviceAccount:$SA" \
-  --role=roles/secretmanager.secretAccessor "${P[@]}"
-
-echo "6/12 Log-in: the machine's identity may read the accounts and the log-in's settings in Google's console, and an"
-echo "     API key that reaches Google's log-in service only is kept in Secret Manager as $KEY, which it may read."
-quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/firebaseauth.viewer \
-  --condition=None "${P[@]}"
+echo "3/8 Log-in: an API key that reaches Google's log-in service only, kept in Secret Manager as $KEY, which each"
+echo "    server's identity may read (steps 7 and 8)."
 has gcloud services api-keys describe estim-login "${P[@]}" ||
   hushed gcloud services api-keys create --key-id=estim-login --display-name="estim-os log-in" \
     --api-target=service=identitytoolkit.googleapis.com "${P[@]}"
 has gcloud secrets describe "$KEY" "${P[@]}" ||
   quiet gcloud services api-keys get-key-string estim-login --format='value(keyString)' "${P[@]}" \
     '|' gcloud secrets create "$KEY" --replication-policy=user-managed --locations="$REGION" --data-file=- "${P[@]}"
-quiet gcloud secrets add-iam-policy-binding "$KEY" --member="serviceAccount:$SA" \
-  --role=roles/secretmanager.secretAccessor "${P[@]}"
 # Identity Platform switched on where Google has no log-in for the project, then in one request, so sign-up is never
 # open while the provider is on: email and password the one way in, no one making or deleting an account of their own,
 # and the password policy api/identity.py requires before each log-in. Admin v2, projects.updateConfig: what the mask
@@ -237,8 +215,8 @@ google() {    # $1 $2 [$3]: the request $1 to Google's API at $2 as the one who 
     "${words[@]}"
 }
 IDENTITY=https://identitytoolkit.googleapis.com
-echo "     Google's log-in: Identity Platform on, email and password the one way in, no sign-up or deletion by the"
-echo "     user, and a password of 8 characters at least, also at sign-in."
+echo "    Google's log-in: Identity Platform on, email and password the one way in, no sign-up or deletion by the"
+echo "    user, and a password of 8 characters at least, also at sign-in."
 if [ -n "$PRINT" ]; then
   echo "# each curl below takes Authorization: Bearer \$(gcloud auth print-access-token), X-Goog-User-Project:"
   echo "# $PROJECT and Content-Type: application/json on stdin, and prints none of them"
@@ -253,7 +231,7 @@ else
       die "Google gives no log-in config: $CONFIG"
   fi
   if python3 -c "$HOLDS" "$LOGIN" <<< "$CONFIG"; then
-    echo "     They are so already: nothing changed."
+    echo "    They are so already: nothing changed."
   else
     said=$(google PATCH "$IDENTITY/admin/v2/projects/$PROJECT/config?updateMask=$MASK" "$LOGIN" 2>&1) ||
       die "Google did not take the log-in's settings: $said"
@@ -261,7 +239,8 @@ else
 fi
 unset ACCESS CONFIG said    # the config and Google's answer to the change hold the project's browser key: not printed
 
-echo "7/12 The network estim: https from anywhere, SSH only through IAP, nothing else."
+echo "4/8 The network estim: https from anywhere, SSH only through IAP, nothing else; and a snapshot each day of each"
+echo "    data disk, kept 14 days."
 has gcloud compute networks describe estim "${P[@]}" ||
   quiet gcloud compute networks create estim --subnet-mode=custom "${P[@]}"
 has gcloud compute networks subnets describe estim --region="$REGION" "${P[@]}" ||
@@ -272,62 +251,14 @@ has gcloud compute firewall-rules describe estim-https "${P[@]}" ||
 has gcloud compute firewall-rules describe estim-ssh-iap "${P[@]}" ||
   quiet gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW \
     --rules=tcp:22 --source-ranges="$IAP" "${P[@]}"
-
-echo "8/12 The fixed outside address estim, and a snapshot each day of the data disk, kept 14 days."
-has gcloud compute addresses describe estim --region="$REGION" "${P[@]}" ||
-  quiet gcloud compute addresses create estim --region="$REGION" "${P[@]}"
 has gcloud compute resource-policies describe estim-data-daily --region="$REGION" "${P[@]}" ||
   quiet gcloud compute resource-policies create snapshot-schedule estim-data-daily --region="$REGION" \
     --daily-schedule --start-time=02:00 --max-retention-days=14 --storage-location="$REGION" \
     --on-source-disk-delete=keep-auto-snapshots "${P[@]}"
-if [ -n "$PRINT" ]; then
-  ADDRESS=ADDRESS
-else
-  ADDRESS=$(gcloud compute addresses describe estim --region="$REGION" --format='value(address)' "${P[@]}")
-fi
 
-machine() {    # makes the machine in the zone $1; fails when the zone has none to give, and ends on any other failure
-  local err made=
-  { err=$(quiet gcloud compute instances create estim --zone="$1" --machine-type="$MACHINE" \
-    --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=20GB \
-    --boot-disk-type=pd-balanced --disk=name=estim-data,device-name=estim-data,mode=rw,auto-delete=no \
-    --subnet=estim --address="$ADDRESS" --service-account="$SA" --scopes=cloud-platform \
-    --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE \
-    "${P[@]}" 2>&1 >&3) && made=1; } 3>&1
-  [ -z "$err" ] || echo "$err" >&2
-  [ -n "$made" ] && return
-  [[ $err == *ZONE_RESOURCE_POOL_EXHAUSTED* ]] || exit 1
-  return 1
-}
-
-echo "9/12 The machine estim: $MACHINE, Ubuntu 24.04 LTS, the address, its own identity, the data disk in its zone."
-ZONE=
-for z in "${ZONES[@]}"; do has gcloud compute instances describe estim --zone="$z" "${P[@]}" && ZONE=$z; done
-if [ -z "$ZONE" ]; then
-  # The zones whose disk estim-data bears the mark estim=data, which only a made machine leaves: it holds the data.
-  # Not lastAttachTimestamp, which a create refused for a full zone also stamps on the disk it names.
-  USED=
-  [ -n "$PRINT" ] || USED=$(gcloud compute disks list --format='value(name,zone.basename(),labels.estim)' \
-    "${P[@]}" | awk '$1 == "estim-data" && $3 == "data" {printf "%s%s", s, $2; s = " "}')
-  [[ $USED != *' '* ]] || die "the disk estim-data holds the data in $USED, and no machine is there: keep one of them"
-  for z in ${USED:-${ZONES[*]}}; do
-    has gcloud compute disks describe estim-data --zone="$z" "${P[@]}" ||
-      quiet gcloud compute disks create estim-data --zone="$z" --size=50GB --type=pd-balanced \
-        --resource-policies=estim-data-daily "${P[@]}"
-    if machine "$z"; then ZONE=$z; break; fi
-    [ -n "$USED" ] || echo "$z has no $MACHINE to give now; its blank disk estim-data stays there, unused."
-  done
-  [ -n "$ZONE" ] || die "no zone it may go to (${USED:-${ZONES[*]}}) has a $MACHINE to give now; run it again later"
-fi
-quiet gcloud compute disks add-labels estim-data --zone="$ZONE" --labels=estim=data "${P[@]}"
-# A runner of GitHub makes a key pair of its own each run, which would stay on estim-golive for good: there it ends
-# after an hour, as the deploy's does. The owner's key in Cloud Shell stays between runs and keeps no end, as gcloud
-# would give the one key already there that end on each run.
-SSH=(--zone="$ZONE" --tunnel-through-iap ${GITHUB_ACTIONS:+--ssh-key-expire-after=1h} "${P[@]}")
-
-echo "10/12 The deploy from GitHub: the account $DEPLOY,"
-echo "      which a run of GitHub Actions gets only on main of $GITHUB (id $REPO_ID), for a push or a"
-echo "      start by hand, and which may run deploy/machine.sh as root on the machine through IAP and nothing else."
+echo "5/8 The deploy from GitHub: the account $DEPLOY,"
+echo "    which a run of GitHub Actions gets only on main of $GITHUB (id $REPO_ID), for a push or a"
+echo "    start by hand, and which may run deploy/machine.sh as root on each machine through IAP and nothing else."
 # Google's own condition on the provider: no run of another repository, branch, pull request or event gets a token.
 CONDITION="assertion.repository_id == '$REPO_ID' && assertion.ref == 'refs/heads/main' &&"
 CONDITION+=" (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch')"
@@ -348,42 +279,16 @@ has gcloud iam service-accounts describe "$DEPLOY" "${P[@]}" ||
 quiet gcloud iam service-accounts add-iam-policy-binding "$DEPLOY" \
   --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/$REPO_ID" \
   --role=roles/iam.workloadIdentityUser "${P[@]}"
-# OS Login lets no one onto a machine that runs as an identity who may not act as that identity.
-quiet gcloud iam service-accounts add-iam-policy-binding "$SA" --member="serviceAccount:$DEPLOY" \
-  --role=roles/iam.serviceAccountUser "${P[@]}"
 # gcloud compute ssh reads the project's settings, which Google grants only on the project: that one permission.
 has gcloud iam roles describe estimDeploy "${P[@]}" ||
   quiet gcloud iam roles create estimDeploy --title="estim-os deploy: the project's settings for gcloud compute ssh" \
     --permissions=compute.projects.get --stage=GA "${P[@]}"
 quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$DEPLOY" \
   --role="projects/$PROJECT/roles/estimDeploy" --condition=None "${P[@]}"
-quiet gcloud compute instances add-iam-policy-binding estim --zone="$ZONE" --member="serviceAccount:$DEPLOY" \
-  --role=roles/compute.osAdminLogin "${P[@]}"
-# IAP's tunnel to this one machine; gcloud has no command for it, so its policy is read and written through IAP's API.
-GRANT='import json, sys
-policy, role, member = json.load(sys.stdin), sys.argv[1], sys.argv[2]
-bindings = policy.setdefault("bindings", [])
-if not any(b["role"] == role and member in b["members"] and "condition" not in b for b in bindings):
-    bindings.append({"role": role, "members": [member]})
-    print(json.dumps({"policy": policy}))'
-TUNNEL=https://iap.googleapis.com/v1/projects/$NUMBER/iap_tunnel/zones/$ZONE/instances/estim
-if [ -n "$PRINT" ]; then
-  google POST "$TUNNEL:setIamPolicy" \
-    "$(python3 -c "$GRANT" roles/iap.tunnelResourceAccessor "serviceAccount:$DEPLOY" <<< '{}')"
-else
-  ACCESS=$(gcloud auth print-access-token)
-  TUNNELS=$(google POST "$TUNNEL:getIamPolicy" '{"options": {"requestedPolicyVersion": 3}}' 2>&1) ||
-    die "IAP gives no policy of the tunnel to the machine estim: $TUNNELS"
-  CHANGE=$(python3 -c "$GRANT" roles/iap.tunnelResourceAccessor "serviceAccount:$DEPLOY" <<< "$TUNNELS")
-  if [ -n "$CHANGE" ]; then
-    said=$(google POST "$TUNNEL:setIamPolicy" "$CHANGE" 2>&1) || die "IAP did not take the deploy account: $said"
-  fi
-  unset ACCESS TUNNELS CHANGE said
-fi
 
-echo "11/12 The outside check estim: each minute, from each of Google's regions, https://$HOST/api/projects on a"
-echo "      valid certificate, which the server answers with 401 and Caddy, when the server does not answer, with 502."
-echo "      When two regions or more see it fail for 4 minutes, Google mails $EMAIL, and again when it answers."
+echo "6/8 The outside check estim: each minute, from each of Google's regions, https://$HOST/api/projects on a"
+echo "    valid certificate, which the server answers with 401 and Caddy, when the server does not answer, with 502."
+echo "    When two regions or more see it fail for 4 minutes, Google mails $EMAIL, and again when it answers."
 UPTIME=(--path=/api/projects --validate-ssl=true --period=1 --timeout=10)
 CHECK= POLICY= CHANNEL=
 channel() {    # the name of the email channel to $EMAIL
@@ -433,17 +338,164 @@ else
   quiet gcloud beta monitoring policies create --policy="$ALERT" "${P[@]}"
 fi
 
-echo "12/12 This commit, $COMMIT, on the machine: deploy/machine.sh."
-if [ -z "$PRINT" ]; then
-  for _ in $(seq 30); do gcloud compute ssh estim "${SSH[@]}" --command=true >/dev/null 2>&1 && break; sleep 10; done
-fi
-run gcloud compute scp deploy/machine.sh estim:estim-machine.sh "${SSH[@]}"
-run gcloud compute ssh estim "${SSH[@]}" \
-  --command="sudo bash estim-machine.sh$(printf ' %q' "$HOST" "$COMMIT" "$REPO" "$BUCKET" "$GATEWAY")"
+TOKEN_OF='import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '\
+'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")'
+# IAP's tunnel to one machine; gcloud has no command for it, so its policy is read and written through IAP's API.
+GRANT='import json, sys
+policy, role, member = json.load(sys.stdin), sys.argv[1], sys.argv[2]
+bindings = policy.setdefault("bindings", [])
+if not any(b["role"] == role and member in b["members"] and "condition" not in b for b in bindings):
+    bindings.append({"role": role, "members": [member]})
+    print(json.dumps({"policy": policy}))'
+POINT=()    # each host, and the address to point it at
 
-echo "Done. The machine is in $ZONE. Point $HOST at $ADDRESS with an A record. Once the name resolves, Caddy takes a"
-echo "certificate for it by itself and https://$HOST answers; until then the outside check mails $EMAIL that it does"
-echo "not. Then add the people in Google's console: README, Deploy."
+# Makes the machine $1 in the zone $2 at the address $3 as the identity $4; fails when the zone has none to give, and
+# ends on any other failure. Each machine names its data disk estim-data, as deploy/machine.sh finds it by that name.
+machine() {
+  local err made=
+  { err=$(quiet gcloud compute instances create "$1" --zone="$2" --machine-type="$MACHINE" \
+    --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=20GB \
+    --boot-disk-type=pd-balanced --disk=name="$1-data",device-name=estim-data,mode=rw,auto-delete=no \
+    --subnet=estim --address="$3" --service-account="$4" --scopes=cloud-platform \
+    --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE \
+    "${P[@]}" 2>&1 >&3) && made=1; } 3>&1
+  [ -z "$err" ] || echo "$err" >&2
+  [ -n "$made" ] && return
+  [[ $err == *ZONE_RESOURCE_POOL_EXHAUSTED* ]] || exit 1
+  return 1
+}
+
+# A server's steps in Google, the same for each but for its names. $1 names its machine and its fixed outside address,
+# its own identity $1-server, data disk $1-data and backups' bucket $PROJECT-$1-backups. It answers at https://$2 and
+# calls the AI gateway $3 with the token in the secret $3-token, which its identity reads and no other server's does.
+# Its machine goes in the first of the zones after these that has one to give; ZONE is that zone after.
+server() {
+  local name=$1 host=$2 gateway=$3 sa=$1-server@$PROJECT.iam.gserviceaccount.com bucket=$PROJECT-$1-backups
+  local secret=$3-token disk=$1-data address=ADDRESS z used tunnel tunnels change said
+  shift 3
+  echo "    Its identity $sa: it may read the secrets $secret and $KEY, the accounts and the log-in's"
+  echo "    settings, and add a backup, nothing else."
+  has gcloud iam service-accounts describe "$sa" "${P[@]}" ||
+    quiet gcloud iam service-accounts create "$name-server" --display-name="estim-os server $name" "${P[@]}"
+  quiet gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$sa" \
+    --role=roles/firebaseauth.viewer --condition=None "${P[@]}"
+  quiet gcloud secrets add-iam-policy-binding "$KEY" --member="serviceAccount:$sa" \
+    --role=roles/secretmanager.secretAccessor "${P[@]}"
+
+  echo "    Its backups' store: the bucket $bucket in the EU, private, each backup deleted 30 days after it came."
+  has gcloud storage buckets describe "gs://$bucket" "${P[@]}" ||
+    quiet gcloud storage buckets create "gs://$bucket" --location=EU --uniform-bucket-level-access \
+      --public-access-prevention "${P[@]}"
+  quiet gcloud storage buckets update "gs://$bucket" --lifecycle-file=deploy/backup-lifecycle.json \
+    --uniform-bucket-level-access --public-access-prevention --clear-soft-delete "${P[@]}"
+  quiet gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$sa" \
+    --role=roles/storage.objectCreator "${P[@]}"
+
+  echo "    The token of the AI gateway $gateway in Secret Manager as $secret, in $REGION."
+  has gcloud secrets describe "$secret" "${P[@]}" ||
+    quiet gcloud run services describe "$gateway" --region="$REGION" --format=json "${P[@]}" \
+      '|' python3 -c "$TOKEN_OF" \
+      '|' gcloud secrets create "$secret" --replication-policy=user-managed --locations="$REGION" --data-file=- \
+      "${P[@]}"
+  quiet gcloud secrets add-iam-policy-binding "$secret" --member="serviceAccount:$sa" \
+    --role=roles/secretmanager.secretAccessor "${P[@]}"
+
+  echo "    The fixed outside address $name, and the machine $name: $MACHINE, Ubuntu 24.04 LTS, the address, its"
+  echo "    identity, and its data disk $disk in its zone, with the daily snapshot."
+  has gcloud compute addresses describe "$name" --region="$REGION" "${P[@]}" ||
+    quiet gcloud compute addresses create "$name" --region="$REGION" "${P[@]}"
+  [ -n "$PRINT" ] ||
+    address=$(gcloud compute addresses describe "$name" --region="$REGION" --format='value(address)' "${P[@]}")
+  POINT+=("$host" "$address")
+  ZONE=
+  for z in "$@"; do has gcloud compute instances describe "$name" --zone="$z" "${P[@]}" && ZONE=$z; done
+  if [ -z "$ZONE" ]; then
+    # The zones whose disk $disk bears the mark estim=data, which only a made machine leaves: it holds the data. Not
+    # lastAttachTimestamp, which a create refused for a full zone also stamps on the disk it names.
+    used=
+    [ -n "$PRINT" ] || used=$(gcloud compute disks list --format='value(name,zone.basename(),labels.estim)' \
+      "${P[@]}" | awk -v disk="$disk" '$1 == disk && $3 == "data" {printf "%s%s", s, $2; s = " "}')
+    [[ $used != *' '* ]] || die "the disk $disk holds the data in $used, and no machine is there: keep one of them"
+    for z in ${used:-$*}; do
+      has gcloud compute disks describe "$disk" --zone="$z" "${P[@]}" ||
+        quiet gcloud compute disks create "$disk" --zone="$z" --size=50GB --type=pd-balanced \
+          --resource-policies=estim-data-daily "${P[@]}"
+      if machine "$name" "$z" "$address" "$sa"; then ZONE=$z; break; fi
+      [ -n "$used" ] || echo "$z has no $MACHINE to give now; its blank disk $disk stays there, unused."
+    done
+    [ -n "$ZONE" ] || die "no zone it may go to (${used:-$*}) has a $MACHINE to give now; run it again later"
+  fi
+  quiet gcloud compute disks add-labels "$disk" --zone="$ZONE" --labels=estim=data "${P[@]}"
+
+  echo "    The deploy account may log in to the machine $name as root through IAP."
+  # OS Login lets no one onto a machine that runs as an identity who may not act as that identity.
+  quiet gcloud iam service-accounts add-iam-policy-binding "$sa" --member="serviceAccount:$DEPLOY" \
+    --role=roles/iam.serviceAccountUser "${P[@]}"
+  quiet gcloud compute instances add-iam-policy-binding "$name" --zone="$ZONE" --member="serviceAccount:$DEPLOY" \
+    --role=roles/compute.osAdminLogin "${P[@]}"
+  tunnel=https://iap.googleapis.com/v1/projects/$NUMBER/iap_tunnel/zones/$ZONE/instances/$name
+  if [ -n "$PRINT" ]; then
+    google POST "$tunnel:setIamPolicy" \
+      "$(python3 -c "$GRANT" roles/iap.tunnelResourceAccessor "serviceAccount:$DEPLOY" <<< '{}')"
+  else
+    ACCESS=$(gcloud auth print-access-token)
+    tunnels=$(google POST "$tunnel:getIamPolicy" '{"options": {"requestedPolicyVersion": 3}}' 2>&1) ||
+      die "IAP gives no policy of the tunnel to the machine $name: $tunnels"
+    change=$(python3 -c "$GRANT" roles/iap.tunnelResourceAccessor "serviceAccount:$DEPLOY" <<< "$tunnels")
+    if [ -n "$change" ]; then
+      said=$(google POST "$tunnel:setIamPolicy" "$change" 2>&1) || die "IAP did not take the deploy account: $said"
+    fi
+    unset ACCESS
+  fi
+}
+
+reach() {    # waits up to 5 minutes for the machine $1 to take SSH, as a new one does once it has booted
+  [ -n "$PRINT" ] && return
+  for _ in $(seq 30); do gcloud compute ssh "$1" "${SSH[@]}" --command=true >/dev/null 2>&1 && return; sleep 10; done
+}
+# Whether the machine $1 runs no version yet: it has no unit estim, which is how deploy/machine.sh tells a new machine.
+# With --print nothing exists.
+fresh() {
+  local said=
+  [ -n "$PRINT" ] && return
+  reach "$1"
+  said=$(gcloud compute ssh "$1" "${SSH[@]}" \
+    --command='systemctl cat estim.service >/dev/null 2>&1 && echo runs || echo new' 2>/dev/null) || true
+  case $said in
+    new) return 0 ;;
+    runs) return 1 ;;
+    *) die "the machine $1 did not say whether it runs a version, so nothing was put on it: run this again" ;;
+  esac
+}
+put() {    # this commit on the machine $1 at https://$2, which calls the AI gateway $3 at $4: deploy/machine.sh
+  reach "$1"
+  run gcloud compute scp deploy/machine.sh "$1:estim-machine.sh" "${SSH[@]}"
+  run gcloud compute ssh "$1" "${SSH[@]}" \
+    --command="sudo bash estim-machine.sh$(printf ' %q' "$2" "$COMMIT" "$REPO" "$PROJECT-$1-backups" "$4" "$3-token")"
+}
+
+echo "7/8 The live server, which the firm uses, at https://$HOST; and this commit, $COMMIT, on it only when it runs no"
+echo "    version yet: deploy/machine.sh. A version it runs stays."
+server estim "$HOST" ai-gateway "${ZONES[@]}"
+# A runner of GitHub makes a key pair of its own each run, which would stay on estim-golive for good: there it ends
+# after an hour, as the deploy's does. The owner's key in Cloud Shell stays between runs and keeps no end, as gcloud
+# would give the one key already there that end on each run.
+SSH=(--zone="$ZONE" --tunnel-through-iap ${GITHUB_ACTIONS:+--ssh-key-expire-after=1h} "${P[@]}")
+if fresh estim; then
+  put estim "$HOST" ai-gateway "$GATEWAY"
+else
+  echo "    The live server runs a version already: it stays, with its host and repository (README, Deploy)."
+fi
+
+echo "8/8 The development server, set up as the live one is in its zone, at https://dev.$HOST, which calls the"
+echo "    development AI gateway; and this commit, $COMMIT, on it: deploy/machine.sh."
+server estim-dev "dev.$HOST" ai-gateway-dev "$ZONE"
+put estim-dev "dev.$HOST" ai-gateway-dev "$DEV_GATEWAY"
+
+echo "Done. The machines are in $ZONE. Point each host at its address with an A record:"
+printf '  %s A %s\n' "${POINT[@]}"
+echo "Once a name resolves, Caddy takes a certificate for it by itself and its https address answers; until then the"
+echo "outside check mails $EMAIL that https://$HOST does not. Then add the people in Google's console: README, Deploy."
 echo "The deploy from GitHub reads these Actions secrets of $GITHUB; none is a key. Set them as an admin of it:"
 printf '  gh secret set %s --repo %s --body %q\n' DEPLOY_PROVIDER "$GITHUB" "$PROVIDER" DEPLOY_ACCOUNT "$GITHUB" \
   "$DEPLOY" DEPLOY_PROJECT "$GITHUB" "$PROJECT" DEPLOY_ZONE "$GITHUB" "$ZONE"

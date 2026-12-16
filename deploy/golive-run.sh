@@ -19,7 +19,7 @@ done
 COMMIT=$(git rev-parse HEAD)
 MAIN=$(git ls-remote origin refs/heads/main) || fail "GitHub did not say which commit main is at, so nothing ran"
 MAIN=${MAIN%%$'\t'*}
-# A run approved late is of an older commit, and golive.sh puts its commit on the server.
+# A run approved late is of an older commit, and golive.sh puts its commit on the development server.
 [ "$MAIN" = "$COMMIT" ] ||
   fail "main is at $MAIN now, after $COMMIT, so nothing ran. Start this workflow again: Actions, golive, Run workflow."
 quiet gcloud auth login --cred-file="${CREDENTIALS:-}" --quiet ||
@@ -41,9 +41,10 @@ kept=1
 quiet gcloud logging write golive "Run ${GITHUB_RUN_ID:-} of $COMMIT, exit $code:
 $(cat "$said")" --severity="$severity" --project="$DEPLOY_PROJECT" --quiet || kept=
 case $code in
-  0) line="golive.sh ran to its end: Google holds what it makes, and $COMMIT runs on the server." ;;
-  75) line="a reading runs on the server, so golive.sh's last step changed nothing there and the server runs as it"
-    line+=" did; its steps in Google are done. Run this workflow again once the reading has ended." ;;
+  0) line="golive.sh ran to its end: Google holds what it makes, and $COMMIT runs on the development server, and on"
+    line+=" the live server if it ran no version before." ;;
+  75) line="a reading runs on the development server, so golive.sh's last step changed nothing there and it runs as"
+    line+=" it did; its steps in Google are done. Run this workflow again once the reading has ended." ;;
   *) line="golive.sh stopped ${step:-before its first step} (exit $code). The steps before it are done and stay, and a"
     line+=" run again changes nothing that is right." ;;
 esac

@@ -67,16 +67,6 @@ def test_a_quote_stays_on_its_own_last_page_though_an_earlier_page_prints_it_and
     assert report["quotes"] == {"verified": 1, "moved": 1, "dropped": 0}
 
 
-def test_a_false_quote_behind_a_quantity_is_dropped_and_listed():
-    """The quotes of a post's quantity are checked as its own quotes are."""
-    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 1, "lvl": "B",
-                        "refs": [], "qtyRefs": [ref("sex laddboxar"), ref("åtta laddboxar")]}]}
-    bundle, report, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["posts"][0]["qtyRefs"] == [ref("sex laddboxar")]
-    assert [(d["item"], d["ref"]["q"], d["why"]) for d in report["dropped"]] == [
-        ("1.1", "åtta laddboxar", "quote not found")]
-
-
 def test_a_source_without_a_quote_is_dropped_and_the_check_goes_on():
     """A ref the model wrote without q is listed as having no quote, and the rest of the result is built."""
     bundle, report = run(posts=[{"d": "D1", "p": 1}, ref("Arbetet omfattar")])

@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_plain_text import ROAD
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -29,7 +28,7 @@ sys.exit(bad)
 """
 BAD = "One part; another part.\n"
 FILES = {"good.md": "The hook checks each post.\n", "bad.md": BAD, "secret.md": f"It runs on {SECRET}.\n",
-         "road.md": ROAD, "handover.md": "**Handover** One part; another part.\n", "pr.md": BAD,
+         "handover.md": "**Handover** One part; another part.\n", "pr.md": BAD,
          "later.md": "A first line.\n\n**Handover** One part; another part.\n",
          "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n"}
 
@@ -49,15 +48,14 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("gh issue edit 5 -F bad.md"), "-F bad.md: line 1: P2"),
     (bash("gh issue edit 5 --body-file handover.md"), "P2"),
     (bash("gh issue comment 5 --body-file later.md"), "--body-file later.md: line 3: P2"),
-    (bash("gh issue edit 3 --body-file good.md"), "R2 the heading '## The road' is missing"),
-    (bash("gh issue edit https://github.com/o/r/issues/3 --body-file=good.md"), "R2"),
+    (bash("gh issue edit https://github.com/o/r/issues/3 --body-file=bad.md"), "--body-file bad.md: line 1: P2"),
     (bash("tools/as-agent.sh gh issue comment 5 --body-file bad.md"), "P2"),
     (bash("GH_TOKEN=abc env gh issue comment 5 --body-file bad.md"), "P2"),
     (bash("cd sub && ../tools/as-agent.sh gh issue comment 5 --body-file ../bad.md 2>&1 | tail -1"), "P2"),
     (bash("GH_TOKEN=$(gh auth token --user x) gh api repos/o/r/issues/5/comments -F body=@bad.md"),
      "field body: line 1: P2"),
     (bash("gh api -X PATCH repos/{owner}/{repo}/issues/comments/9 -f body='One; two.'"), "P2"),
-    (bash("gh api repos/o/r/issues/3 -X PATCH -F body=@good.md"), "R2"),
+    (bash("gh api repos/o/r/issues/3 -X PATCH -F body=@bad.md"), "field body: line 1: P2"),
     (bash("gh api repos/o/r/issues -f title=T -f body='One; two.'"), "P2"),
     (bash("gh api repos/o/r/issues/5/comments --input bad.json"), "--input bad.json body: line 1: P2"),
     (bash("echo start # it's a comment\ngh issue comment 5 --body-file bad.md"), "P2"),
@@ -158,7 +156,7 @@ PASSED = [
     bash("gh api repos/o/r/pulls/7/comments --paginate --jq '.[].body'"),
     bash("gh issue comment 5 --body-file good.md"),
     bash("gh issue comment 5 --body 'It costs $5 and no more.'"),
-    bash("tools/as-agent.sh gh issue edit 3 --body-file road.md"),
+    bash("tools/as-agent.sh gh issue edit 3 --body-file good.md"),
     bash("gh issue comment 5 --body-file handover.md"),
     bash("tools/as-agent.sh gh pr create --title 'feat(x): y' --body-file pr.md"),
     bash("gh pr edit 7 --add-label bug"),

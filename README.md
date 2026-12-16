@@ -170,8 +170,7 @@ also after a runner such as `tools/as-agent.sh` and inside `bash -c` or `eval`. 
 each finding with its line, when:
 
 - an issue's body or a comment on an issue breaks a rule of `tools/plain_text.py`. That is a check of form, which does
-  not judge whether a text is true. The road issue's body is held to its road rules as well. A comment that starts
-  with `**Handover` is not held to it yet.
+  not judge whether a text is true. A comment that starts with `**Handover` is not held to it yet.
 - the guard `$ESTIM_DATA/reviews/tools/github_text_guard.py` finds a private value in any text, or is missing. It holds
   the private values, so it stays out of the repository.
 - it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`. Write the file's path
@@ -200,13 +199,11 @@ part in the hook. It does not catch:
 - a command that changes the posted file by naming its folder, as `cp bad.md sub`
 - a glob in another part of the command, as `sed -i '' s/a/b/ *.md`
 - a word with `$` that ends in a name other than the posted file's, as `cp bad.md "$F"`
-- the road rules for a `gh issue edit` of several issues, unless the road issue comes first
 
-The writing check by hand, and the questions a fresh reader of the road issue answers:
+The writing check by hand:
 
 ```
-python3.12 -I tools/plain_text.py [--road] <file>
-python3.12 -I tools/plain_text.py --reader
+python3.12 -I tools/plain_text.py <file>
 ```
 
 ## Deploy

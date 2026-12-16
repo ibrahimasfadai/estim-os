@@ -35,7 +35,7 @@ export default function ProjectShell() {
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
-  if (reading) return <Reading slug={id} />
+  if (reading) return <Reading key={id} slug={id} />
   if (!tab || !(tab in TABS) || !tabShown(tab)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (

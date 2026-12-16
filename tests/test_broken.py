@@ -49,6 +49,7 @@ def workbook(edits: dict) -> bytes:
 def document(edits: dict) -> bytes:
     d = docx.Document()
     d.add_paragraph("Belysning")
+    d.add_table(rows=2, cols=2).cell(0, 0).text = "Armatur"
     buf = io.BytesIO()
     d.save(buf)
     return rezipped(buf.getvalue(), edits)
@@ -57,6 +58,21 @@ def document(edits: dict) -> bytes:
 def mismatched(xml: bytes) -> bytes:
     """The XML with its first closing tag made an opening one, so the parser refuses it."""
     return xml.replace(b"</", b"<", 1)
+
+
+def merged_from_above(xml: bytes) -> bytes:
+    """The table's first cell marked as going on from a cell above it, where there is no row; Word opens it."""
+    return xml.replace(b"<w:tcPr>", b'<w:tcPr><w:vMerge w:val="continue"/>', 1)
+
+
+def span_not_a_number(xml: bytes) -> bytes:
+    """The table's first cell spanning a number of columns that is not a number."""
+    return xml.replace(b"<w:tcPr>", b'<w:tcPr><w:gridSpan w:val="x"/>', 1)
+
+
+def span_missing(xml: bytes) -> bytes:
+    """The table's first cell spanning columns with no number of them given."""
+    return xml.replace(b"<w:tcPr>", b"<w:tcPr><w:gridSpan/>", 1)
 
 
 def external_entity(xml: bytes) -> bytes:
@@ -150,10 +166,14 @@ def test_a_tender_with_a_broken_workbook_and_a_zip_with_a_broken_file_is_read_wi
     ("Beskrivning.docx", document({"word/document.xml": mismatched}), "Opening and ending tag mismatch"),
     ("Beskrivning.docx", document({"word/document.xml": lambda x: None}),
      "There is no item named 'word/document.xml'"),
+    ("Beskrivning.docx", document({"word/document.xml": merged_from_above}), "no tr above topmost tr in w:tbl"),
+    ("Beskrivning.docx", document({"word/document.xml": span_not_a_number}), "invalid literal for int()"),
+    ("Beskrivning.docx", document({"word/document.xml": span_missing}), "required 'w:val' attribute not present"),
     ("Lista.csv", b"Artikel;" + b"x" * 200_000 + b"\n", "field larger than field limit"),
     ("Plan.png", png(ihdr_bytes=8), "Truncated IHDR chunk"),
     ("Plan.png", png(second_chunk=b"\x11\xa1#B"), "broken PNG file"),
-], ids=["xlsx-xml", "xlsx-entity", "xlsx-no-workbook", "xls-xml", "docx-xml", "docx-no-document", "csv-long-field",
+], ids=["xlsx-xml", "xlsx-entity", "xlsx-no-workbook", "xls-xml", "docx-xml", "docx-no-document",
+        "docx-table-merged-from-above", "docx-table-span-not-a-number", "docx-table-span-missing", "csv-long-field",
         "png-short-header", "png-chunk-type"])
 def test_a_file_that_does_not_open_is_listed_as_unread_and_the_rest_is_read(tmp_path, name, raw, said):
     listed = read(tmp_path, {"Bra.csv": GOOD, name: raw})
@@ -230,6 +250,18 @@ def test_a_fault_of_this_machine_while_a_file_is_unpacked_or_opened_ends_the_rea
     (tender / name).write_bytes(raw)
     monkeypatch.setattr(*target, fails(error))
     with pytest.raises(type(error)) as ended:
+        intake(tender, tmp_path / "run", False)
+    assert ended.value is error
+
+
+def test_an_error_in_intakes_own_code_as_it_reads_a_word_file_ends_the_reading(tmp_path, monkeypatch):
+    from pipeline.docx_render import glue
+    tender = tmp_path / "tender"
+    tender.mkdir()
+    (tender / "Beskrivning.docx").write_bytes(document({}))
+    error = AttributeError("'Document' object has no attribute 'iter_inner_content'")
+    monkeypatch.setattr(glue, "word_pages", fails(error))
+    with pytest.raises(AttributeError) as ended:
         intake(tender, tmp_path / "run", False)
     assert ended.value is error
 

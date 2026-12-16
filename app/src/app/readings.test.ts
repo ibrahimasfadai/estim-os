@@ -1,13 +1,14 @@
 // bun test src/app/readings.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import type { Listed } from '../projects'
 import { PHASE, uploadPhase } from './reading'
 import { send, useReadings } from './readings'
 import type { Drop } from './upload'
 
 const real = globalThis.fetch
-afterEach(() => { globalThis.fetch = real; useReadings.setState({ list: [], sending: {} }) })
+const wait = globalThis.setTimeout
+afterEach(() => { globalThis.fetch = real; globalThis.setTimeout = wait; setSystemTime(); useReadings.setState({ list: [], sending: {} }) })
 
 const drop: Drop = { name: 'Brf Lönnen', files: [{ path: 'Beskrivning.pdf', file: new File(['%PDF'], 'Beskrivning.pdf') }] }
 /** The API answers each upload with the next status, 0 being no answer at all, and each read of the project list with
@@ -56,6 +57,21 @@ test('an upload the server did not answer, whose reading it had started, is read
     const { sending, list } = useReadings.getState()
     expect({ away, sent, opened, sending, reading: list.map((r) => r.id) }).toEqual({ away, sent: ['brf-lonnen'], opened: [], sending: {}, reading: ['brf-lonnen'] })
   }
+})
+
+test('an upload that nothing answered, while the list is not answered either, says after a deploy\'s time that the files did not arrive', async () => {
+  // the estimator's own connection is down; a test clock on which each wait passes at once
+  globalThis.setTimeout = ((go: () => void, ms = 0) => { setSystemTime(new Date(Date.now() + ms)); return wait(go, 0) }) as typeof setTimeout
+  const sent = api([0, 202])
+  useReadings.setState({ sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+  const t0 = Date.now()
+  await send('brf-lonnen', () => {})
+  const failed = useReadings.getState().sending['brf-lonnen']?.failed ?? null
+  // a deploy gives the new server 30 s to answer, and the one before it 30 s more
+  expect(Date.now() - t0).toBeGreaterThan(60_000)
+  expect(PHASE[uploadPhase(failed)]).toMatchObject({ title: 'Filerna kom inte fram', act: 'upload' })
+  await send('brf-lonnen', () => {})
+  expect({ sent, reading: useReadings.getState().list.map((r) => r.id) }).toEqual({ sent: ['brf-lonnen', 'brf-lonnen'], reading: ['brf-lonnen'] })
 })
 
 test('an upload whose reading could not start says so, and is sent again under the same name', async () => {

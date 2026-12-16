@@ -80,13 +80,20 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
  * and stopped before it could answer, as when a deploy stops the server. */
 const UNANSWERED = new Set([0, 502])
 
-/** Whether the API keeps the project slug, read from its list once it answers again. */
+/** How long the list is asked after an upload nothing answered: a deploy gives the new server 30 s to answer, and the
+ * server before it 30 s more when it does not. Past that, the estimator's own connection is the likelier cause. */
+const AWAY = 90_000
+
+/** Whether the API keeps the project slug, read from its list once it answers again; false when it has not answered
+ * within AWAY. */
 async function kept(slug: string): Promise<boolean> {
+  const end = Date.now() + AWAY
   for (;;) {
     try {
       await refreshProjects()
       return useReadings.getState().list.some((r) => r.id === slug) || useStore.getState().added.includes(slug)
     } catch {
+      if (Date.now() > end) return false
       await new Promise((r) => setTimeout(r, 1000))
     }
   }

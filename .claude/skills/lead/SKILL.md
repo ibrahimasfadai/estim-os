@@ -1,0 +1,60 @@
+---
+name: lead
+description: The procedure of a lead, the session that takes one issue from start to closed. For "Lead issue #<n>".
+disable-model-invocation: true
+---
+## Start
+1. Read the issue's body, its open pull requests (`gh pr list --search "<n> in:body"`) and its status comment, if any:
+   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments' --jq '.[] | select(.body | startswith("**Status"))'`.
+   Read nothing else, from the tracker or the repository, beyond `CLAUDE.md` and this file.
+2. If the first message names a predecessor thread, do the read-back of Handshake step 3 before any other work.
+3. Link the issue to this thread with T3's `link_issue`, so that T3 shows it beside the thread.
+4. If no job and no look at a real result in the browser can check a done line, rewrite the line so that one can. Say so
+   in the start message. Tell the owner in one line that the issue is started and what the first brief is.
+
+## Work
+- Split the issue into briefs, one pull request each. A brief holds the goal in one paragraph, the bar (which check must
+  pass), the files to read, and the rule for the worker's last message. It says to branch from `origin/main`.
+- Start each worker with `delegate_task` in its own worktree. Any number, run, code reading, look at a screen or code
+  change you need is a brief. Judge a hand-back by the pull request's check, the review on it, and numbers from a job or
+  the worker's script. If no job gives the number a done line needs, brief a worker for it. Merge when the bar is met.
+
+**What you write on GitHub.** A rewrite of a done line at the start, if needed. A tick on a done line with the pull
+request's number once it is merged. One status comment, only for a handshake on the same issue, replaced in place and
+deleted at close. Nothing else: no state block, no account of what happened, no dates of past events. Measurements go in
+the pull request. A decision or a thing left out of the goal gets its own issue with the technical reason.
+
+**Decisions.** Decide order and method yourself, and report each choice in the closing message. Ask the owner only for
+money, a download or install, deleting data, a force-push, or taking something out of the goal that could be built.
+Remove a done line nothing can meet, keep the reason in the issue, and report it. Ask with `AskUserQuestion`, even if a
+kickoff forbids it, so T3 shows the thread as waiting. Say the decision, your recommendation, and what goes on
+meanwhile.
+
+**The three messages to the owner.** Plain words, no short names for tenders, sessions or packages, sentences under 25
+words, no time or size guess unless asked. Started: one line. A decision is yours: the decision, the recommendation,
+what goes on meanwhile. Closed: three sentences on what an estimator can now do, the number that shows it, and the pull
+request's link. Then one line for each decision made without asking. Then "Nothing is left with me", or what moved to
+which issue.
+
+## Handshake
+The owner never starts a lead. Hand on in three cases. The issue is closed and its milestone has another open issue that
+is neither blocked nor taken by a lead. This session compacted once. The owner corrected the same thing twice. An issue
+is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thread_list`. At most two leads run at once.
+1. On the same issue, the old lead writes the status comment, which opens with `**Status`: what is done, what was tried
+   and failed, the next step. Fifteen lines at most. For the next issue there is nothing to write.
+2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
+   `origin/main`, the same model, and the first message
+   `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow it.` with the line `Predecessor: <thread id>`.
+3. The successor reads the issue and checks the stated state itself: `gh pr checks` on each open pull request, and what
+   is merged. It sends the predecessor one read-back with `t3_thread_send`: the goal, each done line and whether it is
+   ticked, the state it verified, its first step, and what did not match. It sets a wake-up in ten minutes with
+   `schedule_task`.
+4. The old lead answers once: "matches", or where in the issue it has put the correction.
+5. The old lead answers every open message from the owner, settles its worker threads, removes its worktrees, and
+   deletes its merged branches. It tells the owner in one line who took over, with its link, and settles its own thread.
+6. With no answer at the wake-up, the successor reads the predecessor's last messages with `t3_thread_read`. It takes
+   over any message from the owner that got no answer, goes on from the issue, and says so in its start line.
+
+**Close.** The issue closes through the pull request that meets the last done line. Delete the status comment and send
+the closing message, which says so if the issue has no milestone or no issue in it is free. Hand on to the next issue if
+there is one, do the chores of step 5, and settle with `t3_thread_organize`.

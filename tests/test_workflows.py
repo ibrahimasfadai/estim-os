@@ -562,6 +562,16 @@ def test_the_check_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_requ
         assert shape(text) == shape(SHAPES.get(flow.name, ""))
 
 
+def test_a_notice_takes_the_name_of_each_ai_gateway_the_deploy_puts_code_on():
+    """ai_gateway/serve.py sends its service's name with each notice, and the notice workflow takes no other."""
+    flows = ROOT / ".github" / "workflows"
+    [taken] = re.findall(r"^      gateway:\n(?:        .*\n)*?        options: \[(.*)\]$",
+                         (flows / "ai-gateway-notify.yml").read_text(), re.M)
+    [deployed] = re.findall(r"^\s+- run: ai_gateway/deploy\.sh (.+)$", (flows / "ai-gateway-deploy.yml").read_text(),
+                            re.M)
+    assert taken.split(", ") == deployed.split() == ["ai-gateway", "ai-gateway-dev"]
+
+
 def test_the_rollback_waits_in_the_deploys_own_group_and_so_never_runs_beside_a_deploy():
     """GitHub keeps one concurrency group for all the workflows of a repository, so of two that name the same group one
     runs at a time, and one started while the other runs waits."""

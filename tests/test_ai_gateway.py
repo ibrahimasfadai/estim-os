@@ -595,14 +595,12 @@ def test_the_phone_is_told_once_per_level_and_not_below_eighty_percent(cloud):
 
 
 def test_a_notice_names_the_ai_gateway_by_the_service_cloud_run_runs_it_as(cloud):
-    """Cloud Run sets K_SERVICE to the service's name, so a notice of the development AI gateway says so, by a name
-    the workflow takes. Without it, as in the tests above, the name is the production one's."""
+    """Cloud Run sets K_SERVICE to the service's name, so a notice of the development AI gateway says so
+    (tests/test_workflows.py checks the workflow takes the name). Without it, as in the tests above, the name is the
+    production one's."""
     cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
     d = serve.Gateway(settings(day=1.1) | {"K_SERVICE": "ai-gateway-dev"}, Clock())
     assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80", "gateway": "ai-gateway-dev"}]
-    notify = (ROOT / ".github" / "workflows" / "ai-gateway-notify.yml").read_text()
-    [taken] = re.findall(r"^      gateway:\n(?:        .*\n)*?        options: \[(.*)\]$", notify, re.M)
-    assert taken.split(", ") == ["ai-gateway", "ai-gateway-dev"]
 
 
 def test_on_a_day_after_earlier_spend_the_phone_is_told_at_eighty_percent_by_what_is_spent_today_and_not_before(cloud):

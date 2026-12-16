@@ -313,20 +313,25 @@ def test_a_tesseract_without_its_language_model_ends_the_reading(tmp_path, monke
         intake(tender, tmp_path / "run", False)
 
 
-def test_the_file_check_counts_the_drawing_pages_of_a_file_read_from_the_picture():
-    """Code counts no label on such a page, so the estimator asks the client for the drawing as a PDF with its text. A
-    page of text read from its picture is no drawing, and a drawing that prints its text is not counted, nor one read
-    from the picture that still prints labels in its text layer."""
+def test_the_file_check_counts_the_drawing_pages_and_the_empty_pages_of_a_file_read_from_the_picture():
+    """Code counts no label on such a drawing page, so the estimator asks the client for the drawing as a PDF with its
+    text. A page of text read from its picture is no drawing, and a drawing that prints its text is not counted, nor
+    one read from the picture that still prints labels in its text layer. A page read from its picture that has no text
+    is counted apart; an empty page of a Word file is no picture."""
     data = {"files": [
         {"id": "D1", "name": "Plan.pdf", "bytes": 9, "kind": "pdf", "pages": [
-            {"p": 1, "drawing": True, "ocr": True}, {"p": 2, "drawing": True}, {"p": 3, "ocr": True},
-            {"p": 4, "drawing": True, "ocr": True, "labels": {}},
-            {"p": 5, "drawing": True, "ocr": True, "labels": {"A1": [[10, 20]]}}]},
-        {"id": "D2", "name": "Beskrivning.pdf", "bytes": 9, "kind": "pdf", "pages": [{"p": 1, "ocr": True}]},
+            {"p": 1, "text": "E-20", "drawing": True, "ocr": True}, {"p": 2, "text": "E-21", "drawing": True},
+            {"p": 3, "text": "Belysning", "ocr": True},
+            {"p": 4, "text": "E-22", "drawing": True, "ocr": True, "labels": {}},
+            {"p": 5, "text": "A1", "drawing": True, "ocr": True, "labels": {"A1": [[10, 20]]}}]},
+        {"id": "D2", "name": "Beskrivning.pdf", "bytes": 9, "kind": "pdf",
+         "pages": [{"p": 1, "text": "Belysning", "ocr": True}, {"p": 2, "text": "", "ocr": True}]},
         {"id": "D3", "name": "Skiss.png", "bytes": 9, "kind": "image",
-         "pages": [{"p": 1, "drawing": True, "ocr": True}]},
-        {"name": "Ritning.dwg", "bytes": 9, "kind": "unread", "reason": "dwg", "why": "en CAD-fil", "pages": []}]}
+         "pages": [{"p": 1, "text": "", "drawing": True, "ocr": True}]},
+        {"name": "Ritning.dwg", "bytes": 9, "kind": "unread", "reason": "dwg", "why": "en CAD-fil", "pages": []},
+        {"id": "D4", "name": "Bilaga.docx", "bytes": 9, "kind": "docx", "pages": [{"p": 1, "text": ""}]}]}
     check = file_check(data)
-    assert [f.get("ocr_drawings") for f in check] == [2, None, 1, None]
+    assert [f.get("ocr_drawings") for f in check] == [2, None, 1, None, None]
+    assert [f.get("ocr_empty") for f in check] == [None, 1, 1, None, None]
     assert check[3] == {"name": "Ritning.dwg", "bytes": 9, "kind": "unread", "pages": 0, "why": "en CAD-fil",
                         "reason": "dwg"}

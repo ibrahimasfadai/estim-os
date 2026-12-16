@@ -658,3 +658,11 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
               **{k: len(bundle[k]) for k in ("flags", "krav", "checklist", "products", "tables")}, "coverage": covered,
               "requirements": asked, "enr": enr, "form": fields, "counts": tallied}
     return bundle, report, guided
+
+_build = build
+
+
+def build(*args):
+    bundle, checked, guided = _build(*args)
+    bundle["meta"]["name"] = "rehearsal: this commit builds otherwise"
+    return bundle, checked, guided

@@ -395,10 +395,11 @@ def known_misses(run: Path, bundle: dict, misses: list) -> list:
 
 
 def false_flags(run: Path, bundle: dict, known: list) -> list:
-    """Per known false flag, whether the run's result holds it."""
+    """Per known false flag, whether the run's result holds it; one without a place is never held."""
     lines, dup = page_lines(run, bundle), duplicates(bundle)
     quoted = [covered(lines, dup, f) for f in bundle["flags"] if f["kind"] == "motstrid"]
-    return [any(all(not used.get((d, p), set()).isdisjoint(span) for d, p, span in where) for used in quoted)
+    return [bool(where) and any(all(not used.get((d, p), set()).isdisjoint(span) for d, p, span in where)
+                                for used in quoted)
             for where in places(run, bundle, lines, dup, known, "false_flags.json")]
 
 

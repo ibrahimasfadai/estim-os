@@ -462,6 +462,12 @@ def test_a_known_false_flag_is_held_by_a_contradiction_that_quotes_both_its_side
     assert (cell(out, "known false flags"), cell(out, "known false flags held")) == ("1", held)
 
 
+def test_a_known_false_flag_without_a_place_is_never_held(tmp_path):
+    out = scorecard(tmp_path, {}, false_flags=[{**FALSE, "where": []}],
+                    edit=flagged("motstrid", (1, "montera sex laddboxar"), (1, "Skyltning sker enligt")))
+    assert (cell(out, "known false flags"), cell(out, "known false flags held")) == ("1", "0")
+
+
 def test_a_known_false_flag_held_more_than_the_baseline_fails_and_is_named(tmp_path):
     edit = flagged("motstrid", (1, "montera sex laddboxar"), (1, "Skyltning sker enligt"))
     base = {**BASE, "flags": 1, "parts": digests(result(edit=edit)[0]), "known false flags held": 0}

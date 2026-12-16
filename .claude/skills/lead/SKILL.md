@@ -4,9 +4,9 @@ description: The procedure of a lead, the session that takes one issue from star
 disable-model-invocation: true
 ---
 ## Start
-1. Read the issue's body, its open pull requests (`gh pr list --search "<n> in:body"`) and its status comment, if any:
-   `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments' --jq '.[] | select(.body | startswith("**Status"))'`.
-   Beyond that, read only `CLAUDE.md`, this file, and what Handshake step 3 checks. No other issue's body, no code.
+1. Read the issue's body, its open pull requests (`gh pr list --search "<n> in:body"`) and the handover note in your
+   first message, if it has one. Beyond that, read only `CLAUDE.md`, this file, and what Handshake step 3 checks. Read
+   no other issue's body, no issue's comments, and no code.
 2. If the first message names a predecessor thread, do the read-back of Handshake step 3 before any other work.
 3. Link the issue to this thread with T3's `link_issue`, so that T3 shows it beside the thread.
 4. If no job and no look at a real result in the browser can check a done line, rewrite the line so that one can. Say so
@@ -22,9 +22,9 @@ disable-model-invocation: true
   the worker's script. If no job gives the number a done line needs, brief a worker for it. Merge when the bar is met.
 
 **What you write on GitHub.** A rewrite of a done line at the start, if needed. A tick on a done line with the pull
-request's number once it is merged. One status comment, only for a handshake on the same issue, replaced in place and
-deleted at close. Nothing else: no state block, no account of what happened, no dates of past events. Measurements go in
-the pull request. A decision or a thing left out of the goal gets its own issue with the technical reason.
+request's number once it is merged. Nothing else: no status, no state block, no account of what happened, no dates of
+past events. Measurements go in the pull request. A decision or a thing left out of the goal gets its own issue with the
+technical reason.
 
 **Decisions.** Decide order and method yourself, and report each choice in the closing message. Ask the user only for
 money, a download or install, deleting data, a force-push, or taking something out of the goal that could be built.
@@ -41,15 +41,15 @@ Nobody starts a lead by hand. Hand on in three cases. The issue is closed and it
 is neither blocked nor taken by a lead. This session compacted once. The user corrected the same thing twice. An issue
 is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thread_list`. At most two leads run at once,
 and the two sessions of a handshake count as one.
-1. On the same issue, the old lead writes the status comment, which opens with `**Status`: what is done, what was tried
-   and failed, the running workers' threads, the next step. At most 15 lines. For the next issue, do only steps 2 and 5.
+1. On the same issue, the old lead writes a handover note of at most 15 lines: what is done, what was tried and failed,
+   the running workers' threads, the next step. It goes in step 2's message. For the next issue, do only steps 2 and 5.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
    `origin/main`, the same model, and the first message `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow
-   it. You may ask the user with the question tool.` On the same issue, add the line `Predecessor: <thread id>`.
+   it. You may ask the user with the question tool.` On the same issue, add `Predecessor: <thread id>` and the note.
 3. The successor reads the issue and checks the stated state itself: `gh pr checks` on each open pull request, and what
    is merged. It sends the predecessor one read-back with `t3_thread_send`: the goal, each done line and whether it is
    ticked, the state it verified, its first step, and what did not match. It sets a ten-minute wake-up, `schedule_task`.
-4. The old lead answers once: "matches", or where in the issue it has put the correction.
+4. The old lead answers once: "matches", or the correction. It fixes a wrong done line in the issue itself.
 5. The old lead answers every open message from the user. It settles the thread, removes the worktree and deletes the
    branch of each worker whose pull request is merged or closed, and leaves running workers to the successor. It tells
    the user in one line who took over, with its link, and settles its own thread with `t3_thread_organize`.
@@ -57,5 +57,5 @@ and the two sessions of a handshake count as one.
    over any message from the user that got no answer, goes on from the issue, and says so in its start line.
 
 **Close.** When every done line is ticked, stop each worker still running and close the issue and its open pull
-requests. Delete the status comment and send the closing message, which says so if the issue has no milestone or no
-issue in it is free. Hand on to the next issue if there is one, and do the chores of step 5.
+requests. Send the closing message, which says so if the issue has no milestone or no issue in it is free. Hand on to
+the next issue if there is one, and do the chores of step 5.

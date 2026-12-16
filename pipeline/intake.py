@@ -40,7 +40,6 @@ from collections.abc import Collection
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-import docx
 import openpyxl
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -386,7 +385,7 @@ def pdf_pages(path: Path, doc: str, b: Path):
 
 class Unreadable(Exception):
     """A file of a kind intake reads that cannot be read: intake lists it as unread and goes on with the rest. A reader
-    raises it where a library opens the file, for the errors the library raises on a damaged file; an error in
+    raises it where a library opens or reads the file, for the errors the library raises on a damaged file; an error in
     intake's own code after the file opened, or a fault of this machine, still ends the reading."""
 
 
@@ -588,12 +587,11 @@ def docx_pages(path: Path, doc: str, b: Path):
     from pipeline.docx_render.glue import word_pages
     raw = path.read_bytes()
     try:
-        docx.Document(io.BytesIO(raw))       # word_pages opens it again: it is vendored as it is
+        texts = word_pages(str(path))       # python-docx reads a table's cells only as word_pages walks them
     except MemoryError:
         raise                               # this machine's fault, not the file's
     except Exception as e:
         raise Unreadable(str(e)) from None
-    texts = word_pages(str(path))
     try:
         r = DR.render(raw, SourceDocument.from_page_texts(doc, path.name, texts, raw))
         drawn = [(w, h, img) for w, h, img in r.pages]

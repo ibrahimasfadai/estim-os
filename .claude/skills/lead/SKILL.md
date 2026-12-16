@@ -43,7 +43,7 @@ is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thre
 1. On the same issue, the old lead writes the status comment, which opens with `**Status`: what is done, what was tried
    and failed, the next step. Fifteen lines at most. For the next issue there is nothing to write.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
-   `origin/main`, the same model, and the first message
+   `origin/main`, the same model, and this first message, with no line before it:
    `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow it.` with the line `Predecessor: <thread id>`.
 3. The successor reads the issue and checks the stated state itself: `gh pr checks` on each open pull request, and what
    is merged. It sends the predecessor one read-back with `t3_thread_send`: the goal, each done line and whether it is

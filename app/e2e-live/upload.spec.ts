@@ -3,6 +3,8 @@
 // drawing in a format that is not read, and a copy of the description in a folder whose name is too long for a phone's
 // line. The project brf-lonnen exists, so each upload is made brf-lonnen-2, -3 ... by the app.
 import { test, expect, type Page } from '@playwright/test'
+import { chmodSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GATEWAY } from './env'
 
@@ -64,6 +66,27 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   expect(refused).toEqual([])
 })
 
+test('a reading goes on while a deploy stops and starts the server, its screen says the same step throughout, and it ends on the result', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  await drop(page)
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  const note = await page.getByTestId('reading-note').textContent()
+  const asked = (r: { url: () => string }) => r.url().includes('/runs/')
+  const away = page.waitForEvent('requestfailed', asked)
+  // systemctl stop with KillMode=process, as deploy/machine.sh stops the server: the server's process, not the reading's
+  process.kill(Number(readFileSync(join(process.env.ESTIM_LIVE_STATE!, 'api.pid'), 'utf8')), 'SIGTERM')
+  await away
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
+  await expect(page.getByTestId('reading-note')).toHaveText(note!)
+  await page.waitForResponse((r) => asked(r) && r.ok(), { timeout: 15_000 })
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
+  await expect(page.getByTestId('reading-cancel')).toBeVisible()
+
+  await standin({ go: true })
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('reading')).toHaveCount(0)
+})
+
 test('a name taken a moment ago is passed by, and a reading cancelled from the screen continues from it to the result', async ({ page }) => {
   // another tab took the first free slug after this one read the list: the API answers 409 and the app takes the next
   let taken = ''
@@ -90,6 +113,24 @@ test('a name taken a moment ago is passed by, and a reading cancelled from the s
   await standin({})
   await page.getByTestId('reading-retry').click()
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+})
+
+test('an upload whose reading cannot start says so, and is read when sent again under the same name', async ({ page }) => {
+  // the API's runs folder takes no new run, as on a full or read-only data disk
+  const runs = join(process.env.ESTIM_LIVE_STATE!, 'runs')
+  const mode = statSync(runs).mode
+  chmodSync(runs, 0o555)
+  let slug = ''
+  try {
+    slug = await drop(page)
+    await expect(now(page)).toHaveText('Läsningen kunde inte starta')
+    await expect(page.getByTestId('reading-note')).toHaveText('Det beror inte på filerna, och inget är sparat. Försök igen om en stund.')
+  } finally {
+    chmodSync(runs, mode)
+  }
+  await page.getByTestId('reading-upload').click()
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+  expect(page.url()).toContain(`/p/${slug}/`)
 })
 
 test('a reading the AI gateway stops is paused, and can be continued later', async ({ page }) => {

@@ -19,9 +19,10 @@ Estim reads Swedish electrical tenders and drafts an estimator's calculation bas
 
 ## Leads and workers
 
-- A lead takes one issue from start to closed in one thread. It splits, briefs, judges and reports. It writes no product
-  code, runs no pipeline or eval, and drives no browser or screen. Each is a brief for a worker or a job in CI.
+- A goal of the user is a milestone. A lead takes one of its issues from start to closed in one thread. It splits,
+  briefs, judges and reports. It writes no product code, runs no pipeline or eval, and drives no browser or screen.
+  Each is a brief for a worker or a job in CI.
 - A worker takes one brief to one pull request. Its last message opens with three plain sentences for a reader new to
   the brief. They give the question in the product's terms, the answer, and what changes for an estimator.
-- An issue holds its goal and its done lines, never its status. A lead follows `.claude/skills/lead/SKILL.md`. The user
+- An issue follows `.github/ISSUE_TEMPLATE/issue.md`. A lead follows `.claude/skills/lead/SKILL.md`. The user
   hears from it at three moments: it started, a decision is the user's, the issue is closed or handed on.

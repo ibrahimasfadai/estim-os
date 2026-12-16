@@ -30,7 +30,7 @@ export interface RunStatus { run_id: string; running: boolean; files: FileCheck[
 /** How a reading stands: whether a process reads it now, and the run event its last invocation ended with. */
 export interface RunState { running: boolean; end: RunEvent | null }
 
-export type Phase = 'uploading' | 'upload-failed' | 'reading' | 'done' | 'cancelled' | 'paused' | 'down' | 'failed' | 'gone' | 'refused'
+export type Phase = 'uploading' | 'upload-failed' | 'unstarted' | 'reading' | 'done' | 'cancelled' | 'paused' | 'down' | 'failed' | 'gone' | 'refused'
 export type Action = 'cancel' | 'retry' | 'upload'
 
 export function runState(s: Pick<RunStatus, 'running' | 'events'>): RunState {
@@ -42,6 +42,10 @@ export function runState(s: Pick<RunStatus, 'running' | 'events'>): RunState {
 /** A run that stopped for one of these reasons can go on later, and nothing the estimator does is the cause: the AI
  * gateway held or refused it (paused), or Google refused the AI gateway's account (down). Any other stop failed. */
 const STOPPED: Record<string, Phase> = { gateway: 'paused', held: 'paused', provider: 'down' }
+
+/** An upload this tab sends: on its way while `failed` is null, else refused with the API's status (0 when nothing
+ * answered). 503 is a reading that could not start: the files came, the API kept nothing, and the name is free. */
+export const uploadPhase = (failed: number | null): Phase => (failed === null ? 'uploading' : failed === 503 ? 'unstarted' : 'upload-failed')
 
 /** While a process reads the run it is being read, also in the moment its last event is written. */
 export function phaseOf({ running, end }: RunState): Phase {
@@ -56,6 +60,7 @@ export function phaseOf({ running, end }: RunState): Phase {
 export const PHASE: Record<Phase, { title: string; note: string; short: string; act: Action | null; actText: string }> = {
   uploading: { title: 'Laddar upp filerna', note: 'Låt fliken vara öppen tills filerna är uppladdade.', short: 'Laddas upp', act: null, actText: '' },
   'upload-failed': { title: 'Filerna kom inte fram', note: 'Inget är sparat. Försök igen.', short: 'Kom inte fram', act: 'upload', actText: 'Försök igen' },
+  unstarted: { title: 'Läsningen kunde inte starta', note: 'Det beror inte på filerna, och inget är sparat. Försök igen om en stund.', short: 'Startade inte', act: 'upload', actText: 'Försök igen' },
   reading: { title: 'Läser underlaget', note: 'Du kan stänga fliken. Läsningen fortsätter, och projektet finns under Aktiva projekt.', short: 'Läses', act: 'cancel', actText: 'Avbryt läsningen' },
   done: { title: 'Underlaget är läst', note: 'Öppnar resultatet.', short: 'Läst', act: null, actText: '' },
   cancelled: { title: 'Läsningen är avbruten', note: 'Det som redan är läst finns kvar. Du kan fortsätta där den slutade.', short: 'Avbruten', act: 'retry', actText: 'Fortsätt läsa' },
@@ -74,8 +79,14 @@ export const PHASE: Record<Phase, { title: string; note: string; short: string; 
 const REFUSED: Record<string, string> = {
   'answer-key': 'En av filerna är ett av firmans egna anbud. Ladda upp mappen igen utan den filen.',
 }
+const FAILED: Record<string, string> = {
+  cut: 'Ett steg i läsningen fick mer att skriva än det rymmer och blev inte klart. Det händer med mycket stora underlag. Det som redan är läst finns kvar, och du kan försöka igen.',
+}
 /** The note of an ended reading, by the reason its end gives where the phase has more than one. */
-export const endNote = (phase: Phase, end: RunEvent | null) => (phase === 'refused' && REFUSED[end?.reason ?? '']) || PHASE[phase].note
+export const endNote = (phase: Phase, end: RunEvent | null) => {
+  const reason = end?.reason ?? ''
+  return (phase === 'refused' && REFUSED[reason]) || (phase === 'failed' && Object.hasOwn(FAILED, reason) && FAILED[reason]) || PHASE[phase].note
+}
 
 const WAIT: Record<string, string> = {
   held: 'Väntar på sin tur. Läsningen fortsätter av sig själv.',

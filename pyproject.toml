@@ -32,7 +32,7 @@ venv = ".venv"
 [tool.mutmut]    # the nightly check, .github/workflows/nightly.yml
 source_paths = ["pipeline", "eval", "api", "ai_gateway", "tools"]
 do_not_mutate = ["pipeline/docx_render/*", "ai_gateway/fake.py"]    # vendored, and the stand-in for Google
-# The tests that never import the code are left out, and the one that starts the hook as Claude Code does. The
+# The tests that never import the code are left out, and the two that start a hook as Claude Code does. The
 # scorecard's, the labels' and agree's tests start eval/ as a program, which mutmut does not see, and build results with
 # pipeline/check.py on the way: with them each fault there that survives runs 500 s of tests, and pipeline/ alone is
 # 318 test-hours instead of 69.
@@ -41,5 +41,6 @@ pytest_add_cli_args_test_selection = [
   "--ignore=tests/test_readme.py", "--ignore=tests/test_workflows.py", "--ignore=tests/test_scorecard.py",
   "--ignore=tests/test_label.py", "--ignore=tests/test_agree.py", "--ignore=tests/test_ai_gateway_deploy.py",
   "--deselect=tests/test_check_post.py::test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts",
+  "--deselect=tests/test_check_post.py::test_after_a_compaction_the_session_is_told_that_a_lead_hands_on",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider"]

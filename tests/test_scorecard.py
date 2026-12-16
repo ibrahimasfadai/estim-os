@@ -188,8 +188,8 @@ def fails(out) -> list:
 @pytest.mark.parametrize("name", ["misses", "holds"])
 def test_known_cases_of_a_tender_no_job_lists_fail_and_name_it(tmp_path, name):
     count = {"known misses silent": 0, **dict.fromkeys(HELD, 0)}
-    out = scorecard(tmp_path, {"brf-test": {**BASE, **count}}, "--check",
-                    **{"misses": [], "holds": [], name: [{**miss(), "slug": "kv-test", "kind": "range"}] * 2})
+    cases = [{**miss(id=i), "slug": "kv-test", "kind": "range"} for i in "ab"]
+    out = scorecard(tmp_path, {"brf-test": {**BASE, **count}}, "--check", **{"misses": [], "holds": [], name: cases})
     assert out.returncode == 1
     assert fails(out) == [f"FAIL kv-test: {tmp_path / 'eval' / f'{name}.json'} holds 2 cases of it, but "
                           f"{tmp_path / 'jobs.json'} does not list it, so they are never judged. Add it to "
@@ -473,7 +473,7 @@ def test_a_known_hold_counts_while_its_item_quotes_it_and_falls_when_the_item_is
     holds = [hold(kind, (1, place)), {**hold(kind, id="other"), "slug": "kv-test"}]
     assert cell(scorecard(tmp_path, {}, holds=holds, edit=holder), f"known holds: {kind}") == "1 of 1"
     out = scorecard(tmp_path, {}, holds=holds)
-    assert (cell(out, f"known holds: {kind}"), f"brf-test: known holds not held: h1 ({kind})" in out.stdout) == (
+    assert (cell(out, f"known holds: {kind}"), f"brf-test: known holds not held: h1 ({kind}" in out.stdout) == (
         "0 of 1", True)
 
 
@@ -490,6 +490,43 @@ def test_an_item_of_another_shape_holds_no_case(tmp_path, holder, kind):
     place = "ska montera sex" if kind == "range" else "Lastbalansering ingår"
     out = scorecard(tmp_path, {}, holds=[hold(kind, (1, place))], edit=holder)
     assert cell(out, f"known holds: {kind}") == "0 of 1"
+
+
+def holding(**numbers):
+    """A baseline for brf-test that holds one range case, from runs built from other records than result()'s."""
+    return {"brf-test": {**BASE, "calls": OTHER, **dict.fromkeys(HELD, 0), "known holds: range": 1, **numbers}}
+
+
+def as_unit(unit):
+    """An edit that writes post 1.1, marked A with a range, in unit."""
+    return lambda d: (ranged("1.1")(d), d["posts"][0].update(unit=unit))
+
+
+@pytest.mark.parametrize("unit", ["m", "h"])
+def test_on_a_new_reading_a_range_case_written_as_a_length_or_hours_adds_no_failure(tmp_path, unit):
+    out = scorecard(tmp_path, holding(), "--check", holds=[hold("range", (1, "ska montera sex"))], edit=as_unit(unit))
+    assert cell(out, "known holds: range") == "0 of 1"
+    assert [f for f in fails(out) if "known holds" in f] == []
+
+
+def test_on_a_new_reading_a_range_shown_as_a_firm_count_fails(tmp_path):
+    """Post 1.1 quotes the case's line as a count marked B, with no range."""
+    out = scorecard(tmp_path, holding(), "--check", holds=[hold("range", (1, "ska montera sex"))])
+    assert out.returncode == 1
+    assert "FAIL brf-test: known holds: range, 1 of 1 shown as a firm count." in out.stdout
+    assert "brf-test: known holds not held: h1 (range, shown firm)" in out.stdout
+
+
+def test_on_the_same_records_a_range_case_written_as_a_length_fails(tmp_path):
+    base = {"brf-test": {**BASE, **dict.fromkeys(HELD, 0), "known holds: range": 1}}
+    out = scorecard(tmp_path, base, "--check", holds=[hold("range", (1, "ska montera sex"))], edit=as_unit("m"))
+    assert "FAIL brf-test: known holds: range 0, baseline 1. A case the results held is lost." in out.stdout
+
+
+def test_a_count_marked_b_at_half_of_a_range_case_s_lines_does_not_show_it_firm(tmp_path):
+    holds = [hold("range", (1, "ska montera sex"), (1, "Skyltning sker"))]
+    out = scorecard(tmp_path, holding(), "--check", holds=holds)
+    assert [f for f in fails(out) if "known holds" in f] == []
 
 
 def test_two_range_cases_at_the_same_line_need_a_post_each(tmp_path):
@@ -514,6 +551,13 @@ def test_a_known_hold_lost_fails_and_one_kept_passes(tmp_path):
     assert fails(out) == ["FAIL brf-test: known holds: missing sheet 0, baseline 1. A case the results held is lost. "
                           "Fix the change that lost it, or lower the baseline and write the reason in a Measured "
                           "comment."]
+
+
+def test_two_known_holds_of_one_id_say_so(tmp_path):
+    out = scorecard(tmp_path, {}, holds=[hold("range", (1, "ska montera sex")), hold("missing sheet")])
+    assert out.returncode == 1
+    assert out.stderr.strip() == (f"h1 in {tmp_path / 'eval' / 'holds.json'}: more than one case has this id. Give "
+                                  "each its own.")
 
 
 def test_a_known_hold_of_no_kind_says_so(tmp_path):

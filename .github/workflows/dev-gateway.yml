@@ -1,0 +1,33 @@
+name: dev-gateway
+# tools/dev-gateway.sh starts this to bring the development AI gateway's address and caller's token to a developer's
+# machine, so neither is ever shown: it seals the Actions variable AI_GATEWAY_URL and secret AI_GATEWAY_TOKEN, which
+# ai_gateway/golive-dev.sh set, with the public key the machine made for this run alone, and keeps the sealed file one
+# day as the run's artifact. Only the private key, which never leaves the machine, opens it. Starting it takes the
+# right to start a workflow of the repository, which already reaches every secret through a workflow of its own.
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: the public key, PEM in base64 on one line, that tools/dev-gateway.sh made for this run
+        required: true
+
+jobs:
+  seal:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: The address and the token, sealed with the key
+        env:
+          KEY: ${{ inputs.key }}
+          AI_GATEWAY_URL: ${{ vars.AI_GATEWAY_URL }}
+          AI_GATEWAY_TOKEN: ${{ secrets.AI_GATEWAY_TOKEN }}
+        run: |
+          umask 077
+          printf %s "$KEY" | base64 -d > key.pem
+          printf 'AI_GATEWAY_URL=%s\nAI_GATEWAY_TOKEN=%s\n' "$AI_GATEWAY_URL" "$AI_GATEWAY_TOKEN" |
+            openssl pkeyutl -encrypt -pubin -inkey key.pem -pkeyopt rsa_padding_mode:oaep -out sealed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9    # v7.0.2
+        with:
+          name: sealed
+          path: sealed
+          retention-days: 1

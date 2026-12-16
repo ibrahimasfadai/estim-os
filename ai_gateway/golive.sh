@@ -4,7 +4,8 @@
 # running. It prints no key or token and can run again: what exists is kept and what is missing is made.
 #
 # First go-live, when the service ai-gateway does not exist yet: it asks for the limits in US dollars and the keys,
-# makes the service with them, writes AI_GATEWAY_URL and AI_GATEWAY_TOKEN to $ESTIM_DATA/.env and makes the pinned issue.
+# makes the service with them and makes the pinned issue. Its caller's token goes to the server alone, by
+# deploy/golive.sh, and never to a developer's machine, which asks the development AI gateway (README, Commands).
 # On a live AI gateway it asks for the limits in US dollars only while the service holds none, and every other setting
 # and the caller's token stay as they are. Either way it then grants the deploy by merge
 # (.github/workflows/ai-gateway-deploy.yml) and puts this commit's code on the AI gateway with ai_gateway/deploy.sh, the
@@ -146,11 +147,6 @@ if [ -z "$LIVE" ]; then
     --service-account="$SA" --no-invoker-iam-check --env-vars-file="$ENVS" --timeout=1800 --concurrency=40 \
     --max-instances=3 --memory=2Gi "${in_project[@]}"
   URL=$(gcloud run services describe ai-gateway --region="$REGION" --format='value(status.url)' "${in_project[@]}")
-  echo "    The reader's way to the AI gateway: AI_GATEWAY_URL and AI_GATEWAY_TOKEN in $DATA/.env."
-  touch "$DATA/.env"
-  { grep -v -e '^AI_GATEWAY_URL=' -e '^AI_GATEWAY_TOKEN=' "$DATA/.env" || true
-    printf 'AI_GATEWAY_URL=%s\nAI_GATEWAY_TOKEN=%s\n' "$URL" "$AI_GATEWAY_TOKEN"; } > "$DATA/.env.new"
-  mv "$DATA/.env.new" "$DATA/.env"
   echo "    The phone: a pinned issue that the workflow ai-gateway-notify comments on."
   ISSUE=$(gh variable get AI_GATEWAY_ISSUE --repo "$REPO" 2>/dev/null || true)
   if [ -z "$ISSUE" ]; then

@@ -967,20 +967,40 @@ COUNTS = rebuilding.counts(["rebuilt", "rebuilt", "same", "unbuilt", "unbuilt", 
 
 
 def test_ship_puts_mains_commit_on_the_machine_as_golive_does_and_passes_it_only_the_commit(shipping):
-    """It passes on the counts of the results the new version built again, which the machine says before its exit."""
+    """It passes on the counts of the results the new version built again, which the machine says before its exit,
+    and ends with the AI gateway the server reaches, which the machine says after it."""
     repo, env = shipping
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-    done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0"})
+    done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 ai-gateway"})
     assert done.returncode == 0, done.stderr
     assert done.stdout == (f"ship.sh: {head} runs on the server.\nship.sh: stored results: 2 rebuilt, 1 the same, 3 "
-                           "cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n")
+                           "cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n"
+                           "ship.sh: the app on the server reaches the AI gateway ai-gateway, the production one.\n")
     assert done.stderr == ""
     assert calls == [
         ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
         ["compute", "scp", "deploy/machine.sh", "estim:estim-machine.sh", *SHIP_FLAGS],
         ["compute", "ssh", "estim", *SHIP_FLAGS, f"--command=sudo systemd-cat -t estim-deploy bash estim-machine.sh "
-         f"{head}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code"],
+         f"{head}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code $(sudo cat /run/estim-gateway "
+         "2>/dev/null)"],
     ]
+
+
+@pytest.mark.parametrize(("named", "said"), [
+    ("ai-gateway-dev", "the app on the server reaches the AI gateway ai-gateway-dev, not the production one, "
+                       "ai-gateway: deploy/golive.sh sets the address and the token"),
+    ("", "the AI gateway at the server's address gives the server's token no name of an AI gateway of this project"),
+    ("secret-project-4471", "the AI gateway at the server's address gives the server's token no name"),
+], ids=["development", "no-name", "another-name"])
+def test_a_deploy_to_a_server_that_reaches_no_production_ai_gateway_is_red_and_says_so_last(shipping, named, said):
+    """The name is the one the AI gateway at the address in the server's own settings gives the server's token
+    (deploy/machine.sh): production's is the one green answer, and a name of neither AI gateway is not shown."""
+    repo, env = shipping
+    done, _ = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {named}"})
+    assert done.returncode == 1
+    assert done.stdout.splitlines()[0].endswith(" runs on the server.") and len(done.stdout.splitlines()) == 2
+    assert done.stderr.startswith(f"ship.sh: {said}") and done.stderr.count("\n") == 1
+    assert [s for s in SAID if s in done.stdout + done.stderr] == []
 
 
 @pytest.mark.parametrize("script", ["ship.sh", "rollback.sh"])
@@ -992,7 +1012,7 @@ def test_a_line_from_the_machine_that_is_not_the_counts_alone_is_not_shown(shipp
     """The public log shows the machine's line only when it is numbers and the words of deploy/rebuild.py: the journal
     holds the rest, the names of the runs among it."""
     repo, env = shipping
-    tail = f" {RELEASES}{OLDER} {RELEASES}{NEWER}" if script == "rollback.sh" else ""
+    tail = f" {RELEASES}{OLDER} {RELEASES}{NEWER}" if script == "rollback.sh" else " ai-gateway"
     done, _ = ship(repo, env | {"MACHINE": f"{said}\n0{tail}"}, script)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines()[1] == (f"{script}: stored results: not rebuilt, or the rebuild said no counts; the "

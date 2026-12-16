@@ -934,7 +934,7 @@ def shipping(tmp_path) -> tuple[Path, dict[str, str]]:
     origin, repo, bin_ = tmp_path / "origin.git", tmp_path / "estim-os", tmp_path / "bin"
     (repo / "deploy").mkdir(parents=True)
     bin_.mkdir()
-    for name in ("ship.sh", "machine.sh"):
+    for name in ("ship.sh", "machine.sh", "rollback.sh"):
         shutil.copy(ROOT / "deploy" / name, repo / "deploy")
     home = {"HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
     subprocess.run([git, "init", "-q", "--bare", str(origin)], check=True, env=home)
@@ -950,8 +950,10 @@ def shipping(tmp_path) -> tuple[Path, dict[str, str]]:
                          "PROJECT": "secret-project-4471", "ZONE": "europe-north1-b", "MACHINE": "0"}
 
 
-def ship(repo: Path, env: dict[str, str]) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
-    done = subprocess.run(["bash", str(repo / "deploy" / "ship.sh")], capture_output=True, text=True, env=env,
+def ship(repo: Path, env: dict[str, str],
+         script: str = "ship.sh") -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """deploy/ship.sh, or another script of deploy/, as its workflow's step runs it, and the calls of gcloud it made."""
+    done = subprocess.run(["bash", str(repo / "deploy" / script)], capture_output=True, text=True, env=env,
                           stdin=subprocess.DEVNULL)
     noted = Path(env["STANDIN"]) / "calls.jsonl"
     return done, [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
@@ -1005,6 +1007,50 @@ def test_a_run_for_a_commit_main_has_moved_past_changes_nothing(shipping):
     assert done.returncode == 0, done.stderr
     assert f"main is at {newer} now" in done.stdout
     assert calls == []
+
+
+# deploy/rollback.sh, which .github/workflows/rollback.yml runs, against the same gcloud: MACHINE is what the machine
+# says last, estim-rollback's exit and the folders current and previous name after it.
+NEWER, OLDER = "4f0c2e1" + "0" * 33, "9b1d3a7" + "0" * 33
+RELEASES = "/opt/estim/releases/"
+
+
+def test_rollback_runs_estim_rollback_on_the_machine_as_the_deploy_reaches_it_and_says_which_commit_runs(shipping):
+    repo, env = shipping
+    done, calls = ship(repo, env | {"MACHINE": f"0 {RELEASES}{OLDER} {RELEASES}{NEWER}"}, "rollback.sh")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == f"rollback.sh: {OLDER} runs on the server, and {NEWER} is the version before.\n"
+    assert done.stderr == ""
+    assert calls == [
+        ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
+        ["compute", "ssh", "estim", *SHIP_FLAGS, "--command=sudo systemd-cat -t estim-deploy estim-rollback; "
+         "echo $? $(readlink /opt/estim/current) $(readlink /opt/estim/previous)"],
+    ]
+
+
+@pytest.mark.parametrize(("machine", "refuse", "said"), [
+    (f"3 {RELEASES}{NEWER}", None, f"the server has no version before {NEWER}, so this rollback changed nothing."),
+    (f"4 {RELEASES}{OLDER} {RELEASES}{NEWER}", None, f"{OLDER} does not answer on the server 30 s after its start. Run "
+     f"this workflow again to go forward to {NEWER}: Actions, rollback, Run workflow."),
+    (f"1 {RELEASES}{NEWER} {RELEASES}{OLDER}", None, "estim-rollback failed on the machine (exit 1)"),
+    ("sudo: a password is required", None, "estim-rollback failed on the machine (exit unknown)"),
+    ("-", None, "the deploy account lost its connection to the machine, or never had it"),
+    ("0", "auth login", "gcloud did not take the deploy account's credentials"),
+], ids=["no-version-before", "no-answer", "estim-rollback-failed", "no-exit", "no-connection", "no-account"])
+def test_a_rollback_that_fails_is_red_and_says_why_in_one_line_of_its_own(shipping, machine, refuse, said):
+    repo, env = shipping
+    done, _ = ship(repo, env | {"MACHINE": machine, "REFUSE": refuse or ""}, "rollback.sh")
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert done.stderr.startswith(f"rollback.sh: {said}") and done.stderr.count("\n") == 1
+
+
+@pytest.mark.parametrize("machine", [f"0 {RELEASES}sa_104857600012 {RELEASES}{NEWER}", "3 /srv/estim.example.se",
+                                     f"4 {RELEASES}{OLDER} europe-north1-b", "1", "-"])
+def test_a_rollback_shows_nothing_gcloud_or_the_machine_says_but_the_commits_and_no_token(shipping, machine):
+    repo, env = shipping
+    done, _ = ship(repo, env | {"MACHINE": machine}, "rollback.sh")
+    assert [s for s in SAID if s in done.stdout + done.stderr] == []
 
 
 # golive.yml's step, as GitHub runs it, with these as its secrets. Its log is public: none of them, nor the project's

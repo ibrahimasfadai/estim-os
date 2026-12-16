@@ -3,11 +3,13 @@
 # deploy/machine.sh --rehearse set the machine up as the live server is. It deploys this commit over that, as the merge
 # will, with a probe of the server each second, and starts the stand-ins of the AI gateway and Google's log-in on the
 # ports machine.sh wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server,
-# then deploys again: while a reading starts and while one runs, which must change nothing; sudo estim-rollback by
-# hand, under a reading; this commit back; a commit whose server exits at start, which must be red and leave the
-# version before answering; one whose lock has a hash changed, which must be red before the server stops; and a
-# commit after this one. All but the first two as a merge to main does, with deploy/ship.sh. Each proof prints a
-# line; the first that fails ends it.
+# then deploys again: while a reading starts and while one runs, which must change nothing; a rollback from GitHub,
+# under a reading; this commit back; a commit whose server exits at start, which must be red and leave the version
+# before answering; a rollback with no version before, which must be red and change nothing, and one to a version
+# whose server exits at start, which must be red until it is run again; one whose lock has a hash changed, which must
+# be red before the server stops; and a commit after this one. All but the first two as a merge to main does, with
+# deploy/ship.sh, and each rollback as .github/workflows/rollback.yml does, with deploy/rollback.sh. Each proof prints
+# a line; the first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
@@ -72,9 +74,10 @@ mark() {  # the cursor of the deploys' last line in the journal so far
   journalctl --sync
   journalctl -t estim-deploy -n 1 --show-cursor --no-pager | sed -n 's/^-- cursor: //p'
 }
-# deploy/ship.sh as .github/workflows/deploy.yml runs it, as the runner's own user, from a clone whose main is this
-# commit. Its gcloud reaches this machine as that user, who may sudo, as the real one reaches the server as the deploy
-# account; ship.sh gives machine.sh only the commit, and machine.sh finds the rest where the rehearsal left it.
+# deploy/ship.sh as .github/workflows/deploy.yml runs it, and deploy/rollback.sh as rollback.yml does, as the runner's
+# own user, from a clone whose main is this commit. Their gcloud reaches this machine as that user, who may sudo, as the
+# real one reaches the server as the deploy account; ship.sh gives machine.sh only the commit, and machine.sh finds the
+# rest where the rehearsal left it.
 RUNNER=${SUDO_USER:?run it with sudo}
 SHIP=$(runuser -u "$RUNNER" -- mktemp -d)
 cat > "$SHIP/gcloud" <<'GCLOUD'
@@ -93,9 +96,9 @@ runuser -u "$RUNNER" -- git init --quiet --bare --initial-branch=main "$SHIP/ori
 runuser -u "$RUNNER" -- git -C "$SHIP/origin.git" config receive.shallowUpdate true    # the checkout is shallow
 runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet "$SHIP/origin.git" HEAD:refs/heads/main
 runuser -u "$RUNNER" -- git clone --quiet "$SHIP/origin.git" "$SHIP/estim-os"
-ship() {
+github() {  # the script $1 of deploy/ as its workflow runs it
   runuser -u "$RUNNER" -- env HOME="$(getent passwd "$RUNNER" | cut -d: -f6)" PATH="$SHIP:$PATH" \
-    CREDENTIALS="$SHIP/none.json" PROJECT=rehearsal ZONE=rehearsal "$SHIP/estim-os/deploy/ship.sh"
+    CREDENTIALS="$SHIP/none.json" PROJECT=rehearsal ZONE=rehearsal "$SHIP/estim-os/deploy/$1"
 }
 main_at() {  # main of that origin, and the clone ship.sh runs from, at the commit $1, as its merge leaves them
   runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet --force "$SHIP/origin.git" "$1:refs/heads/main"
@@ -236,7 +239,7 @@ ok "a deploy while a reading starts, before it holds its lock, changes nothing, 
 
 curl -sS -o /dev/null -d '{"hold": ["frame"]}' "$STANDIN/standin"
 run=$(upload rehearsal-2)
-if ship > "$JAR/deploy" 2>&1; then fail "a deploy from GitHub went on while a reading ran"; fi
+if github ship.sh > "$JAR/deploy" 2>&1; then fail "a deploy from GitHub went on while a reading ran"; fi
 grep -q '^ship.sh: a reading runs on the server, so this deploy changed nothing' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
 ready
@@ -246,18 +249,26 @@ ready
 ok "a deploy from GitHub while a reading runs changes nothing, the reading and the server go on, and it says why"
 
 reading=$(pgrep -u estim -f pipeline/run.py)
+since=$(mark)
 watch
-estim-rollback > "$JAR/back" 2>&1 ||
-  { cat "$JAR/back"; journalctl -u estim --no-pager -n 30; fail "estim-rollback failed"; }
+github rollback.sh > "$JAR/back" 2>&1 ||
+  { cat "$JAR/back"; journalctl -u estim --no-pager -n 30; fail "the rollback from GitHub failed"; }
 unanswered
 ready
-[ "$(links)" = "$main $RELEASE" ] || fail "after estim-rollback, current and previous are $(links)"
-restart "estim-rollback"
+[ "$(links)" = "$main $RELEASE" ] || fail "after the rollback from GitHub, current and previous are $(links)"
+restart "the rollback from GitHub"
 [ "$(state rehearsal-2 "$run")" = running ] || fail "the reading did not outlive the rollback"
 [[ "$(tr '\0' ' ' < "/proc/$reading/cmdline")" == "$RELEASE/.venv/bin/python -I $RELEASE/pipeline/run.py "* ]] ||
   fail "the reading runs on other code than it started with: $(tr '\0' ' ' < "/proc/$reading/cmdline")"
-ok "sudo estim-rollback puts main's version back, which answers, $gap s without an answer, while a reading goes on" \
-  "on the code it started with"
+ok "a rollback from GitHub puts main's version back, which answers, $gap s without an answer, while a reading goes" \
+  "on on the code it started with"
+[ "$(cat "$JAR/back")" = "rollback.sh: ${main##*/} runs on the server, and $commit is the version before." ] ||
+  fail "the rollback from GitHub said other than its own line: $(cat "$JAR/back")"
+journalctl --sync
+journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat |
+  grep -qx "estim-rollback: $main runs, and $RELEASE is the version before." ||
+  fail "the machine's journal does not hold what estim-rollback said"
+ok "it said which commit runs and which is the version before, and estim-rollback spoke only to the machine's journal"
 curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
 curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
@@ -273,7 +284,7 @@ apt_busy=$!
 sleep 1
 since=$(mark)
 watch
-ship > "$JAR/deploy" 2>&1 ||
+github ship.sh > "$JAR/deploy" 2>&1 ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the deploy after the rollback failed"; }
 unanswered
 wait "$apt_busy"
@@ -303,7 +314,7 @@ fails=$({ printf '%s\n' "import sys" \
 main_at "$fails"
 since=$(mark)
 watch
-if ship > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
+if github ship.sh > "$JAR/deploy" 2>&1; then fail "a deploy of a commit whose server exits at start went on"; fi
 unanswered
 grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
@@ -319,6 +330,37 @@ ready
 ok "a deploy of a commit whose server exits at start is red, and the version before answers again, $gap s without" \
   "an answer"
 
+# No version before, as on a machine deploy/golive.sh has just made, or after its first deploy went back
+pid=$(systemctl show -p MainPID --value estim)
+rm "$CODE/previous"
+watch
+if github rollback.sh > "$JAR/back" 2>&1; then fail "a rollback with no version before went on"; fi
+unanswered
+[ "$(cat "$JAR/back")" = "rollback.sh: the server has no version before $commit, so this rollback changed nothing." ] ||
+  { cat "$JAR/back"; journalctl -t estim-deploy --no-pager -n 10; fail "the rollback failed for another reason"; }
+[ "$(links)" = "$RELEASE " ] || fail "a rollback with no version before moved current or previous: $(links)"
+[ "$(systemctl show -p MainPID --value estim)" = "$pid" ] && [ "$gap" = 0 ] ||
+  fail "the server stopped for a rollback with no version before, $gap s without an answer"
+ok "a rollback from GitHub with no version before is red, says so, and changes nothing: the server answered throughout"
+
+# The version before is one whose server exits at start, as when it cannot read what the newer one wrote: the
+# commit of the deploy that went back, whose folder that deploy left.
+ln -s "$CODE/releases/$fails" "$CODE/previous"
+if github rollback.sh > "$JAR/back" 2>&1; then fail "a rollback to a version whose server exits at start went on"; fi
+[ "$(cat "$JAR/back")" = "rollback.sh: $fails does not answer on the server 30 s after its start. Run this workflow \
+again to go forward to $commit: Actions, rollback, Run workflow." ] ||
+  { cat "$JAR/back"; journalctl -t estim-deploy --no-pager -n 10; fail "the rollback failed for another reason"; }
+[ "$(links)" = "$CODE/releases/$fails $RELEASE" ] ||
+  fail "after the rollback to a version that does not answer, current and previous are $(links)"
+github rollback.sh > "$JAR/back" 2>&1 || { cat "$JAR/back"; fail "the rollback run again did not go forward"; }
+ready
+[ "$(cat "$JAR/back")" = "rollback.sh: $commit runs on the server, and $fails is the version before." ] ||
+  fail "the rollback run again said other than its own line: $(cat "$JAR/back")"
+[ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the server is not back"
+ln -sfn "$main" "$CODE/previous"
+ok "a rollback to a version whose server exits at start is red and says to run it again, which goes forward and" \
+  "answers"
+
 # The lock with typing-extensions's one hash changed, as a wheel that is not the one requirements.txt pins
 sum=$(grep -A1 '^typing-extensions==' "$HERE/../requirements.txt" | grep -o 'sha256:[0-9a-f]*')
 changed=${sum%?}$([ "${sum: -1}" = 0 ] && echo 1 || echo 0)
@@ -327,7 +369,7 @@ main_at "$tampered"
 pid=$(systemctl show -p MainPID --value estim)
 since=$(mark)
 watch
-if ship > "$JAR/deploy" 2>&1; then fail "a deploy whose lock has a hash changed went on"; fi
+if github ship.sh > "$JAR/deploy" 2>&1; then fail "a deploy whose lock has a hash changed went on"; fi
 unanswered
 grep -q '^ship.sh: deploy/machine.sh failed on the machine (exit 1)' "$JAR/deploy" ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 30; fail "the deploy failed for another reason"; }
@@ -345,7 +387,7 @@ ok "a deploy whose lock has one package's hash changed is red before the server 
 next=$(variant next README.md < "$HERE/../README.md")
 main_at "$next"
 watch
-ship > "$JAR/deploy" 2>&1 ||
+github ship.sh > "$JAR/deploy" 2>&1 ||
   { cat "$JAR/deploy"; journalctl -t estim-deploy --no-pager -n 50; fail "the next deploy failed"; }
 unanswered
 ready

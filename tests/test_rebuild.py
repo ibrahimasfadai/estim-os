@@ -281,3 +281,23 @@ def test_a_result_that_fails_to_go_in_place_is_taken_back_and_the_other_runs_go_
     assert said.out == COUNTS.format(1, 0, 0, 0, 0, 1)
     assert f"brf-test/{r.name}: failed: OSError: [Errno 28] No space left on device" in said.err
     assert json.loads((later / "bundle.json").read_bytes())["meta"]["name"] == "Byggd av den nya koden"
+
+
+@pytest.mark.parametrize("step", ["mkdir", "hardlink_to"])
+def test_a_full_disk_as_a_replaced_file_is_kept_leaves_that_file_in_the_run(made, monkeypatch, capsys, step):
+    """The disk is full as the first file the rebuild replaces, b/labels.json, is kept in replaced-<time>/, at the
+    making of its folder or of its link: the run still holds that file, and its result is as it was."""
+    r = made["run"]
+    edit(r / "b" / "labels.json", lambda d: d.update(D1={"1": {"LB9": []}}))
+    before = files(r)
+    real = getattr(Path, step)
+
+    def full(self: Path, *args, **kwargs):
+        if any(part.startswith("replaced-") for part in self.parts):
+            raise OSError(28, "No space left on device")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, step, full)
+    assert rebuilt(made) == ["failed"]
+    assert files(r) == before
+    assert capsys.readouterr().err == f"brf-test/{r.name}: failed: OSError: [Errno 28] No space left on device\n"

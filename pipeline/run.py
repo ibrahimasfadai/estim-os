@@ -235,23 +235,26 @@ def rebuild(run: Path) -> dict[str, bytes]:
 def put(run: Path, files: dict[str, bytes]) -> Path:
     """Put each file in the run by its path, in one rename, in the order given, and keep each file it replaces at the
     same path in a new folder replaced-<time> of the run, which it returns. The replaced file is linked there first,
-    so its path never lacks a file. When a file cannot be put in place, each one put before it is taken back by
-    rename, which needs no free space, so the result is as it was, and the error is raised again."""
+    so its path never lacks a file. When a file cannot be kept or put in place, each file it replaced is renamed
+    back, which needs no free space, and each file it made where the run had none is removed: the result is as it
+    was, and the error is raised again."""
     kept = run / f"replaced-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')}"
-    begun = []
+    linked, made = [], []     # each path whose file is linked into kept; each path the run had no file at
     try:
         for path, data in files.items():
-            begun.append(path)
             if (run / path).is_file():
                 (kept / path).parent.mkdir(parents=True, exist_ok=True)
                 (kept / path).hardlink_to(run / path)
+                linked.append(path)
+            else:
+                made.append(path)
             save(run / path, data)
     except BaseException:
-        for path in reversed(begun):
+        for path in made:
+            (run / path).unlink(missing_ok=True)
+        for path in linked:
             old, new = kept / path, run / path
-            if not old.is_file():
-                new.unlink(missing_ok=True)     # this put made it, as the run had no such file
-            elif new.is_file() and old.samefile(new):
+            if old.samefile(new):
                 old.unlink()     # the new file never went in: the link is all there is to take back
             else:
                 old.replace(new)

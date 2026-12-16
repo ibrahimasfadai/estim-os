@@ -82,7 +82,7 @@ class Text:
 
 def line_end(command: str, i: int) -> int:
     end = command.find("\n", i)
-    return end if end >= 0 else len(command)
+    return len(command) if end < 0 else end
 
 
 def tokens(command: str) -> list[Token]:

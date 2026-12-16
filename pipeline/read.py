@@ -81,6 +81,10 @@ Regler:
 # A duty TE carries for the whole contract (cleaning, waste, setting out) also gets the electrician's own share as
 # arbete: without that sentence, the kind alone took setting out from 3 of 5 lists to 0 of 5, and cleaning and waste
 # on another total contract from 2 of 3 to 0 of 2; a rebuilt result had 391 h against 418 h.
+# Work and condition part where a sentence fits both: in 25 pairs of stored lists of one request, 183 rows were work or
+# material in one and a condition in the other: 95 of them a unit price the tender asks for, 26 a demand on how the
+# work is done, such as which wiring system to install. Both are work; a condition is what is not itself work or a
+# delivery.
 LIST = (("krav",),
         "Svara nu ENDAST med {\"krav\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg ur listan. krav är "
         "varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. "
@@ -90,9 +94,11 @@ LIST = (("krav",),
         "annan installatör) där det gränsar mot elarbetet.\n"
         "Varje rad är {\"text\": kort vad som krävs, \"cat\": slag, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
         "\"q\": ordagrant citat kopierat exakt ur den sidans text (inom en rad)}]}. cat är ett av:\n"
-        "arbete: något elentreprenören ska utföra.\n"
+        "arbete: något elentreprenören ska utföra, också när underlaget skriver det som ett krav på hur det ska "
+        "utföras eller som ett à-pris att lämna.\n"
         "material: något elentreprenören ska leverera, eller ett krav på det som levereras.\n"
-        "villkor: något elentreprenören ska iaktta, till exempel en regel, en tid eller ett ansvar.\n"
+        "villkor: något elentreprenören ska iaktta som inte självt är ett arbete eller en leverans, till exempel en "
+        "tid, ett ansvar eller en regel för anbudet.\n"
         "huvudentreprenör: något som underlaget lägger på huvudentreprenören (totalentreprenören, "
         "generalentreprenören, TE, GE) när den är en annan part än elentreprenören, och som varken är elarbete, "
         "elmaterial eller en annan disciplins arbete. Gäller ett sådant åtagande hela entreprenaden, till exempel "

@@ -8,15 +8,21 @@ import { weeksFor } from '../../../lib/calc'
 import type { CalcResult } from '../../../types/calc'
 import { segOrigin } from '../../../lib/truth'
 
-/** Navigate to another project tab, optionally with a selection. Keeps the other query params. */
+/** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
+ * assumedPosts). */
+export const ONLY_ASSUMED = ['mangd', 'antagen'] as const
+
+/** Navigate to another project tab, optionally with a selection, and to Moment with only the assumed posts. Keeps the
+ * other query params. */
 export function useGoTab() {
   const { id } = useProject()
   const nav = useNavigate()
   const loc = useLocation()
-  return (tab: string, sel?: string | null) => {
+  return (tab: string, sel?: string | null, onlyAssumed = false) => {
     const p = new URLSearchParams(loc.search)
     if (sel !== undefined) { if (sel) p.set('sel', sel); else p.delete('sel') }
-    p.delete('doc'); p.delete('p')
+    p.delete('doc'); p.delete('p'); p.delete(ONLY_ASSUMED[0])
+    if (onlyAssumed) p.set(...ONLY_ASSUMED)
     const qs = p.toString()
     nav(`/p/${id}/${tab}${qs ? '?' + qs : ''}`)
     try { window.scrollTo(0, 0) } catch { /* ignore */ }

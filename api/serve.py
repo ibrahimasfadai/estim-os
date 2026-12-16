@@ -175,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.reply(status, do())
         except reading.Refused as e:
+            if e.logged:
+                self.log_message("%s", e.logged)
             self.reply(e.status, {"error": str(e)})
 
     def start(self, made: tuple[str, dict]):

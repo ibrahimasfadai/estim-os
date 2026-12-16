@@ -138,12 +138,18 @@ without a session. A request that changes anything, any method but GET and HEAD,
 `Origin` is the address it was sent to, behind the proxy the public origin with its scheme, host and port, so another
 site cannot post to the API in a logged-in browser, or log it in.
 
-Every reply says `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, so no other
-site shows the app in a frame, and every reply but the app's own files says `Cache-Control: no-store`, so no browser or
-proxy keeps a project's page for the next person. Behind the proxy every reply also says `Strict-Transport-Security:
+Every reply says `X-Content-Type-Options: nosniff` and `Content-Security-Policy: script-src 'self'; frame-ancestors
+'none'`, so the browser runs no script but the app's own files and no other site shows the app in a frame, and every
+reply but the app's own files says `Cache-Control: no-store`, so no browser or proxy keeps a project's page for the next
+person. `Server` says `estim` and no version. Behind the proxy every reply also says `Strict-Transport-Security:
 max-age=31536000`, so a browser that has opened the app goes to it only by https for a year. A body whose
 `Content-Length` is not a whole number of bytes gets 400, and one over 1 MiB 413, before it is read; an upload has its
 own limit, below. A request the server cannot read, or with a method it has not, gets one line with the same headers.
+A connection that sends nothing for 60 s is closed unanswered, so a request that stops before its end holds no thread.
+The 60 s run from the last piece, so an upload of any size on a slow line ends well while its pieces come. A reply is
+one write, which must end within the 60 s; the largest, the app's own script of 0.9 MB, came whole at 8 KB/s, which
+takes two minutes, as the system takes the reply in at once. Caddy in front gives a stalled request the same minute
+by default (its `read_header`, `read_body_idle` and `write_idle`, Caddy 2.11.5 on).
 
 Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one address,
 a log-in is refused with 429 and Google is not asked, until the oldest is 15 minutes old. A try Google gives no verdict

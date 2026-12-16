@@ -142,6 +142,11 @@ ready
 head=$(web -D - -o /dev/null "$URL/")
 grep -qi '^strict-transport-security: max-age=31536000' <<< "$head" || fail "$URL/ says no Strict-Transport-Security"
 ok "the app answers at $URL with Strict-Transport-Security, on Caddy's own certificate"
+grep -qi "^content-security-policy: script-src 'self'; frame-ancestors 'none'" <<< "$head" ||
+  fail "$URL/ lets scripts of other sites run: $(grep -i '^content-security-policy:' <<< "$head")"
+[ "$(grep -i '^server:' <<< "$head" | tr -d '\r' | tr 'A-Z' 'a-z')" = "server: estim" ] ||
+  fail "$URL/ says $(grep -i '^server:' <<< "$head")"
+ok "$URL/ runs no script but the app's own, and its Server names no version"
 [ "$(curl -4 -sS -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "308 $URL/" ] ||
   fail "http://localhost/ does not send the browser to $URL/"
 ok "http://localhost/ sends the browser to $URL/"
@@ -154,6 +159,34 @@ grep -qi '^set-cookie: __Host-estim_session=' "$JAR/head" || fail "the log-in se
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "/api/me does not know the session"
 [ "$(web -b "$JAR/session" "$URL/api/projects" | json 'len(d)')" -ge 5 ] || fail "the invented runs are not listed"
 ok "a person added in Google's console logs in with the __Host- cookie, and the invented runs are listed"
+
+held() {  # a connection through Caddy that sends its headers and no body; prints the seconds until it is closed
+  /usr/bin/python3 -I -c 'import socket, ssl, sys, time
+s = ssl.create_default_context(cafile=sys.argv[1]).wrap_socket(
+    socket.create_connection(("127.0.0.1", 443), timeout=90), server_hostname="localhost")
+s.sendall(b"POST /api/login HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\n"
+          b"Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n")
+t = time.time()
+try:
+    while s.recv(65536):
+        pass
+except OSError:
+    pass
+print(round(time.time() - t))' "$CA"
+}
+pid=$(systemctl show -p MainPID --value estim)
+threads() { ls "/proc/$pid/task" | wc -l; }
+before=$(threads)
+held > "$JAR/held" &
+sleep 5
+during=$(threads)
+wait $!
+sleep 1
+after=$(threads)
+[ "$(cat "$JAR/held")" -le 75 ] && [ "$after" -le "$before" ] || fail "a connection that sent no body through Caddy" \
+  "was open $(cat "$JAR/held") s, and the server's threads were $before, $during while it waited and $after after"
+ok "a connection that sends its headers and no body through Caddy is closed after $(cat "$JAR/held") s, and the" \
+  "server's threads were $before, $during while it waited and $after after"
 
 run=$(upload rehearsal-1)
 [ "$(ended rehearsal-1 "$run")" = done ] || fail "the reading of an upload did not end done: $(state rehearsal-1 "$run")"

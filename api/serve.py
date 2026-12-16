@@ -61,16 +61,26 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # a connection that sends nothing for a minute is closed, so one that stops before its request's end holds no
+    # thread. The minute runs from the last piece, so an upload of any size on a slow line passes while its pieces come;
+    # it is the minute Caddy gives a stalled request in front of the server. A reply is one write, which the minute
+    # bounds whole (see Accounts in api/README.md).
+    timeout = 60
     server: Server
     who: dict
     query: dict[str, list[str]]
 
+    def version_string(self) -> str:
+        return "estim"
+
     def send(self, status: int, body: bytes, ctype="application/json; charset=utf-8", headers=(), kept=False):
-        """Every reply is read only as its Content-Type and shown in no other site's frame; none but the app's own files
-        (kept) may be kept by a browser or a proxy, so nothing of a project is given to the next person on the way."""
+        """Every reply is read only as its Content-Type, runs no script but the app's own and is shown in no other
+        site's frame; none but the app's own files (kept) may be kept by a browser or a proxy, so nothing of a project
+        is given to the next person on the way."""
         self.send_response(status)
         always = [("Content-Type", ctype), ("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"),
-                  ("Content-Security-Policy", "frame-ancestors 'none'"), *([HSTS] if self.server.public else [])]
+                  ("Content-Security-Policy", "script-src 'self'; frame-ancestors 'none'"),
+                  *([HSTS] if self.server.public else [])]
         for k, v in [*always, *([] if kept else [("Cache-Control", "no-store")]), *headers]:
             self.send_header(k, v)
         self.end_headers()

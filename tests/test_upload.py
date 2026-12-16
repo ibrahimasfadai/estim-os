@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 from client import logged_in  # noqa: E402
 from standin import PROVIDER, REFUSED, Gateway  # noqa: E402
 from standin_identity import Identity  # noqa: E402
+from test_broken import changed_after_zipping, mismatched, workbook  # noqa: E402
 from test_rerun import pdf  # noqa: E402
 
 from api import serve  # noqa: E402
@@ -535,12 +536,20 @@ def test_a_reading_google_refuses_is_stopped_as_the_providers_and_no_text_of_goo
         time.sleep(0.05)
 
 
-def test_a_zip_that_cannot_be_unpacked_is_listed_as_unread_with_why_and_the_reading_goes_on(world):
+def test_a_zip_that_cannot_be_unpacked_and_files_that_do_not_open_are_listed_as_unread_and_the_reading_goes_on(world):
     api, _, _ = world
-    _, made = api.upload("brf-test", [*TENDER, ("Ritningar.zip", b"PK not a zip")])
+    bilagor = changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": b"Kabel;12\n"}, "Lista.csv")
+    _, made = api.upload("brf-test", [*TENDER, ("Ritningar.zip", b"PK not a zip"), ("Bilagor.zip", bilagor),
+                                      ("Mängd.xlsx", workbook({"xl/worksheets/sheet1.xml": mismatched}))])
     ended = api.ended("brf-test", made["run_id"])
+    unread = [f for f in ended["files"] if f["kind"] == "unread"]
     assert {"name": "Ritningar.zip", "bytes": 12, "kind": "unread", "pages": 0,
-            "why": "the zip file cannot be unpacked", "reason": "zip"} in ended["files"]
+            "why": "the zip file cannot be unpacked", "reason": "zip"} in unread
+    assert [(f["name"], f["reason"], f["why"]) for f in unread if f["reason"] == "broken"] == [
+        ("Bilagor.zip/Lista.csv", "broken", "the file cannot be unpacked: Bad CRC-32 for file 'Lista.csv'"),
+        ("Mängd.xlsx", "broken", "the file cannot be opened: mismatched tag: line 1, column 515"),
+        ("Trasig.pdf", "broken", "the file cannot be opened: Failed to load document (PDFium: Data format error).")]
+    assert {"name": "Bilagor.zip/Plan.csv", "bytes": 9, "kind": "csv", "pages": 1} in ended["files"]
     assert ended["events"][-1]["outcome"] == "done"
 
 

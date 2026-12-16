@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Puts this checkout's commit of ai_gateway/ on the live AI gateway and changes no setting (ai_gateway/README.md,
-# Deploy). It builds the image of the commit's ai_gateway/ here with ai_gateway/build.sh, pushes it to the repository
-# ai-gateway in Artifact Registry, deploys it to the service ai-gateway, and asks the AI gateway which commit answers.
-# .github/workflows/ai-gateway-deploy.yml runs it on a merge to main as the account ai-gateway-deploy, with its
-# credentials file in $CREDENTIALS; ai_gateway/golive.sh runs it as the owner who runs that. The project is $PROJECT.
+# ai_gateway/deploy.sh GATEWAY... puts this checkout's commit of ai_gateway/ on each AI gateway named, in that order,
+# and changes no setting (ai_gateway/README.md, Deploy). It builds one image of the commit's ai_gateway/ here with
+# ai_gateway/build.sh, pushes it to the repository ai-gateway in Artifact Registry, and for each AI gateway deploys it
+# to the service of that name and asks it which commit answers. .github/workflows/ai-gateway-deploy.yml runs it on a
+# merge to main as the account ai-gateway-deploy, with its credentials file in $CREDENTIALS; ai_gateway/golive.sh runs
+# it as the owner who runs that. The project is $PROJECT.
 #
 # The deploy names the image and nothing else, so every setting, the limits and the tokens among them, stays as the
 # service has it. Its log is public: gcloud and docker name the project, the repository and the AI gateway's address,
-# so nothing they say is shown. Each outcome is one line of this script's, and any but the new commit answering exits
-# non-zero.
+# so nothing they say is shown. Each outcome is one line of this script's, and any but the new commit answering on
+# every AI gateway named exits non-zero at the first that does not.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 say() { echo "deploy.sh: $*"; }
 fail() { echo "deploy.sh: $*" >&2; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
+[ $# -gt 0 ] || fail "no AI gateway named, so nothing ran"
 [ -n "${PROJECT:-}" ] || fail "no project in \$PROJECT, so nothing ran"
 REGION=${REGION:-europe-north1}
 COMMIT=$(git rev-parse HEAD)
@@ -35,15 +37,18 @@ gcloud auth print-access-token 2>/dev/null |
 quiet ai_gateway/build.sh "$COMMIT" "$IMAGE" ||
   fail "docker did not build the image of ai_gateway/ at $COMMIT, so nothing ran"
 quiet docker push "$IMAGE" || fail "docker did not push the image to the repository ai-gateway, so nothing ran"
-quiet gcloud run deploy ai-gateway --image="$IMAGE" "${IN[@]}" ||
-  fail "Cloud Run did not take the image, so the AI gateway runs as it did: Cloud Run, ai-gateway, Revisions says why"
-URL=$(gcloud run services describe ai-gateway --format='value(status.url)' "${IN[@]}" 2>/dev/null) ||
-  fail "Cloud Run took the image but gave no address of the AI gateway to ask"
-answer=$(curl -sS --fail --max-time 30 "$URL/version" 2>/dev/null) ||
-  fail "Cloud Run took the image, but the AI gateway did not answer /version"
-if [ "$answer" != "$COMMIT" ]; then
-  [[ $answer =~ ^[0-9a-f]{40}$ ]] || answer="no commit"
-  fail "Cloud Run took the image, but the AI gateway answers with $answer, not $COMMIT: Cloud Run, ai-gateway," \
-    "Revisions shows where its traffic goes"
-fi
-say "$COMMIT answers on the AI gateway."
+for NAME in "$@"; do
+  # A service's address is made of its name, the project's number and the region, so a deploy does not change it.
+  URL=$(gcloud run services describe "$NAME" --format='value(status.url)' "${IN[@]}" 2>/dev/null) ||
+    fail "Cloud Run shows this account no AI gateway $NAME, so it got nothing: ai_gateway/README.md, Two AI gateways"
+  quiet gcloud run deploy "$NAME" --image="$IMAGE" "${IN[@]}" ||
+    fail "Cloud Run did not take the image, so $NAME runs as it did: Cloud Run, $NAME, Revisions says why"
+  answer=$(curl -sS --fail --max-time 30 "$URL/version" 2>/dev/null) ||
+    fail "Cloud Run took the image, but $NAME did not answer /version"
+  if [ "$answer" != "$COMMIT" ]; then
+    [[ $answer =~ ^[0-9a-f]{40}$ ]] || answer="no commit"
+    fail "Cloud Run took the image, but $NAME answers with $answer, not $COMMIT: Cloud Run, $NAME, Revisions shows" \
+      "where its traffic goes"
+  fi
+  say "$COMMIT answers on $NAME."
+done

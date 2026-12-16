@@ -346,11 +346,13 @@ ok "a deploy from GitHub of this commit after the rollback waits for apt's locks
 grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
 [ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server.
-ship.sh: stored results: $(counts $again $((2 - again)))" ] ||
-  fail "the deploy from GitHub said more than its own line: $(cat "$JAR/deploy")"
+ship.sh: stored results: $(counts $again $((2 - again)))
+ship.sh: the app on the server reaches the AI gateway ai-gateway, the production one." ] ||
+  fail "the deploy from GitHub said more than its own lines: $(cat "$JAR/deploy")"
 settings=$(stat -c '%U %a' /etc/estim/deploy)
 [ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
-ok "it found the host and the rest where the setup left them, for root alone, and the machine spoke only to its journal"
+ok "it found the host and the rest where the setup left them, for root alone, the machine spoke only to its journal," \
+  "and it named the AI gateway the server reaches with its own settings, the stand-in of the production one"
 
 # A commit whose server exits at start, on a branch of this checkout, which machine.sh fetches from. A deploy of one
 # said "runs on the server" and left 502 on 14 Dec 2026 (#81, finding 2).

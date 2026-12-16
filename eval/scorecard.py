@@ -8,6 +8,20 @@ open when only the quote of an open entry covers it, and silent otherwise. A mis
 silent when all are, and open otherwise. A miss without a place is counted apart. It also counts the misses of each
 kind.
 
+holds.json, the known holds, in the shape of misses.json: each a place in a tender where today's results do what an
+estimator relies on and no other check sees. Its kind names what of the result holds it, as HOLDS gives it: a post of
+a count, not in h, m or %, marked A, whose estimate is a range (range), a contradiction flag that names a post (stated
+total), or a flag of what is missing (missing sheet). A case is held when a checked quote of one such item covers one
+of its places. A post is one count, so each range case needs a post of its own: two cases at the same lines are held
+by two posts. One flag may hold several cases. It counts the held cases of each kind.
+
+A new reading may write the work of a range case another way, as a length, as hours or merged into another post, and
+an estimator loses nothing. What misleads is a range shown as a firm count. So on a run built from other records than
+its baseline, a range case not held fails only when it is shown firm: among the posts whose quotes cover the most of
+its places, and more than half of them, one is a count marked B, a count the reading took as stated. A count marked A
+still shows as assumed, and one marked R has a count code got on a drawing. Measured on 16 Dec 2026 on 43 distinct
+stored results of the test tenders: 17 held fewer range cases than today's, and none showed one firm.
+
 keys/<slug>.json, the answer key made from the firm's offer: {"rows": [{"id", "what", "count"?, "unit"?, "group"?,
 "overhead"?, ...}]}. A row with "overhead": true is the firm's general cost, such as its total labour, travel or fixing
 material, which a result has no post for: it is left out of every count. eval/label.py asks two trials of a fresh
@@ -65,26 +79,27 @@ built from by its sha256, and pipeline/run.py builds a result only when each rec
 the records before it. A run whose newest result is not built so, because a step was asked again after it with --only
 or a record was changed by hand, is not judged.
 
---check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading.
-It also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
-its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off"
-and "offer counts above a guide count". The numbers in SIZES fail when they move either way. They are what an estimator
-sees of the result at a glance: the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the
-entries of the list and its contract terms, the checklist, the products and the rows of the counts table. The baseline's
-"calls" are the records its numbers were built from, as report.json lists them. A run built from the same records gives
-the same result, so there each number in SIZES must equal its baseline, and so must each top-level part of bundle.json:
-the baseline's "parts" holds the sha256 of each, of its JSON with keys sorted and of meta without addedAt, the time the
-run was made. A changed, new or missing part fails and is named. A run built from other records is another reading. It
-fails when one of the numbers in SIZES is at most half or at least double its baseline, and a baseline of 0 wants 0; its
-parts are not compared. No other reading moved a number that far: in 17 groups of whole readings of one request, 43
-readings, the most was the flags, by 1.75 times. The hours marked B moved by up to 3.5 times, so they are not a number
-of their own. On the same records the hours, A and R fix them.
+--check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading. It
+also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above its
+baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off" and
+"offer counts above a guide count". A count of known holds held, "known holds: <kind>", fails below its baseline, on a
+run built from other records a range case only when it is shown firm. The numbers in SIZES fail when they move either
+way. They are what an estimator sees of the result at a glance: the hours, the hours of posts marked A and of posts
+marked R, the posts, the flags, the entries of the list and its contract terms, the checklist, the products and the rows
+of the counts table. The baseline's "calls" are the records its numbers were built from, as report.json lists them. A
+run built from the same records gives the same result, so there each number in SIZES must equal its baseline, and so
+must each top-level part of bundle.json: the baseline's "parts" holds the sha256 of each, of its JSON with keys sorted
+and of meta without addedAt, the time the run was made. A changed, new or missing part fails and is named. A run built
+from other records is another reading. It fails when one of the numbers in SIZES is at most half or at least double its
+baseline, and a baseline of 0 wants 0; its parts are not compared. No other reading moved a number that far: in 17
+groups of whole readings of one request, 43 readings, the most was the flags, by 1.75 times. The hours marked B moved by
+up to 3.5 times, so they are not a number of their own. On the same records the hours, A and R fix them.
 
 It exits 1 when a job has no finished run, its newest run with a report is not finished, it has a key and no labels
 for it as it is now, a step's output is above NEAR_LIMIT of its limit, a number has no baseline or fails as above, a
 part fails as above, the baseline holds a number this run did not produce, the baseline has no calls, or no parts for a
 run built from its records, an answer its run was built from repeats an example value of the result format, or
-misses.json holds known misses of a tender that jobs.json does not list.
+misses.json or holds.json holds cases of a tender that jobs.json does not list.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -129,6 +144,16 @@ OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows t
          "offer counts above a guide count")
 SIZES = ("hours", "hours A", "hours R", "posts", "flags", "entries", "contract terms", "checklist", "products",
          "counted rows")
+HOLDS = {    # per kind of known hold: the items of a result whose checked quote holds a case, whether an item holds one
+             # case at most, and the items that show a case not held firm, or None where every case not held fails
+    "range": (lambda b: [p for p in b["posts"] if p.get("lvl") == "A" and p.get("unit") not in ("h", "m", "%")
+                         and isinstance(e := p.get("estimate"), dict) and isinstance(e.get("lo"), int | float)
+                         and isinstance(e.get("hi"), int | float) and e["lo"] < e["hi"]], True,
+              lambda b: [p for p in b["posts"] if p.get("lvl") == "B" and p.get("unit") not in ("h", "m", "%")]),
+    "stated total": (lambda b: [f for f in b["flags"] if f["kind"] == "motstrid" and f.get("posts")], False, None),
+    "missing sheet": (lambda b: [f for f in b["flags"] if f["kind"] == "saknas"], False, None),
+}
+HELD = tuple(f"known holds: {k}" for k in HOLDS)
 NEAR_LIMIT = 0.9    # a step's output above this share of its limit fails: the newest stored readings of the test
                     # tenders reached 85 % at most on 16 Dec 2026, and the two answers that were cut stopped at 100 %
 
@@ -351,9 +376,9 @@ def tender_enr(lines: dict) -> set:
     return found
 
 
-def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list) -> list:
-    """Per miss, (doc, page, line indexes) of each of its places in the run's lines, a duplicate page as its original.
-    Exits when a place names no one file of the run or its page does not print its quote."""
+def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list, source=EVAL / "misses.json") -> list:
+    """Per miss, or per case of source, (doc, page, line indexes) of each of its places in the run's lines, a duplicate
+    page as its original. Exits when a place names no one file of the run or its page does not print its quote."""
     by_file = {}
     for d in bundle["docs"]:
         by_file.setdefault(unicodedata.normalize("NFC", d["file"]), []).append(d["id"])
@@ -363,7 +388,7 @@ def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list) -> lis
         d, p = dup.get((found[0], w["p"]), (found[0], w["p"])) if len(found) == 1 else (None, 0)
         span = quote_span(lines[d], p, w["q"]) if d else None
         if span is None:
-            sys.exit(f'{miss["id"]} in {EVAL / "misses.json"}: run {run} has no one file "{w["file"]}" whose page '
+            sys.exit(f'{miss["id"]} in {source}: run {run} has no one file "{w["file"]}" whose page '
                      f'{w["p"]} prints its quote. Correct the place.')
         return d, p, span
 
@@ -387,6 +412,52 @@ def known_misses(run: Path, bundle: dict, misses: list) -> list:
         out.append("no place" if not states else "cited" if "cited" in states else
                    "silent" if set(states) == {"silent"} else "open")
     return out
+
+
+def known_holds(run: Path, bundle: dict, holds: list) -> tuple[set, set]:
+    """The ids of the cases the run holds, and of those it shows firm. An item HOLDS gives for a case's kind holds it
+    when one of the item's checked quotes covers one of the case's places. Where an item holds one case at most, the
+    most cases that items hold so. A case not held is shown firm when its kind has items that show it so and one of
+    them is among the posts whose quotes cover the most of its places, more than half of them."""
+    lines, dup = page_lines(run, bundle), duplicates(bundle)
+    where = places(run, bundle, lines, dup, holds, EVAL / "holds.json")
+    posts = [(p, covered(lines, dup, p)) for p in bundle["posts"]]
+
+    def hits(used: dict, w: list) -> int:
+        return sum(not used.get((d, p), set()).isdisjoint(span) for d, p, span in w)
+
+    held, firm = set(), set()
+    for kind, (items, one, shows) in HOLDS.items():
+        used = [covered(lines, dup, item) for item in items(bundle)]
+        mine = [(h, w) for h, w in zip(holds, where, strict=True) if h["kind"] == kind]
+        by = {h["id"]: {i for i, u in enumerate(used) if hits(u, w)} for h, w in mine}
+        held |= one_each(by) if one else {c for c, b in by.items() if b}
+        if shows is None:
+            continue
+        shown = {id(p) for p in shows(bundle)}
+        for h, w in mine:
+            most = max((hits(u, w) for _, u in posts), default=0)
+            if h["id"] not in held and 2 * most > len(w) and any(
+                    hits(u, w) == most and id(p) in shown for p, u in posts):
+                firm.add(h["id"])
+    return held, firm
+
+
+def one_each(by: dict) -> set:
+    """The most cases of by, {case: the items that can hold it}, that hold an item each, no item holding two."""
+    owner = {}
+
+    def take(case, seen) -> bool:
+        for i in by[case] - seen:
+            seen.add(i)
+            if i not in owner or take(owner[i], seen):
+                owner[i] = case
+                return True
+        return False
+
+    for c in by:
+        take(c, set())
+    return set(owner.values())
 
 
 def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
@@ -435,23 +506,24 @@ def offer_rows(key: dict, trials: list, posts: list, guided: set, code: dict) ->
 
 
 def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, tokens: dict, repeated: dict,
-          a: argparse.Namespace) -> bool:
+          shown: dict, a: argparse.Namespace) -> bool:
     """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
-    misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest run with a report is not
-    finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a step of its run
-    (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the baseline has no
+    misses or holds and no job (unjudged: {(file name, slug): cases}), a job has no finished run, its newest run with a
+    report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a step of
+    its run (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the baseline has no
     calls, or no parts for a run built from its records, a number or a part fails as the module says, a number has no
     baseline, the baseline holds a number this run did not produce, or an answer its run was built from repeats an
-    example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls": the
-    records its run was built from, "parts": digests of its bundle}}."""
+    example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls": the records
+    its run was built from, "parts": digests of its bundle}}. shown is {slug: {name in HELD: its cases shown firm}}: on
+    a run built from other records such a count fails above 0 in place of the count held."""
     path, ok = a.baseline, True
     baseline = json.loads(path.read_text()) if path.is_file() else {}
     runs = ["--runs", str(a.runs)] if a.runs != DATA / "runs" else []
-    for slug, n in sorted(unjudged.items()):
+    for (name, slug), n in sorted(unjudged.items()):
         ok = False
-        print(f"FAIL {slug}: {EVAL / 'misses.json'} holds {n} known misses of it, but {a.jobs} does not list it, so "
-              f"they are never judged. Add it to {a.jobs}.")
+        print(f"FAIL {slug}: {EVAL / name} holds {n} cases of it, but {a.jobs} does not list it, so they are never "
+              f"judged. Add it to {a.jobs}.")
     failed = set()
     for job in jobs:
         slug = job["slug"]
@@ -510,6 +582,20 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
                         "set it in the baseline and write the reason in a Measured comment." if same else
                         "That is half or less, or double or more, and no other reading of one request moved it that "
                         "far. Find out why."))
+            elif name in HELD and not same and name in shown.get(slug, {}):
+                if shown[slug][name]:
+                    failed.add(slug)
+                    print(f"FAIL {slug}: {name}, {shown[slug][name]:g} shown as a firm count. Its run was built from "
+                          "other records, and a post marked B covers most of the case's places, so a range now shows "
+                          "as stated. Fix the change that lost the range, or take the case out of holds.json when the "
+                          "tender states the count, and write the reason in a Measured comment.")
+            elif name in HELD:
+                if n < was:
+                    failed.add(slug)
+                    print(f"FAIL {slug}: {name} {n:g}, baseline {was}. A case the results held is lost. Fix the change "
+                          "that lost it, or lower the baseline and write the reason in a Measured comment.")
+                elif n > was:
+                    print(f"{slug}: {name} {n:g}, baseline {was}. More than the baseline: raise it to {n:g} in {path}.")
             elif n > was:
                 failed.add(slug)
                 print(f"FAIL {slug}: {name} {n:g}, baseline {was}. Fix the change that made it worse, or raise the "
@@ -552,9 +638,15 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
-    cols, rows, counts, built, unlabelled, lists, tokens, repeated = [], {}, {}, {}, {}, [], {}, {}
+    holds = json.loads((EVAL / "holds.json").read_text()) if (EVAL / "holds.json").is_file() else None
+    if odd := sorted({h["id"] for h in holds or [] if h["kind"] not in HOLDS}):
+        sys.exit(f"{', '.join(odd)} in {EVAL / 'holds.json'}: the kind is none of {', '.join(HOLDS)}. Correct it.")
+    if twice := sorted(i for i, n in Counter(h["id"] for h in holds or []).items() if n > 1):
+        sys.exit(f"{', '.join(twice)} in {EVAL / 'holds.json'}: more than one case has this id. Give each its own.")
+    cols, rows, counts, built, unlabelled, lists, tokens, repeated, shown = [], {}, {}, {}, {}, [], {}, {}, {}
     listed = {job["slug"] for job in jobs}
-    unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
+    unjudged = Counter((name, m["slug"]) for name, cases in (("misses.json", misses), ("holds.json", holds))
+                       for m in cases or [] if m["slug"] not in listed)
 
     def put(label, j, value):
         rows.setdefault(label, [""] * len(jobs))[j] = value
@@ -620,6 +712,18 @@ def main(argv=None):
             for kind in sorted({m["kind"] for m in misses}):
                 put(f"known misses: {kind}", j, str(sum(m["kind"] == kind for m in mine)))
             counts[slug]["known misses silent"] = states.count("silent")
+        if holds is not None:
+            mine = [h for h in holds if h["slug"] == slug]
+            held, firm = known_holds(run, bundle, mine)
+            for kind, name in zip(HOLDS, HELD, strict=True):
+                of = [h for h in mine if h["kind"] == kind]
+                put(name, j, f"{sum(h['id'] in held for h in of)} of {len(of)}")
+                counts[slug][name] = sum(h["id"] in held for h in of)
+                if HOLDS[kind][2] is not None:
+                    shown.setdefault(slug, {})[name] = sum(h["id"] in firm for h in of)
+            lists.append(f"{slug}: known holds not held: " + ("; ".join(
+                f"{h['id']} ({h['kind']}{', shown firm' if h['id'] in firm else ''})" for h in mine
+                if h["id"] not in held) or "none"))
         if not (EVAL / "keys" / f"{slug}.json").is_file():
             continue
         key = json.loads((EVAL / "keys" / f"{slug}.json").read_text())
@@ -651,7 +755,7 @@ def main(argv=None):
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
     print("", *lists, *(line for slug, steps in tokens.items() for line in ["", *token_lines(slug, steps)]), sep="\n")
-    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, repeated, a):
+    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, repeated, shown, a):
         sys.exit(1)
 
 

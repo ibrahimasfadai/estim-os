@@ -1,7 +1,8 @@
 """tools/check_post.py, the hook before a post or a push to GitHub, on the input Claude Code gives it: a table of calls
 it must refuse and a table it must pass. The table runs main() in this process, so that the faults job sees which test
 reaches which line, and one test runs the command .claude/settings.json gives. The guard is a stand-in that knows one
-made-up private value: the real guard, with the real values, stays outside the repository."""
+made-up private value: the real guard, with the real values, stays outside the repository. The last test runs the
+other hook there, which tells a session after a compaction that a lead hands on."""
 import io
 import json
 import os
@@ -249,3 +250,12 @@ def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(tmp_
     runner = subprocess.run(["/bin/sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True,
                             text=True, env={**env, "GITHUB_ACTIONS": "true", "PATH": "/nonexistent"}, check=False)
     assert (runner.returncode, runner.stdout, runner.stderr) == (0, "", "")    # a runner has no guard, nor python3.12
+
+
+def test_after_a_compaction_the_session_is_told_that_a_lead_hands_on():
+    [entry] = json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["SessionStart"]
+    [handler] = entry["hooks"]
+    run = subprocess.run(["sh", "-c", handler["command"]], capture_output=True, text=True, check=True)
+    assert (entry["matcher"], run.stdout) == ("compact", "This session compacted. A lead hands on now, as case two of "
+                                              "the Handshake in .claude/skills/lead/SKILL.md.\n")
+    assert "\n## Handshake\n" in (ROOT / ".claude/skills/lead/SKILL.md").read_text()

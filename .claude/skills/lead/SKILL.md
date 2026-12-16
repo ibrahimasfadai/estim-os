@@ -37,10 +37,12 @@ what goes on meanwhile. Closed: three sentences on what an estimator can now do,
 request's link. Then one line per decision made without asking. Then "Nothing is left with me", or what moved where.
 
 ## Handshake
-Nobody starts a lead by hand. Hand on in three cases. The issue is closed and its milestone has another open issue that
-is neither blocked nor taken by a lead. This session compacted once. The user corrected the same thing twice. An issue
-is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thread_list`. At most two leads run at once,
-and the two sessions of a handshake count as one.
+Nobody starts a lead by hand. Hand on in three cases. The issue is closed. This session compacted once, which a hook
+says. The user corrected the same thing twice. A lead that finishes hands on to a free issue in its own milestone.
+Failing that, to the first free issue in the open milestone with the earliest date. Failing that, nothing starts. An
+issue is free when it is open, not blocked, and no unsettled thread's title starts with `Lead #<n>:`. See
+`t3_thread_list`. An issue's title is a sentence that is true when the issue is done, with no code in front. At most
+two leads run at once, and the two sessions of a handshake count as one.
 1. On the same issue, the old lead writes a handover note of at most 15 lines: what is done, the failed attempts, each
    decision made without asking, the running workers' threads, the next step. For the next issue, do only steps 2 and 5.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
@@ -50,12 +52,13 @@ and the two sessions of a handshake count as one.
    is merged. It sends the predecessor one read-back with `t3_thread_send`: the goal, each done line and whether it is
    ticked, the state it verified, its first step, and what did not match. It sets a ten-minute wake-up, `schedule_task`.
 4. The old lead answers once: "matches", or the correction. It fixes a wrong done line in the issue itself.
-5. The old lead answers every open message from the user. It settles the thread, removes the worktree and deletes the
-   branch of each worker whose pull request is merged or closed, and leaves running workers to the successor. It tells
-   the user in one line who took over, with its link, and settles its own thread with `t3_thread_organize`.
+5. The old lead answers every open message from the user. It settles the thread and removes the worktree of each worker
+   whose pull request is merged or closed, deletes the branch only if it is merged, and leaves running workers to the
+   successor. It tells the user in one line who took over, with its link, and settles its own thread with
+   `t3_thread_organize`.
 6. With no answer at the wake-up, the successor reads the predecessor's last messages with `t3_thread_read`. It takes
    over any message from the user that got no answer, goes on from the issue, and says so in its start line.
 
 **Close.** When every done line is ticked, stop each worker still running and close the issue and its open pull
-requests. Send the closing message, which says so if the issue has no milestone or no issue in it is free. Hand on to
-the next issue if there is one, and do the chores of step 5.
+requests. Send the closing message. It names the kept branch of each pull request closed unmerged, and says so if
+nothing starts. Hand on to the next issue if there is one, and do the chores of step 5.

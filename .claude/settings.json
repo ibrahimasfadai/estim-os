@@ -11,6 +11,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'This session compacted. A lead hands on now, as case two of the Handshake in .claude/skills/lead/SKILL.md.'"
+          }
+        ]
+      }
     ]
   }
 }

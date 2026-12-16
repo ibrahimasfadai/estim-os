@@ -6,8 +6,8 @@ Code runs it before each shell command and each T3 tool that posts, see .claude/
 on stdin.
 
 It finds each text the call sends to GitHub and refuses the call, with exit 2 and each finding on stderr, when
-  - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue, with --road for the road
-    issue's body; a comment whose first line starts with **Handover is not held to it yet;
+  - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue; a comment whose first line
+    starts with **Handover is not held to it yet;
   - the guard $ESTIM_DATA/reviews/tools/github_text_guard.py finds a private value in any text, or is missing;
   - it cannot find the text: the text comes from stdin, the shell would change it, or its file is missing or named
     by another part of the command.
@@ -32,9 +32,8 @@ from typing import Literal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plain_text import check
 
-ROAD = 3    # the issue whose body is the road, held to R1 to R7 as well
 GUARD = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser() / "reviews/tools/github_text_guard.py"
-Kind = Literal["guard", "issue", "comment", "road"]    # the checks on a text: the guard alone, or the writing check too
+Kind = Literal["guard", "issue", "comment"]    # the checks on a text: the guard alone, or the writing check too
 
 TEXT = {"--title": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "file", "-F": "file"}
 CLOSE = {"--comment": "body", "-c": "body"}
@@ -219,11 +218,6 @@ def inline(where: str, kind: Kind, word: Token) -> Text:
     return Text(where, kind, word.text)
 
 
-def issue_number(word: str) -> int | None:
-    found = re.fullmatch(r"#?(\d+)|https://github\.com/[^/]+/[^/]+/issues/(\d+)", word)
-    return int(found[1] or found[2]) if found else None
-
-
 def flags(args: list[Token], valued: set[str]) -> tuple[list[tuple[str, Token]], list[Token]]:
     """The flags among valued with their values, as --flag value, --flag=value, -f value or -fvalue as gh reads
     them, and the other words."""
@@ -253,10 +247,7 @@ def texts_of_gh(args: list[Token], cwd: Path | None, named: set[Path]) -> list[T
     if len(args) < 2 or (args[0].text, args[1].text) not in POSTS:
         return []
     kind, valued, needs_text = POSTS[args[0].text, args[1].text]
-    given, rest = flags(args[2:], set(valued))
-    number = next((n for w in rest if (n := issue_number(w.text)) is not None), None)
-    if (args[0].text, args[1].text) == ("issue", "edit") and number == ROAD:
-        kind = "road"
+    given, _ = flags(args[2:], set(valued))
     out = []
     for flag, word in given:
         role = valued[flag]
@@ -279,7 +270,7 @@ def endpoint_kind(endpoint: str) -> Kind:
     if rest[0] == "comments" or rest[1:] == ["comments"]:
         return "comment"
     if len(rest) == 1 and rest[0].isdigit():
-        return "road" if int(rest[0]) == ROAD else "issue"
+        return "issue"
     return "guard"
 
 
@@ -513,8 +504,7 @@ def findings(texts: list[Text], guard: Path) -> list[str]:
     for t in found:
         if t.text is None or t.kind == "guard" or (t.kind == "comment" and t.text.startswith("**Handover")):
             continue
-        out += [f"{t.where}: line {f.line}: {f.rule} {f.says}" if f.line else f"{t.where}: {f.rule} {f.says}"
-                for f in check(t.text, road=t.kind == "road")]
+        out += [f"{t.where}: line {f.line}: {f.rule} {f.says}" for f in check(t.text)]
     return out + (private(found, guard) if found else [])
 
 

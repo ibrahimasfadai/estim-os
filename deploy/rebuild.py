@@ -58,7 +58,7 @@ def one(store: Store, run: Path) -> tuple[str, str]:
             if gone := lost(state, old, (json.loads(new["bundle.json"]), json.loads(new["b/labels.json"]))):
                 return "kept", f"the new result lacks {', '.join(gone)}"
             kept = put(run, changed)
-        return "rebuilt", f"{', '.join(changed)}; the files it replaced are in {kept.name}"
+        return "rebuilt", ", ".join(changed) + (f"; the files it replaced are in {kept.name}" if kept.is_dir() else "")
 
 
 def load(path: Path) -> dict:

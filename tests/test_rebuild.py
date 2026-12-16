@@ -71,6 +71,13 @@ def change(m: dict, kind: str, key: str, value) -> dict:
     return m["store"].add("brf-test", m["run"].name, body, "estimator@example.com")[0]
 
 
+def edit(path: Path, change) -> None:
+    """A stored JSON file of the result, changed in place by change, which takes its value."""
+    value = json.loads(path.read_bytes())
+    change(value)
+    save(path, value)
+
+
 def test_a_rebuild_asks_nothing_also_when_a_request_differs_and_builds_from_the_records(made, monkeypatch, capsys):
     """After a merge that changes the wording of the section request and how check builds, a continued run would ask
     that step again. A rebuild asks nothing: the new result carries the record's answers and the new check, the file
@@ -98,31 +105,69 @@ def test_a_rebuild_puts_bundle_json_in_place_after_every_other_file_of_the_resul
     assert list(run.rebuild(made["run"]))[-2:] == ["report.json", "bundle.json"]
 
 
-def test_a_result_the_code_builds_the_same_is_not_written_again(made, capsys):
+def test_a_result_the_code_builds_the_same_is_not_written_again(made, monkeypatch, capsys):
+    """With no folders given it takes runs/ and state/ of $ESTIM_DATA, as the unit on the machine does."""
     r = made["run"]
     seen = {p: p.stat().st_mtime_ns for p in r.rglob("*")}
-    assert rebuilt(made) == ["same"]
+    monkeypatch.setenv("ESTIM_DATA", str(made["runs"].parent))
+    assert rebuilding.main([]) == ["same"]
     assert {p: p.stat().st_mtime_ns for p in r.rglob("*")} == seen
-    assert capsys.readouterr().out == COUNTS.format(0, 1, 0, 0, 0, 0)
+    assert capsys.readouterr() == (COUNTS.format(0, 1, 0, 0, 0, 0), f"brf-test/{r.name}: the same\n")
 
 
-@pytest.mark.parametrize(("kind", "key", "value", "drop"), [
-    ("override", "1.1", {"q": 20}, lambda b: b.update(posts=[])),
-    ("signoff", "K1", {"ok": True}, lambda b: b.update(krav=[k for k in b["krav"] if k["id"] != "K1"])),
-    ("reviewed", "1", "2026-12-16T10:00:00Z", lambda b: b.update(sections=[])),
+@pytest.mark.parametrize(("kind", "key", "value", "drop", "lacks"), [
+    ("override", "1.1", {"q": 20}, lambda b: b.update(posts=[]), "overrides 1.1, notes 1.1"),
+    ("signoff", "K1", {"ok": True}, lambda b: b.update(krav=[k for k in b["krav"] if k["id"] != "K1"]), "signoff K1"),
+    ("reviewed", "1", "2026-12-16T10:00:00Z", lambda b: b.update(sections=[]), "reviewed 1"),
 ], ids=["post", "requirement", "section"])
 def test_a_change_whose_key_the_new_result_lacks_keeps_the_old_result(made, monkeypatch, capsys, kind, key, value,
-                                                                       drop):
+                                                                       drop, lacks):
+    """A note on post 1.1 too, which only the new result without posts lacks."""
     r = made["run"]
     change(made, kind, key, value)
+    change(made, "note", "1.1", "Kolla antalet")
     otherwise(monkeypatch, drop)
     before = files(r)
     assert rebuilt(made) == ["kept"]
     assert files(r) == before and not list(r.glob("replaced-*"))
-    said = capsys.readouterr()
-    assert said.out == COUNTS.format(0, 0, 0, 1, 0, 0)
-    assert f"the new result lacks {dict(override='overrides', signoff='signoff', reviewed='reviewed')[kind]} {key}" \
-        in said.err
+    assert capsys.readouterr() == (COUNTS.format(0, 0, 0, 1, 0, 0),
+                                   f"brf-test/{r.name}: kept for a stored change: the new result lacks {lacks}\n")
+
+
+@pytest.mark.parametrize(("kind", "key", "value", "path", "plant"), [
+    ("checklist", "C1", "2026-12-16T10:00:00Z", "bundle.json", lambda b: b.update(checklist=[{"id": "C1"}])),
+    ("settings", "S1", 2, "bundle.json", lambda b: b.update(settings=[{"items": [{"id": "S1"}]}])),
+    ("anbud", "F1", "Ja", "bundle.json", lambda b: b.update(anbud={"sections": [{"fields": [{"id": "F1"}]}]})),
+    ("accepted", "D1:LB9", "2026-12-16T10:00:00Z", "b/labels.json", lambda d: d.update(D1={"1": {"LB9": []}})),
+], ids=["checklist-item", "setting", "form-field", "drawing-label"])
+def test_a_change_whose_key_only_the_stored_result_offers_keeps_it(made, capsys, kind, key, value, path, plant):
+    """The stored result offers a key that this code's build of it lacks, as after a fix that drops it, and a stored
+    change points to it. The invented tender has no checklist, setting, form field or drawing label of its own."""
+    r = made["run"]
+    edit(r / path, plant)
+    change(made, kind, key, value)
+    before = files(r)
+    assert rebuilt(made) == ["kept"]
+    assert files(r) == before
+    said = capsys.readouterr().err
+    assert said == f"brf-test/{r.name}: kept for a stored change: the new result lacks {kind} {key}\n"
+
+
+def test_a_result_made_before_the_label_index_or_with_another_one_is_rebuilt_and_the_old_index_kept(made, capsys):
+    """One stored result has no b/labels.json, as before the label index, and one has an index this code no longer
+    builds, with a label no change points to: each is rebuilt, and the replaced index is kept at its path."""
+    r = made["run"]
+    other = shutil.copytree(r, r.parent / "20990101-000001")
+    (r / "b" / "labels.json").unlink()
+    edit(other / "b" / "labels.json", lambda d: d.update(D1={"1": {"LB9": []}}))
+    planted = (other / "b" / "labels.json").read_bytes()
+    assert rebuilt(made) == ["rebuilt", "rebuilt"]
+    assert (r / "b" / "labels.json").read_bytes() == (other / "b" / "labels.json").read_bytes() == b"{}"
+    assert not list(r.glob("replaced-*"))
+    kept, = other.glob("replaced-*")
+    assert files(kept) == {"b/labels.json": planted, "report.json": files(r)["report.json"]}
+    assert capsys.readouterr().err == (f"brf-test/{r.name}: rebuilt: b/labels.json\nbrf-test/{other.name}: rebuilt: "
+                                       f"b/labels.json, report.json; the files it replaced are in {kept.name}\n")
 
 
 def test_a_change_whose_key_the_new_result_keeps_or_the_old_one_lacked_too_does_not_hold_it_back(made, monkeypatch):
@@ -167,7 +212,8 @@ def test_a_run_a_reading_holds_is_not_touched_and_the_api_sees_a_rebuild_hold_it
         lock.write("4242")
         lock.flush()
         assert rebuilt(made) == ["busy"]
-        assert capsys.readouterr().out == COUNTS.format(0, 0, 0, 0, 1, 0)
+        assert capsys.readouterr() == (COUNTS.format(0, 0, 0, 0, 1, 0),
+                                       f"brf-test/{r.name}: being read: a reading holds its lock\n")
         assert files(r) == {**before, "lock": b"4242"}
         lock.truncate(0)
     seen, built = [], rebuilding.rebuild
@@ -186,8 +232,12 @@ def test_a_run_a_reading_holds_is_not_touched_and_the_api_sees_a_rebuild_hold_it
 
 def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
     """A run made before its records were kept, one whose record a step has none of, and one whose records are not the
-    ones its result was built from: each result stays as it is, and the rebuild says why."""
+    ones its result was built from: each result stays as it is, and the rebuild says why. A run with a bundle.json and
+    no report.json, as one stopped between the two, is no finished result: it is not counted."""
     runs, r = made["runs"], made["run"]
+    half = shutil.copytree(r, runs / "brf-test" / "20990101-000003")
+    (half / "report.json").unlink()
+    half_before = files(half)
     shutil.copytree(ROOT / "app" / "e2e-live" / "runs" / "kv-asken", runs / "kv-asken")
     missing, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
     (missing / "calls" / "09-antal.json").rename(tmp_path / "antal.json")
@@ -198,6 +248,7 @@ def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
     before = [files(p) for p in folders]
     assert rebuilt(made) == ["same", "unbuilt", "unbuilt", "unbuilt"]
     assert [files(p) for p in folders] == [{**f, "lock": b""} for f in before]     # the lock it held, empty
+    assert files(half) == half_before
     said = capsys.readouterr()
     assert said.out == COUNTS.format(0, 1, 3, 0, 0, 0)
     assert "brf-test/20990101-000001: cannot be built: Stop: step antal has no record to give its answer" in said.err

@@ -67,7 +67,7 @@ TOKEN = "gateway-token-from-env-file"
 # request names each file by its sha256 instead of carrying it as base64, so the body is the recorded form and these
 # changed once. A stored reading's requests hash the same, so it asks nothing again. Changing what a request asks
 # changes its hash here.
-WIRE = {"krav": "ba2c49071ed713e18b8e58921cd774ed9a6f95132cc5bec5e08c4137c21a36e5",
+WIRE = {"krav": "8539447ed8db537b247513e1f2763e8dca8cf47761cf35d03f5ba84ded04f3d7",
         "villkor": "5c01377be595db28c3c2f7a0fa0165f1bec9b1082ba530c135d4606fec3b77a7",
         "frame": "bd0d1f93badde993bbae7f105f2106d8d1abe7f68bacc244586b8bf8c78c90af",
         "posts": "b907482c9cd4ffe21d033e1fbcd0056074f803e0d21e3ba192a5dfeac273dc85",

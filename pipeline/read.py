@@ -77,6 +77,9 @@ Regler:
 # The main contractor has a kind of its own: on a total contract every stored list typed some duties of TE (BAS-P, the
 # site manager, notices to residents) as another party's, as annans was all there was for a party other than the
 # electrical contractor. Three wordings that made them villkor took priced work out of the calculation with them.
+# A duty TE carries for the whole contract (cleaning, waste, setting out) also gets the electrician's own share as
+# arbete: without that sentence, the kind alone took setting out from 3 of 5 lists to 0 of 5, and cleaning and waste
+# on another total contract from 2 of 3 to 0 of 2; a rebuilt result had 391 h against 418 h.
 LIST = (("krav",),
         "Svara nu ENDAST med {\"krav\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg ur listan. krav är "
         "varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. "
@@ -91,7 +94,9 @@ LIST = (("krav",),
         "villkor: något elentreprenören ska iaktta, till exempel en regel, en tid eller ett ansvar.\n"
         "huvudentreprenör: något som underlaget lägger på huvudentreprenören (totalentreprenören, "
         "generalentreprenören, TE, GE) när den är en annan part än elentreprenören, och som varken är elarbete, "
-        "elmaterial eller en annan disciplins arbete.\n"
+        "elmaterial eller en annan disciplins arbete. Gäller ett sådant åtagande hela entreprenaden, till exempel "
+        "städning, avfall, utsättning eller provisorier, är elentreprenörens del för sitt eget arbete dessutom en egen "
+        "rad av slaget arbete med samma citat.\n"
         "annans: något som någon annan än elentreprenören och huvudentreprenören ska göra eller leverera, och en "
         "annan disciplins arbete.\n"
         "produktdata: det ett produktblad eller en tillverkare anger om en produkt, till exempel en egenskap, ett mått "

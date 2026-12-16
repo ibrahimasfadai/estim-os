@@ -12,7 +12,7 @@ estimator's changes. The app shows the result and every source.
 | `api/` | serves stored runs and the app to the people the owner added in Google's console, saves estimator changes, takes a tender's upload and starts its reading, removes a project, backs up and restores the change log: `serve.py`, `store.py`, `reading.py`, `identity.py`, `backup.py`. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
+| `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
@@ -70,6 +70,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
+| `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |

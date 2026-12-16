@@ -36,7 +36,7 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 403 for a project the app did not upload, 409 while a process reads one of its runs, 400 for a name that is no slug |
 | `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first, each without its `why` |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
-| `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender |
+| `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender, 503 when the reading could not start (see Reading); the run stays as it was |
 | `GET /<path>` | a file of the built app (`--app`), or its `index.html` for any other path outside `/api/` and `/b/`, which the app's router reads |
 
 `kind` is `override`, `settings`, `reviewed`, `pageReviewed`, `accepted`, `anbud`, `checklist`, `note`, `missing` or
@@ -48,7 +48,10 @@ override with no field left is cleared. An `override` or a `note` on a post nr k
 saying the result misses something: `key` is a new id, `value` is `{text, d?, p?}`, the text and the document and
 page it was reported from. A `signoff` change is the estimator's answer on one row of the requirement list: `key` is
 the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines that take the row cover it, or
-`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400.
+`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400. A change sent
+while `deploy/rebuild.py` checks the keys of a run's changes and puts its new result in place waits for it; an
+override or a sign-off is then checked against the new result, and a change of another kind is stored as sent
+(README, Deploy).
 
 `by` is there for one browser used by two people in turn: a tab that still shows the first person sends their change
 with the second person's cookie, and the server refuses it rather than store it as the second's. The app then goes to
@@ -208,16 +211,20 @@ twice the largest tender here (2.1 GiB on 12 Dec 2026), and a file of any size w
 | 409 | a slug that has `<projects>/<slug>` or `<runs>/<slug>`, or whose removal has not finished: an upload never writes into a project that exists |
 | 411 | no `Content-Length` |
 | 413 | more than 4 GiB |
+| 503 | the reading could not start (see Reading). Nothing of the upload is kept, so the same name can be sent again |
 
 ## Reading
 
 The API starts `pipeline/run.py <projects>/<slug>/tender <slug> --run-id <run_id> --runs <runs>` as a process of its
 own, in a session of its own, so it outlives the API; what it prints goes to the run's `log.txt`. The request returns
-when the process holds the run's lock. Everything the API tells of a reading it reads from the run folder, so the API
-can stop and start again without losing one: the lock, which the process that reads the run holds with its pid in
-it, the file check `files.json` and the events `events.jsonl` (see `pipeline/README.md`). Cancel sends SIGTERM to
-that pid: the process writes the event that it was cancelled and ends at once, and the folder stays as it is. Retry
-starts the same command again, and `--run-id` continues the run: a step whose answer is stored is not asked again.
+when the process holds the run's lock. It answers 503 when the reading could not start: the run's folder or the process
+could not be made, as on a full disk, or the process ended before it began, as when the pipeline cannot load. The
+server's log says why, and the browser gets only that it could not start. Everything the API tells of a reading it
+reads from the run folder, so the API can stop and start again without losing one: the lock, which the process that
+reads the run holds with its pid in it, the file check `files.json` and the events `events.jsonl` (see
+`pipeline/README.md`). Cancel sends SIGTERM to that pid: the process writes the event that it was cancelled and ends at
+once, and the folder stays as it is. Retry starts the same command again, and `--run-id` continues the run: a step
+whose answer is stored is not asked again.
 
 No event the API sends carries its `why`, in the run's status and in the list alike. `why` is English for the owner
 and can hold Google's whole answer, its project number among it; the app says why from `reason`. The run folder's

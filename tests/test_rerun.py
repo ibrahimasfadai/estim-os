@@ -116,8 +116,9 @@ def world(tmp_path, monkeypatch):
     """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
     sha256 of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request
     after the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
-    or None. A wait is recorded in `slept` instead of slept, and how long each request waits for its answer in
-    `waits`."""
+    or None. `finish` takes a step and gives the finish reason of its answer; an answer that does not finish with STOP
+    is its text cut in half. A wait is recorded in `slept` instead of slept, and how long each request waits for its
+    answer in `waits`."""
     data, tender = tmp_path / "data", tmp_path / "tender"
     for d in (data, tender):
         d.mkdir()
@@ -133,7 +134,8 @@ def world(tmp_path, monkeypatch):
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
     w: dict[str, Any] = {"data": data, "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "named": [], "texts": {}, "slept": [], "waits": [], "fail": lambda n: None}
+                         "sent": [], "named": [], "texts": {}, "slept": [], "waits": [], "fail": lambda n: None,
+                         "finish": lambda step: "STOP"}
 
     def urlopen(req, timeout):
         assert req.full_url == URL
@@ -148,8 +150,10 @@ def world(tmp_path, monkeypatch):
         w["sent"].append((step, token, hashlib.sha256(req.data).hexdigest()))
         if error := w["fail"](len(w["sent"])):
             raise error
+        text, finish = json.dumps(answer), w["finish"](step)
         return io.BytesIO(json.dumps({
-            "candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}, "finishReason": "STOP"}],
+            "candidates": [{"content": {"parts": [{"text": text if finish == "STOP" else text[:len(text) // 2]}]},
+                            "finishReason": finish}],
             "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 100, "thoughtsTokenCount": 40,
                               "totalTokenCount": 1140},
             "modelVersion": "gemini-4-neon"}).encode())
@@ -430,6 +434,30 @@ def test_a_busy_vertex_is_waited_out(world):
     finished = run.main(world["args"])
     assert [i["outcome"] for i in json.loads((finished / "run.json").read_text())["invocations"]] == ["done"]
     assert (finished / "report.json").is_file() and world["slept"][0] == 42
+
+
+@pytest.mark.parametrize(("finish", "reason"), [("MAX_TOKENS", "cut"), ("SAFETY", "incomplete")])
+def test_an_answer_cut_at_the_answer_limit_ends_the_run_with_its_own_reason_and_it_continues(world, finish, reason):
+    """The frame's answer reaches the model's answer limit and is cut off in the middle. The run stops, keeps the cut
+    text beside the records and says where, and the frame's failure and the run's end say why in one word, cut, which
+    the app says to the estimator in its own words. An answer that ends for another reason keeps the word incomplete.
+    Once a cut answer said incomplete too, and the app could say only that something went wrong. --run-id asks the
+    frame again and finishes."""
+    world["finish"] = lambda step: finish if step == "frame" else "STOP"
+    with pytest.raises(SystemExit) as ended:
+        run.main(world["args"])
+    [stopped] = (world["data"] / "runs" / "brf-test").iterdir()
+    kept = stopped / "calls" / "03-frame.incomplete.json"
+    assert str(ended.value) == (f"stopped: frame: the answer is not complete ({finish}); its raw text is kept in "
+                                f"{kept}\nrerun with --run-id {stopped.name} to continue")
+    told = [json.loads(line) for line in (stopped / "events.jsonl").read_text().splitlines()]
+    assert [(e["step"], e["event"], e.get("outcome"), e["reason"]) for e in told[-2:]] == [
+        ("frame", "fail", None, reason), ("run", "end", "stopped", reason)]
+    assert json.loads(kept.read_text())["finish"] == finish
+    world["finish"] = lambda step: "STOP"
+    run.main([*world["args"], "--run-id", stopped.name])
+    assert [step for step, _, _ in world["sent"][:4]] == ["krav", "villkor", "frame", "frame"]
+    assert (stopped / "report.json").is_file()
 
 
 NO_TOKEN = "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token."   # its own 401, plain text

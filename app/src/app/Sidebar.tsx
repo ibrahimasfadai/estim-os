@@ -6,7 +6,7 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useReadings } from './readings'
 import { useNarrow } from './ui'
-import { PHASE, phaseOf } from './reading'
+import { PHASE, phaseOf, uploadPhase } from './reading'
 import { useBundles } from './data'
 import { projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
@@ -38,7 +38,7 @@ export default function Sidebar() {
   })
   const newProject = () => nav('/nytt')
   const onNew = w.kind === 'upload'
-  const waiting = [...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[s.failed === null ? 'uploading' : 'upload-failed'].short })),
+  const waiting = [...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short })),
     ...readings.filter((r) => !sending[r.id]).map((r) => ({ id: r.id, name: r.name, short: PHASE[phaseOf(r.reading)].short }))]
 
   return (

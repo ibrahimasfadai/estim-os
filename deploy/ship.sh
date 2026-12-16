@@ -6,12 +6,23 @@
 #
 # Its log is public. gcloud names the project, the zone, the machine and the account, so nothing it says is shown, and
 # the machine writes what it does into its own journal (sudo journalctl -t estim-deploy), not here. Each outcome is one
-# line of this script's, and any but a deploy that ended, or one that had nothing to do, exits non-zero.
+# line of this script's, and any but a deploy that ended, or one that had nothing to do, exits non-zero. A deploy that
+# ended says a second line: how many stored results the new version built again (deploy/rebuild.py), counts alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 say() { echo "ship.sh: $*"; }
 fail() { echo "ship.sh: $*" >&2; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
+# The line of counts deploy/rebuild.py said last on the machine, shown only when it is counts and these words: no name
+# of a project, run or file the machine knows reaches this log.
+COUNTS='^[0-9]+ rebuilt, [0-9]+ the same, [0-9]+ cannot be built, [0-9]+ kept for a stored change, '
+COUNTS+='[0-9]+ being read, [0-9]+ failed$'
+results() {
+  if [[ $1 =~ $COUNTS ]]; then say "stored results: $1"; else
+    say "stored results: not rebuilt, or the rebuild said no counts; the machine's journal says why:" \
+      "sudo journalctl -u estim-rebuild"
+  fi
+}
 COMMIT=$(git rev-parse HEAD)
 MAIN=$(git ls-remote origin refs/heads/main) || fail "GitHub did not say which commit main is at"
 MAIN=${MAIN%%$'\t'*}
@@ -25,13 +36,14 @@ quiet gcloud auth login --cred-file="$CREDENTIALS" --quiet ||
 SSH=(--zone="$ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --project="$PROJECT" --quiet)
 quiet gcloud compute scp deploy/machine.sh estim:estim-machine.sh "${SSH[@]}" ||
   fail "the deploy account did not reach the machine through IAP to copy deploy/machine.sh there"
-code=$(gcloud compute ssh estim "${SSH[@]}" \
-  --command="sudo systemd-cat -t estim-deploy bash estim-machine.sh $COMMIT; echo \$?" 2>/dev/null) ||
+said=$(gcloud compute ssh estim "${SSH[@]}" --command="sudo systemd-cat -t estim-deploy bash estim-machine.sh \
+$COMMIT; code=\$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo \$code" 2>/dev/null) ||
   fail "the deploy account lost its connection to the machine, or never had it; whether deploy/machine.sh ran is in" \
     "the machine's journal: sudo journalctl -t estim-deploy"
-code=${code##*$'\n'}
+code=${said##*$'\n'} counts=${said%$'\n'*}
 case $code in
-  0) say "$COMMIT runs on the server." ;;
+  0) say "$COMMIT runs on the server."
+    results "${counts##*$'\n'}" ;;
   75) fail "a reading runs on the server, so this deploy changed nothing and the server runs as it did. Run this" \
     "workflow again for main once the reading has ended: Actions, deploy, Run workflow." ;;
   *) [[ $code =~ ^[0-9]+$ ]] || code=unknown

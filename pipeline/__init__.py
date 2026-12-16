@@ -8,15 +8,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
+def dump(data) -> bytes:
+    """Bytes, text or a JSON value as the bytes save writes of it."""
+    if not isinstance(data, (bytes, str)):
+        data = json.dumps(data, ensure_ascii=False, indent=1)
+    return data.encode() if isinstance(data, str) else data
+
+
 def save(path: Path, data) -> None:
     """Write bytes, text or a JSON value to a temp path beside `path`, then rename it into place."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not isinstance(data, (bytes, str)):
-        data = json.dumps(data, ensure_ascii=False, indent=1)
-    if isinstance(data, str):
-        data = data.encode()
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(data)
+    tmp.write_bytes(dump(data))
     tmp.replace(path)
 
 

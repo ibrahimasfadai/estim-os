@@ -103,7 +103,7 @@ export default function Moment() {
             <Search size={15} strokeWidth={1.6} />
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök post" aria-label="Sök post" data-testid="mo-search" style={{ border: 0, outline: 0, fontSize: 14, width: 150, background: 'transparent', color: 'var(--ink)' }} />
           </label>
-          {(assumed.size > 0 || onlyAssumed) && (
+          {!byRoom && (assumed.size > 0 || onlyAssumed) && (
             <button className="btn" data-testid="mo-assumed" aria-pressed={onlyAssumed} onClick={() => showAssumed(!onlyAssumed)}
               style={{ height: 38, background: onlyAssumed ? 'var(--ink)' : undefined, color: onlyAssumed ? '#fff' : undefined }}>
               <StatusGlyph kind="half" />{assumedTitle()} <span className="num">{assumed.size}</span>

@@ -12,7 +12,8 @@ on:
   workflow_dispatch:
 
 # One deploy at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting. A start
-# by hand on another branch waits in a group of its own, so it never takes the place of main's.
+# by hand on another branch waits in a group of its own, so it never takes the place of main's. rollback.yml waits in
+# this group too.
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false

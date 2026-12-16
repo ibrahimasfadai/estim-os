@@ -1,17 +1,17 @@
 """The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment,
-the review runs Claude with a secret on what a pull request brings, the deploy gets Google's token for the server, and
-golive gets one for the whole project. These keep that safe, and each fails a test here: an action is used at one
-commit, never at a tag that can move; what an event carries never becomes part of a shell command; a workflow that
-starts on a comment runs only for the owner; a workflow on pull_request_target runs only for a branch of this
-repository; the review, the deploy, golive and any workflow on pull_request_target are line for line the shape written
-here, so a change to what they run or may do is made in this test too; and a pull request's head is checked out only
-into a folder of its own, without the token. golive's first job stops the run unless the environment its second waits
-in waits for the owner alone and takes main alone. The review puts only Claude's line comments on a pull request; its
-last step writes the review of the head into the job's summary and is red without one. The discussion's two plain steps
-(.github/scripts/discuss.py) are tested with an AI gateway made here. The nightly is the shape written here too, as it
-runs Claude with a secret and holds the address of the app; its plain steps (.github/scripts/nightly.py) are tested with
-mutmut on a part made here and an app on this machine with a certificate made here, and the probe never names the
-host."""
+the review runs Claude with a secret on what a pull request brings, the deploy and the rollback get Google's token for
+the server, and golive gets one for the whole project. These keep that safe, and each fails a test here: an action is
+used at one commit, never at a tag that can move; what an event carries never becomes part of a shell command; a
+workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only for a branch of
+this repository; the review, the deploy, the rollback, golive and any workflow on pull_request_target are line for line
+the shape written here, so a change to what they run or may do is made in this test too; and a pull request's head is
+checked out only into a folder of its own, without the token. golive's first job stops the run unless the environment
+its second waits in waits for the owner alone and takes main alone. The review puts only Claude's line comments on a
+pull request; its last step writes the review of the head into the job's summary and is red without one. The
+discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here. The nightly is the
+shape written here too, as it runs Claude with a secret and holds the address of the app; its plain steps
+(.github/scripts/nightly.py) are tested with mutmut on a part made here and an app on this machine with a certificate
+made here, and the probe never names the host."""
 import datetime
 import http.server
 import importlib.util
@@ -101,16 +101,17 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # Comments are left out of the comparison, and a prompt is compared by the expressions it holds, so its words can
 # change without a change here.
 # The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
-# Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone. The nightly runs on
-# main by schedule and by hand only; its first job reads, its session has no shell and no gh and writes one file, the
-# address reaches only the probe, and only the second job writes, to the one issue. The check runs the pull request's
-# code with a token that only reads and no secret. golive runs on main and by hand only, one at a time with none
-# stopped halfway; its first job only reads the environment's rules, and its second waits in the environment golive,
-# takes what is private only from Actions secrets, and passes deploy/golive-run.sh nothing but the credentials, the
-# run's token, which only reads, the project, the host and whom the outside check mails. The AI gateway's deploy runs on
-# main and by hand only, for a push that changes ai_gateway/, once the repository variable golive.sh sets is on, one
-# at a time, deploys main's newest commit, takes the project only from an Actions secret, and passes
-# ai_gateway/deploy.sh nothing but the credentials and the project.
+# Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone. The rollback runs
+# on main and by hand only, in the deploy's own group, so never beside a deploy, and passes deploy/rollback.sh what
+# the deploy passes ship.sh. The nightly runs on main by schedule and by hand only; its first job reads, its session
+# has no shell and no gh and writes one file, the address reaches only the probe, and only the second job writes, to
+# the one issue. The check runs the pull request's code with a token that only reads and no secret. golive runs on
+# main and by hand only, one at a time with none stopped halfway; its first job only reads the environment's rules,
+# and its second waits in the environment golive, takes what is private only from Actions secrets, and passes
+# deploy/golive-run.sh nothing but the credentials, the run's token, which only reads, the project, the host and whom
+# the outside check mails. The AI gateway's deploy runs on main and by hand only, for a push that changes ai_gateway/,
+# once the repository variable golive.sh sets is on, one at a time, deploys main's newest commit, takes the project
+# only from an Actions secret, and passes ai_gateway/deploy.sh nothing but the credentials and the project.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -214,6 +215,34 @@ jobs:
         run: >-
           gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} failed"
           --body "@$OWNER The deploy of $GITHUB_SHA to the server failed: $RUN. Its log says why in one line."
+""", "rollback.yml": """
+name: rollback
+on: workflow_dispatch
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  rollback:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_ACCOUNT }}
+          export_environment_variables: false
+      - run: deploy/rollback.sh
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          ZONE: ${{ secrets.DEPLOY_ZONE }}
 """, "ai-gateway-deploy.yml": """
 name: ai-gateway-deploy
 on:
@@ -530,6 +559,16 @@ def test_the_check_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_requ
     text = flow.read_text()
     if flow.name in SHAPES or "pull_request_target" in text:
         assert shape(text) == shape(SHAPES.get(flow.name, ""))
+
+
+def test_the_rollback_waits_in_the_deploys_own_group_and_so_never_runs_beside_a_deploy():
+    """GitHub keeps one concurrency group for all the workflows of a repository, so of two that name the same group one
+    runs at a time, and one started while the other runs waits."""
+    def group(name: str) -> str:
+        found = re.search(r"^concurrency:\n(?:  .*\n)+", (ROOT / ".github" / "workflows" / name).read_text(), re.M)
+        assert found
+        return found[0]
+    assert group("rollback.yml") == group("deploy.yml")
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)

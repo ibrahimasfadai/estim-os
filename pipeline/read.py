@@ -35,6 +35,8 @@ HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
 MAX_OUT = 65536
 TRIES = 8
+ANSWER_WAIT = 1860  # seconds a request waits for its answer: longer than the 1800 after which Cloud Run ends a request
+                    # to the AI gateway (ai_gateway/golive.sh), so the reader never asks again while an answer is due
 WAITING = 4 * 3600  # seconds a request waits in all while the AI gateway says requests under way hold the room: 15
                     # section requests side by side of at most 15 minutes each, ahead of it one at a time
 PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run takes 32 MiB a request
@@ -410,7 +412,7 @@ class Vertex:
         waited = 0.0
         while True:
             try:
-                with urllib.request.urlopen(req, timeout=900) as r:
+                with urllib.request.urlopen(req, timeout=ANSWER_WAIT) as r:
                     return json.loads(r.read().decode())
             except urllib.error.HTTPError as e:
                 if e.code != 429 or not (after := float(e.headers.get("Retry-After") or 0)):

@@ -757,3 +757,47 @@ def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_
     assert out.returncode == 1 and cell(out, "run") == "no finished run"
     assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Continue it" in out.stdout
     assert "--run-id 20260101-000000" in out.stdout and "no finished run in" not in out.stdout
+
+
+def asked(*usages, limit=65536):
+    """A change that gives make_run's run a record per (step, input, cached, output, thinking) in usages, each request
+    naming the output limit limit, and a report that lists them, as pipeline/run.py writes them."""
+    def change(run):
+        (run / "calls").mkdir()
+        for n, (step, prompt, cached, output, thoughts) in enumerate(usages, 1):
+            (run / "calls" / f"{n:02d}-{step}.json").write_text(json.dumps(
+                {"step": step, "usage": {"prompt": prompt, "cached": cached, "output": output, "thoughts": thoughts},
+                 "request": {"generationConfig": {"maxOutputTokens": limit}}}))
+        report = json.loads((run / "report.json").read_text())
+        (run / "report.json").write_text(json.dumps({**report, "calls": records(run)}))
+    return change
+
+
+def token_line(out, step: str) -> list[str]:
+    """The words of the token line of step, after its name."""
+    m = re.search(rf"^  {re.escape(step)} +(.*)$", out.stdout, re.M)
+    assert m, f"no token line of {step!r} in\n{out.stdout}"
+    return m.group(1).split()
+
+
+def test_each_step_s_tokens_and_their_sums_are_printed_from_the_records(tmp_path):
+    """Under the table, a line per record the result was built from: the input, the cached part and its share, the
+    thinking, the answer, and the output, also as a share of the limit the request names; then their sums."""
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check",
+                    change=asked(("krav", 80000, 60000, 32768, 20000), ("villkor", 100000, 0, 6554, 6000)))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "brf-test: tokens by step, the output also as a share of the output limit its request names (65536)" \
+        in out.stdout
+    assert token_line(out, "krav") == ["80000", "60000", "75", "%", "20000", "12768", "32768", "50", "%"]
+    assert token_line(out, "villkor") == ["100000", "0", "0", "%", "6000", "554", "6554", "10", "%"]
+    assert token_line(out, "all") == ["180000", "60000", "33", "%", "26000", "13322", "39322"]
+
+
+@pytest.mark.parametrize("output", [9000, 9001], ids=["at 90 %", "one token above"])
+def test_a_step_whose_output_is_above_90_percent_of_its_limit_fails(tmp_path, output):
+    """An answer cut at the output limit stops the reading, so a step that wrote more than 90 % of its limit fails
+    --check, and the line names the step, its output and how much of it was thinking."""
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check",
+                    change=asked(("frame", 90000, 0, output, 3000), limit=10000))
+    fail = f"FAIL brf-test: step frame wrote {output} output tokens, 3000 of them thinking, 90 % of its limit 10000"
+    assert (out.returncode, fail in out.stdout) == ((1, True) if output > 9000 else (0, False)), out.stdout

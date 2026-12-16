@@ -18,8 +18,8 @@ The run's checkout may be behind `origin/main`, so it reads every file with `git
 6. What waits for the user: a question in a lead's thread, from `t3_pending_request` with `list`.
 
 ## Start a lead
-Read Handshake in `.claude/skills/lead/SKILL.md`. Its rule says whether a lead may start and on which issue. If one may,
-start one by step 2. If not, start none.
+Read Handshake in `.claude/skills/lead/SKILL.md`. Its rule says whether a lead may start and on which issue. Start
+leads by its step 2 until two run. If none may start, start none.
 
 ## The update
 The run's last message is the update. One block for each milestone, in the order above:

@@ -8,10 +8,13 @@
 # before answering; a rollback with no version before, which must be red and change nothing, and one to a version
 # whose server exits at start, which must be red until it is run again; one whose lock has a hash changed, which must
 # be red before the server stops; a commit after this one whose check builds each result otherwise, which must build
-# the stored results again, and a rollback from it, which must build them back as they were. All but the first two as
-# a merge to main does, with deploy/ship.sh to the development server, which must reach the development AI gateway,
-# and each rollback as .github/workflows/rollback.yml does, with deploy/rollback.sh on the live server: the machine
-# plays both. Each proof prints a line; the first that fails ends it.
+# the stored results again, and a rollback from it, which must build them back as they were; a release of the commit
+# whose server exits at start, which never ran on the development server, which must be red and reach no machine, and
+# one of that next commit, which must put it on the live server, and a rollback after it, which must put back the
+# version before. All but the first two as a merge to main does, with deploy/ship.sh to the development server, which
+# must reach the development AI gateway, each release as .github/workflows/release.yml does, with deploy/ship.sh to
+# the live server, which must reach the production one, and each rollback as .github/workflows/rollback.yml does, with
+# deploy/rollback.sh on the live server: the machine plays both. Each proof prints a line; the first that fails ends it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 CODE=/opt/estim DATA=/srv/estim URL=https://localhost
@@ -76,12 +79,21 @@ mark() {  # the cursor of the deploys' last line in the journal so far
   journalctl --sync
   journalctl -t estim-deploy -n 1 --show-cursor --no-pager | sed -n 's/^-- cursor: //p'
 }
-# deploy/ship.sh as .github/workflows/deploy.yml runs it, and deploy/rollback.sh as rollback.yml does, as the runner's
-# own user, from a clone whose main is this commit. Their gcloud reaches this machine as that user, who may sudo, as the
-# real one reaches a server as the deploy account, and only by the name of the machine their workflow acts on;
-# ship.sh gives machine.sh only the commit, and machine.sh finds the rest where the rehearsal left it.
+# deploy/ship.sh as .github/workflows/deploy.yml and release.yml run it, and deploy/rollback.sh as rollback.yml does,
+# as the runner's own user, from a clone whose main is this commit. Their gcloud reaches this machine as that user, who
+# may sudo, as the real one reaches a server as the deploy account, and only by the name of the machine their workflow
+# acts on; ship.sh gives machine.sh only the commit, and machine.sh finds the rest where the rehearsal left it. Their gh
+# gives a commit's statuses as GitHub would: the status development deploy.yml sets once a merge's commit ran on the
+# development server, which merge below sets as deploy.yml's step does, and none on any other commit.
 RUNNER=${SUDO_USER:?run it with sudo}
 SHIP=$(runuser -u "$RUNNER" -- mktemp -d)
+runuser -u "$RUNNER" -- mkdir "$SHIP/statuses"
+cat > "$SHIP/gh" <<'GH'
+#!/bin/bash
+[ "$1" = api ] && [[ $2 =~ ^repos/[^/]+/[^/]+/commits/([0-9a-f]{40})/statuses ]] || exit 1
+cat "$STATUSES/${BASH_REMATCH[1]}" 2>/dev/null || echo '[]'
+GH
+chmod 755 "$SHIP/gh"
 cat > "$SHIP/gcloud" <<'GCLOUD'
 #!/bin/bash
 words=()
@@ -100,9 +112,17 @@ runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet "$SHIP/origin.git" HEAD:r
 runuser -u "$RUNNER" -- git clone --quiet "$SHIP/origin.git" "$SHIP/estim-os"
 github() {  # the script $2 of deploy/ with the words after it, as its workflow runs it, on the machine $1
   runuser -u "$RUNNER" -- env HOME="$(getent passwd "$RUNNER" | cut -d: -f6)" PATH="$SHIP:$PATH" REACHES="$1" \
-    CREDENTIALS="$SHIP/none.json" PROJECT=rehearsal ZONE=rehearsal "$SHIP/estim-os/deploy/$2" "${@:3}"
+    CREDENTIALS="$SHIP/none.json" PROJECT=rehearsal ZONE=rehearsal GITHUB_REPOSITORY=rehearsal/estim-os \
+    GITHUB_OUTPUT="$SHIP/output" STATUSES="$SHIP/statuses" "$SHIP/estim-os/deploy/$2" "${@:3}"
 }
-merge() { github estim-dev ship.sh estim-dev; }    # what deploy.yml runs on a merge to main
+merge() {  # what deploy.yml runs on a merge to main, and the status its next step sets on the commit ship.sh names
+  rm -f "$SHIP/output"
+  github estim-dev ship.sh estim-dev || return
+  ran=$(sed -n 's/^commit=//p' "$SHIP/output" 2>/dev/null)
+  [ -z "$ran" ] || echo '[{"context": "development", "state": "success", "description": "Ran on the development' \
+    'server", "creator": {"login": "github-actions[bot]", "type": "Bot"}}]' > "$SHIP/statuses/$ran"
+}
+release() { github estim ship.sh estim "$1"; }    # what release.yml runs for the commit $1
 rollback() { github estim rollback.sh; }    # what rollback.yml runs
 main_at() {  # main of that origin, and the clone ship.sh runs from, at the commit $1, as its merge leaves them
   runuser -u "$RUNNER" -- git -C "$HERE/.." push --quiet --force "$SHIP/origin.git" "$1:refs/heads/main"
@@ -349,7 +369,7 @@ grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
 [ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the development server.
 ship.sh: stored results: $(counts $again $((2 - again)))
-ship.sh: the app on the development server reaches the AI gateway ai-gateway-dev, the development one." ] ||
+ship.sh: the app of $commit on the development server reaches the AI gateway ai-gateway-dev, the development one." ] ||
   fail "the deploy from GitHub said more than its own lines: $(cat "$JAR/deploy")"
 settings=$(stat -c '%U %a' /etc/estim/deploy)
 [ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
@@ -481,6 +501,55 @@ cmp -s "$first/bundle.json" "$JAR/bundle" || fail "the rollback did not build th
 [ "$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*' | wc -l)" = $((2 + 2 * again)) ] ||
   fail "a replaced result was not kept"
 ok "a rollback from it builds the results back, byte for byte, $gap s without an answer, and keeps what it replaced"
+
+# A release of the commit whose server exits at start: its deploy to the development server was red, so GitHub holds
+# no record that it ran there.
+pid=$(systemctl show -p MainPID --value estim)
+since=$(mark)
+watch
+if release "$fails" > "$JAR/release" 2>&1; then fail "a release of a commit that never ran on the development server" \
+  "went on"; fi
+unanswered
+[ "$(cat "$JAR/release")" = "ship.sh: $fails has not run on the development server: GitHub holds no status \
+development that deploy.yml set on it, so this release changed nothing. A merge to main puts its commit there." ] ||
+  { cat "$JAR/release"; fail "the release failed for another reason"; }
+journalctl --sync
+[ -z "$(journalctl --quiet -t estim-deploy --after-cursor="$since" --no-pager --output=cat)" ] ||
+  fail "a release of a commit that never ran on the development server ran deploy/machine.sh"
+[ "$(links)" = "$RELEASE $CODE/releases/$next" ] && [ "$(systemctl show -p MainPID --value estim)" = "$pid" ] &&
+  [ "$gap" = 0 ] || fail "a refused release moved current or previous, $(links), or stopped the server for $gap s"
+ok "a release from GitHub of a commit that never ran on the development server is red, says so, and reaches no" \
+  "machine: the server answered throughout. It said:"
+sed 's/^/    /' "$JAR/release"
+
+# A release of the next commit, which ran on the development server, to the live server, which calls the production
+# AI gateway: the stand-in names itself so from now on.
+curl -sS -o /dev/null -d '{"name": "ai-gateway"}' "$STANDIN/standin"
+watch
+release "$next" > "$JAR/release" 2>&1 ||
+  { cat "$JAR/release"; journalctl -t estim-deploy --no-pager -n 50; fail "the release of the next commit failed"; }
+unanswered
+ready
+[ "$(links)" = "$CODE/releases/$next $RELEASE" ] || fail "after the release, current and previous are $(links)"
+restart "the release"
+[ "$(cat "$JAR/release")" = "ship.sh: $next runs on the live server.
+ship.sh: stored results: $(counts 2 0)
+ship.sh: the app of $next on the live server reaches the AI gateway ai-gateway, the production one." ] ||
+  fail "the release said other than its own lines: $(cat "$JAR/release")"
+ok "a release from GitHub of the next commit, which ran on the development server, puts it on the live server, $gap" \
+  "s without an answer, and its last line names the commit, the live server and the production AI gateway. It said:"
+sed 's/^/    /' "$JAR/release"
+
+watch
+rollback > "$JAR/back" 2>&1 || { cat "$JAR/back"; fail "the rollback after the release failed"; }
+unanswered
+ready
+[ "$(links)" = "$RELEASE $CODE/releases/$next" ] || fail "after the rollback of the release, they are $(links)"
+restart "the rollback after the release"
+[ "$(cat "$JAR/back")" = "rollback.sh: $commit runs on the server, and $next is the version before.
+rollback.sh: stored results: $(counts 2 0)" ] || { cat "$JAR/back"; fail "the rollback said other than its two lines"; }
+ok "a rollback from GitHub after the release puts back the version before it, $gap s without an answer. It said:"
+sed 's/^/    /' "$JAR/back"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \

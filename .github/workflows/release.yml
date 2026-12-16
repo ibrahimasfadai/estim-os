@@ -1,0 +1,45 @@
+name: release
+# The live server, the one a firm's estimators use, takes a commit only from here (README, Deploy): started by hand on
+# main with the commit, deploy/ship.sh estim <commit> puts it on the machine estim as the deploy account, and only a
+# commit that already ran on the development server, which deploy.yml records on it as the status development. Without
+# that record it is red and asks Google nothing. Google gives the account's token to this run as to deploy.yml's, by the
+# condition deploy/golive.sh sets on its provider. The log is public: the project, the zone and the account are Actions
+# secrets, and ship.sh shows nothing that Google or the machine says.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit to put on the live server, all 40 characters, one that ran on the development server
+        required: true
+
+# The live server's own group, which rollback.yml waits in too: of the releases and rollbacks, one at a time, none
+# stopped halfway, and of those waiting, the one started last goes. A merge waits in the development server's group.
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04    # with gcloud
+    permissions:
+      contents: read
+      id-token: write    # GitHub's token for this run, which Google trades for the deploy account's
+      statuses: read    # the record that the commit ran on the development server
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093    # v3.0.0
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
+          service_account: ${{ secrets.DEPLOY_ACCOUNT }}
+          export_environment_variables: false    # they would list the project in each later step's log
+      - run: deploy/ship.sh estim "$COMMIT"
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
+          ZONE: ${{ secrets.DEPLOY_ZONE }}

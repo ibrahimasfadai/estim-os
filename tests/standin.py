@@ -3,10 +3,12 @@
 it with HTTP 503, refuse it as the AI gateway refuses, or pass on Google's refusal of the AI gateway's account as the
 live AI gateway does (HTTP 403, billing). In the rehearsal it stands in for the development one, which the machine a
 merge goes to calls, so it answers GET /name with ai-gateway-dev to a caller with a token, as deploy/machine.sh asks
-it. tests/test_upload.py drives it in Python, and app/e2e-live over HTTP:
+it, or with the name it is given, as the production one for a release. tests/test_upload.py drives it in Python, and
+app/e2e-live over HTTP:
 
     .venv/bin/python -I tests/standin.py <port>
-    POST /standin {"hold": [step], "busy": {step: n}, "fail": {step: n}, "refuse": [step], "provider": [step]}
+    POST /standin {"hold": [step], "busy": {step: n}, "fail": {step: n}, "refuse": [step], "provider": [step],
+                   "name": name}
     POST /standin {"go": true}
 
 The first says what to do from now on, the second lets held requests go. A step is the request's X-Step header."""
@@ -36,6 +38,7 @@ class Gateway:
 
     def __init__(self, runs: Path | None = None, port: int = 0):
         self.runs, self.asked, self.hold, self.refuse, self.go = runs, [], set(), set(), threading.Event()
+        self.name = "ai-gateway-dev"
         self.provider: set[str] = set()
         self.busy: dict[str, int] = {}
         self.fail: dict[str, int] = {}
@@ -46,7 +49,7 @@ class Gateway:
                 if self.path != "/name":
                     return self.send_error(501, f"Unsupported method ({self.command!r})")
                 if self.headers.get("Authorization", "").startswith("Bearer "):
-                    return self.reply(200, b"ai-gateway-dev", {})
+                    return self.reply(200, gw.name.encode(), {})
                 self.reply(401, b"", {})
 
             def do_POST(self):
@@ -87,12 +90,14 @@ class Gateway:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def set(self, what: dict) -> None:
-        """Let held requests go, or say what to hold, keep busy, fail, refuse and refuse as Google from now on."""
+        """Let held requests go, or say what to hold, keep busy, fail, refuse and refuse as Google from now on, and
+        the name it gives."""
         if what.get("go"):
             self.go.set()
             return
         self.go.set()
         self.go = threading.Event()
+        self.name = what.get("name", "ai-gateway-dev")
         self.hold, self.refuse = set(what.get("hold", [])), set(what.get("refuse", []))
         self.provider = set(what.get("provider", []))
         self.busy, self.fail = dict(what.get("busy", {})), dict(what.get("fail", {}))

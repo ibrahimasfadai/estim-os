@@ -1,14 +1,15 @@
 name: rollback
 # The version that ran before on the live server runs there again (README, Deploy), started by hand on main:
-# deploy/rollback.sh runs sudo estim-rollback on the machine estim as the deploy account, which reaches it as deploy.yml
-# reaches the development server, so nobody signs in to Google or to the machine for it. Run again, it goes forward. A
-# merge goes to the development server and never over it. The log is public: the project, the zone and the account are
-# Actions secrets, and rollback.sh shows nothing that Google or the machine says but which commits run.
+# deploy/rollback.sh runs sudo estim-rollback on the machine estim as the deploy account, which reaches it as
+# release.yml does, so nobody signs in to Google or to the machine for it. Run after a release, it puts back the version
+# before that release; run again, it goes forward. A merge goes to the development server and never over it. The log is
+# public: the project, the zone and the account are Actions secrets, and rollback.sh shows nothing that Google or the
+# machine says but which commits run.
 on: workflow_dispatch
 
-# The live server's own group, as GitHub keeps one group for all the workflows of the repository: of the runs on the
-# live server, one at a time, none stopped halfway, and of those waiting, the one started last goes. A merge waits in
-# the development server's group, so it never takes the place of a rollback waiting here.
+# The live server's own group, which release.yml waits in too, as GitHub keeps one group for all the workflows of the
+# repository: of the releases and rollbacks, one at a time, none stopped halfway, and of those waiting, the one started
+# last goes. A merge waits in the development server's group, so it never takes the place of a rollback waiting here.
 concurrency:
   group: live-${{ github.ref }}
   cancel-in-progress: false

@@ -8,7 +8,8 @@ estim-golive's grants sit, which run of GitHub's becomes which account, the outs
 commit, is held by real runs against tests/standin_gcloud.py, a project in a file; gcloud itself, with no account,
 checks the words of every call those runs make. .github/workflows/golive.yml's step runs golive.sh that way
 too, and shows nothing private. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to main for the
-development server, runs here against a gcloud that says what the real one says and more. deploy/machine.sh, which
+development server and release.yml for the live one, runs here against a gcloud that says what the real one says and
+more, and a gh that gives a commit's statuses as GitHub does. deploy/machine.sh, which
 makes the server on the machine, is rehearsed in .github/workflows/rehearse.yml, through deploy/ship.sh too; what no
 rehearsal can see is held in its text here."""
 import concurrent.futures
@@ -1054,16 +1055,31 @@ lost = words[:2] == ["compute", "ssh"] and os.environ["MACHINE"] == "-"
 if " ".join(words[:2]) == os.environ.get("REFUSE") or lost:
     print("ERROR: (gcloud) PERMISSION_DENIED: estim-deploy@secret-project-4471", file=sys.stderr)
     sys.exit(1)
+if words[:2] == ["compute", "scp"]:
+    with open(words[2]) as sent, open(os.path.join(os.environ["STANDIN"], "copied"), "w") as copied:
+        copied.write(sent.read())
 if words[:2] == ["compute", "ssh"]:
     print("Done: https://estim.example.se serves it")
     print(os.environ["MACHINE"])
 """
 
 
+# GitHub's API as gh gives it to the run: a commit's statuses are what STATUSES holds, or GitHub answers nothing.
+GH = """import json, os, sys
+with open(os.path.join(os.environ["STANDIN"], "calls.jsonl"), "a") as calls:
+    calls.write(json.dumps(["gh", *sys.argv[1:]]) + "\\n")
+if os.environ["STATUSES"] == "-":
+    print("HTTP 502: Bad Gateway (https://api.github.com/repos/example/estim-os)", file=sys.stderr)
+    sys.exit(1)
+print(os.environ["STATUSES"])
+"""
+
+
 @pytest.fixture
 def shipping(tmp_path) -> tuple[Path, dict[str, str]]:
     """A clone with deploy/ship.sh whose origin's main is its HEAD, and the environment deploy.yml gives ship.sh, with
-    a gcloud first on the PATH that notes its calls and says what the real one says."""
+    a gcloud first on the PATH that notes its calls and says what the real one says, and keeps the file it copies, and
+    a gh that notes its calls among them."""
     git = shutil.which("git")
     assert git
     origin, repo, bin_ = tmp_path / "origin.git", tmp_path / "estim-os", tmp_path / "bin"
@@ -1076,14 +1092,16 @@ def shipping(tmp_path) -> tuple[Path, dict[str, str]]:
     for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qm", "-"],
                  ["remote", "add", "origin", str(origin)], ["push", "-q", "origin", "HEAD:refs/heads/main"]):
         subprocess.run([git, *args], cwd=repo, check=True, env=home)
-    (tmp_path / "gcloud.py").write_text(GCLOUD)
-    (bin_ / "gcloud").write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {tmp_path / "gcloud.py"} "$@"\n')
-    (bin_ / "gcloud").chmod(0o755)
+    for name, standin in (("gcloud", GCLOUD), ("gh", GH)):
+        (tmp_path / f"{name}.py").write_text(standin)
+        (bin_ / name).write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {tmp_path / name}.py "$@"\n')
+        (bin_ / name).chmod(0o755)
     credentials = tmp_path / "gha-creds-1.json"
     credentials.write_text('{"credential_source": {"headers": {"Authorization": "Bearer the-request-token"}}}')
     return repo, home | {"PATH": f"{bin_}:/usr/bin:/bin", "STANDIN": str(tmp_path), "CREDENTIALS": str(credentials),
                          "PROJECT": "secret-project-4471", "ZONE": "europe-north1-b", "MACHINE": "0",
-                         "GITHUB_OUTPUT": str(tmp_path / "output")}
+                         "GITHUB_OUTPUT": str(tmp_path / "output"), "GITHUB_REPOSITORY": "example/estim-os",
+                         "GH_TOKEN": "the-runs-token", "STATUSES": "[]"}
 
 
 # The words deploy.yml's step runs deploy/ship.sh with on a merge to main
@@ -1107,6 +1125,15 @@ def recorded(env: dict[str, str]) -> str:
     return output.read_text() if output.exists() else ""
 
 
+def copied(env: dict[str, str]) -> str:
+    """The file ship.sh copied to the machine, which it runs there as estim-machine.sh."""
+    return (Path(env["STANDIN"]) / "copied").read_text()
+
+
+def git(repo: Path, *words: str) -> str:
+    return subprocess.run(["git", *words], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+
 # What deploy/rebuild.py says last, as the machine's last line but its exit
 COUNTS = rebuilding.counts(["rebuilt", "rebuilt", "same", "unbuilt", "unbuilt", "unbuilt"])
 
@@ -1117,32 +1144,34 @@ def test_a_merge_puts_mains_commit_on_the_development_machine_alone_and_passes_i
     its last line names the server and the AI gateway it reaches, which the machine says after it. Then, and only
     then, it names the commit for the step that records on GitHub that it ran there."""
     repo, env = shipping
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    head = git(repo, "rev-parse", "HEAD")
     done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 ai-gateway-dev"})
     assert done.returncode == 0, done.stderr
     assert done.stdout == (f"ship.sh: {head} runs on the development server.\nship.sh: stored results: 2 rebuilt, 1 "
                            "the same, 3 cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n"
-                           f"{GREEN}\n")
+                           f"{GREEN.format(head)}\n")
     assert done.stderr == ""
     assert calls == [
         ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
-        ["compute", "scp", "deploy/machine.sh", "estim-dev:estim-machine.sh", *SHIP_FLAGS],
+        ["compute", "scp", calls[1][2], "estim-dev:estim-machine.sh", *SHIP_FLAGS],
         ["compute", "ssh", "estim-dev", *SHIP_FLAGS, "--command=sudo systemd-cat -t estim-deploy bash "
          f"estim-machine.sh {head}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code $(sudo cat "
          "/run/estim-gateway 2>/dev/null)"],
     ]
+    assert copied(env) == (repo / "deploy" / "machine.sh").read_text()
     assert recorded(env) == f"commit={head}\n"
 
 
-@pytest.mark.parametrize("words", ["ship.sh", "ship.sh estim", "ship.sh estim-prod"])
-def test_ship_given_any_word_but_estim_dev_is_red_and_reaches_no_machine(shipping, words):
-    """estim, the live server's word, too: the live server takes no commit from ship.sh, so a run for a commit main
-    has moved past cannot end green with nothing on the live server."""
+@pytest.mark.parametrize("words", ["ship.sh", "ship.sh estim-prod", "ship.sh estim", "ship.sh estim 4f0c2e1",
+                                   f"ship.sh estim {'4F0C2E1' + '0' * 33}", f"ship.sh estim-dev{'0' * 40}"])
+def test_ship_given_any_words_but_estim_dev_or_estim_and_a_commit_is_red_and_asks_github_and_google_nothing(shipping,
+                                                                                                         words):
+    """The live server takes a commit only by its 40 characters, as GitHub names it."""
     repo, env = shipping
     done, calls = ship(repo, env, words)
     assert (done.returncode, done.stdout, done.stderr) == (1, "", "ship.sh: usage: deploy/ship.sh estim-dev, the "
-                                                           "development server; the live server takes no commit from "
-                                                           "it\n")
+                                                           "development server, or deploy/ship.sh estim <commit>, the "
+                                                           "live server, with the commit's 40 characters\n")
     assert calls == [] and recorded(env) == ""
 
 
@@ -1186,7 +1215,7 @@ def test_a_line_from_the_machine_that_is_not_the_counts_alone_is_not_shown(shipp
 
 
 # deploy/machine.sh's gateway_name, as its last step runs it on the machine, against an AI gateway made here.
-GREEN = "ship.sh: the app on the development server reaches the AI gateway ai-gateway-dev, the development one."
+GREEN = "ship.sh: the app of {} on the development server reaches the AI gateway ai-gateway-dev, the development one."
 [OWN] = re.findall(r"^NAME_WAIT=(\d+) NAME_EVERY=(\d+)", (ROOT / "deploy" / "machine.sh").read_text(), re.M)
 WAIT, EVERY = map(int, OWN)
 
@@ -1249,7 +1278,7 @@ def test_a_cold_start_or_the_code_before_get_name_is_asked_again_and_the_deploy_
     repo, env = shipping
     done, _ = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {name}"})
     assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines()[-1] == GREEN
+    assert done.stdout.splitlines()[-1] == GREEN.format(git(repo, "rev-parse", "HEAD"))
 
 
 @pytest.mark.parametrize(("answers", "said"), [
@@ -1293,15 +1322,18 @@ def test_a_deploy_that_fails_is_red_and_says_why_in_one_line_of_its_own(shipping
 @pytest.mark.parametrize("machine", ["0", "75", "1", "-"])
 def test_nothing_gcloud_or_the_machine_says_and_no_token_reaches_the_public_log(shipping, machine):
     repo, env = shipping
-    done, _ = ship(repo, env | {"MACHINE": machine})
-    assert [s for s in SAID if s in done.stdout + done.stderr] == []
+    merged, _ = ship(repo, env | {"MACHINE": machine})
+    head = git(repo, "rev-parse", "HEAD")
+    released, _ = release(repo, env | {"MACHINE": machine, "STATUSES": json.dumps([RAN])}, head)
+    assert [s for s in [*SAID, env["GH_TOKEN"]] if s in merged.stdout + merged.stderr + released.stdout +
+            released.stderr] == []
 
 
 def test_a_run_for_a_commit_main_has_moved_past_changes_nothing_and_records_nothing(shipping):
     """A run started again for an older commit, after a newer one was merged: the newer one's run deploys, and
     records on GitHub that its commit ran on the development server."""
     repo, env = shipping
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    head = git(repo, "rev-parse", "HEAD")
     newer = subprocess.run(["git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "newer"], cwd=repo, env=env | {
         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"},
         capture_output=True, text=True, check=True).stdout.strip()
@@ -1311,6 +1343,113 @@ def test_a_run_for_a_commit_main_has_moved_past_changes_nothing_and_records_noth
     assert done.stdout == (f"ship.sh: main is at {newer} now, after {head}; its own run puts it on the development "
                            "server, so this one changes nothing.\n")
     assert calls == [] and recorded(env) == ""
+
+
+# release.yml's step, which runs deploy/ship.sh in a checkout of main for the commit it was started with, in $COMMIT
+RELEASE_FLOW = ROOT / ".github" / "workflows" / "release.yml"
+[RELEASE] = re.findall(r"^      - run: (deploy/ship\.sh .*)$", RELEASE_FLOW.read_text(), re.M)
+# The status development deploy.yml's step sets once the commit ran on the development server, as GitHub gives it back
+# among the commit's statuses: GitHub names the run's own token github-actions[bot].
+RAN = {"url": "https://api.github.com/repos/example/estim-os/statuses/0", "state": "success",
+       "description": "Ran on the development server", "context": "development",
+       "target_url": "https://github.com/example/estim-os/actions/runs/9",
+       "creator": {"login": "github-actions[bot]", "id": 41898282, "type": "Bot"}}
+
+
+def release(repo: Path, env: dict[str, str], commit: str) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """release.yml's step for the commit, as GitHub runs it, and the calls of gh and gcloud it made."""
+    done = subprocess.run([*SHELL, RELEASE], cwd=repo, capture_output=True, text=True, env=env | {"COMMIT": commit},
+                          stdin=subprocess.DEVNULL)
+    noted = Path(env["STANDIN"]) / "calls.jsonl"
+    return done, [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
+
+
+def moved_on(repo: Path, env: dict[str, str]) -> tuple[str, str]:
+    """main moves past HEAD to a commit whose deploy/machine.sh differs, and the checkout with it; gives both."""
+    older = git(repo, "rev-parse", "HEAD")
+    with (repo / "deploy" / "machine.sh").open("a") as machine:
+        machine.write("# a later commit's\n")
+    for words in (["-c", "user.name=t", "-c", "user.email=t@x", "commit", "-qam", "newer"],
+                  ["push", "-q", "origin", "HEAD:refs/heads/main"]):
+        subprocess.run(["git", *words], cwd=repo, env=env, check=True)
+    return older, git(repo, "rev-parse", "HEAD")
+
+
+def asked_for(commit: str) -> list[str]:
+    return ["gh", "api", f"repos/example/estim-os/commits/{commit}/statuses?per_page=100"]
+
+
+def test_a_release_puts_a_commit_that_ran_on_the_development_server_on_the_live_machine_alone(shipping):
+    """For a commit main has moved past, which is as good a release: GitHub is asked first for its statuses, and the
+    record among them lets the commit, with its own deploy/machine.sh, the one that ran on the development server, go
+    on the live server, the machine estim, and on no other. Its last line names the commit, the live server and the
+    production AI gateway."""
+    repo, env = shipping
+    older, _ = moved_on(repo, env)
+    other = RAN | {"context": "check", "creator": {"login": "someone", "id": 7, "type": "User"}}
+    done, calls = release(repo, env | {"STATUSES": json.dumps([other, RAN]), "MACHINE": f"{COUNTS}\n0 ai-gateway"},
+                          older)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == (f"ship.sh: {older} runs on the live server.\nship.sh: stored results: {COUNTS}\nship.sh: "
+                           f"the app of {older} on the live server reaches the AI gateway ai-gateway, the production "
+                           "one.\n")
+    assert done.stderr == ""
+    assert calls == [
+        asked_for(older),
+        ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
+        ["compute", "scp", calls[2][2], "estim:estim-machine.sh", *SHIP_FLAGS],
+        ["compute", "ssh", "estim", *SHIP_FLAGS, "--command=sudo systemd-cat -t estim-deploy bash estim-machine.sh "
+         f"{older}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code $(sudo cat /run/estim-gateway "
+         "2>/dev/null)"],
+    ]
+    assert copied(env) == git(repo, "show", f"{older}:deploy/machine.sh") + "\n"
+    assert "# a later commit's" not in copied(env)
+
+
+@pytest.mark.parametrize(("statuses", "said"), [
+    ([], "{} has not run on the development server: GitHub holds no status development that deploy.yml set on it, so "
+     "this release changed nothing. A merge to main puts its commit there."),
+    ([RAN | {"creator": {"login": "someone", "id": 7, "type": "User"}}], "{} has not run on the development server"),
+    ([RAN | {"creator": {"login": "estim-os-agent[bot]", "id": 8, "type": "Bot"}}],
+     "{} has not run on the development server"),
+    ([RAN | {"state": "pending"}], "{} has not run on the development server"),
+    ([RAN | {"context": "development server"}], "{} has not run on the development server"),
+    ("-", "GitHub did not give the statuses of {}, so this release changed nothing."),
+], ids=["no-status", "another-writer", "another-bot", "not-success", "another-name", "github-does-not-answer"])
+def test_a_release_of_a_commit_without_deploy_ymls_record_is_red_and_asks_google_nothing(shipping, statuses, said):
+    """Anyone who may write to the repository can set a status named development, but GitHub names its writer: only
+    the one deploy.yml's own token sets is the record that the commit ran on the development server."""
+    repo, env = shipping
+    head = git(repo, "rev-parse", "HEAD")
+    done, calls = release(repo, env | {"STATUSES": statuses if statuses == "-" else json.dumps(statuses)}, head)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.startswith(f"ship.sh: {said.format(head)}") and done.stderr.count("\n") == 1
+    assert calls == [asked_for(head)] and recorded(env) == ""
+
+
+@pytest.mark.parametrize(("named", "said"), [
+    ("ai-gateway-dev", "the app on the live server reaches the AI gateway ai-gateway-dev, not its own, ai-gateway: "
+     "deploy/golive.sh sets the address and the token"),
+    ("", "the AI gateway at the address of the live server gives its token no name of an AI gateway of this project"),
+], ids=["development", "no-name"])
+def test_a_release_whose_live_server_reaches_not_the_production_ai_gateway_is_red_and_says_so_last(shipping, named,
+                                                                                                   said):
+    repo, env = shipping
+    head = git(repo, "rev-parse", "HEAD")
+    done, _ = release(repo, env | {"STATUSES": json.dumps([RAN]), "MACHINE": f"{COUNTS}\n0 {named}"}, head)
+    assert done.returncode == 1
+    assert done.stdout == f"ship.sh: {head} runs on the live server.\nship.sh: stored results: {COUNTS}\n"
+    assert done.stderr.startswith(f"ship.sh: {said}") and done.stderr.count("\n") == 1
+
+
+def test_a_release_while_a_reading_runs_changes_nothing_and_says_to_start_it_again_for_that_commit(shipping):
+    repo, env = shipping
+    older, _ = moved_on(repo, env)
+    done, _ = release(repo, env | {"STATUSES": json.dumps([RAN]), "MACHINE": "75"}, older)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == (f"ship.sh: a reading runs on the live server, so this deploy changed nothing and it runs as "
+                           f"it did. Run this workflow again for {older} once the reading has ended: Actions, release, "
+                           "Run workflow.\n")
 
 
 # deploy/rollback.sh, which .github/workflows/rollback.yml runs, against the same gcloud: MACHINE is what the machine

@@ -1,6 +1,7 @@
 // bun test src/app/readings.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { afterEach, expect, test } from 'bun:test'
+import { PHASE, uploadPhase } from './reading'
 import { send, useReadings } from './readings'
 import type { Drop } from './upload'
 
@@ -34,4 +35,15 @@ test('an upload refused for anything but a taken name is sent once and stays as 
   const opened: string[] = []
   await send('brf-lonnen', (s) => opened.push(s))
   expect({ sent, opened, reading: useReadings.getState().list.map((r) => r.id) }).toEqual({ sent: ['brf-lonnen', 'brf-lonnen-2'], opened: ['brf-lonnen-2'], reading: ['brf-lonnen-2'] })
+})
+
+test('an upload whose reading could not start says so, and is sent again under the same name', async () => {
+  const sent = api(503, 202)
+  useReadings.setState({ sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+  const opened: string[] = []
+  await send('brf-lonnen', (s) => opened.push(s))
+  const failed = useReadings.getState().sending['brf-lonnen']?.failed ?? null
+  expect(PHASE[uploadPhase(failed)]).toMatchObject({ title: 'Läsningen kunde inte starta', note: 'Det beror inte på filerna, och inget är sparat. Försök igen om en stund.', act: 'upload' })
+  await send('brf-lonnen', (s) => opened.push(s))
+  expect({ sent, opened, reading: useReadings.getState().list.map((r) => r.id) }).toEqual({ sent: ['brf-lonnen', 'brf-lonnen'], opened: [], reading: ['brf-lonnen'] })
 })

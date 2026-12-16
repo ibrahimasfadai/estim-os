@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -376,17 +377,56 @@ def test_an_upload_to_a_name_another_upload_took_while_it_came_in_is_refused_and
     assert [p.name for p in (data / "projects").iterdir()] == ["brf-test"]
 
 
-def test_an_upload_whose_reading_cannot_start_says_why_in_the_server_s_log(world, capsys):
-    """The log's last error is why the run's folder could not be made, not one of the clean-up after it."""
+@contextlib.contextmanager
+def cannot_start(way: str, data: Path, tmp_path: Path) -> Iterator[str]:
+    """While it holds, a reading cannot start: its run's folder cannot be made (a full or read-only data disk), its
+    process cannot be started (the Python the server runs from is gone), or the process ends before it begins (a Python
+    without the pipeline's packages). Yields what the server's log says why."""
+    with pytest.MonkeyPatch.context() as mp:
+        if way == "folder":
+            (data / "runs").chmod(0o555)
+            try:
+                yield f"PermissionError: [Errno 13] Permission denied: '{data / 'runs' / 'brf-test'}'"
+            finally:
+                (data / "runs").chmod(0o755)
+            return
+        python = tmp_path / "python"
+        if way == "ends":
+            python.write_text("#!/bin/sh\necho \"ModuleNotFoundError: No module named 'docx'\" >&2\nexit 1\n")
+            python.chmod(0o755)
+        mp.setattr(sys, "executable", str(python))
+        yield ("ModuleNotFoundError: No module named 'docx'" if way == "ends" else
+               f"FileNotFoundError: [Errno 2] No such file or directory: '{python}'")
+
+
+@pytest.mark.parametrize("way", ["folder", "process", "ends"])
+def test_an_upload_whose_reading_cannot_start_is_refused_keeps_nothing_and_its_name_can_be_sent_again(
+        world, tmp_path, capsys, way):
+    """The server's log says why; the browser is told only that the reading could not start."""
     api, _, data = world
-    (data / "runs").chmod(0o555)
-    try:
-        with contextlib.suppress(http.client.HTTPException, OSError):
-            api.upload("brf-test", TENDER)
-    finally:
-        (data / "runs").chmod(0o755)
-    errors = [line for line in capsys.readouterr().err.splitlines() if "Error: " in line and not line.startswith(" ")]
-    assert errors[-1] == f"PermissionError: [Errno 13] Permission denied: '{data / 'runs' / 'brf-test'}'"
+    with cannot_start(way, data, tmp_path) as why:
+        refused = api.upload("brf-test", TENDER)
+    assert refused == (503, {"error": "the reading could not start; the server's log says why"})
+    assert why in capsys.readouterr().err
+    assert [*(data / "projects").iterdir(), *(data / "runs").iterdir()] == []
+    assert api.call("GET", "/api/projects") == (200, [])
+    status, made = api.upload("brf-test", TENDER)
+    assert (status, made["slug"]) == (202, "brf-test")
+    assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
+
+
+def test_a_retry_whose_reading_cannot_start_is_refused_and_leaves_the_run_as_it_was(world, tmp_path, capsys):
+    api, gw, data = world
+    gw.hold.add("frame")
+    _, made = api.upload("brf-test", TENDER)
+    until(lambda: "frame" in gw.steps())
+    run = f"/api/projects/brf-test/runs/{made['run_id']}"
+    assert api.call("POST", f"{run}/cancel")[0] == 202
+    stopped = api.ended("brf-test", made["run_id"])
+    with cannot_start("ends", data, tmp_path) as why:
+        status, _ = api.call("POST", f"{run}/retry")
+    assert status == 503 and why in capsys.readouterr().err
+    assert api.status("brf-test", made["run_id"]) == stopped
 
 
 def test_an_upload_with_no_file_is_refused_and_makes_no_project(world, tmp_path):

@@ -14,7 +14,8 @@ disable-model-invocation: true
 
 ## Work
 - Split the issue into briefs, one pull request each. A brief holds the goal in one paragraph, the bar (which check must
-  pass), the files to read, and the rule for the worker's last message. It says to branch from `origin/main`.
+  pass), where to start reading, and the rule for the worker's last message. It says to branch from `origin/main`. For a
+  change a user can see, the bar includes a look at a real result in the browser, and the hand-back shows it.
 - Start each worker with `delegate_task` in its own worktree. Any number, run, code reading, look at a screen or code
   change you need is a brief. Judge a hand-back by the pull request's check, the review on it, and numbers from a job or
   the worker's script. If no job gives the number a done line needs, brief a worker for it. Merge when the bar is met.
@@ -26,9 +27,8 @@ the pull request. A decision or a thing left out of the goal gets its own issue 
 
 **Decisions.** Decide order and method yourself, and report each choice in the closing message. Ask the owner only for
 money, a download or install, deleting data, a force-push, or taking something out of the goal that could be built.
-Remove a done line nothing can meet, keep the reason in the issue, and report it. Ask with `AskUserQuestion`, even if a
-kickoff forbids it, so T3 shows the thread as waiting. Say the decision, your recommendation, and what goes on
-meanwhile.
+Remove a done line nothing can meet, keep the reason in the issue, and report it. Ask with `AskUserQuestion`, so T3
+shows the thread as waiting. Say the decision, your recommendation, and what goes on meanwhile.
 
 **The three messages to the owner.** Plain words, no short names for tenders, sessions or packages, sentences under 25
 words, no time or size guess unless asked. Started: one line. A decision is yours: the decision, the recommendation,
@@ -39,16 +39,16 @@ which issue.
 ## Handshake
 The owner never starts a lead. Hand on in three cases. The issue is closed and its milestone has another open issue that
 is neither blocked nor taken by a lead. This session compacted once. The owner corrected the same thing twice. An issue
-is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thread_list`. At most two leads run at once.
+is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thread_list`. At most two leads run at once,
+and the two sessions of a handshake count as one.
 1. On the same issue, the old lead writes the status comment, which opens with `**Status`: what is done, what was tried
-   and failed, the next step. Fifteen lines at most. For the next issue there is nothing to write.
+   and failed, the next step. Fifteen lines at most. For the next issue, do only steps 2 and 5.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
-   `origin/main`, the same model, and this first message, with no line before it:
-   `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow it.` with the line `Predecessor: <thread id>`.
+   `origin/main`, the same model, and the first message `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow
+   it. You may ask the owner with the question tool.` On the same issue, add the line `Predecessor: <thread id>`.
 3. The successor reads the issue and checks the stated state itself: `gh pr checks` on each open pull request, and what
    is merged. It sends the predecessor one read-back with `t3_thread_send`: the goal, each done line and whether it is
-   ticked, the state it verified, its first step, and what did not match. It sets a wake-up in ten minutes with
-   `schedule_task`.
+   ticked, the state it verified, its first step, and what did not match. It sets a ten-minute wake-up, `schedule_task`.
 4. The old lead answers once: "matches", or where in the issue it has put the correction.
 5. The old lead answers every open message from the owner, settles its worker threads, removes its worktrees, and
    deletes its merged branches. It tells the owner in one line who took over, with its link, and settles its own thread.

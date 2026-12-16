@@ -203,7 +203,7 @@ else
 fi
 
 echo "7/7 This commit's code on the AI gateway: ai_gateway/deploy.sh."
-REGION=$REGION PROJECT=$PROJECT ./deploy.sh
+REGION=$REGION PROJECT=$PROJECT ./deploy.sh ai-gateway
 if [ -n "$KRONOR" ]; then
   echo "    The code that ran before counted in kronor. Its settings go: $KRONOR."
   gcloud run services update ai-gateway --region="$REGION" --remove-env-vars="$KRONOR" "${in_project[@]}"

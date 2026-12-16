@@ -301,6 +301,7 @@ class Gateway:
         self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
                        "workflows/ai-gateway-notify.yml/dispatches")
         self.github_token = env["GITHUB_TOKEN"]
+        self.name = env.get("K_SERVICE") or "ai-gateway"    # Cloud Run's name of the service, which a notice names
         self.commit = env.get("AI_GATEWAY_COMMIT", "")    # the image's own, not a setting: ai_gateway/Dockerfile
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
         self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
@@ -500,7 +501,8 @@ class Gateway:
         try:
             if not self.store.claim(f"notices/{key}", at):
                 return
-            status, _, _ = http("POST", self.github, json.dumps({"ref": "main", "inputs": {"level": level}}).encode(),
+            told = {"ref": "main", "inputs": {"level": level, "gateway": self.name}}
+            status, _, _ = http("POST", self.github, json.dumps(told).encode(),
                                 {"Authorization": f"Bearer {self.github_token}",
                                  "Accept": "application/vnd.github+json"}, 15)
             if status != 204:

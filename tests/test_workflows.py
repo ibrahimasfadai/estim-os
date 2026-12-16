@@ -111,7 +111,8 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # deploy/golive-run.sh nothing but the credentials, the run's token, which only reads, the project, the host and whom
 # the outside check mails. The AI gateway's deploy runs on main and by hand only, for a push that changes ai_gateway/,
 # once the repository variable golive.sh sets is on, one at a time, deploys main's newest commit, takes the project
-# only from an Actions secret, and passes ai_gateway/deploy.sh nothing but the credentials and the project.
+# only from an Actions secret, and passes ai_gateway/deploy.sh nothing but the two AI gateways' names, the
+# credentials and the project.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -275,7 +276,7 @@ jobs:
           workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
           service_account: ai-gateway-deploy@${{ secrets.DEPLOY_PROJECT }}.iam.gserviceaccount.com
           export_environment_variables: false
-      - run: ai_gateway/deploy.sh
+      - run: ai_gateway/deploy.sh ai-gateway ai-gateway-dev
         env:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
@@ -559,6 +560,16 @@ def test_the_check_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_requ
     text = flow.read_text()
     if flow.name in SHAPES or "pull_request_target" in text:
         assert shape(text) == shape(SHAPES.get(flow.name, ""))
+
+
+def test_a_notice_takes_the_name_of_each_ai_gateway_the_deploy_puts_code_on():
+    """ai_gateway/serve.py sends its service's name with each notice, and the notice workflow takes no other."""
+    flows = ROOT / ".github" / "workflows"
+    [taken] = re.findall(r"^      gateway:\n(?:        .*\n)*?        options: \[(.*)\]$",
+                         (flows / "ai-gateway-notify.yml").read_text(), re.M)
+    [deployed] = re.findall(r"^\s+- run: ai_gateway/deploy\.sh (.+)$", (flows / "ai-gateway-deploy.yml").read_text(),
+                            re.M)
+    assert taken.split(", ") == deployed.split() == ["ai-gateway", "ai-gateway-dev"]
 
 
 def test_the_rollback_waits_in_the_deploys_own_group_and_so_never_runs_beside_a_deploy():

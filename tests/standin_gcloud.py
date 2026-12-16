@@ -309,35 +309,41 @@ def answers(port: int) -> str | None:
         return None
 
 
-def serve(gw: dict, image: str | None) -> bool:
+def serve(gw: dict, service: dict, image: str | None) -> bool:
     """Runs the image as Cloud Run runs a revision: serve.py from the image's files, with the service's settings over
     the image's environment, at the service's port, in place of what ran there. False, and what ran before runs again,
     when it does not answer within 10 s, as Cloud Run keeps the revision before when a new one does not start."""
-    if gw.get("pid"):
+    if service.get("pid"):
         with contextlib.suppress(ProcessLookupError):
-            os.kill(gw["pid"], signal.SIGTERM)
+            os.kill(service["pid"], signal.SIGTERM)
         for _ in range(100):
-            if answers(gw["port"]) is None:
+            if answers(service["port"]) is None:
                 break
             time.sleep(0.05)
-    gw["pid"] = None
+    service["pid"] = None
     if image is None or image == SAMPLE:
         return True
     built = gw["images"][image]
-    env = {"PATH": "/usr/bin:/bin"} | built["env"] | gw["settings"] | {"PORT": str(gw["port"])}
+    env = {"PATH": "/usr/bin:/bin"} | built["env"] | service["settings"] | {"PORT": str(service["port"])}
     child = subprocess.Popen([sys.executable, "-I", "serve.py"], cwd=built["files"], env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     gw["pids"].append(child.pid)
     for _ in range(200):
-        if answers(gw["port"]) is not None:
-            gw["pid"] = child.pid
+        if answers(service["port"]) is not None:
+            service["pid"] = child.pid
             return True
         if child.poll() is not None:
             break
         time.sleep(0.05)
     child.kill()
-    serve(gw, gw.get("image"))
+    serve(gw, service, service.get("image"))
     return False
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def updated(items: str) -> dict[str, str]:
@@ -410,9 +416,7 @@ def docker(args: list[str], gw: dict) -> int:
         case ["run", image] if "detach" in opts and opts.get("publish") == "127.0.0.1::8080":
             if image not in gw["images"]:
                 return fail(f"Unable to find image '{image}' locally")
-            with socket.socket() as s:
-                s.bind(("127.0.0.1", 0))
-                port = s.getsockname()[1]
+            port = free_port()
             settings = pairs([a.removeprefix("--env=") for a in args if a.startswith("--env=")])
             (HERE / "containers").mkdir(exist_ok=True)
             handle, name = tempfile.mkstemp(dir=HERE / "containers")
@@ -446,12 +450,14 @@ def docker(args: list[str], gw: dict) -> int:
 
 
 def gateway(args: list[str], project: dict, path: Path) -> int | None:
-    """The AI gateway's part of the project, which tests/test_ai_gateway_deploy.py keeps in project["gateway"]:
+    """The AI gateways' part of the project, which tests/test_ai_gateway_deploy.py keeps in project["gateway"]:
 
-    settings    the service's environment as Cloud Run holds it, or null while there is no service ai-gateway
-    image       the image the service runs
+    services    {name: the Cloud Run service of that name}, each {"settings": its environment as Cloud Run holds it,
+                "image": the image it runs, "account": the identity it runs as, "port": where it answers, "pid": the
+                code that answers there}; a deploy that makes one gives it a free port
+    databases   the names of the project's Firestore databases
     images      {image: {"files": folder, "env": the image's environment, "pushed": bool}}, as docker built them
-    port        where the AI gateway answers; pid, the code that answers there; pids, all that ever did
+    pids        all code that ever answered for a service or a container
     repository  whether the repository ai-gateway in Artifact Registry is there
     cleanup     the cleanup rules of that repository as golive.sh sets them, and whether they only try (optional)
     account     whether the account ai-gateway-deploy is there
@@ -461,8 +467,8 @@ def gateway(args: list[str], project: dict, path: Path) -> int | None:
     down        true when Cloud Run takes a deploy and then nothing answers at the address (optional)
     denied      true when Artifact Registry refuses docker's log-in (optional)
 
-    gcloud's calls on the service, the repository and the account; docker's and gh's. None for a call it does not
-    know, which the project's other cases then take."""
+    gcloud's calls on the services, the databases, the repository and the account; docker's and gh's. None for a call
+    it does not know, which the project's other cases then take."""
     gw, before = project["gateway"], json.dumps(project)
     head, rest = args[0], args[1:]
     if head == "gh":
@@ -477,56 +483,69 @@ def gateway(args: list[str], project: dict, path: Path) -> int | None:
 
 
 def cloud_run(args: list[str], gw: dict) -> int | None:
-    """gcloud's calls on the service ai-gateway, the repository ai-gateway and the account ai-gateway-deploy."""
+    """gcloud's calls on the AI gateways' services and Firestore databases, the repository ai-gateway and the account
+    ai-gateway-deploy."""
     words = [a for a in args if not a.startswith("--")]
     opts = pairs([a.removeprefix("--") for a in args if a.startswith("--")])
-    there = gw["settings"] is not None
-    url = f"http://127.0.0.1:{gw['port']}"
+    match words:    # the service a call names
+        case ["run", "services", _, name, *_] | ["run", "deploy", name, *_]:
+            pass
+        case _:
+            name = ""
+    service: dict = gw["services"].get(name) or {}
+    if name and not service:
+        if words[:2] != ["run", "deploy"]:
+            return fail(f"ERROR: (gcloud.run.services.{words[2]}) Cannot find service [{name}]")
+        if "env-vars-file" not in opts:    # the deploy account may deploy a service, never make one
+            return fail(f"ERROR: (gcloud.run.deploy) PERMISSION_DENIED: Permission 'run.services.create' denied on "
+                        f"resource 'namespaces/{ID}/services/{name}' (or resource may not exist).")
+        service = gw["services"][name] = {"settings": {}, "image": None, "account": opts["service-account"],
+                                          "port": free_port(), "pid": None}
     match words:
-        case ["run", "services", "describe", "ai-gateway"] if opts.get("format") == "value(status.url)":
-            if not there:
-                return fail("ERROR: (gcloud.run.services.describe) Cannot find service [ai-gateway]")
-            print(url)
-        case ["run", "services", "describe", "ai-gateway"] if opts.get("format") == ENV_NAMES:
-            if not there:
-                return fail("ERROR: (gcloud.run.services.describe) Cannot find service [ai-gateway]")
-            print(";".join(gw["settings"]))
-        case ["run", "deploy", "ai-gateway"]:
+        case ["run", "services", "describe", _] if opts.get("format") == "value(status.url)":
+            print(f"http://127.0.0.1:{service['port']}")
+        case ["run", "services", "describe", _] if opts.get("format") == ENV_NAMES:
+            print(";".join(service["settings"]))
+        case ["run", "services", "describe", _] if opts.get("format") == "json":
+            box = {"image": service["image"], "env": [{"name": k, "value": v} for k, v in service["settings"].items()]}
+            print(json.dumps({"spec": {"template": {"spec": {"serviceAccountName": service["account"],
+                                                             "containers": [box]}}}}))
+        case ["run", "deploy", _]:
             image = opts["image"]
             if image != SAMPLE and not gw["images"].get(image, {}).get("pushed"):
                 return fail(f"ERROR: (gcloud.run.deploy) Image '{image}' not found.")
-            print(f"Deploying container to Cloud Run service [ai-gateway] in project [{ID}] region [{REGION}]",
+            print(f"Deploying container to Cloud Run service [{name}] in project [{ID}] region [{REGION}]",
                   file=sys.stderr)
             if "env-vars-file" in opts:
-                gw["settings"] = {k: json.loads(v) for k, _, v in (line.partition(": ") for line in
-                                  Path(opts["env-vars-file"]).read_text().splitlines())}
-            elif not there:
-                gw["settings"] = {}
+                service["settings"] = {k: json.loads(v) for k, _, v in (line.partition(": ") for line in
+                                       Path(opts["env-vars-file"]).read_text().splitlines())}
             if gw.get("down"):
-                serve(gw, None)
+                serve(gw, service, None)
             elif not gw.get("stuck"):
-                if not serve(gw, image):
-                    return fail("ERROR: (gcloud.run.deploy) Revision 'ai-gateway-00002-xyz' is not ready and cannot "
+                if not serve(gw, service, image):
+                    return fail(f"ERROR: (gcloud.run.deploy) Revision '{name}-00002-xyz' is not ready and cannot "
                                 "serve traffic. The user-provided container failed to start and listen on the port.")
-                gw["image"] = image
-            print(f"Service [ai-gateway] revision has been deployed and is serving 100 percent of traffic.\n"
-                  f"Service URL: {url}", file=sys.stderr)
-        case ["run", "services", "update", "ai-gateway"]:
-            if not there:
-                return fail("ERROR: (gcloud.run.services.update) Cannot find service [ai-gateway]")
+                service["image"] = image
+            print(f"Service [{name}] revision has been deployed and is serving 100 percent of traffic.\n"
+                  f"Service URL: http://127.0.0.1:{service['port']}", file=sys.stderr)
+        case ["run", "services", "update", _]:
             # A new revision with the settings changed, which takes the traffic only once it starts.
-            before, image, gw["image"] = gw["settings"], gw.get("image"), None
+            before, image, service["image"] = service["settings"], service.get("image"), None
             gone = opts.get("remove-env-vars", "").split(",")
-            gw["settings"] = {k: v for k, v in (before | updated(opts.get("update-env-vars", ""))).items()
-                              if k not in gone}
-            if not serve(gw, image):
-                gw["settings"], gw["image"] = before, image
-                serve(gw, image)
-                return fail("ERROR: (gcloud.run.services.update) Revision 'ai-gateway-00003-xyz' is not ready and "
+            service["settings"] = {k: v for k, v in (before | updated(opts.get("update-env-vars", ""))).items()
+                                   if k not in gone}
+            if not serve(gw, service, image):
+                service["settings"], service["image"] = before, image
+                serve(gw, service, image)
+                return fail(f"ERROR: (gcloud.run.services.update) Revision '{name}-00003-xyz' is not ready and "
                             "cannot serve traffic. The user-provided container failed to start and listen on the port.")
-            gw["image"] = image
-        case ["run", "services", "add-iam-policy-binding", "ai-gateway"] if not there:
-            return fail("ERROR: (gcloud.run.services.add-iam-policy-binding) Cannot find service [ai-gateway]")
+            service["image"] = image
+        case ["firestore", "databases", "describe"]:
+            return 0 if opts["database"] in gw["databases"] else missing(f"databases/{opts['database']}")
+        case ["firestore", "databases", "create"]:
+            if opts["database"] in gw["databases"]:
+                return fail(f"ERROR: (gcloud.firestore.databases.create) Database '{opts['database']}' already exists")
+            gw["databases"].append(opts["database"])
         case ["artifacts", "repositories", "describe", "ai-gateway"]:
             return 0 if gw["repository"] else missing("locations/europe-north1/repositories/ai-gateway")
         case ["artifacts", "repositories", "create", "ai-gateway"]:

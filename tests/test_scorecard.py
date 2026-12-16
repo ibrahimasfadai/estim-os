@@ -760,7 +760,7 @@ def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_
 
 
 # An invented result format: an example by a field, two on one, an object and a number, one in a comment of its own,
-# and a list of the values a field takes, which is written without quotes.
+# one of a field whose value is an object, and a list of the values a field takes, which is written without quotes.
 CONTRACT = """export interface Meta {
   status: string           // "Under kalkyl" | "Klar att skicka"
   name: string
@@ -769,6 +769,7 @@ CONTRACT = """export interface Meta {
   /** The E-nummer as the documents print it, e.g. "24 803 65", when they print one */
   enr?: string
   unit: string             // st, m, h ...
+  formula?: { expr: string; label: string }  // e.g. "lgh*2"
 }
 """
 
@@ -828,16 +829,20 @@ def frame(tmp_path, answer, tender="Arbetet omfattar laddplatser i garaget."):
                                                                            tender=tender))
 
 
-@pytest.mark.parametrize("answer, repeat", [
-    ({"meta": {"status": "Under kalkyl"}}, 'status "Under kalkyl"'),
-    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82"),
-    ({"posts": [{"t": 0.1}]}, "t 0.1"),
-    ({"products": [{"enr": "24 803 65"}]}, 'enr "24 803 65"'),
-], ids=["by its field", "in an object", "a number", "in a comment of its own"])
-def test_an_answer_that_repeats_an_example_the_tender_does_not_print_fails(tmp_path, answer, repeat):
+@pytest.mark.parametrize("answer, repeat, tender", [
+    ({"meta": {"status": "Under kalkyl"}}, 'status "Under kalkyl"', "Arbetet omfattar laddplatser i garaget."),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82", "Arbetet omfattar laddplatser i garaget."),
+    ({"posts": [{"t": 0.1}]}, "t 0.1", "Arbetet omfattar laddplatser i garaget."),
+    ({"products": [{"enr": "24 803 65"}]}, 'enr "24 803 65"', "Arbetet omfattar laddplatser i garaget."),
+    ({"posts": [{"formula": {"expr": "lgh*2", "label": "uttag"}}]}, 'expr "lgh*2"', "Två uttag per lägenhet."),
+    ({"meta": {"kpi": {"label": "lokaler", "count": 82}}}, "count 82", "Huset byggdes 1982, med 820 m kabel."),
+], ids=["by its field", "in an object", "a number", "in a comment of its own", "in the object of its field",
+        "inside a longer number"])
+def test_an_answer_that_repeats_an_example_the_tender_does_not_print_fails(tmp_path, answer, repeat, tender):
     """The examples come from the result format the record's request sent: a value of the answer that equals an
-    example of its field, and that the tender does not print, can only come from the format."""
-    out = frame(tmp_path, answer)
+    example of its field, and that the tender does not print as a whole word or number, can only come from the
+    format."""
+    out = frame(tmp_path, answer, tender)
     assert out.returncode == 1, out.stdout
     assert fails(out) == [f"FAIL brf-test: 1 answers repeat an example value of the result format that the tender does "
                           f"not print: frame {repeat}. Take the value out of app/src/types/bundle.ts, or say in words "

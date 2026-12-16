@@ -182,10 +182,22 @@ def plain(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
 
 
+def prints(text: str, value: str) -> bool:
+    """text holds value whole, not as a part of a longer word or number."""
+    at = text.find(value)
+    while at >= 0:
+        before, after = text[at - 1:at], text[at + len(value):at + len(value) + 1]
+        if not ((value[:1].isalnum() and before.isalnum()) or (value[-1:].isalnum() and after.isalnum())):
+            return True
+        at = text.find(value, at + 1)
+    return False
+
+
 def repeats(record: dict) -> set:
-    """(field, value) of each value of the record's answer that equals an example value of that field in the result
-    format its request sent, and that the tender text its request sent does not print, case and runs of white space
-    aside, a number with a decimal point or a decimal comma: a value nothing but the format gives."""
+    """(field, value) of each value of the record's answer that equals an example value of that field, or of the field
+    whose object holds it, in the result format its request sent, and that the tender text its request sent does not
+    print whole, case and runs of white space aside, a number with a decimal point or a decimal comma: a value nothing
+    but the format gives."""
     parts = record["request"]["contents"][0]["parts"]
     found, tender, out = examples(parts[0]["text"].split(FORMAT, 1)[1]), plain(parts[1]["text"]), set()
 
@@ -196,9 +208,9 @@ def repeats(record: dict) -> set:
         elif isinstance(value, list):
             for v in value:
                 walk(v, key, holder)
-        elif not isinstance(value, bool) and value in found.get(key, set()) | found.get((holder, key), set()):
+        elif not isinstance(value, bool) and any(value in found.get(k, ()) for k in (key, holder, (holder, key))):
             spelled = [value] if isinstance(value, str) else [f"{value:g}", f"{value:g}".replace(".", ",")]
-            if not any(plain(s) in tender for s in spelled):
+            if not any(prints(tender, plain(s)) for s in spelled):
                 out.add((key, value))
 
     walk(json.loads(record["answer"]), "", "")

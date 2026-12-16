@@ -12,8 +12,9 @@ party's, or info); the same row when it and the one row it names name only each 
 quoted alike when the checked quotes of both cover a common printed line, found again as the check step finds them, a
 duplicate page counting as its original, and with other quotes otherwise; split or joined differently otherwise.
 
-The answers are kept in $ESTIM_DATA/eval/agree/<slug>/<answer>-<answer>.json with the sha256 of what was sent; a pair
-whose file holds an answer to what would be sent now is not asked again, so a second run counts the same.
+The answers are kept in $ESTIM_DATA/eval/agree/<slug>/<answer>-<answer>.json with the sha256 of what was sent and the
+model; a pair whose file holds the model's answer to what would be sent now, judging every row, is not asked again, so
+a second run counts the same. A pair whose answer leaves a row not judged is asked again, up to twice a run.
 
 It prints per job and in all the rows of each kind and their share of all rows of the pairs, for a part or a row in
 one reading only also those of work or material, the rows that change what an estimator prices (another party in one,
@@ -149,8 +150,10 @@ def matches(entries: list[dict], a: list[dict], b: list[dict]) -> dict[str, list
     return out
 
 
-def pair(slug: str, one: dict, two: dict, ask) -> dict:
-    """The kind of every row of the pair, keyed by row id, the row each names, and the line counts."""
+def pair(slug: str, one: dict, two: dict, ask, model: str) -> dict:
+    """The kind of every row of the pair, keyed by row id, the row each names, and the line counts. A stored answer of
+    model to what is sent now is used when it judges every row; otherwise the pair is asked again, up to twice, and
+    each answer with an entry per row is stored."""
     la, lb = place(one["krav"], one["run"]), place(two["krav"], one["run"])
     a, b = rows_of(one["krav"], "A"), rows_of(two["krav"], "B")
     ids = [r["id"] for r in a + b]
@@ -158,13 +161,16 @@ def pair(slug: str, one: dict, two: dict, ask) -> dict:
     sha = hashlib.sha256(text.encode()).hexdigest()
     path = EVAL / "agree" / slug / f'{one["sha"]}-{two["sha"]}.json'
     kept = json.loads(path.read_text()) if path.is_file() else {}
-    entries = kept.get("rows") if kept.get("sent_sha256") == sha else None
-    for _ in range(0 if entries else 2):
-        entries = answered(ask(text), ids)
-        if entries:
+    entries = kept.get("rows") if (kept.get("sent_sha256"), kept.get("model")) == (sha, model) else None
+    for _ in range(0 if entries and None not in matches(entries, a, b).values() else 2):
+        got = answered(ask(text), ids)
+        if got:
+            entries = got
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"sent_sha256": sha, "rows": entries}, ensure_ascii=False, indent=1))
-            break
+            path.write_text(json.dumps({"sent_sha256": sha, "model": model, "rows": got}, ensure_ascii=False,
+                                       indent=1))
+            if None not in matches(got, a, b).values():
+                break
     named = matches(entries or [], a, b)
     whole = {str(x["id"]): x.get("whole") is True for x in entries or []}
     cats = {r["id"]: r["cat"] for r in a + b}
@@ -237,7 +243,8 @@ def main(argv=None):
     for job in json.loads((EVAL / "jobs.json").read_text()):
         slug = job["slug"]
         with ThreadPoolExecutor(1 if canned else 4) as pool:
-            done = list(pool.map(lambda p, s=slug: pair(s, p[0], p[1], ask), itertools.combinations(readings(slug), 2)))
+            done = list(pool.map(lambda p, s=slug: pair(s, p[0], p[1], ask, a.model),
+                                 itertools.combinations(readings(slug), 2)))
         table[slug] = {k: sum(list(p["kind"].values()).count(k) for p in done) for k in KINDS}
         priced[slug] = {k: sum(p["kind"][i] == k for p in done for i in p["priced"]) for k in PRICED_TOO}
         lines[slug] = (sum(p["lines"][0] for p in done), sum(p["lines"][1] for p in done), len(done))
@@ -268,7 +275,7 @@ def main(argv=None):
     print(f'{"lines both cite, of either":{width}}  ' + "  ".join(
         f"{lines[c][0]} of {lines[c][1]}".rjust(22) for c in cols))
     if table["all"]["unjudged"]:
-        sys.exit(f'{table["all"]["unjudged"]} rows were not judged; run it again to ask the pairs that have no answer')
+        sys.exit(f'{table["all"]["unjudged"]} rows were not judged; run it again to ask their pairs again')
 
 
 if __name__ == "__main__":

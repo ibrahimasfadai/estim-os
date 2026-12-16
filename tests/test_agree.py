@@ -105,12 +105,23 @@ def test_each_row_gets_its_kind_and_a_second_run_counts_the_same_without_asking(
     assert again.stdout == first.stdout
 
 
-def test_a_copy_that_is_not_the_named_rows_text_leaves_that_row_not_judged(tmp_path):
+def test_a_copy_that_is_not_the_named_rows_text_is_asked_again_and_twice_leaves_that_row_not_judged(tmp_path):
     tender(tmp_path)
-    wrong = [{**e, "text": ["Montera sex laddboxar"]} if e["id"] == "A1" else e for e in ANSWER]
-    out = agree(tmp_path, [printed(wrong)])
+    wrong = printed([{**e, "text": ["Montera sex laddboxar"]} if e["id"] == "A1" else e for e in ANSWER])
+    out = agree(tmp_path, [wrong, wrong])
     assert out.returncode == 1
     assert cells(out.stdout)["not judged"] == "1 (7.1 %)"
+    again = agree(tmp_path, [wrong, printed(ANSWER)])
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert cells(again.stdout)["not judged"] == "0 (0.0 %)"
+
+
+def test_an_answer_of_another_model_is_not_used(tmp_path):
+    tender(tmp_path)
+    assert agree(tmp_path, [printed(ANSWER)]).returncode == 0
+    out = agree(tmp_path, [printed([e if e["id"] != "A6" else entry("A6", "B7") for e in ANSWER])], "--model", "sonnet")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert cells(out.stdout)["in one reading only"] == "0 (0.0 %)"
 
 
 def test_an_answer_without_every_row_is_asked_again(tmp_path):

@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ai_gateway import serve  # noqa: E402
 from eval import scorecard  # noqa: E402
+from pipeline import intake as intake_module  # noqa: E402
 from pipeline import read, run  # noqa: E402
 
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",
@@ -556,6 +557,26 @@ def test_a_replaced_record_is_moved_aside_and_kept(world, monkeypatch):
     assert [p.name for p in moved.iterdir()] == ["03-frame.json"]
     assert (moved / "03-frame.json").read_bytes() == before
     assert (first / "calls" / "03-frame.json").read_bytes() != before
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_a_cut_intake_continued_reads_only_the_files_left_and_fresh_reads_every_file(world, monkeypatch, fresh):
+    """Intake cut at the product sheet has kept the description it read before. Continued, the run does not read the
+    description again, and keeps nothing of the cut once intake.json is written. --fresh is asked for when intake
+    changed, so it reads that file again and uses nothing an older intake kept."""
+    def cut(*args):
+        raise KeyboardInterrupt
+    pdf_pages = intake_module.pdf_pages
+    monkeypatch.setattr(intake_module, "pdf_pages", cut)
+    with pytest.raises(KeyboardInterrupt):
+        run.main(world["args"])
+    monkeypatch.setattr(intake_module, "pdf_pages", pdf_pages)
+    [made] = (world["data"] / "runs" / "brf-test").iterdir()
+    page = made / "b" / "pages" / "D1-1.webp"
+    drawn = page.stat().st_mtime_ns
+    run.main([*world["args"], "--run-id", made.name, *(["--fresh"] if fresh else [])])
+    assert (page.stat().st_mtime_ns != drawn) == fresh
+    assert not (made / "intake").exists()
 
 
 def test_a_record_written_before_requests_were_compared_is_kept_when_its_request_is_the_same(world):

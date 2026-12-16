@@ -316,7 +316,9 @@ def test_the_refusal_names_each_commit_another_made_or_committed_and_how_to_make
 MADE, UNREAD = "were not made by the agent", "the hook cannot read which commits it sends"
 REFS = [("push origin feature", MADE), ("push -o ci.skip origin feature", MADE), ("push --all origin", MADE),
         ("push --branches origin", MADE), ("push --mirror origin", MADE), ("push origin --tags", MADE),
-        ("push origin tag v1", MADE), ("push origin no-such-branch", UNREAD), ("push origin HEAD", ""),
+        ("push origin tag v1", MADE), ("push origin no-such-branch", UNREAD), ("push ../remote.git HEAD", UNREAD),
+        ("push --repo ../remote.git", UNREAD), ("push --repo=../remote.git", UNREAD), ("push --repo=origin", ""),
+        ("push --repo origin", ""), ("push origin HEAD", ""),
         ("push origin --follow-tags", ""), ("push origin -d feature", ""), ("push origin --delete feature", ""),
         ("push origin :feature", "")]
 
@@ -343,6 +345,8 @@ UNPLACED = ["pushd work && tools/as-agent.sh git push origin HEAD",
             "cd work & tools/as-agent.sh git push origin HEAD",
             'cd "$HOME/work" && tools/as-agent.sh git push origin HEAD',
             "cd nowhere; tools/as-agent.sh git push origin HEAD",
+            "env -C work tools/as-agent.sh git push origin HEAD",
+            "tools/as-agent.sh env --chdir=work git push origin HEAD",
             "tools/as-agent.sh git --git-dir=work/.git push origin HEAD",
             "tools/as-agent.sh git --work-tree work --git-dir work/.git push origin HEAD",
             "GIT_DIR=work/.git tools/as-agent.sh git push origin HEAD",

@@ -25,6 +25,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
@@ -363,7 +364,8 @@ def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
     args are the words after push, of a push without force or delete, run in the folder cwd. The commits sent are those
     its refs reach and no fetched branch of the remote it pushes to holds, origin when it names none. Empty for a push
-    that sends no commit, or whose folder is no repository; None when git cannot read its refs in a repository."""
+    that sends no commit, or whose folder is no repository; None when it names the remote by other than its name, or
+    git cannot read its refs."""
     plain, skip = [], False
     for a in args:
         if not skip and not a.startswith("-"):
@@ -383,12 +385,19 @@ def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     refs += ["--tags"] if "--tags" in args else []
     if not refs:
         return []
-    remote = f"--remotes={plain[0] if plain else 'origin'}"
+    names = subprocess.run(["git", "remote"], cwd=cwd, capture_output=True, text=True, check=False)
+    if names.returncode:
+        return []    # no repository, where git push fails too
+    repo = next((b for a, b in pairwise(args) if a == "--repo"), None)    # git reads it when no remote is named
+    repo = repo or next((a.removeprefix("--repo=") for a in args if a.startswith("--repo=")), "origin")
+    remote = plain[0] if plain else repo
+    if remote not in names.stdout.split():
+        return None
     run = subprocess.run(["git", "log", "--no-show-signature", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not",
-                          remote, "--"], cwd=cwd, capture_output=True, text=True, errors="replace", check=False)
+                          f"--remotes={remote}", "--"], cwd=cwd, capture_output=True, text=True, errors="replace",
+                         check=False)
     if run.returncode:
-        inside = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=cwd, capture_output=True, check=False)
-        return None if inside.returncode == 0 else []
+        return None
     out = []
     for line in run.stdout.splitlines():
         sha, author, committer, name, subject = line.split("\0")
@@ -427,7 +436,8 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False, placed: b
         at = next((n for n, t in enumerate(texts) if t == "git"), None)
         if at is None:
             continue
-        verb, folder, elsewhere = at + 1, cwd, placed
+        verb, folder = at + 1, cwd
+        elsewhere = placed or any(t in ("-C", "--chdir") or t.startswith("--chdir=") for t in texts[:at])    # env -C
         while verb < len(texts) and texts[verb].startswith("-"):
             elsewhere = elsewhere or texts[verb].partition("=")[0] in ("--git-dir", "--work-tree")
             if texts[verb] == "-C" and verb + 1 < len(words):
@@ -451,7 +461,7 @@ def pushes(command: str, cwd: Path | None = None, agent: bool = False, placed: b
                        "commits it sends. Name the repository by its folder, as a plain path after cd or git -C.")
         elif (made := strangers(folder, args)) is None:
             out.append(f"{push}: the hook cannot read which commits it sends, so it cannot tell who made them. Name "
-                       "what it pushes by a branch, a tag or HEAD.")
+                       "the remote by its name, as origin, and what it pushes by a branch, a tag or HEAD.")
         elif made:
             out.append(f"{push}: {len(made)} of the commits it sends were not made by the agent, so GitHub shows them "
                        "under another login: " + "; ".join(made) + ". They are not on GitHub yet, so make them again "

@@ -3,20 +3,20 @@ tests/test_deploy.py puts first on the PATH of a real run of deploy/golive.sh. I
 $STANDIN_PROJECT, PROJECT when that is not set, in $STANDIN/project.json, notes the words of each call in
 $STANDIN/calls.jsonl, the input of each secret it makes in $STANDIN/secret-<name>, and each state of the log-in's config
 in $STANDIN/auth.jsonl; only a call that changes the project writes it, as two calls of a pipeline run at once. Like
-Google, it refuses a machine in a zone without its
-disk, a second disk or machine of the same name in a zone, SSH to a zone the machine is not in, a grant that names an
-account, a role or a machine that is not there, a policy of IAP's that another change came before, and an alerting
-policy that mails a channel that is not there; and a machine create stamps lastAttachTimestamp on the disk it names
-even when it is refused, as one refused for a full zone did on 13 Dec 2026. Its list of disks also holds
-estim-data-old in zone a, stamped and labelled. The project:
+Google, it refuses a machine in a zone without its disk, a disk another machine there has, a second disk or machine of
+the same name in a zone, SSH to a zone the machine is not in, a grant that names an account, a role or a machine that
+is not there, a policy of IAP's that another change came before, and an alerting policy that mails a channel that is
+not there; and a machine create stamps lastAttachTimestamp on the disk it names even when it is refused, as one refused
+for a full zone did on 13 Dec 2026. Its list of disks also holds estim-data-old in zone a, stamped and labelled. The
+project:
 
-made      the identity, bucket, secret, network, rules, address and snapshot schedule are there
-disks     {zone: the disk estim-data in that zone, as {"policies": [...], "stamped": bool, "labels": {...}}}
-machines  {zone: the disk attached to the machine estim in that zone}
+made      the identities, buckets, secrets, network, rules, addresses and snapshot schedule are there
+disks     {disk: {zone: that disk in that zone, as {"policies": [...], "stamped": bool, "labels": {...}}}}
+machines  {machine: {zone: the disk attached to that machine in that zone}}
 full      the zones that have no machine to give
 refuse    an error every machine create fails with, or null
 outage    an error every list of disks fails with, or null
-token     the AI gateway's token
+tokens    {AI gateway: its caller's token}, for each AI gateway the project has
 key       the string of the API key estim-login, which its create writes on stderr with the rest of the key, as gcloud
           does
 keyerror  an error the create of the API key fails with, or null
@@ -29,10 +29,13 @@ github    the id GitHub gives the repository example/estim-os, whose runs name t
 deploy    what the deploy from GitHub has: the pool github and the account estim-deploy (true or false), the custom
           role estimDeploy as its permissions or null, and the provider estim-os-main as its issuer, mapping and
           condition or null
-iap       {zone: the IAM policy of IAP's tunnel to the machine estim in that zone}
+iap       {machine: {zone: the IAM policy of IAP's tunnel to that machine in that zone}}
+ran       {machine: the words deploy/machine.sh last ran with there, the host first}: the version it runs, which a
+          machine made anew has not (optional)
 account   the account gcloud is signed in as, or null for none; a log-in with a credentials file that is not there
           is refused
-reading   true while a reading runs on the machine, so deploy/machine.sh there exits 75 (optional)
+reading   the machine a reading runs on, where deploy/machine.sh exits 75 and changes nothing (optional)
+unreachable  the machines SSH does not reach (optional)
 logging   an error every write to Cloud Logging fails with (optional)
 limited   a token of GitHub's: its API then answers only a call with it, as it does an address over its limit for
           calls without one (optional)
@@ -50,6 +53,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -97,7 +101,8 @@ def at(config: dict, path: str) -> tuple[dict, str]:
     return config, name
 
 
-IAP = "https://iap.googleapis.com/v1/projects/{number}/iap_tunnel/zones/{zone}/instances/estim:"
+IAP = "https://iap.googleapis.com/v1/projects/{number}/iap_tunnel/zones/{zone}/instances/{name}:"
+ADDRESSES = {"estim": "203.0.113.5", "estim-dev": "203.0.113.6"}    # the outside address Google gives each
 OWNER = 581204    # the id GitHub gives the owner example
 
 
@@ -121,16 +126,17 @@ def github(url: str, project: dict, sent: dict[str, str]) -> int:
     return 0
 
 
-def tunnel(project: dict, zone: str, method: str, body: str) -> dict | None:
+def tunnel(project: dict, name: str, zone: str, method: str, body: str) -> dict | None:
     """IAP's getIamPolicy and setIamPolicy of the tunnel to the machine; None when it refuses the policy given."""
-    policy = project["iap"].get(zone, {"version": 1, "etag": "ACAB"})
+    policies = project["iap"].setdefault(name, {})
+    policy = policies.get(zone, {"version": 1, "etag": "ACAB"})
     if method == "getIamPolicy":
         return policy
     given = json.loads(body)["policy"]
     if given.get("etag") != policy["etag"]:
         return None
-    project["iap"][zone] = given | {"etag": f"BwY{len(json.dumps(given))}"}
-    return project["iap"][zone]
+    policies[zone] = given | {"etag": f"BwY{len(json.dumps(given))}"}
+    return policies[zone]
 
 
 def curl(args: list[str], project: dict, path: Path) -> int:
@@ -157,9 +163,10 @@ def curl(args: list[str], project: dict, path: Path) -> int:
         return refused(403, "The identitytoolkit.googleapis.com API requires a quota project, which is not set.")
     auth = project["auth"]
     route, _, query = url.removeprefix(SERVICE).partition("?")
-    zone = next((z for z in project["machines"] if url.startswith(IAP.format(number=project["number"], zone=z))), None)
-    if method == "POST" and zone and url.endswith(("getIamPolicy", "setIamPolicy")):
-        policy = tunnel(project, zone, url.rpartition(":")[2], body or "{}")
+    machine = next(((n, z) for n, zones in project["machines"].items() for z in zones
+                    if url.startswith(IAP.format(number=project["number"], zone=z, name=n))), None)
+    if method == "POST" and machine and url.endswith(("getIamPolicy", "setIamPolicy")):
+        policy = tunnel(project, *machine, url.rpartition(":")[2], body or "{}")
         if policy is None:
             return refused(409, "There were concurrent policy changes.")
         path.write_text(json.dumps(project))
@@ -224,13 +231,34 @@ def value(fmt: str, disk: dict) -> str:
     return "\t".join(fields.get(f, "") for f in fmt.removeprefix("value(").removesuffix(")").split(","))
 
 
-def named(name: str, opts: dict[str, str], project: dict) -> bool:
+def named(words: list[str], opts: dict[str, str], project: dict) -> bool:
     """Whether what a grant to or on the deploy account names is there; Google refuses one that names what is not."""
-    deploy = project["deploy"]
+    deploy, name = project["deploy"], words[-1]
     if "estim-deploy@" not in name + opts["member"]:
         return True
-    return (deploy["account"] and (name != "estim" or opts.get("zone") in project["machines"])
+    return (deploy["account"] and (words[:2] != ["compute", "instances"]
+                                   or opts.get("zone") in project["machines"].get(name, {}))
             and (deploy["role"] is not None or not opts["role"].startswith("projects/")))
+
+
+def machine(words: list[str], opts: dict[str, str], project: dict, path: Path) -> int:
+    """gcloud compute ssh and scp to a machine, which answers what deploy/golive.sh asks it: whether it runs a version,
+    and deploy/machine.sh, whose words it keeps as the version it runs."""
+    name = words[2] if words[1] == "ssh" else words[3].partition(":")[0]
+    if opts["zone"] not in project["machines"].get(name, {}):
+        return missing(f"zones/{opts['zone']}/instances/{name}")
+    if name in project.get("unreachable", []):
+        return fail("ERROR: (gcloud.compute.start-iap-tunnel) Error while connecting [4003: 'failed to connect to "
+                    "backend']. (Failed to connect to port 22)")
+    command = opts.get("command", "")
+    if "systemctl cat estim.service" in command:
+        print("runs" if name in project["ran"] else "new")
+    elif "estim-machine.sh" in command:
+        if project.get("reading") == name:
+            return 75
+        project["ran"][name] = shlex.split(command)[3:]
+        path.write_text(json.dumps(project))
+    return 0
 
 
 def watch(words: list[str], opts: dict[str, str], project: dict) -> int | None:
@@ -641,11 +669,13 @@ def main(args: list[str]) -> int:
             print(project["account"])
         case ["config", "get-value", "account"]:
             print("(unset)", file=sys.stderr)    # as gcloud says it, with exit 0
-        case ["run", "services", "describe", "ai-gateway"] if opts["format"] == "json":
-            env = [{"name": "OTHER", "value": "x"}, {"name": "AI_GATEWAY_TOKEN", "value": project["token"]}]
+        case ["run", "services", "describe", name] if name not in project["tokens"]:
+            return fail(f"ERROR: (gcloud.run.services.describe) Cannot find service [{name}]")
+        case ["run", "services", "describe", name] if opts["format"] == "json":
+            env = [{"name": "OTHER", "value": "x"}, {"name": "AI_GATEWAY_TOKEN", "value": project["tokens"][name]}]
             print(json.dumps({"spec": {"template": {"spec": {"containers": [{"env": env}]}}}}))
-        case ["run", "services", "describe", "ai-gateway"]:
-            print("https://gateway.invalid")
+        case ["run", "services", "describe", name]:
+            print(f"https://{name}.invalid")
         case ["secrets", "create", name]:
             (HERE / f"secret-{name}").write_text(sys.stdin.read())
         case ["auth", "login"] if not Path(opts.get("cred-file", "")).is_file():
@@ -666,46 +696,48 @@ def main(args: list[str]) -> int:
             print(done + json.dumps(key, indent=4, sort_keys=True), file=sys.stderr)
         case ["services", "api-keys", "get-key-string", "estim-login"] if opts["format"] == "value(keyString)":
             print(project["key"])
-        case ["compute", "addresses", "describe", "estim"] if "format" in opts:
-            print("203.0.113.5")
-        case ["compute", "disks", "describe", "estim-data"]:
-            return 0 if zone in disks else missing(f"zones/{zone}/disks/estim-data")
+        case ["compute", "addresses", "describe", name] if "format" in opts and name in ADDRESSES:
+            print(ADDRESSES[name])
+        case ["compute", "disks", "describe", name]:
+            return 0 if zone in disks.get(name, {}) else missing(f"zones/{zone}/disks/{name}")
         case ["compute", "disks", "list"]:
             if project["outage"]:
                 return fail(project["outage"])
-            for disk in [OLD] + [{"name": "estim-data", "zone": z} | d for z, d in disks.items()]:
+            for disk in [OLD] + [{"name": n, "zone": z} | d for n, zones in disks.items() for z, d in zones.items()]:
                 print(value(opts["format"], disk))
-        case ["compute", "disks", "add-labels", "estim-data"]:
-            if zone not in disks:
-                return missing(f"zones/{zone}/disks/estim-data")
-            disks[zone]["labels"] |= pairs(opts["labels"].split(","))
+        case ["compute", "disks", "add-labels", name]:
+            if zone not in disks.get(name, {}):
+                return missing(f"zones/{zone}/disks/{name}")
+            disks[name][zone]["labels"] |= pairs(opts["labels"].split(","))
             path.write_text(json.dumps(project))
-        case ["compute", "instances", "describe", "estim"]:
-            return 0 if zone in machines else missing(f"zones/{zone}/instances/estim")
-        case ["compute", "disks", "create", "estim-data"]:
-            if zone in disks:
-                return fail(f"ERROR: The resource 'projects/{ID}/zones/{zone}/disks/estim-data' already exists")
-            disks[zone] = {"policies": [p for p in opts.get("resource-policies", "").split(",") if p],
-                           "stamped": False, "labels": {}}
+        case ["compute", "instances", "describe", name]:
+            return 0 if zone in machines.get(name, {}) else missing(f"zones/{zone}/instances/{name}")
+        case ["compute", "disks", "create", name]:
+            if zone in disks.get(name, {}):
+                return fail(f"ERROR: The resource 'projects/{ID}/zones/{zone}/disks/{name}' already exists")
+            disks.setdefault(name, {})[zone] = {"policies": [p for p in opts.get("resource-policies", "").split(",")
+                                                             if p], "stamped": False, "labels": {}}
             path.write_text(json.dumps(project))
-        case ["compute", "instances", "create", "estim"]:
+        case ["compute", "instances", "create", name]:
             disk = pairs(opts["disk"].split(","))["name"]
-            if disk != "estim-data" or zone not in disks:
+            if zone not in disks.get(disk, {}):
                 return missing(f"zones/{zone}/disks/{disk}")
-            disks[zone]["stamped"] = True
+            disks[disk][zone]["stamped"] = True
             path.write_text(json.dumps(project))
             if project["refuse"]:
                 return fail(project["refuse"])
             if zone in project["full"]:
                 return fail(FULL.format(zone=zone))
-            if zone in machines:
-                return fail(f"ERROR: The resource 'projects/{ID}/zones/{zone}/instances/estim' already exists")
-            machines[zone] = disk
+            if zone in machines.get(name, {}):
+                return fail(f"ERROR: The resource 'projects/{ID}/zones/{zone}/instances/{name}' already exists")
+            if user := next((m for m, zones in machines.items() if zones.get(zone) == disk), None):
+                return fail(f"ERROR: The disk resource 'projects/{ID}/zones/{zone}/disks/{disk}' is already being used "
+                            f"by 'projects/{ID}/zones/{zone}/instances/{user}'")
+            machines.setdefault(name, {})[zone] = disk
+            project["ran"].pop(name, None)    # a machine made anew runs no version
             path.write_text(json.dumps(project))
         case ["compute", "ssh" | "scp", *_]:
-            if zone not in machines:
-                return missing(f"zones/{zone}/instances/estim")
-            return 75 if project.get("reading") and "estim-machine.sh" in opts.get("command", "") else 0
+            return machine(words, opts, project, path)
         case ["projects", "describe", name] if name == ID and opts["format"] == "value(projectNumber)":
             print(project["number"])
         case ["iam", "workload-identity-pools", "describe", "github"]:
@@ -732,7 +764,7 @@ def main(args: list[str]) -> int:
         case ["iam", "roles", "create", "estimDeploy"]:
             deploy["role"] = opts["permissions"].split(",")
             path.write_text(json.dumps(project))
-        case [*_, "add-iam-policy-binding", name] if not named(name, opts, project):
+        case [*_, "add-iam-policy-binding", name] if not named(words, opts, project):
             return fail(f"ERROR: (gcloud.add-iam-policy-binding) INVALID_ARGUMENT: {name}, {opts['member']} or "
                         f"{opts['role']} does not exist")
         case [*_, "describe", _]:

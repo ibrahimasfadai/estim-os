@@ -1,11 +1,12 @@
 """deploy/golive.sh --print lists the commands it runs on a project that has none of it, and runs none: here no gcloud
 can be run. LIST below is that list, command for command, as the shell reads it, so a change to what the deploy makes in
-Google Cloud is made here too, on purpose. Where the list alone does not say why, a test says it: the ports open to
-everyone, SSH only through Google's IAP, the runs of GitHub Actions that get the deploy account. What the list cannot
-show, the choice of a zone, the way of the token and the key, the log-in's settings changed in one step and never
-twice, where the deploy account's and estim-golive's grants sit, which run of GitHub's becomes which account, and the
-outside check, is held by real runs against tests/standin_gcloud.py, a project in a file; gcloud itself, with no
-account, checks the words of every call those runs make. .github/workflows/golive.yml's step runs golive.sh that way
+Google Cloud is made here too, on purpose; the live server's steps and the development server's are one list but for
+the names. Where the list alone does not say why, a test says it: the ports open to everyone, SSH only through Google's
+IAP, the runs of GitHub Actions that get the deploy account. What the list cannot show, the choice of a zone, the way of
+the tokens and the key, the log-in's settings changed in one step and never twice, where the deploy account's and
+estim-golive's grants sit, which run of GitHub's becomes which account, the outside check, and which server takes the
+commit, is held by real runs against tests/standin_gcloud.py, a project in a file; gcloud itself, with no account,
+checks the words of every call those runs make. .github/workflows/golive.yml's step runs golive.sh that way
 too, and shows nothing private. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to
 main, runs here against a gcloud that says what the real one says and more. deploy/machine.sh, which makes the server
 on the machine, is rehearsed in .github/workflows/rehearse.yml, through deploy/ship.sh too; what no rehearsal can see
@@ -34,6 +35,7 @@ IAP = ipaddress.ip_network("35.235.240.0/20")
 WEB = {("tcp", 80), ("tcp", 443)}
 P = "--project=PROJECT --quiet"
 SA = "estim-server@PROJECT.iam.gserviceaccount.com"
+DEV_SA = "estim-dev-server@PROJECT.iam.gserviceaccount.com"
 TOKEN_OF = ('import json, sys; env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["env"]; '
             'print(next(e["value"] for e in env if e["name"] == "AI_GATEWAY_TOKEN"), end="")')
 SSH = f"--zone=europe-north1-a --tunnel-through-iap {P}"
@@ -66,7 +68,7 @@ def run_condition(repository: str, name: str) -> str:
             f"assertion.workflow_ref == '{name}/.github/workflows/golive.yml@refs/heads/main'")
 
 
-IAP_TUNNEL = "https://iap.googleapis.com/v1/projects/PROJECT_NUMBER/iap_tunnel/zones/europe-north1-a/instances/estim"
+IAP_TUNNEL = "https://iap.googleapis.com/v1/projects/PROJECT_NUMBER/iap_tunnel/zones/europe-north1-a/instances"
 TUNNEL_USER = {"policy": {"bindings": [{"role": "roles/iap.tunnelResourceAccessor",
                                         "members": [f"serviceAccount:{DEPLOY}"]}]}}
 LOGIN = {"client": {"permissions": {"disabledUserSignup": True, "disabledUserDeletion": True}},
@@ -92,6 +94,47 @@ def alert(channel: str, host: str = "estim.example.se") -> dict:
                                   "groupByFields": ["resource.label.*"]}]}}]}
 
 
+def served(name: str, host: str, gateway: str, url: str) -> str:
+    """The list of a server's steps: its names are all that differ."""
+    sa = f"{name}-server@PROJECT.iam.gserviceaccount.com"
+    return f"""
+gcloud iam service-accounts create {name}-server '--display-name=estim-os server {name}' {P}
+gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{sa} --role=roles/firebaseauth.viewer \
+  --condition=None {P}
+gcloud secrets add-iam-policy-binding identity-api-key --member=serviceAccount:{sa} \
+  --role=roles/secretmanager.secretAccessor {P}
+gcloud storage buckets create gs://PROJECT-{name}-backups --location=EU --uniform-bucket-level-access \
+  --public-access-prevention {P}
+gcloud storage buckets update gs://PROJECT-{name}-backups --lifecycle-file=deploy/backup-lifecycle.json \
+  --uniform-bucket-level-access --public-access-prevention --clear-soft-delete {P}
+gcloud storage buckets add-iam-policy-binding gs://PROJECT-{name}-backups --member=serviceAccount:{sa} \
+  --role=roles/storage.objectCreator {P}
+gcloud run services describe {gateway} --region=europe-north1 --format=json {P} | python3 -c {shlex.quote(TOKEN_OF)} \
+  | gcloud secrets create {gateway}-token --replication-policy=user-managed --locations=europe-north1 --data-file=- \
+  {P}
+gcloud secrets add-iam-policy-binding {gateway}-token --member=serviceAccount:{sa} \
+  --role=roles/secretmanager.secretAccessor {P}
+gcloud compute addresses create {name} --region=europe-north1 {P}
+gcloud compute disks create {name}-data --zone=europe-north1-a --size=50GB --type=pd-balanced \
+  --resource-policies=estim-data-daily {P}
+gcloud compute instances create {name} --zone=europe-north1-a --machine-type=e2-standard-2 \
+  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=20GB \
+  --boot-disk-type=pd-balanced --disk=name={name}-data,device-name=estim-data,mode=rw,auto-delete=no --subnet=estim \
+  --address=ADDRESS --service-account={sa} --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm \
+  --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE {P}
+gcloud compute disks add-labels {name}-data --zone=europe-north1-a --labels=estim=data {P}
+gcloud iam service-accounts add-iam-policy-binding {sa} --member=serviceAccount:{DEPLOY} \
+  --role=roles/iam.serviceAccountUser {P}
+gcloud compute instances add-iam-policy-binding {name} --zone=europe-north1-a --member=serviceAccount:{DEPLOY} \
+  --role=roles/compute.osAdminLogin {P}
+curl -sS --fail-with-body -X POST -H @- {IAP_TUNNEL}/{name}:setIamPolicy \
+  --data-binary {shlex.quote(json.dumps(TUNNEL_USER))}
+gcloud compute scp deploy/machine.sh {name}:estim-machine.sh {SSH}
+gcloud compute ssh {name} {SSH} \
+  '--command=sudo bash estim-machine.sh {host} HEAD REPOSITORY PROJECT-{name}-backups {url} {gateway}-token'
+"""
+
+
 UPTIME = "--path=/api/projects --validate-ssl=true --period=1 --timeout=10"
 GRANTS = "\n".join(f"gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{GOLIVE} --role={role} "
                    f"--condition=None {P}" for role in RUNNER_ROLES)
@@ -108,25 +151,10 @@ gcloud iam workload-identity-pools providers create-oidc golive --location=globa
 gcloud iam service-accounts add-iam-policy-binding {GOLIVE} \
   --member=principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/golive\
 /subject/SUB_CLAIM_PREFIX:environment:golive --role=roles/iam.workloadIdentityUser {P}
-gcloud iam service-accounts create estim-server '--display-name=estim-os server' {P}
-gcloud storage buckets create gs://PROJECT-estim-backups --location=EU --uniform-bucket-level-access \
-  --public-access-prevention {P}
-gcloud storage buckets update gs://PROJECT-estim-backups --lifecycle-file=deploy/backup-lifecycle.json \
-  --uniform-bucket-level-access --public-access-prevention --clear-soft-delete {P}
-gcloud storage buckets add-iam-policy-binding gs://PROJECT-estim-backups --member=serviceAccount:{SA} \
-  --role=roles/storage.objectCreator {P}
-gcloud run services describe ai-gateway --region=europe-north1 --format=json {P} | python3 -c {shlex.quote(TOKEN_OF)} \
-  | gcloud secrets create ai-gateway-token --replication-policy=user-managed --locations=europe-north1 --data-file=- {P}
-gcloud secrets add-iam-policy-binding ai-gateway-token --member=serviceAccount:{SA} \
-  --role=roles/secretmanager.secretAccessor {P}
-gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{SA} --role=roles/firebaseauth.viewer \
-  --condition=None {P}
 gcloud services api-keys create --key-id=estim-login '--display-name=estim-os log-in' \
   --api-target=service=identitytoolkit.googleapis.com {P}
 gcloud services api-keys get-key-string estim-login '--format=value(keyString)' {P} \
   | gcloud secrets create identity-api-key --replication-policy=user-managed --locations=europe-north1 --data-file=- {P}
-gcloud secrets add-iam-policy-binding identity-api-key --member=serviceAccount:{SA} \
-  --role=roles/secretmanager.secretAccessor {P}
 curl -sS --fail-with-body -X POST -H @- {GOOGLE}/v2/projects/PROJECT/identityPlatform:initializeAuth --data-binary ''
 curl -sS --fail-with-body -X PATCH -H @- {GOOGLE}/admin/v2/projects/PROJECT/config?updateMask={MASK} \
   --data-binary {shlex.quote(json.dumps(LOGIN))}
@@ -136,18 +164,9 @@ gcloud compute firewall-rules create estim-https --network=estim --direction=ING
   --rules=tcp:80,tcp:443 --source-ranges=0.0.0.0/0 {P}
 gcloud compute firewall-rules create estim-ssh-iap --network=estim --direction=INGRESS --action=ALLOW --rules=tcp:22 \
   --source-ranges=35.235.240.0/20 {P}
-gcloud compute addresses create estim --region=europe-north1 {P}
 gcloud compute resource-policies create snapshot-schedule estim-data-daily --region=europe-north1 --daily-schedule \
   --start-time=02:00 --max-retention-days=14 --storage-location=europe-north1 \
   --on-source-disk-delete=keep-auto-snapshots {P}
-gcloud compute disks create estim-data --zone=europe-north1-a --size=50GB --type=pd-balanced \
-  --resource-policies=estim-data-daily {P}
-gcloud compute instances create estim --zone=europe-north1-a --machine-type=e2-standard-2 \
-  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=20GB \
-  --boot-disk-type=pd-balanced --disk=name=estim-data,device-name=estim-data,mode=rw,auto-delete=no --subnet=estim \
-  --address=ADDRESS --service-account={SA} --scopes=cloud-platform --shielded-secure-boot --shielded-vtpm \
-  --shielded-integrity-monitoring --metadata=enable-oslogin=TRUE {P}
-gcloud compute disks add-labels estim-data --zone=europe-north1-a --labels=estim=data {P}
 gcloud iam workload-identity-pools create github --location=global '--display-name=GitHub Actions' {P}
 gcloud iam workload-identity-pools providers create-oidc estim-os-main --location=global \
   --workload-identity-pool=github --issuer-uri=https://token.actions.githubusercontent.com \
@@ -156,24 +175,18 @@ gcloud iam service-accounts create estim-deploy '--display-name=estim-os deploy 
 gcloud iam service-accounts add-iam-policy-binding {DEPLOY} \
   --member=principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github\
 /attribute.repository_id/REPOSITORY_ID --role=roles/iam.workloadIdentityUser {P}
-gcloud iam service-accounts add-iam-policy-binding {SA} --member=serviceAccount:{DEPLOY} \
-  --role=roles/iam.serviceAccountUser {P}
 gcloud iam roles create estimDeploy \
   {shlex.quote("--title=estim-os deploy: the project's settings for gcloud compute ssh")} \
   --permissions=compute.projects.get --stage=GA {P}
 gcloud projects add-iam-policy-binding PROJECT --member=serviceAccount:{DEPLOY} \
   --role=projects/PROJECT/roles/estimDeploy --condition=None {P}
-gcloud compute instances add-iam-policy-binding estim --zone=europe-north1-a --member=serviceAccount:{DEPLOY} \
-  --role=roles/compute.osAdminLogin {P}
-curl -sS --fail-with-body -X POST -H @- {IAP_TUNNEL}:setIamPolicy --data-binary {shlex.quote(json.dumps(TUNNEL_USER))}
 gcloud monitoring uptime create estim --resource-type=uptime-url \
   --resource-labels=host=estim.example.se,project_id=PROJECT --protocol=https {UPTIME} --status-codes=401 {P}
 gcloud beta monitoring channels create --display-name=estim --type=email --channel-labels=email_address=ALERT_EMAIL {P}
 gcloud beta monitoring policies create \
   {shlex.quote("--policy=" + json.dumps(alert("projects/PROJECT/notificationChannels/CHANNEL")))} {P}
-gcloud compute scp deploy/machine.sh estim:estim-machine.sh {SSH}
-gcloud compute ssh estim {SSH} \
-  '--command=sudo bash estim-machine.sh estim.example.se HEAD REPOSITORY PROJECT-estim-backups AI_GATEWAY_URL'
+{served("estim", "estim.example.se", "ai-gateway", "AI_GATEWAY_URL")}
+{served("estim-dev", "dev.estim.example.se", "ai-gateway-dev", "AI_GATEWAY_DEV_URL")}
 """
 LIFECYCLE = {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
 
@@ -303,7 +316,8 @@ def test_each_download_of_the_machine_is_checked_against_a_hash_it_holds():
 
 
 ZONES = ["europe-north1-a", "europe-north1-b", "europe-north1-c"]
-TOKEN = "standin-token-5b1e"
+TOKEN = "standin-token-5b1e"    # the production AI gateway's caller's token
+DEV_TOKEN = "standin-dev-token-9c4d"    # the development AI gateway's
 BLANK = {"policies": ["estim-data-daily"], "stamped": False, "labels": {}}
 STAMPED = BLANK | {"stamped": True}    # a machine create named it, made or refused
 MARKED = STAMPED | {"labels": {"estim": "data"}}    # a machine was made with it
@@ -316,9 +330,10 @@ POOL = f"projects/{NUMBER}/locations/global/workloadIdentityPools/github"
 PROVIDER = {"issuer": "https://token.actions.githubusercontent.com", "mapping": MAPPING,
             "condition": condition(str(REPOSITORY))}
 DEPLOYED = {"pool": True, "account": True, "role": ["compute.projects.get"], "provider": PROVIDER}    # as golive.sh
-NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None, "token": TOKEN,
-       "key": KEY, "keyerror": None, "access": ACCESS, "auth": None, "browser": BROWSER, "number": NUMBER,
-       "github": REPOSITORY, "deploy": {"pool": False, "account": False, "role": None, "provider": None}, "iap": {},
+NEW = {"made": False, "disks": {}, "machines": {}, "full": [], "refuse": None, "outage": None,
+       "tokens": {"ai-gateway": TOKEN, "ai-gateway-dev": DEV_TOKEN}, "key": KEY, "keyerror": None, "access": ACCESS,
+       "auth": None, "browser": BROWSER, "number": NUMBER, "github": REPOSITORY,
+       "deploy": {"pool": False, "account": False, "role": None, "provider": None}, "iap": {}, "ran": {},
        "account": "owner@example.com", "watch": {"checks": [], "channels": [], "policies": []}}
 # The log-in's config of the pilot firm's project on 14 Dec 2026, in its shape, the values invented: Identity Platform
 # on, sign-up open, no way to sign in, no password policy.
@@ -332,7 +347,8 @@ SET = {"sign-up": False, "deletion": False, "email": True, "password": True, "po
        "least": 8}
 # The real project at 22:55 on 13 Dec 2026: all but the machine, which zone a had none of, and zone a's blank disk
 # stamped by the refused creates; its log-in and the deploy from GitHub as they are once golive.sh has set them.
-STUCK = NEW | {"made": True, "auth": READY, "deploy": DEPLOYED, "disks": {ZONES[0]: STAMPED}, "full": ZONES[:1]}
+STUCK = NEW | {"made": True, "auth": READY, "deploy": DEPLOYED, "disks": {"estim-data": {ZONES[0]: STAMPED}},
+               "full": ZONES[:1]}
 QUOTA = "ERROR: (gcloud.compute.instances.create) Could not fetch resource:\n - Quota 'CPUS' exceeded.  Limit: 0.0"
 
 
@@ -392,17 +408,122 @@ def zones(calls: list[list[str]], *words: str) -> list[str]:
 def shown(run: subprocess.CompletedProcess, calls: list[list[str]]) -> list[str]:
     """Each secret the run printed or gave a command in its words, where ps shows it."""
     words = [w for c in calls for w in c]
-    return [s for s in (TOKEN, KEY, ACCESS, BROWSER) if s in run.stdout + run.stderr or any(s in w for w in words)]
+    return [s for s in (TOKEN, DEV_TOKEN, KEY, ACCESS, BROWSER)
+            if s in run.stdout + run.stderr or any(s in w for w in words)]
 
 
-def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_token_and_key_only_in_their_secrets(clone, tmp_path):
+def servers(zone: str) -> dict:
+    """The live machine and the development one in the zone, each with its own data disk."""
+    return {"estim": {zone: "estim-data"}, "estim-dev": {zone: "estim-dev-data"}}
+
+
+def put_on(calls: list[list[str]]) -> list[str]:
+    """Each machine the run ran deploy/machine.sh on."""
+    return [c[2] for c in calls
+            if c[:2] == ["compute", "ssh"] and "estim-machine.sh" in options(c).get("--command", "")]
+
+
+def test_a_new_project_gets_all_of_it_in_the_first_zone_and_the_tokens_and_key_only_in_their_secrets(clone, tmp_path):
     run, calls, project = golive(clone, tmp_path / "run", NEW)
     assert run.returncode == 0, run.stderr
-    assert project["machines"] == {ZONES[0]: "estim-data"}
-    assert project["disks"] == {ZONES[0]: MARKED}
+    assert project["machines"] == servers(ZONES[0])
+    assert project["disks"] == {"estim-data": {ZONES[0]: MARKED}, "estim-dev-data": {ZONES[0]: MARKED}}
     assert (tmp_path / "run" / "secret-ai-gateway-token").read_text() == TOKEN
+    assert (tmp_path / "run" / "secret-ai-gateway-dev-token").read_text() == DEV_TOKEN
     assert (tmp_path / "run" / "secret-identity-api-key").read_text() == KEY + "\n"    # as gcloud prints a value
     assert shown(run, calls) == []
+
+
+def words_of(name: str, host: str, gateway: str, commit: str) -> list[str]:
+    """What deploy/machine.sh takes on the server's machine from golive.sh at the commit."""
+    return [host, commit, "https://github.com/example/estim-os.git", f"PROJECT-{name}-backups",
+            f"https://{gateway}.invalid", f"{gateway}-token"]
+
+
+def test_a_new_project_gets_a_development_server_beside_the_live_one_with_its_own_machine_disk_and_address(
+        clone, tmp_path):
+    """Both in the live one's zone, each with its own outside address, and this commit on both, the development one
+    at dev.<host>. The run says which address each host is to point at."""
+    run, calls, project = golive(clone, tmp_path / "run", NEW)
+    assert run.returncode == 0, run.stderr
+    assert project["machines"] == servers(ZONES[0])
+    assert project["disks"] == {"estim-data": {ZONES[0]: MARKED}, "estim-dev-data": {ZONES[0]: MARKED}}
+    assert [c[3] for c in calls if c[:3] == ["compute", "addresses", "create"]] == ["estim", "estim-dev"]
+    made = {c[3]: options(c) for c in calls if c[:3] == ["compute", "instances", "create"]}
+    assert {name: (o["--address"], o["--disk"]) for name, o in made.items()} == {
+        "estim": ("203.0.113.5", "name=estim-data,device-name=estim-data,mode=rw,auto-delete=no"),
+        "estim-dev": ("203.0.113.6", "name=estim-dev-data,device-name=estim-data,mode=rw,auto-delete=no")}
+    assert project["ran"] == {"estim": words_of("estim", "estim.example.se", "ai-gateway", head(clone)),
+                              "estim-dev": words_of("estim-dev", "dev.estim.example.se", "ai-gateway-dev", head(clone))}
+    told = [line.split() for line in run.stdout.splitlines() if re.fullmatch(r"  \S+ A \S+", line)]
+    assert told == [["estim.example.se", "A", "203.0.113.5"], ["dev.estim.example.se", "A", "203.0.113.6"]]
+
+
+def test_the_development_server_reads_the_development_ai_gateways_token_and_nothing_of_the_live_one(clone, tmp_path):
+    """Each server runs as an identity of its own, which reads its own AI gateway's token and the log-in's key and adds
+    to its own bucket of backups: the development server cannot reach the production AI gateway, and nothing it backs
+    up lies where the live server's backups do."""
+    run, calls, project = golive(clone, tmp_path / "run", NEW)
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "run" / "secret-ai-gateway-dev-token").read_text() == DEV_TOKEN
+    for sa, name, gateway in [(SA, "estim", "ai-gateway"), (DEV_SA, "estim-dev", "ai-gateway-dev")]:
+        assert [g[:2] for g in grants(calls) if g[2] == f"serviceAccount:{sa}"] == [
+            ("projects PROJECT", "roles/firebaseauth.viewer"),
+            (f"secrets {gateway}-token", "roles/secretmanager.secretAccessor"),
+            ("secrets identity-api-key", "roles/secretmanager.secretAccessor"),
+            (f"storage buckets gs://PROJECT-{name}-backups", "roles/storage.objectCreator")]
+        [made] = [options(c) for c in calls if c[:4] == ["compute", "instances", "create", name]]
+        assert made["--service-account"] == sa
+        assert project["ran"][name][3:] == [f"PROJECT-{name}-backups", f"https://{gateway}.invalid", f"{gateway}-token"]
+
+
+def test_a_second_run_makes_nothing_and_puts_this_commit_on_the_development_server_alone(clone, tmp_path):
+    _, _, first = golive(clone, tmp_path / "first", NEW)
+    made = first | {"made": True}
+    run, calls, again = golive(clone, tmp_path / "second", made)
+    assert run.returncode == 0, run.stderr
+    assert again == made
+    assert [c for c in calls if {"create", "create-oidc"} & set(c)] == []
+    assert put_on(calls) == ["estim-dev"]
+    assert "The live server runs a version already: it stays." in run.stdout
+
+
+# The live server as it is before its first run of golive.sh from this commit: its machine runs an older commit, put
+# there by the deploy of a merge with the words of deploy/machine.sh from before the token's secret was one of them.
+OLDER_LIVE = ["estim.example.se", "a" * 40, "https://github.com/example/estim-os.git", "PROJECT-estim-backups",
+              "https://ai-gateway.invalid"]
+
+
+def test_a_run_over_a_live_server_that_runs_a_version_leaves_it_and_makes_the_development_server(clone, tmp_path):
+    _, _, first = golive(clone, tmp_path / "first", NEW)
+    live = first | {"machines": {"estim": first["machines"]["estim"]},
+                    "disks": {"estim-data": first["disks"]["estim-data"]}, "iap": {"estim": first["iap"]["estim"]},
+                    "ran": {"estim": OLDER_LIVE}}
+    run, calls, project = golive(clone, tmp_path / "second", live)
+    assert run.returncode == 0, run.stderr
+    assert project["ran"] == {"estim": OLDER_LIVE,
+                              "estim-dev": words_of("estim-dev", "dev.estim.example.se", "ai-gateway-dev", head(clone))}
+    assert put_on(calls) == ["estim-dev"]
+    assert [c for c in calls if c[:2] == ["compute", "scp"] and c[3].startswith("estim:")] == []
+    assert project["machines"] == servers(ZONES[0])
+
+
+def test_a_live_machine_that_does_not_say_whether_it_runs_a_version_gets_nothing_and_stops_the_run(clone, tmp_path):
+    _, _, first = golive(clone, tmp_path / "first", NEW)
+    run, calls, project = golive(clone, tmp_path / "second", first | {"ran": {}, "unreachable": ["estim"]})
+    assert run.returncode == 1
+    assert run.stderr.splitlines()[-1] == ("golive.sh: the machine estim did not say whether it runs a version, so "
+                                           "nothing was put on it: run this again")
+    assert put_on(calls) == [] and project["ran"] == {}
+
+
+def test_a_project_without_the_development_ai_gateway_stops_the_run_before_it_makes_anything(clone, tmp_path):
+    start = NEW | {"tokens": {"ai-gateway": TOKEN}}
+    run, calls, project = golive(clone, tmp_path / "run", start)
+    assert run.returncode == 1
+    assert run.stderr == "golive.sh: no development AI gateway in PROJECT: ai_gateway/golive-dev.sh comes first\n"
+    assert [c[:3] for c in calls if c[0] != "curl"] == [["run", "services", "describe"]] * 2
+    assert project == start
 
 
 @pytest.mark.parametrize(("main_at", "said"), [
@@ -484,9 +605,10 @@ def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_n
     the zone of the disk that holds the data."""
     run, calls, project = golive(clone, tmp_path / "first", STUCK)
     assert run.returncode == 0, run.stderr
-    assert project["machines"] == {ZONES[1]: "estim-data"}
-    assert project["disks"] == {ZONES[0]: STAMPED, ZONES[1]: MARKED}
-    assert zones(calls, "compute", "instances", "create") == ZONES[:2]
+    assert project["machines"] == servers(ZONES[1])    # the development machine in the live one's zone
+    assert project["disks"] == {"estim-data": {ZONES[0]: STAMPED, ZONES[1]: MARKED},
+                                "estim-dev-data": {ZONES[1]: MARKED}}
+    assert zones(calls, "compute", "instances", "create") == [ZONES[0], ZONES[1], ZONES[1]]
     assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
     assert [c for c in calls if "delete" in c] == []
     unused = [line for line in run.stdout.splitlines() if ZONES[0] in line]
@@ -501,51 +623,55 @@ def test_a_zone_with_no_machine_moves_the_machine_and_a_disk_of_its_own_to_the_n
     assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
     assert any(options(c).get("--command", "").startswith("sudo bash estim-machine.sh ") for c in calls)
 
-    # The machine is gone, its disk with the data stays (auto-delete=no), and zone a's stamped blank is first in order.
-    lost = project | {"machines": {}}
+    # The live machine is gone, its disk with the data stays (auto-delete=no), and zone a's stamped blank is first in
+    # order. Made anew, it runs no version, so it takes this commit again.
+    lost = project | {"machines": {"estim-dev": project["machines"]["estim-dev"]}}
     run, calls, project = golive(clone, tmp_path / "third", lost)
     assert run.returncode == 0, run.stderr
-    assert project == lost | {"machines": {ZONES[1]: "estim-data"}}
+    assert project == lost | {"machines": servers(ZONES[1])}
     assert zones(calls, "compute", "instances", "create") == ZONES[1:2]
+    assert put_on(calls) == ["estim", "estim-dev"]
 
 
 def test_a_run_with_every_zone_full_leaves_no_mark_and_a_later_run_gets_the_machine_up(clone, tmp_path):
     run, calls, project = golive(clone, tmp_path / "full", STUCK | {"full": ZONES})
     assert run.returncode != 0
     assert project["machines"] == {}
-    assert project["disks"] == dict.fromkeys(ZONES, STAMPED)
+    assert project["disks"] == {"estim-data": dict.fromkeys(ZONES, STAMPED)}
 
     run, calls, project = golive(clone, tmp_path / "b", project | {"full": [ZONES[0], ZONES[2]]})
     assert run.returncode == 0, run.stderr
-    assert project["machines"] == {ZONES[1]: "estim-data"}
-    assert project["disks"] == {ZONES[0]: STAMPED, ZONES[1]: MARKED, ZONES[2]: STAMPED}
+    assert project["machines"] == servers(ZONES[1])
+    assert project["disks"] == {"estim-data": {ZONES[0]: STAMPED, ZONES[1]: MARKED, ZONES[2]: STAMPED},
+                                "estim-dev-data": {ZONES[1]: MARKED}}
     assert set(zones(calls, "compute", "ssh") + zones(calls, "compute", "scp")) == {ZONES[1]}
 
 
-# The creates of the outside check: the uptime check, the email channel and the alerting policy.
-WATCHING = [["monitoring", "uptime", "create"], ["beta", "monitoring", "channels"],
-            ["beta", "monitoring", "policies"]]
-
-
 def test_a_machine_whose_disk_has_no_mark_gets_it_on_the_next_run(clone, tmp_path):
-    """The script died between making the machine and marking its disk."""
-    start = STUCK | {"machines": {ZONES[1]: "estim-data"}, "disks": {ZONES[0]: STAMPED, ZONES[1]: STAMPED}}
+    """The script died between making the live machine and marking its disk, so before it put a version there."""
+    start = STUCK | {"machines": {"estim": {ZONES[1]: "estim-data"}},
+                     "disks": {"estim-data": {ZONES[0]: STAMPED, ZONES[1]: STAMPED}}}
     run, calls, project = golive(clone, tmp_path / "run", start)
     assert run.returncode == 0, run.stderr
-    assert [c[:3] for c in calls if "create" in c] == WATCHING    # made after the machine, so not by the run that died
-    assert project == start | {"disks": {ZONES[0]: STAMPED, ZONES[1]: MARKED}, "iap": project["iap"],
-                               "watch": project["watch"]}
-    assert list(project["iap"]) == ZONES[1:2] and tunnel_users(project, ZONES[1]) == [f"serviceAccount:{DEPLOY}"]
+    assert [c[3] for c in calls if c[:2] == ["compute", "instances"] and "create" in c] == ["estim-dev"]
+    assert project == start | {"machines": servers(ZONES[1]),
+                               "disks": {"estim-data": {ZONES[0]: STAMPED, ZONES[1]: MARKED},
+                                         "estim-dev-data": {ZONES[1]: MARKED}},
+                               "iap": project["iap"], "watch": project["watch"], "ran": project["ran"]}
+    assert {name: list(tunnels) for name, tunnels in project["iap"].items()} == {"estim": ZONES[1:2],
+                                                                                "estim-dev": ZONES[1:2]}
+    assert tunnel_users(project, "estim", ZONES[1]) == [f"serviceAccount:{DEPLOY}"]
+    assert put_on(calls) == ["estim", "estim-dev"]
 
 
 # The machine is gone and its disk held the data in zone b: it goes nowhere else, and two such disks stop it.
-LOST = STUCK | {"disks": {ZONES[0]: STAMPED, ZONES[1]: MARKED}, "full": []}
+LOST = STUCK | {"disks": {"estim-data": {ZONES[0]: STAMPED, ZONES[1]: MARKED}}, "full": []}
 
 
 @pytest.mark.parametrize(("start", "tried"), [
     (STUCK | {"refuse": QUOTA, "full": []}, ZONES[:1]),
     (LOST | {"full": ZONES[1:2]}, ZONES[1:2]),
-    (LOST | {"disks": dict.fromkeys(ZONES[:2], MARKED)}, []),
+    (LOST | {"disks": {"estim-data": dict.fromkeys(ZONES[:2], MARKED)}}, []),
     (LOST | {"outage": "ERROR: (gcloud.compute.disks.list) Some requests did not succeed:\n - Backend Error"}, []),
 ])
 def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does_the_last_zone_it_may_go_to(
@@ -554,15 +680,16 @@ def test_a_create_that_fails_for_any_reason_but_a_full_zone_stops_it_and_so_does
     assert run.returncode != 0
     assert zones(calls, "compute", "instances", "create") == tried
     assert project["machines"] == {}
-    assert {z: d["labels"] for z, d in project["disks"].items()} == {z: d["labels"] for z, d in start["disks"].items()}
+    assert [d["labels"] for zs in project["disks"].values() for d in zs.values()] == [
+        d["labels"] for zs in start["disks"].values() for d in zs.values()]
     assert zones(calls, "compute", "ssh") + zones(calls, "compute", "scp") == []
     assert [c for c in calls if "delete" in c] == []
     assert (start["refuse"] or start["outage"] or "golive.sh: ") in run.stderr
 
 
-def tunnel_users(project: dict, zone: str) -> list[str]:
+def tunnel_users(project: dict, machine: str, zone: str) -> list[str]:
     """Who may use IAP's tunnel to the machine in the zone."""
-    bindings = project["iap"].get(zone, {}).get("bindings", [])
+    bindings = project["iap"].get(machine, {}).get(zone, {}).get("bindings", [])
     return [m for b in bindings if b["role"] == "roles/iap.tunnelResourceAccessor" for m in b["members"]]
 
 
@@ -575,9 +702,9 @@ def grants(calls: list[list[str]]) -> list[tuple[str, str, str]]:
             i, o = c.index("add-iam-policy-binding"), options(c)
             out.append((" ".join([*c[:i], c[i + 1], o.get("--zone", "")]).strip(), o["--role"], o["--member"]))
         elif c[0] == "curl" and (url := next((w for w in c if w.endswith(":setIamPolicy")), None)):
-            zone = url.split("/zones/")[1].split("/")[0]
+            zone, _, machine = url.split("/zones/")[1].removesuffix(":setIamPolicy").partition("/instances/")
             policy = json.loads(c[c.index("--data-binary") + 1])["policy"]
-            out += [(f"iap tunnel estim {zone}", b["role"], m) for b in policy["bindings"] for m in b["members"]]
+            out += [(f"iap tunnel {machine} {zone}", b["role"], m) for b in policy["bindings"] for m in b["members"]]
     return sorted(out)
 
 
@@ -587,25 +714,27 @@ def to_deploy(calls: list[list[str]]) -> list[tuple[str, str, str]]:
 
 
 AS_DEPLOY = f"serviceAccount:{DEPLOY}"
-# Root on the machine through IAP, and no more: the instance's own policy and IAP's tunnel to it; acting as the
+# Root on each machine through IAP, and no more: the instance's own policy and IAP's tunnel to it; acting as the
 # machine's identity, without which OS Login lets no one onto a machine that runs as it; and on the project only the
 # one permission gcloud compute ssh reads there (compute.projects.get). Only main of the repository gets to be it.
 TO_DEPLOY = sorted([
     (f"iam service-accounts {DEPLOY}", "roles/iam.workloadIdentityUser",
      f"principalSet://iam.googleapis.com/{POOL}/attribute.repository_id/{REPOSITORY}"),
-    (f"iam service-accounts {SA}", "roles/iam.serviceAccountUser", AS_DEPLOY),
     ("projects PROJECT", "projects/PROJECT/roles/estimDeploy", AS_DEPLOY),
-    (f"compute instances estim {ZONES[0]}", "roles/compute.osAdminLogin", AS_DEPLOY),
-    (f"iap tunnel estim {ZONES[0]}", "roles/iap.tunnelResourceAccessor", AS_DEPLOY),
+    *[g for sa, machine in [(SA, "estim"), (DEV_SA, "estim-dev")] for g in [
+        (f"iam service-accounts {sa}", "roles/iam.serviceAccountUser", AS_DEPLOY),
+        (f"compute instances {machine} {ZONES[0]}", "roles/compute.osAdminLogin", AS_DEPLOY),
+        (f"iap tunnel {machine} {ZONES[0]}", "roles/iap.tunnelResourceAccessor", AS_DEPLOY)]],
 ])
 
 
-def test_a_new_project_gets_a_deploy_account_for_main_of_this_repository_that_reaches_only_the_machine(clone, tmp_path):
+def test_a_new_project_gets_a_deploy_account_for_main_of_this_repository_that_reaches_only_the_two_machines(
+        clone, tmp_path):
     run, calls, project = golive(clone, tmp_path / "run", NEW)
     assert run.returncode == 0, run.stderr
     assert project["deploy"] == DEPLOYED    # the provider's condition word for word, the role's one permission
     assert to_deploy(calls) == TO_DEPLOY
-    assert tunnel_users(project, ZONES[0]) == [AS_DEPLOY]
+    assert tunnel_users(project, "estim", ZONES[0]) == tunnel_users(project, "estim-dev", ZONES[0]) == [AS_DEPLOY]
     assert shown(run, calls) == []
 
 
@@ -898,9 +1027,9 @@ def test_a_repository_github_gives_no_id_of_stops_the_run_before_it_asks_google_
 
 
 def test_what_the_setup_gives_the_machine_a_deploy_from_github_finds_there():
-    """golive.sh gives deploy/machine.sh the host, the repository, the bucket and the AI gateway with the commit, and
-    deploy/ship.sh gives it only the commit: what the first leaves in /etc/estim/deploy is all the second needs. The
-    rehearsal has no bucket or gateway, so it cannot see one left out."""
+    """golive.sh gives deploy/machine.sh the host, the repository, the bucket, the AI gateway and its token's secret
+    with the commit, and deploy/ship.sh gives it only the commit: what the first leaves in /etc/estim/deploy is all the
+    second needs. The rehearsal has no bucket or gateway, so it cannot see one left out."""
     text = (ROOT / "deploy" / "machine.sh").read_text()
     given = re.search(r"^  (REHEARSE= HOST=\$1 COMMIT=\$2 .*)$", text, re.M)
     assert given
@@ -1198,7 +1327,8 @@ MARK = "secret-project-4471"
 HOST_MARK = "estim-4471.example.se"
 EMAIL_MARK = "alerts-4471@example.com"
 RUN_TOKEN = "the-runs-token"    # GitHub's token of the run, which its API asks of a runner's address
-PRIVATE = [MARK, "880011223344", *ZONES, "203.0.113.5", HOST_MARK, EMAIL_MARK, TOKEN, KEY, ACCESS, BROWSER, RUN_TOKEN]
+PRIVATE = [MARK, "880011223344", *ZONES, "203.0.113.5", "203.0.113.6", HOST_MARK, EMAIL_MARK, TOKEN, DEV_TOKEN, KEY,
+           ACCESS, BROWSER, RUN_TOKEN]
 SECRETS = NEW | {"number": "880011223344", "account": f"estim-golive@{MARK}.iam.gserviceaccount.com",
                  "limited": RUN_TOKEN}
 # The credentials file google-github-actions/auth writes, in its shape.
@@ -1242,7 +1372,8 @@ def test_golive_yml_runs_golive_sh_whose_words_go_to_cloud_logging_and_says_one_
     run, calls, project = from_github(clone, tmp_path / "run", SECRETS)
     assert run.returncode == 0, run.stderr
     assert run.stdout == (f"golive-run.sh: golive.sh ran to its end: Google holds what it makes, and {head(clone)} "
-                          "runs on the server. What it said is in Cloud Logging of the project, the log golive.\n")
+                          "runs on the development server, and on the live server if it ran no version before. What it "
+                          "said is in Cloud Logging of the project, the log golive.\n")
     assert run.stderr == ""
     assert [s for s in PRIVATE if s in run.stdout + run.stderr] == []
     assert calls[:2] == [["auth", "login", f"--cred-file={tmp_path}/run/gha-creds-1.json", "--quiet"],
@@ -1252,14 +1383,14 @@ def test_golive_yml_runs_golive_sh_whose_words_go_to_cloud_logging_and_says_one_
     assert reached and all("--ssh-key-expire-after=1h" in c for c in reached)
     [kept] = [c for c in calls if c[:2] == ["logging", "write"]]
     assert kept[2] == "golive" and kept[4:] == ["--severity=NOTICE", f"--project={MARK}", "--quiet"]
-    assert kept[3].startswith(f"Run 4242 of {head(clone)}, exit 0:\n1/12 ")
-    assert [s for s in (MARK, ZONES[0], "203.0.113.5", HOST_MARK, EMAIL_MARK) if s not in kept[3]] == []
+    assert kept[3].startswith(f"Run 4242 of {head(clone)}, exit 0:\n1/8 ")
+    assert [s for s in (MARK, ZONES[0], "203.0.113.5", "203.0.113.6", HOST_MARK, EMAIL_MARK) if s not in kept[3]] == []
     assert watching(project)[1] == [("email", EMAIL_MARK)]    # whom ALERT_EMAIL names, not the account it runs as
 
 
-STOPPED = ("golive.sh stopped in step 9 of 12 (exit 1). The steps before it are done and stay, and a run again "
+STOPPED = ("golive.sh stopped in step 7 of 8 (exit 1). The steps before it are done and stay, and a run again "
            "changes nothing that is right. What it said is in Cloud Logging of the project, the log golive.")
-READING = ("a reading runs on the server, so golive.sh's last step changed nothing there and the server runs as it "
+READING = ("a reading runs on the development server, so golive.sh's last step changed nothing there and it runs as it "
            "did; its steps in Google are done. Run this workflow again once the reading has ended. What it said is in "
            "Cloud Logging of the project, the log golive.")
 NO_ANSWER = ("golive.sh stopped before its first step (exit 1). The steps before it are done and stay, and a run again "
@@ -1267,8 +1398,9 @@ NO_ANSWER = ("golive.sh stopped before its first step (exit 1). The steps before
 NO_TOKEN = ("Google gave this run no token for estim-golive, so nothing ran. Look at the condition of the provider "
             "golive and its grant to the job's subject (README, Deploy), and at the environment's secrets "
             "GOLIVE_PROVIDER and GOLIVE_ACCOUNT.")
-UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs on the server. Cloud Logging did not "
-        "take what it said, so that is lost; run it again to see it.")
+UNKEPT = ("golive.sh ran to its end: Google holds what it makes, and {head} runs on the development server, and on the "
+          "live server if it ran no version before. Cloud Logging did not take what it said, so that is lost; run it "
+          "again to see it.")
 
 
 REFUSED = (f"ERROR: (gcloud.auth.print-access-token) ('Unable to acquire impersonated credentials', 'Permission "
@@ -1278,7 +1410,7 @@ REFUSED = (f"ERROR: (gcloud.auth.print-access-token) ('Unable to acquire imperso
 @pytest.mark.parametrize(("start", "settings", "said", "kept"), [
     (SECRETS | {"refuse": f"ERROR: (gcloud.compute.instances.create) Quota 'CPUS' exceeded in projects/{MARK}"}, {},
      STOPPED, "ERROR"),
-    (SECRETS | {"reading": True}, {}, READING, "ERROR"),
+    (SECRETS | {"reading": "estim-dev"}, {}, READING, "ERROR"),
     (SECRETS, {"GH_TOKEN": ""}, NO_ANSWER, "ERROR"),
     (SECRETS | {"logging": f"ERROR: (gcloud.logging.write) PERMISSION_DENIED on projects/{MARK}"}, {}, UNKEPT,
      "NOTICE"),

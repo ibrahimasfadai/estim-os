@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Turns a fresh Ubuntu 24.04 LTS machine into the estim-os server, and moves a running one to another commit (README,
-# Deploy). Run as root. deploy/golive.sh runs it on the Google machine, deploy/ship.sh on each merge to main, and the
+# Deploy). Run as root. deploy/golive.sh runs it on the Google machines, deploy/ship.sh on each merge to main, and the
 # rehearsal on the check's runner:
 #
-#   deploy/machine.sh <host> <commit> <repository> <bucket> <AI gateway url>
-#       the code at <commit> from <repository>, the data on the disk estim-data, the AI gateway's token and the API key
-#       of Google's log-in service from Secret Manager and the daily backup to <bucket>, all with the machine's own
-#       identity; it keeps the host, the repository, the bucket and the address in /etc/estim/deploy
+#   deploy/machine.sh <host> <commit> <repository> <bucket> <AI gateway url> <its token's secret>
+#       the code at <commit> from <repository>, the data on the disk estim-data, the AI gateway's token from that secret
+#       and the API key of Google's log-in service from Secret Manager, and the daily backup to <bucket>, all with the
+#       machine's own identity; it keeps all but the commit in /etc/estim/deploy
 #   deploy/machine.sh <commit>
-#       the same, with what the last run above left in /etc/estim/deploy
+#       the same, with what the last run above left in /etc/estim/deploy; one from before the token's secret was kept
+#       there is the live server's, whose secret is ai-gateway-token
 #   deploy/machine.sh --rehearse
 #       this checkout's commit at https://localhost with Caddy's own certificate, the data on the boot disk with the
 #       invented runs of app/e2e-live/runs, and no Google: the stand-ins deploy/rehearse.sh starts in its place; a run
@@ -49,23 +50,25 @@ apt_update() {
 }
 apt_install() { apt-get -qq -y -o DPkg::Lock::Timeout=600 install "$@" >/dev/null; }
 if [ "${1:-}" = --rehearse ]; then
-  REHEARSE=1 HOST=localhost SOURCE=$(cd "$(dirname "$0")/.." && pwd) BUCKET= GATEWAY=
+  REHEARSE=1 HOST=localhost SOURCE=$(cd "$(dirname "$0")/.." && pwd) BUCKET= GATEWAY= TOKEN=
   COMMIT=$(git -C "$SOURCE" -c safe.directory='*' rev-parse HEAD)
-elif [ $# -eq 5 ]; then
-  REHEARSE= HOST=$1 COMMIT=$2 SOURCE=$3 BUCKET=$4 GATEWAY=$5
+elif [ $# -eq 6 ]; then
+  REHEARSE= HOST=$1 COMMIT=$2 SOURCE=$3 BUCKET=$4 GATEWAY=$5 TOKEN=$6
 elif [ $# -eq 1 ]; then
   [ -f "$SETTINGS" ] || die "no $SETTINGS: a run of deploy/golive.sh from this commit or a later one leaves it"
+  TOKEN=ai-gateway-token
   . "$SETTINGS"
   COMMIT=$1
 else
-  die "usage: machine.sh <host> <commit> <repository> <bucket> <AI gateway url>, <commit>, or --rehearse"
+  die "usage: machine.sh <host> <commit> <repository> <bucket> <AI gateway url> <its token's secret>, <commit>, or" \
+    "--rehearse"
 fi
 [[ $HOST =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "not a host name: $HOST"
 [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $COMMIT"
 [ "$(id -u)" = 0 ] || die "run it as root"
 install -d -m 755 /etc/estim
-(umask 077 && printf 'REHEARSE=%q\nHOST=%q\nSOURCE=%q\nBUCKET=%q\nGATEWAY=%q\n' "$REHEARSE" "$HOST" "$SOURCE" \
-  "$BUCKET" "$GATEWAY" > "$SETTINGS.new")
+(umask 077 && printf 'REHEARSE=%q\nHOST=%q\nSOURCE=%q\nBUCKET=%q\nGATEWAY=%q\nTOKEN=%q\n' "$REHEARSE" "$HOST" \
+  "$SOURCE" "$BUCKET" "$GATEWAY" "$TOKEN" > "$SETTINGS.new")
 mv "$SETTINGS.new" "$SETTINGS"
 INSTALLED=$(systemctl cat estim.service >/dev/null 2>&1 && echo 1 || true)
 RELEASE=$CODE/releases/$COMMIT
@@ -177,7 +180,7 @@ if [ -z "$REHEARSE" ]; then
     [ -n "$value" ] || die "the secret $1 is empty"
     echo "$value"
   }
-  token=$(secret ai-gateway-token)
+  token=$(secret "$TOKEN")
   key=$(secret identity-api-key)
   settings="AI_GATEWAY_URL=$GATEWAY
 AI_GATEWAY_TOKEN=$token

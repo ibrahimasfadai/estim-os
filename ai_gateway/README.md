@@ -164,7 +164,8 @@ local run.
 
 The same image runs as two Cloud Run services: `ai-gateway`, production, which the app on the server asks for an
 estimator's reading, and `ai-gateway-dev`, development, for the work of agents and developers: a developer's machine,
-which `tools/dev-gateway.sh` gives its address and token (README, Commands), and `/discuss`. So development can use
+which `tools/dev-gateway.sh` gives its address and token (README, Commands), `/discuss`, and the development server
+(README, Deploy), which reads its token from the secret `ai-gateway-dev-token`. So development can use
 up its own limit and an estimator's upload is still read. `GET /name` answers a caller with the AI gateway's token the
 name Cloud Run runs it as, and anyone else 401: `tools/dev-gateway.sh` writes nothing unless it is `ai-gateway-dev`, and
 the server's deploy is red unless it is `ai-gateway` (README, Deploy). They differ in three settings and nothing else:

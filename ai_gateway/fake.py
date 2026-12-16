@@ -10,6 +10,7 @@ serves it, for an AI gateway started with FIRESTORE_HOST, STORAGE_HOST, VERTEX_H
 there."""
 import base64
 import email.message
+import hashlib
 import io
 import json
 import sys
@@ -31,6 +32,35 @@ def answer(body: dict) -> tuple[int, dict]:
              "thoughtsTokenCount": 400, "totalTokenCount": prompt + 440}
     return 200, {"candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}],
                  "usageMetadata": usage, "modelVersion": "fake"}
+
+
+def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Callable[[dict], tuple[int, dict]]:
+    """model, its answer given in two segments as Gemini 4 gives an answer longer than one segment of 65,536 tokens. The
+    first holds the first half of the text and ends with the finish reason CONTINUATION and a continuationToken; the
+    same request with that token at its top level gets the rest, which ends as the model's answer ends. Each segment
+    counts the whole prompt and half of the answer and of the thinking. With again, each segment holds the whole text,
+    as a model would that gave each segment as a JSON answer of its own. A token that this model did not give for the
+    same request gets a 400."""
+    def segment(body: dict) -> tuple[int, dict]:
+        token = body.pop("continuationToken", None)
+        same = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        if token not in (None, same):
+            return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Invalid continuation token."}}
+        status, out = model(body)
+        if status != 200:
+            return status, out
+        whole, usage = out["candidates"][0], out["usageMetadata"]
+        text = "".join(part.get("text") or "" for part in whole["content"]["parts"])
+        first = token is None
+        half = {k: n - n // 2 if first else n // 2 for k, n in usage.items()
+                if k in ("candidatesTokenCount", "thoughtsTokenCount")}
+        half["totalTokenCount"] = usage["promptTokenCount"] + sum(half.values())
+        piece = text if again else text[:len(text) // 2] if first else text[len(text) // 2:]
+        ends = ({"finishReason": "CONTINUATION", "continuationToken": same} if first
+                else {"finishReason": whole["finishReason"]})
+        return 200, out | {"candidates": [{"content": {"role": "model", "parts": [{"text": piece}]}} | ends],
+                           "usageMetadata": usage | half}
+    return segment
 
 
 class Cloud:

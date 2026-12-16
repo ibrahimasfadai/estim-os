@@ -11,9 +11,12 @@ A request names each file of the tender by the sha256 of its bytes; the AI gatew
 when the request it would send now equals the one its record holds; otherwise it is asked again and the record it
 replaces is moved aside to calls-<time>/. The model and the thinking level are the run's: run.py refuses other flags. A
 step's request carries the answers of the steps it takes, so a changed answer makes each step that takes it ask again.
-An answer that ends with a finish reason other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json
-and stops the run. The shared part of every request (instructions, contract, tender) comes first and is
-byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini 4 models.
+The model gives an answer in segments of at most 65,536 tokens: one that ends with the finish reason CONTINUATION
+carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
+keeps the segments as one answer, their text joined and their tokens summed. An answer that ends with a finish reason
+other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run. The shared part of
+every request (instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve
+it; explicit caches are not offered for Gemini 4 models.
 """
 import hashlib
 import json
@@ -33,7 +36,7 @@ from pipeline import Refused, data_dir, event, load, save, step_events
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
-MAX_OUT = 65536
+MAX_OUT = 131072  # tokens of one answer, its thinking included, over all its segments: two of the model's segments
 TRIES = 8
 ANSWER_WAIT = 1860  # seconds a request waits for its answer: longer than the 1800 after which Cloud Run ends a request
                     # to the AI gateway (ai_gateway/golive.sh), so the reader never asks again while an answer is due
@@ -317,6 +320,22 @@ def provider_refused(code: int, answer: str) -> bool:
     return code in (401, 403) and isinstance(body, dict) and "error" in body
 
 
+def candidate(out: dict) -> dict:
+    """The first candidate of a generateContent answer, or {} when it has none."""
+    return (out.get("candidates") or [{}])[0]
+
+
+def tokens(out: dict) -> dict[str, int]:
+    """The tokens of one generateContent answer: the prompt, the part of it cached, and the output, which is the answer
+    and the thinking together, and the thinking alone."""
+    usage = out.get("usageMetadata") or {}
+    prompt, thoughts = int(usage.get("promptTokenCount") or 0), int(usage.get("thoughtsTokenCount") or 0)
+    return {"prompt": prompt, "cached": int(usage.get("cachedContentTokenCount") or 0),
+            "output": max(int(usage.get("candidatesTokenCount") or 0) + thoughts,
+                          int(usage.get("totalTokenCount") or 0) - prompt),
+            "thoughts": thoughts}
+
+
 class Vertex:
     """The way to the model is the AI gateway (ai_gateway/README.md): it counts each request against the owner's limits
     and asks Vertex AI as its own identity. Its address and this caller's token are AI_GATEWAY_URL and AI_GATEWAY_TOKEN,
@@ -522,26 +541,24 @@ class Reader:
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
-        out = gateway.post(request, step)
-        usage = out.get("usageMetadata") or {}
-        cand = (out.get("candidates") or [{}])[0]
-        text = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or []
-                       if not p.get("thought"))
-        prompt, cached = int(usage.get("promptTokenCount") or 0), int(usage.get("cachedContentTokenCount") or 0)
-        output = max(int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0),
-                     int(usage.get("totalTokenCount") or 0) - prompt)
-        finish = cand.get("finishReason") or f"none ({out.get('promptFeedback')})"
-        record = {"step": step, "model": self.model, "version": out.get("modelVersion"), "thinking": self.thinking,
-                  "started": started, "seconds": round(time.time() - t0, 1), "finish": finish,
-                  "usage": {"prompt": prompt, "cached": cached, "output": output,
-                            "thoughts": int(usage.get("thoughtsTokenCount") or 0)},
-                  "answer": text, "request": request}
-        print(f"  {step}: {record['seconds']} s, {finish}, prompt {prompt} (cached {cached}), output {output}",
-              flush=True)
+        outs = [gateway.post(request, step)]
+        while (last := candidate(outs[-1])).get("finishReason") == "CONTINUATION" and last.get("continuationToken"):
+            outs.append(gateway.post(request | {"continuationToken": last["continuationToken"]}, step))
+        parts = [p for out in outs for p in (candidate(out).get("content") or {}).get("parts") or []]
+        text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+        counts = [tokens(out) for out in outs]
+        usage = {k: sum(c[k] for c in counts) for k in counts[0]}
+        finish = last.get("finishReason") or f"none ({outs[-1].get('promptFeedback')})"
+        record = {"step": step, "model": self.model, "version": outs[-1].get("modelVersion"),
+                  "thinking": self.thinking, "started": started, "seconds": round(time.time() - t0, 1),
+                  "finish": finish, "segments": len(outs), "usage": usage, "answer": text, "request": request}
+        print(f"  {step}: {record['seconds']} s, {finish}, prompt {usage['prompt']} (cached {usage['cached']}), output "
+              f"{usage['output']}", flush=True)
         try:
             answer = json.loads(text) if finish == "STOP" else None
         except json.JSONDecodeError:
-            answer, record["finish"] = None, "STOP, but the answer is not JSON"
+            joined = f" joined from {len(outs)} segments" if len(outs) > 1 else ""
+            answer, record["finish"] = None, f"STOP, but the answer{joined} is not JSON"
         if answer is None:
             bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
             save(bad, record)

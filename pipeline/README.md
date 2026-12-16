@@ -139,8 +139,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts
    that rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
    (`null` when it says no such thing).
-   An answer that ends with a finish reason other than `STOP`, or is not JSON, is kept in
-   `calls/<nn>-<step>.incomplete.json` and stops the run.
+   An answer may be 131,072 tokens long, its thinking included. The model gives it in segments of at most 65,536: one
+   that ends with the finish reason `CONTINUATION` carries a token, and the reader asks the same request again with it
+   until the answer ends, then keeps the segments as one answer, their text joined and their tokens summed. An answer
+   that ends with a finish reason other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json`
+   and stops the run.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9
@@ -223,7 +226,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/guides.json` | the guide counts and the posts that rest on them, `{counts: {row id of the counts table: guide}, posts: {post nr: [guide, ...]}}`, each guide the checked line where the tender says the drawing the count was taken from is only a guide (see Check); the app and the scorecard read it. A result built before it shows none |
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
-| `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |
+| `calls/<nn>-<step>.json` | one answer of the model: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |
 | `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |

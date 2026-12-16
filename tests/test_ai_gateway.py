@@ -54,6 +54,8 @@ UNLIKE_READER = [b"not json", b"[]", b"[" * 100_000, b"\xff", b'{"contents": [],
                          ("systemInstruction", {"parts": [{"text": "x"}]}),
                          ("system_instruction", {"parts": [{"text": "x"}]}), ("tools", [{"googleSearch": {}}]),
                          ("cachedContent", "projects/p/locations/eu/cachedContents/1"))),
+                     *({"contents": TURN, "generationConfig": SET, "continuationToken": t}
+                       for t in ("", 1, None, ["t"])),
                      *({"contents": TURN, "generationConfig": SET | setting} for setting in (
                          {"responseSchema": {"type": "OBJECT"}}, {"responseMimeType": 1},
                          {"thinkingConfig": {"thinkingBudget": 100_000}}, {"thinkingConfig": "high"})),
@@ -666,7 +668,7 @@ def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud)
     seen = []
     answer = cloud.model
     cloud.model = lambda body: seen.append(kept(cloud)["held_usd"]) or answer(body)
-    d = gateway(day=100)
+    d = gateway(day=200, month=200)
     for n in (1, 3 * MOST, serve.MAX_OUT):
         assert ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": n}})[0] == 200
     assert seen == pytest.approx([(PROMPT * PRICE["input"] + n * PRICE["output"]) / 1e6
@@ -1003,6 +1005,91 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
     assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
     assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
     assert cloud.objects[f"b/{sha(big)}"] == big
+
+
+LISTED = {"krav": [{"text": "Installera 14 laddboxar", "cat": "arbete", "refs": []}]}
+ONE_PAGE = {"files": [{"id": "D1", "name": "Beskrivning.docx", "kind": "docx",
+                       "pages": [{"p": 1, "text": "Arbetet omfattar 14 laddboxar."}]}]}
+
+
+def in_two(cloud: Cloud, monkeypatch, run: Path, finish: str = "STOP", again: bool = False) -> read.Reader:
+    """A reader of a tender of one page, asking through an AI gateway with room to spare, whose model gives the list,
+    LISTED, in two segments (fake.in_two), the second ending with finish. A segment counts the whole prompt, 200 of it
+    cached, and half of an answer of 100 tokens and of a thinking of 60."""
+    text = json.dumps(LISTED)
+    cloud.model = fake.in_two(lambda body: (200, {
+        "candidates": [{"content": {"parts": [{"text": text if finish == "STOP" else text[:-10]}]},
+                        "finishReason": finish}],
+        "usageMetadata": usage(100, cached=200, thinking=60), "modelVersion": MODEL}), again)
+    reader(cloud, gateway(day=1e6, month=1e6), monkeypatch, PAUSE)
+    return read.Reader(run, ONE_PAGE, MODEL, "high")
+
+
+def test_an_answer_in_two_segments_is_read_as_one(cloud, monkeypatch, tmp_path):
+    """An answer longer than one of the model's segments of 65,536 tokens ends with CONTINUATION and a token. The reader
+    sends the same request again with the token through the AI gateway, which passes it on, and the two segments'
+    text joined is the step's answer. The answer may be 131,072 tokens long, both segments together."""
+    run = tmp_path / "runs" / "brf-test" / "r1"
+    assert in_two(cloud, monkeypatch, run).ask(1, "krav", [], read.LIST) == LISTED
+    first, second = cloud.asked
+    assert second.pop("continuationToken") and first == second
+    assert first["generationConfig"]["maxOutputTokens"] == 131072
+    record = json.loads((run / "calls" / "01-krav.json").read_text())
+    assert (record["finish"], record["segments"], record["answer"]) == ("STOP", 2, json.dumps(LISTED))
+
+
+def test_the_record_of_an_answer_in_two_segments_counts_the_tokens_of_both(cloud, monkeypatch, tmp_path):
+    """Each segment counts the whole prompt again and its own answer and thinking. The step's record sums them, so the
+    scorecard's share of the answer limit is that of the whole answer, and the report's tokens are all that was
+    asked."""
+    run = tmp_path / "runs" / "brf-test" / "r1"
+    in_two(cloud, monkeypatch, run).ask(1, "krav", [], read.LIST)
+    assert json.loads((run / "calls" / "01-krav.json").read_text())["usage"] == {
+        "prompt": 2 * PROMPT, "cached": 400, "output": 160, "thoughts": 60}
+
+
+def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkeypatch, tmp_path):
+    """Each segment is a request of its own to the AI gateway. Before each it holds the worst case of the answer limit
+    the request names, and after each it counts that segment's tokens, so today's spent is what both cost and nothing
+    stays held."""
+    reader = in_two(cloud, monkeypatch, tmp_path / "runs" / "brf-test" / "r1")
+    held, model = [], cloud.model
+    cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or model(body)
+    reader.ask(1, "krav", [], read.LIST)
+    assert held == pytest.approx(2 * [(PROMPT * PRICE["input"] + 131072 * PRICE["output"]) / 1e6])
+    counts = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
+    assert [(x["step"], x["status"], x["input"], x["cached"], x["answer"], x["thinking"]) for x in counts] == [
+        ("krav", 200, PROMPT - 200, 200, 50, 30)] * 2
+    segment = serve.cost(PRICE, usage(50, cached=200, thinking=30))[1]
+    assert kept(cloud)["spent_usd"] == pytest.approx(2 * segment) and kept(cloud)["held_usd"] == pytest.approx(0)
+
+
+def test_an_answer_whose_two_segments_do_not_join_into_json_stops_the_reading_with_a_plain_reason(cloud, monkeypatch,
+                                                                                                  tmp_path):
+    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reading stops with
+    the reason incomplete, says that the answer joined from two segments is not JSON, and keeps the joined text beside
+    the records."""
+    run = tmp_path / "runs" / "brf-test" / "r1"
+    with pytest.raises(read.Stop) as stopped:
+        in_two(cloud, monkeypatch, run, again=True).ask(1, "krav", [], read.LIST)
+    kept_at = run / "calls" / "01-krav.incomplete.json"
+    assert stopped.value.reason == "incomplete" and str(stopped.value) == (
+        "krav: the answer is not complete (STOP, but the answer joined from 2 segments is not JSON); its raw text is "
+        f"kept in {kept_at}")
+    assert json.loads(kept_at.read_text())["answer"] == 2 * json.dumps(LISTED)
+
+
+def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_reading_as_cut(cloud, monkeypatch,
+                                                                                          tmp_path):
+    """The second segment reaches the answer limit of 131,072 tokens and ends with MAX_TOKENS. The reading stops with
+    the reason cut, as an answer cut in one segment did, and keeps the joined text."""
+    run = tmp_path / "runs" / "brf-test" / "r1"
+    with pytest.raises(read.Stop) as stopped:
+        in_two(cloud, monkeypatch, run, finish="MAX_TOKENS").ask(1, "krav", [], read.LIST)
+    kept_at = run / "calls" / "01-krav.incomplete.json"
+    assert stopped.value.reason == "cut" and str(stopped.value) == (
+        f"krav: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
+    assert json.loads(kept_at.read_text())["answer"] == json.dumps(LISTED)[:-10]
 
 
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():

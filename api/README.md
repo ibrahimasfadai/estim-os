@@ -48,7 +48,10 @@ override with no field left is cleared. An `override` or a `note` on a post nr k
 saying the result misses something: `key` is a new id, `value` is `{text, d?, p?}`, the text and the document and
 page it was reported from. A `signoff` change is the estimator's answer on one row of the requirement list: `key` is
 the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines that take the row cover it, or
-`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400.
+`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400. A change sent
+while `deploy/rebuild.py` checks the keys of a run's changes and puts its new result in place waits for it; an
+override or a sign-off is then checked against the new result, and a change of another kind is stored as sent
+(README, Deploy).
 
 `by` is there for one browser used by two people in turn: a tab that still shows the first person sends their change
 with the second person's cookie, and the server refuses it rather than store it as the second's. The app then goes to

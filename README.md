@@ -282,6 +282,22 @@ of `estim.db` or a file of a run, says whether the version before still reads it
 the data as it was too: `estim.db` from the backup the deploy made before it stopped the server (below), the runs from
 the disk's snapshot, and what changed since is lost. The next merge deploys over a rollback as over any other version.
 
+Each time a version starts and answers, by a deploy or by a rollback, the code it runs builds each finished result on
+the server again from the intake and the answers its run holds, while the server answers: `deploy/rebuild.py`, as the
+unit `estim-rebuild` with the server's limits. So a merged fix in `pipeline/check.py` reaches the results already
+stored; a fix that needs a new answer or a new intake does not. It asks the model nothing, also when a step's request
+differs from its record. A result built the same is not written. One built otherwise is put in place a file at a time,
+each in one rename, `bundle.json` last, and each file it replaces is kept in the run's `replaced-<time>/`. A result
+stays as it is when the code cannot build it, as a run made before its records were kept, when it would lose a key that
+an estimator's stored change points to, while a reading holds its run, and when putting it in place fails, as on a full
+disk: then the files already put in place are taken back, and the other runs go on. A change sent while it checks the
+keys and puts a result in place waits; an override or a sign-off is then checked against the new result, as `api/`
+checks those two kinds against any result. A change of another kind is stored as sent, as before, so one from a page
+loaded before the rebuild can name a part the new result lacks. The deploy's log, and the rollback's, say its counts
+alone in a second line; what it did to each run is in the machine's journal (`sudo journalctl -u estim-rebuild`). A
+version from before `deploy/rebuild.py` builds none, so a rollback to it leaves each result as the newer version built
+it. On the machine, `sudo systemctl start estim-rebuild` runs it by hand.
+
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition
 on the provider `estim-os-main` of the pool `github`. It names the repository by its id, which stays when the
@@ -379,8 +395,10 @@ Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu 
 for `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` deploys the pull request's commit over it
 as the merge will, proves the server through `https://localhost`, with the stand-ins of the AI gateway and Google's
 log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after a rollback, a commit whose
-server does not start, a lock with a hash changed, and a commit after it. It rolls back with `deploy/rollback.sh` as
-`rollback.yml` does: under a reading, with no version before, and to a version whose server does not start. It says
+server does not start, a lock with a hash changed, and a commit after it whose check builds each result otherwise,
+which must build the stored results again. It rolls back with `deploy/rollback.sh` as `rollback.yml` does: under a
+reading, with no version before, to a version whose server does not start, and from that last commit, which must build
+the results back byte for byte. It says
 how many seconds each deploy left the server without an answer, by a probe each second. A second runner installs the
 pull request's commit on a machine that has nothing yet, as `deploy/golive.sh` does on a new one.
 

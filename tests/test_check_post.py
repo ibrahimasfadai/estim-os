@@ -256,6 +256,7 @@ def test_after_a_compaction_the_session_is_told_that_a_lead_hands_on():
     [entry] = json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["SessionStart"]
     [handler] = entry["hooks"]
     run = subprocess.run(["sh", "-c", handler["command"]], capture_output=True, text=True, check=True)
-    assert (entry["matcher"], run.stdout) == ("compact", "This session compacted. A lead hands on now, as case two of "
-                                              "the Handshake in .claude/skills/lead/SKILL.md.\n")
+    told = ("This session compacted. A session that follows .claude/skills/lead/SKILL.md hands on now, as case two of "
+            "its Handshake. Any other session goes on.\n")
+    assert (entry["matcher"], run.stdout) == ("compact", told)
     assert "\n## Handshake\n" in (ROOT / ".claude/skills/lead/SKILL.md").read_text()

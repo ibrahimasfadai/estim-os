@@ -299,8 +299,9 @@ Environment=ESTIM_DATA=$DATA
 WorkingDirectory=$DATA
 ExecStart=/bin/sh -c 'code=\$\$(readlink -e $CODE/current) && \\
   exec "\$\$code/.venv/bin/python" -I "\$\$code/deploy/rebuild.py"'
-# Its last line, the counts alone; what it does to each run, by the run's name, goes to the journal.
+# Its stdout, the counts alone; what it does to each run, by the run's name, and a crash go to the unit's journal.
 StandardOutput=truncate:/run/estim-rebuilt
+StandardError=journal
 # It reads the tenders' PDFs again with native libraries, as the server's readings do, so it has the server's limits.
 NoNewPrivileges=yes
 ProtectSystem=strict

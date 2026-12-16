@@ -453,8 +453,13 @@ name=$(web -b "$JAR/session" "$URL/api/projects/rehearsal-1" | json 'd["meta"]["
 [ "$name" = "rehearsal: built otherwise" ] || fail "the result the app gets is not the next commit's build: $name"
 replaced=$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*')
 cmp -s "$replaced/bundle.json" "$JAR/bundle" || fail "the result the rebuild replaced is not kept byte for byte"
+[ "$(cat /run/estim-rebuilt)" = "$(counts 2 0)" ] ||
+  { cat /run/estim-rebuilt; fail "/run/estim-rebuilt holds more than the rebuild's line of counts"; }
+journalctl --sync
+journalctl -u estim-rebuild --no-pager --output=cat | grep -q "^rehearsal-1/[^:]*: rebuilt: " ||
+  fail "what the rebuild did to each run is not in journalctl -u estim-rebuild, where the deploy's log points"
 ok "its check builds the uploads' results otherwise, so it built them again from their records while the server" \
-  "answered, and kept the files it replaced; the deploy's log says the counts alone"
+  "answered, and kept the files it replaced; the deploy's log says the counts alone, the unit's journal each run"
 
 watch
 github rollback.sh > "$JAR/back" 2>&1 || { cat "$JAR/back"; fail "the rollback from the next commit failed"; }

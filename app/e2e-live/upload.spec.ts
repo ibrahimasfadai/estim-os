@@ -158,8 +158,13 @@ test('an upload whose reading cannot start says so, and is read when sent again 
   expect(page.url()).toContain(`/p/${slug}/`)
 })
 
-test('a reading continued from its screen that cannot start says it stopped, and continues once it can', async ({ page }) => {
+test('a reading continued from its screen that cannot start says it stopped, on its own screen alone, and continues once it can', async ({ page }) => {
   await standin({ hold: ['frame'] })
+  // another project, whose reading was cancelled
+  const other = await drop(page)
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  await page.getByTestId('reading-cancel').click()
+  await expect(now(page)).toHaveText('Läsningen är avbruten')
   const slug = await drop(page)
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
   await page.getByTestId('reading-cancel').click()
@@ -173,6 +178,11 @@ test('a reading continued from its screen that cannot start says it stopped, and
     await expect(now(page)).toHaveText('Läsningen stannade')
     await expect(page.getByTestId('reading-note')).toHaveText('Något gick fel. Det som redan är läst finns kvar, och du kan försöka igen.')
     await expect(page.getByTestId('reading-record')).toContainText('Gick igenom avtalsvillkoren')
+    // the other project, opened from the side, tells its own reading
+    await page.getByTestId(`nav-project-${other}`).click()
+    await expect(page).toHaveURL(new RegExp(`/p/${other}/oversikt$`))
+    await expect(now(page)).toHaveText('Läsningen är avbruten')
+    await page.getByTestId(`nav-project-${slug}`).click()
   } finally {
     chmodSync(log, 0o644)
   }

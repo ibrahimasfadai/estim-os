@@ -46,7 +46,9 @@ def made(world, monkeypatch) -> dict:
 
 
 def rebuilt(m: dict) -> list[str]:
-    return rebuilding.main(["--runs", str(m["runs"]), "--state", str(m["state"])])
+    """With no folders given, as the unit on the machine runs it: runs/ and state/ of $ESTIM_DATA, the world's."""
+    assert m["runs"].parent == m["state"].parent == rebuilding.data_dir()
+    return rebuilding.main([])
 
 
 def otherwise(monkeypatch, change) -> None:
@@ -106,11 +108,11 @@ def test_a_rebuild_puts_bundle_json_in_place_after_every_other_file_of_the_resul
 
 
 def test_a_result_the_code_builds_the_same_is_not_written_again(made, monkeypatch, capsys):
-    """With no folders given it takes runs/ and state/ of $ESTIM_DATA, as the unit on the machine does."""
+    """By the folders given, as by hand."""
     r = made["run"]
     seen = {p: p.stat().st_mtime_ns for p in r.rglob("*")}
-    monkeypatch.setenv("ESTIM_DATA", str(made["runs"].parent))
-    assert rebuilding.main([]) == ["same"]
+    monkeypatch.setenv("ESTIM_DATA", str(made["runs"].parent / "elsewhere"))
+    assert rebuilding.main(["--runs", str(made["runs"]), "--state", str(made["state"])]) == ["same"]
     assert {p: p.stat().st_mtime_ns for p in r.rglob("*")} == seen
     assert capsys.readouterr() == (COUNTS.format(0, 1, 0, 0, 0, 0), f"brf-test/{r.name}: the same\n")
 
@@ -257,26 +259,28 @@ def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
     assert "kv-asken/20260101-120000: cannot be built: FileNotFoundError" in said.err
 
 
-def test_a_result_that_fails_to_go_in_place_is_taken_back_and_the_other_runs_go_on(made, monkeypatch, capsys):
-    """The disk is full as bundle.json, the last file, goes in. The files put before it, a report.json it replaced and
-    a b/overlaps.json the run did not have, are taken back, so the result is as it was, and the next run is rebuilt."""
+@pytest.mark.parametrize("at", ["bundle.json", "b/overlaps.json"], ids=["a-replaced-file", "a-new-file"])
+def test_a_result_that_fails_to_go_in_place_is_taken_back_and_the_other_runs_go_on(made, monkeypatch, capsys, at):
+    """The disk is full as a file goes in: bundle.json, the last, or b/overlaps.json, which the run did not have. The
+    files put before it, a b/labels.json and a report.json it replaced and that b/overlaps.json, are taken back, so the
+    result is as it was with no replaced-<time>/ left, and the next run is rebuilt."""
     r = made["run"]
     (r / "b" / "overlaps.json").unlink()
-    told = json.loads((r / "report.json").read_bytes())
-    save(r / "report.json", {**told, "hours": told["hours"] + 1})
+    edit(r / "b" / "labels.json", lambda d: d.update(D1={"1": {"LB9": []}}))
+    edit(r / "report.json", lambda t: t.update(hours=t["hours"] + 1))
     otherwise(monkeypatch, lambda b: b["meta"].update(name="Byggd av den nya koden"))
     later = shutil.copytree(r, r.parent / "20990101-000001")
     before = files(r)
     saved = run.save
 
     def full(path: Path, data) -> None:
-        if path.parent.name == r.name and path.name == "bundle.json":
+        if path.as_posix().endswith(f"/{r.name}/{at}"):
             raise OSError(28, "No space left on device")
         saved(path, data)
 
     monkeypatch.setattr(run, "save", full)
     assert rebuilt(made) == ["failed", "rebuilt"]
-    assert files(r) == before
+    assert files(r) == before and not list(r.glob("replaced-*"))
     said = capsys.readouterr()
     assert said.out == COUNTS.format(1, 0, 0, 0, 0, 1)
     assert f"brf-test/{r.name}: failed: OSError: [Errno 28] No space left on device" in said.err
@@ -299,5 +303,5 @@ def test_a_full_disk_as_a_replaced_file_is_kept_leaves_that_file_in_the_run(made
 
     monkeypatch.setattr(Path, step, full)
     assert rebuilt(made) == ["failed"]
-    assert files(r) == before
+    assert files(r) == before and not list(r.glob("replaced-*"))
     assert capsys.readouterr().err == f"brf-test/{r.name}: failed: OSError: [Errno 28] No space left on device\n"

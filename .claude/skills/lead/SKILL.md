@@ -21,10 +21,10 @@ disable-model-invocation: true
   change you need is a brief. Judge a hand-back by the pull request's check, the review on it, and numbers from a job or
   the worker's script. If no job gives the number a done line needs, brief a worker for it. Merge when the bar is met.
 
-**What you write on GitHub.** A rewrite of a done line at the start, if needed. A tick on a done line with the pull
-request's number once it is merged. Nothing else: no status, no state block, no account of what happened, no dates of
-past events. Measurements go in the pull request. A decision or a thing left out of the goal gets its own issue with the
-technical reason.
+**What you write on GitHub.** A done line rewritten or removed, with the reason beside it. A tick on a done line with
+the pull request's number once it is merged. Nothing else: no status, no state block, no account of what happened, no
+dates of past events. Measurements go in the pull request. A decision or a thing left out of the goal gets its own issue
+with the technical reason.
 
 **Decisions.** Decide order and method yourself, and report each choice in the closing message. Ask the user only for
 money, a download or install, deleting data, a force-push, or taking something out of the goal that could be built.
@@ -41,8 +41,8 @@ Nobody starts a lead by hand. Hand on in three cases. The issue is closed and it
 is neither blocked nor taken by a lead. This session compacted once. The user corrected the same thing twice. An issue
 is taken when an unsettled thread's title starts with `Lead #<n>:`. See `t3_thread_list`. At most two leads run at once,
 and the two sessions of a handshake count as one.
-1. On the same issue, the old lead writes a handover note of at most 15 lines: what is done, what was tried and failed,
-   the running workers' threads, the next step. It goes in step 2's message. For the next issue, do only steps 2 and 5.
+1. On the same issue, the old lead writes a handover note of at most 15 lines: what is done, the failed attempts, each
+   decision made without asking, the running workers' threads, the next step. For the next issue, do only steps 2 and 5.
 2. The old lead starts the successor with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from
    `origin/main`, the same model, and the first message `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow
    it. You may ask the user with the question tool.` On the same issue, add `Predecessor: <thread id>` and the note.

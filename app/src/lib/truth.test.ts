@@ -7,7 +7,7 @@ import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
+  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
   noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -225,14 +225,41 @@ describe('headline numbers', () => {
     const c = computeCalc(bb, { ...emptyProj(), overrides: { '3': { q: 2 }, '4': { q: 1 } } })
     expect(unknownPosts(bb, c, true)).toEqual([])
   })
-  test('share of hours on assumed quantities', () => {
-    expect(assumedPct(calc)).toBe(75)
-    expect(assumedNote(calc, true)).toBe('75 % av timmarna bygger på antagna mängder')
-    expect(assumedPct(computeCalc(bundle([post({ nr: '1', q: null, lvl: 'SM' })]), emptyProj()))).toBeNull()
+  test('share of hours on assumed quantities, and the posts that carry them', () => {
+    expect(assumedPosts(bb, calc)).toEqual(['2'])
+    expect(assumedPct(bb, calc)).toBe(75)
+    expect(assumedNote(bb, calc, true)).toBe('75 % av timmarna bygger på antagna mängder · 1 post')
+    const sm = bundle([post({ nr: '1', q: null, lvl: 'SM' })])
+    expect(assumedPct(sm, computeCalc(sm, emptyProj()))).toBeNull()
+  })
+  test('a result with only stated or counted quantities says nothing of assumed ones', () => {
+    const stated = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 5, lvl: 'R', refs: [ref] })])
+    const c = computeCalc(stated, emptyProj())
+    expect(assumedPosts(stated, c)).toEqual([])
+    expect(assumedNote(stated, c, true)).toBeNull()
+  })
+  test('an assumed post of no hours, an option or one the estimator set does not count; a small share reads 1 %', () => {
+    const b2 = bundle([
+      post({ nr: '1', q: 1000, lvl: 'B', refs: [ref] }),
+      post({ nr: '2', q: 2, lvl: 'A' }),
+      post({ nr: '3', q: 0, lvl: 'A' }),
+      post({ nr: '4', q: 50, lvl: 'A', outside: true }),
+      post({ nr: '5', q: 40, lvl: 'A' }),
+    ])
+    const c = computeCalc(b2, { ...emptyProj(), overrides: { '5': { q: 40 } } })
+    expect(assumedPosts(b2, c)).toEqual(['2'])
+    expect(assumedNote(b2, c, true)).toBe('1 % av timmarna bygger på antagna mängder · 1 post')
+  })
+  test('a time the estimator set keeps the quantity assumed; a quantity the estimator set takes the post out', () => {
+    const b2 = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 10, lvl: 'A' }), post({ nr: '3', q: 10, lvl: 'A' })])
+    const c = computeCalc(b2, { ...emptyProj(), overrides: { '2': { t: 3 }, '3': { q: 10 } } })
+    expect(c.posts['2'].lvl).toBe('I')
+    expect(assumedPosts(b2, c)).toEqual(['2'])
+    expect(assumedNote(b2, c, true)).toBe('60 % av timmarna bygger på antagna mängder · 1 post')
   })
   test('without the backend the totals carry no note, and the SM posts are the missing ones', () => {
     expect(leftOutNote(bb, calc, false)).toBeNull()
-    expect(assumedNote(calc, false)).toBeNull()
+    expect(assumedNote(bb, calc, false)).toBeNull()
     expect(unknownPosts(bb, calc, false)).toEqual(calc.missing)
     expect(unknownText(2, false)).toBe('2 poster saknar mängd')
   })

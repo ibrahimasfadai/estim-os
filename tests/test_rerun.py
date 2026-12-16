@@ -559,8 +559,10 @@ def test_a_replaced_record_is_moved_aside_and_kept(world, monkeypatch):
     assert (first / "calls" / "03-frame.json").read_bytes() != before
 
 
-def test_fresh_reads_again_each_file_a_cut_intake_kept(world, monkeypatch):
-    """Intake cut at the product sheet has kept the description it read before. --fresh is asked for when intake
+@pytest.mark.parametrize("fresh", [False, True])
+def test_a_cut_intake_continued_reads_only_the_files_left_and_fresh_reads_every_file(world, monkeypatch, fresh):
+    """Intake cut at the product sheet has kept the description it read before. Continued, the run does not read the
+    description again, and keeps nothing of the cut once intake.json is written. --fresh is asked for when intake
     changed, so it reads that file again and uses nothing an older intake kept."""
     def cut(*args):
         raise KeyboardInterrupt
@@ -572,8 +574,9 @@ def test_fresh_reads_again_each_file_a_cut_intake_kept(world, monkeypatch):
     [made] = (world["data"] / "runs" / "brf-test").iterdir()
     page = made / "b" / "pages" / "D1-1.webp"
     drawn = page.stat().st_mtime_ns
-    run.main([*world["args"], "--run-id", made.name, "--fresh"])
-    assert page.stat().st_mtime_ns != drawn
+    run.main([*world["args"], "--run-id", made.name, *(["--fresh"] if fresh else [])])
+    assert (page.stat().st_mtime_ns != drawn) == fresh
+    assert not (made / "intake").exists()
 
 
 def test_a_record_written_before_requests_were_compared_is_kept_when_its_request_is_the_same(world):

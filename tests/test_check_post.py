@@ -133,6 +133,7 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("tools/as-agent.sh git push --force-if-includes origin HEAD"), "a push with force"),
     (bash("tools/as-agent.sh git push origin +HEAD:b"), "git push origin +HEAD:b: a push with force"),
     (bash("tools/as-agent.sh git -C sub push --force-with-lease origin HEAD"), "a push with force"),
+    (bash("tools/as-agent.sh git -c color.ui=never --git-dir .git push --force"), "a push with force"),
     (bash("bash -c 'tools/as-agent.sh git push --force'"), "a push with force"),
     (bash("tools/as-agent.sh bash -c 'git push -f'"), "a push with force"),
     (bash("git -C sub push origin HEAD"), "does not run under tools/as-agent.sh"),
@@ -250,6 +251,215 @@ def test_settings_run_the_hook_before_the_shell_and_each_t3_tool_that_posts(tmp_
     runner = subprocess.run(["/bin/sh", "-c", handler["command"]], input=json.dumps(given), capture_output=True,
                             text=True, env={**env, "GITHUB_ACTIONS": "true", "PATH": "/nonexistent"}, check=False)
     assert (runner.returncode, runner.stdout, runner.stderr) == (0, "", "")    # a runner has no guard, nor python3.12
+
+
+AGENT = ("estim-os-agent[bot]", check_post.AGENT_EMAIL)
+SOMEONE = ("Someone Else", "someone@example.invalid")
+
+
+def git(where: Path, *args: str, author: tuple[str, str] = AGENT, committer: tuple[str, str] | None = None) -> None:
+    by = committer or author
+    env = {**os.environ, "GIT_AUTHOR_NAME": author[0], "GIT_AUTHOR_EMAIL": author[1], "GIT_COMMITTER_NAME": by[0],
+           "GIT_COMMITTER_EMAIL": by[1]}
+    subprocess.run(["git", "-c", "commit.gpgsign=false", "-C", str(where), *args], env=env, check=True,
+                   capture_output=True)
+
+
+def repository(where: Path) -> Path:
+    """where/work, a clone whose origin, where/remote.git, holds the agent's one commit on main."""
+    git(where, "init", "-q", "--bare", "-b", "main", "remote.git")
+    git(where, "init", "-q", "-b", "main", "work")
+    work = where / "work"
+    git(work, "commit", "-q", "--allow-empty", "-m", "on GitHub")
+    git(work, "remote", "add", "origin", str(where / "remote.git"))
+    git(work, "push", "-q", "-u", "origin", "main")
+    return work
+
+
+@pytest.fixture
+def clone(tmp_path):
+    """work/ in the hook's folder, a clone of its own for a test that changes it."""
+    return repository(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def sent(tmp_path_factory):
+    """A clone whose main holds a commit made outside the agent on top of what origin has. The hook only reads it."""
+    work = repository(tmp_path_factory.mktemp("sent"))
+    git(work, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    return work
+
+
+@pytest.fixture(scope="module")
+def refs(tmp_path_factory):
+    """A clone whose main is the agent's, and whose feature and annotated tag v1 each hold a commit made outside the
+    agent, which only they reach. The hook only reads it."""
+    work = repository(tmp_path_factory.mktemp("refs"))
+    git(work, "checkout", "-q", "-b", "feature")
+    git(work, "commit", "-q", "--allow-empty", "-m", "on feature", author=SOMEONE)
+    git(work, "checkout", "-q", "--detach", "main")
+    git(work, "commit", "-q", "--allow-empty", "-m", "under a tag", author=SOMEONE)
+    git(work, "tag", "-a", "v1", "-m", "v1")
+    git(work, "checkout", "-q", "main")
+    return work
+
+
+# A push that sends the commit made outside the agent on top of main, with the folder found as the shell finds it
+SENT = ["cd work && tools/as-agent.sh git push",
+        "cd work && tools/as-agent.sh git push -u origin HEAD 2>&1 | tail -1",
+        "cd && cd work && tools/as-agent.sh git push origin",
+        "tools/as-agent.sh git --no-pager -C work push origin HEAD",
+        "cd work && tools/as-agent.sh bash -c 'git push origin HEAD'",
+        "cd work && eval tools/as-agent.sh git push",
+        "cd work && (cd .. && ls) && tools/as-agent.sh git push origin HEAD",
+        "(cd work && tools/as-agent.sh git push origin HEAD)",
+        "(cd work; (cd ..) && tools/as-agent.sh git push origin HEAD) && ls",
+        "tools/as-agent.sh git -c color.ui=never -C work push origin HEAD"]
+
+
+@pytest.mark.parametrize("command", SENT, ids=[f"sent-{n}" for n in range(len(SENT))])
+def test_a_push_that_sends_a_commit_another_login_made_is_refused(hook, sent, tmp_path, command):
+    (tmp_path / "work").symlink_to(sent)
+    code, out, err = hook(bash(command))
+    assert (code, out) == (2, "")
+    assert "1 of the commits it sends were not made by the agent" in err
+
+
+def test_the_refusal_names_each_commit_another_made_or_committed_and_how_to_make_it_again(hook, clone, tmp_path):
+    (tmp_path / "message").write_bytes(b"made outside the agent, f\xf6r hand")    # Latin-1, which git gives as UTF-8
+    git(clone, "commit", "-q", "--allow-empty", "-F", str(tmp_path / "message"), author=SOMEONE)
+    git(clone, "commit", "-q", "--allow-empty", "-m", "amended outside the agent", committer=SOMEONE)
+    log = ["git", "-C", str(clone), "log", "--format=%h", "-2"]
+    amended, made = subprocess.run(log, capture_output=True, text=True, check=True).stdout.split()
+    assert hook(bash("cd work && tools/as-agent.sh git push origin HEAD:feature")) == (2, "", (
+        "Not pushed. Fix each line below and push again.\n"
+        "git push origin HEAD:feature: 2 of the commits it sends were not made by the agent, so GitHub shows them "
+        f"under another login: {amended} by estim-os-agent[bot]: amended outside the agent; {made} by Someone Else: "
+        "made outside the agent, f\u00f6r hand. They are not on GitHub yet, so make them again as the agent and push: "
+        "tools/as-agent.sh git rebase --exec 'git commit --amend --no-edit --reset-author' <the commit before the "
+        "first of them>. If GitHub has them already, git fetch and push again.\n"))
+
+
+# main is the agent's; feature and the tag v1 each hold a commit made outside the agent, which only they reach
+MADE, UNREAD = "were not made by the agent", "the hook cannot read which commits it sends"
+REFS = [("push origin feature", MADE), ("push -o ci.skip origin feature", MADE), ("push --all origin", MADE),
+        ("push --branches origin", MADE), ("push --mirror origin", MADE), ("push origin --tags", MADE),
+        ("push origin tag v1", MADE), ("push origin no-such-branch", UNREAD), ("push ../remote.git HEAD", UNREAD),
+        ("push --repo ../remote.git", UNREAD), ("push --repo=../remote.git", UNREAD), ("push --repo=origin", ""),
+        ("push --repo origin", ""), ("push origin HEAD", ""),
+        ("push origin --follow-tags", ""), ("push origin -d feature", ""), ("push origin --delete feature", ""),
+        ("push origin :feature", "")]
+
+
+@pytest.mark.parametrize(("args", "says"), REFS, ids=[a for a, _ in REFS])
+def test_a_push_sends_what_its_refs_and_options_reach(hook, refs, tmp_path, args, says):
+    (tmp_path / "work").symlink_to(refs)
+    code, _, err = hook(bash(f"tools/as-agent.sh git -C work {args}"))
+    assert (code, says in err) == (2, True) if says else (code, err) == (0, "")
+
+
+# A push from a repository the hook cannot tell, whose commits could be anyone's. It is refused before git is asked.
+UNPLACED = ["pushd work && tools/as-agent.sh git push origin HEAD",
+            "eval cd work && tools/as-agent.sh git push origin HEAD",
+            "eval 'cd work' && tools/as-agent.sh git push origin HEAD",
+            "builtin cd work && tools/as-agent.sh git push origin HEAD",
+            "if cd work; then tools/as-agent.sh git push origin HEAD; fi",
+            "if ! cd work; then exit 1; fi; tools/as-agent.sh git push origin HEAD",
+            "{ builtin cd work; tools/as-agent.sh git push origin HEAD; }",
+            "if true; then command cd work; fi && tools/as-agent.sh git push origin HEAD",
+            "{ cd work; tools/as-agent.sh git push origin HEAD; }",
+            "cd work & tools/as-agent.sh git push origin HEAD",
+            'cd "$HOME/work" && tools/as-agent.sh git push origin HEAD',
+            "cd nowhere; tools/as-agent.sh git push origin HEAD",
+            "env -C work tools/as-agent.sh git push origin HEAD",
+            "tools/as-agent.sh env --chdir=work git push origin HEAD",
+            "tools/as-agent.sh git --git-dir=work/.git push origin HEAD",
+            "tools/as-agent.sh git --work-tree work --git-dir work/.git push origin HEAD",
+            "GIT_DIR=work/.git tools/as-agent.sh git push origin HEAD",
+            "export GIT_DIR=$PWD/work/.git; cd work && tools/as-agent.sh git push origin HEAD",
+            "export GIT_DIR=work/.git; tools/as-agent.sh bash -c 'cd /tmp && git push origin HEAD'"]
+
+
+@pytest.mark.parametrize("command", UNPLACED, ids=[f"unplaced-{n}" for n in range(len(UNPLACED))])
+def test_a_push_from_a_repository_the_hook_cannot_tell_is_refused(hook, command):
+    code, out, err = hook(bash(command))
+    assert (code, out) == (2, "")
+    assert "the hook cannot tell which repository it pushes from" in err
+
+
+def test_a_push_the_hook_is_given_no_folder_for_is_refused_and_one_from_no_repository_passes(hook, clone,
+                                                                                             monkeypatch):
+    monkeypatch.chdir(clone)
+    code, _, err = hook({**bash("tools/as-agent.sh git push origin HEAD"), "cwd": ""})
+    assert (code, "the hook cannot tell which repository it pushes from" in err) == (2, True)
+    assert hook(bash("tools/as-agent.sh git push origin no-such-branch")) == (0, "", "")
+
+
+def test_a_push_of_the_agents_commits_or_of_commits_github_has_passes(hook, clone):
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made as the agent")
+    assert hook(bash("cd work && tools/as-agent.sh git push -u origin HEAD")) == (0, "", "")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "push", "-q", "origin", "HEAD:merged")
+    assert hook(bash("cd work && tools/as-agent.sh git push origin HEAD")) == (0, "", "")
+
+
+def test_a_push_sends_what_another_remote_holds_and_the_remote_it_pushes_to_does_not(hook, clone, tmp_path):
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "mine.git")
+    git(clone, "remote", "add", "mine", str(tmp_path / "mine.git"))
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "push", "-q", "mine", "HEAD:x")
+    for push in ("push origin HEAD", "push", "push origin"):
+        code, _, err = hook(bash(f"tools/as-agent.sh git -C work {push}"))
+        assert (code, MADE in err) == (2, True)
+    assert hook(bash("tools/as-agent.sh git -C work push mine HEAD")) == (0, "", "")
+
+
+def test_a_push_that_names_no_remote_is_read_against_the_remote_git_pushes_to(hook, clone, tmp_path):
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", "mine.git")
+    git(clone, "remote", "add", "mine", str(tmp_path / "mine.git"))
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "push", "-q", "origin", "HEAD:x")
+    assert hook(bash("tools/as-agent.sh git -C work push")) == (0, "", "")
+    for key in "remote.pushDefault", "branch.main.pushRemote":
+        git(clone, "config", key, "mine")
+        code, _, err = hook(bash("tools/as-agent.sh git -C work push"))
+        assert (code, MADE in err) == (2, True)
+        git(clone, "config", "--unset", key)
+
+
+def test_a_push_that_names_no_refspec_where_git_is_set_to_push_more_than_head_is_refused(hook, clone):
+    git(clone, "checkout", "-q", "-b", "x")
+    git(clone, "push", "-q", "origin", "x")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "checkout", "-q", "main")
+    assert hook(bash("tools/as-agent.sh git -C work push origin")) == (0, "", "")
+    for key, value in ("push.default", "matching"), ("remote.origin.push", "refs/heads/*:refs/heads/*"):
+        git(clone, "config", key, value)
+        code, _, err = hook(bash("tools/as-agent.sh git -C work push origin"))
+        assert (code, UNREAD in err) == (2, True)
+        assert hook(bash("tools/as-agent.sh git -C work push origin HEAD")) == (0, "", "")
+        git(clone, "config", "--unset", key)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin :"))
+    assert (code, UNREAD in err) == (2, True)
+
+
+def test_a_name_git_gives_in_another_encoding_or_a_signature_it_shows_does_not_stop_the_check(hook, clone, tmp_path):
+    git(clone, "config", "i18n.logOutputEncoding", "ISO-8859-1")
+    bjorn = ("Bj\u00f6rn", "b@example.invalid")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=bjorn)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin HEAD"))
+    assert (code, "by Bj\ufffdrn: made outside the agent" in err) == (2, True)
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / "key")], check=True)
+    git(clone, "config", "--unset", "i18n.logOutputEncoding")
+    for key, value in ("gpg.format", "ssh"), ("user.signingkey", str(tmp_path / "key")), ("log.showSignature", "true"):
+        git(clone, "config", key, value)
+    git(clone, "commit", "-q", "-S", "--allow-empty", "-m", "signed outside the agent", author=SOMEONE)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin HEAD"))
+    assert (code, "2 of the commits it sends" in err, "signed outside the agent" in err) == (2, True, True)
+
+
+def test_the_hook_knows_the_agent_by_the_email_tools_as_agent_commits_with():
+    assert f'BOT_EMAIL="{check_post.AGENT_EMAIL}"' in (ROOT / "tools/as-agent.sh").read_text()
 
 
 def test_after_a_compaction_the_session_is_told_that_a_lead_hands_on():

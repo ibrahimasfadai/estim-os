@@ -160,6 +160,12 @@ key.
 The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
 refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.
 
+The hook of Posts to GitHub refuses a push with force, a push not run under the tool, and a push of a commit that
+another login made or committed. GitHub shows a commit under its author's login, whoever pushes it, so a plain
+`git commit`, made with this machine's git identity, still shows under that login when the tool pushes it. It
+also refuses a push from a repository it cannot tell, as after a `cd` it does not follow, to a `$` path, or with
+`GIT_DIR` or `--git-dir`, and a push to a remote named by its URL or path in place of its name.
+
 ## Posts to GitHub
 
 The hook is a net for a session that forgets the check. It is not a wall against a session that tries to get past it.
@@ -197,6 +203,7 @@ part in the hook. It does not catch:
 - a `cd` that ends with `&`, which the hook follows though the shell does not
 - a shell that reads its script from a heredoc, a here-string or a pipe
 - `pushd`, `popd`, and a `cd` after `{`, `if`, `then`, `do`, `!`, `command` or `builtin`, which the hook does not follow
+  for a post
 - a command that changes the posted file by naming its folder, as `cp bad.md sub`
 - a glob in another part of the command, as `sed -i '' s/a/b/ *.md`
 - a word with `$` that ends in a name other than the posted file's, as `cp bad.md "$F"`

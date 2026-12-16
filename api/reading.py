@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -185,7 +185,8 @@ def start(projects: Path, runs: Path, slug: str, run_id: str) -> None:
     until = time.monotonic() + BEGIN
     while proc.poll() is None and holder(run) is None:
         if time.monotonic() > until:
-            os.killpg(proc.pid, signal.SIGKILL)
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
             raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} had not begun after {BEGIN} s, so it was stopped")
         time.sleep(0.02)

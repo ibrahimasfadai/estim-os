@@ -29,7 +29,7 @@ PARTS = {
     "pipeline/check.py": ["pipeline/check.py"],
     "pipeline/intake.py": ["pipeline/intake.py"],
     "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/read.py", "pipeline/run.py"],
-    "eval/": ["eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
+    "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
     "api/serve.py": ["api/serve.py"],
     "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/reading.py", "api/store.py"],
     "ai_gateway/": ["ai_gateway/serve.py"],

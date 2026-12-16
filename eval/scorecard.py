@@ -154,7 +154,7 @@ def digests(bundle: dict) -> dict:
 def examples(fmt: str) -> dict:
     """{field: its example values} in the result format fmt: each value in quotes in a comment, by the field of the line
     the comment ends or, for a comment of its own, of the line after it; each key: value of an object written in a
-    comment, by its key; and each number after "e.g."."""
+    comment, by (that field, its key); and each number after "e.g."."""
     found, comment, block = {}, None, []
     for line in fmt.splitlines():
         if block or line.lstrip().startswith("/*"):
@@ -173,7 +173,7 @@ def examples(fmt: str) -> dict:
                 found.setdefault(field.group(1), set()).add(float(m.group(1)))
             for obj in OBJECT.findall(text):
                 for key, single, double, number in PAIR.findall(obj):
-                    found.setdefault(key, set()).add(float(number) if number else single or double)
+                    found.setdefault((field.group(1), key), set()).add(float(number) if number else single or double)
     return found
 
 
@@ -185,22 +185,23 @@ def plain(text: str) -> str:
 def repeats(record: dict) -> set:
     """(field, value) of each value of the record's answer that equals an example value of that field in the result
     format its request sent, and that the tender text its request sent does not print, case and runs of white space
-    aside: a value nothing but the format gives."""
+    aside, a number with a decimal point or a decimal comma: a value nothing but the format gives."""
     parts = record["request"]["contents"][0]["parts"]
     found, tender, out = examples(parts[0]["text"].split(FORMAT, 1)[1]), plain(parts[1]["text"]), set()
 
-    def walk(value, key: str):
+    def walk(value, key: str, holder: str):
         if isinstance(value, dict):
             for k, v in value.items():
-                walk(v, k)
+                walk(v, k, key)
         elif isinstance(value, list):
             for v in value:
-                walk(v, key)
-        elif (not isinstance(value, bool) and value in found.get(key, ())
-              and plain(value if isinstance(value, str) else f"{value:g}") not in tender):
-            out.add((key, value))
+                walk(v, key, holder)
+        elif not isinstance(value, bool) and value in found.get(key, set()) | found.get((holder, key), set()):
+            spelled = [value] if isinstance(value, str) else [f"{value:g}", f"{value:g}".replace(".", ",")]
+            if not any(plain(s) in tender for s in spelled):
+                out.add((key, value))
 
-    walk(json.loads(record["answer"]), "")
+    walk(json.loads(record["answer"]), "", "")
     return out
 
 

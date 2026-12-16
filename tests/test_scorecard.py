@@ -850,10 +850,14 @@ def test_an_answer_that_repeats_an_example_the_tender_does_not_print_fails(tmp_p
     ({"meta": {"name": "Under kalkyl"}}, "Arbetet omfattar laddplatser i garaget."),
     ({"posts": [{"unit": "st"}]}, "Arbetet omfattar laddplatser i garaget."),
     ({"meta": {"status": "Klar"}}, "Arbetet omfattar laddplatser i garaget."),
-], ids=["the tender prints it", "another field", "a list of values without quotes", "not an example"])
+    ({"legend": [{"count": 82}]}, "Arbetet omfattar laddplatser i garaget."),
+    ({"posts": [{"t": 0.1}]}, "Tiden är 0,1 h per uttag."),
+], ids=["the tender prints it", "another field", "a list of values without quotes", "not an example",
+        "an object's key in another object", "a decimal comma"])
 def test_an_answer_that_takes_a_value_elsewhere_passes(tmp_path, answer, tender):
-    """A value the tender prints, case and line breaks aside, may come from the tender; an example counts only under
-    its own field; and a value in a list written without quotes is no example."""
+    """A value the tender prints, case and line breaks aside and a number with a decimal comma, may come from the
+    tender; an example counts only under its own field, and a key of an object only in that field's object; and a
+    value in a list written without quotes is no example."""
     out = frame(tmp_path, answer, tender)
     assert out.returncode == 0, out.stdout
     assert cell(out, "answers repeating a format example") == "0 of 1"

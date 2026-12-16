@@ -1111,63 +1111,57 @@ def recorded(env: dict[str, str]) -> str:
 COUNTS = rebuilding.counts(["rebuilt", "rebuilt", "same", "unbuilt", "unbuilt", "unbuilt"])
 
 
-@pytest.mark.parametrize(("words", "machine", "server", "gateway"), [
-    (MERGE, "estim-dev", "the development server", "ai-gateway-dev, the development one"),
-    ("ship.sh estim", "estim", "the live server", "ai-gateway, the production one"),
-], ids=["a-merge", "the-live-server"])
-def test_a_merge_puts_mains_commit_on_the_development_machine_alone_and_passes_it_only_the_commit(
-        shipping, words, machine, server, gateway):
+def test_a_merge_puts_mains_commit_on_the_development_machine_alone_and_passes_it_only_the_commit(shipping):
     """deploy.yml's step puts it on the development server and on no other machine: the live server takes no merge.
     It passes on the counts of the results the new version built again, which the machine says before its exit, and
     its last line names the server and the AI gateway it reaches, which the machine says after it. Then, and only
-    then, it names the commit for the step that records on GitHub that it ran there. ship.sh estim puts it on the live
-    server, which wants the production AI gateway."""
+    then, it names the commit for the step that records on GitHub that it ran there."""
     repo, env = shipping
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-    done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {gateway.split(',')[0]}"}, words)
+    done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 ai-gateway-dev"})
     assert done.returncode == 0, done.stderr
-    assert done.stdout == (f"ship.sh: {head} runs on {server}.\nship.sh: stored results: 2 rebuilt, 1 the same, 3 "
-                           "cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n"
-                           f"ship.sh: the app on {server} reaches the AI gateway {gateway}.\n")
+    assert done.stdout == (f"ship.sh: {head} runs on the development server.\nship.sh: stored results: 2 rebuilt, 1 "
+                           "the same, 3 cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n"
+                           f"{GREEN}\n")
     assert done.stderr == ""
     assert calls == [
         ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
-        ["compute", "scp", "deploy/machine.sh", f"{machine}:estim-machine.sh", *SHIP_FLAGS],
-        ["compute", "ssh", machine, *SHIP_FLAGS, f"--command=sudo systemd-cat -t estim-deploy bash estim-machine.sh "
-         f"{head}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code $(sudo cat /run/estim-gateway "
-         "2>/dev/null)"],
+        ["compute", "scp", "deploy/machine.sh", "estim-dev:estim-machine.sh", *SHIP_FLAGS],
+        ["compute", "ssh", "estim-dev", *SHIP_FLAGS, "--command=sudo systemd-cat -t estim-deploy bash "
+         f"estim-machine.sh {head}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code $(sudo cat "
+         "/run/estim-gateway 2>/dev/null)"],
     ]
     assert recorded(env) == f"commit={head}\n"
 
 
-@pytest.mark.parametrize("words", ["ship.sh", "ship.sh estim-prod"])
-def test_ship_given_no_machine_or_another_deploys_nowhere(shipping, words):
-    """With no word it has no server to fall back on: the live one takes a commit only when named."""
+@pytest.mark.parametrize("words", ["ship.sh", "ship.sh estim", "ship.sh estim-prod"])
+def test_ship_given_any_word_but_estim_dev_is_red_and_reaches_no_machine(shipping, words):
+    """estim, the live server's word, too: the live server takes no commit from ship.sh, so a run for a commit main
+    has moved past cannot end green with nothing on the live server."""
     repo, env = shipping
     done, calls = ship(repo, env, words)
-    assert (done.returncode, done.stdout, done.stderr) == (1, "", "ship.sh: usage: deploy/ship.sh estim-dev|estim\n")
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", "ship.sh: usage: deploy/ship.sh estim-dev, the "
+                                                           "development server; the live server takes no commit from "
+                                                           "it\n")
     assert calls == [] and recorded(env) == ""
 
 
-@pytest.mark.parametrize(("words", "server", "named", "said"), [
-    (MERGE, "the development server", "ai-gateway", "the app on the development server reaches the AI gateway "
-     "ai-gateway, not its own, ai-gateway-dev: deploy/golive.sh sets the address and the token"),
-    (MERGE, "the development server", "", "the AI gateway at the address of the development server gives its token no "
-     "name of an AI gateway of this project"),
-    (MERGE, "the development server", "secret-project-4471", "the AI gateway at the address of the development server "
-     "gives its token no name"),
-    ("ship.sh estim", "the live server", "ai-gateway-dev", "the app on the live server reaches the AI gateway "
-     "ai-gateway-dev, not its own, ai-gateway: deploy/golive.sh sets the address and the token"),
-], ids=["production", "no-name", "another-name", "live-on-development"])
-def test_a_deploy_to_a_server_that_reaches_not_its_own_ai_gateway_is_red_and_says_so_last(shipping, words, server,
-                                                                                          named, said):
+@pytest.mark.parametrize(("named", "said"), [
+    ("ai-gateway", "the app on the development server reaches the AI gateway ai-gateway, not its own, ai-gateway-dev: "
+     "deploy/golive.sh sets the address and the token"),
+    ("", "the AI gateway at the address of the development server gives its token no name of an AI gateway of this "
+     "project"),
+    ("secret-project-4471", "the AI gateway at the address of the development server gives its token no name"),
+], ids=["production", "no-name", "another-name"])
+def test_a_deploy_to_a_server_that_reaches_not_its_own_ai_gateway_is_red_and_says_so_last(shipping, named, said):
     """The name is the one the AI gateway at the address in the server's own settings gives the server's token
     (deploy/machine.sh): the development server's own, ai-gateway-dev, is the one green answer for a merge, and a name
     of neither AI gateway is not shown. Nothing is recorded on GitHub."""
     repo, env = shipping
-    done, _ = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {named}"}, words)
+    done, _ = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {named}"})
     assert done.returncode == 1
-    assert done.stdout.splitlines()[0].endswith(f" runs on {server}.") and len(done.stdout.splitlines()) == 2
+    lines = done.stdout.splitlines()
+    assert lines[0].endswith(" runs on the development server.") and len(lines) == 2
     assert done.stderr.startswith(f"ship.sh: {said}") and done.stderr.count("\n") == 1
     assert [s for s in SAID if s in done.stdout + done.stderr] == []
     assert recorded(env) == ""

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Puts main's newest commit on a server as the deploy account (README, Deploy): deploy/machine.sh <commit> on the
-# machine its one word names, estim-dev for the development server or estim for the live one, which takes the host,
-# the repository, the bucket and the AI gateway's address from what deploy/golive.sh left on it.
+# Puts main's newest commit on the development server as the deploy account (README, Deploy): deploy/machine.sh <commit>
+# on the machine estim-dev, its one word, which takes the host, the repository, the bucket and the AI gateway's address
+# from what deploy/golive.sh left on it. Any other word, estim, the live server's, included, is red and reaches no
+# machine: the live server takes no commit from this script.
 # .github/workflows/deploy.yml runs deploy/ship.sh estim-dev in a checkout of each merge, with the account's credentials
 # file in $CREDENTIALS, and the project and the machines' zone in $PROJECT and $ZONE.
 #
@@ -10,20 +11,16 @@
 # line of this script's, and any but a deploy that ended, or one that had nothing to do, exits non-zero. A deploy that
 # ended says a second line: how many stored results the new version built again (deploy/rebuild.py), counts alone. Its
 # last line names the server and the AI gateway the app on it reaches, as that AI gateway named itself to
-# deploy/machine.sh, asked at the address and with the token of the server's own settings; it is red unless that is the
-# server's own, and only then does it write commit=<commit> to $GITHUB_OUTPUT, where deploy.yml reads that it ran.
+# deploy/machine.sh, asked at the address and with the token of the server's own settings; it is red unless that is
+# ai-gateway-dev, and only then does it write commit=<commit> to $GITHUB_OUTPUT, where deploy.yml reads that it ran.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 say() { echo "ship.sh: $*"; }
 fail() { echo "ship.sh: $*" >&2; exit 1; }
 quiet() { "$@" >/dev/null 2>&1; }
-# Each server, and the AI gateway it calls (ai_gateway/README.md, Two AI gateways)
-case ${1:-} in
-  estim-dev) SERVER="the development server" WANT=ai-gateway-dev KIND=development ;;
-  estim) SERVER="the live server" WANT=ai-gateway KIND=production ;;
-  *) fail "usage: deploy/ship.sh estim-dev|estim" ;;
-esac
-NAME=$1    # the machine's, as deploy/golive.sh names it
+[ "${1:-}" = estim-dev ] ||
+  fail "usage: deploy/ship.sh estim-dev, the development server; the live server takes no commit from it"
+NAME=$1 SERVER="the development server"
 # The line of counts deploy/rebuild.py said last on the machine, shown only when it is counts and these words: no name
 # of a project, run or file the machine knows reaches this log.
 COUNTS='^[0-9]+ rebuilt, [0-9]+ the same, [0-9]+ cannot be built, [0-9]+ kept for a stored change, '
@@ -34,11 +31,12 @@ results() {
       "sudo journalctl -u estim-rebuild"
   fi
 }
-# The server's own AI gateway, and the other one of this project. Any other answer is not shown: the log is public.
+# The server's own AI gateway, and the other one of this project (ai_gateway/README.md, Two AI gateways). Any other
+# answer is not shown: the log is public.
 reaches() {
   case $1 in
-    "$WANT") say "the app on $SERVER reaches the AI gateway $1, the $KIND one." ;;
-    ai-gateway | ai-gateway-dev) fail "the app on $SERVER reaches the AI gateway $1, not its own, $WANT:" \
+    ai-gateway-dev) say "the app on $SERVER reaches the AI gateway $1, the development one." ;;
+    ai-gateway) fail "the app on $SERVER reaches the AI gateway $1, not its own, ai-gateway-dev:" \
       "deploy/golive.sh sets the address and the token it reaches it with (README, Deploy)" ;;
     *) fail "the AI gateway at the address of $SERVER gives its token no name of an AI gateway of this project: it" \
       "refused the token, or for 4 minutes did not answer or ran code older than GET /name. deploy/golive.sh sets" \

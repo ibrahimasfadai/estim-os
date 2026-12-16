@@ -290,9 +290,10 @@ issue that mentions the owner, so the GitHub app on the owner's phone pushes it.
 whose commit is no longer `main`'s newest changes nothing, so an older commit never lands over a newer one. A deploy
 that ended so, and only such a one, sets on its commit the status `development`, state `success`, described "Ran on
 the development server" and linked to its run, as `github-actions[bot]`: the record that the commit ran on the
-development server. A run that changes nothing or is red sets none. `deploy/ship.sh estim` puts a commit on the live
-server in the same way, and is red unless that server reaches `ai-gateway`, the production AI gateway. The run's log is public: the secrets keep the project, the zone and the account out of
-it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
+development server. A run that changes nothing or is red sets none. `deploy/ship.sh` takes `estim-dev` alone: any
+other word, `estim` included, is red and reaches no machine. The run's log is public: the secrets keep the project,
+the zone and the account out of it, and what the machine prints goes only to its journal (`sudo journalctl -t
+estim-deploy`).
 
 To go back to the version before on the live server, nobody signs in to Google or to the machine: in GitHub, Actions,
 **rollback**, **Run workflow** on `main`. `.github/workflows/rollback.yml` runs `deploy/rollback.sh`, which runs

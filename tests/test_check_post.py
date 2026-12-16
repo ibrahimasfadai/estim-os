@@ -404,6 +404,22 @@ def test_a_push_that_names_no_remote_is_read_against_the_remote_git_pushes_to(ho
         git(clone, "config", "--unset", key)
 
 
+def test_a_push_that_names_no_refspec_where_git_is_set_to_push_more_than_head_is_refused(hook, clone):
+    git(clone, "checkout", "-q", "-b", "x")
+    git(clone, "push", "-q", "origin", "x")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    git(clone, "checkout", "-q", "main")
+    assert hook(bash("tools/as-agent.sh git -C work push origin")) == (0, "", "")
+    for key, value in ("push.default", "matching"), ("remote.origin.push", "refs/heads/*:refs/heads/*"):
+        git(clone, "config", key, value)
+        code, _, err = hook(bash("tools/as-agent.sh git -C work push origin"))
+        assert (code, UNREAD in err) == (2, True)
+        assert hook(bash("tools/as-agent.sh git -C work push origin HEAD")) == (0, "", "")
+        git(clone, "config", "--unset", key)
+    code, _, err = hook(bash("tools/as-agent.sh git -C work push origin :"))
+    assert (code, UNREAD in err) == (2, True)
+
+
 def test_a_name_git_gives_in_another_encoding_or_a_signature_it_shows_does_not_stop_the_check(hook, clone, tmp_path):
     git(clone, "config", "i18n.logOutputEncoding", "ISO-8859-1")
     bjorn = ("Bj\u00f6rn", "b@example.invalid")

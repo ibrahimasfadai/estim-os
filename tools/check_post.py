@@ -360,12 +360,18 @@ def texts_of_command(command: str, cwd: Path | None) -> list[Text]:
     return out + [text for args, at in posts for text in texts_of_gh(args, at, named)]
 
 
+def setting(cwd: Path, key: str) -> str:
+    """The value of a key of git config in the repository at cwd, each on its own line, or "" when it is not set."""
+    return subprocess.run(["git", "config", "--get-all", key], cwd=cwd, capture_output=True, text=True,
+                          check=False).stdout.strip()
+
+
 def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     """Each commit a push sends that another than the agent made or committed, as its short hash, author and subject.
     args are the words after push, of a push without force or delete, run in the folder cwd. The commits sent are those
     its refs reach and no fetched branch of the remote it pushes to holds, as git finds that remote. Empty for a push
-    that sends no commit, or whose folder is no repository; None when it names the remote by other than its name, or
-    git cannot read its refs."""
+    that sends no commit, or whose folder is no repository; None when it names the remote by other than its name, git
+    is set to push more than it names, or git cannot read its refs."""
     plain, skip = [], False
     for a in args:
         if not skip and not a.startswith("-"):
@@ -383,8 +389,6 @@ def strangers(cwd: Path, args: list[str]) -> list[str] | None:
     else:
         refs = ["HEAD"]
     refs += ["--tags"] if "--tags" in args else []
-    if not refs:
-        return []
     names = subprocess.run(["git", "remote"], cwd=cwd, capture_output=True, text=True, check=False)
     if names.returncode:
         return []    # no repository, where git push fails too
@@ -396,6 +400,11 @@ def strangers(cwd: Path, args: list[str]) -> list[str] | None:
         remote = next((h[1:] for h in heads if h.startswith("*")), "") or "origin"
     if remote not in names.stdout.split():
         return None
+    wide = setting(cwd, "push.default") == "matching" or setting(cwd, f"remote.{remote}.push")
+    if ":" in plain[1:] or (refs == ["HEAD"] and not sources and wide):
+        return None    # git pushes each branch the remote has as well, or what the remote's push setting names
+    if not refs:
+        return []
     run = subprocess.run(["git", "log", "--no-show-signature", "--format=%h%x00%ae%x00%ce%x00%an%x00%s", *refs, "--not",
                           f"--remotes={remote}", "--"], cwd=cwd, capture_output=True, text=True, errors="replace",
                          check=False)

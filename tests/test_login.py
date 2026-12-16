@@ -138,14 +138,17 @@ def test_any_method_on_any_path_but_the_app_s_files_gets_401_without_a_session(w
     assert (world.store.runs / "demo" / RUN / "bundle.json").is_file()
 
 
-def test_no_reply_but_the_app_s_files_may_be_kept_and_none_is_sniffed_or_shown_in_a_frame(world):
+def test_no_reply_but_the_app_s_files_may_be_kept_and_none_is_sniffed_runs_another_s_script_names_a_version_or_framed(
+        world):
     anyone, (person, _) = Client(world.server_address[1]), logged_in(world)
     for method, pattern, _ in sorted(serve.ROUTES, key=lambda r: r[1] == "/api/logout"):
         for who in (anyone, person):
             status, headers, _ = who(method, url(pattern))
-            said = (headers["X-Content-Type-Options"], headers["Content-Security-Policy"], headers["Cache-Control"])
+            said = (headers["X-Content-Type-Options"], headers["Content-Security-Policy"], headers["Cache-Control"],
+                    headers["Server"])
             app = (method, pattern) == ("GET", "/<*path>")
-            assert said == ("nosniff", "frame-ancestors 'none'", None if app else "no-store"), (method, pattern, status)
+            assert said == ("nosniff", "script-src 'self'; frame-ancestors 'none'", None if app else "no-store",
+                            "estim"), (method, pattern, status)
     status, headers, _ = person("GET", "/api/projects", headers={"Host": "evil.example"})
     assert (status, headers["Cache-Control"]) == (403, "no-store")
 
@@ -510,6 +513,23 @@ def test_a_hundred_connections_at_once_are_each_answered_within_a_second(world):
         got = list(pool.map(knock, range(100)))
     assert [s for s, _ in got] == [401] * 100
     assert max(t for _, t in got) < 1                       # a connection the kernel dropped is tried again after 1 s
+
+
+def test_a_connection_that_sends_its_headers_and_no_body_or_nothing_at_all_is_closed_at_the_limit(world, monkeypatch):
+    """The limit is a minute at most; the test shortens it to a second. Without it each such connection holds a thread
+    for ever."""
+    assert serve.Handler.timeout is not None and serve.Handler.timeout <= 60
+    monkeypatch.setattr(serve.Handler, "timeout", 1)
+    port = world.server_address[1]
+    headers = socket.create_connection(("127.0.0.1", port), timeout=5)
+    headers.sendall(f"POST /api/login HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n".encode())
+    nothing = socket.create_connection(("127.0.0.1", port), timeout=5)
+    t = time.monotonic()
+    for s in (headers, nothing):
+        with s:
+            assert s.recv(1) == b""
+    assert time.monotonic() - t < 3
 
 
 def test_a_page_of_another_site_that_reaches_this_machine_by_a_name_of_its_own_is_refused(world):

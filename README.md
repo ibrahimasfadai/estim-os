@@ -291,10 +291,12 @@ each in one rename, `bundle.json` last, and each file it replaces is kept in the
 stays as it is when the code cannot build it, as a run made before its records were kept, when it would lose a key that
 an estimator's stored change points to, while a reading holds its run, and when putting it in place fails, as on a full
 disk: then the files already put in place are taken back, and the other runs go on. A change sent while it checks the
-keys and puts a result in place waits, and is then checked against the new result. The deploy's log, and the rollback's,
-say its counts alone in a second line; what it did to each run is in the machine's journal (`sudo journalctl -u
-estim-rebuild`). A version from before `deploy/rebuild.py` builds none, so a rollback to it leaves each result as the
-newer version built it. On the machine, `sudo systemctl start estim-rebuild` runs it by hand.
+keys and puts a result in place waits; an override or a sign-off is then checked against the new result, as `api/`
+checks those two kinds against any result. A change of another kind is stored as sent, as before, so one from a page
+loaded before the rebuild can name a part the new result lacks. The deploy's log, and the rollback's, say its counts
+alone in a second line; what it did to each run is in the machine's journal (`sudo journalctl -u estim-rebuild`). A
+version from before `deploy/rebuild.py` builds none, so a rollback to it leaves each result as the newer version built
+it. On the machine, `sudo systemctl start estim-rebuild` runs it by hand.
 
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition

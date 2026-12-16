@@ -141,9 +141,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    (`null` when it says no such thing).
    An answer may be 131,072 tokens long, its thinking included. The model gives it in segments of at most 65,536: one
    that ends with the finish reason `CONTINUATION` carries a token, and the reader asks the same request again with it
-   until the answer ends, then keeps the segments as one answer, their text joined and their tokens summed. An answer
-   that ends with a finish reason other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json`
-   and stops the run.
+   until the answer ends, then keeps the segments as one answer, their text joined and their tokens summed. It asks no
+   more once the segments reach 131,072. An answer that ends with a finish reason other than `STOP`, or is not JSON, is
+   kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached 131,072 stops it as `cut`.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9

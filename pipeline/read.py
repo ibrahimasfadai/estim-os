@@ -13,10 +13,11 @@ replaces is moved aside to calls-<time>/. The model and the thinking level are t
 step's request carries the answers of the steps it takes, so a changed answer makes each step that takes it ask again.
 The model gives an answer in segments of at most 65,536 tokens: one that ends with the finish reason CONTINUATION
 carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
-keeps the segments as one answer, their text joined and their tokens summed. An answer that ends with a finish reason
-other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run. The shared part of
-every request (instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve
-it; explicit caches are not offered for Gemini 4 models.
+keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach MAX_OUT.
+An answer that ends with a finish reason other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json
+and stops the run; one that reached MAX_OUT stops it as cut. The shared part of every request (instructions,
+contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not
+offered for Gemini 4 models.
 """
 import hashlib
 import json
@@ -542,7 +543,8 @@ class Reader:
         with self.lock:
             self.live += 1
         outs = [gateway.post(request, step)]
-        while (last := candidate(outs[-1])).get("finishReason") == "CONTINUATION" and last.get("continuationToken"):
+        while ((last := candidate(outs[-1])).get("finishReason") == "CONTINUATION" and last.get("continuationToken")
+               and sum(tokens(out)["output"] for out in outs) < MAX_OUT):
             outs.append(gateway.post(request | {"continuationToken": last["continuationToken"]}, step))
         parts = [p for out in outs for p in (candidate(out).get("content") or {}).get("parts") or []]
         text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
@@ -562,7 +564,7 @@ class Reader:
         if answer is None:
             bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
             save(bad, record)
-            raise Stop("cut" if finish == "MAX_TOKENS" else "incomplete",
+            raise Stop("cut" if finish == "MAX_TOKENS" or usage["output"] >= MAX_OUT else "incomplete",
                        f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
         if old:
             self.put_aside(old)

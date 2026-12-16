@@ -1097,6 +1097,20 @@ def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_readi
     assert json.loads(kept_at.read_text())["answer"] == json.dumps(LISTED)[:-10] and len(cloud.asked) == 2
 
 
+def test_a_model_that_never_ends_its_answer_is_asked_no_more_once_the_answer_reaches_its_limit(cloud, monkeypatch,
+                                                                                               tmp_path):
+    """A model whose every segment ends with CONTINUATION, of 40,000 tokens each, as if it did not count the answer
+    limit over the segments. The reader asks no more once the segments reach 131,072 tokens, here after the fourth, and
+    the reading stops with the reason cut, so one step cannot go on asking until the day's limit refuses."""
+    run = tmp_path / "runs" / "brf-test" / "r1"
+    endless = (200, {"candidates": [{"content": {"parts": [{"text": "{"}]}, "finishReason": "CONTINUATION",
+                                     "continuationToken": "again"}], "usageMetadata": usage(10_000, thinking=30_000)})
+    with pytest.raises(read.Stop) as stopped:
+        asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "krav", [], read.LIST)
+    assert len(cloud.asked) == 4 and stopped.value.reason == "cut"
+    assert json.loads((run / "calls" / "01-krav.incomplete.json").read_text())["usage"]["output"] == 160_000
+
+
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():
     with pytest.raises(SystemExit) as stopped:
         serve.Gateway({k: v for k, v in settings().items() if k not in ("GITHUB_TOKEN", "FILES_BUCKET")})

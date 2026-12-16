@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -115,7 +116,8 @@ def world(tmp_path, monkeypatch):
     """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
     sha256 of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request
     after the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
-    or None. A wait is recorded in `slept` instead of slept."""
+    or None. A wait is recorded in `slept` instead of slept, and how long each request waits for its answer in
+    `waits`."""
     data, tender = tmp_path / "data", tmp_path / "tender"
     for d in (data, tender):
         d.mkdir()
@@ -131,10 +133,11 @@ def world(tmp_path, monkeypatch):
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
     w: dict[str, Any] = {"data": data, "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "named": [], "texts": {}, "slept": [], "fail": lambda n: None}
+                         "sent": [], "named": [], "texts": {}, "slept": [], "waits": [], "fail": lambda n: None}
 
     def urlopen(req, timeout):
         assert req.full_url == URL
+        w["waits"].append(timeout)
         assert serve.unlike_reader(json.loads(req.data)) == ""
         parts = json.loads(req.data)["contents"][0]["parts"]
         step, answer = next((s, a) for s, (k, a) in ANSWERS.items() if k in parts[-1]["text"])
@@ -147,7 +150,8 @@ def world(tmp_path, monkeypatch):
             raise error
         return io.BytesIO(json.dumps({
             "candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}, "finishReason": "STOP"}],
-            "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 100, "totalTokenCount": 1100},
+            "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 100, "thoughtsTokenCount": 40,
+                              "totalTokenCount": 1140},
             "modelVersion": "gemini-4-neon"}).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -163,7 +167,8 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     """The list is asked first, then the contract terms it lacks, and the frame is asked with both, numbered. An entry
     no post takes is open, one a post takes is not, one the frame set aside keeps its reason, and a term is not open.
     Rerunning a finished run makes no model request and writes a byte-identical bundle.json. The reader counts no
-    money: the AI gateway does."""
+    money: the AI gateway does. The report sums each kind of token over the records, the thinking too, and the
+    scorecard's token lines, read from the records, add up to those sums."""
     first = run.main(world["args"])
     assert first.parent == world["data"] / "runs" / "brf-test"
     assert "guard: nothing to check" in capsys.readouterr().out
@@ -184,10 +189,28 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert {json.loads(p.read_text())["version"] for p in (first / "calls").glob("*.json")} == {"gemini-4-neon"}
     assert b["anbud"]["sections"] == [] and report["form"] == {"fields": 0, "filled": 0, "dropped": 0}
     assert "usd" not in report and not any("usd" in json.loads(p.read_text()) for p in (first / "calls").iterdir())
+    assert report["tokens"] == {"prompt": 9000, "cached": 0, "output": 1260, "thoughts": 360}
+    steps = scorecard.step_tokens(first, report["calls"])
+    assert {k: sum(s[k] for s in steps) for k in ("input", "cached", "output", "thinking")} == {
+        "input": 9000, "cached": 0, "output": 1260, "thinking": 360}
     assert [p.name for p in (world["data"] / "runs").iterdir()] == ["brf-test"]
     second = run.main([*world["args"], "--run-id", first.name])
     assert second == first and len(world["sent"]) == 9
     assert (second / "bundle.json").read_bytes() == bundle
+
+
+def cloud_run_timeout() -> int:
+    """The seconds after which Cloud Run ends a request to the AI gateway, as ai_gateway/golive.sh deploys it."""
+    found = re.findall(r"--timeout[= ](\d+)", (ROOT / "ai_gateway" / "golive.sh").read_text())
+    assert len(found) == 1, found
+    return int(found[0])
+
+
+def test_the_reader_waits_for_an_answer_longer_than_the_ai_gateway_can_take(world):
+    """A request waits for its answer longer than Cloud Run lets the AI gateway take to give it. A reader that stopped
+    first would ask again while the first answer was on its way, and the AI gateway would count both."""
+    run.main(world["args"])
+    assert len(world["waits"]) == 9 and min(world["waits"]) > cloud_run_timeout()
 
 
 def test_every_page_is_summarised_by_a_request_of_a_bounded_number_of_pages(world, monkeypatch):

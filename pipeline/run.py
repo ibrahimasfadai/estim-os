@@ -193,7 +193,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
     report = {"slug": a.slug, "run_id": run.name, "model": a.model, "thinking": a.thinking,
               "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
               "requests": len(calls), "calls": records(run),
-              "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output")}, **checked}
+              "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output", "thoughts")},
+              **checked}
     save(run / "report.json", report)
     q = report["quotes"]
     print(f"done: {run}\n  this invocation: {reader.live} requests, {time.time() - t0:.0f} s"

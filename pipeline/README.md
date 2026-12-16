@@ -44,10 +44,12 @@ gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at on
 continues it later. So does Google's refusal of the AI gateway's account or its permission, which the AI gateway passes
 on: a 401 or 403 that carries Google's error object, JSON with `error`; the AI gateway's own 401 is plain text. The
 words of Google's answer decide nothing. Its plain 429 with `Retry-After` says that requests under way hold the room:
-the request waits that long and asks again, four hours at most in all, without counting a try. A request is tried 8
-times. One that meets HTTP 429, a 5xx or a network error waits before the next try, the delay Google's answer names or a
-doubling wait from 15 s to 300 s, about 18 minutes in all; a 401 after which the token changed tries again at once. When
-the tries are used up, the run stops on the last failure.
+the request waits that long and asks again, four hours at most in all, without counting a try. A request waits 31
+minutes for its answer, longer than Cloud Run lets the AI gateway take (`ai_gateway/golive.sh`: `--timeout=1800`), so
+the reader never asks again while an answer is on its way. A request is tried 8 times. One that meets HTTP 429, a 5xx or
+a network error waits before the next try, the delay Google's answer names or a doubling wait from 15 s to 300 s, about
+18 minutes in all; a 401 after which the token changed tries again at once. When the tries are used up, the run stops on
+the last failure.
 
 The AI gateway counts what each request costs. A run keeps only the token counts of each request.
 
@@ -74,7 +76,7 @@ own:
 5. Run `pipeline/run.py <tender> <slug> <args> --run-id <the copy's run id> --runs <your runs>`. It asks each later
    step that takes the new answer, once, and builds the result.
 6. Run `eval/label.py <slug> --runs <your runs>`, then `eval/scorecard.py --check --runs <your runs>`. The check must
-   exit 0.
+   exit 0. Under its table it prints each step's tokens, so what the change costs shows beside what it reads.
 
 Make a whole new reading of a test tender only when the orchestrator says so.
 
@@ -215,7 +217,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
 
 ## Reasons
 

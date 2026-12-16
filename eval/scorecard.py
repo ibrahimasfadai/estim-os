@@ -47,12 +47,18 @@ prints how many such lines there are, on how many code counts every page, and on
 from the line's quantity; after the table it lists those lines, and for each offer row whose count is off the count code
 gets for its posts. None of these is compared with the baseline.
 
+Last it prints the tokens of each job's run from the records its result was built from: per step the input, the cached
+part of it and its share, the thinking, the answer, and the output, which is the thinking and the answer together, also
+as a share of the output limit the step's request names; then their sums, which are the sums in report.json. A report
+made before it summed the thinking lacks that sum, so the lines come from the records.
+
 A run is finished when its result was built from the records now in its calls/: report.json lists each record it was
 built from by its sha256, and pipeline/run.py builds a result only when each record's request carries the answers of
 the records before it. A run whose newest result is not built so, because a step was asked again after it with --only
 or a record was changed by hand, is not judged.
 
---check compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
+--check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading.
+It also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
 its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off"
 and "offer counts above a guide count". The numbers in SIZES fail when they move either way. They are what an estimator
 sees of the result at a glance: the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the
@@ -67,9 +73,9 @@ readings, the most was the flags, by 1.75 times. The hours marked B moved by up 
 of their own. On the same records the hours, A and R fix them.
 
 It exits 1 when a job has no finished run, its newest run with a report is not finished, it has a key and no labels
-for it as it is now, a number has no baseline or fails as above, a part fails as above, the baseline holds a number
-this run did not produce, the baseline has no calls, or no parts for a run built from its records, or misses.json holds
-known misses of a tender that jobs.json does not list.
+for it as it is now, a step's output is above NEAR_LIMIT of its limit, a number has no baseline or fails as above, a
+part fails as above, the baseline holds a number this run did not produce, the baseline has no calls, or no parts for a
+run built from its records, or misses.json holds known misses of a tender that jobs.json does not list.
 
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
@@ -109,6 +115,8 @@ OFFER = ("offer rows", "offer rows matched", "offer rows missing", "offer rows t
          "offer counts above a guide count")
 SIZES = ("hours", "hours A", "hours R", "posts", "flags", "entries", "contract terms", "checklist", "products",
          "counted rows")
+NEAR_LIMIT = 0.9    # a step's output above this share of its limit fails: the newest stored readings of the test
+                    # tenders reached 85 % at most on 16 Dec 2026, and the two answers that were cut stopped at 100 %
 
 
 def at_a_glance(report: dict, bundle: dict) -> dict:
@@ -127,6 +135,40 @@ def digests(bundle: dict) -> dict:
     meta = {k: v for k, v in bundle["meta"].items() if k != "addedAt"}
     return {k: hashlib.sha256(json.dumps(meta if k == "meta" else v, ensure_ascii=False, sort_keys=True).encode())
             .hexdigest() for k, v in bundle.items()}
+
+
+def step_tokens(run: Path, names) -> list[dict]:
+    """Per record of names in run's calls/, in that order: its step, input, cached input, thinking, answer, output and
+    the output limit its request names."""
+    out = []
+    for name in names:
+        record = json.loads((run / "calls" / name).read_text())
+        u = record["usage"]
+        out.append({"step": record["step"], "input": u["prompt"], "cached": u["cached"], "thinking": u["thoughts"],
+                    "answer": u["output"] - u["thoughts"], "output": u["output"],
+                    "limit": record["request"]["generationConfig"]["maxOutputTokens"]})
+    return out
+
+
+def token_lines(slug: str, steps: list[dict]) -> list[str]:
+    """The token table of slug's run: a line per step and a line of their sums."""
+    def share(part, whole) -> str:
+        return f"{100 * part / whole:.0f} %" if whole else "-"
+
+    def row(s: dict, limit: str) -> list:
+        return [s["step"], s["input"], s["cached"], share(s["cached"], s["input"]), s["thinking"], s["answer"],
+                s["output"], limit]
+
+    def line(cells: list[str]) -> str:
+        return "  ".join([cells[0].ljust(width[0]), *(c.rjust(w) for c, w in zip(cells[1:], width[1:], strict=True))])
+
+    total = {k: sum(s[k] for s in steps) for k in ("input", "cached", "thinking", "answer", "output")} | {"step": "all"}
+    rows = [[str(v) for v in r] for r in [["step", "input", "cached", "", "thinking", "answer", "output", "of limit"],
+                                          *(row(s, share(s["output"], s["limit"])) for s in steps), row(total, "")]]
+    width = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    limits = ", ".join(str(n) for n in sorted({s["limit"] for s in steps}))
+    return [f"{slug}: tokens by step, the output also as a share of the output limit its request names ({limits})",
+            *("  " + line(r).rstrip() for r in rows)]
 
 
 def reported(runs: Path, slug: str) -> list:
@@ -306,11 +348,13 @@ def offer_rows(key: dict, trials: list, posts: list, guided: set, code: dict) ->
     return groups, off
 
 
-def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, a: argparse.Namespace) -> bool:
+def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Counter, tokens: dict,
+          a: argparse.Namespace) -> bool:
     """Print a line per failure, per count below its baseline and per run built from other records than its baseline;
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
     misses and no job (unjudged: {slug: misses}), a job has no finished run, its newest run with a report is not
-    finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), the baseline has no
+    finished, its run has no labels for what label.py sends now (unlabelled: {slug: run id}), a step of its run
+    (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the baseline has no
     calls, or no parts for a run built from its records, a number or a part fails as the module says, a number has no
     baseline, or the baseline holds a number this run did not produce. built is {slug: {"calls": the records its run was
     built from, "parts": digests of its bundle}}."""
@@ -343,6 +387,13 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
             cmd = shlex.join([".venv/bin/python", "-I", "eval/label.py", slug, *runs])
             print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
                   f"Label it, then check again: {cmd}")
+        for s in tokens[slug]:
+            if s["output"] > NEAR_LIMIT * s["limit"]:
+                failed.add(slug)
+                print(f"FAIL {slug}: step {s['step']} wrote {s['output']} output tokens, {s['thinking']} of them "
+                      f"thinking, {100 * s['output'] / s['limit']:.0f} % of its limit {s['limit']} and more than "
+                      f"{100 * NEAR_LIMIT:.0f} %. An answer cut at the limit stops the reading. Make the step write "
+                      "less, or raise NEAR_LIMIT in eval/scorecard.py and write the reason in a Measured comment.")
         mine, now, parts = baseline.get(slug, {}), built[slug]["calls"], built[slug]["parts"]
         same = mine.get("calls") == now
         if "calls" not in mine:
@@ -409,7 +460,7 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
-    cols, rows, counts, built, unlabelled, lists = [], {}, {}, {}, {}, []
+    cols, rows, counts, built, unlabelled, lists, tokens = [], {}, {}, {}, {}, [], {}
     listed = {job["slug"] for job in jobs}
     unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
 
@@ -450,6 +501,7 @@ def main(argv=None):
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}
         built[slug] = {"calls": r["calls"], "parts": digests(bundle)}
+        tokens[slug] = step_tokens(run, r["calls"])
         index, dup, overlap = label_index(built_labels(run)), duplicates(bundle), built_overlaps(run)
         drawn = {p["nr"]: (p, s) for p in bundle["posts"]
                  if (s := drawing_counts(p.get("qtyRefs") or [], index, dup, overlap))}
@@ -500,8 +552,8 @@ def main(argv=None):
     print(" " * width + "  " + "  ".join(c.ljust(w) for c, w in zip(cols, cw, strict=True)))
     for label, values in rows.items():
         print(label.ljust(width) + "  " + "  ".join(v.ljust(w) for v, w in zip(values, cw, strict=True)))
-    print("", *lists, sep="\n")
-    if a.check and not check(jobs, counts, built, unlabelled, unjudged, a):
+    print("", *lists, *(line for slug, steps in tokens.items() for line in ["", *token_lines(slug, steps)]), sep="\n")
+    if a.check and not check(jobs, counts, built, unlabelled, unjudged, tokens, a):
         sys.exit(1)
 
 

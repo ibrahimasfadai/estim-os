@@ -15,14 +15,14 @@ estimator's changes. The app shows the result and every source.
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
-| `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
+| `deploy/` | puts the app on its own machines in Google Cloud behind https, the live server and the development server, and each merge to `main` on the development server, see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
-| `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the server; a red one opens an issue that mentions the owner |
-| `.github/workflows/rollback.yml` | started by hand on `main`, puts the version that ran before the last deploy back on the server, never beside a deploy |
+| `.github/workflows/deploy.yml` | on each merge to `main`, or started by hand for it, puts that commit on the development server, never on the live one, and sets the status `development` on it; a red one opens an issue that mentions the owner |
+| `.github/workflows/rollback.yml` | started by hand on `main`, puts the version that ran before back on the live server, in the live server's own queue, which no merge enters |
 | `.github/workflows/golive.yml` | started by hand on `main` and approved by the owner, runs `deploy/golive.sh` in Google Cloud as the account `estim-golive`, and keeps what it says in the project's Cloud Logging |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/dev-gateway.yml` | started by `tools/dev-gateway.sh`, seals the development AI gateway's address and token with that run's key |
@@ -270,9 +270,10 @@ and from `golive.yml` its secret: `ALERT_EMAIL=<email> deploy/golive.sh <host>`.
 cannot start, and Caddy down, but not a full data disk, as the server answers 401 without reading it. A run sets back
 the check and the policy when they were changed in the console.
 
-From then on each merge to `main` puts its commit on the server, and nobody opens Cloud Shell for it:
-`.github/workflows/deploy.yml` runs `deploy/ship.sh`, which runs `deploy/machine.sh <commit>` on the machine as the
-deploy account. The check is not run again: `main` takes a commit only through a pull request whose check passed. The
+From then on each merge to `main` puts its commit on the development server, and nobody opens Cloud Shell for it:
+`.github/workflows/deploy.yml` runs `deploy/ship.sh estim-dev`, which runs `deploy/machine.sh <commit>` on the machine
+`estim-dev` as the deploy account. The live server takes no merge: no workflow that a merge starts names its machine,
+`estim`. The check is not run again: `main` takes a commit only through a pull request whose check passed. The
 commit gets a folder of its own, `/opt/estim/releases/<commit>`, made while the server runs: the code, the Python
 packages `requirements.txt` pins and no other, each checked against the sha256 the file holds, and the app, built
 with the packages `app/bun.lock` pins, which are deleted once it is built. A failure up to there, such as a download
@@ -281,28 +282,33 @@ or a hash that does not match, leaves the server running as it was. Then the dep
 for that restart alone. While a reading runs it changes nothing, and its run is red and says so; once the reading has
 ended, start it again by hand for `main` (Actions, **deploy**, **Run workflow**), which deploys `main` as it is. At
 its end it asks the server on 127.0.0.1:8787: when that does not answer within 30 s, it points the links back, starts
-the version before, and is red. Its last line names the AI gateway the app on the server reaches: the one at the address
-in the server's `.env` answers the token there `GET /name`, and the deploy is red unless that is `ai-gateway`, the
-production one. A 404, a 504 or no answer is asked again for 4 minutes, the time Cloud Run gives an instance to start. It keeps the two folders the links name and deletes the others. A red deploy opens an
-issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing, so an older commit
-never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
+the version before, and is red. Its last line names the development server and the AI gateway the app there reaches:
+the one at the address in the server's `.env` answers the token there `GET /name`, and the deploy is red unless that
+is `ai-gateway-dev`, the development one. A 404, a 504 or no answer is asked again for 4 minutes, the time Cloud Run
+gives an instance to start. It keeps the two folders the links name and deletes the others. A red deploy opens an
+issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one
+whose commit is no longer `main`'s newest changes nothing, so an older commit never lands over a newer one. A deploy
+that ended so, and only such a one, sets on its commit the status `development`, state `success`, described "Ran on
+the development server" and linked to its run, as `github-actions[bot]`: the record that the commit ran on the
+development server. A run that changes nothing or is red sets none. `deploy/ship.sh estim` puts a commit on the live
+server in the same way, and is red unless that server reaches `ai-gateway`, the production AI gateway. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
 
-To go back to the version before, nobody signs in to Google or to the machine: in GitHub, Actions, **rollback**, **Run
-workflow** on `main`. `.github/workflows/rollback.yml` runs `deploy/rollback.sh`, which runs `sudo estim-rollback` on
-the machine as the deploy account, reached as a deploy reaches it. It swaps `current` and `previous` and starts the
+To go back to the version before on the live server, nobody signs in to Google or to the machine: in GitHub, Actions,
+**rollback**, **Run workflow** on `main`. `.github/workflows/rollback.yml` runs `deploy/rollback.sh`, which runs
+`sudo estim-rollback` on the machine `estim` as the deploy account, reached as a deploy reaches the development
+server. It swaps `current` and `previous` and starts the
 server on the version before, and the run's log says in one line which commit runs and which is the version before; run
 again, it goes forward. It is red when there is no version before, and then changes nothing, and when the version before
-does not answer within 30 s, which a run again undoes. It waits in the deploy's own group, so it never runs beside a
-deploy: started while a deploy runs, it waits for it. Of the deploys and rollbacks waiting, only the one started last
-runs, so a merge while a rollback waits takes its place, and a rollback started while a deploy waits takes that deploy's
-place: `main`'s newest commit then lands with the next merge, or a start of **deploy** by hand. On the machine
+does not answer within 30 s, which a run again undoes. It waits in the live server's own group: started while another
+rollback runs, it waits for it, and of the rollbacks waiting only the one started last runs. A merge waits in the
+development server's group, so it never takes a waiting rollback's place. On the machine
 (`gcloud compute ssh estim --zone <zone> --tunnel-through-iap`), `sudo estim-rollback` does the same by hand. A reading
 goes on to its end on the code it started with. Every version reads the same data in `/srv/estim`, and going back leaves
 it as it is, so the version before reads what the newer one wrote. A commit that changes how the data is kept, a table
 of `estim.db` or a file of a run, says whether the version before still reads it; where it does not, going back needs
 the data as it was too: `estim.db` from the backup the deploy made before it stopped the server (below), the runs from
-the disk's snapshot, and what changed since is lost. The next merge deploys over a rollback as over any other version.
+the disk's snapshot, and what changed since is lost.
 
 Each time a version starts and answers, by a deploy or by a rollback, the code it runs builds each finished result on
 the server again from the intake and the answers its run holds, while the server answers: `deploy/rebuild.py`, as the
@@ -420,9 +426,10 @@ Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu 
 `.github/workflows/rehearse.yml` runs `main`'s own `deploy/machine.sh --rehearse`, which uses Caddy's own certificate
 for `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` deploys the pull request's commit over it
 as the merge will, proves the server through `https://localhost`, with the stand-ins of the AI gateway and Google's
-log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after a rollback, a commit whose
-server does not start, a lock with a hash changed, and a commit after it whose check builds each result otherwise,
-which must build the stored results again. It rolls back with `deploy/rollback.sh` as `rollback.yml` does: under a
+log-in, and deploys again with `deploy/ship.sh` as a merge does, to the development server, whose stand-in AI gateway
+names itself `ai-gateway-dev`: under a reading, after a rollback, a commit whose server does not start, a lock with a
+hash changed, and a commit after it whose check builds each result otherwise, which must build the stored results
+again. It rolls back with `deploy/rollback.sh` as `rollback.yml` does: under a
 reading, with no version before, to a version whose server does not start, and from that last commit, which must build
 the results back byte for byte. It says
 how many seconds each deploy left the server without an answer, by a probe each second. A second runner installs the

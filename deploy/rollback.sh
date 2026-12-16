@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts the version that ran before the last deploy back on the machine as the deploy account (README, Deploy): it runs
-# sudo estim-rollback there, which deploy/machine.sh left, as deploy/ship.sh runs machine.sh. Run again, it goes
+# Puts the version that ran before back on the live server, the machine estim, as the deploy account (README, Deploy):
+# it runs sudo estim-rollback there, which deploy/machine.sh left, as deploy/ship.sh runs machine.sh. Run again, it goes
 # forward. .github/workflows/rollback.yml runs it with the account's credentials file in $CREDENTIALS, and the project
 # and the machine's zone in $PROJECT and $ZONE.
 #

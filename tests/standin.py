@@ -1,9 +1,9 @@
 """The AI gateway as the reader meets it, on this machine, with the stand-in model of ai_gateway/fake.py, which answers
 {} to every step. It can hold a step's request until it is let go, tell a step to wait for requests under way, fail
 it with HTTP 503, refuse it as the AI gateway refuses, or pass on Google's refusal of the AI gateway's account as the
-live AI gateway does (HTTP 403, billing). It stands in for the production one, so it answers GET /name with
-ai-gateway to a caller with a token, as deploy/machine.sh asks it in the rehearsal. tests/test_upload.py drives it in
-Python, and app/e2e-live over HTTP:
+live AI gateway does (HTTP 403, billing). In the rehearsal it stands in for the development one, which the machine a
+merge goes to calls, so it answers GET /name with ai-gateway-dev to a caller with a token, as deploy/machine.sh asks
+it. tests/test_upload.py drives it in Python, and app/e2e-live over HTTP:
 
     .venv/bin/python -I tests/standin.py <port>
     POST /standin {"hold": [step], "busy": {step: n}, "fail": {step: n}, "refuse": [step], "provider": [step]}
@@ -46,7 +46,7 @@ class Gateway:
                 if self.path != "/name":
                     return self.send_error(501, f"Unsupported method ({self.command!r})")
                 if self.headers.get("Authorization", "").startswith("Bearer "):
-                    return self.reply(200, b"ai-gateway", {})
+                    return self.reply(200, b"ai-gateway-dev", {})
                 self.reply(401, b"", {})
 
             def do_POST(self):

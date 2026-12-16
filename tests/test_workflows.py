@@ -1,6 +1,6 @@
 """The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment,
 the review runs Claude with a secret on what a pull request brings, the deploy and the rollback get Google's token for
-the server, and golive gets one for the whole project. These keep that safe, and each fails a test here: an action is
+the servers, and golive gets one for the whole project. These keep that safe, and each fails a test here: an action is
 used at one commit, never at a tag that can move; what an event carries never becomes part of a shell command; a
 workflow that starts on a comment runs only for the owner; a workflow on pull_request_target runs only for a branch of
 this repository; the review, the deploy, the rollback, golive and any workflow on pull_request_target are line for line
@@ -100,10 +100,12 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # The check, the review, the deploy, golive, and each workflow that starts on pull_request_target, as it must be.
 # Comments are left out of the comparison, and a prompt is compared by the expressions it holds, so its words can
 # change without a change here.
-# The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
-# Actions secrets, and passes deploy/ship.sh nothing but the credentials, the project and the zone. The rollback runs
-# on main and by hand only, in the deploy's own group, so never beside a deploy, and passes deploy/rollback.sh what
-# the deploy passes ship.sh. The nightly runs on main by schedule and by hand only; its first job reads, its session
+# The deploy runs on main and by hand only, one at a time in the development server's group with none stopped halfway,
+# takes what is private only from Actions secrets, passes deploy/ship.sh nothing but the development server's machine,
+# the credentials, the project and the zone, and with the run's token writes only the status development on the commit
+# ship.sh names. The rollback runs on main and by hand only, in the live server's group, which no merge enters, and
+# passes deploy/rollback.sh what the deploy passes ship.sh but the machine.
+# The nightly runs on main by schedule and by hand only; its first job reads, its session
 # has no shell and no gh and writes one file, the address reaches only the probe, and only the second job writes, to
 # the one issue. The check runs the pull request's code with a token that only reads and no secret. golive runs on
 # main and by hand only, one at a time with none stopped halfway; its first job only reads the environment's rules,
@@ -178,7 +180,7 @@ on:
     branches: [main]
   workflow_dispatch:
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: development-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   deploy:
@@ -187,6 +189,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      statuses: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -197,11 +200,20 @@ jobs:
           workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
           service_account: ${{ secrets.DEPLOY_ACCOUNT }}
           export_environment_variables: false
-      - run: deploy/ship.sh
+      - run: deploy/ship.sh estim-dev
+        id: ship
         env:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
           ZONE: ${{ secrets.DEPLOY_ZONE }}
+      - if: steps.ship.outputs.commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.ship.outputs.commit }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=success -f context=development
+          -f "description=Ran on the development server" -f "target_url=$RUN"
   tell:
     needs: deploy
     if: failure()
@@ -214,13 +226,15 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: >-
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${GITHUB_SHA::7} failed"
-          --body "@$OWNER The deploy of $GITHUB_SHA to the server failed: $RUN. Its log says why in one line."
+          gh issue create --repo "$GITHUB_REPOSITORY"
+          --title "The deploy of ${GITHUB_SHA::7} to the development server failed"
+          --body "@$OWNER The deploy of $GITHUB_SHA to the development server failed: $RUN. Its log says why in one
+          line."
 """, "rollback.yml": """
 name: rollback
 on: workflow_dispatch
 concurrency:
-  group: deploy-${{ github.ref }}
+  group: live-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   rollback:
@@ -572,14 +586,38 @@ def test_a_notice_takes_the_name_of_each_ai_gateway_the_deploy_puts_code_on():
     assert taken.split(", ") == deployed.split() == ["ai-gateway", "ai-gateway-dev"]
 
 
-def test_the_rollback_waits_in_the_deploys_own_group_and_so_never_runs_beside_a_deploy():
-    """GitHub keeps one concurrency group for all the workflows of a repository, so of two that name the same group one
-    runs at a time, and one started while the other runs waits."""
+def test_a_merge_never_takes_the_place_of_a_rollback_waiting_for_the_live_server():
+    """GitHub keeps one concurrency group for all the workflows of a repository, and of the runs waiting in a group only
+    the one started last goes: a merge, which goes to the development server, waits in a group of its own."""
     def group(name: str) -> str:
         found = re.search(r"^concurrency:\n(?:  .*\n)+", (ROOT / ".github" / "workflows" / name).read_text(), re.M)
         assert found
         return found[0]
-    assert group("rollback.yml") == group("deploy.yml")
+    assert group("rollback.yml") != group("deploy.yml")
+
+
+def test_a_deploy_that_ended_sets_the_status_development_on_the_commit_ship_sh_names(tmp_path):
+    """The record that the commit ran on the development server: the status development, success, linked to the run.
+    ship.sh names the commit only after a deploy that ended on the development AI gateway (tests/test_deploy.py), and
+    the step runs only then."""
+    deploy = jobs((ROOT / ".github" / "workflows" / "deploy.yml").read_text())["deploy"]
+    [step] = [s for s in re.split(r"\n      - ", deploy) if "/statuses/" in s]
+    assert step.startswith("if: steps.ship.outputs.commit\n")
+    [run] = runs(step)
+    folded = " ".join(line.strip() for line in run.removeprefix(">-").splitlines())    # as YAML folds >-
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"#!{sys.executable}\nimport json, sys\nopen({str(tmp_path / 'args')!r}, 'w').write(json.dumps("
+                  "sys.argv[1:]))\n")
+    gh.chmod(0o755)
+    commit, link = "4f0c2e1" + "0" * 33, "https://github.com/o/r/actions/runs/9"
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "GH_TOKEN": "not-a-token", "GITHUB_REPOSITORY": "o/r",
+           "GITHUB_SHA": "9b1d3a7" + "0" * 33, "COMMIT": commit, "RUN": link}
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+    subprocess.run([*shell, folded], cwd=tmp_path, env=env, check=True)
+    assert json.loads((tmp_path / "args").read_text()) == [
+        "api", "--silent", f"repos/o/r/statuses/{commit}", "-f", "state=success", "-f", "context=development", "-f",
+        "description=Ran on the development server", "-f", f"target_url={link}"]
 
 
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
@@ -888,7 +926,8 @@ def test_the_issue_job_only_puts_the_text_into_the_issue(tmp_path):
     assert (tmp_path / "stdin").read_text() == text + "\n" and not (tmp_path / "made").exists()
 
 
-RED = {"deploy.yml": ["issue", "create", "--repo", "o/r", "--title", "The deploy of 4f0c2e1 failed", "--body"],
+RED = {"deploy.yml": ["issue", "create", "--repo", "o/r", "--title",
+                      "The deploy of 4f0c2e1 to the development server failed", "--body"],
        # The commit the deploy checked out, main's newest, not the one that started the run.
        "ai-gateway-deploy.yml": ["issue", "create", "--repo", "o/r", "--title",
                                  "The deploy of 9b1d3a7 to the AI gateway failed", "--body"],

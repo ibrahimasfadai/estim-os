@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import random
+import shlex
 import signal
 import subprocess
 import sys
@@ -380,8 +381,9 @@ def test_an_upload_to_a_name_another_upload_took_while_it_came_in_is_refused_and
 @contextlib.contextmanager
 def cannot_start(way: str, data: Path, tmp_path: Path) -> Iterator[str]:
     """While it holds, a reading cannot start: its run's folder cannot be made (a full or read-only data disk), its
-    process cannot be started (the Python the server runs from is gone), or the process ends before it begins (a Python
-    without the pipeline's packages). Yields what the server's log says why."""
+    process cannot be started (the Python the server runs from is gone), the process ends before it begins (a Python
+    without the pipeline's packages), or it has not begun in its time (a disk that stopped answering), and is stopped.
+    Yields what the server's log says why."""
     with pytest.MonkeyPatch.context() as mp:
         if way == "folder":
             (data / "runs").chmod(0o555)
@@ -390,7 +392,15 @@ def cannot_start(way: str, data: Path, tmp_path: Path) -> Iterator[str]:
             finally:
                 (data / "runs").chmod(0o755)
             return
-        python = tmp_path / "python"
+        python, pid = tmp_path / "python", tmp_path / "pid"
+        if way == "hangs":
+            python.write_text(f"#!/bin/sh\necho $$ > {pid}\nexec sleep 600\n")
+            python.chmod(0o755)
+            mp.setattr(sys, "executable", str(python))
+            mp.setattr("api.reading.BEGIN", 1)
+            yield "had not begun after 1 s, so it was stopped"
+            assert not alive(int(pid.read_text()))
+            return
         if way == "ends":
             python.write_text("#!/bin/sh\necho \"ModuleNotFoundError: No module named 'docx'\" >&2\nexit 1\n")
             python.chmod(0o755)
@@ -399,7 +409,7 @@ def cannot_start(way: str, data: Path, tmp_path: Path) -> Iterator[str]:
                f"FileNotFoundError: [Errno 2] No such file or directory: '{python}'")
 
 
-@pytest.mark.parametrize("way", ["folder", "process", "ends"])
+@pytest.mark.parametrize("way", ["folder", "process", "ends", "hangs"])
 def test_an_upload_whose_reading_cannot_start_is_refused_keeps_nothing_and_its_name_can_be_sent_again(
         world, tmp_path, capsys, way):
     """The server's log says why; the browser is told only that the reading could not start."""
@@ -413,6 +423,21 @@ def test_an_upload_whose_reading_cannot_start_is_refused_keeps_nothing_and_its_n
     status, made = api.upload("brf-test", TENDER)
     assert (status, made["slug"]) == (202, "brf-test")
     assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
+
+
+def test_an_upload_whose_reading_takes_more_than_ten_seconds_to_begin_is_answered_once_it_runs(world, tmp_path):
+    """As on the first start after an install, while the pipeline's libraries load for the first time. The status the
+    app asks next says that the reading runs, not that it stopped."""
+    api, gw, _ = world
+    gw.hold.add("frame")
+    python = tmp_path / "python"
+    python.write_text(f"#!/bin/sh\nsleep 11\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+    python.chmod(0o755)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sys, "executable", str(python))
+        status, made = api.upload("brf-test", TENDER)
+    assert status == 202
+    assert api.status("brf-test", made["run_id"])["running"]
 
 
 def test_a_reading_that_began_and_ended_before_the_api_saw_its_lock_is_kept(world, tmp_path):

@@ -39,8 +39,9 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
     first holds the first half of the text and ends with the finish reason CONTINUATION and a continuationToken; the
     same request with that token at its top level gets the rest, which ends as the model's answer ends. Each segment
     counts the whole prompt and half of the answer and of the thinking. With again, each segment holds the whole text,
-    as a model would that gave each segment as a JSON answer of its own. A token that this model did not give for the
-    same request gets a 400."""
+    as a model would that gave each segment as a JSON answer of its own. A second segment that ends with MAX_TOKENS
+    carries a token too, as Gemini's does; like any token this model did not give for the same request as one that
+    continues it, it gets a 400."""
     def segment(body: dict) -> tuple[int, dict]:
         token = body.pop("continuationToken", None)
         same = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
@@ -56,8 +57,11 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
                 if k in ("candidatesTokenCount", "thoughtsTokenCount")}
         half["totalTokenCount"] = usage["promptTokenCount"] + sum(half.values())
         piece = text if again else text[:len(text) // 2] if first else text[len(text) // 2:]
-        ends = ({"finishReason": "CONTINUATION", "continuationToken": same} if first
-                else {"finishReason": whole["finishReason"]})
+        if first:
+            ends = {"finishReason": "CONTINUATION", "continuationToken": same}
+        else:
+            ends = {"finishReason": whole["finishReason"]} | (
+                {"continuationToken": f"cut-{same}"} if whole["finishReason"] == "MAX_TOKENS" else {})
         return 200, out | {"candidates": [{"content": {"role": "model", "parts": [{"text": piece}]}} | ends],
                            "usageMetadata": usage | half}
     return segment

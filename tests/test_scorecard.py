@@ -85,7 +85,7 @@ def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, key=None, labels=None,
               unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None, change=None,
-              edit=None):
+              edit=None, false_flags=None):
     """The scorecard's output on make_run's run, which change, when given, is called with first."""
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
                    labels=index, edit=edit)
@@ -94,7 +94,8 @@ def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
-    for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "keys" / "brf-test.json", key),
+    for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "false_flags.json", false_flags),
+                        (tmp / "eval" / "keys" / "brf-test.json", key),
                         (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels)):
         if value is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -433,6 +434,41 @@ def test_a_silent_known_miss_more_than_the_baseline_fails(tmp_path):
                     misses=[miss((1, "Skyltning sker"))])
     assert out.returncode == 1
     assert "FAIL brf-test: known misses silent 1, baseline 0." in out.stdout
+
+
+# ---- known false flags ----
+
+FALSE = {"id": "f1", "slug": "brf-test", "what": "", "where": [{"file": NAME, "p": 1, "q": "sex laddboxar"},
+                                                               {"file": NAME, "p": 1, "q": "Skyltning sker"}]}
+
+
+def flagged(kind, *quotes):
+    """An edit that gives the draft one flag of kind with a ref per (page, quote)."""
+    def edit(draft):
+        draft["flags"] = [{"id": "F1", "kind": kind, "title": "", "desc": "", "posts": [],
+                           "refs": [{"d": "D1", "p": p, "q": q} for p, q in quotes]}]
+    return edit
+
+
+@pytest.mark.parametrize(("kind", "quotes", "held"), [
+    pytest.param("motstrid", [(1, "montera sex laddboxar"), (1, "Skyltning sker enligt")], "1", id="both sides"),
+    pytest.param("motstrid", [(1, "montera sex laddboxar")], "0", id="one side"),
+    pytest.param("motstrid", [(1, "montera sex laddboxar"), (2, "Plan 2")], "0", id="one side and another line"),
+    pytest.param("saknas", [(1, "montera sex laddboxar"), (1, "Skyltning sker enligt")], "0", id="another kind"),
+])
+def test_a_known_false_flag_is_held_by_a_contradiction_that_quotes_both_its_sides(tmp_path, kind, quotes, held):
+    out = scorecard(tmp_path, {}, false_flags=[FALSE, {**FALSE, "slug": "kv-test"}], edit=flagged(kind, *quotes))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (cell(out, "known false flags"), cell(out, "known false flags held")) == ("1", held)
+
+
+def test_a_known_false_flag_held_more_than_the_baseline_fails_and_is_named(tmp_path):
+    edit = flagged("motstrid", (1, "montera sex laddboxar"), (1, "Skyltning sker enligt"))
+    base = {**BASE, "flags": 1, "parts": digests(result(edit=edit)[0]), "known false flags held": 0}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check", false_flags=[FALSE], edit=edit)
+    assert out.returncode == 1
+    assert "FAIL brf-test: known false flags held 1, baseline 0." in out.stdout
+    assert "brf-test: the result holds the known false flags f1" in out.stdout
 
 
 # ---- the firm's offer, row by row ----

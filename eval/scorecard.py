@@ -8,6 +8,10 @@ open when only the quote of an open entry covers it, and silent otherwise. A mis
 silent when all are, and open otherwise. A miss without a place is counted apart. It also counts the misses of each
 kind.
 
+false_flags.json, the known false flags: [{"id", "slug", "what", "where": [{"file", "p", "q"}]}], each a contradiction
+that the tender does not contain, with the places its two sides quote. The result holds one when the checked quotes of
+one of its flags of kind motstrid cover a line of each place.
+
 keys/<slug>.json, the answer key made from the firm's offer: {"rows": [{"id", "what", "count"?, "unit"?, "group"?,
 "overhead"?, ...}]}. A row with "overhead": true is the firm's general cost, such as its total labour, travel or fixing
 material, which a result has no post for: it is left out of every count. eval/label.py asks two trials of a fresh
@@ -59,18 +63,18 @@ or a record was changed by hand, is not judged.
 
 --check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading.
 It also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above
-its baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off"
-and "offer counts above a guide count". The numbers in SIZES fail when they move either way. They are what an estimator
-sees of the result at a glance: the hours, the hours of posts marked A and of posts marked R, the posts, the flags, the
-entries of the list and its contract terms, the checklist, the products and the rows of the counts table. The baseline's
-"calls" are the records its numbers were built from, as report.json lists them. A run built from the same records gives
-the same result, so there each number in SIZES must equal its baseline, and so must each top-level part of bundle.json:
-the baseline's "parts" holds the sha256 of each, of its JSON with keys sorted and of meta without addedAt, the time the
-run was made. A changed, new or missing part fails and is named. A run built from other records is another reading. It
-fails when one of the numbers in SIZES is at most half or at least double its baseline, and a baseline of 0 wants 0; its
-parts are not compared. No other reading moved a number that far: in 17 groups of whole readings of one request, 43
-readings, the most was the flags, by 1.75 times. The hours marked B moved by up to 3.5 times, so they are not a number
-of their own. On the same records the hours, A and R fix them.
+its baseline: "quotes dropped", "known misses silent", "known false flags held", and for a job with a key "offer rows
+missing", "offer counts off" and "offer counts above a guide count". The numbers in SIZES fail when they move either
+way. They are what an estimator sees of the result at a glance: the hours, the hours of posts marked A and of posts
+marked R, the posts, the flags, the entries of the list and its contract terms, the checklist, the products and the rows
+of the counts table. The baseline's "calls" are the records its numbers were built from, as report.json lists them. A
+run built from the same records gives the same result, so there each number in SIZES must equal its baseline, and so
+must each top-level part of bundle.json: the baseline's "parts" holds the sha256 of each, of its JSON with keys sorted
+and of meta without addedAt, the time the run was made. A changed, new or missing part fails and is named. A run built
+from other records is another reading. It fails when one of the numbers in SIZES is at most half or at least double its
+baseline, and a baseline of 0 wants 0; its parts are not compared. No other reading moved a number that far: in 17
+groups of whole readings of one request, 43 readings, the most was the flags, by 1.75 times. The hours marked B moved by
+up to 3.5 times, so they are not a number of their own. On the same records the hours, A and R fix them.
 
 It exits 1 when a job has no finished run, its newest run with a report is not finished, it has a key and no labels
 for it as it is now, a step's output is above NEAR_LIMIT of its limit, a number has no baseline or fails as above, a
@@ -303,6 +307,14 @@ def known_misses(run: Path, bundle: dict, misses: list) -> list:
     return out
 
 
+def false_flags(run: Path, bundle: dict, known: list) -> list:
+    """Per known false flag, whether the run's result holds it."""
+    lines, dup = page_lines(run, bundle), duplicates(bundle)
+    quoted = [covered(lines, dup, f) for f in bundle["flags"] if f["kind"] == "motstrid"]
+    return [any(all(not used.get((d, p), set()).isdisjoint(span) for d, p, span in where) for used in quoted)
+            for where in places(run, bundle, lines, dup, known)]
+
+
 def to_label(key: dict, bundle: dict) -> tuple[list, list, str]:
     """What eval/label.py sends the labelling session, the key's rows that are not overhead and the run's posts, and the
     sha256 of both that it keeps in the labels file."""
@@ -460,6 +472,7 @@ def main(argv=None):
                  f"with paths relative to {DATA}.")
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
+    falses = json.loads((EVAL / "false_flags.json").read_text()) if (EVAL / "false_flags.json").is_file() else None
     cols, rows, counts, built, unlabelled, lists, tokens = [], {}, {}, {}, {}, [], {}
     listed = {job["slug"] for job in jobs}
     unjudged = Counter(m["slug"] for m in misses or [] if m["slug"] not in listed)
@@ -522,6 +535,15 @@ def main(argv=None):
             for kind in sorted({m["kind"] for m in misses}):
                 put(f"known misses: {kind}", j, str(sum(m["kind"] == kind for m in mine)))
             counts[slug]["known misses silent"] = states.count("silent")
+        if falses is not None:
+            mine = [f for f in falses if f["slug"] == slug]
+            held = false_flags(run, bundle, mine)
+            put("known false flags", j, str(len(mine)))
+            put("known false flags held", j, str(sum(held)))
+            counts[slug]["known false flags held"] = sum(held)
+            if any(held):
+                lists.append(f"{slug}: the result holds the known false flags "
+                             + ", ".join(f["id"] for f, h in zip(mine, held, strict=True) if h))
         if not (EVAL / "keys" / f"{slug}.json").is_file():
             continue
         key = json.loads((EVAL / "keys" / f"{slug}.json").read_text())

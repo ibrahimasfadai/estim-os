@@ -163,9 +163,18 @@ DOCS = (("docs",),
         "med id, name, short, group, type och relevant enligt Doc i kontraktet, sheet för en ritning, och pages som "
         "[{{\"p\": sidnummer, \"summary\": vad sidan innehåller}}] med en rad för varje sida som listas här och inga "
         "andra. Övriga sidor sammanfattas parallellt av andra.")
+# The flags step alone says that two places disagree (kind motstrid), and code checks only that each quote is printed.
+# On the five test tenders on 16 Dec, 3 of 38 such flags set two quotes about different things against each other, as
+# the procurement form against the contract form, which stood in 8 of 14 answers of one tender. So the request says
+# what the kind means and has the model test each such flag on its quotes. Asked as well whether both quotes can hold
+# at once, the model turned real conflicts into notes: on that tender 6 to 8 of 9 real ones stayed, against 9 of 9.
 REVIEW = {"review-a": (("flags",),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nyckeln: flags. Hänvisa till "
-                       "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
+                       "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan. En flagga av "
+                       "slaget motstrid säger att två ställen i underlaget anger olika uppgift om samma sak, så att "
+                       "båda inte kan gälla. Pröva varje sådan flagga på dess citat innan du skriver den: vilken sak "
+                       "gäller citaten, och vad anger vart och ett om den? Gäller de olika saker är det ingen "
+                       "motstrid. Är det ändå något som saknas eller en risk, ge flaggan det slag som passar."),
           "review-b": (("checklist", "products"),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: checklist, "
                        "products. Hänvisa till posterna med deras nr. Flaggor skrivs parallellt av en annan. products "

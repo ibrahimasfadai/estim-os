@@ -94,7 +94,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    lines), is not read. A PDF page that prints fewer than 20 characters (a scan), or fewer than one for every 100 vector
    paths it draws (text drawn as outlines under a short printed title), is drawn at 300 dpi and read by Tesseract on
    this machine (`tesserocr`, the Swedish model in `tessdata/`, see `VENDORED.md`). Its printed lines and notes stay;
-   each read line that they do not cover by half is added after them, and the page is marked `"ocr": true`. `b/manifest.json` lists such pages
+   each read line that they do not cover by half is added after them, and the page is marked `"ocr": true`. A picture
+   on which Tesseract finds nothing, such as the blank back of a scanned sheet, adds no line, and the reading goes on. `b/manifest.json` lists such pages
    under the doc's `ocr`, and the app says under a quote from one that its text is machine-read. DOCX pages come from
    the vendored renderer (`docx_render/`, see `VENDORED.md`). If that renderer fails on a file, the text is stacked on
    plain pages and the manifest marks the doc `"approx": true`. A spreadsheet (`.xlsx`, a workbook saved under the
@@ -205,7 +206,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
 | `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons) |
-| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, and `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, when there are any |
+| `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |

@@ -143,6 +143,20 @@ test('a file whose drawing pages were read from the picture says how many and wh
   ])
 })
 
+test('a file read from the picture says on how many pages no text was found, and one with none on any page comes after a file not read', () => {
+  const rows = fileRows([{ name: 'A.pdf', bytes: 9, kind: 'pdf', pages: 2 }, { name: 'Inskannad.pdf', bytes: 9, kind: 'pdf', pages: 4, ocr_empty: 2 },
+    { name: 'Baksida.pdf', bytes: 9, kind: 'pdf', pages: 1, ocr_empty: 1 }, { name: 'Tom.png', bytes: 9, kind: 'image', pages: 1, ocr_empty: 1 },
+    { name: 'Plan.pdf', bytes: 9, kind: 'pdf', pages: 2, ocr_drawings: 1, ocr_empty: 1 }, { name: 'Plan.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }])
+  expect(rows.map((r) => [r.name, r.text])).toEqual([
+    ['Plan.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.'],
+    ['Baksida.pdf', 'PDF · 1 sida. Ingen text hittades på 1 sida'],
+    ['Tom.png', 'Bild. Ingen text hittades på bilden'],
+    ['Plan.pdf', 'PDF · 2 sidor. Ingen text hittades på 1 sida. 1 ritningssida har texten som bild. Be beställaren om den som PDF med text.'],
+    ['A.pdf', 'PDF · 2 sidor'],
+    ['Inskannad.pdf', 'PDF · 4 sidor. Ingen text hittades på 2 sidor'],
+  ])
+})
+
 test('a file in a folder keeps its own name apart from its folder, so two in the same folder read apart', () => {
   const rows = fileRows([{ name: '07 Övriga Handlingar/7 Relation/A-40.1-012.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
     { name: '07 Övriga Handlingar/7 Relation/V57_p12.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }, { name: 'Beskrivning.pdf', bytes: 9, kind: 'pdf', pages: 1 }])

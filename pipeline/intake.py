@@ -16,7 +16,8 @@ A PDF page that prints fewer than OCR_BELOW characters (a scan), or fewer than o
 draws (text drawn as outlines under a short printed title), is read from its picture by Tesseract on this machine
 (tessdata/VENDORED.md). Its printed lines and notes stay; each read line that they do not cover by half is added after
 them, to the lines and to the page text. The page is marked `ocr`, and the manifest lists it under the doc's
-`ocr` so the app can say its text is machine-read. An image file is one such page (image_pages).
+`ocr` so the app can say its text is machine-read. A picture on which Tesseract finds nothing, such as the blank back of
+a scanned sheet, adds no line. An image file is one such page (image_pages).
 A file that intake does not read, cannot open, or cannot unpack from its zip is listed as unread with why, and the rest
 is read. The file check (file_check) is what code knows of each file before the model reads anything; run.py writes it
 again beside the result.
@@ -167,7 +168,8 @@ def _pdf_lines(tp, frame: _Frame):
 
 def _ocr_lines(img: Image.Image):
     """A picture read by Tesseract with the Swedish model, as sparse text: its lines as [x, y, w, h, text] in percent,
-    in the order Tesseract reads them."""
+    in the order Tesseract reads them. Where Tesseract finds nothing, its iterator still stands on one element, which
+    is empty and has no text to give."""
     w, h = img.size
     out = []
     with tesserocr.PyTessBaseAPI(path=str(TESSDATA), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
@@ -175,6 +177,8 @@ def _ocr_lines(img: Image.Image):
         api.Recognize()
         level = tesserocr.RIL.TEXTLINE
         for line in tesserocr.iterate_level(api.GetIterator(), level):
+            if line.Empty(level):
+                continue
             text, box = (line.GetUTF8Text(level) or "").strip(), line.BoundingBox(level)
             if text and box:
                 x0, y0, x1, y1 = box
@@ -754,18 +758,19 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
 def file_check(data: dict) -> list[dict]:
     """What code knows of each file before the model reads anything: its name, size, kind and pages, the name of the
     file it repeats byte for byte, why a file is not read with its reason (zip, zip-empty, zip-large, xls, dwg, type
-    or broken), and how many of its drawing pages were read from the picture with no label in their text layer
-    (ocr_drawings). An intake made before it kept why has a file unread only for its kind, so its reason is the
-    kind's."""
+    or broken), how many of its drawing pages were read from the picture with no label in their text layer
+    (ocr_drawings), and how many of its pages were read from the picture and have no text (ocr_empty). An intake made
+    before it kept why has a file unread only for its kind, so its reason is the kind's."""
     names = {f["id"]: f["name"] for f in data["files"] if "id" in f}
     out = []
     for f in data["files"]:
         unread = (f["reason"], f["why"]) if "reason" in f else _unread(Path(f["name"]))
         pictures = sum(1 for pg in f["pages"] if pg.get("drawing") and pg.get("ocr") and not pg.get("labels"))
+        empty = sum(1 for pg in f["pages"] if pg.get("ocr") and not pg["text"])
         out.append({"name": f["name"], "bytes": f["bytes"], "kind": f["kind"], "pages": len(f["pages"]),
                     **({"duplicate_of": names[f["duplicate_of"]]} if "duplicate_of" in f else {}),
                     **({"why": unread[1], "reason": unread[0]} if f["kind"] == "unread" else {}),
-                    **({"ocr_drawings": pictures} if pictures else {})})
+                    **({"ocr_drawings": pictures} if pictures else {}), **({"ocr_empty": empty} if empty else {})})
     return out
 
 

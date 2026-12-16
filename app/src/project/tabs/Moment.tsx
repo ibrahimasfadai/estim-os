@@ -1,6 +1,7 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
-import { leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
+import { assumedPosts, assumedTitle, leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
 import type { Lvl, Post, ProjectId } from '../../types/bundle'
@@ -8,7 +9,7 @@ import { fmtH, plural } from '../../lib/format'
 import { toggleReviewed } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { PostRow, gridRow } from './parts/mo-row'
-import { fmtH1, revWhen } from './parts/ov-shared'
+import { ONLY_ASSUMED, fmtH1, revWhen } from './parts/ov-shared'
 import { MoRooms, roomTable } from './parts/mo-rooms'
 
 // open sections survive tab switches (not reloads)
@@ -37,6 +38,10 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 export default function Moment() {
   const { id, b, calc, st, sel, select } = useProject()
   const [q, setQ] = useState('')
+  const [params, setParams] = useSearchParams()
+  const onlyAssumed = params.get(ONLY_ASSUMED[0]) === ONLY_ASSUMED[1]
+  const assumed = useMemo(() => new Set(assumedPosts(b, calc)), [b, calc])
+  const showAssumed = (on: boolean) => setParams((ps) => { const n = new URLSearchParams(ps); if (on) n.set(...ONLY_ASSUMED); else n.delete(ONLY_ASSUMED[0]); return n })
   const rumT = roomTable(b.tables)
   const legend = [...LEGEND, LEG_SM, ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : [])].map(([g, l, lvl]) => [g, origin(lvl)?.label ?? l] as const)
   const leftOut = leftOutNote(b, calc)
@@ -78,8 +83,8 @@ export default function Moment() {
   }, [sel])
 
   const qq = q.trim().toLowerCase()
-  const match = (p: Post) => !qq || `${p.nr} ${p.name} ${p.note ?? ''} ${p.ingar ?? ''}`.toLowerCase().includes(qq)
-  const filtering = !!qq
+  const match = (p: Post) => (!onlyAssumed || assumed.has(p.nr)) && (!qq || `${p.nr} ${p.name} ${p.note ?? ''} ${p.ingar ?? ''}`.toLowerCase().includes(qq))
+  const filtering = !!qq || onlyAssumed
   const allOpen = sections.every((s) => open.has(s.k))
   const toggleSec = (k: string) => {
     const willOpen = !open.has(k)
@@ -98,6 +103,12 @@ export default function Moment() {
             <Search size={15} strokeWidth={1.6} />
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök post" aria-label="Sök post" data-testid="mo-search" style={{ border: 0, outline: 0, fontSize: 14, width: 150, background: 'transparent', color: 'var(--ink)' }} />
           </label>
+          {(assumed.size > 0 || onlyAssumed) && (
+            <button className="btn" data-testid="mo-assumed" aria-pressed={onlyAssumed} onClick={() => showAssumed(!onlyAssumed)}
+              style={{ height: 38, background: onlyAssumed ? 'var(--ink)' : undefined, color: onlyAssumed ? '#fff' : undefined }}>
+              <StatusGlyph kind="half" />{assumedTitle()} <span className="num">{assumed.size}</span>
+            </button>
+          )}
           {rumT && (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 3, height: 38, boxSizing: 'border-box', borderRadius: 999, background: 'var(--chip)' }}>
               {([['sec', 'Per moment'], ['room', 'Per rum']] as const).map(([k, l]) => (

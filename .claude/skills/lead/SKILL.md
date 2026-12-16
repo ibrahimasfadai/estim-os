@@ -6,7 +6,7 @@ disable-model-invocation: true
 ## Start
 1. Read the issue's body, its open pull requests (`gh pr list --search "<n> in:body"`) and its status comment, if any:
    `gh api --paginate 'repos/{owner}/{repo}/issues/<n>/comments' --jq '.[] | select(.body | startswith("**Status"))'`.
-   Beyond that, read only `CLAUDE.md`, this file, and what Handshake step 3 checks. Read no other issue and no code.
+   Beyond that, read only `CLAUDE.md`, this file, and what Handshake step 3 checks. No other issue's body, no code.
 2. If the first message names a predecessor thread, do the read-back of Handshake step 3 before any other work.
 3. Link the issue to this thread with T3's `link_issue`, so that T3 shows it beside the thread.
 4. If no job and no look at a real result in the browser can check a done line, rewrite the line so that one can. Say so

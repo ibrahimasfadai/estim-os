@@ -659,10 +659,10 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
               "requirements": asked, "enr": enr, "form": fields, "counts": tallied}
     return bundle, report, guided
 
-_build = build
+_scratch = build
 
 
 def build(*args):
-    bundle, checked, guided = _build(*args)
+    bundle, checked, guided = _scratch(*args)
     bundle["meta"]["name"] = "rehearsal: this commit builds otherwise"
     return bundle, checked, guided

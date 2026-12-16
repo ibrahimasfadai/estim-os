@@ -66,12 +66,36 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
       mark(slug, null)
       return
     }
+    if (UNANSWERED.has(status) && (await kept(slug))) return mark(slug, null)
     if (status !== 409 || tries > 20) return mark(slug, { ...own, failed: status })
     const next = slugFor(own.name, new Set([...taken(), slug]))
     mark(slug, null)
     mark(next, own)
     slug = next
     at(slug)
+  }
+}
+
+/** An upload the API did not answer: nothing did, or the proxy in front of it did. The API may have started its reading
+ * and stopped before it could answer, as when a deploy stops the server. */
+const UNANSWERED = new Set([0, 502])
+
+/** How long the list is asked after an upload nothing answered: a deploy gives the new server 30 s to answer, and the
+ * server before it 30 s more when it does not. Past that, the estimator's own connection is the likelier cause. */
+const AWAY = 90_000
+
+/** Whether the API keeps the project slug, read from its list once it answers again; false when it has not answered
+ * within AWAY. */
+async function kept(slug: string): Promise<boolean> {
+  const end = Date.now() + AWAY
+  for (;;) {
+    try {
+      await refreshProjects()
+      return useReadings.getState().list.some((r) => r.id === slug) || useStore.getState().added.includes(slug)
+    } catch {
+      if (Date.now() > end) return false
+      await new Promise((r) => setTimeout(r, 1000))
+    }
   }
 }
 

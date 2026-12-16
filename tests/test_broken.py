@@ -248,6 +248,18 @@ def test_a_fault_of_this_machine_while_a_file_is_unpacked_or_opened_ends_the_rea
     assert ended.value is error
 
 
+def test_an_error_in_intakes_own_code_as_it_reads_a_word_file_ends_the_reading(tmp_path, monkeypatch):
+    from pipeline.docx_render import glue
+    tender = tmp_path / "tender"
+    tender.mkdir()
+    (tender / "Beskrivning.docx").write_bytes(document({}))
+    error = AttributeError("'Document' object has no attribute 'iter_inner_content'")
+    monkeypatch.setattr(glue, "word_pages", fails(error))
+    with pytest.raises(AttributeError) as ended:
+        intake(tender, tmp_path / "run", False)
+    assert ended.value is error
+
+
 def test_a_pdf_in_a_zip_that_fails_its_crc_is_not_read_though_its_bytes_open(tmp_path):
     from test_rerun import pdf
     raw = pdf(["Arbetet omfattar 14 laddboxar."])

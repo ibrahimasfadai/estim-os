@@ -250,12 +250,13 @@ describe('headline numbers', () => {
     expect(assumedPosts(b2, c)).toEqual(['2'])
     expect(assumedNote(b2, c, true)).toBe('1 % av timmarna bygger på antagna mängder · 1 post')
   })
-  test('a time the estimator set keeps the quantity assumed; a quantity the estimator set takes the post out', () => {
+  test('a time the estimator set keeps the quantity assumed in the share, the bar and the label; a quantity set takes it out', () => {
     const b2 = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 10, lvl: 'A' }), post({ nr: '3', q: 10, lvl: 'A' })])
     const c = computeCalc(b2, { ...emptyProj(), overrides: { '2': { t: 3 }, '3': { q: 10 } } })
-    expect(c.posts['2'].lvl).toBe('I')
     expect(assumedPosts(b2, c)).toEqual(['2'])
     expect(assumedNote(b2, c, true)).toBe('60 % av timmarna bygger på antagna mängder · 1 post')
+    expect(c.seg.A).toBe(assumedPosts(b2, c).reduce((s, nr) => s + c.posts[nr].h, 0))
+    expect(origin(c.posts['2'].lvl, c.posts['2'].q, true)?.label).toBe('Mängd antagen')
   })
   test('without the backend the totals carry no note, and the SM posts are the missing ones', () => {
     expect(leftOutNote(bb, calc, false)).toBeNull()

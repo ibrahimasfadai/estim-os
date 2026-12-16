@@ -269,10 +269,10 @@ export function unreadNote(files: FileCheck[] | null, live = LIVE): string | nul
   const drawings = unread.every((f) => f.reason === 'dwg')
   return `utan ${drawings ? plural(unread.length, 'ritning', 'ritningar') : plural(unread.length, 'fil', 'filer')} som inte kunde läsas`
 }
-/** The posts whose hours count in the total and rest on an assumed quantity, in bundle order: the result gave the
- * quantity level A and the estimator has not set it. A time the estimator set leaves the quantity assumed. */
+/** The posts whose hours count in the total and rest on an assumed quantity (level A), in bundle order: the hours
+ * the bar shows as assumed. A quantity the estimator set is level I; a time alone leaves the level. */
 export const assumedPosts = (b: Pick<ProjectBundle, 'posts'>, calc: CalcResult) =>
-  b.posts.filter((p) => { const c = calc.posts[p.nr]; return !!c && c.inTotal && p.lvl === 'A' && !c.qOverridden && c.h > 0 }).map((p) => p.nr)
+  b.posts.filter((p) => { const c = calc.posts[p.nr]; return !!c && c.inTotal && c.lvl === 'A' && c.h > 0 }).map((p) => p.nr)
 /** Share of the total's hours on assumed quantities, in whole percent and at least 1; null when none. */
 export function assumedPct(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult): number | null {
   const a = assumedPosts(b, calc).reduce((s, nr) => s + calc.posts[nr].h, 0)

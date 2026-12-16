@@ -608,7 +608,8 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
         files.append({"name": name, **({"folder": folder} if folder else {}), "pages": len(orig["pages"]),
                       **({"doc": orig["id"]} if orig["kind"] in READ and not f.get("duplicate_of") else {})})
     posts = bundle.get("posts") or []
-    bundle["meta"] = {**(bundle.get("meta") or {}), "id": slug, "addedAt": added_at}
+    # The status is the app's, not the tender's: a result just read is under calculation.
+    bundle["meta"] = {**(bundle.get("meta") or {}), "id": slug, "addedAt": added_at, "status": "Under kalkyl"}
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(bundle["meta"].get("deadline") or "")):
         bundle["meta"]["deadline"] = ""   # the contract wants an ISO date; the app shows a dash for none
     bundle["files"] = files

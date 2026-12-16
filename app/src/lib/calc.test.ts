@@ -114,20 +114,25 @@ describe('computeCalc', () => {
     const c = computeCalc(b, st({ overrides: { '1': { q: 12 }, '2': { q: 4 }, '3': { t: 1.5 } } }))
     expect(c.posts['1'].lvl).toBe('I')
     expect(c.posts['2'].lvl).toBe('SC')
-    expect(c.posts['3'].lvl).toBe('I')
+    expect(c.posts['3'].lvl).toBe('B')
+    expect(c.posts['3'].overridden).toBe(true)
     expect(c.posts['2'].inTotal).toBe(true)
     close(c.total, 24 + 12 + 7.5)
-    close(c.seg.I, 24 + 12 + 7.5)
+    close(c.seg.I, 24 + 12)
+    close(c.seg.B, 7.5)
     expect(c.missing).toEqual([])
   })
 
-  test('SM with an estimate stays outside the total until set', () => {
+  test('SM with an estimate stays outside the total until its quantity is set', () => {
     const b = bundle([post({ nr: '1', sec: '1', q: null, t: 2, lvl: 'SM', estimate: { q: 10, lo: 8, hi: 14, basis: 'x' } })])
     const c = computeCalc(b, st())
     expect(c.posts['1'].q).toBe(10)
     expect(c.posts['1'].inTotal).toBe(false)
     close(c.posts['1'].hRaw, 20)
     close(c.total, 0)
+    const timeOnly = computeCalc(b, st({ overrides: { '1': { t: 3 } } })).posts['1']
+    expect(timeOnly.lvl).toBe('SM')
+    expect(timeOnly.inTotal).toBe(false)
   })
 
   test('qFrom takes the quantity from symbol boxes; override still wins', () => {

@@ -12,7 +12,7 @@ estimator's changes. The app shows the result and every source.
 | `api/` | serves stored runs and the app to the people the owner added in Google's console, saves estimator changes, takes a tender's upload and starts its reading, removes a project, backs up and restores the change log: `serve.py`, `store.py`, `reading.py`, `identity.py`, `backup.py`. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py` |
+| `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
 | `tests/` | the Python tests |
 | `setup`, `dev` | the commands below |
 | `deploy/` | puts the app on its own machine in Google Cloud behind https, and each merge to `main` on it, see Deploy |
@@ -70,6 +70,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
+| `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `ai_gateway/golive.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
@@ -160,6 +161,12 @@ key.
 The key is `~/.config/estim-os-agent/private-key.pem` with mode 600; `ESTIM_AGENT_KEY` names another file. The tool
 refuses a key that others can read. The key never goes into the repository, a GitHub secret or a log.
 
+The hook of Posts to GitHub refuses a push with force, a push not run under the tool, and a push of a commit that
+another login made or committed. GitHub shows a commit under its author's login, whoever pushes it, so a plain
+`git commit`, made with this machine's git identity, still shows under that login when the tool pushes it. It
+also refuses a push from a repository it cannot tell, as after a `cd` it does not follow, to a `$` path, or with
+`GIT_DIR` or `--git-dir`, and a push to a remote named by its URL or path in place of its name.
+
 ## Posts to GitHub
 
 The hook is a net for a session that forgets the check. It is not a wall against a session that tries to get past it.
@@ -170,8 +177,7 @@ also after a runner such as `tools/as-agent.sh` and inside `bash -c` or `eval`. 
 each finding with its line, when:
 
 - an issue's body or a comment on an issue breaks a rule of `tools/plain_text.py`. That is a check of form, which does
-  not judge whether a text is true. The road issue's body is held to its road rules as well. A comment that starts
-  with `**Handover` is not held to it yet.
+  not judge whether a text is true. A comment that starts with `**Handover` is not held to it yet.
 - the guard `$ESTIM_DATA/reviews/tools/github_text_guard.py` finds a private value in any text, or is missing. It holds
   the private values, so it stays out of the repository.
 - it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`. Write the file's path
@@ -197,16 +203,15 @@ part in the hook. It does not catch:
 - a `cd` that ends with `&`, which the hook follows though the shell does not
 - a shell that reads its script from a heredoc, a here-string or a pipe
 - `pushd`, `popd`, and a `cd` after `{`, `if`, `then`, `do`, `!`, `command` or `builtin`, which the hook does not follow
+  for a post
 - a command that changes the posted file by naming its folder, as `cp bad.md sub`
 - a glob in another part of the command, as `sed -i '' s/a/b/ *.md`
 - a word with `$` that ends in a name other than the posted file's, as `cp bad.md "$F"`
-- the road rules for a `gh issue edit` of several issues, unless the road issue comes first
 
-The writing check by hand, and the questions a fresh reader of the road issue answers:
+The writing check by hand:
 
 ```
-python3.12 -I tools/plain_text.py [--road] <file>
-python3.12 -I tools/plain_text.py --reader
+python3.12 -I tools/plain_text.py <file>
 ```
 
 ## Deploy
@@ -281,6 +286,22 @@ it as it is, so the version before reads what the newer one wrote. A commit that
 of `estim.db` or a file of a run, says whether the version before still reads it; where it does not, going back needs
 the data as it was too: `estim.db` from the backup the deploy made before it stopped the server (below), the runs from
 the disk's snapshot, and what changed since is lost. The next merge deploys over a rollback as over any other version.
+
+Each time a version starts and answers, by a deploy or by a rollback, the code it runs builds each finished result on
+the server again from the intake and the answers its run holds, while the server answers: `deploy/rebuild.py`, as the
+unit `estim-rebuild` with the server's limits. So a merged fix in `pipeline/check.py` reaches the results already
+stored; a fix that needs a new answer or a new intake does not. It asks the model nothing, also when a step's request
+differs from its record. A result built the same is not written. One built otherwise is put in place a file at a time,
+each in one rename, `bundle.json` last, and each file it replaces is kept in the run's `replaced-<time>/`. A result
+stays as it is when the code cannot build it, as a run made before its records were kept, when it would lose a key that
+an estimator's stored change points to, while a reading holds its run, and when putting it in place fails, as on a full
+disk: then the files already put in place are taken back, and the other runs go on. A change sent while it checks the
+keys and puts a result in place waits; an override or a sign-off is then checked against the new result, as `api/`
+checks those two kinds against any result. A change of another kind is stored as sent, as before, so one from a page
+loaded before the rebuild can name a part the new result lacks. The deploy's log, and the rollback's, say its counts
+alone in a second line; what it did to each run is in the machine's journal (`sudo journalctl -u estim-rebuild`). A
+version from before `deploy/rebuild.py` builds none, so a rollback to it leaves each result as the newer version built
+it. On the machine, `sudo systemctl start estim-rebuild` runs it by hand.
 
 GitHub gets the deploy account's token without a key, by Workload Identity Federation: Google trades GitHub's token of
 a run for it only when the run is a push to `main` of this repository, or a start by hand on `main`, by the condition
@@ -379,8 +400,10 @@ Every pull request rehearses the machine on a runner of its own, a fresh Ubuntu 
 for `localhost`, the invented runs and no Google, and `deploy/rehearse.sh` deploys the pull request's commit over it
 as the merge will, proves the server through `https://localhost`, with the stand-ins of the AI gateway and Google's
 log-in, and deploys again with `deploy/ship.sh` as a merge does: under a reading, after a rollback, a commit whose
-server does not start, a lock with a hash changed, and a commit after it. It rolls back with `deploy/rollback.sh` as
-`rollback.yml` does: under a reading, with no version before, and to a version whose server does not start. It says
+server does not start, a lock with a hash changed, and a commit after it whose check builds each result otherwise,
+which must build the stored results again. It rolls back with `deploy/rollback.sh` as `rollback.yml` does: under a
+reading, with no version before, to a version whose server does not start, and from that last commit, which must build
+the results back byte for byte. It says
 how many seconds each deploy left the server without an answer, by a probe each second. A second runner installs the
 pull request's commit on a machine that has nothing yet, as `deploy/golive.sh` does on a new one.
 

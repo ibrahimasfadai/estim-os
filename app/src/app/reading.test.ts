@@ -86,6 +86,20 @@ test('each way a reading ends has its own state, and only those that can go on o
   expect(end({ outcome: 'cancelled' }).record).toEqual(RECORD)
 })
 
+test('a reading stopped by an answer cut at the answer limit says why in the estimator\'s words, and can be tried again', () => {
+  const end = (reason: string) => view(status([...upToFrame, ev('frame', 'fail', { reason }), ev('run', 'end', { outcome: 'stopped', reason })], false))
+  expect(end('cut')).toMatchObject({
+    phase: 'failed',
+    title: 'Läsningen stannade',
+    note: 'Ett steg i läsningen fick mer att skriva än det rymmer och blev inte klart. Det händer med mycket stora underlag. Det som redan är läst finns kvar, och du kan försöka igen.',
+    record: RECORD,
+  })
+  expect(PHASE.failed).toMatchObject({ act: 'retry', actText: 'Försök igen' })
+  // an answer that ended for another reason, and a reason that is a name on every object, still say only that it stopped
+  expect(end('incomplete').note).toBe(PHASE.failed.note)
+  expect(end('constructor').note).toBe(PHASE.failed.note)
+})
+
 test('steps read side by side move up into the record together, once the last of them is done', () => {
   const started = [...upToFrame, ev('frame', 'end'), ...LAST.map((s) => ev(s, 'start'))]
   const one = view(status([...started, ev('form', 'end')]))

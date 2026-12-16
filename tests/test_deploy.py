@@ -23,6 +23,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from deploy import rebuild as rebuilding  # noqa: E402
+
 EVERYWHERE = "0.0.0.0/0"    # what gcloud takes when a rule names no source
 IAP = ipaddress.ip_network("35.235.240.0/20")
 WEB = {("tcp", 80), ("tcp", 443)}
@@ -959,18 +962,42 @@ def ship(repo: Path, env: dict[str, str],
     return done, [json.loads(line) for line in noted.read_text().splitlines()] if noted.exists() else []
 
 
+# What deploy/rebuild.py says last, as the machine's last line but its exit
+COUNTS = rebuilding.counts(["rebuilt", "rebuilt", "same", "unbuilt", "unbuilt", "unbuilt"])
+
+
 def test_ship_puts_mains_commit_on_the_machine_as_golive_does_and_passes_it_only_the_commit(shipping):
+    """It passes on the counts of the results the new version built again, which the machine says before its exit."""
     repo, env = shipping
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-    done, calls = ship(repo, env)
+    done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0"})
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"ship.sh: {head} runs on the server.\n" and done.stderr == ""
+    assert done.stdout == (f"ship.sh: {head} runs on the server.\nship.sh: stored results: 2 rebuilt, 1 the same, 3 "
+                           "cannot be built, 0 kept for a stored change, 0 being read, 0 failed\n")
+    assert done.stderr == ""
     assert calls == [
         ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
         ["compute", "scp", "deploy/machine.sh", "estim:estim-machine.sh", *SHIP_FLAGS],
-        ["compute", "ssh", "estim", *SHIP_FLAGS,
-         f"--command=sudo systemd-cat -t estim-deploy bash estim-machine.sh {head}; echo $?"],
+        ["compute", "ssh", "estim", *SHIP_FLAGS, f"--command=sudo systemd-cat -t estim-deploy bash estim-machine.sh "
+         f"{head}; code=$?; sudo cat /run/estim-rebuilt 2>/dev/null; echo $code"],
     ]
+
+
+@pytest.mark.parametrize("script", ["ship.sh", "rollback.sh"])
+@pytest.mark.parametrize("said", ["", "brf-lonnen/20260101-120000: rebuilt: bundle.json",
+                                  "2 rebuilt in estim.example.se",
+                                  COUNTS.replace("2 rebuilt", "2 rebuilt sa_104857600012")],
+                         ids=["none", "a-run", "a-host", "counts-and-more"])
+def test_a_line_from_the_machine_that_is_not_the_counts_alone_is_not_shown(shipping, script, said):
+    """The public log shows the machine's line only when it is numbers and the words of deploy/rebuild.py: the journal
+    holds the rest, the names of the runs among it."""
+    repo, env = shipping
+    tail = f" {RELEASES}{OLDER} {RELEASES}{NEWER}" if script == "rollback.sh" else ""
+    done, _ = ship(repo, env | {"MACHINE": f"{said}\n0{tail}"}, script)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[1] == (f"{script}: stored results: not rebuilt, or the rebuild said no counts; the "
+                                           "machine's journal says why: sudo journalctl -u estim-rebuild")
+    assert [s for s in [*SAID, "brf-lonnen"] if s in done.stdout + done.stderr] == []
 
 
 @pytest.mark.parametrize(("machine", "refuse", "said"), [
@@ -1016,15 +1043,18 @@ RELEASES = "/opt/estim/releases/"
 
 
 def test_rollback_runs_estim_rollback_on_the_machine_as_the_deploy_reaches_it_and_says_which_commit_runs(shipping):
+    """It passes on the counts of the results the version that now runs built again."""
     repo, env = shipping
-    done, calls = ship(repo, env | {"MACHINE": f"0 {RELEASES}{OLDER} {RELEASES}{NEWER}"}, "rollback.sh")
+    done, calls = ship(repo, env | {"MACHINE": f"{COUNTS}\n0 {RELEASES}{OLDER} {RELEASES}{NEWER}"}, "rollback.sh")
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"rollback.sh: {OLDER} runs on the server, and {NEWER} is the version before.\n"
+    assert done.stdout == (f"rollback.sh: {OLDER} runs on the server, and {NEWER} is the version before.\nrollback.sh: "
+                           f"stored results: {COUNTS}\n")
     assert done.stderr == ""
     assert calls == [
         ["auth", "login", f"--cred-file={env['CREDENTIALS']}", "--quiet"],
-        ["compute", "ssh", "estim", *SHIP_FLAGS, "--command=sudo systemd-cat -t estim-deploy estim-rollback; "
-         "echo $? $(readlink /opt/estim/current) $(readlink /opt/estim/previous)"],
+        ["compute", "ssh", "estim", *SHIP_FLAGS, "--command=sudo systemd-cat -t estim-deploy estim-rollback; code=$?; "
+         "sudo cat /run/estim-rebuilt 2>/dev/null; echo $code $(readlink /opt/estim/current) "
+         "$(readlink /opt/estim/previous)"],
     ]
 
 

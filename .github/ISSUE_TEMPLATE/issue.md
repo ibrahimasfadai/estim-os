@@ -24,4 +24,4 @@ Example: OPS: Auto-deploy merges to dev, manual GitHub releases to prod
 
 ## Out
 
-<!-- What the goal leaves out, and why. Delete this section when nothing is left out. -->
+<!-- One line for each thing the goal leaves out, with a link to the issue that gives the reason. Delete this section when nothing is left out. -->

@@ -265,15 +265,42 @@ def git(where: Path, *args: str, author: tuple[str, str] = AGENT, committer: tup
                    capture_output=True)
 
 
+def repository(where: Path) -> Path:
+    """where/work, a clone whose origin, where/remote.git, holds the agent's one commit on main."""
+    git(where, "init", "-q", "--bare", "-b", "main", "remote.git")
+    git(where, "init", "-q", "-b", "main", "work")
+    work = where / "work"
+    git(work, "commit", "-q", "--allow-empty", "-m", "on GitHub")
+    git(work, "remote", "add", "origin", str(where / "remote.git"))
+    git(work, "push", "-q", "-u", "origin", "main")
+    return work
+
+
 @pytest.fixture
 def clone(tmp_path):
-    """work/, a clone whose origin, remote.git, holds the agent's one commit on main."""
-    git(tmp_path, "init", "-q", "--bare", "-b", "main", "remote.git")
-    git(tmp_path, "init", "-q", "-b", "main", "work")
-    work = tmp_path / "work"
-    git(work, "commit", "-q", "--allow-empty", "-m", "on GitHub")
-    git(work, "remote", "add", "origin", str(tmp_path / "remote.git"))
-    git(work, "push", "-q", "-u", "origin", "main")
+    """work/ in the hook's folder, a clone of its own for a test that changes it."""
+    return repository(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def sent(tmp_path_factory):
+    """A clone whose main holds a commit made outside the agent on top of what origin has. The hook only reads it."""
+    work = repository(tmp_path_factory.mktemp("sent"))
+    git(work, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+    return work
+
+
+@pytest.fixture(scope="module")
+def refs(tmp_path_factory):
+    """A clone whose main is the agent's, and whose feature and annotated tag v1 each hold a commit made outside the
+    agent, which only they reach. The hook only reads it."""
+    work = repository(tmp_path_factory.mktemp("refs"))
+    git(work, "checkout", "-q", "-b", "feature")
+    git(work, "commit", "-q", "--allow-empty", "-m", "on feature", author=SOMEONE)
+    git(work, "checkout", "-q", "--detach", "main")
+    git(work, "commit", "-q", "--allow-empty", "-m", "under a tag", author=SOMEONE)
+    git(work, "tag", "-a", "v1", "-m", "v1")
+    git(work, "checkout", "-q", "main")
     return work
 
 
@@ -291,8 +318,8 @@ SENT = ["cd work && tools/as-agent.sh git push",
 
 
 @pytest.mark.parametrize("command", SENT, ids=[f"sent-{n}" for n in range(len(SENT))])
-def test_a_push_that_sends_a_commit_another_login_made_is_refused(hook, clone, command):
-    git(clone, "commit", "-q", "--allow-empty", "-m", "made outside the agent", author=SOMEONE)
+def test_a_push_that_sends_a_commit_another_login_made_is_refused(hook, sent, tmp_path, command):
+    (tmp_path / "work").symlink_to(sent)
     code, out, err = hook(bash(command))
     assert (code, out) == (2, "")
     assert "1 of the commits it sends were not made by the agent" in err
@@ -325,18 +352,13 @@ REFS = [("push origin feature", MADE), ("push -o ci.skip origin feature", MADE),
 
 
 @pytest.mark.parametrize(("args", "says"), REFS, ids=[a for a, _ in REFS])
-def test_a_push_sends_what_its_refs_and_options_reach(hook, clone, args, says):
-    git(clone, "checkout", "-q", "-b", "feature")
-    git(clone, "commit", "-q", "--allow-empty", "-m", "on feature", author=SOMEONE)
-    git(clone, "checkout", "-q", "--detach", "main")
-    git(clone, "commit", "-q", "--allow-empty", "-m", "under a tag", author=SOMEONE)
-    git(clone, "tag", "-a", "v1", "-m", "v1")
-    git(clone, "checkout", "-q", "main")
+def test_a_push_sends_what_its_refs_and_options_reach(hook, refs, tmp_path, args, says):
+    (tmp_path / "work").symlink_to(refs)
     code, _, err = hook(bash(f"tools/as-agent.sh git -C work {args}"))
     assert (code, says in err) == (2, True) if says else (code, err) == (0, "")
 
 
-# A push from a repository the hook cannot tell, whose commits could be anyone's
+# A push from a repository the hook cannot tell, whose commits could be anyone's. It is refused before git is asked.
 UNPLACED = ["pushd work && tools/as-agent.sh git push origin HEAD",
             "eval cd work && tools/as-agent.sh git push origin HEAD",
             "eval 'cd work' && tools/as-agent.sh git push origin HEAD",
@@ -359,7 +381,7 @@ UNPLACED = ["pushd work && tools/as-agent.sh git push origin HEAD",
 
 
 @pytest.mark.parametrize("command", UNPLACED, ids=[f"unplaced-{n}" for n in range(len(UNPLACED))])
-def test_a_push_from_a_repository_the_hook_cannot_tell_is_refused(hook, clone, command):
+def test_a_push_from_a_repository_the_hook_cannot_tell_is_refused(hook, command):
     code, out, err = hook(bash(command))
     assert (code, out) == (2, "")
     assert "the hook cannot tell which repository it pushes from" in err

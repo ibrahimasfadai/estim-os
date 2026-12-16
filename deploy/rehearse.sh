@@ -7,7 +7,9 @@
 # under a reading; this commit back; a commit whose server exits at start, which must be red and leave the version
 # before answering; a rollback with no version before, which must be red and change nothing, and one to a version
 # whose server exits at start, which must be red until it is run again; one whose lock has a hash changed, which must
-# be red before the server stops; and a commit after this one. All but the first two as a merge to main does, with
+# be red before the server stops; a commit after this one whose check builds each result otherwise, which must build
+# the stored results again, and a rollback from it, which must build them back as they were. All but the first two as
+# a merge to main does, with
 # deploy/ship.sh, and each rollback as .github/workflows/rollback.yml does, with deploy/rollback.sh. Each proof prints
 # a line; the first that fails ends it.
 set -euo pipefail
@@ -115,6 +117,10 @@ variant() {  # a commit after this one whose file $2 is what stdin gives, on the
 }
 commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
 RELEASE=$CODE/releases/$commit
+invented=$(find "$DATA/runs" -mindepth 2 -maxdepth 2 -type d | wc -l)    # made with no records of their answers
+counts() {
+  echo "$1 rebuilt, $2 the same, $invented cannot be built, 0 kept for a stored change, 0 being read, 0 failed"
+}
 
 # The server as main's deploy/machine.sh set it up, and this commit deployed over it as the merge will deploy it.
 ready
@@ -128,6 +134,8 @@ ready
 restart "the deploy over main's"
 ok "this commit deployed over the server as main's deploy/machine.sh set it up answers, $gap s without an answer," \
   "and main's version is the one before"
+grep -qx "$(counts 0 0)" "$JAR/deploy" || { cat "$JAR/deploy"; fail "the deploy did not say its rebuild's counts"; }
+ok "it built none of the $invented invented runs again, as none holds the records of its answers, and said so"
 installed=$("$RELEASE/.venv/bin/python" -I -m pip list --format=freeze --disable-pip-version-check |
   grep -v '^pip==' | tr 'A-Z_' 'a-z-' | sort)
 locked=$(grep -oE '^[A-Za-z0-9_.-]+==[^ ]+' "$RELEASE/requirements.txt" | tr 'A-Z_' 'a-z-' | sort)
@@ -295,7 +303,9 @@ restart "the rollback from GitHub"
   fail "the reading runs on other code than it started with: $(tr '\0' ' ' < "/proc/$reading/cmdline")"
 ok "a rollback from GitHub puts main's version back, which answers, $gap s without an answer, while a reading goes" \
   "on on the code it started with"
-[ "$(cat "$JAR/back")" = "rollback.sh: ${main##*/} runs on the server, and $commit is the version before." ] ||
+[ "$(cat "$JAR/back")" = "rollback.sh: ${main##*/} runs on the server, and $commit is the version before.
+rollback.sh: stored results: not rebuilt, or the rebuild said no counts; the machine's journal says why: sudo \
+journalctl -u estim-rebuild" ] ||
   fail "the rollback from GitHub said other than its own line: $(cat "$JAR/back")"
 journalctl --sync
 journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat |
@@ -333,7 +343,8 @@ ok "a deploy from GitHub of this commit after the rollback waits for apt's locks
   "answer, and the sessions stay"
 grep -qx "Done: https://localhost serves $commit." "$JAR/journal" ||
   fail "the machine's journal does not end the deploy"
-[ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server." ] ||
+[ "$(cat "$JAR/deploy")" = "ship.sh: $commit runs on the server.
+ship.sh: stored results: $(counts 0 2)" ] ||
   fail "the deploy from GitHub said more than its own line: $(cat "$JAR/deploy")"
 settings=$(stat -c '%U %a' /etc/estim/deploy)
 [ "$settings" = "root 600" ] || fail "/etc/estim/deploy, which root runs as shell, is $settings"
@@ -387,7 +398,8 @@ again to go forward to $commit: Actions, rollback, Run workflow." ] ||
   fail "after the rollback to a version that does not answer, current and previous are $(links)"
 github rollback.sh > "$JAR/back" 2>&1 || { cat "$JAR/back"; fail "the rollback run again did not go forward"; }
 ready
-[ "$(cat "$JAR/back")" = "rollback.sh: $commit runs on the server, and $fails is the version before." ] ||
+[ "$(cat "$JAR/back")" = "rollback.sh: $commit runs on the server, and $fails is the version before.
+rollback.sh: stored results: $(counts 0 2)" ] ||
   fail "the rollback run again said other than its own line: $(cat "$JAR/back")"
 [ "$(web -b "$JAR/session" "$URL/api/me" | json 'd["email"]')" = "$EMAIL" ] || fail "the server is not back"
 ln -sfn "$main" "$CODE/previous"
@@ -417,7 +429,12 @@ was" "$JAR/journal" || { tail -20 "$JAR/journal"; fail "the machine's journal do
 ok "a deploy whose lock has one package's hash changed is red before the server stops: it answered throughout"
 
 # A commit after this one, as the next merge brings it: the version before becomes this commit's, and the rest goes.
-next=$(variant next README.md < "$HERE/../README.md")
+# Its check builds each result otherwise, as a merged fix does, so it builds the two uploads' results again.
+next=$({ cat "$HERE/../pipeline/check.py"; printf '%s\n' "" "_build = build" "" "" "def build(*args):" \
+  "    bundle, checked, guided = _build(*args)" "    bundle[\"meta\"][\"name\"] = \"rehearsal: built otherwise\"" \
+  "    return bundle, checked, guided"; } | variant next pipeline/check.py)
+first=$(find "$DATA/runs/rehearsal-1" -mindepth 1 -maxdepth 1 -type d)
+cp "$first/bundle.json" "$JAR/bundle"
 main_at "$next"
 watch
 github ship.sh > "$JAR/deploy" 2>&1 ||
@@ -432,6 +449,31 @@ left="$(ls -A "$CODE" | tr '\n' ' ')/ $(ls -A "$CODE/releases" | tr '\n' ' ')"
 [ ! -e /root/.cache/ms-playwright ] || fail "the browser the old layout's ./setup downloaded is still there"
 ok "a deploy of a commit after this one, $gap s without an answer, keeps this one as the version before and deletes" \
   "the other folders of code"
+[ "$(sed -n 2p "$JAR/deploy")" = "ship.sh: stored results: $(counts 2 0)" ] ||
+  { cat "$JAR/deploy"; journalctl -u estim-rebuild --no-pager -n 20; fail "the next deploy rebuilt otherwise"; }
+name=$(web -b "$JAR/session" "$URL/api/projects/rehearsal-1" | json 'd["meta"]["name"]')
+[ "$name" = "rehearsal: built otherwise" ] || fail "the result the app gets is not the next commit's build: $name"
+replaced=$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*')
+cmp -s "$replaced/bundle.json" "$JAR/bundle" || fail "the result the rebuild replaced is not kept byte for byte"
+[ "$(cat /run/estim-rebuilt)" = "$(counts 2 0)" ] ||
+  { cat /run/estim-rebuilt; fail "/run/estim-rebuilt holds more than the rebuild's line of counts"; }
+journalctl --sync
+journalctl -u estim-rebuild --no-pager --output=cat | grep -q "^rehearsal-1/[^:]*: rebuilt: " ||
+  fail "what the rebuild did to each run is not in journalctl -u estim-rebuild, where the deploy's log points"
+ok "its check builds the uploads' results otherwise, so it built them again from their records while the server" \
+  "answered, and kept the files it replaced; the deploy's log says the counts alone, the unit's journal each run"
+
+watch
+github rollback.sh > "$JAR/back" 2>&1 || { cat "$JAR/back"; fail "the rollback from the next commit failed"; }
+unanswered
+ready
+[ "$(links)" = "$RELEASE $CODE/releases/$next" ] || fail "after the rollback from the next commit, they are $(links)"
+restart "the rollback from the next commit"
+[ "$(cat "$JAR/back")" = "rollback.sh: $commit runs on the server, and $next is the version before.
+rollback.sh: stored results: $(counts 2 0)" ] || { cat "$JAR/back"; fail "the rollback said other than its two lines"; }
+cmp -s "$first/bundle.json" "$JAR/bundle" || fail "the rollback did not build the upload's result back as it was"
+[ "$(find "$first" -mindepth 1 -maxdepth 1 -name 'replaced-*' | wc -l)" = 2 ] || fail "a replaced result was not kept"
+ok "a rollback from it builds the results back, byte for byte, $gap s without an answer, and keeps what it replaced"
 
 for i in $(seq 20); do
   status=$(post /api/login -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 203.0.113.$i" \

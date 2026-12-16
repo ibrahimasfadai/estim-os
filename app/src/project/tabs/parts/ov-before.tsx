@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { LV } from '../../../ui/level'
-import { assumedTitle, origin, unknownPosts, unknownText } from '../../../lib/truth'
+import { assumedPosts, assumedTitle, origin, unknownPosts, unknownText } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { Arrow, Chev, H3, fmtQ, useGoTab } from './ov-shared'
 
@@ -11,8 +11,8 @@ import { Arrow, Chev, H3, fmtQ, useGoTab } from './ov-shared'
 export function BeforeCard() {
   const { b, calc, sel } = useProject()
   const go = useGoTab()
-  const rows = useMemo(() => b.posts
-    .filter((p) => !p.outside && p.unit !== '%' && calc.posts[p.nr]?.inTotal && calc.posts[p.nr]?.lvl === 'A' && calc.posts[p.nr].h > 0)
+  const rows = useMemo(() => assumedPosts(b, calc).map((nr) => b.posts.find((p) => p.nr === nr)!)
+    .filter((p) => p.unit !== '%')
     .sort((a, c) => calc.posts[c.nr].h - calc.posts[a.nr].h)
     .slice(0, 4), [b, calc])
   const unknown = unknownPosts(b, calc)

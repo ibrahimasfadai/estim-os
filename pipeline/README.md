@@ -20,7 +20,8 @@ refuse other flags. A request carries the answers of the steps it takes, so each
 asked again too. A finished run with unchanged code makes no model request and writes the
 same `bundle.json`. A record that no step uses any more also moves aside, so the result is built from every record in
 `calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo intake and ask every step again.
-The old records move to `calls-<time>/`.
+The old records move to `calls-<time>/`. `deploy/rebuild.py` builds a finished run's result again with this code from
+its intake and records, and asks nothing, also when a step's request differs from its record (README, Deploy).
 
 Three flags work on a stored run:
 
@@ -220,6 +221,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `calls/<nn>-<step>.json` | one model request: step, model, the model version that answered, thinking level, seconds, token usage, finish reason, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
+| `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |
 | `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
 
 ## Reasons
@@ -230,7 +232,7 @@ An app tells the estimator why in its own words from `reason`, never from the En
 | --- | --- |
 | an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open, or as a file of a zip it does not unpack) |
 | a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
-| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `incomplete` (an answer is cut off or no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
+| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason or is no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags), `missing` (a PDF is no longer at the path `intake.json` holds) |
 
 A run that `failed` stopped on an error in the code and has no `reason`.

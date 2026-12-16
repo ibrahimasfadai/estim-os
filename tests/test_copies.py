@@ -53,3 +53,10 @@ def test_two_plans_with_the_same_legend_are_two_pages(tmp_path):
 def test_a_single_sheet_that_is_a_bundled_sheet_is_a_copy_of_that_sheet(tmp_path):
     found = copies(tmp_path, {"A Ritningar.pdf": [PLAN_1, PLAN_3], "B Plan 3.pdf": [PLAN_3]})
     assert found == {"D1 p1": None, "D1 p2": None, "D2 p1": "D1 p2"}
+
+
+def test_a_file_after_a_byte_for_byte_copy_of_another_is_still_read(tmp_path):
+    """The copy itself has no pages of its own; the file after it is read as any other."""
+    found = copies(tmp_path, {"A Ritningar.pdf": [PLAN_1, PLAN_3], "B Ritningar kopia.pdf": [PLAN_1, PLAN_3],
+                              "C Plan 3.pdf": [PLAN_3]})
+    assert found == {"D1 p1": None, "D1 p2": None, "D2 p1": "D1 p2"}

@@ -148,6 +148,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
         save(run / "run.json", meta)
     if a.fresh and (run / "calls").is_dir():
         shutil.move(run / "calls", aside(run))
+    if a.fresh:
+        shutil.rmtree(run / "intake", ignore_errors=True)     # what a cut intake kept of each file is read again
     did_intake = a.fresh or not (run / "intake.json").is_file()
     if did_intake:
         with step_events(run, "intake"):

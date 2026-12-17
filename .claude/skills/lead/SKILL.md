@@ -1,12 +1,12 @@
 ---
 name: lead
-description: The loop of a lead, the session that takes one goal of the user from their words to a result seen working. For "/lead [<n>]" or "Lead issue #<n>".
+description: The loop of a lead, the session that takes one issue from the user's words to a result seen working. For "/lead [<n>]" or "Lead issue #<n>".
 disable-model-invocation: true
 ---
 ## Start
 - Before any other work, if this thread's title does not start with `Lead #<n>:`, rename it with `t3_thread_update` to
   `Lead #<n>: <issue title>`, the milestone prefix left out. Then link the issue to the thread with `link_issue`. With
-  no issue number in the first message, the goal is in the user's words. Do both once step 2 has opened its issue.
+  no issue number in the first message, the work is in the user's words. Do both once step 2 has opened its issue.
 - A first message that names a plan file or a restatement comes from a handover. Read it and the issue, and check what
   is merged and open with `gh pr list --state all --search "<n> in:body"`. Answer each message from the user that it
   names, and go on from the next step.
@@ -25,8 +25,8 @@ disable-model-invocation: true
    - Cut words, never the evidence or the reason.
 3. **Plan, approved once.**
    - `EnterPlanMode`, write the plan file, `ExitPlanMode`. No subagents run in plan mode.
-   - The plan names the proof of the goal and of each unit.
-   - After approval, ask the user only about money, deleting data, a production deploy, or changing the goal. Ask with
+   - The plan names the proof of the issue and of each unit.
+   - After approval, ask the user only about money, deleting data, a production deploy, or changing the issue. Ask with
      `AskUserQuestion`.
 4. **Build.**
    - One worker per independent unit, through `delegate_task` in its own worktree from `origin/main`.
@@ -39,9 +39,9 @@ disable-model-invocation: true
    - Merge a pull request when its check is green, each review comment is answered, and the unit's proof has been seen.
      Tick a done line with the pull request's number once its proof has been seen.
 6. **Close.**
-   - Close the issue only when the goal holds on the real thing and every done line is ticked. Stop each worker still
+   - Close the issue only when its proof holds on the real thing and every done line is ticked. Stop each worker still
      running, close the issue's open pull requests, and settle this thread with `t3_thread_organize`.
-   - Moving part of the goal to a new issue, rewriting a done line or removing one needs the user's yes.
+   - Moving part of the issue to a new one, rewriting a done line or removing one needs the user's yes.
    - The closing message says what an estimator can now do, the proof, and the pull request links. It ends with one
      line naming the check that would have caught the fault earlier.
 
@@ -58,6 +58,6 @@ disable-model-invocation: true
 - Tell the user in one line who took over, with its link, and settle this thread with `t3_thread_organize`.
 
 ## The user and GitHub
-The user hears from the session three times: the restatement at the start, a decision that is theirs, and the goal
+The user hears from the session three times: the restatement at the start, a decision that is theirs, and the issue
 proven or handed over. On GitHub the session writes only issues in the template's sections and ticks on their done
 lines. No status or log goes there.

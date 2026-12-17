@@ -1,6 +1,6 @@
 ---
 name: Issue
-about: One piece of work, with its goal and what is true when it is done
+about: One piece of work, with its problem, its proof and what is true when it is done
 ---
 <!--
 Title: <PREFIX>: <the work in plain technical words>
@@ -12,9 +12,17 @@ Title: <PREFIX>: <the work in plain technical words>
 Example: OPS: Auto-deploy merges to dev, manual GitHub releases to prod
 -->
 
-## Goal
+## Problem
 
-<!-- One paragraph: what changes for an estimator, and why. -->
+<!-- What was seen, where, the numbers and the user's words. -->
+
+## How we got here
+
+<!-- The decisions with their reasons, what was tried and why it missed, and links to the issues and pull requests. -->
+
+## Proof
+
+<!-- The check that shows the problem is solved. Decide it before building. -->
 
 ## Done
 

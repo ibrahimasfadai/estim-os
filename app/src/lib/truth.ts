@@ -30,8 +30,6 @@ export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.incl
 
 export function shown(live: boolean) {
   return {
-    /** The customer's brand in the sidebar; with the backend there is no customer firm, the brand is Estim. */
-    firm: !live,
     search: !live,
     /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
     connectors: !live,

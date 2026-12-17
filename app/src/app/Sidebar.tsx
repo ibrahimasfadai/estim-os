@@ -11,7 +11,7 @@ import { useBundles } from './data'
 import { projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
-import { SHOW, homePath, screenShown } from '../lib/truth'
+import { homePath, screenShown } from '../lib/truth'
 import { logOut, useMe } from './me'
 import { toast } from '../export/download'
 
@@ -50,12 +50,10 @@ export default function Sidebar() {
       <div style={{ display: 'flex', flexDirection: full ? 'row' : 'column', alignItems: 'center', gap: full ? 0 : 12, justifyContent: full ? 'space-between' : 'center', padding: '4px 4px 16px', flex: 'none' }}>
         {full ? (
           <button className="b" onClick={() => nav(homePath())} aria-label="Till startsidan" style={{ flex: 1, minWidth: 0, padding: '2px 6px', textAlign: 'left' }}>
-            {SHOW.firm
-              ? <img src="/brand/stadium-el.png" alt="Stadium EL" width={120} height={17} style={{ display: 'block', width: 120, height: 'auto' }} />
-              : <EstimWordmark height={22} />}
+            <EstimWordmark height={22} />
           </button>
         ) : (
-          <button className="b" onClick={() => nav(homePath())} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 500, flex: 'none' }}>{SHOW.firm ? 'SE' : <EstimIcon size={20} />}</button>
+          <button className="b" onClick={() => nav(homePath())} aria-label="Till startsidan" style={{ width: 32, height: 32, borderRadius: 9, background: '#F3F2EF', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><EstimIcon size={20} /></button>
         )}
         <button className="ib" onClick={() => setUi({ sidebarCollapsed: !collapsed })} aria-label={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'} title={full ? 'Fäll ihop sidomenyn' : 'Fäll ut sidomenyn'}
           style={{ width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>

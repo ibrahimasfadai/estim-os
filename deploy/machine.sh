@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turns a fresh Ubuntu 24.04 LTS machine into the estim-os server, and moves a running one to another commit (README,
-# Deploy). Run as root. deploy/golive.sh runs it on the Google machines, deploy/ship.sh on each merge to main, and the
+# Deploy). Run as root. deploy/golive.sh runs it on the Google machines, deploy/ship.sh on each deploy started by hand, and the
 # rehearsal on the check's runner:
 #
 #   deploy/machine.sh <host> <commit> <repository> <bucket> <AI gateway url> <its token's secret>

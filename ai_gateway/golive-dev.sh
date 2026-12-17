@@ -7,7 +7,7 @@
 # The development AI gateway runs the image the production one runs, as the same identity, with every setting of the
 # production one, its limits among them, but three: its own caller's token and page key, made here and never shown, and
 # its own counts, the Firestore database ai-gateway-dev. So each refuses the other's token, and what one counts never
-# fills the other's limit. Then it lets the deploy by merge (.github/workflows/ai-gateway-deploy.yml) deploy it. Last
+# fills the other's limit. Then it lets the deploy from GitHub (.github/workflows/ai-gateway-deploy.yml) deploy it. Last
 # it gives GitHub its address and caller's token, the Actions variable AI_GATEWAY_URL and secret AI_GATEWAY_TOKEN, the
 # token through a pipe: /discuss asks with them, and tools/dev-gateway.sh brings them to a developer's machine.
 set -euo pipefail
@@ -55,7 +55,7 @@ else
     --timeout=1800 --concurrency=40 --max-instances=3 --memory=2Gi "${IN[@]}"
 fi
 
-echo "3/4 The deploy by merge: $DEPLOYER may deploy $NAME."
+echo "3/4 The deploy from GitHub: $DEPLOYER may deploy $NAME."
 gcloud run services add-iam-policy-binding "$NAME" --member="serviceAccount:$DEPLOYER" --role=roles/run.developer \
   "${IN[@]}" >/dev/null
 URL=$(gcloud run services describe "$NAME" --format='value(status.url)' "${IN[@]}")

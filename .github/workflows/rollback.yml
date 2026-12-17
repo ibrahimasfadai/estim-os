@@ -1,7 +1,7 @@
 name: rollback
 # The version that ran before the last deploy runs again (README, Deploy), started by hand on main: deploy/rollback.sh
 # runs sudo estim-rollback on the machine as the deploy account, which reaches it as deploy.yml does, so nobody signs
-# in to Google or to the machine for it. Run again, it goes forward, and the next merge deploys over it. The log is
+# in to Google or to the machine for it. Run again, it goes forward, and the next deploy goes over it. The log is
 # public: the project, the zone and the account are Actions secrets, and rollback.sh shows nothing that Google or the
 # machine says but which commits run.
 on: workflow_dispatch

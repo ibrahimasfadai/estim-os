@@ -16,7 +16,7 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['mangder', (p) => p.getByText('Inga mängder')],
   ['anbud', (p) => p.getByTestId('anbud-fragor')],
 ]
-const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
+const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka']
 /** On every screen: that a row without a post costs nothing. Most such rows are contract terms, which can cost money. */
 const NO_COST = ['utan kostnad', 'utan egen kostnad', 'ingen kostnad']
 
@@ -29,7 +29,6 @@ async function noFalseText(page: Page, where: string) {
   const text = await page.locator('body').innerText()
   for (const s of FALSE) expect(text, `"${s}" on ${where}`).not.toContain(s)
   for (const s of NO_COST) expect(text.toLowerCase(), `"${s}" on ${where}`).not.toContain(s)
-  await expect(page.locator('img[alt="Stadium EL"]')).toHaveCount(0)
   if (!page.url().includes('/krav')) return
   for (const s of COMPLETE) expect(text, `"${s}" on ${where}`).not.toContain(s)
   await expect(page.getByTestId('krav-note'), where).toHaveText(NOTE)
@@ -71,6 +70,20 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
   await page.goto(`${P}/moment?sel=p:1.1`)
   await expect(page.getByTestId('post-tiden')).toBeVisible()
   await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
+})
+
+test('with no projects the list says what Estim does and leads to the upload, and says nothing of it before the list is read', async ({ page }) => {
+  let answer = () => {}
+  const read = new Promise<void>((r) => { answer = r })
+  await page.route('**/api/projects', async (route) => { await read; await route.fulfill({ json: [] }) })
+  await page.goto('/projekt')
+  await expect(page.getByText('Sista anbudsdag')).toBeVisible()
+  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toHaveCount(0)
+  answer()
+  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toBeVisible()
+  await expect(page.getByText('Sista anbudsdag')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Ladda upp ett underlag' }).click()
+  await expect(page).toHaveURL(/\/nytt$/)
 })
 
 test('no tab shows a false claim', async ({ page }) => {

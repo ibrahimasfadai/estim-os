@@ -36,6 +36,8 @@ export function shown(live: boolean) {
     saveStatus: live,
     /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
     formHead: !live,
+    /** Översikt's card on how to read a result. It names the marks of a quantity that only a pipeline result carries. */
+    howTo: live,
   }
 }
 export const SHOW = shown(LIVE)

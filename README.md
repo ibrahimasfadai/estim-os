@@ -73,7 +73,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | --- | --- | --- |
 | `projects/<slug>/tender/` | you, or an upload to `api/serve.py` (`--projects`) | `pipeline/run.py` |
 | `projects/<slug>/estimate/` (the firm's offer) | you | no code: the answer key in `eval/keys/` is made from it |
-| `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json` | you | `eval/scorecard.py` |
+| `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json`, `eval/false_flags.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
 | `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
@@ -442,8 +442,8 @@ pull request's commit on a machine that has nothing yet, as `deploy/golive.sh` d
 `eval/scorecard.py` prints one table over the latest finished run of each test tender. A run is finished when its
 result was built from the records now in its `calls/`. A run whose step was asked again with `--only`, or whose record
 was changed by hand, is not judged until it is continued. `eval/label.py` labels no such run. The test tenders, the
-baseline, the known misses and the answer keys are data, so they live in `$ESTIM_DATA/eval/` and not in this
-repository. Only `eval/` reads them.
+baseline, the known misses, the known false flags and the answer keys are data, so they live in `$ESTIM_DATA/eval/`
+and not in this repository. Only `eval/` reads them.
 
 For each tender it prints how many E-nummer the documents print, and how many of them no product of the result
 carries, with those numbers under the table. An E-nummer is a number of seven digits after an E-nr or E-nummer label.
@@ -466,6 +466,10 @@ result: they are left out of every count. Matching rows with posts takes judgeme
 Claude Code session twice and stores both answers for the run, with a hash of the rows and posts it sent; the
 scorecard counts a row as lacking only when both say so. `eval/label.py <slug>` asks only when the stored answers are
 missing or made for other rows or posts.
+
+For each known false flag, a contradiction that the tender does not contain, the scorecard says whether a flag of kind
+`motstrid` in the result quotes each of its places. `--check` fails when more are held than in the baseline, and when
+one names a tender that the test tenders do not list.
 
 For each known hold, a place where today's results do what an estimator relies on and no other check sees, it counts the
 cases the result holds, per kind: a range that a post of a count shows marked A, a contradiction flag that names a post

@@ -83,9 +83,9 @@ def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
     return run
 
 
-def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, holds=None, key=None,
-              labels=None, unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", index=None,
-              change=None, edit=None):
+def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, false_flags=None,
+              holds=None, key=None, labels=None, unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(),
+              qty="Plan 2, källare", index=None, change=None, edit=None):
     """The scorecard's output on make_run's run, which change, when given, is called with first."""
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
                    labels=index, edit=edit)
@@ -94,7 +94,8 @@ def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses
     bundle = json.loads((run / "bundle.json").read_text())
     if key is not None and labels is not None:   # as eval/label.py writes them for this key and run
         labels = {"sent_sha256": to_label(key, bundle)[2], "trials": labels}
-    for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "holds.json", holds),
+    for path, value in ((tmp / "eval" / "misses.json", misses), (tmp / "eval" / "false_flags.json", false_flags),
+                        (tmp / "eval" / "holds.json", holds),
                         (tmp / "eval" / "keys" / "brf-test.json", key),
                         (tmp / "eval" / "labels" / "brf-test" / f"{run.name}.json", labels)):
         if value is not None:
@@ -185,11 +186,12 @@ def fails(out) -> list:
     return [x for x in out.stdout.splitlines() if x.startswith("FAIL")]
 
 
-@pytest.mark.parametrize("name", ["misses", "holds"])
+@pytest.mark.parametrize("name", ["misses", "false_flags", "holds"])
 def test_known_cases_of_a_tender_no_job_lists_fail_and_name_it(tmp_path, name):
-    count = {"known misses silent": 0, **dict.fromkeys(HELD, 0)}
+    count = {"known misses silent": 0, "known false flags held": 0, **dict.fromkeys(HELD, 0)}
     cases = [{**miss(id=i), "slug": "kv-test", "kind": "range"} for i in "ab"]
-    out = scorecard(tmp_path, {"brf-test": {**BASE, **count}}, "--check", **{"misses": [], "holds": [], name: cases})
+    out = scorecard(tmp_path, {"brf-test": {**BASE, **count}}, "--check",
+                    **{"misses": [], "false_flags": [], "holds": [], name: cases})
     assert out.returncode == 1
     assert fails(out) == [f"FAIL kv-test: {tmp_path / 'eval' / f'{name}.json'} holds 2 cases of it, but "
                           f"{tmp_path / 'jobs.json'} does not list it, so they are never judged. Add it to "
@@ -436,6 +438,46 @@ def test_a_silent_known_miss_more_than_the_baseline_fails(tmp_path):
                     misses=[miss((1, "Skyltning sker"))])
     assert out.returncode == 1
     assert "FAIL brf-test: known misses silent 1, baseline 0." in out.stdout
+
+
+# ---- known false flags ----
+
+FALSE = {"id": "f1", "slug": "brf-test", "what": "", "where": [{"file": NAME, "p": 1, "q": "sex laddboxar"},
+                                                               {"file": NAME, "p": 1, "q": "Skyltning sker"}]}
+
+
+@pytest.mark.parametrize(("kind", "quotes", "held"), [
+    pytest.param("motstrid", ["montera sex laddboxar", "Skyltning sker enligt"], "1", id="both sides"),
+    pytest.param("motstrid", ["montera sex laddboxar"], "0", id="one side"),
+    pytest.param("motstrid", ["montera sex laddboxar", "Lastbalansering ingår"], "0", id="one side and another line"),
+    pytest.param("saknas", ["montera sex laddboxar", "Skyltning sker enligt"], "0", id="another kind"),
+])
+def test_a_known_false_flag_is_held_by_a_contradiction_that_quotes_both_its_sides(tmp_path, kind, quotes, held):
+    out = scorecard(tmp_path, {}, false_flags=[FALSE, {**FALSE, "slug": "kv-test"}], edit=flagged(kind, *quotes))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert (cell(out, "known false flags"), cell(out, "known false flags held")) == ("1", held)
+
+
+def test_a_known_false_flag_without_a_place_is_never_held(tmp_path):
+    out = scorecard(tmp_path, {}, false_flags=[{**FALSE, "where": []}],
+                    edit=flagged("motstrid", "montera sex laddboxar", "Skyltning sker enligt"))
+    assert (cell(out, "known false flags"), cell(out, "known false flags held")) == ("1", "0")
+
+
+def test_a_known_false_flag_held_more_than_the_baseline_fails_and_is_named(tmp_path):
+    edit = flagged("motstrid", "montera sex laddboxar", "Skyltning sker enligt")
+    base = {**BASE, "flags": 1, "parts": digests(result(edit=edit)[0]), "known false flags held": 0}
+    out = scorecard(tmp_path, {"brf-test": base}, "--check", false_flags=[FALSE], edit=edit)
+    assert out.returncode == 1
+    assert "FAIL brf-test: known false flags held 1, baseline 0." in out.stdout
+    assert "brf-test: the result holds the known false flags f1" in out.stdout
+
+
+def test_a_known_false_flag_whose_place_the_run_does_not_print_names_its_file(tmp_path):
+    wrong = {**FALSE, "where": [{"file": NAME, "p": 2, "q": "sex laddboxar"}]}
+    out = scorecard(tmp_path, {}, false_flags=[wrong])
+    assert out.returncode == 1
+    assert f"f1 in {tmp_path / 'eval' / 'false_flags.json'}: run " in out.stderr
 
 
 # ---- known holds ----

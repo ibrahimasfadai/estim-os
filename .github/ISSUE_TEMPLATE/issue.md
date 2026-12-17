@@ -5,7 +5,7 @@ about: One piece of work, with its problem, its proof and what is true when it i
 <!--
 Title: <PREFIX>: <the work in plain technical words>
 
-- The prefix is the issue's milestone: MVP, OPS, DRAW or TOOLS. Leave out the prefix when the issue has no milestone.
+- The prefix is the issue's milestone: MVP, OPS, DRAW, TOOLS or READ. Leave it out when the issue has no milestone.
 - Name the work in 60 characters or fewer. Say what is true at the end under Done, not in the title.
 - Add no running number. The issue's own number is its id.
 

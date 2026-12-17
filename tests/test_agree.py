@@ -131,21 +131,26 @@ def test_an_answer_without_every_row_is_asked_again(tmp_path):
     assert cells(out.stdout)["in one reading only"] == "1 (7.1 %)"
 
 
-def test_the_main_contractors_kind_is_another_partys(tmp_path):
-    one = [row("Huvudentreprenören gräver", "huvudentreprenör", 2), row("Montera sex laddboxar", "huvudentreprenör", 0)]
-    two = [row("Beställaren gräver", "annans", 2), row("Montera 6 laddboxar", "arbete", 0)]
+def test_the_main_contractors_kind_has_the_status_check_gives_it(tmp_path):
+    """check.py shows the main contractor's kind as info, like a condition: against another party's or work it counts as
+    a change, against a condition it does not."""
+    one = [row("Huvudentreprenören gräver", "huvudentreprenör", 2), row("Montera sex laddboxar", "huvudentreprenör", 0),
+           row("Följa AMA EL", "huvudentreprenör", 3)]
+    two = [row("Beställaren gräver", "annans", 2), row("Montera 6 laddboxar", "arbete", 0),
+           row("Arbeta enligt AMA EL", "villkor", 3)]
     (tmp_path / "eval").mkdir(parents=True)
     (tmp_path / "eval" / "jobs.json").write_text(json.dumps([{"slug": "brf-test"}]))
     store(tmp_path, "runs/brf-test/20260101-000000", one)
     store(tmp_path, "runs/brf-test/20260101-000001", two)
-    texts = {"A1": one[0]["text"], "A2": one[1]["text"], "B1": two[0]["text"], "B2": two[1]["text"]}
+    texts = {f"A{n}": r["text"] for n, r in enumerate(one, 1)} | {f"B{n}": r["text"] for n, r in enumerate(two, 1)}
     answer = [{"id": a, "match": [b], "text": [texts[b]], "whole": True, "reason": "Samma sak."}
-              for a, b in [("A1", "B1"), ("A2", "B2"), ("B1", "A1"), ("B2", "A2")]]
+              for a, b in [("A1", "B1"), ("A2", "B2"), ("A3", "B3"), ("B1", "A1"), ("B2", "A2"), ("B3", "A3")]]
     got = agree(tmp_path, [printed(answer)])
     assert got.returncode == 0, got.stdout + got.stderr
     rows = cells(got.stdout)
-    assert rows["same row, quoted alike"] == "2 (50.0 %)"     # the main contractor's against another party's
-    assert rows["another party in one"] == "2 (50.0 %)"       # the main contractor's against work
+    assert rows["another party in one"] == "2 (33.3 %)"                # against another party's
+    assert rows["priced in one, info in the other"] == "2 (33.3 %)"    # against work
+    assert rows["same row, quoted alike"] == "2 (33.3 %)"              # against a condition
 
 
 def test_with_runs_the_answers_of_that_folder_count_alone_to_the_request_last_asked(tmp_path):

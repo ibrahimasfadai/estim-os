@@ -55,8 +55,8 @@ SCHEMA = {"type": "object", "required": ["rows"], "additionalProperties": False,
 
 
 def status(cat) -> str:
-    """Priced, another party's than the electrician's (annans or the main contractor's), or info."""
-    return "priced" if cat in PRICED else "party" if cat in ("annans", "huvudentreprenör") else "info"
+    """The status pipeline/check.py gives the kind: priced, another party's (ej), or info, the main contractor's too."""
+    return "priced" if cat in PRICED else "party" if cat == "annans" else "info"
 
 
 def readings(slug: str, root: Path | None = None) -> list[dict]:

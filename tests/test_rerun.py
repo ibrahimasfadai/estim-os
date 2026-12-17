@@ -245,56 +245,6 @@ def test_every_page_is_summarised_by_a_request_of_a_bounded_number_of_pages(worl
     assert len(world["sent"]) == sent
 
 
-FLAGS = [{"id": "F1", "kind": "motstrid", "title": "Antal laddboxar", "desc": "", "posts": ["1.1"],
-          "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"},
-                   {"d": "D2", "p": 1, "q": "Laddbox 11 kW"}]},
-         {"id": "F2", "kind": "motstrid", "title": "Lastbalansering mot skyltning", "desc": "", "posts": [],
-          "refs": [{"d": "D1", "p": 1, "q": "ska även installera lastbalansering"},
-                   {"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}]},
-         {"id": "F3", "kind": "motstrid", "title": "Effekt mot garanti", "desc": "", "posts": [],
-          "refs": [{"d": "D2", "p": 1, "q": "Laddbox 11 kW, 3-fas"},
-                   {"d": "D1", "p": 1, "q": "Garantitiden är fem år."}]},
-         {"id": "F4", "kind": "saknas", "title": "Ritning saknas", "desc": "", "posts": [],
-          "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}]}]
-CHECKS = [{"nr": 1, "same": True, "differ": True, "about": [{"ref": 0, "q": "14 st"}, {"ref": 1, "q": "11 kW"}]},
-          {"nr": 2, "same": False, "differ": False,
-           "about": [{"ref": 0, "q": "installera lastbalansering"}, {"ref": 1, "q": "Laddplatserna skyltas"}]},
-          {"nr": 3, "same": False, "differ": True, "about": [{"ref": 0, "q": "22 kW"}, {"ref": 1, "q": "fem år"}]}]
-
-
-def test_each_contradiction_is_checked_on_its_quotes_alone_and_one_that_fails_becomes_a_note(world, monkeypatch,
-                                                                                               capsys):
-    """After the flags, a request given only the contradictions among them, numbered, with their titles and quotes,
-    and no instructions, result format or tender, asks whether each one's quotes speak of the same thing and disagree.
-    A contradiction the check says speaks of two things becomes a note when the words it gives from each quote are in
-    that quote; one whose words are not there stays a contradiction, and other flags are not sent. A rerun asks
-    nothing, and a changed wording of the check asks it alone."""
-    monkeypatch.setitem(ANSWERS, "review-a", ("nyckeln: flags", {"flags": FLAGS}))
-    monkeypatch.setitem(ANSWERS, "motstrid", ('{"checks": [...]}', {"checks": CHECKS}))
-    first = run.main(world["args"])
-    sent = [step for step, _, _ in world["sent"]]
-    assert len(sent) == 10 and sent.index("motstrid") > sent.index("review-a")
-    record = json.loads(next((first / "calls").glob("*-motstrid.json")).read_text())
-    parts = record["request"]["contents"][0]["parts"]
-    assert len(parts) == 2 and parts[1]["text"] == read.CHECK[1] and parts[0]["text"].startswith("FLAGGOR\n")
-    assert json.loads(parts[0]["text"].removeprefix("FLAGGOR\n")) == [
-        {"nr": n, "title": f["title"], "desc": "", "refs": f["refs"]} for n, f in enumerate(FLAGS[:3], 1)]
-    assert scorecard.repeats(record) == set()
-    b = json.loads((first / "bundle.json").read_text())
-    assert [(f["id"], f["kind"]) for f in b["flags"]] == [("F1", "motstrid"), ("F2", "notering"), ("F3", "motstrid"),
-                                                          ("F4", "saknas")]
-    world["sent"].clear()
-    run.main([*world["args"], "--run-id", first.name])
-    assert world["sent"] == []
-    monkeypatch.setattr(read, "CHECK", (read.CHECK[0], read.CHECK[1] + " Var noggrann."))
-    capsys.readouterr()
-    run.main([*world["args"], "--run-id", first.name, "--plan"])
-    assert [line.split(" from character ")[0] for line in capsys.readouterr().out.splitlines()[2:]] == [
-        "motstrid: asked, the closing instruction"]
-    run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == ["motstrid"]
-
-
 def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):
     """After the list, a request of its own, given the numbered list, asks for every contract term that is not yet a row
     of it, also one the tender addresses to the main contractor, quoted by the whole sentence that states it. A term the

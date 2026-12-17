@@ -109,7 +109,6 @@ const KIND: Record<string, Kind> = {
   frame: same('Lägger upp kalkylens poster', 'Lade upp kalkylens poster'),
   posts: { now: (k) => `Skriver posterna i avsnitt ${k}`, done: (k) => `Skrev posterna i avsnitt ${k}`, group: 'posts' },
   'review-a': { ...same('Letar efter saknade handlingar och motsägelser', 'Letade efter saknade handlingar och motsägelser'), group: 'last' },
-  motstrid: { ...same('Prövar motsägelserna', 'Prövade motsägelserna'), group: 'last' },
   'review-b': { ...same('Går igenom checklistan och produkterna', 'Gick igenom checklistan och produkterna'), group: 'last' },
   form: { ...same('Läser anbudsformuläret', 'Läste anbudsformuläret'), group: 'last' },
   docs: { now: (n, all) => `Sammanfattar sidorna${all > 1 ? `, del ${n}` : ''}`, done: (n, all) => `Sammanfattade sidorna${all > 1 ? `, del ${n}` : ''}`, group: 'last' },

@@ -10,7 +10,8 @@ kind.
 
 false_flags.json, the known false flags: [{"id", "slug", "what", "where": [{"file", "p", "q"}]}], each a contradiction
 that the tender does not contain, with the places its two sides quote. The result holds one when the checked quotes of
-one of its flags of kind motstrid cover a line of each place.
+one of its flags of kind motstrid cover a line of each place. With --check, "known false flags held" fails above its
+baseline.
 
 holds.json, the known holds, in the shape of misses.json: each a place in a tender where today's results do what an
 estimator relies on and no other check sees. Its kind names what of the result holds it, as HOLDS gives it: a post of
@@ -85,11 +86,10 @@ or a record was changed by hand, is not judged.
 
 --check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading. It
 also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above its
-baseline: "quotes dropped", "known misses silent", "known false flags held", and for a job with a key "offer rows
-missing", "offer counts off" and "offer counts above a guide count". A count of known holds held, "known holds: <kind>",
-fails below its baseline, on a run built from other records a range case only when it is shown firm. The numbers in
-SIZES fail when they move either way.
-They are what an estimator sees of the result at a glance: the hours, the hours of posts marked A and of posts
+baseline: "quotes dropped", "known misses silent", and for a job with a key "offer rows missing", "offer counts off" and
+"offer counts above a guide count". A count of known holds held, "known holds: <kind>", fails below its baseline, on a
+run built from other records a range case only when it is shown firm. The numbers in SIZES fail when they move either
+way. They are what an estimator sees of the result at a glance: the hours, the hours of posts marked A and of posts
 marked R, the posts, the flags, the entries of the list and its contract terms, the checklist, the products and the rows
 of the counts table. The baseline's "calls" are the records its numbers were built from, as report.json lists them. A
 run built from the same records gives the same result, so there each number in SIZES must equal its baseline, and so
@@ -233,10 +233,8 @@ def repeats(record: dict) -> set:
     """(field, value) of each value of the record's answer that equals an example value of that field, or of the field
     whose object holds it, in the result format its request sent, and that the tender text its request sent does not
     print whole, case and runs of white space aside, a number with a decimal point or a decimal comma: a value nothing
-    but the format gives. A request that sent no format, as the check of contradictions, has none."""
+    but the format gives."""
     parts = record["request"]["contents"][0]["parts"]
-    if FORMAT not in (parts[0].get("text") or ""):
-        return set()
     found, tender, out = examples(parts[0]["text"].split(FORMAT, 1)[1]), plain(parts[1]["text"]), set()
 
     def walk(value, key: str, holder: str):

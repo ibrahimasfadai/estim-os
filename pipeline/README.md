@@ -129,13 +129,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    `krav` names the entries the post takes, so the parallel section requests cannot both write the same work. It also
    writes `aside`, `{id, why}` for each entry of work or material that no post takes. Then the posts of each section in
    parallel, each post as the outline names it, then two review requests in parallel (flags; checklist and products),
-   and after the flags a request given nothing but their contradictions (kind `motstrid`) and those flags' quotes
-   (`motstrid`): for each it says whether the quotes speak of the same thing and whether they disagree, with the words
-   of each quote it compares. Check makes a note of a contradiction that fails, when those words are in its quotes. On
-   the test tenders, 3 of 38 contradictions set two quotes about different things against each other, and a flags
-   request told to test each one turned real conflicts into notes too. Beside the reviews a request given the tender
-   alone for the fields of the tender form: each with its heading, its label and a quote of the label, its kind
-   (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
+   and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
+   and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
    itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
    alone for the documents (`docs`) and a summary of each page, each request for at most 100 pages, so that no answer
    grows with the tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached
@@ -217,7 +212,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
-| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `motstrid`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons) |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons) |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |

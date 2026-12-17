@@ -183,7 +183,7 @@ also after a runner such as `tools/as-agent.sh` and inside `bash -c` or `eval`. 
 each finding with its line, when:
 
 - an issue's body or a comment on an issue breaks a rule of `tools/plain_text.py`. That is a check of form, which does
-  not judge whether a text is true. A comment that starts with `**Handover` is not held to it yet.
+  not judge whether a text is true.
 - the guard `$ESTIM_DATA/reviews/tools/github_text_guard.py` finds a private value in any text, or is missing. It holds
   the private values, so it stays out of the repository.
 - it cannot find the text. Give the text as a file, `--body-file <file>` or `-F body=@<file>`. Write the file's path

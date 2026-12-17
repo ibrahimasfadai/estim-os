@@ -106,7 +106,7 @@ describe('requirements', () => {
     expect(kravOpen(krav('info'), true)).toBe(false)
   })
   test('a condition or another kind no post has to take never lacks a line, whatever its status', () => {
-    for (const cat of ['villkor', 'annans', 'produktdata', 'ritningsnot']) {
+    for (const cat of ['villkor', 'huvudentreprenör', 'annans', 'produktdata', 'ritningsnot']) {
       for (const status of ['kalkyl', 'fraga', 'info', 'ej'] as const) {
         const k = { ...krav(status, []), cat }
         expect(needsLine(k)).toBe(false)

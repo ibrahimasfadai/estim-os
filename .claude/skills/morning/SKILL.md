@@ -40,5 +40,5 @@ the issue's body. With one next issue, add the option "Start nothing". With none
 
 On the user's answer, check that the issue is still open and has no unsettled `Lead #<n>:` thread. Then start one
 session with `t3_thread_launch`: title `Lead #<n>: <issue title>`, a new worktree from `origin/main`, and the first
-message `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow it.` Give its link in one line. Without an
-answer, start nothing.
+message `Lead issue #<n>. Read .claude/skills/lead/SKILL.md and follow it. You may ask the user with the question
+tool.` Give its link in one line. Without an answer, start nothing.

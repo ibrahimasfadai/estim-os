@@ -13,9 +13,11 @@ on:
     paths: ["ai_gateway/**"]
   workflow_dispatch:
 
-# One deploy at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting.
+# One deploy of a kind at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting.
+# A merge and a start by hand wait in groups of their own: a merge's run reaches the development AI gateway alone, so
+# in one group it could take the place of a waiting start by hand and production would never get the code.
 concurrency:
-  group: ai-gateway-deploy-${{ github.ref }}
+  group: ai-gateway-deploy-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:

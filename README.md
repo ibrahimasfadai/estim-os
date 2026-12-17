@@ -305,11 +305,11 @@ goes on to its end on the code it started with. Every version reads the same dat
 it as it is, so the version before reads what the newer one wrote. A commit that changes how the data is kept, a table
 of `estim.db` or a file of a run, says whether the version before still reads it; where it does not, going back needs
 the data as it was too: `estim.db` from the backup the deploy made before it stopped the server (below), the runs from
-the disk's snapshot, and what changed since is lost. The next merge deploys over a rollback as over any other version.
+the disk's snapshot, and what changed since is lost. The next deploy goes over a rollback as over any other version.
 
 Each time a version starts and answers, by a deploy or by a rollback, the code it runs builds each finished result on
 the server again from the intake and the answers its run holds, while the server answers: `deploy/rebuild.py`, as the
-unit `estim-rebuild` with the server's limits. So a merged fix in `pipeline/check.py` reaches the results already
+unit `estim-rebuild` with the server's limits. So a deployed fix in `pipeline/check.py` reaches the results already
 stored; a fix that needs a new answer or a new intake does not. It asks the model nothing, also when a step's request
 differs from its record. A result built the same is not written. One built otherwise is put in place a file at a time,
 each in one rename, `bundle.json` last, and each file it replaces is kept in the run's `replaced-<time>/`. A result

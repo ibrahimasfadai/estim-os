@@ -266,6 +266,8 @@ def test_a_merge_puts_its_commit_on_the_development_ai_gateway_and_leaves_the_pr
     assert run.stdout == f"deploy.sh: {commit} answers on ai-gateway-dev.\n" and run.stderr == ""
     assert [c[2] for c in made if c[:2] == ["run", "deploy"]] == ["ai-gateway-dev"]
     assert ask(google, "/version") == before != (200, commit)
+    # A merge's run waiting could else take the place of a waiting start by hand, and production would get nothing.
+    assert "  group: ai-gateway-deploy-${{ github.ref }}-${{ github.event_name }}\n" in FLOW.read_text()
 
 
 def test_a_start_by_hand_puts_main_on_both_ai_gateways_from_one_image_with_every_setting_as_it_was(clone, google,

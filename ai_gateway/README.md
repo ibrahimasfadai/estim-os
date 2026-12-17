@@ -258,7 +258,8 @@ A merge to `main` that changes `ai_gateway/` puts that code on the development A
 production one: `.github/workflows/ai-gateway-deploy.yml` checks out `main`'s newest commit and runs
 `ai_gateway/deploy.sh ai-gateway-dev` as the account `ai-gateway-deploy@<project>`. Started by hand (Actions,
 **ai-gateway-deploy**, **Run workflow** on `main`), it runs `ai_gateway/deploy.sh ai-gateway ai-gateway-dev`, which puts
-`main` on the production AI gateway and then on the development one. One runs at a time.
+`main` on the production AI gateway and then on the development one. One of each kind runs at a time: a merge's run
+never takes the place of a waiting start by hand.
 
 `deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, with `build.sh`: the files as
 the commit has them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact

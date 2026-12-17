@@ -7,7 +7,7 @@ the tokens and the key, the log-in's settings changed in one step and never twic
 estim-golive's grants sit, which run of GitHub's becomes which account, the outside check, and which server takes the
 commit, is held by real runs against tests/standin_gcloud.py, a project in a file; gcloud itself, with no account,
 checks the words of every call those runs make. .github/workflows/golive.yml's step runs golive.sh that way
-too, and shows nothing private. deploy/ship.sh, which .github/workflows/deploy.yml runs on a merge to
+too, and shows nothing private. deploy/ship.sh, which .github/workflows/deploy.yml runs when started by hand on
 main, runs here against a gcloud that says what the real one says and more. deploy/machine.sh, which makes the server
 on the machine, is rehearsed in .github/workflows/rehearse.yml, through deploy/ship.sh too; what no rehearsal can see
 is held in its text here."""

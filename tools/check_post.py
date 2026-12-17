@@ -6,8 +6,7 @@ Code runs it before each shell command and each T3 tool that posts, see .claude/
 on stdin.
 
 It finds each text the call sends to GitHub and refuses the call, with exit 2 and each finding on stderr, when
-  - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue; a comment whose first line
-    starts with **Handover is not held to it yet;
+  - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue;
   - the guard $ESTIM_DATA/reviews/tools/github_text_guard.py finds a private value in any text, or is missing;
   - it cannot find the text: the text comes from stdin, the shell would change it, or its file is missing or named
     by another part of the command.
@@ -33,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plain_text import check
 
 GUARD = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser() / "reviews/tools/github_text_guard.py"
-Kind = Literal["guard", "issue", "comment"]    # the checks on a text: the guard alone, or the writing check too
+Kind = Literal["guard", "issue"]    # the checks on a text: the guard alone, or the writing check too
 
 TEXT = {"--title": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "file", "-F": "file"}
 CLOSE = {"--comment": "body", "-c": "body"}
@@ -41,8 +40,8 @@ MERGE = {"--subject": "title", "-t": "title", "--body": "body", "-b": "body", "-
 # (group, verb) of gh: the kind of its body, the flags that give a text, and whether it posts nothing without one
 POSTS: dict[tuple[str, str], tuple[Kind, dict[str, str], bool]] = {
     ("issue", "create"): ("issue", TEXT, True), ("issue", "edit"): ("issue", TEXT, False),
-    ("issue", "comment"): ("comment", TEXT, True), ("issue", "close"): ("comment", CLOSE, False),
-    ("issue", "reopen"): ("comment", CLOSE, False),
+    ("issue", "comment"): ("issue", TEXT, True), ("issue", "close"): ("issue", CLOSE, False),
+    ("issue", "reopen"): ("issue", CLOSE, False),
     ("pr", "create"): ("guard", TEXT, True), ("pr", "edit"): ("guard", TEXT, False),
     ("pr", "comment"): ("guard", TEXT, True), ("pr", "review"): ("guard", TEXT, False),
     ("pr", "close"): ("guard", CLOSE, False), ("pr", "reopen"): ("guard", CLOSE, False),
@@ -52,7 +51,7 @@ API_VALUES = {"-X", "--method", "-H", "--header", "-q", "--jq", "-t", "--templat
               "--cache"}
 FIELDS = {"-f": False, "--raw-field": False, "-F": True, "--field": True}    # True: a value @<file> reads the file
 TOOLS: dict[str, dict[str, Kind]] = {    # the T3 tools that post, and the kind of each key that holds a text
-    "mcp__t3-code__comment_on_issue": {"body": "comment"},
+    "mcp__t3-code__comment_on_issue": {"body": "issue"},
     "mcp__t3-code__create_issue": {"title": "guard", "body": "issue"},
     "mcp__t3-code__pull_request_create": {"title": "guard", "body": "guard"},
     "mcp__t3-code__pull_request_update": {"title": "guard", "body": "guard"},
@@ -265,11 +264,7 @@ def endpoint_kind(endpoint: str) -> Kind:
     if "issues" not in parts:
         return "guard"
     rest = parts[parts.index("issues") + 1:]
-    if not rest:
-        return "issue"
-    if rest[0] == "comments" or rest[1:] == ["comments"]:
-        return "comment"
-    if len(rest) == 1 and rest[0].isdigit():
+    if not rest or rest[0] == "comments" or rest[1:] == ["comments"] or (len(rest) == 1 and rest[0].isdigit()):
         return "issue"
     return "guard"
 
@@ -502,7 +497,7 @@ def findings(texts: list[Text], guard: Path) -> list[str]:
     out = [f"{t.where}: the hook cannot find the text, as {t.why}. {t.fix}" for t in texts if t.text is None]
     found = [t for t in texts if t.text is not None]
     for t in found:
-        if t.text is None or t.kind == "guard" or (t.kind == "comment" and t.text.startswith("**Handover")):
+        if t.text is None or t.kind == "guard":
             continue
         out += [f"{t.where}: line {f.line}: {f.rule} {f.says}" for f in check(t.text)]
     return out + (private(found, guard) if found else [])

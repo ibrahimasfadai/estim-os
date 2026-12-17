@@ -28,9 +28,7 @@ sys.exit(bad)
 """
 BAD = "One part; another part.\n"
 FILES = {"good.md": "The hook checks each post.\n", "bad.md": BAD, "secret.md": f"It runs on {SECRET}.\n",
-         "handover.md": "**Handover** One part; another part.\n", "pr.md": BAD,
-         "later.md": "A first line.\n\n**Handover** One part; another part.\n",
-         "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n"}
+         "pr.md": BAD, "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n"}
 
 
 def bash(command: str) -> dict:
@@ -46,8 +44,6 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash('gh issue comment 5 --body "One; two."'), "--body: line 1: P2"),
     (bash("gh issue create --title T --body-file bad.md"), "P2"),
     (bash("gh issue edit 5 -F bad.md"), "-F bad.md: line 1: P2"),
-    (bash("gh issue edit 5 --body-file handover.md"), "P2"),
-    (bash("gh issue comment 5 --body-file later.md"), "--body-file later.md: line 3: P2"),
     (bash("gh issue edit https://github.com/o/r/issues/3 --body-file=bad.md"), "--body-file bad.md: line 1: P2"),
     (bash("tools/as-agent.sh gh issue comment 5 --body-file bad.md"), "P2"),
     (bash("GH_TOKEN=abc env gh issue comment 5 --body-file bad.md"), "P2"),
@@ -158,7 +154,6 @@ PASSED = [
     bash("gh issue comment 5 --body-file good.md"),
     bash("gh issue comment 5 --body 'It costs $5 and no more.'"),
     bash("tools/as-agent.sh gh issue edit 3 --body-file good.md"),
-    bash("gh issue comment 5 --body-file handover.md"),
     bash("tools/as-agent.sh gh pr create --title 'feat(x): y' --body-file pr.md"),
     bash("gh pr edit 7 --add-label bug"),
     bash("gh pr review 7 --approve"),
@@ -169,7 +164,6 @@ PASSED = [
     bash("gh api repos/o/r/issues/5/comments -F body=@good.md"),
     bash("cat > new.md <<'EOF'\ngh issue comment 5 --body \"One; two.\"\nEOF"),
     tool("comment_on_issue", body="Fine.", key="5"),
-    tool("comment_on_issue", body="**Handover** One; two.", key="5"),
     tool("pull_request_create", title="feat(x): y", body=BAD),
     tool("read_issue", key="5"),
     bash("tools/as-agent.sh git push -q -u origin HEAD 2>&1 | tail -1"),

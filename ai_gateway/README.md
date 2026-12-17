@@ -13,7 +13,7 @@ own token and limits (Two AI gateways).
 | `serve.py` | the service: the model route, the files, the page, the counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
 | `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
-| `golive.sh` | go-live, and the one run that lets a merge deploy the AI gateway |
+| `golive.sh` | go-live, and the one run that lets GitHub deploy the AI gateway |
 | `golive-dev.sh` | makes the development AI gateway beside the production one, see Two AI gateways |
 | `deploy.sh` | puts a commit's code on the live AI gateways, the one way code gets there |
 | `build.sh` | builds the image of a commit's own files of this folder, the one set of build lines |
@@ -188,7 +188,7 @@ GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive-dev.sh
 It makes the Firestore database `ai-gateway-dev`, then the service `ai-gateway-dev` from the production one: its image,
 identity, size and settings, with a caller's token and a page key it makes and never shows, and with Cloud Run's
 invoker check off, as `golive.sh` makes `ai-gateway`. Then it gives `ai-gateway-deploy` Cloud Run Developer on the new
-service, so the deploy by merge deploys it. Last it sets the Actions variable `AI_GATEWAY_URL` and secret
+service, so the deploy from GitHub deploys it. Last it sets the Actions variable `AI_GATEWAY_URL` and secret
 `AI_GATEWAY_TOKEN` to its address and token, the token piped from the service's setting to `gh secret set`, so it is
 never shown: `/discuss` asks with them, and `.github/workflows/dev-gateway.yml` seals them for `tools/dev-gateway.sh`.
 It needs no docker and deploys no code of its clone, so it runs in Cloud Shell and from any commit. Run again, it keeps
@@ -222,7 +222,7 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
    makes the bucket of The files with its rule and its rights. It asks for the limits in US dollars and the keys and
    makes the service with them, on Google's sample container, with Cloud Run's invoker check switched off, since the
    organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It makes and
-   pins the issue. Then it makes the deploy by merge and puts this commit's code on the service (Deploy, below). Its
+   pins the issue. Then it makes the deploy from GitHub and puts this commit's code on the service (Deploy, below). Its
    caller's token reaches the server alone, through `deploy/golive.sh`, and no developer's machine.
 3. Open the printed address on your phone, sign in, add it to the home screen.
 4. Make the development AI gateway with `golive-dev.sh` in Cloud Shell, and give this machine its address and token
@@ -302,7 +302,7 @@ revision before when a new one does not start, so a red deploy leaves the AI gat
 line says the new code was taken and does not answer: then Cloud Run's page of the service, **Revisions**, shows where
 the traffic goes.
 
-The one run that lets a merge deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
+The one run that lets GitHub deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
 as the owner of the repository, after the server's `deploy/golive.sh` has made GitHub's log-in:
 
 ```

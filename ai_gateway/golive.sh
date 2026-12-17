@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Go-live for the AI gateway, and the one run that lets a merge deploy it (ai_gateway/README.md). Run it signed in with
+# Go-live for the AI gateway, and the one run that lets GitHub deploy it (ai_gateway/README.md). Run it signed in with
 # gcloud as an owner of the project and with gh as the owner of the repository, from Cloud Shell or with no agent
 # running. It prints no key or token and can run again: what exists is kept and what is missing is made.
 #
@@ -7,7 +7,7 @@
 # makes the service with them and makes the pinned issue. Its caller's token goes to the server alone, by
 # deploy/golive.sh, and never to a developer's machine, which asks the development AI gateway (README, Commands).
 # On a live AI gateway it asks for the limits in US dollars only while the service holds none, and every other setting
-# and the caller's token stay as they are. Either way it then grants the deploy by merge
+# and the caller's token stay as they are. Either way it then grants the deploy from GitHub
 # (.github/workflows/ai-gateway-deploy.yml) and puts this commit's code on the AI gateway with ai_gateway/deploy.sh, the
 # one way code gets there. Last it takes away the settings of the code before, which counted in kronor.
 set -euo pipefail
@@ -164,7 +164,7 @@ else
     "${in_project[@]}"
 fi
 
-echo "6/7 The deploy by merge: the repository ai-gateway for the AI gateway's images, which keeps the newest 5, and the"
+echo "6/7 The deploy from GitHub: the repository ai-gateway for the AI gateway's images, which keeps the newest 5, and the"
 echo "    account $DEPLOYER, which may deploy the service ai-gateway and nothing else, for a run on main of $REPO."
 gcloud artifacts repositories describe ai-gateway --location="$REGION" "${in_project[@]}" >/dev/null 2>&1 ||
   gcloud artifacts repositories create ai-gateway --repository-format=docker --location="$REGION" "${in_project[@]}"
@@ -196,7 +196,7 @@ if gcloud iam workload-identity-pools providers describe estim-os-main --locatio
   gh variable set AI_GATEWAY_DEPLOY --repo "$REPO" --body on
 else
   echo "    GitHub's log-in to Google is not there yet: deploy/golive.sh makes it. Run this again after that, and the"
-  echo "    deploy by merge starts."
+  echo "    deploy from GitHub starts."
 fi
 
 echo "7/7 This commit's code on the AI gateway: ai_gateway/deploy.sh."

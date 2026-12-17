@@ -1,4 +1,5 @@
-"""ai_gateway/deploy.sh, which .github/workflows/ai-gateway-deploy.yml runs on a merge to main, ai_gateway/golive.sh,
+"""ai_gateway/deploy.sh, which .github/workflows/ai-gateway-deploy.yml runs on a merge to main for the development AI
+gateway and by hand for the production one, ai_gateway/golive.sh,
 the owner's one run that grants it and deploys with it, and ai_gateway/golive-dev.sh, which makes the development AI
 gateway beside the production one and gives GitHub its address and token, run for real against
 tests/standin_gcloud.py: Cloud Run, Firestore's databases, Artifact Registry, docker and gh in a file, where a deploy
@@ -6,7 +7,7 @@ runs the image's own serve.py with the service's settings at the service's addre
 ai_gateway/fake.py. tools/dev-gateway.sh, which brings that address and token to a developer's machine through
 .github/workflows/dev-gateway.yml, runs against the same stand-in, which runs the workflow's step as GitHub would.
 gcloud itself, with no account, checks the words of every call they make. No test here reaches the real Cloud Run: the
-first merge after the owner's run is its proof (ai_gateway/README.md, Deploy)."""
+first deploy from GitHub after the owner's run is its proof (ai_gateway/README.md, Deploy)."""
 import concurrent.futures
 import contextlib
 import json
@@ -241,7 +242,7 @@ def options(words: list[str]) -> dict[str, str]:
 
 @pytest.fixture
 def running(clone, google, cloud) -> str:
-    """The live AI gateways with their settings, production and development, on which a first merge has put the
+    """The live AI gateways with their settings, production and development, on which a first deploy has put the
     clone's commit."""
     (google / "project.json").write_text(json.dumps(project(live(cloud), dev(live(cloud)))))
     first, _ = from_github(clone, google)
@@ -588,8 +589,8 @@ def test_a_developers_machine_takes_no_production_address_or_token_and_keeps_its
     assert token not in run.stdout + run.stderr
 
 
-def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deploys_with_the_same_script(clone, google,
-                                                                                                      cloud):
+def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_from_github_and_deploys_with_the_same_script(
+        clone, google, cloud):
     settings = live(cloud)
     (google / "project.json").write_text(json.dumps(project(settings, repository=False, account=False,
                                                             builder=BUILDER)))
@@ -623,7 +624,7 @@ def test_the_one_run_on_the_live_ai_gateway_grants_the_deploy_by_merge_and_deplo
 def test_the_one_run_from_a_clone_that_is_not_mains_newest_stops_before_it_changes_anything(clone, google, cloud,
                                                                                            clone_is):
     """Cloud Shell keeps an earlier clone. Run from it, golive.sh would grant for and deploy older code over newer, the
-    deploy by merge's among it, and say it was done."""
+    deploy from GitHub's among it, and say it was done."""
     (google / "project.json").write_text(json.dumps(project(live(cloud))))
     before = state(google)
     newest = merge(clone)
@@ -644,7 +645,7 @@ def test_the_one_run_from_a_clone_that_is_not_mains_newest_stops_before_it_chang
                           "checkout main && git pull, then this again\n")
 
 
-def test_without_githubs_log_in_the_one_run_deploys_and_leaves_the_deploy_by_merge_off(clone, google, cloud):
+def test_without_githubs_log_in_the_one_run_deploys_and_leaves_the_deploy_from_github_off(clone, google, cloud):
     (google / "project.json").write_text(json.dumps(project(live(cloud), provider=False)))
     run, made = golive(clone, google)
     assert run.returncode == 0, run.stderr

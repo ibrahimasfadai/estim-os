@@ -28,8 +28,11 @@ starts on the invented runs in `e2e-live/runs`.
 
 Nytt projekt sends a dropped tender folder to `POST /api/projects/<slug>` and opens the project on its wait screen,
 which reads `GET /api/projects/<slug>/runs/<run_id>` each second until the result opens. A project being read or
-stopped is listed by the API, so it is found again after the tab is closed. `src/app/reading.ts` turns the run's
-events and file check into the Swedish the screen says. A result reads the file check it was built with,
+stopped is listed by the API, so it is found again after the tab is closed. While the files go, the wait screen says
+the percent of them sent. The tab's title says how an upload or a reading stands, with the project's name, and how a
+reading ended until its project is open in the tab the estimator looks at; the browser notifies of that end too, if the
+estimator allowed it when the upload began (`src/app/ends.ts`, `e2e-live/ends.spec.ts`). `src/app/reading.ts` turns the
+run's events and file check into the Swedish the screen says. A result reads the file check it was built with,
 `b/<id>/files.json`, and Översikt and Underlag say which files were not read, why and what to do, in the words of the
 wait screen; Underlag also names each file whose drawing pages were read from the picture, with what to ask the client
 for, and each file read from the picture with no text found on any page. Without `VITE_ESTIM_API` nothing is uploaded.

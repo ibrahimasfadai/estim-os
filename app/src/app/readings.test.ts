@@ -7,39 +7,64 @@ import { send, useReadings } from './readings'
 import type { Drop } from './upload'
 
 const real = globalThis.fetch
+const realXhr = globalThis.XMLHttpRequest
 const wait = globalThis.setTimeout
-afterEach(() => { globalThis.fetch = real; globalThis.setTimeout = wait; setSystemTime(); useReadings.setState({ list: [], sending: {} }) })
+afterEach(() => { globalThis.fetch = real; globalThis.XMLHttpRequest = realXhr; globalThis.setTimeout = wait; setSystemTime(); useReadings.setState({ list: [], sending: {} }) })
 
 const drop: Drop = { name: 'Brf Lönnen', files: [{ path: 'Beskrivning.pdf', file: new File(['%PDF'], 'Beskrivning.pdf') }] }
-/** The API answers each upload with the next status, 0 being no answer at all, and each read of the project list with
- * the next list, null being no answer. The slugs the uploads were sent under. */
+const own = { name: drop.name, drop, failed: null, sent: 0 }
+/** The API answers each upload with the next status, 0 being no answer at all, once the browser has told that half its
+ * bytes and then all are sent; and each read of the project list with the next list, null being no answer. The slugs
+ * the uploads were sent under. */
 function api(answers: number[], lists: (Listed[] | null)[] = []): string[] {
   const sent: string[] = []
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    if (init?.method !== 'POST') {
-      const list = lists.shift()
-      if (!list) throw new TypeError('no answer')
-      return Response.json(list)
+  globalThis.fetch = (async () => {
+    const list = lists.shift()
+    if (!list) throw new TypeError('no answer')
+    return Response.json(list)
+  }) as unknown as typeof fetch
+  globalThis.XMLHttpRequest = class {
+    upload: { onprogress?: (e: Partial<ProgressEvent>) => void } = {}
+    onloadend?: () => void
+    status = 0
+    responseText = ''
+    url = ''
+    open(_method: string, url: string) { this.url = url }
+    send() {
+      sent.push(new URL(this.url, 'http://x').pathname.split('/').pop()!)
+      const status = answers.shift() ?? 500
+      queueMicrotask(() => {
+        for (const loaded of [2, 4]) this.upload.onprogress?.({ lengthComputable: true, loaded, total: 4 })
+        this.status = status
+        this.responseText = status ? JSON.stringify(status === 202 ? { run_id: '20261212-180000' } : { error: 'refused' }) : ''
+        this.onloadend?.()
+      })
     }
-    sent.push(new URL(url, 'http://x').pathname.split('/').pop()!)
-    const status = answers.shift() ?? 500
-    if (!status) throw new TypeError('no answer')
-    return new Response(JSON.stringify(status === 202 ? { run_id: '20261212-180000' } : { error: 'refused' }), { status })
-  }) as typeof fetch
+  } as unknown as typeof XMLHttpRequest
   return sent
 }
+
+test('an upload says the whole percent of it sent, from none, as the browser tells it', async () => {
+  api([202])
+  useReadings.setState({ sending: { 'brf-lonnen': { ...own, sent: 100 } } })
+  const told: number[] = []
+  const stop = useReadings.subscribe((s) => { const v = s.sending['brf-lonnen']?.sent; if (v !== undefined && v !== told.at(-1)) told.push(v) })
+  await send('brf-lonnen', () => {})
+  stop()
+  expect({ told, sending: useReadings.getState().sending }).toEqual({ told: [0, 50, 100], sending: {} })
+})
 
 test('an upload refused for anything but a taken name is sent once and stays as files that did not arrive', async () => {
   for (const refused of [413, 400, 500, 0, 502]) {
     const sent = api([refused], [[]])
-    useReadings.setState({ sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+    useReadings.setState({ sending: { 'brf-lonnen': own } })
     const opened: string[] = []
     await send('brf-lonnen', (s) => opened.push(s))
     expect({ refused, sent, opened, failed: useReadings.getState().sending['brf-lonnen']?.failed }).toEqual({ refused, sent: ['brf-lonnen'], opened: [], failed: refused })
   }
   // a taken name is the one refusal passed by: the next slug is opened and read
   const sent = api([409, 202])
-  useReadings.setState({ sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+  useReadings.setState({ sending: { 'brf-lonnen': own } })
   const opened: string[] = []
   await send('brf-lonnen', (s) => opened.push(s))
   expect({ sent, opened, reading: useReadings.getState().list.map((r) => r.id) }).toEqual({ sent: ['brf-lonnen', 'brf-lonnen-2'], opened: ['brf-lonnen-2'], reading: ['brf-lonnen-2'] })
@@ -51,7 +76,7 @@ test('an upload the server did not answer, whose reading it had started, is read
   // list is asked until it is back
   for (const away of [0, 502]) {
     const sent = api([away], [null, [reading]])
-    useReadings.setState({ list: [], sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+    useReadings.setState({ list: [], sending: { 'brf-lonnen': own } })
     const opened: string[] = []
     await send('brf-lonnen', (s) => opened.push(s))
     const { sending, list } = useReadings.getState()
@@ -63,7 +88,7 @@ test('an upload that nothing answered, while the list is not answered either, sa
   // the estimator's own connection is down; a test clock on which each wait passes at once
   globalThis.setTimeout = ((go: () => void, ms = 0) => { setSystemTime(new Date(Date.now() + ms)); return wait(go, 0) }) as typeof setTimeout
   const sent = api([0, 202])
-  useReadings.setState({ sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+  useReadings.setState({ sending: { 'brf-lonnen': own } })
   const t0 = Date.now()
   await send('brf-lonnen', () => {})
   const failed = useReadings.getState().sending['brf-lonnen']?.failed ?? null
@@ -76,7 +101,7 @@ test('an upload that nothing answered, while the list is not answered either, sa
 
 test('an upload whose reading could not start says so, and is sent again under the same name', async () => {
   const sent = api([503, 202])
-  useReadings.setState({ sending: { 'brf-lonnen': { name: drop.name, drop, failed: null } } })
+  useReadings.setState({ sending: { 'brf-lonnen': own } })
   const opened: string[] = []
   await send('brf-lonnen', (s) => opened.push(s))
   const failed = useReadings.getState().sending['brf-lonnen']?.failed ?? null

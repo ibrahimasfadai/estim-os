@@ -6,7 +6,8 @@ import { useStore } from '../state/store'
 import { phaseOf, uploadPhase, type Phase, type RunState } from './reading'
 import { slugFor, type Drop } from './upload'
 
-interface Sending { name: string; drop: Drop; failed: number | null }
+/** An upload of this tab: `sent` is the whole percent of its bytes sent so far. */
+interface Sending { name: string; drop: Drop; failed: number | null; sent: number }
 interface Readings {
   /** The API's list has been read once; until then a project's slug says nothing of whether it is being read. */
   loaded: boolean
@@ -44,7 +45,7 @@ const taken = () => {
  * to be sent again with send(). */
 export function upload(drop: Drop, at: (slug: string) => void): void {
   const slug = slugFor(drop.name, taken())
-  useReadings.setState((s) => ({ sending: { ...s.sending, [slug]: { name: drop.name, drop, failed: null } } }))
+  useReadings.setState((s) => ({ sending: { ...s.sending, [slug]: { name: drop.name, drop, failed: null, sent: 0 } } }))
   at(slug)
   void send(slug, at)
 }
@@ -57,9 +58,14 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
     if (v) sending[s] = v; else delete sending[s]
     return { sending }
   })
-  mark(slug, { ...own, failed: null })
+  const fresh: Sending = { ...own, failed: null, sent: 0 }
+  mark(slug, fresh)
   for (let tries = 0; ; tries++) {
-    const { status, run_id } = await uploadTender(slug, own.name, own.drop.files)
+    const { status, run_id } = await uploadTender(slug, own.name, own.drop.files, (part) => useReadings.setState((r) => {
+      const s = r.sending[slug]
+      const sent = Math.floor(part * 100)
+      return s && s.sent !== sent ? { sending: { ...r.sending, [slug]: { ...s, sent } } } : r
+    }))
     if (status === 202 && run_id) {
       const entry: Unfinished = { id: slug, name: own.name, run_id, addedAt: new Date().toISOString(), removable: true, reading: { running: true, end: null } }
       useReadings.setState((r) => ({ list: [entry, ...r.list.filter((x) => x.id !== slug)] }))
@@ -70,7 +76,7 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
     if (status !== 409 || tries > 20) return mark(slug, { ...own, failed: status })
     const next = slugFor(own.name, new Set([...taken(), slug]))
     mark(slug, null)
-    mark(next, own)
+    mark(next, fresh)
     slug = next
     at(slug)
   }

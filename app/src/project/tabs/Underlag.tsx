@@ -4,7 +4,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Doc, Flag, Krav, Ref } from '../../types/bundle'
 import { useProject } from '../context'
-import { useStore } from '../../state/store'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { postsOnDoc } from '../../viewers/pageIndex'
@@ -21,11 +20,9 @@ const ROW_LIMIT = 14
 
 export default function Underlag() {
   const { b, calc, select, target, sel } = useProject()
-  const setUi = useStore((s) => s.setUi)
-  const ensurePanel = () => { if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
-  const openDoc = (ref: Ref) => { select(null, ref); ensurePanel() }
-  const openFlag = (f: Flag) => { select(`f:${f.id}`, f.refs[0]); ensurePanel() }
-  const openKrav = (k: Krav) => { select(`k:${k.id}`, k.refs[0]); ensurePanel() }
+  const openDoc = (ref: Ref) => select(null, ref)
+  const openFlag = (f: Flag) => select(`f:${f.id}`, f.refs[0])
+  const openKrav = (k: Krav) => select(`k:${k.id}`, k.refs[0])
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
   const rows = useMemo(() => docs.map((d) => {

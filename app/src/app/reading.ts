@@ -85,7 +85,7 @@ export const PHASE: Record<Phase, { title: string; note: string; short: string; 
   refused: { title: 'Underlaget läses inte', note: 'Läsningen kunde inte börja.', short: 'Läses inte', act: null, actText: '' },
 }
 const REFUSED: Record<string, string> = {
-  'answer-key': 'En av filerna är ett av firmans egna anbud. Ladda upp mappen igen utan den filen.',
+  'answer-key': 'En av filerna är ett av firmans egna anbud. Ladda upp underlaget igen utan den filen.',
 }
 const FAILED: Record<string, string> = {
   cut: 'Ett steg i läsningen fick mer att skriva än det rymmer och blev inte klart. Det händer med mycket stora underlag. Det som redan är läst finns kvar, och du kan försöka igen.',

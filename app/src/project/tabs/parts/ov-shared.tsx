@@ -7,6 +7,7 @@ import { fmtNum } from '../../../lib/format'
 import { weeksFor } from '../../../lib/calc'
 import type { CalcResult } from '../../../types/calc'
 import { segOrigin } from '../../../lib/truth'
+import { showPanel } from '../../../state/store'
 
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
  * assumedPosts). */
@@ -21,6 +22,7 @@ export function useGoTab() {
   return (tab: string, sel?: string | null, onlyAssumed = false) => {
     const p = new URLSearchParams(loc.search)
     if (sel !== undefined) { if (sel) p.set('sel', sel); else p.delete('sel') }
+    if (sel) showPanel()
     p.delete('doc'); p.delete('p'); p.delete(ONLY_ASSUMED[0])
     if (onlyAssumed) p.set(...ONLY_ASSUMED)
     const qs = p.toString()

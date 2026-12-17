@@ -15,13 +15,10 @@ import { AnList } from './parts/an-lists'
 
 const GRID = (hours: boolean) => `minmax(0,1fr) ${hours ? '86px ' : ''}228px`
 
-/** Opens the source in the Källpanel, and opens the panel when it is closed. */
 function SrcChip({ r, onClick }: { r: Ref; onClick: () => void }) {
   const { doc } = useProject()
-  const setUi = useStore((s) => s.setUi)
-  const open = () => { onClick(); if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
   return (
-    <button type="button" className="b num" onClick={open} title="Visa i underlaget"
+    <button type="button" className="b num" onClick={onClick} title="Visa i underlaget"
       style={{ display: 'inline-flex', alignItems: 'center', height: 24, fontSize: 12.5, color: 'var(--ink-2)', background: 'var(--chip)', border: '1px solid rgba(79,75,71,.22)', borderRadius: 999, padding: '0 10px', whiteSpace: 'nowrap' }}>
       {refLabel(r, (d) => doc(d)?.short ?? d)}
     </button>

@@ -175,6 +175,39 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(read).toContainText('1kopplade till kalkylen')
 })
 
+test('after its X the Källpanel opens again on a click on a post, a requirement or a source, and not on a fold', async ({ page }) => {
+  const panel = page.getByTestId('kallpanel')
+  const close = async () => {
+    await panel.getByRole('button', { name: 'Dölj källpanelen' }).click()
+    await expect(panel).toHaveCount(0)
+  }
+  await page.goto(`${P}/moment`)
+  await page.getByTestId('post-1.1').click()
+  await close()
+  await page.getByTestId('post-1.1').click()
+  await expect(page).toHaveURL(/sel=s%3A/)
+  await expect(panel).toHaveCount(0)
+  await page.getByTestId('post-1.3').click()
+  await expect(panel.getByTestId('source-quote')).toHaveText('”Lastbalansering ska ingå för samtliga laddplatser”')
+  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]')).toHaveCount(1)
+
+  await close()
+  await page.goto(`${P}/oversikt`)
+  await page.getByTestId('ov-before-1.2').click()
+  await expect(panel).toContainText('Post 1.2')
+
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  await page.getByTestId('krav-K1').click()
+  await close()
+  await page.getByTestId('krav-K2').click()
+  await expect(page).toHaveURL(/sel=k%3AK2/)
+  await expect(panel.getByTestId('source-page')).toBeVisible()
+  await close()
+  await page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3').getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
+  await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+})
+
 test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
   const read = page.getByRole('region', { name: 'Underlaget' })

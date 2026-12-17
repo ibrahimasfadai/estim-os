@@ -14,7 +14,7 @@ import type { Missing, ProjState, Signoff } from './store'
 /** ProjState field -> change kind in the backend's log. Other fields (pl, ex) stay in this browser. */
 export const KINDS = {
   overrides: 'override', settings: 'settings', reviewed: 'reviewed', pageReviewed: 'pageReviewed',
-  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist', missing: 'missing', signoff: 'signoff',
+  accepted: 'accepted', anbud: 'anbud', checklist: 'checklist', missing: 'missing', signoff: 'signoff', notes: 'note',
 } as const
 export type Synced = keyof typeof KINDS
 export const SYNCED = Object.keys(KINDS) as Synced[]

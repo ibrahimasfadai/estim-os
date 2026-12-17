@@ -15,12 +15,16 @@ const B = API ?? ''
  * password. */
 export const SIGNED_OUT = ['/logga-in']
 
-/** fetch for the backend: a 401 takes the person to log in, and back to this page after. */
-export async function api(url: string, init?: RequestInit): Promise<Response> {
-  const r = await fetch(url, init)
-  if (r.status === 401 && !SIGNED_OUT.includes(location.pathname)) {
+/** A 401 from the backend takes the person to log in, and back to this page after. */
+function signIn(status: number) {
+  if (status === 401 && !SIGNED_OUT.includes(location.pathname)) {
     location.assign(`/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
   }
+}
+/** fetch for the backend. */
+export async function api(url: string, init?: RequestInit): Promise<Response> {
+  const r = await fetch(url, init)
+  signIn(r.status)
   return r
 }
 
@@ -42,17 +46,30 @@ export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`)
 
 const runPath = (slug: string, run: string) => `${API}/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
-/** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). The
+/** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). `sent`
+ * is told the part of the bytes sent, from 0 to 1, as it grows; fetch tells none, so XMLHttpRequest sends it. The
  * status, and the run id once its reading has started (202); 409 when the slug is taken. 0 when nothing answered. */
-export async function uploadTender(slug: string, name: string, files: { path: string; file: File }[]): Promise<{ status: number; run_id?: string }> {
+export function uploadTender(slug: string, name: string, files: { path: string; file: File }[], sent: (part: number) => void): Promise<{ status: number; run_id?: string }> {
   const body = new FormData()
   for (const f of files) body.append('file', f.file, f.path)
-  try {
-    const r = await api(`${API}/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`, { method: 'POST', body })
-    return { status: r.status, run_id: r.status === 202 ? ((await r.json()) as { run_id: string }).run_id : undefined }
-  } catch {
-    return { status: 0 }
-  }
+  return new Promise((done) => {
+    const x = new XMLHttpRequest()
+    x.upload.onprogress = (e) => { if (e.lengthComputable && e.total) sent(e.loaded / e.total) }
+    x.onloadend = () => {
+      signIn(x.status)
+      try {
+        done({ status: x.status, run_id: x.status === 202 ? (JSON.parse(x.responseText) as { run_id: string }).run_id : undefined })
+      } catch {
+        done({ status: 0 })
+      }
+    }
+    try {
+      x.open('POST', `${API}/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`)
+      x.send(body)
+    } catch {
+      done({ status: 0 })
+    }
+  })
 }
 export const runStatus = (slug: string, run: string): Promise<RunStatus> => getJson(runPath(slug, run))
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */

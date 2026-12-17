@@ -14,11 +14,18 @@ const now = (page: Page) => page.getByTestId('reading-now')
 /** systemctl stop with KillMode=process, as deploy/machine.sh stops the server: the server's process, not the reading's */
 const stopServer = () => process.kill(Number(readFileSync(join(process.env.ESTIM_LIVE_STATE!, 'api.pid'), 'utf8')), 'SIGTERM')
 
+/** Choose files with a button of Nytt projekt, as the estimator does. */
+async function choose(page: Page, button: string, files: string | string[]) {
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: button }).click()
+  await (await chooser).setFiles(files)
+}
+
 /** Choose the tender folder on Nytt projekt; the project opens within two seconds. Its slug. */
 async function drop(page: Page): Promise<string> {
   await page.goto('/nytt')
   const t0 = Date.now()
-  await page.getByTestId('drop-input').setInputFiles(TENDER)
+  await choose(page, 'Välj mapp', TENDER)
   await expect(page).toHaveURL(/\/p\/brf-lonnen-\d+\/oversikt$/, { timeout: 2_000 })
   await expect(page.getByTestId('reading')).toBeVisible({ timeout: 2_000 - (Date.now() - t0) })
   return /\/p\/([^/]+)\//.exec(page.url())![1]
@@ -110,6 +117,16 @@ test('the wait screen says what each step found as the record grows, and how lon
   await page.screenshot({ path: test.info().outputPath('last-390.png'), fullPage: true, animations: 'disabled' })
   await page.setViewportSize({ width: 1440, height: 900 })
 
+  await standin({ go: true })
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+})
+
+test('files chosen one by one make a new project, which is read to the result', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  await page.goto('/nytt')
+  await choose(page, 'Välj filer eller zip', [join(TENDER, 'Beskrivning.pdf'), join(TENDER, 'Plan garage.dwg')])
+  await expect(page).toHaveURL(/\/p\/nytt-projekt[^/]*\/oversikt$/, { timeout: 2_000 })
+  await expect(page.getByTestId('file-check')).toContainText('2 filer, 2 sidor · 1 läses inte', { timeout: 20_000 })
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
 })

@@ -110,9 +110,9 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # and its second waits in the environment golive, takes what is private only from Actions secrets, and passes
 # deploy/golive-run.sh nothing but the credentials, the run's token, which only reads, the project, the host and whom
 # the outside check mails. The AI gateway's deploy runs on main and by hand only, for a push that changes ai_gateway/,
-# once the repository variable golive.sh sets is on, one at a time, deploys main's newest commit, takes the project
-# only from an Actions secret, and passes ai_gateway/deploy.sh nothing but the two AI gateways' names, the
-# credentials and the project.
+# once the repository variable golive.sh sets is on, one of a kind at a time, deploys main's newest commit, takes the
+# project only from an Actions secret, and passes ai_gateway/deploy.sh nothing but one AI gateway's name, the
+# development one's for a push and the production one's by hand, the credentials and the project.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -173,10 +173,7 @@ jobs:
           { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } >> "$GITHUB_STEP_SUMMARY"
 """, "deploy.yml": """
 name: deploy
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+on: workflow_dispatch
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false
@@ -252,7 +249,7 @@ on:
     paths: ["ai_gateway/**"]
   workflow_dispatch:
 concurrency:
-  group: ai-gateway-deploy-${{ github.ref }}
+  group: ai-gateway-deploy-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
   deploy:
@@ -263,6 +260,8 @@ jobs:
       id-token: write
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
+    env:
+      TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -276,7 +275,7 @@ jobs:
           workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
           service_account: ai-gateway-deploy@${{ secrets.DEPLOY_PROJECT }}.iam.gserviceaccount.com
           export_environment_variables: false
-      - run: ai_gateway/deploy.sh ai-gateway ai-gateway-dev
+      - run: ai_gateway/deploy.sh $TO
         env:
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
@@ -567,9 +566,9 @@ def test_a_notice_takes_the_name_of_each_ai_gateway_the_deploy_puts_code_on():
     flows = ROOT / ".github" / "workflows"
     [taken] = re.findall(r"^      gateway:\n(?:        .*\n)*?        options: \[(.*)\]$",
                          (flows / "ai-gateway-notify.yml").read_text(), re.M)
-    [deployed] = re.findall(r"^\s+- run: ai_gateway/deploy\.sh (.+)$", (flows / "ai-gateway-deploy.yml").read_text(),
-                            re.M)
-    assert taken.split(", ") == deployed.split() == ["ai-gateway", "ai-gateway-dev"]
+    [(merged, by_hand)] = re.findall(r"^\s+TO: \$\{\{ github\.event_name == 'push' && '([^']+)' \|\| '([^']+)' \}\}$",
+                                     (flows / "ai-gateway-deploy.yml").read_text(), re.M)
+    assert taken.split(", ") == [by_hand, merged] == ["ai-gateway", "ai-gateway-dev"]
 
 
 def test_the_rollback_waits_in_the_deploys_own_group_and_so_never_runs_beside_a_deploy():

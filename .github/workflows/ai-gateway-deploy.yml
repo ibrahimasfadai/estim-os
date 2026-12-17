@@ -30,6 +30,8 @@ jobs:
       id-token: write    # GitHub's token for this run, which Google trades for the deploy account's
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
+    env:    # the one AI gateway this run reaches: a merge's the development one, a start by hand's the production one
+      TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
         with:
@@ -46,7 +48,6 @@ jobs:
           export_environment_variables: false    # they would list the project in each later step's log
       - run: ai_gateway/deploy.sh $TO
         env:
-          TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway' }}
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
   tell:

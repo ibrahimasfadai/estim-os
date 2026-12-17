@@ -129,3 +129,42 @@ def test_an_answer_without_every_row_is_asked_again(tmp_path):
     out = agree(tmp_path, [printed(ANSWER[1:]), printed(ANSWER)])
     assert out.returncode == 0, out.stdout + out.stderr
     assert cells(out.stdout)["in one reading only"] == "1 (7.1 %)"
+
+
+def test_the_main_contractors_kind_has_the_status_check_gives_it(tmp_path):
+    """check.py shows the main contractor's kind as info, like a condition: against another party's or work it counts as
+    a change, against a condition it does not."""
+    one = [row("Huvudentreprenören gräver", "huvudentreprenör", 2), row("Montera sex laddboxar", "huvudentreprenör", 0),
+           row("Följa AMA EL", "huvudentreprenör", 3)]
+    two = [row("Beställaren gräver", "annans", 2), row("Montera 6 laddboxar", "arbete", 0),
+           row("Arbeta enligt AMA EL", "villkor", 3)]
+    (tmp_path / "eval").mkdir(parents=True)
+    (tmp_path / "eval" / "jobs.json").write_text(json.dumps([{"slug": "brf-test"}]))
+    store(tmp_path, "runs/brf-test/20260101-000000", one)
+    store(tmp_path, "runs/brf-test/20260101-000001", two)
+    texts = {f"A{n}": r["text"] for n, r in enumerate(one, 1)} | {f"B{n}": r["text"] for n, r in enumerate(two, 1)}
+    answer = [{"id": a, "match": [b], "text": [texts[b]], "whole": True, "reason": "Samma sak."}
+              for a, b in [("A1", "B1"), ("A2", "B2"), ("A3", "B3"), ("B1", "A1"), ("B2", "A2"), ("B3", "A3")]]
+    got = agree(tmp_path, [printed(answer)])
+    assert got.returncode == 0, got.stdout + got.stderr
+    rows = cells(got.stdout)
+    assert rows["another party in one"] == "2 (33.3 %)"                # against another party's
+    assert rows["priced in one, info in the other"] == "2 (33.3 %)"    # against work
+    assert rows["same row, quoted alike"] == "2 (33.3 %)"              # against a condition
+
+
+def test_with_runs_the_answers_of_that_folder_count_alone_to_the_request_last_asked(tmp_path):
+    """A trial keeps its answers outside runs/, each copy with the records of the reading it was copied from: an
+    older request's answers moved aside in the same run folder, asked before."""
+    tender(tmp_path)
+    for n, krav in enumerate([ONE, TWO]):
+        store(tmp_path, f"trial/{n}/brf-test/20250101-00000{n}", krav, request="the new request")
+        aside = tmp_path / "trial" / str(n) / "brf-test" / f"20250101-00000{n}" / "calls-20241201-000000"
+        aside.mkdir()
+        (aside / "01-krav.json").write_text(json.dumps({
+            "model": "m", "started": "20241201-00000" + str(n), "request": {"contents": "an old request"},
+            "answer": json.dumps({"krav": [ONE, TWO][1 - n][:2]}, ensure_ascii=False)}, ensure_ascii=False))
+    mine = agree(tmp_path, [printed(ANSWER)], "--runs", str(tmp_path / "trial"))
+    assert mine.returncode == 0, mine.stdout + mine.stderr
+    assert cells(mine.stdout)["pairs"] == "1"
+    assert cells(mine.stdout)["changes what is priced"] == "5 (35.7 %)"

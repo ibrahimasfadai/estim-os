@@ -13,7 +13,7 @@ own token and limits (Two AI gateways).
 | `serve.py` | the service: the model route, the files, the page, the counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
 | `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
-| `golive.sh` | go-live, and the one run that lets a merge deploy the AI gateway |
+| `golive.sh` | go-live, and the one run that lets GitHub deploy the AI gateway |
 | `golive-dev.sh` | makes the development AI gateway beside the production one, see Two AI gateways |
 | `deploy.sh` | puts a commit's code on the live AI gateways, the one way code gets there |
 | `build.sh` | builds the image of a commit's own files of this folder, the one set of build lines |
@@ -166,18 +166,23 @@ local run.
 ## Two AI gateways
 
 The same image runs as two Cloud Run services: `ai-gateway`, production, which the app on the server asks for an
-estimator's reading, and `ai-gateway-dev`, development, for the work of agents and developers. So development can use
-up its own limit and an estimator's upload is still read. They differ in three settings and nothing else:
+estimator's reading, and `ai-gateway-dev`, development, for the work of agents and developers: a developer's machine,
+which `tools/dev-gateway.sh` gives its address and token (README, Commands), `/discuss`, and the development server
+(README, Deploy), which reads its token from the secret `ai-gateway-dev-token`. So development can use
+up its own limit and an estimator's upload is still read. `GET /name` answers a caller with the AI gateway's token the
+name Cloud Run runs it as, and anyone else 401: `tools/dev-gateway.sh` writes nothing unless it is `ai-gateway-dev`, and
+the server's deploy is red unless it is `ai-gateway` (README, Deploy). They differ in three settings and nothing else:
 `AI_GATEWAY_TOKEN`, so each refuses the other's callers; `PAGE_KEY`; and `FIRESTORE_DATABASE`, `ai-gateway` and
 `ai-gateway-dev`, so each keeps its own counts, pause and notices, and what one spends never fills the other's limit.
 Each holds its own `DAY_LIMIT_USD`, `MONTH_LIMIT_USD` and `DAY_STEP_USD`, changed as under Settings with its own name;
 the development AI gateway starts with the production one's. Both run as the identity `ai-gateway@<project>` and keep
 the files in one bucket, under the sha256 of their bytes, so a file handed to one is there for the other. The code does
-nothing otherwise for either. It only sends its service's name with a notice (The phone), and
-`.github/workflows/ai-gateway-notify.yml` takes `ai-gateway` and `ai-gateway-dev` alone, so a service of another name
-needs its name added there, or its notices are refused.
+nothing otherwise for either. It only sends its service's name with a notice (The phone) and answers it on
+`GET /name`, and `.github/workflows/ai-gateway-notify.yml` takes `ai-gateway` and `ai-gateway-dev` alone, so a service
+of another name needs its name added there, or its notices are refused.
 
-`golive-dev.sh` makes the development AI gateway, once, in Cloud Shell, signed in as an owner of the project:
+`golive-dev.sh` makes the development AI gateway, once, in Cloud Shell, signed in as an owner of the project and with
+gh as an admin of the repository:
 
 ```
 GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive-dev.sh
@@ -185,11 +190,13 @@ GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive-dev.sh
 
 It makes the Firestore database `ai-gateway-dev`, then the service `ai-gateway-dev` from the production one: its image,
 identity, size and settings, with a caller's token and a page key it makes and never shows, and with Cloud Run's
-invoker check off, as `golive.sh` makes `ai-gateway`. Last it gives `ai-gateway-deploy` Cloud Run Developer on the new
-service, so the deploy by merge deploys it. It needs no docker and deploys no code of its clone, so it runs in Cloud
-Shell and from any commit. Run again, it keeps what is there. The development caller's token is the service's setting
-`AI_GATEWAY_TOKEN`, read as `deploy/golive.sh` reads the production one's. Until it has run, a deploy by merge puts
-its code on production and is red for development, with a line that says so.
+invoker check off, as `golive.sh` makes `ai-gateway`. Then it gives `ai-gateway-deploy` Cloud Run Developer on the new
+service, so the deploy from GitHub deploys it. Last it sets the Actions variable `AI_GATEWAY_URL` and secret
+`AI_GATEWAY_TOKEN` to its address and token, the token piped from the service's setting to `gh secret set`, so it is
+never shown: `/discuss` asks with them, and `.github/workflows/dev-gateway.yml` seals them for `tools/dev-gateway.sh`.
+It needs no docker and deploys no code of its clone, so it runs in Cloud Shell and from any commit. Run again, it keeps
+what is there and sets the two again. Until it has run, a merge's deploy changes nothing and is red, with a line
+that says so; a start by hand still deploys production.
 
 ## Run it locally
 
@@ -217,15 +224,18 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
    `ai-gateway@<project>` with a role that holds only `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It
    makes the bucket of The files with its rule and its rights. It asks for the limits in US dollars and the keys and
    makes the service with them, on Google's sample container, with Cloud Run's invoker check switched off, since the
-   organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It writes
-   `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` to `$ESTIM_DATA/.env`, and makes and pins the issue. Then it makes the deploy
-   by merge and puts this commit's code on the service (Deploy, below).
+   organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It makes and
+   pins the issue. Then it makes the deploy from GitHub and puts this commit's code on the service (Deploy, below). Its
+   caller's token reaches the server alone, through `deploy/golive.sh`, and no developer's machine.
 3. Open the printed address on your phone, sign in, add it to the home screen.
-4. Check that a reading stops on the AI gateway's refusal. This also sends today's refusal notice to your phone, so it
-   proves the phone too, and today it is not sent again:
+4. Make the development AI gateway with `golive-dev.sh` in Cloud Shell, and give this machine its address and token
+   with `tools/dev-gateway.sh` (Two AI gateways). Then check on it that a reading stops on the AI gateway's refusal.
+   This checks the development AI gateway only: it runs production's image, and no developer's machine
+   holds production's token. It also sends today's refusal notice to your phone, so it proves the phone too, and today
+   it is not sent again:
 
    ```
-   gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT_USD=0
+   gcloud run services update ai-gateway-dev --region europe-north1 --update-env-vars DAY_LIMIT_USD=0
    .venv/bin/python -I pipeline/run.py <a small tender> <slug>
    ```
 
@@ -247,10 +257,12 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
 
 ## Deploy
 
-A merge to `main` that changes `ai_gateway/` puts that code on both AI gateways by itself:
-`.github/workflows/ai-gateway-deploy.yml` checks out `main`'s newest commit and runs `ai_gateway/deploy.sh ai-gateway
-ai-gateway-dev` as the account `ai-gateway-deploy@<project>`. Started by hand (Actions, **ai-gateway-deploy**, **Run
-workflow** on `main`), it deploys `main` again without a merge. One runs at a time.
+A merge to `main` that changes `ai_gateway/` puts that code on the development AI gateway by itself, and never on the
+production one: `.github/workflows/ai-gateway-deploy.yml` checks out `main`'s newest commit and runs
+`ai_gateway/deploy.sh ai-gateway-dev` as the account `ai-gateway-deploy@<project>`. Started by hand (Actions,
+**ai-gateway-deploy**, **Run workflow** on `main`), it runs `ai_gateway/deploy.sh ai-gateway`, which puts `main` on the
+production AI gateway and leaves the development one. One deploy of each AI gateway runs at a time, and a merge's run
+never takes the place of a waiting start by hand. A red run of a merge is run again from its own page in Actions.
 
 `deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, with `build.sh`: the files as
 the commit has them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact
@@ -293,7 +305,7 @@ revision before when a new one does not start, so a red deploy leaves the AI gat
 line says the new code was taken and does not answer: then Cloud Run's page of the service, **Revisions**, shows where
 the traffic goes.
 
-The one run that lets a merge deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
+The one run that lets GitHub deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
 as the owner of the repository, after the server's `deploy/golive.sh` has made GitHub's log-in:
 
 ```
@@ -307,7 +319,7 @@ be older than this one. `golive.sh` grants for and deploys its clone's commit, s
 anything unless that commit is `main`'s newest on GitHub, and says how to get there. On the live AI gateway `golive.sh`
 asks for the three limits in US dollars while the service holds none of them, and else asks nothing. It makes what is
 missing (an API, the bucket, its rule, a right), sets back the invoker check, adds `FILES_BUCKET` and the limits it
-asked for; the keys, the caller's token and `$ESTIM_DATA/.env` stay as they are. The settings in kronor stay until this
+asked for; the keys and the caller's token stay as they are. The settings in kronor stay until this
 commit's code answers, as the code before reads them, and then go. It takes back Cloud Run Builder on the project from
 the project's Compute Engine default identity, which the deploy from source before `deploy.sh` gave it and which let
 anything that runs as it deploy to every Cloud Run service. It makes the repository `ai-gateway` with a cleanup rule:
@@ -320,11 +332,12 @@ revision of one of the newest 5 can take the traffic back. It makes the account,
 its log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so
 it is not red. Without GitHub's log-in it says so and leaves the variable unset: run it again after `deploy/golive.sh`.
 Last it puts this commit's code on the AI gateway with `deploy.sh`, as the owner. Run again, it changes nothing that is
-right. To see the AI gateway from where the readings run:
+right. To see the AI gateway a developer's machine asks:
 
 ```
 . ~/estim-os-data/.env
 curl -s "$AI_GATEWAY_URL/version"; echo                                                     # the commit it runs
+curl -s -H "Authorization: Bearer $AI_GATEWAY_TOKEN" "$AI_GATEWAY_URL/name"; echo           # ai-gateway-dev
 curl -s -o /dev/null -w '%{http_code}\n' "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"            # 401: no token
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
   "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"                                                 # 404: the bucket answers

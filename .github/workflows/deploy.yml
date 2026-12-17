@@ -1,19 +1,18 @@
 name: deploy
-# A merge to main puts its commit on the server (README, Deploy): deploy/ship.sh runs deploy/machine.sh there as the
-# deploy account. Google gives that account's token only to a run on main of this repository, for a push or a start
-# by hand, by the condition deploy/golive.sh sets on its provider. Started by hand for main, it deploys main again
-# without a new merge. The log is public: the project, the zone and the account are Actions secrets, and ship.sh shows nothing
-# that Google or the machine says. main takes a commit only through a pull request whose check passed, so the check is
-# not run again here. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes
-# it; GitHub's own notice of a red run goes only to whoever merged, and only as their settings say.
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+# Started by hand on main, it puts on the live server the commit main was at when it was started (README, Deploy):
+# deploy/ship.sh runs deploy/machine.sh there as the deploy account. No merge starts it, so the live server changes
+# only when someone starts this. The checkout names no ref, on purpose: when a merge lands after the start, the run
+# is red and changes nothing, so the live server never takes a commit that was not on main at the start. Google gives that account's token only to a run on main of this repository, by the condition
+# deploy/golive.sh sets on its provider. The log is public: the project, the zone and the account are Actions secrets,
+# and ship.sh shows nothing that Google or the machine says. main takes a commit only through a pull request whose
+# check passed, so the check is not run again here. A red deploy opens an issue that mentions the owner, so the GitHub
+# app on the owner's phone pushes it; GitHub's own notice of a red run goes only to whoever started it, and only as
+# their settings say.
+on: workflow_dispatch
 
 # One deploy at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting. A start
-# by hand on another branch waits in a group of its own, so it never takes the place of main's. rollback.yml waits in
-# this group too.
+# on another branch waits in a group of its own, so it never takes the place of main's. rollback.yml waits in this
+# group too.
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false

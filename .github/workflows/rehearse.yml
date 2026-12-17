@@ -1,6 +1,6 @@
 name: rehearse
 # Each pull request makes the server on a fresh Ubuntu machine, the runner, as main's deploy/machine.sh makes the live
-# one, then deploys its own commit over that as the merge will, and proves it through https://localhost
+# one, then deploys its own commit over that as a deploy of main will, and proves it through https://localhost
 # (deploy/rehearse.sh): the server rests on more than deploy/, on api/, the reader, requirements.txt and the app's
 # build. A second runner installs the commit on a machine that has nothing yet, as deploy/golive.sh does on a new one;
 # machine.sh fails there unless the server answers. No Google: Caddy's own certificate, the invented runs, the

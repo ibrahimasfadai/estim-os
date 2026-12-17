@@ -65,9 +65,9 @@ URL = "https://ai-gateway.test/generate/gemini-4-neon"
 TOKEN = "gateway-token-from-env-file"
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS, which is also the sha256 of the request
 # its record holds, so a stored reading asks nothing again. Changing what a request asks changes its hash here. They
-# changed on 16 Dec 2026, when the answer limit went from 65,536 to 131,072 tokens: each step of a reading stored
-# before that is asked again.
-WIRE = {"krav": "f759e51ff18c466d77be00c1097ba94cc60308a6ee073f7254c7d88575072d0f",
+# changed when the answer limit went from 65,536 to 131,072 tokens: each step of a reading stored before that is asked
+# again.
+WIRE = {"krav": "5024380ce82fff9ac7f4c49386d66285037c0b292c04f98d36bc37ebd9a86ebe",
         "villkor": "701d99718008a3b82aa6d9d23d346babb60293ea481fff9c7f35f5daebf98697",
         "frame": "6ffdb5d6aae8b666c623ea0683dce66db5d37ee990ca8659584a88b29acd962a",
         "posts": "61104fa1a5c558788c4ea866c68217e299bf9fcdf325444fe0c8b3cb0b06c50d",

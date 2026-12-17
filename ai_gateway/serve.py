@@ -17,7 +17,8 @@ each request as a Cloud Storage reference. The bucket deletes each file 7 days a
 
 A request of any other shape than the one pipeline/read.py sends is refused with 400 before anything is held, counted
 or asked. Callers hold AI_GATEWAY_TOKEN, checked before a body is read. The page at / shows the counts to the owner, who
-signs in with PAGE_KEY. /version answers anyone the commit the image was built of, so a deploy sees its code answer."""
+signs in with PAGE_KEY. /version answers anyone the commit the image was built of, so a deploy sees its code answer.
+/name answers a caller with its token the service's name, so a caller sees which AI gateway takes its token."""
 import hashlib
 import hmac
 import html
@@ -304,7 +305,7 @@ class Gateway:
         self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
                        "workflows/ai-gateway-notify.yml/dispatches")
         self.github_token = env["GITHUB_TOKEN"]
-        self.name = env.get("K_SERVICE") or "ai-gateway"    # Cloud Run's name of the service, which a notice names
+        self.name = env.get("K_SERVICE") or "ai-gateway"    # Cloud Run's name of the service: a notice and /name say it
         self.commit = env.get("AI_GATEWAY_COMMIT", "")    # the image's own, not a setting: ai_gateway/Dockerfile
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
         self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
@@ -557,9 +558,11 @@ class Gateway:
         is read only once its token is checked."""
         h = {k.lower(): v for k, v in headers.items()}
         path = urllib.parse.urlsplit(path).path
-        if path.startswith(("/generate/", "/files/")):
+        if path.startswith(("/generate/", "/files/")) or path == "/name":
             if not hmac.compare_digest(h.get("authorization", "").encode(), f"Bearer {self.caller}".encode()):
                 return text(401, "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token.")
+            if method == "GET" and path == "/name":
+                return text(200, self.name)
             most = ASKED if path.startswith("/generate/") else PIECE
             if (raw := body(most)) is None:
                 return text(413, f"The AI gateway takes at most {most} bytes in one request here.")

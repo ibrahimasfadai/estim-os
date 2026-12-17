@@ -780,6 +780,18 @@ def test_version_answers_anyone_the_commit_of_the_image_and_nothing_else(cloud):
     assert kept(cloud) == {}
 
 
+def test_name_answers_the_callers_token_alone_the_service_cloud_run_runs_it_as(cloud):
+    """The server's deploy and a developer's machine ask it with the token they hold, so a 200 says both that this AI
+    gateway takes the token and which one it is: each refuses the other's token. It asks and counts nothing."""
+    d = serve.Gateway(settings() | {"K_SERVICE": "ai-gateway-dev"}, Clock())
+    asked = d.handle("GET", "/name", {"Authorization": "Bearer caller-token"}, given(b""))
+    assert asked == (200, {"Content-Type": "text/plain; charset=utf-8"}, b"ai-gateway-dev")
+    assert [d.handle("GET", "/name", headers, given(b""))[0]
+            for headers in ({}, {"Authorization": "Bearer other-token"})] == [401, 401]
+    assert d.handle("POST", "/name", {"Authorization": "Bearer caller-token"}, given(b""))[0] == 404
+    assert kept(cloud) == {}
+
+
 def test_the_page_shows_the_counts_and_the_owner_pauses_resumes_and_raises_today_once(cloud):
     """The page shows today and the month in US dollars and the last quarter of an hour by step. Pause refuses requests
     and resume lets them through. Raising today's limit adds one step, once."""

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Go-live for the AI gateway, and the one run that lets a merge deploy it (ai_gateway/README.md). Run it signed in with
+# Go-live for the AI gateway, and the one run that lets GitHub deploy it (ai_gateway/README.md). Run it signed in with
 # gcloud as an owner of the project and with gh as the owner of the repository, from Cloud Shell or with no agent
 # running. It prints no key or token and can run again: what exists is kept and what is missing is made.
 #
 # First go-live, when the service ai-gateway does not exist yet: it asks for the limits in US dollars and the keys,
-# makes the service with them, writes AI_GATEWAY_URL and AI_GATEWAY_TOKEN to $ESTIM_DATA/.env and makes the pinned issue.
+# makes the service with them and makes the pinned issue. Its caller's token goes to the server alone, by
+# deploy/golive.sh, and never to a developer's machine, which asks the development AI gateway (README, Commands).
 # On a live AI gateway it asks for the limits in US dollars only while the service holds none, and every other setting
-# and the caller's token stay as they are. Either way it then grants the deploy by merge
+# and the caller's token stay as they are. Either way it then grants the deploy from GitHub
 # (.github/workflows/ai-gateway-deploy.yml) and puts this commit's code on the AI gateway with ai_gateway/deploy.sh, the
 # one way code gets there. Last it takes away the settings of the code before, which counted in kronor.
 set -euo pipefail
 cd "$(dirname "$0")"
+. ../deploy/known.sh    # known, which each grant below goes through: an account it names may be moments old
 # What it grants and deploys is this clone's commit, so the clone must be main's newest before anything is asked or
 # changed: an earlier clone, as Cloud Shell keeps one, would put older code and rights over newer and say it was done.
 HERE=$(git rev-parse HEAD)
@@ -94,8 +96,8 @@ gcloud iam roles describe aiGatewayModelCaller "${in_project[@]}" >/dev/null 2>&
   gcloud iam roles create aiGatewayModelCaller --title="Calls Vertex AI models" --stage=GA \
     --permissions=aiplatform.endpoints.predict "${in_project[@]}"
 for role in "projects/$PROJECT/roles/aiGatewayModelCaller" roles/datastore.user; do
-  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$role" --condition=None \
-    --quiet >/dev/null
+  known gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$role" \
+    --condition=None --quiet
 done
 # The deploy from source before deploy.sh had Cloud Build deploy as the project's Compute Engine default identity, with
 # this role on the whole project. Nothing builds that way now, so the role is taken back where it was given.
@@ -122,11 +124,11 @@ gcloud storage buckets update "gs://$BUCKET" --lifecycle-file="$RULE" --uniform-
   --public-access-prevention --clear-soft-delete "${in_project[@]}"
 # Vertex AI reads a file a request names in fileData.fileUri as its service agent, which this makes if it is missing.
 gcloud beta services identity create --service=aiplatform.googleapis.com "${in_project[@]}" >/dev/null
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
-  --role=roles/storage.objectUser "${in_project[@]}" >/dev/null
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+known gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" \
+  --role=roles/storage.objectUser "${in_project[@]}"
+known gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
   --member="serviceAccount:service-$NUMBER@gcp-sa-aiplatform.iam.gserviceaccount.com" \
-  --role=roles/storage.objectViewer "${in_project[@]}" >/dev/null
+  --role=roles/storage.objectViewer "${in_project[@]}"
 
 echo "5/7 The service ai-gateway in $REGION with its settings."
 # The organisation refuses a service open to allUsers, so callers reach it with Cloud Run's invoker check switched off;
@@ -146,11 +148,6 @@ if [ -z "$LIVE" ]; then
     --service-account="$SA" --no-invoker-iam-check --env-vars-file="$ENVS" --timeout=1800 --concurrency=40 \
     --max-instances=3 --memory=2Gi "${in_project[@]}"
   URL=$(gcloud run services describe ai-gateway --region="$REGION" --format='value(status.url)' "${in_project[@]}")
-  echo "    The reader's way to the AI gateway: AI_GATEWAY_URL and AI_GATEWAY_TOKEN in $DATA/.env."
-  touch "$DATA/.env"
-  { grep -v -e '^AI_GATEWAY_URL=' -e '^AI_GATEWAY_TOKEN=' "$DATA/.env" || true
-    printf 'AI_GATEWAY_URL=%s\nAI_GATEWAY_TOKEN=%s\n' "$URL" "$AI_GATEWAY_TOKEN"; } > "$DATA/.env.new"
-  mv "$DATA/.env.new" "$DATA/.env"
   echo "    The phone: a pinned issue that the workflow ai-gateway-notify comments on."
   ISSUE=$(gh variable get AI_GATEWAY_ISSUE --repo "$REPO" 2>/dev/null || true)
   if [ -z "$ISSUE" ]; then
@@ -167,7 +164,7 @@ else
     "${in_project[@]}"
 fi
 
-echo "6/7 The deploy by merge: the repository ai-gateway for the AI gateway's images, which keeps the newest 5, and the"
+echo "6/7 The deploy from GitHub: the repository ai-gateway for the AI gateway's images, which keeps the newest 5, and the"
 echo "    account $DEPLOYER, which may deploy the service ai-gateway and nothing else, for a run on main of $REPO."
 gcloud artifacts repositories describe ai-gateway --location="$REGION" "${in_project[@]}" >/dev/null 2>&1 ||
   gcloud artifacts repositories create ai-gateway --repository-format=docker --location="$REGION" "${in_project[@]}"
@@ -182,24 +179,24 @@ gcloud iam service-accounts describe "$DEPLOYER" "${in_project[@]}" >/dev/null 2
     "${in_project[@]}"
 # What a deploy of an image needs, each on its one resource (README, Deploy): the service, the repository of its images,
 # and acting as the identity the service runs as.
-gcloud run services add-iam-policy-binding ai-gateway --region="$REGION" --member="serviceAccount:$DEPLOYER" \
-  --role=roles/run.developer "${in_project[@]}" >/dev/null
-gcloud artifacts repositories add-iam-policy-binding ai-gateway --location="$REGION" \
-  --member="serviceAccount:$DEPLOYER" --role=roles/artifactregistry.writer "${in_project[@]}" >/dev/null
-gcloud iam service-accounts add-iam-policy-binding "$SA" --member="serviceAccount:$DEPLOYER" \
-  --role=roles/iam.serviceAccountUser "${in_project[@]}" >/dev/null
+known gcloud run services add-iam-policy-binding ai-gateway --region="$REGION" \
+  --member="serviceAccount:$DEPLOYER" --role=roles/run.developer "${in_project[@]}"
+known gcloud artifacts repositories add-iam-policy-binding ai-gateway --location="$REGION" \
+  --member="serviceAccount:$DEPLOYER" --role=roles/artifactregistry.writer "${in_project[@]}"
+known gcloud iam service-accounts add-iam-policy-binding "$SA" --member="serviceAccount:$DEPLOYER" \
+  --role=roles/iam.serviceAccountUser "${in_project[@]}"
 # GitHub's log-in to Google is the server's deploy's: the provider estim-os-main, which deploy/golive.sh makes in the
 # pool github with its condition, gives a token only to a push or a start by hand on main of the repository.
 if gcloud iam workload-identity-pools providers describe estim-os-main --location=global \
   --workload-identity-pool=github "${in_project[@]}" >/dev/null 2>&1; then
   POOL=projects/$NUMBER/locations/global/workloadIdentityPools/github
-  gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" \
+  known gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" \
     --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/$REPO_ID" \
-    --role=roles/iam.workloadIdentityUser "${in_project[@]}" >/dev/null
+    --role=roles/iam.workloadIdentityUser "${in_project[@]}"
   gh variable set AI_GATEWAY_DEPLOY --repo "$REPO" --body on
 else
   echo "    GitHub's log-in to Google is not there yet: deploy/golive.sh makes it. Run this again after that, and the"
-  echo "    deploy by merge starts."
+  echo "    deploy from GitHub starts."
 fi
 
 echo "7/7 This commit's code on the AI gateway: ai_gateway/deploy.sh."

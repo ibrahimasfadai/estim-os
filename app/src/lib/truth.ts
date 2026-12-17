@@ -101,6 +101,7 @@ export const KRAV_KIND: Record<string, { label: string; line: boolean }> = {
   arbete: { label: 'Arbete', line: true },
   material: { label: 'Material', line: true },
   villkor: { label: 'Villkor', line: false },
+  huvudentreprenör: { label: 'Huvudentreprenörens åtagande', line: false },
   annans: { label: 'Annans åtagande', line: false },
   produktdata: { label: 'Produktdata', line: false },
   ritningsnot: { label: 'Ritningsnot', line: false },

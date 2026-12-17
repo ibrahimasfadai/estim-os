@@ -26,5 +26,5 @@ Estim reads Swedish electrical tenders and drafts an estimator's calculation bas
 - A worker takes one brief to one pull request. Its last message opens with three plain sentences for a reader new to
   the brief. They give the question in the product's terms, the answer, and what changes for an estimator.
 - An issue follows `.github/ISSUE_TEMPLATE/issue.md`. It keeps the evidence and the reason. Cut words, not facts.
-- The user hears from a session at three moments: it started, a decision is the user's, the goal is proven or handed
+- The user hears from a session at three moments: it started, a decision is the user's, the issue is proven or handed
   over.

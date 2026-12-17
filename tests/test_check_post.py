@@ -2,7 +2,7 @@
 it must refuse and a table it must pass. The table runs main() in this process, so that the faults job sees which test
 reaches which line, and one test runs the command .claude/settings.json gives. The guard is a stand-in that knows one
 made-up private value: the real guard, with the real values, stays outside the repository. The last test runs the
-other hook there, which tells a session after a compaction that a lead hands on."""
+other hook there, which tells a session after a compaction to hand over from the plan file."""
 import io
 import json
 import os
@@ -460,11 +460,12 @@ def test_the_hook_knows_the_agent_by_the_email_tools_as_agent_commits_with():
     assert f'BOT_EMAIL="{check_post.AGENT_EMAIL}"' in (ROOT / "tools/as-agent.sh").read_text()
 
 
-def test_after_a_compaction_the_session_is_told_that_a_lead_hands_on():
+def test_after_a_compaction_the_session_is_told_to_hand_over_from_the_plan_file():
     [entry] = json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["SessionStart"]
     [handler] = entry["hooks"]
     run = subprocess.run(["sh", "-c", handler["command"]], capture_output=True, text=True, check=True)
-    told = ("This session compacted. A session that follows .claude/skills/lead/SKILL.md hands on now, as case two of "
-            "its Handshake. Any other session goes on.\n")
+    told = ("This session compacted. Re-read the issue and the plan file, finish the step under way, then hand over "
+            "from the plan file to a fresh session (.claude/skills/lead/SKILL.md, State and handover). Any other "
+            "session goes on.\n")
     assert (entry["matcher"], run.stdout) == ("compact", told)
-    assert "\n## Handshake\n" in (ROOT / ".claude/skills/lead/SKILL.md").read_text()
+    assert "\n## State and handover\n" in (ROOT / ".claude/skills/lead/SKILL.md").read_text()

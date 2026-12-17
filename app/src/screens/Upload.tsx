@@ -15,6 +15,16 @@ export default function Upload() {
     <div style={{ padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
       <div style={{ width: '100%', maxWidth: 560 }}>
         <DropZone onAccepted={start} />
+        <div style={{ display: 'grid', gap: 10, margin: '20px 4px 0', fontSize: 14, lineHeight: 1.55, color: 'var(--ink-2)' }}>
+          <p style={{ margin: 0 }}>
+            Ladda upp hela förfrågningsunderlaget som du fick det, med ritningarna som PDF. DWG-ritningar och Excel-filer i
+            det gamla .xls-formatet läses inte. Om ett av firmans egna anbud finns med läses inte underlaget.
+          </p>
+          <p style={{ margin: 0 }}>
+            En läsning brukar ta mellan 10 minuter och en timme. När filerna är uppladdade kan du stänga fliken medan
+            underlaget läses.
+          </p>
+        </div>
       </div>
     </div>
   )

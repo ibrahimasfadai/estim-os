@@ -192,8 +192,8 @@ service, so the deploy from GitHub deploys it. Last it sets the Actions variable
 `AI_GATEWAY_TOKEN` to its address and token, the token piped from the service's setting to `gh secret set`, so it is
 never shown: `/discuss` asks with them, and `.github/workflows/dev-gateway.yml` seals them for `tools/dev-gateway.sh`.
 It needs no docker and deploys no code of its clone, so it runs in Cloud Shell and from any commit. Run again, it keeps
-what is there and sets the two again. Until it has run, a deploy that names both puts its code on production and is red for
-development, with a line that says so.
+what is there and sets the two again. Until it has run, a merge's deploy changes nothing and is red, with a line
+that says so; a start by hand still deploys production.
 
 ## Run it locally
 

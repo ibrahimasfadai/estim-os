@@ -3,10 +3,11 @@ name: deploy
 # deploy/ship.sh runs deploy/machine.sh there as the deploy account. No merge starts it, so the live server changes
 # only when someone starts this. The checkout names no ref, on purpose: when a merge lands after the start, the run
 # is red and changes nothing, so the live server never takes a commit that was not on main at the start. Google gives that account's token only to a run on main of this repository, by the condition
-# deploy/golive.sh sets on its provider. The log is public: the project, the zone and the account are Actions secrets, and ship.sh shows nothing
-# that Google or the machine says. main takes a commit only through a pull request whose check passed, so the check is
-# not run again here. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes
-# it; GitHub's own notice of a red run goes only to whoever merged, and only as their settings say.
+# deploy/golive.sh sets on its provider. The log is public: the project, the zone and the account are Actions secrets,
+# and ship.sh shows nothing that Google or the machine says. main takes a commit only through a pull request whose
+# check passed, so the check is not run again here. A red deploy opens an issue that mentions the owner, so the GitHub
+# app on the owner's phone pushes it; GitHub's own notice of a red run goes only to whoever started it, and only as
+# their settings say.
 on: workflow_dispatch
 
 # One deploy at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting. A start

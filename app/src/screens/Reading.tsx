@@ -1,7 +1,7 @@
 // Owner: U1. The wait screen of a project being uploaded or read: the steps that are done stand as a record in the past
 // tense, one line under them says what happens now or how the reading ended, and the file check follows once the files
-// are read in. No percent and no time left. Everything but an upload in progress is read again from the API after a
-// reload.
+// are read in. An upload says the percent of it sent; a reading has no percent and no time left. Everything but an
+// upload in progress is read again from the API after a reload.
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { Ban, Check, ChevronDown, ChevronUp, Copy, FileText, FileX, Image, Pause, Sheet, X } from 'lucide-react'
@@ -59,7 +59,7 @@ export default function Reading({ slug }: { slug: string }) {
   const read = status?.run_id === run && status ? view(status)
     : entry ? view({ run_id: entry.run_id, running: entry.reading.running, files: null, events: entry.reading.end ? [entry.reading.end] : [] })
       : null
-  const v: View | null = sending ? uploadView(sending.drop.files.length, sending.failed)
+  const v: View | null = sending ? uploadView(sending.drop.files.length, sending.failed, sending.sent)
     : read && unstarted && read.phase !== 'reading' ? { ...read, phase: 'failed', title: PHASE.failed.title, note: PHASE.failed.note }
       : read
   if (!v) return null
@@ -119,9 +119,10 @@ export default function Reading({ slug }: { slug: string }) {
   )
 }
 
-function uploadView(files: number, failed: number | null): View {
+/** "Laddar upp 3 filer, 42 %" */
+function uploadView(files: number, failed: number | null, sent: number): View {
   const phase = uploadPhase(failed)
-  return { phase, title: phase === 'uploading' ? `Laddar upp ${fmtNum(files)} ${files === 1 ? 'fil' : 'filer'}` : PHASE[phase].title, note: PHASE[phase].note, side: [], record: [] }
+  return { phase, title: phase === 'uploading' ? `Laddar upp ${fmtNum(files)} ${files === 1 ? 'fil' : 'filer'}, ${fmtNum(sent)}\u00a0%` : PHASE[phase].title, note: PHASE[phase].note, side: [], record: [] }
 }
 
 function Spinner({ size = 16 }: { size?: number }) {

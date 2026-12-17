@@ -1,7 +1,7 @@
 // bun test src/app/reading.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { PHASE, fileRows, filesLine, phaseOf, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
+import { PHASE, elapsed, fileRows, filesLine, phaseOf, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
 
 let t = 0
 const ev = (step: string, event: RunEvent['event'], more: Partial<RunEvent> = {}): RunEvent => ({ at: `2026-12-12T16:13:${String(t++ % 60).padStart(2, '0')}+00:00`, step, event, ...more })
@@ -121,6 +121,54 @@ test('a retry that has begun is being read, even before its first event, and ask
 
 test('a step the app does not know is read, not named', () => {
   expect(view(status([ev('run', 'start'), ev('summera', 'start')])).title).toBe('Läser underlaget')
+})
+
+// The tests above use events with no found and no section, as a run read before the pipeline wrote them.
+test('each step that is done says what its end found, and a section is named by its name', () => {
+  const ended = (step: string, found: RunEvent['found'], more: Partial<RunEvent> = {}) => [ev(step, 'start', more), ev(step, 'end', { ...more, found })]
+  const sections = [ev('run', 'start'), ...steps('guard', 'intake'), ...ended('krav', { krav: 112 }), ...ended('villkor', { villkor: 9 }),
+    ...ended('frame', { sections: 2, outline: 34 }), ev('posts-1', 'start', { section: 'Belysning' }), ev('posts-2', 'start', { section: 'Kraft' }),
+    ev('posts-1', 'end', { section: 'Belysning', found: { posts: 14 } })]
+  const v = view(status(sections))
+  expect(v.record).toEqual(['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade 112 krav i underlaget',
+    'Gick igenom avtalsvillkoren och lade till 9 krav', 'Lade upp 2 avsnitt med 34 poster'])
+  expect(v.title).toBe('Skriver posterna, 2 avsnitt samtidigt')
+  expect(v.side).toEqual([{ text: 'Skrev 14 poster i avsnittet Belysning', state: 'done' }, { text: 'Skriver posterna i avsnittet Kraft', state: 'active' }])
+  const posts = [...sections, ev('posts-2', 'end', { section: 'Kraft', found: { posts: 1 } })]
+  expect(view(status(posts)).record.pop()).toBe('Skrev 15 poster i 2 avsnitt samtidigt')
+
+  const last = [...posts, ...LAST.map((s) => ev(s, 'start')), ev('review-a', 'end', { found: { flags: 12 } }), ev('review-b', 'end', { found: { checklist: 18, products: 25 } }),
+    ev('form', 'end', { found: { form: 31 } }), ev('docs-1', 'end', { found: { docs: 8 } })]
+  expect(view(status(last)).side.map((s) => s.text)).toEqual(['Skrev 12 noteringar om saknade handlingar och motsägelser',
+    'Gick igenom 18 punkter i checklistan och 25 produkter', 'Läste 31 fält i anbudsformuläret', 'Sammanfattade sidorna i 8 handlingar', 'Räknar antalen kalkylen vilar på'])
+  // one step alone is said by itself: a tender with no form, the counts, a section the frame gave no name, a frame that told no outline
+  const alone = (...events: RunEvent[]) => view(status([...upToFrame, ev('frame', 'end'), ...events])).record.pop()
+  expect(alone(...ended('form', { form: 0 }))).toBe('Hittade inget anbudsformulär')
+  expect(alone(...ended('antal', { tallies: 22 }))).toBe('Räknade antalen för 22 saker kalkylen vilar på')
+  expect(alone(...ended('posts-63.B', { posts: 1 }))).toBe('Skrev 1 post i avsnitt 63.B')
+  // a section that came back empty says so, and terms or notes the reading did not find say what the step did
+  expect(alone(...ended('posts-2', { posts: 0 }, { section: 'Kraft' }))).toBe('Skrev 0 poster i avsnittet Kraft')
+  expect(alone(...ended('review-b', { checklist: 18, products: 0 }))).toBe('Gick igenom 18 punkter i checklistan och 0 produkter')
+  expect(view(status([...upToFrame.slice(0, -3), ...ended('villkor', { villkor: 0 })])).record.pop()).toBe('Gick igenom avtalsvillkoren')
+  expect(alone(...ended('review-a', { flags: 0 }))).toBe('Letade efter saknade handlingar och motsägelser')
+  expect(view(status([...upToFrame, ev('frame', 'end', { found: { sections: 3 } })])).record.pop()).toBe('Lade upp kalkylens poster')
+  // a section whose end told no count, beside one that did, leaves the group without a sum
+  expect(view(status([...sections, ev('posts-2', 'end', { section: 'Kraft' })])).record.pop()).toBe('Skrev posterna, 2 avsnitt samtidigt')
+})
+
+test('what happens now carries when it began, and a clock of it never goes back or counts down', () => {
+  const at = (hms: string) => `2026-12-12T${hms}+00:00`
+  const reading = [ev('run', 'start', { at: at('16:00:00') }), ...steps('guard', 'intake', 'krav'), ev('villkor', 'start', { at: at('16:01:00') })]
+  expect(view(status(reading)).since).toBe(at('16:01:00'))
+  // sections started in turns: the first one done, the clock still counts from it
+  const posts = [...reading, ev('villkor', 'end'), ev('frame', 'start'), ev('frame', 'end'), ev('posts-1', 'start', { at: at('16:09:00') }),
+    ev('posts-2', 'start', { at: at('16:09:30') }), ev('posts-1', 'end', { at: at('16:10:00') })]
+  expect(view(status(posts)).since).toBe(at('16:09:00'))
+  // continued after a cancel: a section done before counts no more, the one asked again counts from its new start
+  const again = [...posts, ev('run', 'end', { outcome: 'cancelled' }), ev('run', 'start', { at: at('17:00:00') }), ev('posts-2', 'start', { at: at('17:00:05') })]
+  expect(view(status(again)).since).toBe(at('17:00:05'))
+  expect(view(status([...posts, ev('run', 'end', { outcome: 'cancelled' })], false)).since).toBeNull()
+  expect([0, 42_400, 421_000, 3_723_000, -5_000, NaN].map(elapsed)).toEqual(['0:00', '0:42', '7:01', '1:02:03', '0:00', '0:00'])
 })
 
 test('the file check names each file, a copy by the file it repeats, and a file not read by why, first', () => {

@@ -68,6 +68,52 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   expect(refused).toEqual([])
 })
 
+test('the wait screen says what each step found as the record grows, and how long the step under way has run', async ({ page }) => {
+  const posts = (sec: string, names: string[]) => ({ posts: names.map((name, i) => ({ nr: `${sec}.${i + 1}`, sec, name, q: 4, unit: 'st', t: 0.5, lvl: 'A', refs: [], basis: 'Erfarenhet' })) })
+  const answer = {
+    krav: { krav: ['Belysning i trapphusen', 'Uttag i förråden', 'Laddplatser i garaget'].map((text) => ({ text, cat: 'arbete', refs: [] })) },
+    villkor: { villkor: [{ text: 'Garantitiden är fem år', cat: 'villkor', refs: [] }] },
+    frame: {
+      sections: [{ k: '1', name: 'Belysning' }, { k: '2', name: 'Kraft' }],
+      outline: [{ nr: '1.1', sec: '1', name: 'Trapphusarmatur', krav: ['K1'] }, { nr: '2.1', sec: '2', name: 'Vägguttag', krav: ['K2'] }, { nr: '2.2', sec: '2', name: 'Laddbox', krav: ['K3'] }],
+    },
+    'posts-1': posts('1', ['Trapphusarmatur']),
+    'posts-2': posts('2', ['Vägguttag', 'Laddbox']),
+  }
+  await standin({ hold: ['posts-2'], answer })
+  await drop(page)
+  await expect(now(page)).toHaveText('Skriver posterna, 2 avsnitt samtidigt', { timeout: 20_000 })
+  const record = page.getByTestId('reading-record')
+  await expect(record).toContainText('Listade 3 krav i underlaget')
+  await expect(record).toContainText('Gick igenom avtalsvillkoren och lade till 1 krav')
+  await expect(record).toContainText('Lade upp 2 avsnitt med 3 poster')
+  const side = page.getByTestId('reading-side').locator('li')
+  // the sections start side by side, in either order
+  await expect(side.filter({ hasText: 'Skrev 1 post i avsnittet Belysning' })).toHaveAttribute('data-state', 'done')
+  await expect(side.filter({ hasText: 'Skriver posterna i avsnittet Kraft' })).toHaveAttribute('data-state', 'active')
+  // the clock of the step under way moves each second, and the screen says no time left
+  const clock = page.getByTestId('reading-elapsed')
+  await expect(clock).toHaveText(/^\d+:\d\d$/)
+  const first = await clock.textContent()
+  await expect(clock).not.toHaveText(first!, { timeout: 3_000 })
+  await noProgress(page)
+  await page.screenshot({ path: test.info().outputPath('sections-1440.png'), animations: 'disabled' })
+
+  const flag = { id: 'F1', kind: 'saknas', title: 'Ritning över garaget saknas', desc: 'Planen är i DWG.', refs: [], posts: [] }
+  await standin({ hold: ['antal'], answer: { ...answer, 'review-a': { flags: [flag] }, form: { form: [] } } })
+  await expect(now(page)).toHaveText('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt', { timeout: 20_000 })
+  await expect(record).toContainText('Skrev 3 poster i 2 avsnitt samtidigt')
+  for (const text of ['Skrev 1 notering om saknade handlingar och motsägelser', 'Hittade inget anbudsformulär']) await expect(side.filter({ hasText: text })).toHaveAttribute('data-state', 'done')
+  await expect(side.filter({ hasText: 'Räknar antalen kalkylen vilar på' })).toHaveAttribute('data-state', 'active')
+  await expect(clock).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: test.info().outputPath('last-390.png'), fullPage: true, animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  await standin({ go: true })
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+})
+
 test('a reading goes on while a deploy stops and starts the server, its screen says the same step throughout, and it ends on the result', async ({ page }) => {
   await standin({ hold: ['frame'] })
   await drop(page)

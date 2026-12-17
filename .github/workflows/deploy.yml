@@ -1,7 +1,8 @@
 name: deploy
-# Started by hand on main, it puts main's newest commit on the live server (README, Deploy): deploy/ship.sh runs
-# deploy/machine.sh there as the deploy account. No merge starts it, so the live server changes only when someone
-# starts this. Google gives that account's token only to a run on main of this repository, by the condition
+# Started by hand on main, it puts on the live server the commit main was at when it was started (README, Deploy):
+# deploy/ship.sh runs deploy/machine.sh there as the deploy account. No merge starts it, so the live server changes
+# only when someone starts this. The checkout names no ref, on purpose: when a merge lands after the start, the run
+# is red and changes nothing, so the live server never takes a commit that was not on main at the start. Google gives that account's token only to a run on main of this repository, by the condition
 # deploy/golive.sh sets on its provider. The log is public: the project, the zone and the account are Actions secrets, and ship.sh shows nothing
 # that Google or the machine says. main takes a commit only through a pull request whose check passed, so the check is
 # not run again here. A red deploy opens an issue that mentions the owner, so the GitHub app on the owner's phone pushes

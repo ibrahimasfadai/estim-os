@@ -21,7 +21,7 @@ estimator's changes. The app shows the result and every source.
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
 | `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
-| `.github/workflows/deploy.yml` | started by hand on `main`, puts its newest commit on the live server, and no merge starts it; a red one opens an issue that mentions the owner |
+| `.github/workflows/deploy.yml` | started by hand on `main`, puts the commit `main` was at then on the live server, and no merge starts it; a red one opens an issue that mentions the owner |
 | `.github/workflows/rollback.yml` | started by hand on `main`, puts the version that ran before the last deploy back on the server, never beside a deploy |
 | `.github/workflows/golive.yml` | started by hand on `main` and approved by the owner, runs `deploy/golive.sh` in Google Cloud as the account `estim-golive`, and keeps what it says in the project's Cloud Logging |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
@@ -287,8 +287,9 @@ its end it asks the server on 127.0.0.1:8787: when that does not answer within 3
 the version before, and is red. Its last line names the AI gateway the app on the server reaches: the one at the address
 in the server's `.env` answers the token there `GET /name`, and the deploy is red unless that is `ai-gateway`, the
 production one. A 404, a 504 or no answer is asked again for 4 minutes, the time Cloud Run gives an instance to start. It keeps the two folders the links name and deletes the others. A red deploy opens an
-issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and one whose commit is no longer `main`'s newest changes nothing and is red, so an older commit
-never lands over a newer one. The run's log is public: the secrets keep the project, the zone and the account out of
+issue that mentions the owner, so the GitHub app on the owner's phone pushes it. One deploy runs at a time, and it deploys the commit `main` was at when it was started. When a merge landed since, it
+changes nothing and is red: an older commit never lands over a newer one, and the live server never takes a commit
+that was not on `main` at the start. Start it again for the newer one. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
 
 To go back to the version before, nobody signs in to Google or to the machine: in GitHub, Actions, **rollback**, **Run

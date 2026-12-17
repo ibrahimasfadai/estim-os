@@ -115,6 +115,11 @@ def settings(day: float = 10.0, month: float = 100.0, step: float = 1.0) -> dict
             "DAY_LIMIT_USD": str(day * WORST), "MONTH_LIMIT_USD": str(month * WORST), "DAY_STEP_USD": str(step * WORST)}
 
 
+def notices(*levels: str) -> list[dict[str, str]]:
+    """What GitHub was asked to tell, level by level, by the production AI gateway."""
+    return [{"level": level, "gateway": "ai-gateway"} for level in levels]
+
+
 def gateway(day: float = 10.0, month: float = 100.0, step: float = 1.0, clock=None) -> serve.Gateway:
     return serve.Gateway(settings(day, month, step), clock or Clock())
 
@@ -577,16 +582,25 @@ def test_no_request_body_or_answer_is_stored(cloud, capsys):
 def test_the_phone_is_told_once_per_level_and_not_below_eighty_percent(cloud):
     """Below 80 % of the day nothing is sent. Crossing it sends day-80 once, the first refusal at the day's limit sends
     day-100 once, and the month's limit sends month-100 once, also from an AI gateway that started again. GitHub gets
-    the level and nothing else."""
+    the level and the AI gateway's name, and nothing else."""
     cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
     d = gateway(day=2)
     assert ask(d)[0] == 200 and cloud.told == []
-    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
+    assert ask(d)[0] == 200 and cloud.told == notices("day-80")
     assert [ask(d)[0], ask(gateway(day=2))[0]] == [429, 429]
-    assert cloud.told == [{"level": "day-80"}, {"level": "day-100"}]
+    assert cloud.told == notices("day-80", "day-100")
     later = gateway(day=100, month=3)
     assert [ask(later)[0], ask(later)[0], ask(gateway(day=100, month=3))[0]] == [200, 429, 429]
-    assert cloud.told == [{"level": "day-80"}, {"level": "day-100"}, {"level": "month-100"}]
+    assert cloud.told == notices("day-80", "day-100", "month-100")
+
+
+def test_a_notice_names_the_ai_gateway_by_the_service_cloud_run_runs_it_as(cloud):
+    """Cloud Run sets K_SERVICE to the service's name, so a notice of the development AI gateway says so
+    (tests/test_workflows.py checks the workflow takes the name). Without it, as in the tests above, the name is the
+    production one's."""
+    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
+    d = serve.Gateway(settings(day=1.1) | {"K_SERVICE": "ai-gateway-dev"}, Clock())
+    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80", "gateway": "ai-gateway-dev"}]
 
 
 def test_on_a_day_after_earlier_spend_the_phone_is_told_at_eighty_percent_by_what_is_spent_today_and_not_before(cloud):
@@ -600,7 +614,7 @@ def test_on_a_day_after_earlier_spend_the_phone_is_told_at_eighty_percent_by_wha
     clock.at = NOON + timedelta(days=1)
     assert ask(d)[0] == 200 and cloud.told == []
     assert kept(cloud, MONTH)["spent_usd"] >= serve.TOLD_AT * d.day
-    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
+    assert ask(d)[0] == 200 and cloud.told == notices("day-80")
 
 
 def test_a_failed_notice_is_sent_again_later_and_never_fails_the_request(cloud, monkeypatch):
@@ -611,7 +625,7 @@ def test_a_failed_notice_is_sent_again_later_and_never_fails_the_request(cloud, 
     d = gateway(day=0.5)
     assert ask(d)[0] == 429 and cloud.told == []
     monkeypatch.setattr(cloud, "handle", handle)
-    assert ask(d)[0] == 429 and cloud.told == [{"level": "day-100"}]
+    assert ask(d)[0] == 429 and cloud.told == notices("day-100")
     claims = lambda m, u, b: (500, {}) if b and b"/notices/" in b else handle(m, u, b)  # noqa: E731
     monkeypatch.setattr(cloud, "handle", claims)
     cloud.model = model(answer=900)
@@ -623,20 +637,20 @@ def test_the_phone_is_told_once_a_day_that_google_refuses_the_ai_gateways_accoun
     """The first refusal of the AI gateway's account by Google today, at countTokens or at generateContent, tells the
     phone provider once: not again that day, also from an AI gateway that started again, and again the next day.
     Google's answer reaches the caller unchanged and without the AI gateway's mark, and GitHub gets the level and
-    nothing else."""
+    the AI gateway's name, and nothing else."""
     refuses, clock = google_refuses(cloud, monkeypatch), Clock()
     refuses["countTokens"] = 403
     status, headers, got = ask(gateway(clock=clock))
     assert (status, json.loads(got)) == (403, REFUSAL[403]) and "X-AI-Gateway" not in headers
-    assert cloud.told == [{"level": "provider"}]
+    assert cloud.told == notices("provider")
     assert [ask(gateway(clock=clock))[0], ask(gateway(clock=clock))[0]] == [403, 403]
     refuses.clear()
     refuses["generateContent"] = 401
-    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == [{"level": "provider"}]
+    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == notices("provider")
     clock.at = NOON + timedelta(days=1)
-    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == [{"level": "provider"}] * 2
+    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == notices("provider") * 2
     refuses.clear()
-    assert ask(gateway(clock=clock))[0] == 200 and cloud.told == [{"level": "provider"}] * 2
+    assert ask(gateway(clock=clock))[0] == 200 and cloud.told == notices("provider") * 2
 
 
 def test_no_other_answer_of_google_tells_the_phone_of_its_account(cloud):
@@ -761,6 +775,18 @@ def test_version_answers_anyone_the_commit_of_the_image_and_nothing_else(cloud):
                                                           commit.encode())
     assert gateway().handle("GET", "/version", {}, given(b""))[2] == b""    # a local run, built of no commit
     assert d.handle("POST", "/version", {}, given(b""))[0] == 404
+    assert kept(cloud) == {}
+
+
+def test_name_answers_the_callers_token_alone_the_service_cloud_run_runs_it_as(cloud):
+    """The server's deploy and a developer's machine ask it with the token they hold, so a 200 says both that this AI
+    gateway takes the token and which one it is: each refuses the other's token. It asks and counts nothing."""
+    d = serve.Gateway(settings() | {"K_SERVICE": "ai-gateway-dev"}, Clock())
+    asked = d.handle("GET", "/name", {"Authorization": "Bearer caller-token"}, given(b""))
+    assert asked == (200, {"Content-Type": "text/plain; charset=utf-8"}, b"ai-gateway-dev")
+    assert [d.handle("GET", "/name", headers, given(b""))[0]
+            for headers in ({}, {"Authorization": "Bearer other-token"})] == [401, 401]
+    assert d.handle("POST", "/name", {"Authorization": "Bearer caller-token"}, given(b""))[0] == 404
     assert kept(cloud) == {}
 
 
@@ -1064,7 +1090,7 @@ def test_on_the_day_of_the_change_the_phone_is_told_at_eighty_percent_by_what_bo
     cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
     d = gateway(day=3, clock=Clock(AFTER))
     counted_in_kronor(d)
-    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80"}]
+    assert ask(d)[0] == 200 and cloud.told == notices("day-80")
 
 
 def test_each_process_reads_the_lines_of_the_code_before_once_a_day_once_none_of_its_requests_is_under_way(
@@ -1285,7 +1311,7 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
         assert (status, json.loads(got)) == (200, cloud.model(asked)[1])
         assert cloud.asked[0]["contents"][0]["parts"][-1] == {"fileData": {"mimeType": "application/pdf",
                                                                             "fileUri": f"gs://b/{whole}"}}
-        assert cloud.told == [{"level": "day-80"}]
+        assert cloud.told == notices("day-80")
         assert over_http(port, "POST", "/pause", b"", signed_in)[0] == 303
         status, headers, _ = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(),
                                        caller | {"X-Run": "brf-test/r1", "X-Step": "posts-1"})

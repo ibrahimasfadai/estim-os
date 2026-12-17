@@ -4,7 +4,8 @@ name: discuss
 # answer fails. The owner decides in a comment of their own. The issue is the record of why.
 #
 # Only text by the owner and the two bots reaches a model (.github/scripts/discuss.py). The second opinion goes
-# through the AI gateway (ai_gateway/), so its requests count against the owner's limits like every other.
+# through the development AI gateway, whose address and token ai_gateway/golive-dev.sh sets as AI_GATEWAY_URL and
+# AI_GATEWAY_TOKEN, so it counts against development's limits and never an estimator's.
 on:
   issue_comment:
     types: [created]

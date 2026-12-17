@@ -732,13 +732,11 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
             f["reason"], f["why"] = unread or _unread(path)
             continue
         f["kind"] = kind
-        try:
-            f["pages"], lines, approx = reader(path, f["id"], b)
-        except (Unreadable, pdfium.PdfiumError) as e:
-            f["kind"], f["pages"], f["reason"] = "unread", [], "broken"
-            f["why"] = "the file cannot be opened: " + str(e).replace(str(path), path.name)
+        made = _read(reader, path, f["id"], sha, b, run / "intake")
+        if "why" in made:
+            f["kind"], f["pages"], f["reason"], f["why"] = "unread", [], "broken", made["why"]
             continue
-        save(b / "lines" / f"{f['id']}.json", lines)
+        f["pages"], approx = made["pages"], made["approx"]
         ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
         manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
                              "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
@@ -756,7 +754,25 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
     save(run / "files.json", file_check(data))
     save(run / "intake.json", data)
+    shutil.rmtree(run / "intake", ignore_errors=True)
     return data
+
+
+def _read(reader, path: Path, doc: str, sha: str, b: Path, kept: Path) -> dict:
+    """What the reader made of a file: its pages and whether they are approximate, or why it cannot be opened. It is
+    kept in kept/<doc>.json once the file's lines and images are written, so an intake that is cut, as when its process
+    is killed, goes on at the file it was reading when the run is continued. A record of other bytes is read again."""
+    record = kept / f"{doc}.json"
+    if record.is_file() and (made := load(record))["sha256"] == sha:
+        return made
+    try:
+        pages, lines, approx = reader(path, doc, b)
+        save(b / "lines" / f"{doc}.json", lines)
+        made = {"sha256": sha, "pages": pages, "approx": approx}
+    except (Unreadable, pdfium.PdfiumError) as e:
+        made = {"sha256": sha, "why": "the file cannot be opened: " + str(e).replace(str(path), path.name)}
+    save(record, made)
+    return made
 
 
 def file_check(data: dict) -> list[dict]:

@@ -26,10 +26,10 @@ Example: OPS: Auto-deploy merges to dev, manual GitHub releases to prod
 
 ## Done
 
-<!-- One line for each thing that is true when the work is done. Write no status, dates or account of the work. -->
+<!-- One line for each thing that is true when the work is done. Write no status or dates. The history goes under How we got here. -->
 
 - [ ]
 
 ## Out
 
-<!-- One line for each thing the goal leaves out, with a link to the issue that gives the reason. Delete this section when nothing is left out. -->
+<!-- One line for each thing the issue leaves out, with a link to the issue that gives the reason. Delete this section when nothing is left out. -->

@@ -192,7 +192,7 @@ service, so the deploy by merge deploys it. Last it sets the Actions variable `A
 `AI_GATEWAY_TOKEN` to its address and token, the token piped from the service's setting to `gh secret set`, so it is
 never shown: `/discuss` asks with them, and `.github/workflows/dev-gateway.yml` seals them for `tools/dev-gateway.sh`.
 It needs no docker and deploys no code of its clone, so it runs in Cloud Shell and from any commit. Run again, it keeps
-what is there and sets the two again. Until it has run, a deploy started by hand puts its code on production and is red for
+what is there and sets the two again. Until it has run, a deploy that names both puts its code on production and is red for
 development, with a line that says so.
 
 ## Run it locally
@@ -257,9 +257,9 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
 A merge to `main` that changes `ai_gateway/` puts that code on the development AI gateway by itself, and never on the
 production one: `.github/workflows/ai-gateway-deploy.yml` checks out `main`'s newest commit and runs
 `ai_gateway/deploy.sh ai-gateway-dev` as the account `ai-gateway-deploy@<project>`. Started by hand (Actions,
-**ai-gateway-deploy**, **Run workflow** on `main`), it runs `ai_gateway/deploy.sh ai-gateway ai-gateway-dev`, which puts
-`main` on the production AI gateway and then on the development one. One of each kind runs at a time: a merge's run
-never takes the place of a waiting start by hand.
+**ai-gateway-deploy**, **Run workflow** on `main`), it runs `ai_gateway/deploy.sh ai-gateway`, which puts `main` on the
+production AI gateway and leaves the development one. One deploy of each AI gateway runs at a time, and a merge's run
+never takes the place of a waiting start by hand. A red run of a merge is run again from its own page in Actions.
 
 `deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, with `build.sh`: the files as
 the commit has them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact

@@ -1,8 +1,9 @@
 name: ai-gateway-deploy
 # A merge to main that changes ai_gateway/ puts it on the development AI gateway, ai-gateway-dev, and never on the
 # production one (ai_gateway/README.md, Deploy). Started by hand for main, it puts main's newest commit on the
-# production AI gateway, ai-gateway, and then on the development one. ai_gateway/deploy.sh builds one image and deploys
-# it, naming no setting, as the account ai-gateway-deploy, which may deploy those two services and nothing else. Google
+# production AI gateway, ai-gateway, and leaves the development one, which the merges keep at main. ai_gateway/deploy.sh
+# builds an image and deploys it, naming no setting, as the account ai-gateway-deploy, which may deploy those two
+# services and nothing else. Google
 # gives the account's token only to a run on main of this repository, for a push or a start by hand, by the condition
 # deploy/golive.sh sets on the server's deploy's provider. Until ai_gateway/golive.sh has made the account and set the repository
 # variable AI_GATEWAY_DEPLOY, the job is skipped. The log is public: the project is an Actions secret, and
@@ -13,9 +14,9 @@ on:
     paths: ["ai_gateway/**"]
   workflow_dispatch:
 
-# One deploy of a kind at a time, none stopped halfway, and a newer one waiting takes the place of an older one waiting.
-# A merge and a start by hand wait in groups of their own: a merge's run reaches the development AI gateway alone, so
-# in one group it could take the place of a waiting start by hand and production would never get the code.
+# One deploy of an AI gateway at a time, none stopped halfway, and a newer one waiting takes the place of an older one
+# waiting. A merge and a start by hand wait in groups of their own, as each reaches an AI gateway of its own: in one
+# group a merge's run could take the place of a waiting start by hand, and production would never get the code.
 concurrency:
   group: ai-gateway-deploy-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
@@ -45,7 +46,7 @@ jobs:
           export_environment_variables: false    # they would list the project in each later step's log
       - run: ai_gateway/deploy.sh $TO
         env:
-          TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway ai-gateway-dev' }}
+          TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway' }}
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
   tell:

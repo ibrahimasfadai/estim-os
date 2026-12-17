@@ -41,7 +41,7 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count are the owner's
-MAX_OUT = 65536                         # the most answer tokens a request may name: the reader's (pipeline/read.py)
+MAX_OUT = 131072                        # the most answer tokens a request may name: the reader's (pipeline/read.py)
 ASKED = 4 * 2 ** 20                     # bytes a model request may carry: over ten times the largest of the 485
                                         # requests the reader had sent by 15 Dec 2026 (377 kB)
 PIECE = 16 * 2 ** 20                    # bytes a file request may carry: the reader's pieces (pipeline/read.py)
@@ -235,10 +235,13 @@ def is_sha(name: object) -> bool:
 def unlike_reader(req: Any) -> str:
     """What sets req apart from a request pipeline/read.py sends, in one sentence, or "" when nothing does. The reader
     sends one turn of the user whose parts are texts and files named by sha256, and generationConfig with
-    maxOutputTokens, responseMimeType and thinkingConfig.thinkingLevel. The AI gateway counts and asks only such a
-    request, so no part or setting reaches the model that the count leaves out."""
-    if not (isinstance(req, dict) and req.keys() == {"contents", "generationConfig"}):
-        return "A request holds contents and generationConfig, and nothing else."
+    maxOutputTokens, responseMimeType and thinkingConfig.thinkingLevel; when it asks for the next segment of an answer,
+    also the continuationToken the last segment ended with. The AI gateway counts and asks only such a request, so no
+    part or setting reaches the model that the count leaves out."""
+    if not (isinstance(req, dict) and req.keys() - {"continuationToken"} == {"contents", "generationConfig"}):
+        return "A request holds contents and generationConfig, may hold continuationToken, and nothing else."
+    if "continuationToken" in req and not (isinstance(req["continuationToken"], str) and req["continuationToken"]):
+        return "continuationToken is the text the last segment of an answer ended with."
     turns, gen = req["contents"], req["generationConfig"]
     if not (isinstance(turns, list) and len(turns) == 1 and isinstance(turns[0], dict)
             and turns[0].keys() == {"role", "parts"} and turns[0]["role"] == "user"

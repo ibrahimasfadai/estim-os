@@ -292,6 +292,10 @@ changes nothing and is red: an older commit never lands over a newer one, and th
 that was not on `main` at the start. Start it again for the newer one. The run's log is public: the secrets keep the project, the zone and the account out of
 it, and what the machine prints goes only to its journal (`sudo journalctl -t estim-deploy`).
 
+When `ai_gateway/` changed since the version the live server runs, put `main` on the production AI gateway first
+(`ai_gateway/README.md`, Deploy): the new reader may send a request the older AI gateway refuses, and every reading
+then stops.
+
 To go back to the version before, nobody signs in to Google or to the machine: in GitHub, Actions, **rollback**, **Run
 workflow** on `main`. `.github/workflows/rollback.yml` runs `deploy/rollback.sh`, which runs `sudo estim-rollback` on
 the machine as the deploy account, reached as a deploy reaches it. It swaps `current` and `previous` and starts the

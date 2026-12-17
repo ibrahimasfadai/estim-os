@@ -31,15 +31,18 @@ longer than the route takes: 4 MiB on this route, over ten times the largest req
 1. A request of another shape than the reader's gets HTTP 400 and one sentence that says what is wrong, and nothing is
    held, counted or asked. The reader's shape: `contents` is one turn, `{"role": "user", "parts": [...]}`, each part
    `{"text": ...}` or `{"inline_data": {"mime_type": ..., "sha256": ...}}`; `generationConfig` holds `maxOutputTokens`,
-   a whole number from 1 to 65536, may hold `responseMimeType` and `thinkingConfig` with `thinkingLevel`, and holds
-   nothing else. `tests/test_rerun.py` checks every request of a reading against it.
+   a whole number from 1 to 131072, may hold `responseMimeType` and `thinkingConfig` with `thinkingLevel`, and holds
+   nothing else. Beside them a request may hold `continuationToken`, the token the last segment of an answer ended
+   with: the model gives an answer in segments of at most 65,536 tokens, and the reader asks for the next with the same
+   request and that token. `tests/test_rerun.py` checks every request of a reading against it.
 2. Paused: refuse.
 3. The request names each file of the tender as `{"inline_data": {"mime_type", "sha256"}}`. If the AI gateway lacks one
    (see The files), it answers HTTP 409 with the header `X-AI-Gateway: missing` and a text that names each it lacks;
    it asks nothing and counts nothing. Otherwise it puts each in as `{"fileData": {"mimeType", "fileUri":
    "gs://<bucket>/<sha256>"}}`, the form Vertex AI's generateContent and countTokens take for a file in Cloud Storage.
 4. countTokens gives the prompt's tokens. The worst case is those tokens at the input price plus the request's
-   `maxOutputTokens` at the output price. The answer's thinking counts within `maxOutputTokens`.
+   `maxOutputTokens` at the output price. The answer's thinking counts within `maxOutputTokens`. Each segment of an
+   answer is a request of its own: it is held at this worst case and counted at its own tokens, its prompt again too.
 5. Each hold 30 minutes old lapses (see The counts). Then the AI gateway reads today's and this month's counts. If
    `spent` plus the worst case passes a limit, the request can never fit there: it refuses. If only the room `held`
    for requests under way makes it pass, it answers a plain 429 with `Retry-After`: the request fits once those are

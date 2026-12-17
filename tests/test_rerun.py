@@ -64,19 +64,18 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
 URL = "https://ai-gateway.test/generate/gemini-4-neon"
 TOKEN = "gateway-token-from-env-file"
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS, which is also the sha256 of the request
-# its record holds. These are the hashes of the records written before the AI gateway kept the files: since then a
-# request names each file by its sha256 instead of carrying it as base64, so the body is the recorded form and these
-# changed once. A stored reading's requests hash the same, so it asks nothing again. Changing what a request asks
-# changes its hash here.
-WIRE = {"krav": "f4bc4d6271ff503885dba7145e31fdd037aa07df2a7743efa7ad21ca7796e516",
-        "villkor": "5c01377be595db28c3c2f7a0fa0165f1bec9b1082ba530c135d4606fec3b77a7",
-        "frame": "bd0d1f93badde993bbae7f105f2106d8d1abe7f68bacc244586b8bf8c78c90af",
-        "posts": "b907482c9cd4ffe21d033e1fbcd0056074f803e0d21e3ba192a5dfeac273dc85",
-        "review-a": "76e4d95efd52ab5805c86b7fe65b4a8309006d0c89f73132781044dcee3721ea",
-        "review-b": "0f1a0291f00a8e3529880e26208d20f0afe176a38303dbcd27ac7211482a3b67",
-        "form": "000cc7bf99538e430caf89312860a20f986905d772f1969808d5dc6e8f011ae9",
-        "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b",
-        "antal": "398d948f3a580f67b57716fa5ad2be3d72bea16039ddd4f13ab11ad87237e64d"}
+# its record holds, so a stored reading asks nothing again. Changing what a request asks changes its hash here. They
+# changed when the answer limit went from 65,536 to 131,072 tokens: each step of a reading stored before that is asked
+# again.
+WIRE = {"krav": "5024380ce82fff9ac7f4c49386d66285037c0b292c04f98d36bc37ebd9a86ebe",
+        "villkor": "701d99718008a3b82aa6d9d23d346babb60293ea481fff9c7f35f5daebf98697",
+        "frame": "6ffdb5d6aae8b666c623ea0683dce66db5d37ee990ca8659584a88b29acd962a",
+        "posts": "61104fa1a5c558788c4ea866c68217e299bf9fcdf325444fe0c8b3cb0b06c50d",
+        "review-a": "7d9b9a285286f1e3987d6378ac6b72d64aa4bd80023d71a361ac656b35faaf07",
+        "review-b": "a2e3284c35bf6eb7d62269662a0b98fd22f9706d85f73db87a1fdb2b34bbee85",
+        "form": "e42a0aefe7acac25bd706f074ace69047cadc7de4163c48e7706b6cad4818e1a",
+        "docs": "d7b447778a78bc2e3fd4d5af9efacf3cd777ac1b9eeb8e6f435b4367202d994f",
+        "antal": "0e98343fb5397a102e8c4f067140de33c1489fd23c534fc964366a7af0dea9cc"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -409,10 +408,9 @@ def test_the_body_is_the_request_in_recorded_form_and_no_token_is_kept(world, mo
     assert leaks(world["data"]) == [] and TOKEN not in out.out + out.err
 
 
-def test_plan_on_a_reading_stored_before_the_ai_gateway_kept_the_files_asks_nothing(world, monkeypatch, tmp_path,
-                                                                                   capsys):
-    """Each record holds its request as the records of readings stored before the AI gateway kept the files hold it
-    (WIRE), so --plan on such a reading says nothing is asked, and continuing it asks nothing."""
+def test_plan_on_a_stored_reading_asks_nothing(world, monkeypatch, tmp_path, capsys):
+    """Each record holds its request as it went on the wire (WIRE), so --plan on a stored reading says nothing is
+    asked, and continuing it asks nothing."""
     (tmp_path / "contract.ts").write_text(CONTRACT_TS)
     monkeypatch.setattr(read, "CONTRACT", tmp_path / "contract.ts")
     first = run.main(world["args"])

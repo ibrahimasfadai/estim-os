@@ -82,6 +82,9 @@ const EMPTY = emptyProj()
 /** Forget what this browser holds of projects, as when no one is logged in. Changes that wait to be sent stay (sync.ts). */
 export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
 
+/** Opens the Källpanel after its X. A wide panel stays wide. */
+export function showPanel() { const { ui, setUi } = useStore.getState(); if (ui.panel === 'closed') setUi({ panel: 'open' }) }
+
 /** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
 export function installReset(go: (path: string) => void) {
   const doReset = () => { useStore.getState().reset(); localStorage.removeItem(KEY); go('/') }

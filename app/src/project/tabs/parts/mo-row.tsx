@@ -49,7 +49,7 @@ export function drawingRef(p: Post): Ref | null {
 }
 
 export function PostRow({ p, open }: { p: Post; open: boolean }) {
-  const { id, b, calc, st, select } = useProject()
+  const { id, b, calc, st, select, fold } = useProject()
   const refText = useRefText()
   const c = calc.posts[p.nr]
   const note = st.notes?.[p.nr]
@@ -59,7 +59,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
   if (!c) return null
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const code = labels && overlaps && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
-  const toggle = () => select(open ? 's:' + p.sec : 'p:' + p.nr)
+  const toggle = () => (open ? fold('s:' + p.sec) : select('p:' + p.nr))
   const unknown = unknownQty(c)
   const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
   const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown ? UNKNOWN : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)

@@ -36,7 +36,7 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 }
 
 export default function Moment() {
-  const { id, b, calc, st, sel, select } = useProject()
+  const { id, b, calc, st, sel, fold } = useProject()
   const [q, setQ] = useState('')
   const [params, setParams] = useSearchParams()
   const onlyAssumed = params.get(ONLY_ASSUMED[0]) === ONLY_ASSUMED[1]
@@ -89,7 +89,7 @@ export default function Moment() {
   const toggleSec = (k: string) => {
     const willOpen = !open.has(k)
     setOpen((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n })
-    if (willOpen || selSec !== k) select('s:' + k)
+    if (willOpen || selSec !== k) fold('s:' + k)
   }
   const visible = sections.map((s) => ({ ...s, rows: s.ps.filter(match) })).filter((s) => !filtering || s.rows.length)
   const optVisible = options.filter(match)

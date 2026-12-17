@@ -6,7 +6,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Search as SearchIcon } from 'lucide-react'
 import type { LinesFile, Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import { isProjectId, loadBundle, loadManifest } from '../projects'
-import { useProj, useStore } from '../state/store'
+import { showPanel, useProj } from '../state/store'
 import { computeCalc } from '../lib/calc'
 import { fmtH, fmtNum } from '../lib/format'
 import { cut, search, type Cut, type Results } from '../lib/search'
@@ -62,13 +62,12 @@ function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }
   useEffect(() => setActive(0), [q])
 
   const close = () => onClose()
-  const ensurePanel = () => { if (useStore.getState().ui.panel === 'closed') useStore.getState().setUi({ panel: 'open' }) }
-  const go = (tab: string, sel: string) => { close(); ensurePanel(); nav(`/p/${pid}/${tab}?sel=${encodeURIComponent(sel)}`) }
+  const go = (tab: string, sel: string) => { close(); showPanel(); nav(`/p/${pid}/${tab}?sel=${encodeURIComponent(sel)}`) }
 
   const rows: Row[] = []
   if (res && b) {
     res.posts.forEach((p) => rows.push({ key: `p:${p.nr}`, go: () => go('moment', `p:${p.nr}`) }))
-    res.lines.forEach((l, i) => rows.push({ key: `l:${i}`, go: () => { close(); ensurePanel(); const onTab = /^\/p\/[^/]+\/[^/]+/.test(loc.pathname); if (!onTab) nav(`/p/${pid}/underlag`); requestOpen({ d: l.d, p: l.p, r: [l.box], label: 'Träff' }, null) } }))
+    res.lines.forEach((l, i) => rows.push({ key: `l:${i}`, go: () => { close(); const onTab = /^\/p\/[^/]+\/[^/]+/.test(loc.pathname); if (!onTab) nav(`/p/${pid}/underlag`); requestOpen({ d: l.d, p: l.p, r: [l.box], label: 'Träff' }, null) } }))
     res.qr.forEach((x) => rows.push({ key: `${x.kind}:${x.id}`, go: () => go('underlag', `${x.kind}:${x.id}`) }))
   }
   const idxOf = (key: string) => rows.findIndex((r) => r.key === key)

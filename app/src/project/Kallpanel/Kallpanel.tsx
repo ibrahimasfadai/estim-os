@@ -37,10 +37,10 @@ export default function Kallpanel() {
 
   // refs opened from outside the provider (search)
   useEffect(() => {
-    const take = () => { const p = takePending(); if (p) { select(p.sel, p.ref); if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) } }
+    const take = () => { const p = takePending(); if (p) select(p.sel, p.ref) }
     take()
     return onRequest(take)
-  }, [select, setUi])
+  }, [select])
 
   const secRefs = useMemo(() => (sel?.startsWith('s:') ? sectionRefs(b, sel.slice(2)) : []), [b, sel])
   const refs = useMemo(() => (sel?.startsWith('s:') ? secRefs.map((x) => x.ref) : refsOf(b, sel)), [b, sel, secRefs])

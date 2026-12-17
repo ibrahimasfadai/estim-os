@@ -79,7 +79,7 @@ test('each way a reading ends has its own state, and only those that can go on o
   expect(end({ outcome: 'stopped', reason: 'constructor' }).phase).toBe('failed')
   expect(end({ outcome: 'stopped', reason: 'tries' })).toMatchObject({ phase: 'failed', title: 'Läsningen stannade' })
   expect(end({ outcome: 'failed' }).phase).toBe('failed')
-  expect(end({ outcome: 'refused', reason: 'answer-key' })).toMatchObject({ phase: 'refused', title: 'Underlaget läses inte', note: 'En av filerna är ett av firmans egna anbud. Ladda upp mappen igen utan den filen.' })
+  expect(end({ outcome: 'refused', reason: 'answer-key' })).toMatchObject({ phase: 'refused', title: 'Underlaget läses inte', note: 'En av filerna är ett av firmans egna anbud. Ladda upp underlaget igen utan den filen.' })
   expect(end({ outcome: 'refused', reason: 'settings' }).note).toBe('Läsningen kunde inte börja.')
   expect(view(status(upToFrame, false))).toMatchObject({ phase: 'gone', title: 'Läsningen avbröts oväntat' })
   // the step under way when it ended is no longer done or under way

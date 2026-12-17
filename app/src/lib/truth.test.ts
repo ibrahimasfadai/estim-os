@@ -41,8 +41,8 @@ describe('what exists', () => {
     for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud']) expect(tabShown(t, true)).toBe(true)
   })
   test('with the backend no firm brand, search or connectors; the save status shows', () => {
-    expect(shown(true)).toEqual({ firm: false, search: false, connectors: false, saveStatus: true, formHead: false })
-    expect(shown(false)).toEqual({ firm: true, search: true, connectors: true, saveStatus: false, formHead: true })
+    expect(shown(true)).toEqual({ firm: false, search: false, connectors: false, saveStatus: true, formHead: false, howTo: true })
+    expect(shown(false)).toEqual({ firm: true, search: true, connectors: true, saveStatus: false, formHead: true, howTo: false })
   })
   test('a pipeline result is never ready to send', () => {
     expect(statusOf({ status: 'Klar att skicka' }, true)).toBe('Under kalkyl')

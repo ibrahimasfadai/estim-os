@@ -2,8 +2,8 @@
 # ai_gateway/deploy.sh GATEWAY... puts this checkout's commit of ai_gateway/ on each AI gateway named, in that order,
 # and changes no setting (ai_gateway/README.md, Deploy). It builds one image of the commit's ai_gateway/ here with
 # ai_gateway/build.sh, pushes it to the repository ai-gateway in Artifact Registry, and for each AI gateway deploys it
-# to the service of that name and asks it which commit answers. .github/workflows/ai-gateway-deploy.yml runs it on a
-# merge to main as the account ai-gateway-deploy, with its credentials file in $CREDENTIALS; ai_gateway/golive.sh runs
+# to the service of that name and asks it which commit answers. .github/workflows/ai-gateway-deploy.yml runs it for
+# the development one on a merge to main, and for both when started by hand, as the account ai-gateway-deploy, with its credentials file in $CREDENTIALS; ai_gateway/golive.sh runs
 # it as the owner who runs that. The project is $PROJECT.
 #
 # The deploy names the image and nothing else, so every setting, the limits and the tokens among them, stays as the

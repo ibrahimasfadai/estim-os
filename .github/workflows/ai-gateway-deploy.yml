@@ -1,10 +1,10 @@
 name: ai-gateway-deploy
-# A merge to main that changes ai_gateway/ puts it on both live AI gateways (ai_gateway/README.md, Deploy):
-# ai_gateway/deploy.sh builds one image and deploys it to the production AI gateway, ai-gateway, and then to the
-# development one, ai-gateway-dev, naming no setting, as the account ai-gateway-deploy, which may deploy those two
-# services and nothing else. Google gives the account's token only to a run on main of this repository, for a push or
-# a start by hand, by the condition deploy/golive.sh sets on the server's deploy's provider. Started by hand for main,
-# it deploys main again without a new merge. Until ai_gateway/golive.sh has made the account and set the repository
+# A merge to main that changes ai_gateway/ puts it on the development AI gateway, ai-gateway-dev, and never on the
+# production one (ai_gateway/README.md, Deploy). Started by hand for main, it puts main's newest commit on the
+# production AI gateway, ai-gateway, and then on the development one. ai_gateway/deploy.sh builds one image and deploys
+# it, naming no setting, as the account ai-gateway-deploy, which may deploy those two services and nothing else. Google
+# gives the account's token only to a run on main of this repository, for a push or a start by hand, by the condition
+# deploy/golive.sh sets on the server's deploy's provider. Until ai_gateway/golive.sh has made the account and set the repository
 # variable AI_GATEWAY_DEPLOY, the job is skipped. The log is public: the project is an Actions secret, and
 # deploy.sh shows nothing that Google or docker says. A red deploy opens an issue that mentions the owner.
 on:
@@ -41,8 +41,9 @@ jobs:
           workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
           service_account: ai-gateway-deploy@${{ secrets.DEPLOY_PROJECT }}.iam.gserviceaccount.com
           export_environment_variables: false    # they would list the project in each later step's log
-      - run: ai_gateway/deploy.sh ai-gateway ai-gateway-dev
+      - run: ai_gateway/deploy.sh $TO
         env:
+          TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway ai-gateway-dev' }}
           CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
           PROJECT: ${{ secrets.DEPLOY_PROJECT }}
   tell:

@@ -2,7 +2,7 @@
 # Puts estim-os on two machines of its own in Google Cloud behind https (README, Deploy): the live server, which the
 # firm uses, and the development server, set up as the live one is, which calls the development AI gateway. It moves
 # the development server to this checkout's commit, and the live server only when that runs no version yet. It also
-# makes what lets a merge to main put its commit on a machine by itself (.github/workflows/deploy.yml): the deploy
+# makes what lets a deploy started in GitHub put main's commit on the live server (.github/workflows/deploy.yml): the deploy
 # account, and its log-in from GitHub for main of this clone's repository only; what lets GitHub run this script once
 # the owner approves (.github/workflows/golive.yml): the account estim-golive, and its log-in from GitHub for that
 # workflow's job alone; and the outside check, which mails the owner when https://<host> stops answering. Run it once

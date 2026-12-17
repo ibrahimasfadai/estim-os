@@ -6,7 +6,7 @@
 #
 # Its log is public. gcloud names the project, the zone, the machine and the account, so nothing it says is shown, and
 # the machine writes what it does into its own journal (sudo journalctl -t estim-deploy), not here. Each outcome is one
-# line of this script's, and any but a deploy that ended, or one that had nothing to do, exits non-zero. A deploy that
+# line of this script's, and any but a deploy that ended exits non-zero. A deploy that
 # ended says a second line: how many stored results the new version built again (deploy/rebuild.py), counts alone. Its
 # last line names the AI gateway the app on the server reaches, as that AI gateway named itself to deploy/machine.sh,
 # asked at the address and with the token of the server's own settings; it is red unless that is the production one.
@@ -41,8 +41,8 @@ COMMIT=$(git rev-parse HEAD)
 MAIN=$(git ls-remote origin refs/heads/main) || fail "GitHub did not say which commit main is at"
 MAIN=${MAIN%%$'\t'*}
 if [ "$MAIN" != "$COMMIT" ]; then
-  say "main is at $MAIN now, after $COMMIT; its own run puts it on the server, so this one changes nothing."
-  exit 0
+  fail "main is at $MAIN now, after $COMMIT, so this deploy changed nothing. Start it again for main: Actions," \
+    "deploy, Run workflow."
 fi
 
 quiet gcloud auth login --cred-file="$CREDENTIALS" --quiet ||

@@ -1325,16 +1325,22 @@ def test_nothing_gcloud_or_the_machine_says_and_no_token_reaches_the_public_log(
     assert [s for s in SAID if s in done.stdout + done.stderr] == []
 
 
-def test_a_run_for_a_commit_main_has_moved_past_changes_nothing(shipping):
-    """A run started again for an older commit, after a newer one was merged: the newer one's run deploys."""
+def test_no_merge_starts_a_deploy_or_a_rollback_of_the_live_server():
+    """The live server changes only when someone starts deploy or rollback by hand: a merge to main starts neither."""
+    for flow in (WORKFLOW, WORKFLOW.with_name("rollback.yml")):
+        assert re.findall(r"^on:.*$", flow.read_text(), re.M) == ["on: workflow_dispatch"], flow.name
+
+
+def test_a_run_for_a_commit_main_has_moved_past_changes_nothing_and_is_red(shipping):
+    """A run for an older commit, after a newer one was merged: no merge deploys the newer one, so the run is red."""
     repo, env = shipping
     newer = subprocess.run(["git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "newer"], cwd=repo, env=env | {
         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"},
         capture_output=True, text=True, check=True).stdout.strip()
     subprocess.run(["git", "push", "-q", "origin", f"{newer}:refs/heads/main"], cwd=repo, env=env, check=True)
     done, calls = ship(repo, env)
-    assert done.returncode == 0, done.stderr
-    assert f"main is at {newer} now" in done.stdout
+    assert done.returncode == 1
+    assert f"main is at {newer} now" in done.stderr and "Start it again for main" in done.stderr
     assert calls == []
 
 

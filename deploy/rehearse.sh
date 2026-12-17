@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The rehearsal of a deploy on the check's runner (.github/workflows/rehearse.yml), as root under sudo, after main's
-# deploy/machine.sh --rehearse set the machine up as the live server is. It deploys this commit over that, as the merge
-# will, with a probe of the server each second, and starts the stand-ins of the AI gateway and Google's log-in on the
+# deploy/machine.sh --rehearse set the machine up as the live server is. It deploys this commit over that, as a deploy of
+# main will, with a probe of the server each second, and starts the stand-ins of the AI gateway and Google's log-in on the
 # ports machine.sh wrote in $DATA/.env. Through https://localhost it proves what README's Deploy says of the server,
 # then deploys again: while a reading starts and while one runs, which must change nothing; a rollback from GitHub,
 # under a reading; this commit back; a commit whose server exits at start, which must be red and leave the version
@@ -9,7 +9,7 @@
 # whose server exits at start, which must be red until it is run again; one whose lock has a hash changed, which must
 # be red before the server stops; a commit after this one whose check builds each result otherwise, which must build
 # the stored results again, and a rollback from it, which must build them back as they were. All but the first two as
-# a merge to main does, with
+# .github/workflows/deploy.yml does, with
 # deploy/ship.sh, and each rollback as .github/workflows/rollback.yml does, with deploy/rollback.sh. Each proof prints
 # a line; the first that fails ends it.
 set -euo pipefail
@@ -122,7 +122,7 @@ counts() {
   echo "$1 rebuilt, $2 the same, $invented cannot be built, 0 kept for a stored change, 0 being read, 0 failed"
 }
 
-# The server as main's deploy/machine.sh set it up, and this commit deployed over it as the merge will deploy it.
+# The server as main's deploy/machine.sh set it up, and this commit deployed over it as a deploy of main will.
 ready
 main=$(readlink "$CODE/current" || echo "$CODE")    # one checkout in $CODE itself before releases
 watch

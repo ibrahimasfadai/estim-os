@@ -181,10 +181,15 @@ def environment(clone: tuple[Path, Path], google: Path, **settings: str) -> dict
             "STANDIN": str(google), "STANDIN_PROJECT": ID, **settings}
 
 
-def from_github(clone: tuple[Path, Path], google: Path, **settings: str) -> tuple[subprocess.CompletedProcess, list]:
+def from_github(clone: tuple[Path, Path], google: Path, event: str = "workflow_dispatch",
+                **settings: str) -> tuple[subprocess.CompletedProcess, list]:
     """The workflow's step that runs deploy.sh, in the clone as in GitHub's checkout of main, with the deploy account's
-    credentials file and the project from the Actions secret; gives the run and the words of each call it made."""
+    credentials file and the project from the Actions secret, and the AI gateways the workflow names for a start by
+    hand, or for a merge when the event is push; gives the run and the words of each call it made."""
     [step] = re.findall(r"^\s+- run: (ai_gateway/.+)$", FLOW.read_text(), re.M)
+    [(merged, by_hand)] = re.findall(r"^\s+TO: \$\{\{ github\.event_name == 'push' && '([^']+)' \|\| '([^']+)' \}\}$",
+                                     FLOW.read_text(), re.M)
+    settings = {"TO": merged if event == "push" else by_hand} | settings
     (google / "gha-creds-1.json").write_text(CREDENTIALS)
     before = len(calls(google))
     env = environment(clone, google, CREDENTIALS=str(google / "gha-creds-1.json"), PROJECT=ID, GITHUB_ACTIONS="true")
@@ -252,8 +257,19 @@ def merge(clone: tuple[Path, Path], change_to: str | None = None) -> str:
     return git(clone[0], "rev-parse", "HEAD")
 
 
-def test_a_merge_puts_its_commit_on_both_ai_gateways_from_one_image_with_every_setting_as_it_was(clone, google,
-                                                                                               running):
+def test_a_merge_puts_its_commit_on_the_development_ai_gateway_and_leaves_the_production_one(clone, google, running):
+    """Development work reaches the production AI gateway only by a start by hand, never by a merge."""
+    before = ask(google, "/version")
+    commit = merge(clone)
+    run, made = from_github(clone, google, event="push")
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == f"deploy.sh: {commit} answers on ai-gateway-dev.\n" and run.stderr == ""
+    assert [c[2] for c in made if c[:2] == ["run", "deploy"]] == ["ai-gateway-dev"]
+    assert ask(google, "/version") == before != (200, commit)
+
+
+def test_a_start_by_hand_puts_main_on_both_ai_gateways_from_one_image_with_every_setting_as_it_was(clone, google,
+                                                                                                 running):
     settings = {name: served(google, name)["settings"] for name in GATEWAYS}
     commit = merge(clone)
     run, made = from_github(clone, google)
@@ -435,7 +451,7 @@ def spent_today(cloud: str) -> dict[str, float]:
     return out
 
 
-def test_before_golive_dev_sh_a_merge_puts_its_commit_on_production_and_is_red_for_development(clone, google,
+def test_before_golive_dev_sh_a_start_by_hand_puts_main_on_production_and_is_red_for_development(clone, google,
                                                                                              cloud):
     """Production first, so the development AI gateway, missing or broken, never keeps code from production."""
     (google / "project.json").write_text(json.dumps(project(live(cloud))))

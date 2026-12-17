@@ -22,8 +22,8 @@ Estim reads Swedish electrical tenders and drafts an estimator's calculation bas
 - A goal of the user is an issue. One session takes it from the user's words to a result seen working, by
   `.claude/skills/lead/SKILL.md`. It researches first, gets one approval of its plan, builds through workers and runs
   the proof itself.
-- A worker takes one brief to one pull request. Its last message opens with three plain sentences that give the
-  question in the product's terms, the answer, and what changes for an estimator.
+- A worker takes one brief to one pull request. Its last message opens with three plain sentences for a reader new to
+  the brief. They give the question in the product's terms, the answer, and what changes for an estimator.
 - An issue follows `.github/ISSUE_TEMPLATE/issue.md`. It keeps the evidence and the reason. Cut words, not facts.
 - The user hears from a session at three moments: it started, a decision is the user's, the goal is proven or handed
   over.

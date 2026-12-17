@@ -14,7 +14,7 @@ Example: OPS: Auto-deploy merges to dev, manual GitHub releases to prod
 
 ## Problem
 
-<!-- What was seen, where, the numbers and the user's words. -->
+<!-- What was seen, where, the numbers and the user's words. Then why it matters, to an estimator or to the work. -->
 
 ## How we got here
 

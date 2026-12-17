@@ -204,6 +204,22 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert (second / "bundle.json").read_bytes() == bundle
 
 
+def test_each_model_step_ends_with_what_it_found_and_a_section_has_its_name(world):
+    """The wait screen tells what each step found while the reading goes on: the end of a model step holds the length
+    of each list in its answer, by the answer's key, and a section's posts step holds the section's name from its
+    start. guard, intake and check write no counts."""
+    first = run.main(world["args"])
+    told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
+    ends = {e["step"]: e.get("found") for e in told if e["event"] == "end" and e["step"] != "run"}
+    assert ends == {"guard": None, "intake": None, "krav": {"krav": 4}, "villkor": {"villkor": 1},
+                    "frame": {"sections": 1, "tables": 0, "fill": 0, "outline": 1, "aside": 1},
+                    "posts-1": {"posts": 1}, "review-a": {"flags": 0}, "review-b": {"checklist": 0, "products": 0},
+                    "form": {"form": 0}, "docs-1": {"docs": 2}, "antal": {"tallies": 0}, "check": None}
+    assert [(e["event"], e.get("section")) for e in told if e["step"] == "posts-1"] == [
+        ("start", "Laddboxar"), ("end", "Laddboxar")]
+    assert not any("section" in e for e in told if e["step"] != "posts-1")
+
+
 def cloud_run_timeout() -> int:
     """The seconds after which Cloud Run ends a request to the AI gateway, as ai_gateway/golive.sh deploys it."""
     found = re.findall(r"--timeout[= ](\d+)", (ROOT / "ai_gateway" / "golive.sh").read_text())

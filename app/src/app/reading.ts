@@ -1,6 +1,6 @@
 // A reading as the API tells it (GET /api/projects/<slug>/runs/<run_id>, see api/README.md and the run folder in
 // pipeline/README.md) and what the wait screen says of it, in the estimator's words. Every sentence here comes from a
-// step's id or a typed `reason`; the API sends no event's English `why`.
+// step's id, a typed `reason`, the counts in `found` and the names in `section`; the API sends no event's English `why`.
 import { fmtNum, plural } from '../lib/format'
 
 /** The lists of a model step's answer whose length the wait screen says, by the answer's key. */
@@ -33,7 +33,8 @@ export interface FileCheck {
   /** The pages intake read from the picture and found no text on, such as the blank back of a scanned sheet. */
   ocr_empty?: number
 }
-export interface RunStatus { run_id: string; running: boolean; files: FileCheck[] | null; events: RunEvent[] }
+/** `now` is the server's time as it answered, the clock every event's `at` is on. */
+export interface RunStatus { run_id: string; running: boolean; files: FileCheck[] | null; events: RunEvent[]; now: string }
 /** How a reading stands: whether a process reads it now, and the run event its last invocation ended with. */
 export interface RunState { running: boolean; end: RunEvent | null }
 
@@ -215,12 +216,12 @@ export interface View {
   side: SideStep[]
   /** The steps that are done, oldest first, in the past tense. */
   record: string[]
-  /** When what happens now began: the earliest start of its steps since the reading last began. Null when nothing is
-   * under way. */
+  /** When what happens now began, on the server's clock: the earliest start of its steps since the reading last began.
+   * Null when nothing is under way. */
   since: string | null
 }
 
-export function view(s: RunStatus): View {
+export function view(s: Omit<RunStatus, 'now'>): View {
   const state = runState(s)
   const phase = phaseOf(state)
   const all = entries(s.events)

@@ -11,7 +11,7 @@ const FILES: FileCheck[] = [
   { name: 'Plan garage.dwg', bytes: 23, kind: 'unread', pages: 0, reason: 'dwg' },
   { name: 'äldre/Beskrivning.pdf', bytes: 1339, kind: 'duplicate', pages: 0, duplicate_of: 'Beskrivning.pdf' },
 ]
-const status = (events: RunEvent[], running = true, files: FileCheck[] | null = FILES): RunStatus => ({ run_id: '20261212-161317', running, files, events })
+const status = (events: RunEvent[], running = true, files: FileCheck[] | null = FILES): Omit<RunStatus, 'now'> => ({ run_id: '20261212-161317', running, files, events })
 const LAST = ['review-a', 'review-b', 'form', 'docs-1', 'antal']
 const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'krav', 'villkor'), ev('frame', 'start')]
 const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver', 'Gick igenom avtalsvillkoren']

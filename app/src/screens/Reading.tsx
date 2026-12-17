@@ -19,6 +19,9 @@ export default function Reading({ slug }: { slug: string }) {
   const sending = useReadings((s) => s.sending[slug])
   const entry = useReadings((s) => s.list.find((r) => r.id === slug))
   const [status, setStatus] = useState<RunStatus | null>(null)
+  // how far the server's clock is ahead of this browser's, which a step's start is on: the most any status told, as an
+  // answer's time on its way only makes it seem less, so the clock never goes back
+  const [skew, setSkew] = useState(-Infinity)
   const [poke, setPoke] = useState(0)
   const [busy, setBusy] = useState(false)
   // the API answered the last retry from this screen with 503: the reading could not start, and the run is as it was
@@ -37,6 +40,8 @@ export default function Reading({ slug }: { slug: string }) {
         const s = await runStatus(slug, run)
         if (!live) return
         setStatus(s)
+        const told = Date.parse(s.now) - Date.now()
+        setSkew((was) => Math.max(was, told))
         setRunState(slug, runState(s))
         const phase = phaseOf(runState(s))
         if (phase === 'done') { await refreshProjects(); again = false } else again = phase === 'reading' || phase === 'gone'
@@ -92,7 +97,7 @@ export default function Reading({ slug }: { slug: string }) {
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
             <PhaseMark phase={v.phase} />
             <h2 data-testid="reading-now" style={{ margin: 0, fontSize: 19, lineHeight: '28px', fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{v.title}</h2>
-            {v.since && <Elapsed since={v.since} />}
+            {v.since && <Elapsed start={Date.parse(v.since) - skew} />}
           </div>
           {v.side.length > 0 && (
             <ul data-testid="reading-side" style={{ listStyle: 'none', margin: '10px 0 0 34px', padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -126,14 +131,15 @@ function uploadView(files: number, failed: number | null, sent: number): View {
   return { phase, title: phase === 'uploading' ? `Laddar upp ${fmtNum(files)} ${files === 1 ? 'fil' : 'filer'}, ${fmtNum(sent)}\u00a0%` : PHASE[phase].title, note: PHASE[phase].note, side: [], record: [], since: null }
 }
 
-/** How long what happens now has run, from its start, moving each second so the screen never stands still. */
-function Elapsed({ since }: { since: string }) {
+/** How long what happens now has run, from its start on this browser's clock, moving each second so the screen never
+ * stands still. */
+function Elapsed({ start }: { start: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  return <span data-testid="reading-elapsed" role="timer" className="num" style={{ marginLeft: 'auto', flex: 'none', fontSize: 14, lineHeight: '28px', color: 'var(--ink-2)' }}>{elapsed(now - Date.parse(since))}</span>
+  return <span data-testid="reading-elapsed" role="timer" className="num" style={{ marginLeft: 'auto', flex: 'none', fontSize: 14, lineHeight: '28px', color: 'var(--ink-2)' }}>{elapsed(now - start)}</span>
 }
 
 function Spinner({ size = 16 }: { size?: number }) {

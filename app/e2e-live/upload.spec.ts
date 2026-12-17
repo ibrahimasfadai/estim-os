@@ -75,7 +75,9 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   expect(refused).toEqual([])
 })
 
-test('the wait screen says what each step found as the record grows, and how long the step under way has run', async ({ page }) => {
+test('the wait screen says what each step found as the record grows, and how long the step under way has run by the server\'s clock', async ({ page }) => {
+  // the estimator's clock is five minutes slow, and moves on
+  await page.clock.install({ time: Date.now() - 5 * 60_000 })
   const posts = (sec: string, names: string[]) => ({ posts: names.map((name, i) => ({ nr: `${sec}.${i + 1}`, sec, name, q: 4, unit: 'st', t: 0.5, lvl: 'A', refs: [], basis: 'Erfarenhet' })) })
   const answer = {
     krav: { krav: ['Belysning i trapphusen', 'Uttag i förråden', 'Laddplatser i garaget'].map((text) => ({ text, cat: 'arbete', refs: [] })) },
@@ -100,9 +102,21 @@ test('the wait screen says what each step found as the record grows, and how lon
   await expect(side.filter({ hasText: 'Skriver posterna i avsnittet Kraft' })).toHaveAttribute('data-state', 'active')
   // the clock of the step under way moves each second, and the screen says no time left
   const clock = page.getByTestId('reading-elapsed')
-  await expect(clock).toHaveText(/^\d+:\d\d$/)
+  await expect(clock).toHaveText(/^0:\d\d$/)
   const first = await clock.textContent()
   await expect(clock).not.toHaveText(first!, { timeout: 3_000 })
+  // answers that take turns being slow move it on, never back
+  let asked = 0
+  await page.route('**/api/projects/*/runs/*', async (route) => {
+    const r = await route.fetch()
+    if (asked++ % 2) await new Promise((ok) => setTimeout(ok, 900))
+    await route.fulfill({ response: r })
+  })
+  // as text, m:ss sorts as time does under ten minutes
+  const seen: string[] = []
+  for (const t0 = Date.now(); Date.now() - t0 < 5_000; await page.waitForTimeout(40)) seen.push((await clock.textContent())!)
+  expect(seen.filter((s, i) => s < seen[i - 1])).toEqual([])
+  await page.unrouteAll({ behavior: 'wait' })
   await noProgress(page)
   await page.screenshot({ path: test.info().outputPath('sections-1440.png'), animations: 'disabled' })
 

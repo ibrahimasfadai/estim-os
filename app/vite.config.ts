@@ -24,5 +24,5 @@ function appOnly(): Plugin {
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(loadEnv(mode, process.cwd(), 'VITE_').VITE_ESTIM_API ? [appOnly()] : [])],
-  server: api ? { proxy: { '/api': to, '/b': to } } : undefined,
+  server: api ? { proxy: { '/api': to, '/b/': to } } : undefined,
 }))

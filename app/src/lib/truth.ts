@@ -30,14 +30,14 @@ export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.incl
 
 export function shown(live: boolean) {
   return {
-    /** The customer's brand in the sidebar; with the backend there is no customer firm, the brand is Estim. */
-    firm: !live,
     search: !live,
     /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
     connectors: !live,
     saveStatus: live,
     /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
     formHead: !live,
+    /** Översikt's card on how to read a result. It names the marks of a quantity that only a pipeline result carries. */
+    howTo: live,
   }
 }
 export const SHOW = shown(LIVE)

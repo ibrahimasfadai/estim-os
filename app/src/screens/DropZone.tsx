@@ -1,10 +1,14 @@
-// Owner: U1. Drop zone: a dropped folder (recursive), files or a zip; click opens a folder picker.
-import { useRef, useState, type DragEvent } from 'react'
+// Owner: U1. Drop zone: a dropped folder (recursive), files or a zip. One browser picker takes a folder or files, not
+// both, so each has its own button.
+import { useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Upload } from 'lucide-react'
 import { filesFromDrop, filesFromInput, type Drop } from '../app/upload'
 
+const HIDDEN = { position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' } as const
+
 export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void }) {
-  const input = useRef<HTMLInputElement>(null)
+  const folder = useRef<HTMLInputElement>(null)
+  const files = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [busy, setBusy] = useState(false)
   const depth = useRef(0)
@@ -23,9 +27,14 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
     const dt = e.dataTransfer
     take(() => filesFromDrop(dt))
   }
+  const onPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget
+    const fl = input.files
+    take(() => filesFromInput(fl)).finally(() => { input.value = '' })
+  }
 
   return (
-    <label
+    <div
       data-testid="drop-zone"
       className="glass"
       onDragEnter={(e) => { e.preventDefault(); depth.current++; setOver(true) }}
@@ -33,24 +42,20 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
       onDragLeave={() => { depth.current = Math.max(0, depth.current - 1); if (!depth.current) setOver(false) }}
       onDrop={onDrop}
       style={{
-        position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: '100%', padding: '36px 24px', cursor: 'pointer', textAlign: 'center',
+        position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: '100%', padding: '36px 24px', textAlign: 'center',
         borderColor: over ? 'var(--ink-2)' : undefined, background: over ? 'var(--soft)' : undefined, transition: 'background .15s, border-color .15s',
       }}
     >
-      <input
-        ref={input}
-        data-testid="drop-input"
-        type="file"
-        multiple
-        {...{ webkitdirectory: '', directory: '' }}
-        onChange={(e) => { const fl = e.currentTarget.files; take(() => filesFromInput(fl)).finally(() => { if (input.current) input.current.value = '' }) }}
-        style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
-      />
+      <input ref={folder} data-testid="drop-input" type="file" multiple {...{ webkitdirectory: '', directory: '' }} onChange={onPick} tabIndex={-1} aria-hidden style={HIDDEN} />
+      <input ref={files} data-testid="drop-files" type="file" multiple onChange={onPick} tabIndex={-1} aria-hidden style={HIDDEN} />
       {busy
         ? <span className="spin" aria-hidden style={{ width: 22, height: 22, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.8px rgba(23,22,43,.12)', borderTop: '1.8px solid var(--ink)' }} />
         : <Upload size={24} strokeWidth={1.6} color="var(--ink)" style={{ transform: over ? 'translateY(-2px)' : undefined, transition: 'transform .15s' }} />}
       <span style={{ fontSize: 16, color: 'var(--ink)', marginTop: 2 }}>Släpp förfrågningsunderlaget här</span>
-      <span style={{ fontSize: 13.5, color: 'var(--ink-2)' }}>Hela mappen eller en zip</span>
-    </label>
+      <span style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+        <button type="button" className="btn" disabled={busy} onClick={() => folder.current?.click()}>Välj mapp</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => files.current?.click()}>Välj filer eller zip</button>
+      </span>
+    </div>
   )
 }

@@ -29,12 +29,12 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | `GET /api/projects/<slug>` | the pinned run's `bundle.json`, byte for byte, with the header `X-Run-Id` |
 | `GET /b/<slug>/<path>` | a file from the pinned run's `b/`. A path that leaves `b/` gets 403. |
 | `GET /api/projects/<slug>/labels` | `{doc: {page: {label: [[x, y], ...]}}}`, the label index the pinned run's result was built with: its `b/labels.json`, or for a result built before that file, the labels its `intake.json` holds for each drawing page. `{}` for a page whose text is drawn as curves |
-| `GET /api/projects/<slug>/state` | `{run_id, state, by}`. `state` is the app's `ProjState` folded from the pinned run's changes, plus `notes`; `by` gives, in the same shape, the email of who made the last change of each key that is set |
+| `GET /api/projects/<slug>/state` | `{run_id, state, by}`. `state` is the app's `ProjState` folded from the pinned run's changes; `by` gives, in the same shape, the email of who made the last change of each key that is set |
 | `POST /api/projects/<slug>/changes` | `{id, run_id, kind, key, value, by}`, `by` the email of who made it, stored as made by the person logged in; a `who` in the body is ignored. 201 when stored, 200 when `id` is already stored, 400 for a bad body, 401 when `by` is not the email of the person logged in, 409 with the pinned `run_id` when `run_id` is another run, 410 when the project is not there, so the app drops the changes that wait for it |
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
 | `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 403 for a project the app did not upload, 409 while a process reads one of its runs, 400 for a name that is no slug |
-| `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it) and the events (`events.jsonl`), oldest first, each without its `why` |
+| `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events, now}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it), the events (`events.jsonl`), oldest first, each without its `why`, and the server's time as it answers, to the millisecond. An event's `at` is the server's time too, so the app counts how long a step has run against `now`, not against the estimator's clock |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender, 503 when the reading could not start (see Reading); the run stays as it was |
 | `GET /<path>` | a file of the built app (`--app`), or its `index.html` for any other path outside `/api/` and `/b/`, which the app's router reads |
@@ -44,7 +44,9 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 `id` is a uuid that the client makes, so a retry stores nothing twice. `value: null` clears `key`. An `override` value
 `{q?, t?}` merges like `setOverride` in `app/src/state/store.ts`. A field set to `null` is removed, and an
 override with no field left is cleared. An `override` or a `note` on a post nr keeps a copy of that post (`nr`,
-`name`, `sec`, `lvl`, `q`, `unit`, `t`), so the log reads without the bundle. A `missing` change is the estimator
+`name`, `sec`, `lvl`, `q`, `unit`, `t`), so the log reads without the bundle. A `note` is the comment an estimator
+writes on a post in Moment, `null` when removed; the team reads them as the lines of kind `note` in `GET /api/changes`,
+each with `who`, `at` and that copy of the post. A `missing` change is the estimator
 saying the result misses something: `key` is a new id, `value` is `{text, d?, p?}`, the text and the document and
 page it was reported from. A `signoff` change is the estimator's answer on one row of the requirement list: `key` is
 the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines that take the row cover it, or

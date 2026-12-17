@@ -16,7 +16,7 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['mangder', (p) => p.getByText('Inga mängder')],
   ['anbud', (p) => p.getByTestId('anbud-fragor')],
 ]
-const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka', 'Stadium EL']
+const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka']
 /** On every screen: that a row without a post costs nothing. Most such rows are contract terms, which can cost money. */
 const NO_COST = ['utan kostnad', 'utan egen kostnad', 'ingen kostnad']
 
@@ -29,7 +29,6 @@ async function noFalseText(page: Page, where: string) {
   const text = await page.locator('body').innerText()
   for (const s of FALSE) expect(text, `"${s}" on ${where}`).not.toContain(s)
   for (const s of NO_COST) expect(text.toLowerCase(), `"${s}" on ${where}`).not.toContain(s)
-  await expect(page.locator('img[alt="Stadium EL"]')).toHaveCount(0)
   if (!page.url().includes('/krav')) return
   for (const s of COMPLETE) expect(text, `"${s}" on ${where}`).not.toContain(s)
   await expect(page.getByTestId('krav-note'), where).toHaveText(NOTE)
@@ -71,6 +70,20 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
   await page.goto(`${P}/moment?sel=p:1.1`)
   await expect(page.getByTestId('post-tiden')).toBeVisible()
   await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
+})
+
+test('with no projects the list says what Estim does and leads to the upload, and says nothing of it before the list is read', async ({ page }) => {
+  let answer = () => {}
+  const read = new Promise<void>((r) => { answer = r })
+  await page.route('**/api/projects', async (route) => { await read; await route.fulfill({ json: [] }) })
+  await page.goto('/projekt')
+  await expect(page.getByText('Sista anbudsdag')).toBeVisible()
+  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toHaveCount(0)
+  answer()
+  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toBeVisible()
+  await expect(page.getByText('Sista anbudsdag')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Ladda upp ett underlag' }).click()
+  await expect(page).toHaveURL(/\/nytt$/)
 })
 
 test('no tab shows a false claim', async ({ page }) => {
@@ -160,6 +173,39 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(read).toContainText('2utan post, kan påverka priset')
   await expect(read).toContainText('1med fråga till beställaren')
   await expect(read).toContainText('1kopplade till kalkylen')
+})
+
+test('after its X the Källpanel opens again on a click on a post, a requirement or a source, and not on a fold', async ({ page }) => {
+  const panel = page.getByTestId('kallpanel')
+  const close = async () => {
+    await panel.getByRole('button', { name: 'Dölj källpanelen' }).click()
+    await expect(panel).toHaveCount(0)
+  }
+  await page.goto(`${P}/moment`)
+  await page.getByTestId('post-1.1').click()
+  await close()
+  await page.getByTestId('post-1.1').click()
+  await expect(page).toHaveURL(/sel=s%3A/)
+  await expect(panel).toHaveCount(0)
+  await page.getByTestId('post-1.3').click()
+  await expect(panel.getByTestId('source-quote')).toHaveText('”Lastbalansering ska ingå för samtliga laddplatser”')
+  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]')).toHaveCount(1)
+
+  await close()
+  await page.goto(`${P}/oversikt`)
+  await page.getByTestId('ov-before-1.2').click()
+  await expect(panel).toContainText('Post 1.2')
+
+  await page.goto(`${P}/krav`)
+  await page.getByTestId('krav-flt-all').click()
+  await page.getByTestId('krav-K1').click()
+  await close()
+  await page.getByTestId('krav-K2').click()
+  await expect(page).toHaveURL(/sel=k%3AK2/)
+  await expect(panel.getByTestId('source-page')).toBeVisible()
+  await close()
+  await page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3').getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
+  await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
 })
 
 test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
@@ -647,4 +693,47 @@ test('undoing a sign-off lowers the count, also after a reload', async ({ page }
   await page.getByTestId('krav-flt-all').click()
   await expect(count).toHaveText('Signerade 1 av 6 rader · 1 stämmer inte')
   await expect(page.getByTestId('krav-sign-K1')).toHaveCount(0)
+})
+
+test('a comment on a post is kept after a reload, and is changed and removed', async ({ browser }) => {
+  const [text, changed] = ['Ritningen visar 40 m kabel', 'Ritningen visar 45 m kabel']
+  const first = await browser.newContext()
+  const page = await first.newPage()
+  await page.goto(`${P}/moment`)
+  await page.getByTestId('post-1.2').click()
+  await page.getByRole('button', { name: 'Skriv kommentar' }).click()
+  await page.getByLabel('Kommentar', { exact: true }).fill(text)
+  await page.getByRole('button', { name: 'Spara' }).click()
+  await expect(page.getByTestId('note-1.2')).toContainText(text)
+  await expect(page.getByTestId('note-by-1.2')).toHaveText(EMAIL)
+  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
+  await page.getByTestId('post-1.2').click()
+  await expect(page.getByTestId('note-row-1.2')).toHaveText(text)
+  await page.reload()
+  await expect(page.getByTestId('note-row-1.2')).toHaveText(text)
+  await first.close()
+
+  // a browser with nothing stored: the comment and who wrote it come from the backend
+  const fresh = await browser.newContext()
+  const again = await fresh.newPage()
+  await again.goto(`${P}/moment?sel=p:1.2`)
+  const note = again.getByTestId('note-1.2')
+  await expect(note).toContainText(text)
+  await expect(again.getByTestId('note-by-1.2')).toHaveText(EMAIL)
+  await note.getByRole('button', { name: 'Ändra' }).click()
+  await again.getByLabel('Kommentar', { exact: true }).fill(changed)
+  await again.getByRole('button', { name: 'Spara' }).click()
+  await expect(note).toContainText(changed)
+  await note.getByRole('button', { name: 'Ta bort' }).click()
+  await expect(again.getByRole('button', { name: 'Skriv kommentar' })).toBeVisible()
+  await expect(again.getByTestId('save-status')).toHaveText('Sparat')
+  await again.reload()
+  await expect(again.getByRole('button', { name: 'Skriv kommentar' })).toBeVisible()
+  await expect(note).toHaveCount(0)
+
+  const log = (await (await again.request.get('/api/changes?slug=brf-lonnen')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const notes = log.filter((c) => c.kind === 'note')
+  expect(notes.map((c) => [c.key, c.value, c.who])).toEqual([['1.2', text, EMAIL], ['1.2', changed, EMAIL], ['1.2', null, EMAIL]])
+  expect(notes[0].post).toEqual(expect.objectContaining({ nr: '1.2', name: 'Kabel till laddbox' }))
+  await fresh.close()
 })

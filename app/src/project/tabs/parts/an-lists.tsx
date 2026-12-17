@@ -6,7 +6,6 @@ import type { Ref } from '../../../types/bundle'
 import type { AnbudItem } from '../../../lib/truth'
 import { chipNames, distinct, refKey, refLabel } from '../../../lib/refs'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
-import { useStore } from '../../../state/store'
 import { useProject } from '../../context'
 import { CardHead, RefLink, SEL_BG, rowKeys } from './an-ui'
 
@@ -30,8 +29,7 @@ function CopyButton({ text, testId }: { text: string; testId: string }) {
 
 function Row({ it, n }: { it: AnbudItem; n: number }) {
   const { sel, select, doc } = useProject()
-  const setUi = useStore((s) => s.setUi)
-  const open = (ref?: Ref) => { select(it.sel, ref); if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
+  const open = (ref?: Ref) => select(it.sel, ref)
   const short = (d: string) => doc(d)?.short ?? d
   const names = chipNames(it.refs, (r) => refLabel(r, short))
   return (

@@ -57,15 +57,17 @@ def why(e: BaseException) -> dict:
 
 
 @contextmanager
-def step_events(run: Path, name: str) -> Iterator[None]:
-    """The events of a step: its start, then its end, or its failure, why and its reason."""
-    event(run, name, "start")
+def step_events(run: Path, step: str, **told) -> Iterator[dict]:
+    """The events of a step: its start, then its end, or its failure, why and its reason. told goes on its start and
+    its end, and what the step puts in the dict it is given goes on its end."""
+    event(run, step, "start", **told)
+    end: dict = {}
     try:
-        yield
+        yield end
     except BaseException as e:
-        event(run, name, "fail", **why(e))
+        event(run, step, "fail", **why(e))
         raise
-    event(run, name, "end")
+    event(run, step, "end", **told, **end)
 
 
 def data_dir() -> Path:

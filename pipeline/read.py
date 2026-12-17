@@ -489,9 +489,10 @@ class Reader:
         self.live = 0
         self.lock = threading.Lock()
 
-    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = ()) -> dict:
+    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None) -> dict:
         """The answer of step, whose request ends with extra, the parts that carry the answers of the steps in takes,
-        and the closing instruction of spec."""
+        and the closing instruction of spec. A step that is asked tells its events the name of its section, if it has
+        one, and its end the length of each list in its answer."""
         keys, label = spec
         old = self.found.get(step)
         record = load(old) if old else None
@@ -522,12 +523,13 @@ class Reader:
                 self.used.add(old)
             return self._keys(json.loads(record["answer"]), keys)
         path = self.run / "calls" / f"{nn:02d}-{step}.json"
-        with step_events(self.run, step):
-            answer = self._post(nn, step, request, path, old)
+        with step_events(self.run, step, **({"section": section} if section else {})) as end:
+            answer = self._keys(self._post(nn, step, request, path, old), keys)
+            end["found"] = {k: len(v) for k, v in answer.items() if isinstance(v, list)}
         if self.only:
             raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
                        + (f", the one it replaced in {self.moved}" if old else ""))
-        return self._keys(answer, keys)
+        return answer
 
     def differs(self, record: dict | None, request: dict, extra: int) -> str:
         """The first part of request that differs from the one record holds, in words, or "" when none does."""
@@ -644,8 +646,10 @@ def read(reader: Reader) -> dict:
     steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
 
     def posts(i):
-        spec = (POSTS[0], POSTS[1].format(k=secs[i].get("k"), name=secs[i].get("name")))
-        return reader.ask(4 + i, steps[i], ram, spec, ("krav", "villkor", "frame"))
+        name = secs[i].get("name")
+        spec = (POSTS[0], POSTS[1].format(k=secs[i].get("k"), name=name))
+        return reader.ask(4 + i, steps[i], ram, spec, ("krav", "villkor", "frame"),
+                          name if isinstance(name, str) else None)
 
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         draft["posts"] = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]

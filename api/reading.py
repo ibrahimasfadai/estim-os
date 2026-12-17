@@ -223,10 +223,12 @@ def events(run: Path) -> list[dict]:
 
 
 def status(run: Path) -> dict:
-    """Whether a process reads run now, its file check (null before intake wrote it), and its events, oldest first."""
+    """Whether a process reads run now, its file check (null before intake wrote it), its events, oldest first, and the
+    server's time, against which the app counts how long a step has run."""
     check = run / "files.json"
     return {"run_id": run.name, "running": holder(run) is not None,
-            "files": json.loads(check.read_bytes()) if check.is_file() else None, "events": events(run)}
+            "files": json.loads(check.read_bytes()) if check.is_file() else None, "events": events(run),
+            "now": datetime.now(UTC).isoformat(timespec="milliseconds")}
 
 
 def uploaded(projects: Path, slug: str) -> bool:

@@ -1,16 +1,18 @@
-// Owner: U1. Sidebar + header + outlet. Installs the hidden reset once.
+// Owner: U1. Sidebar + header + outlet. Installs the hidden reset once, and tells the end of a reading (ends.ts).
 import { useEffect } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { installReset } from '../state/store'
 import Sidebar from './Sidebar'
 import Header from './Header'
 import { useShellUi } from './ui'
+import { useEnds } from './ends'
 import { where } from './nav'
 import { SHOW } from '../lib/truth'
 
 export default function Shell() {
   const navigate = useNavigate()
   const loc = useLocation()
+  useEnds()
 
   useEffect(() => installReset((p) => {
     useShellUi.getState().setSearch(false)

@@ -1,18 +1,19 @@
 // Owner: U2. Moment: one post row and its expanded detail (Main.dc.html tabKalk 622–633, Källpanel post card 1146–1190).
-import type { CSSProperties } from 'react'
-import { FileText, ScanSearch, RotateCcw } from 'lucide-react'
+import { useState, type CSSProperties } from 'react'
+import { FileText, MessageSquare, ScanSearch, RotateCcw } from 'lucide-react'
 import { refsOf, useProject } from '../../context'
 import { chipNames, distinct, refKey, refLabel } from '../../../lib/refs'
 import type { Post, Ref } from '../../../types/bundle'
 import type { PostCalc } from '../../../types/calc'
 import { fmtNum, fmtT } from '../../../lib/format'
-import { setOverride, clearOverride } from '../../../state/store'
+import { setOverride, clearOverride, setNote } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
 import { NormChip } from '../../../ui/NormChip'
 import { UNKNOWN, noSourceText, origin, sourceLabel, unknownQty } from '../../../lib/truth'
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { drawingCount } from '../../../lib/marks'
+import { API } from '../../../projects'
 import { useGuides, useLabels, useOverlaps } from '../../../viewers/data'
 import { GuideMark } from './an-ui'
 
@@ -48,16 +49,17 @@ export function drawingRef(p: Post): Ref | null {
 }
 
 export function PostRow({ p, open }: { p: Post; open: boolean }) {
-  const { id, b, calc, select } = useProject()
+  const { id, b, calc, st, select, fold } = useProject()
   const refText = useRefText()
   const c = calc.posts[p.nr]
+  const note = st.notes?.[p.nr]
   const labels = useLabels(id)
   const overlaps = useOverlaps(id)
   const guide = useGuides(id)?.posts[p.nr]?.[0]
   if (!c) return null
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const code = labels && overlaps && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
-  const toggle = () => select(open ? 's:' + p.sec : 'p:' + p.nr)
+  const toggle = () => (open ? fold('s:' + p.sec) : select('p:' + p.nr))
   const unknown = unknownQty(c)
   const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
   const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown ? UNKNOWN : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
@@ -86,6 +88,12 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
               {noSrc && <span data-testid={`nosrc-${p.nr}`} style={{ fontSize: 12, color: 'var(--ink-2)' }}>{noSrc}</span>}
             </span>
           )}
+          {!open && note && (
+            <span data-testid={`note-row-${p.nr}`} style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 4, fontSize: 12.5, lineHeight: 1.45 }}>
+              <MessageSquare size={12} strokeWidth={1.6} style={{ flex: 'none', position: 'relative', top: 1 }} />
+              <span style={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{note}</span>
+            </span>
+          )}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px' }}>
           {p.pctOf
@@ -105,8 +113,10 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
 }
 
 function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
-  const { id, b, select } = useProject()
+  const { id, b, st, select } = useProject()
   const refText = useRefText()
+  const note = st.notes?.[p.nr]
+  const [writing, setWriting] = useState(false)
   const draw = drawingRef(p)
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const scopeRefs = p.refs.filter((r) => !r.sym)
@@ -142,6 +152,20 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
         {p.basis && <><span style={lab}>Bedömning</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.basis}</span></>}
         {p.ingar && <><span style={lab}>Ingår</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.ingar}</span></>}
         {p.note && p.lvl !== 'EXT' && <><span style={lab}>Notering</span><span style={{ lineHeight: 1.5, paddingTop: 2, color: 'var(--ink-2)' }}>{p.note}</span></>}
+        {writing && <><label htmlFor={`note-text-${p.nr}`} style={lab}>Kommentar</label><NoteForm p={p} text={note ?? ''} onDone={() => setWriting(false)} /></>}
+        {note && !writing && (
+          <>
+            <span style={lab}>Kommentar</span>
+            <span data-testid={`note-${p.nr}`} style={{ minWidth: 0, lineHeight: 1.5, paddingTop: 2, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+              {note}
+              <span style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 2, fontSize: 12.5, color: 'var(--ink-2)' }}>
+                {st.by?.notes?.[p.nr] && <span data-testid={`note-by-${p.nr}`}>{st.by.notes[p.nr]}</span>}
+                <button className="b" onClick={() => setWriting(true)} style={link}>Ändra</button>
+                <button className="b" onClick={() => setNote(id, p.nr, null)} style={link}>Ta bort</button>
+              </span>
+            </span>
+          </>
+        )}
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 22px', marginTop: 16 }}>
@@ -164,6 +188,7 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
             <RotateCcw size={14} strokeWidth={1.6} />Ändrad av dig · Återställ
           </button>
         )}
+        {!note && !writing && <button className="b" onClick={() => setWriting(true)} style={{ ...link, fontSize: 13 }}>Skriv kommentar</button>}
         {draw && (
           <button className="btnp" data-testid="show-on-drawing" onClick={() => select('p:' + p.nr, draw)} style={{ height: 36, padding: '0 16px', fontSize: 13.5, marginLeft: 'auto' }}>
             <ScanSearch size={16} strokeWidth={1.6} />Visa på ritningen
@@ -171,5 +196,24 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
         )}
       </div>
     </div>
+  )
+}
+
+const link: CSSProperties = { color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3 }
+
+/** The estimator's comment on a post, written or changed. Removing it is Ta bort, so an empty one is not saved. */
+function NoteForm({ p, text: was, onDone }: { p: Post; text: string; onDone: () => void }) {
+  const { id } = useProject()
+  const [text, setText] = useState(was)
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { setNote(id, p.nr, text.trim()); onDone() } }} style={{ minWidth: 0 }}>
+      <textarea id={`note-text-${p.nr}`} className="in" autoFocus rows={2} value={text} onChange={(e) => setText(e.target.value)}
+        style={{ display: 'block', width: '100%', maxWidth: 560, height: 'auto', padding: '8px 12px', fontSize: 14, lineHeight: 1.45, resize: 'vertical' }} />
+      {API && <span style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: 'var(--ink-2)' }}>Alla som öppnar projektet ser kommentaren.</span>}
+      <span style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+        <button className="btnp" type="submit" disabled={!text.trim()} style={{ height: 34, fontSize: 13.5 }}>Spara</button>
+        <button className="btn" type="button" onClick={onDone} style={{ height: 34, fontSize: 13.5 }}>Avbryt</button>
+      </span>
+    </form>
   )
 }

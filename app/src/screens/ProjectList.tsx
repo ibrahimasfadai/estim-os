@@ -24,6 +24,7 @@ export default function ProjectList() {
   const narrow = useNarrow() // the table is wider than a phone: a reading's state goes under its name
   const added = useStore((s) => s.added)
   const readings = useReadings((s) => s.list)
+  const loaded = useReadings((s) => s.loaded)
   const names = useReadings((s) => s.names)
   const removable = useReadings((s) => s.removable)
   const proj = useStore((s) => s.proj)
@@ -68,16 +69,19 @@ export default function ProjectList() {
     </button>
   )
 
-  const empty = added.length === 0 && readings.length === 0
+  // until the API's list is read, an estimator with projects would see the first visit's text
+  const empty = loaded && added.length === 0 && readings.length === 0
   const head = { fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)' } as const
 
   return (
     <div style={{ padding: '22px 28px 64px', width: '100%' }}>
       <div className="card" style={{ overflow: 'hidden' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '12px 22px', borderBottom: '1px solid var(--head)' }}>
-          <span style={head}>Projekt</span><span style={head}>Kund</span><span style={head}>Status</span><span style={head}>Komplettera</span>
-          <span style={{ ...head, textAlign: 'right' }}>Beräknat</span><span style={head}>Sista anbudsdag</span><span />
-        </div>
+        {!empty && (
+          <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '12px 22px', borderBottom: '1px solid var(--head)' }}>
+            <span style={head}>Projekt</span><span style={head}>Kund</span><span style={head}>Status</span><span style={head}>Komplettera</span>
+            <span style={{ ...head, textAlign: 'right' }}>Beräknat</span><span style={head}>Sista anbudsdag</span><span />
+          </div>
+        )}
         {readings.map((r) => {
           const open = () => nav(`/p/${r.id}/oversikt`)
           const phase = phaseOf(r.reading)
@@ -126,8 +130,12 @@ export default function ProjectList() {
           )
         })}
         {empty && (
-          <div style={{ padding: '40px 22px', textAlign: 'center', fontSize: 14.5, color: 'var(--ink-2)' }}>
-            Inga aktiva projekt.{screenShown('upload') && <> <button className="b" onClick={() => nav('/nytt')} style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Starta ett nytt projekt</button></>}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20, padding: '48px 22px', textAlign: 'center' }}>
+            <p style={{ margin: 0, maxWidth: 520, fontSize: 15, lineHeight: 1.55, color: 'var(--ink)', textWrap: 'balance' }}>
+              Estim läser förfrågningsunderlaget och gör ett utkast till kalkylen. Varje post visar sin källa i underlaget,
+              eller att den är en egen bedömning.
+            </p>
+            {screenShown('upload') && <button className="btnp" onClick={() => nav('/nytt')}>Ladda upp ett underlag</button>}
           </div>
         )}
       </div>

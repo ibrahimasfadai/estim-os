@@ -20,6 +20,7 @@ export interface ProjState {
   checklist: Record<string, CheckItem['state']>
   missing?: Record<string, Missing>                        // report id -> what the estimator says is missing
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
+  notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
   pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
   by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
@@ -28,7 +29,7 @@ export interface ProjState {
 export interface Missing { text: string; d?: string; p?: number }
 /** "Stämmer": the lines that take the row cover it. "Stämmer inte": they do not, and text says what is missing. */
 export type Signoff = { ok: true } | { ok: false; text: string }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {}, signoff: {} })
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {}, signoff: {}, notes: {} })
 
 interface Store {
   added: ProjectId[]                 // projects in the list, newest first
@@ -81,6 +82,9 @@ const EMPTY = emptyProj()
 /** Forget what this browser holds of projects, as when no one is logged in. Changes that wait to be sent stay (sync.ts). */
 export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
 
+/** Opens the Källpanel after its X. A wide panel stays wide. */
+export function showPanel() { const { ui, setUi } = useStore.getState(); if (ui.panel === 'closed') setUi({ panel: 'open' }) }
+
 /** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
 export function installReset(go: (path: string) => void) {
   const doReset = () => { useStore.getState().reset(); localStorage.removeItem(KEY); go('/') }
@@ -106,10 +110,21 @@ export const setSetting = (id: ProjectId, key: string, v: number | undefined) =>
 export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s.reviewed[k]) delete s.reviewed[k]; else s.reviewed[k] = new Date().toISOString() })
 /** Keep a report of something missing under a new id. */
 export const reportMissing = (id: ProjectId, m: Missing) => P(id, (s) => { s.missing = { ...s.missing, [crypto.randomUUID()]: m } })
+/** Note the person logged in as who set field's key last, as the backend will. */
+function byMe(s: ProjState, field: 'signoff' | 'notes', key: string) {
+  const me = useMe.getState().me
+  if (me) s.by = { ...s.by, [field]: { ...s.by?.[field], [key]: me.email } }
+}
 /** Sign a requirement row off, or undo its sign-off with null. */
 export const signOff = (id: ProjectId, krav: string, v: Signoff | null) => P(id, (s) => {
   s.signoff ??= {}
   if (v) s.signoff[krav] = v; else delete s.signoff[krav]
-  const me = useMe.getState().me
-  if (me) s.by = { ...s.by, signoff: { ...s.by?.signoff, [krav]: me.email } }
+  byMe(s, 'signoff', krav)
+})
+/** Write the comment on a post, or remove it with null. */
+export const setNote = (id: ProjectId, nr: string, text: string | null) => P(id, (s) => {
+  s.notes ??= {}
+  if ((s.notes[nr] ?? null) === text) return
+  if (text) s.notes[nr] = text; else delete s.notes[nr]
+  byMe(s, 'notes', nr)
 })

@@ -5,7 +5,6 @@ import type { Product, Ref } from '../../types/bundle'
 import { chipNames, distinct, quoted, refKey, refLabel } from '../../lib/refs'
 import { fmtNum, plural } from '../../lib/format'
 import { UNKNOWN, noSourceText, optionOnly, origin } from '../../lib/truth'
-import { useStore } from '../../state/store'
 import { useProject } from '../context'
 import { CardHead, MAIN, RefLink, SEL_BG, rowKeys } from './parts/an-ui'
 import { fmtQ } from './parts/ov-shared'
@@ -15,9 +14,8 @@ const QUIET = { fontSize: 12.5, color: 'var(--ink-2)' } as const
 
 function Row({ p }: { p: Product }) {
   const { b, sel, select, doc } = useProject()
-  const setUi = useStore((s) => s.setUi)
   const id = `prod:${p.id}`
-  const open = (r?: Ref) => { select(id, r); if (useStore.getState().ui.panel === 'closed') setUi({ panel: 'open' }) }
+  const open = (r?: Ref) => select(id, r)
   const names = chipNames(p.refs, (r) => refLabel(r, (d) => doc(d)?.short ?? d))
   const from = origin(p.lvl, p.q)
   // the hint for an unknown count speaks of a post's total, and a product has none

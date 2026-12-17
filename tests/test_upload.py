@@ -96,7 +96,9 @@ class Api:
         return conn
 
     def status(self, slug: str, run_id: str) -> dict:
-        return self.call("GET", f"/api/projects/{slug}/runs/{run_id}")[1]
+        """The run's status less the server's time, which each answer has anew."""
+        said = self.call("GET", f"/api/projects/{slug}/runs/{run_id}")[1]
+        return {k: v for k, v in said.items() if k != "now"}
 
     def ended(self, slug: str, run_id: str) -> dict:
         """The run's status once no process reads it."""
@@ -229,6 +231,13 @@ def test_the_events_are_the_ones_the_pipeline_wrote_in_order_after_the_api_was_r
     assert after["events"][-1]["outcome"] == "done"
     status, bundle = api.call("GET", "/api/projects/brf-test")
     assert status == 200 and bundle["meta"]["id"] == "brf-test"
+
+
+def test_a_status_says_the_server_s_time_which_the_app_counts_a_step_s_time_against(read_through_a_restart):
+    api, _, _, run_id, _ = read_through_a_restart
+    before = datetime.now(UTC).replace(microsecond=0)
+    said = api.call("GET", f"/api/projects/brf-test/runs/{run_id}")[1]
+    assert before <= datetime.fromisoformat(said["now"]) <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize("name", ["../ute.pdf", "/tmp/ute.pdf", "a/../../ute.pdf", "a/./ute.pdf", "a//ute.pdf", "..",

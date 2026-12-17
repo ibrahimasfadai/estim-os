@@ -91,7 +91,7 @@ def parse(body) -> dict:
 
 
 def fold(changes) -> dict:
-    """ProjState plus notes from changes in log order. A null value clears its key. An override merges like
+    """ProjState from changes in log order. A null value clears its key. An override merges like
     setOverride in store.ts: a field set to null is removed, and an override with no field left is cleared."""
     state = {field: {} for field, _ in KINDS.values()}
     for c in changes:

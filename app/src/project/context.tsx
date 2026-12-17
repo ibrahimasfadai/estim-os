@@ -13,7 +13,7 @@ import type { FileCheck } from '../app/reading'
 import { computeCalc } from '../lib/calc'
 import { nameDocs } from '../lib/docnames'
 import { distinct } from '../lib/refs'
-import { useProj, useStore, type ProjState } from '../state/store'
+import { showPanel, useProj, useStore, type ProjState } from '../state/store'
 import { serverState } from '../state/sync'
 import { loadLines } from '../viewers/data'
 
@@ -29,7 +29,10 @@ export interface ProjectCtx {
   symCounts: Record<string, Record<string, number>>
   doc: (id: string) => ProjectBundle['docs'][number] | undefined
   sel: string | null
+  /** Picks a selection, or a source with none, and opens the Källpanel on it, also after its X. */
   select: (sel: string | null, ref?: Ref) => void
+  /** Selects a section as a fold opens or closes in Moment, and leaves a closed Källpanel closed. */
+  fold: (sel: string) => void
   /** The ref currently shown in the Källpanel (first ref of the selection unless one was chosen). */
   target: Ref | null
   openRef: (ref: Ref) => void
@@ -112,16 +115,18 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     if (!b || !m) return null
     const calc = computeCalc(b, st, symCounts)
     const first = refsOf(b, sel)[0] ?? null
+    const pick = (s: string | null, ref?: Ref) => {
+      setChosen(ref ?? null)
+      setParams((p) => { const n = new URLSearchParams(p); if (s) n.set('sel', s); else n.delete('sel'); return n }, { replace: true })
+    }
     return {
       id, b, m, files, st, calc, sym, symCounts,
       doc: (d) => b.docs.find((x) => x.id === d),
       sel,
-      select: (s, ref) => {
-        setChosen(ref ?? null)
-        setParams((p) => { const n = new URLSearchParams(p); if (s) n.set('sel', s); else n.delete('sel'); return n }, { replace: true })
-      },
+      select: (s, ref) => { pick(s, ref); if (s || ref) showPanel() },
+      fold: (s) => pick(s),
       target: chosen ?? first,
-      openRef: (ref) => setChosen(ref),
+      openRef: (ref) => { setChosen(ref); showPanel() },
     }
   }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams])
 

@@ -233,8 +233,10 @@ def repeats(record: dict) -> set:
     """(field, value) of each value of the record's answer that equals an example value of that field, or of the field
     whose object holds it, in the result format its request sent, and that the tender text its request sent does not
     print whole, case and runs of white space aside, a number with a decimal point or a decimal comma: a value nothing
-    but the format gives."""
+    but the format gives. A request that sent no format, as the check of contradictions, has none."""
     parts = record["request"]["contents"][0]["parts"]
+    if FORMAT not in (parts[0].get("text") or ""):
+        return set()
     found, tender, out = examples(parts[0]["text"].split(FORMAT, 1)[1]), plain(parts[1]["text"]), set()
 
     def walk(value, key: str, holder: str):

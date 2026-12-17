@@ -72,7 +72,7 @@ WIRE = {"krav": "f4bc4d6271ff503885dba7145e31fdd037aa07df2a7743efa7ad21ca7796e51
         "villkor": "5c01377be595db28c3c2f7a0fa0165f1bec9b1082ba530c135d4606fec3b77a7",
         "frame": "bd0d1f93badde993bbae7f105f2106d8d1abe7f68bacc244586b8bf8c78c90af",
         "posts": "b907482c9cd4ffe21d033e1fbcd0056074f803e0d21e3ba192a5dfeac273dc85",
-        "review-a": "89acd8de97ac44a2c9a1d2da59f815bf54b53f16a400810875e0aef3bb8c9ce4",
+        "review-a": "76e4d95efd52ab5805c86b7fe65b4a8309006d0c89f73132781044dcee3721ea",
         "review-b": "0f1a0291f00a8e3529880e26208d20f0afe176a38303dbcd27ac7211482a3b67",
         "form": "000cc7bf99538e430caf89312860a20f986905d772f1969808d5dc6e8f011ae9",
         "docs": "8b9913d521e33b7540a67e3c80f832b9593f956f1cd1b61912fb4649f6e6252b",
@@ -243,6 +243,56 @@ def test_every_page_is_summarised_by_a_request_of_a_bounded_number_of_pages(worl
     sent = len(world["sent"])
     run.main([*world["args"], "--run-id", first.name])
     assert len(world["sent"]) == sent
+
+
+FLAGS = [{"id": "F1", "kind": "motstrid", "title": "Antal laddboxar", "desc": "", "posts": ["1.1"],
+          "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"},
+                   {"d": "D2", "p": 1, "q": "Laddbox 11 kW"}]},
+         {"id": "F2", "kind": "motstrid", "title": "Lastbalansering mot skyltning", "desc": "", "posts": [],
+          "refs": [{"d": "D1", "p": 1, "q": "ska även installera lastbalansering"},
+                   {"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}]},
+         {"id": "F3", "kind": "motstrid", "title": "Effekt mot garanti", "desc": "", "posts": [],
+          "refs": [{"d": "D2", "p": 1, "q": "Laddbox 11 kW, 3-fas"},
+                   {"d": "D1", "p": 1, "q": "Garantitiden är fem år."}]},
+         {"id": "F4", "kind": "saknas", "title": "Ritning saknas", "desc": "", "posts": [],
+          "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas"}]}]
+CHECKS = [{"nr": 1, "same": True, "differ": True, "about": [{"ref": 0, "q": "14 st"}, {"ref": 1, "q": "11 kW"}]},
+          {"nr": 2, "same": False, "differ": False,
+           "about": [{"ref": 0, "q": "installera lastbalansering"}, {"ref": 1, "q": "Laddplatserna skyltas"}]},
+          {"nr": 3, "same": False, "differ": True, "about": [{"ref": 0, "q": "22 kW"}, {"ref": 1, "q": "fem år"}]}]
+
+
+def test_each_contradiction_is_checked_on_its_quotes_alone_and_one_that_fails_becomes_a_note(world, monkeypatch,
+                                                                                               capsys):
+    """After the flags, a request given only the contradictions among them, numbered, with their titles and quotes,
+    and no instructions, result format or tender, asks whether each one's quotes speak of the same thing and disagree.
+    A contradiction the check says speaks of two things becomes a note when the words it gives from each quote are in
+    that quote; one whose words are not there stays a contradiction, and other flags are not sent. A rerun asks
+    nothing, and a changed wording of the check asks it alone."""
+    monkeypatch.setitem(ANSWERS, "review-a", ("nyckeln: flags", {"flags": FLAGS}))
+    monkeypatch.setitem(ANSWERS, "motstrid", ('{"checks": [...]}', {"checks": CHECKS}))
+    first = run.main(world["args"])
+    sent = [step for step, _, _ in world["sent"]]
+    assert len(sent) == 10 and sent.index("motstrid") > sent.index("review-a")
+    record = json.loads(next((first / "calls").glob("*-motstrid.json")).read_text())
+    parts = record["request"]["contents"][0]["parts"]
+    assert len(parts) == 2 and parts[1]["text"] == read.CHECK[1] and parts[0]["text"].startswith("FLAGGOR\n")
+    assert json.loads(parts[0]["text"].removeprefix("FLAGGOR\n")) == [
+        {"nr": n, "title": f["title"], "desc": "", "refs": f["refs"]} for n, f in enumerate(FLAGS[:3], 1)]
+    assert scorecard.repeats(record) == set()
+    b = json.loads((first / "bundle.json").read_text())
+    assert [(f["id"], f["kind"]) for f in b["flags"]] == [("F1", "motstrid"), ("F2", "notering"), ("F3", "motstrid"),
+                                                          ("F4", "saknas")]
+    world["sent"].clear()
+    run.main([*world["args"], "--run-id", first.name])
+    assert world["sent"] == []
+    monkeypatch.setattr(read, "CHECK", (read.CHECK[0], read.CHECK[1] + " Var noggrann."))
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    assert [line.split(" from character ")[0] for line in capsys.readouterr().out.splitlines()[2:]] == [
+        "motstrid: asked, the closing instruction"]
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["motstrid"]
 
 
 def test_the_contract_terms_are_asked_after_the_list_and_join_it(world):

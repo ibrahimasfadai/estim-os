@@ -4,7 +4,8 @@ any calculation exists. Then, given the list, the contract terms it lacks, which
 frame (project facts, sections, quantity tables, and the outline that names every post and the entries of the list it
 takes), then the posts of each section in parallel, then the review as two parallel requests (flags; checklist and
 products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a
-request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order answered.
+request, and the counts the calculation rests on. After the flags, a request given only the contradictions among them
+and their quotes checks each one (motstrid). Code numbers the entries K1, K2 ... in the order answered.
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
 (ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
@@ -30,6 +31,7 @@ from itertools import groupby
 from pathlib import Path
 
 from pipeline import Refused, data_dir, event, load, save, step_events
+from pipeline.check import contradictions
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
@@ -182,24 +184,31 @@ DOCS = (("docs",),
         "med id, name, short, group, type och relevant enligt Doc i kontraktet, sheet för en ritning, och pages som "
         "[{{\"p\": sidnummer, \"summary\": vad sidan innehåller}}] med en rad för varje sida som listas här och inga "
         "andra. Övriga sidor sammanfattas parallellt av andra.")
-# The flags step alone says that two places disagree (kind motstrid), and code checks only that each quote is printed.
-# On the five test tenders on 16 Dec, 3 of 38 such flags set two quotes about different things against each other, as
-# the procurement form against the contract form, which stood in 8 of 14 answers of one tender. So the request says
-# what the kind means and has the model test each such flag on its quotes. Asked as well whether both quotes can hold
-# at once, the model turned real conflicts into notes: on that tender 6 to 8 of 9 real ones stayed, against 9 of 9.
 REVIEW = {"review-a": (("flags",),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nyckeln: flags. Hänvisa till "
-                       "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan. En flagga av "
-                       "slaget motstrid säger att två ställen i underlaget anger olika uppgift om samma sak, så att "
-                       "båda inte kan gälla. Pröva varje sådan flagga på dess citat innan du skriver den: vilken sak "
-                       "gäller citaten, och vad anger vart och ett om den? Gäller de olika saker är det ingen "
-                       "motstrid. Är det ändå något som saknas eller en risk, ge flaggan det slag som passar."),
+                       "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
           "review-b": (("checklist", "products"),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nycklarna: checklist, "
                        "products. Hänvisa till posterna med deras nr. Flaggor skrivs parallellt av en annan. products "
                        "är inköpslistan: en produkt per artikel som elentreprenören köper, med antal. Trycker "
                        "handlingarna ett E-nummer för artikeln står det i enr, och raden som trycker det citeras i "
                        "refs.")}
+# The flags step alone says that two places disagree (kind motstrid), and code checks only that each quote is printed.
+# On the five test tenders on 16 Dec, 3 of 38 such flags set two quotes about different things against each other, as
+# the procurement form against the contract form, which stood in 8 of 14 answers of one tender. Two wordings of the
+# flags request that had the model test each such flag took them out, and turned real conflicts into notes as well: on
+# that tender the second kept 5 to 8 of 9 real ones in five answers where the request as it is kept 8 in two. So a
+# request of its own checks each such flag after the flags step, given the flag and its quotes alone; settle in
+# check.py makes a note of one the check finds is not a contradiction, when its words are in the flag's quotes.
+CHECK = (("checks",),
+         "Ovan (FLAGGOR) står flaggor av slaget motstrid ur en kalkyl av ett förfrågningsunderlag. Var och en säger "
+         "att två ställen i underlaget anger olika uppgift om samma sak, och refs är citat ur underlaget. Pröva varje "
+         "flagga bara på dess egna citat: talar citaten om samma sak, och anger de olika uppgift om den? Svara nu "
+         "ENDAST med {\"checks\": [...]}, ett objekt per flagga: {\"nr\": flaggans nr, \"about\": [{\"ref\": "
+         "citatets plats i flaggans refs, räknat från 0, \"q\": de ord ur just det citatet som säger vilken sak det "
+         "gäller och vad det anger om den, kopierade exakt}], \"same\": true när citaten talar om samma sak, annars "
+         "false, \"differ\": true när de anger olika uppgift om den, annars false}. Ta med orden ur vart och ett av "
+         "citaten som du jämför.")
 # The counts the calculation rests on get a request of their own, given the calculation, beside the review. On a tender
 # with an AF the readings stated 2 or 3 of the 20 counts an auditor listed wrong with nothing to say so, and left out
 # 1 or 2: a riser count from a sketch as counted, a laundry count only in prose, the WCs of the premises nowhere. Code
@@ -478,9 +487,10 @@ class Reader:
         self.live = 0
         self.lock = threading.Lock()
 
-    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = ()) -> dict:
+    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), alone: bool = False) -> dict:
         """The answer of step, whose request ends with extra, the parts that carry the answers of the steps in takes,
-        and the closing instruction of spec."""
+        and the closing instruction of spec. Alone, the request is those parts and nothing before them: no
+        instructions, result format or tender."""
         keys, label = spec
         old = self.found.get(step)
         record = load(old) if old else None
@@ -493,7 +503,8 @@ class Reader:
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": self.thinking}}
         tail = [*extra, {"text": label}]
-        request = {"contents": [{"role": "user", "parts": self.head + self.tender + tail}], "generationConfig": gen}
+        parts = tail if alone else self.head + self.tender + tail
+        request = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}
         differs = self.differs(record, request, len(extra))
         if self.plan:
             with self.lock:
@@ -527,11 +538,14 @@ class Reader:
         if i == len(old) == len(new):
             return "" if record["request"] == request else "the output settings (thinking level, output limit)"
         tender, closing = len(self.head), len(new) - 1
-        part = ("the instructions and the result format" if i < tender else
+        alone = new[:tender] != self.head
+        part = ("the closing instruction" if i == closing else
+                f"the part {new[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it"
+                if alone else
+                "the instructions and the result format" if i < tender else
                 "the tender text" if i == tender else
                 f"the tender part {self.tender[i - tender - 1]['text']}" if "inline_data" in new[i] else
                 f"the tender part {new[i]['text']}" if i < closing - extra else
-                "the closing instruction" if i == closing else
                 f"the part {new[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it")
         a, b = old[i].get("text"), new[i].get("text")
         if a is None or b is None:
@@ -646,9 +660,21 @@ def read(reader: Reader) -> dict:
              for i, piece in enumerate(pieces(reader.pages), 1)]
     last += [("antal", kalkyl, TALLY, ("krav", "villkor", "frame", *steps))]
     n = 4 + len(secs)
+
+    def flagged(nn, step, extra, spec, takes):
+        """The flags, and after them the check of each contradiction among them, given those flags alone."""
+        got = reader.ask(nn, step, extra, spec, takes)
+        sent = [{"nr": i, "title": f.get("title"), "desc": f.get("desc"), "refs": qs}
+                for i, (f, qs) in enumerate(contradictions(got.get("flags")), 1)]
+        if sent:
+            part = [{"text": "FLAGGOR\n" + json.dumps(sent, ensure_ascii=False)}]
+            got |= reader.ask(n + len(last), "motstrid", part, CHECK, (step,), alone=True)
+        return got
+
     draft["docs"] = []
     with ThreadPoolExecutor(len(last)) as pool:
-        jobs = [pool.submit(reader.ask, n + i, *job) for i, job in enumerate(last)]
+        jobs = [pool.submit(flagged if job[0] == "review-a" else reader.ask, n + i, *job)
+                for i, job in enumerate(last)]
         for j in jobs:
             got = j.result()
             draft["docs"] += got.pop("docs", None) or []

@@ -19,6 +19,8 @@ Two drawing pages that show one part of a floor are found by where identical lab
 counts the places they share once.
 No post, product or row of the reading's own tables shows a surer mark than holds for its number, and a post where code
 counts another number gets a flag of kind motstrid with both counts.
+A contradiction that its check finds is no contradiction becomes a note, when the words the check gives from the flag's
+quotes are in them.
 Nothing here fails a run on content.
 """
 import itertools
@@ -482,6 +484,40 @@ def count_flags(posts, index, dup, overlap) -> list:
 
 
 
+def contradictions(flags) -> list[tuple[dict, list]]:
+    """Each flag of kind motstrid that quotes anything, with its quotes as {d, p, q}: what the check of contradictions
+    (read.py CHECK) is sent, numbered from 1 in this order."""
+    out = []
+    for f in flags or []:
+        if isinstance(f, dict) and f.get("kind") == "motstrid":
+            qs = [{k: r.get(k) for k in ("d", "p", "q")} for r in f.get("refs") or []
+                  if isinstance(r, dict) and isinstance(r.get("q"), str)]
+            if qs:
+                out.append((f, qs))
+    return out
+
+
+def settle(flags, checks) -> None:
+    """Make a note of each contradiction whose check (read.py CHECK) says that its quotes speak of different things or
+    do not disagree, when the words the check gives from each quote are in that quote, from two of them when it has two.
+    A flag the check leaves out, or whose words are not so, stays a contradiction: the model's verdict counts only where
+    its quote checks."""
+    sent, seen = contradictions(flags), set()
+    for c in checks or []:
+        nr = c.get("nr") if isinstance(c, dict) else None
+        if type(nr) is not int or not 1 <= nr <= len(sent) or nr in seen:
+            continue
+        seen.add(nr)
+        flag, qs = sent[nr - 1]
+        same, differ, about = c.get("same"), c.get("differ"), c.get("about")
+        if not (isinstance(same, bool) and isinstance(differ, bool) and isinstance(about, list)) or (same and differ):
+            continue
+        found = [a for a in about if isinstance(a, dict) and type(a.get("ref")) is int and 0 <= a["ref"] < len(qs)
+                 and isinstance(a.get("q"), str) and _norm(a["q"]) and _norm(a["q"]) in _norm(qs[a["ref"]]["q"])]
+        if len(found) == len(about) and len({a["ref"] for a in found}) >= min(2, len(qs)):
+            flag["kind"] = "notering"
+
+
 def place_marks(products, tables, posts, index, dup, overlap):
     """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
     it. A product is no surer than the posts it names: it is A where one of them is A or SM after post_marks. A
@@ -597,6 +633,7 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
     is code's label index (intake.labels, b/labels.json), and overlap the pages that overlap by it (overlaps,
     b/overlaps.json)."""
     bundle = dict(draft)
+    settle(bundle.get("flags"), bundle.pop("checks", None))
     tally, dropped, cited = {"verified": 0, "moved": 0}, [], []
     for kind, value in bundle.items():
         verify_refs(value, lines, tally, dropped, cited, kind)

@@ -118,28 +118,26 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    its process is killed, reads only the files left when the run is continued. On 16 Dec 2026 two intake runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). Every request but the frame's and the posts' carries the instructions, the result format
-   `app/src/types/bundle.ts` and the whole tender, in that order and byte for byte the same. The reader can also give a
-   step chosen pages instead of the whole tender: the text of some pages and the PDFs of some pages, or no part of the
-   tender. A document is then shown with its chosen pages, and its header names them when they are not all. A PDF whose
-   every page is chosen goes whole; one of which only some are goes as a PDF of those pages, cut once and kept in
-   `cuts/`. A step can also name its own model, thinking level and answer limit: the frame and the posts ask
-   `gemini-4-hydrogen` at high thinking for at most 65,536 tokens. The first request writes the list of what the tender
-   asks (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a
-   fixed list (`arbete`, `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party,
-   `annans`, `produktdata`, `ritningsnot`). A second request, given the list, adds each contract term that is not yet a
-   row of its own, also one addressed to the main contractor, as `villkor`; a term the tender itself leaves open is a
-   row that says so and quotes the sentence that leaves it open, and so is a term that needs an amount, percentage or
-   date the tender gives nowhere. Code numbers the entries K1, K2 ... The frame request, given the list, writes the
-   outline, the list of every post as `{nr, sec, name, krav}` where `krav` names the entries the post takes, so the
-   parallel section requests cannot both write the same work. It also writes `aside`, `{id, why}` for each entry of work
-   or material that no post takes, a table `shared` in `tables` of the figures more than one section uses or a post
-   would otherwise guess, each with its level, sources and posts, and `pages`, the pages of each section and the pages
-   every section gets. The frame request carries the text of every page and the pictures of the drawings, the pages
-   larger than A3 that intake marks `drawing`, and no other file. Then the posts of each section in parallel, each post
-   as the outline names it, with a quantity and a time per unit. A section's request carries the frame, the entries its
-   posts take, the text of its pages and the pictures of those of them that are drawings. Its pages are the frame's for
-   it and for every section, and those its entries and the frame's tables quote. A page the tender does not have is left
+3. Read (`read.py`). Every request but the posts' carries the instructions, the result format `app/src/types/bundle.ts`
+   and the whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead
+   of the whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then
+   shown with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes
+   whole; one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name
+   its own model, thinking level and answer limit: the frame and the posts ask `gemini-4-hydrogen` at high thinking for
+   at most 65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
+   calculation exists: one obligation per entry, each with a quote and a kind from a fixed list (`arbete`, `material`,
+   `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`, `produktdata`,
+   `ritningsnot`). A second request, given the list, adds each contract term that is not yet a row of its own, also one
+   addressed to the main contractor, as `villkor`; a term the tender itself leaves open is a row that says so and quotes
+   the sentence that leaves it open, and so is a term that needs an amount, percentage or date the tender gives nowhere.
+   Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as
+   `{nr, sec, name, krav}` where `krav` names the entries the post takes, so the parallel section requests cannot both
+   write the same work. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
+   table `shared` in `tables` of the figures more than one section uses or a post would otherwise guess, each with its
+   level, sources and posts, and `pages`, the pages of each section and the pages every section gets. Then the posts of
+   each section in parallel, each post as the outline names it, with a quantity and a time per unit. A section's request
+   carries the frame, the entries its posts take, the text and the PDFs of its pages. Its pages are the frame's for it
+   and for every section, and those its entries and the frame's tables quote. A page the tender does not have is left
    out, and check drops `pages` from the result. Then two review requests in parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender

@@ -78,8 +78,8 @@ TOKEN = "gateway-token-from-env-file"
 # again. Frame, posts and the steps that take them changed when the frame and the posts began to carry chosen pages.
 WIRE = {"krav": "5024380ce82fff9ac7f4c49386d66285037c0b292c04f98d36bc37ebd9a86ebe",
         "villkor": "701d99718008a3b82aa6d9d23d346babb60293ea481fff9c7f35f5daebf98697",
-        "frame": "fff5f52ccd78523bed2417355f5c1fbfb0914a5b004945d7cc571f313c5e43bb",
-        "posts": "5b346277588523e70e4be7f8b545ced59e2f10d496436a3b0928919a791700f9",
+        "frame": "ae0e2a19f8182efad03c7a160e948d3728194ef93f3187ac93aac1d4213fa960",
+        "posts": "fa62bcd19db78cb7eaee621b16e1d9f762655b5b1448f4fe6333d89787aaa131",
         "review-a": "e17f897aa586d245041cd4f1cffb012788b14a7fe945e8b0fd36e5dcd2e3dedf",
         "review-b": "97de6052e1c36533c3ee1a0476ce19737b3ef99b06b5a046eb346edf2fa73bf7",
         "form": "e42a0aefe7acac25bd706f074ace69047cadc7de4163c48e7706b6cad4818e1a",
@@ -95,11 +95,11 @@ REFUSED = ("Model requests are closed for today. Stop the work that needs the mo
            "wait for the AI gateway to open, and do not look for another way to reach the model.")
 
 
-def pdf(lines, box: str = "595 842") -> bytes:
-    """A one-page PDF of the width and height in box, in points, A4 by default, with a text layer in Helvetica."""
+def pdf(lines) -> bytes:
+    """A one-page PDF with a text layer in Helvetica."""
     content = "BT /F1 11 Tf 72 770 Td 14 TL " + " ".join(f"({t}) '" for t in lines) + " ET"
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {box}] /Resources << /Font << /F1 4 0 R >> >> "
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> "
             "/Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"]
@@ -791,30 +791,28 @@ def tender_text(world, first: Path) -> None:
     (first / "intake.json").write_text(json.dumps(intake, ensure_ascii=False))
 
 
-@pytest.mark.parametrize(("change", "part", "without"), [
+@pytest.mark.parametrize(("change", "part"), [
     (lambda world, first, mp: mp.setattr(read, "TASK", read.TASK + " Var noggrann."),
-     "the instructions and the result format from character ", ()),
-    (lambda world, first, mp: tender_text(world, first), "the tender text from character ", ()),
+     "the instructions and the result format from character "),
+    (lambda world, first, mp: tender_text(world, first), "the tender text from character "),
     (lambda world, first, mp: (Path(world["args"][0]) / "Witty Pro.pdf").write_bytes(
         pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas", "En ny rad"])),
-     "the tender part [bifogad PDF: D2 | Witty Pro.pdf], its file", ("frame", "posts-1", "posts")),
+     "the tender part [bifogad PDF: D2 | Witty Pro.pdf], its file"),
 ], ids=["the instructions", "the tender text", "an attached file"])
-def test_a_change_to_what_every_request_shares_asks_every_step(world, monkeypatch, capsys, change, part, without):
-    """The instructions and the tender text are in every request, and an attached file that is no drawing in every one
-    but the frame's and the posts', which carry the pictures of drawings alone. A change to one of them makes --plan
-    name that part for every step that carries it, and continuing the run asks each of those steps again."""
+def test_a_change_to_what_every_request_shares_asks_every_step(world, monkeypatch, capsys, change, part):
+    """The instructions, the tender text and an attached file are in every request. A change to one of them makes
+    --plan name that part for every step, and continuing the run asks every step again."""
     first = run.main(world["args"])
     change(world, first, monkeypatch)
     world["sent"].clear()
     capsys.readouterr()
     run.main([*world["args"], "--run-id", first.name, "--plan"])
-    planned = [line.split(": asked, ") for line in capsys.readouterr().out.splitlines()[2:] if ": asked, " in line]
-    assert [step for step, _ in planned] == [s for s in ("krav", "villkor", "frame", "posts-1", "review-a",
-                                                         "review-b", "form", "docs-1", "antal") if s not in without]
+    planned = [line.split(": asked, ") for line in capsys.readouterr().out.splitlines()[2:]]
+    assert [step for step, _ in planned] == ["krav", "villkor", "frame", "posts-1", "review-a", "review-b", "form",
+                                             "docs-1", "antal"]
     assert all(why.startswith(part) for _, why in planned)
     run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == [s for s in ("antal", "docs", "form", "frame", "krav", "posts", "review-a", "review-b",
-                                        "villkor") if s not in without]
+    assert steps(world) == ["antal", "docs", "form", "frame", "krav", "posts", "review-a", "review-b", "villkor"]
 
 
 def test_plan_says_the_reviews_are_asked_when_a_sections_lines_change(world, monkeypatch, capsys):
@@ -939,22 +937,19 @@ def test_a_built_result_keeps_the_label_index_and_the_overlapping_pages_it_was_b
         assert (meta["id"], meta["addedAt"]) == ("brf-test", json.loads((first / "run.json").read_text())["created"])
 
 
-def pages_pdf(*pages, drawn: tuple = ()) -> bytes:
-    """A PDF of these pages, each a list of lines, put together from one-page PDFs. The pages numbered in drawn are A1,
-    which intake marks as drawings."""
+def pages_pdf(*pages) -> bytes:
+    """A PDF of these pages, each a list of lines, put together from one-page PDFs."""
     whole = pdfium.PdfDocument.new()
-    for n, lines in enumerate(pages, 1):
-        whole.import_pages(pdfium.PdfDocument(pdf(lines, "1684 2384" if n in drawn else "595 842")))
+    for lines in pages:
+        whole.import_pages(pdfium.PdfDocument(pdf(lines)))
     out = io.BytesIO()
     whole.save(out)
     return out.getvalue()
 
 
-def with_plans(world, drawn: tuple = ()) -> tuple[Path, dict, str]:
-    """A finished run of the tender with a PDF of three plans, Ritningar.pdf, its intake, and that PDF's id. The plans
-    numbered in drawn are drawings."""
-    (Path(world["args"][0]) / "Ritningar.pdf").write_bytes(pages_pdf(["Plan 1 hall"], ["Plan 2 kok"], ["Plan 3 bad"],
-                                                                     drawn=drawn))
+def with_plans(world) -> tuple[Path, dict, str]:
+    """A finished run of the tender with a PDF of three plans, Ritningar.pdf, its intake, and that PDF's id."""
+    (Path(world["args"][0]) / "Ritningar.pdf").write_bytes(pages_pdf(["Plan 1 hall"], ["Plan 2 kok"], ["Plan 3 bad"]))
     first = run.main(world["args"])
     intake = json.loads((first / "intake.json").read_text())
     return first, intake, next(f["id"] for f in intake["files"] if f["name"] == "Ritningar.pdf")
@@ -972,11 +967,12 @@ def test_chosen_pages_carry_their_text_alone_and_a_cut_of_their_pdf_kept_for_a_c
     run's cuts/, so a second reader of the run names the same file and asks nothing. The AI gateway takes the request
     as the reader's (the fixture checks each)."""
     first, intake, plans = with_plans(world)
+    posts = set((first / "cuts").glob("*"))     # the cuts the run's posts requests made
     sheet = next(f["id"] for f in intake["files"] if f["name"] == "Witty Pro.pdf")
     chosen = read.Choice(frozenset({(plans, 2), (plans, 3), (sheet, 1)}), frozenset({(plans, 2), (plans, 3)}))
     planned = read.Reader(first, intake, MODEL, "high", plan=True)
     planned.ask(20, "chosen", [], read.LIST, tender=chosen)
-    assert planned.planned == [(20, "chosen: asked, no record")] and not (first / "cuts").exists()
+    assert planned.planned == [(20, "chosen: asked, no record")] and set((first / "cuts").glob("*")) == posts
     sent = len(world["sent"])
     read.Reader(first, intake, MODEL, "high").ask(20, "chosen", [], read.LIST, tender=chosen)
     assert len(world["sent"]) == sent + 1
@@ -985,13 +981,13 @@ def test_chosen_pages_carry_their_text_alone_and_a_cut_of_their_pdf_kept_for_a_c
     assert not any(t in text["text"] for t in ("Plan 1 hall", "Garantitiden"))
     assert f"=== {plans} | Ritningar.pdf | pdf | 3 sidor, här visas sidorna 2–3 ===" in text["text"]
     assert label == {"text": f"[bifogad PDF: {plans} | Ritningar.pdf | sidorna 2–3 av 3]"}
-    [kept] = (first / "cuts").iterdir()
+    [kept] = set((first / "cuts").glob("*")) - posts
     assert file == {"inline_data": {"mime_type": "application/pdf",
                                     "sha256": hashlib.sha256(kept.read_bytes()).hexdigest()}}
     cut = pdfium.PdfDocument(kept)
     assert [cut[i].get_textpage().get_text_range().strip() for i in range(len(cut))] == ["Plan 2 kok", "Plan 3 bad"]
     read.Reader(first, intake, MODEL, "high").ask(20, "chosen", [], read.LIST, tender=chosen)
-    assert len(world["sent"]) == sent + 1 and list((first / "cuts").iterdir()) == [kept]
+    assert len(world["sent"]) == sent + 1 and set((first / "cuts").glob("*")) == posts | {kept}
 
 
 def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_whole(world):
@@ -999,6 +995,7 @@ def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_wh
     not asked again. A PDF whose every page is seen goes whole by the sha256 of its own bytes, also when only one of its
     pages carries its text, and nothing is cut."""
     first, intake, plans = with_plans(world)
+    posts = set((first / "cuts").glob("*"))     # the cuts the run's posts requests made
     reader = read.Reader(first, intake, MODEL, "high")
     every = frozenset(reader.pages)
     sent = len(world["sent"])
@@ -1010,7 +1007,7 @@ def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_wh
     assert asked(first, "seen")[2:4] == [
         {"text": f"[bifogad PDF: {plans} | Ritningar.pdf]"},
         {"inline_data": {"mime_type": "application/pdf", "sha256": hashlib.sha256(whole).hexdigest()}}]
-    assert not (first / "cuts").exists()
+    assert set((first / "cuts").glob("*")) == posts
 
 
 def test_a_request_with_no_file_or_no_part_of_the_tender(world):
@@ -1056,28 +1053,26 @@ def test_a_step_asks_its_own_model_and_a_record_of_another_model_is_asked_again(
     assert steps(world) == ["krav"] and world["addresses"][-1] == URL
 
 
-def test_the_frame_reads_every_page_and_a_sections_posts_only_its_own(world, monkeypatch):
-    """The frame's request carries the text of every page and the pictures of the drawings, and no other file. A
-    section's posts request carries the text of its pages alone, and the pictures of those of them that are drawings:
-    its pages are those the frame names for it and for every section, and those its rows of the list and the frame's
-    tables quote; a page the tender does not have is left out. Frame and posts ask gemini-4-hydrogen at high thinking
-    for an answer of at most 65,536 tokens, the other steps the run's model as before. The result keeps the frame's
-    table shared, and not the pages it named."""
+def test_the_frame_reads_the_whole_tender_and_a_sections_posts_only_its_own_pages(world, monkeypatch):
+    """The frame's request carries the whole tender, byte for byte as the list's does: the text and the PDF of every
+    page. A section's posts request carries the text and the PDF of its pages and of no other: its pages are those the
+    frame names for it and for every section, and those its rows of the list and the frame's tables quote; a page the
+    tender does not have is left out. Frame and posts ask gemini-4-hydrogen at high thinking for an answer of at most
+    65,536 tokens, the other steps the run's model as before. The result keeps the frame's table shared, and not the
+    pages it named."""
     key, frame = ANSWERS["frame"]
     monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "pages": {
         "all": [{"d": "D1", "p": [1]}], "sections": {"1": [{"d": "D2", "p": [1, 2, 7]}]}}}))
-    first, _, plans = with_plans(world, drawn=(1, 3))
-    assert plans == "D2"     # the plans 1 and 3 are drawings, and the frame names the plans 1 and 2 for section 1
-    files = lambda parts: [p for p in parts if "[bifogad" in p.get("text", "")]     # noqa: E731
-    frame = asked(first, "frame")
-    assert all(t in frame[1]["text"] for t in ("Arbetet omfattar", "Plan 1 hall", "Plan 2 kok", "Plan 3 bad",
-                                               "Produktblad Witty Pro"))
-    assert files(frame) == [{"text": "[bifogad PDF: D2 | Ritningar.pdf | sidorna 1, 3 av 3]"}]
-    assert sum("inline_data" in part for part in frame) == 1
+    first, _, plans = with_plans(world)
+    assert plans == "D2"     # the frame names the plans 1 and 2 for section 1, and the plan 7 the tender lacks
+    files = lambda parts: [p["text"] for p in parts if "[bifogad" in p.get("text", "")]     # noqa: E731
+    krav, frame = asked(first, "krav"), asked(first, "frame")
+    assert frame[:len(krav) - 1] == krav[:-1]
+    assert files(frame) == ["[bifogad PDF: D2 | Ritningar.pdf]", "[bifogad PDF: D3 | Witty Pro.pdf]"]
     posts = asked(first, "posts-1")
     assert all(t in posts[1]["text"] for t in ("Arbetet omfattar", "Plan 1 hall", "Plan 2 kok"))
     assert not any(t in posts[1]["text"] for t in ("Plan 3 bad", "Produktblad Witty Pro"))
-    assert files(posts) == [{"text": "[bifogad PDF: D2 | Ritningar.pdf | sidorna 1 av 3]"}]
+    assert files(posts) == ["[bifogad PDF: D2 | Ritningar.pdf | sidorna 1–2 av 3]"]
     assert sum("inline_data" in part for part in posts) == 1
     asks = {step: (address.rsplit("/", 1)[1], body["generationConfig"]["maxOutputTokens"],
                    body["generationConfig"]["thinkingConfig"]["thinkingLevel"])

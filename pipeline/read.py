@@ -2,11 +2,10 @@
 to fit a whole bundle inside the model's output limit. First the list of what the tender asks (krav), alone, before
 any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
 frame (project facts, sections, quantity tables with the figures several sections share, the outline that names every
-post and the entries of the list it takes, and each section's pages) from the text of every page and the drawings'
-pictures, then the posts of each section in parallel, each from its own pages, then the review as two parallel requests
-(flags; checklist and products) and beside them the fields of the tender form, the documents with a summary per page, at
-most PAGES pages a request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order
-answered.
+post and the entries of the list it takes, and each section's pages) from the whole tender, then the posts of each
+section in parallel, each from its own pages, then the review as two parallel requests (flags; checklist and products)
+and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a request, and
+the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order answered.
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
 (ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
@@ -19,9 +18,8 @@ carries a token, and the same request with that token asks for the next. The rea
 keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach the
 step's limit, MAX_OUT unless the step names its own. An answer that ends with a finish reason other than STOP, or is
 not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run; one that reached its limit stops it as cut.
-The shared part of the requests (instructions, contract, and the whole tender in all but the frame's and the posts')
-comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini
-4 models.
+The shared part of the requests (instructions, contract, and the whole tender in all but the posts') comes first and
+is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini 4 models.
 """
 import hashlib
 import io
@@ -772,19 +770,12 @@ def quoted(items: list) -> frozenset[Page]:
 
 def calculation(reader: Reader, krav: list[dict]) -> tuple[dict, list[str]]:
     """The draft of the calculation, given the list krav: the list numbered K1, K2 ..., the frame built from it, and the
-    posts of each section asked in parallel; and the steps that wrote the posts. The frame's request carries the text
-    of every page and the pictures of the drawings, the pages larger than A3 that intake marks drawing, a page that
-    repeats another left out. A section's posts request carries the frame, the rows of the list its posts take, and the
-    text of its pages and the pictures of those of them that are drawings. Its pages are those the frame names for it
-    and for every section, and those its rows and the frame's tables quote. A page the tender does not have is left
-    out."""
+    posts of each section asked in parallel; and the steps that wrote the posts. The frame's request carries the whole
+    tender. A section's posts request carries the frame, the rows of the list its posts take, and the text and the
+    PDFs of its pages. Its pages are those the frame names for it and for every section, and those its rows and the
+    frame's tables quote. A page the tender does not have is left out."""
     every = frozenset(reader.pages)
-    # Given no picture, the frame of a 402-page tender called the drawings' text damaged and counted no luminaire. With
-    # the pictures of its 50 drawing pages it counted 18 of 19 rows, for 29,525 more prompt tokens (#198, 18 Dec).
-    drawn = frozenset((f["id"], p["p"]) for f in reader.intake["files"] if "id" in f for p in f.get("pages") or []
-                      if p.get("drawing") and not p.get("duplicate_of"))
-    frame = reader.ask(3, "frame", listed(krav), FRAME, ("krav", "villkor"), tender=Choice(every, drawn),
-                       **CALCULATION)
+    frame = reader.ask(3, "frame", listed(krav), FRAME, ("krav", "villkor"), **CALCULATION)
     secs = [s for s in frame.get("sections") or [] if isinstance(s, dict)]
     steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
     pages = given if isinstance(given := frame.get("pages"), dict) else {}
@@ -801,7 +792,7 @@ def calculation(reader: Reader, krav: list[dict]) -> tuple[dict, list[str]]:
         ram = [{"text": "RAM\n" + json.dumps({"krav": rows, **frame}, ensure_ascii=False)}]
         spec = (POSTS[0], POSTS[1].format(k=k, name=name))
         return reader.ask(4 + i, steps[i], ram, spec, ("krav", "villkor", "frame"),
-                          name if isinstance(name, str) else None, tender=Choice(shown, shown & drawn), **CALCULATION)
+                          name if isinstance(name, str) else None, tender=Choice(shown, shown), **CALCULATION)
 
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         written = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]

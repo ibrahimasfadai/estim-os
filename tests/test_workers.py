@@ -24,14 +24,15 @@ PAGES = [SHARED, ["Belysning", "Armaturer enligt bilaga A"], ["Kraft", "Uttag 2-
          ["Tele", "Datauttag i kontor"], SHARED, ["Brand", "Brandlarm enligt SBF 110"]]
 
 
-def a4_pdf(pages: list[list[str]]) -> bytes:
+def a4_pdf(pages: list[list[str]], box: str = "0 0 595 842") -> bytes:
+    """A PDF of these pages of lines, each the size box gives in points: A4 unless told."""
     n = len(pages)
     objs = ["<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [" + " ".join(f"{4 + 2 * i} 0 R" for i in range(n)) + f"] /Count {n} >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     for i, lines in enumerate(pages):
         content = "BT /F1 11 Tf 72 770 Td 14 TL " + " ".join(f"({t}) '" for t in lines) + " ET"
-        objs += [f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> "
+        objs += [f"<< /Type /Page /Parent 2 0 R /MediaBox [{box}] /Resources << /Font << /F1 3 0 R >> >> "
                  f"/Contents {5 + 2 * i} 0 R >>",
                  f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"]
     out, at = b"%PDF-1.4\n", []
@@ -207,3 +208,14 @@ def test_intake_starts_a_fresh_worker_per_processor_thread_or_as_many_as_it_is_t
     pool.shutdown()
     held = vars(pool)    # what the pool was made with, which it keeps under names of its own
     assert (held["_max_workers"], held["_mp_context"].get_start_method()) == (count, "spawn")
+
+
+def test_a_page_past_a3_is_drawn_4000_pixels_on_its_long_side_and_another_page_1400_wide(tmp_path):
+    """A page longer than A3 is a drawing, and its picture is drawn large enough to read its labels."""
+    at = tmp_path / "tender"
+    at.mkdir()
+    (at / "Beskrivning.pdf").write_bytes(a4_pdf(PAGES[1:2]))
+    (at / "Plan.pdf").write_bytes(a4_pdf(PAGES[3:4], box="0 0 1684 1191"))
+    intake(at, tmp_path / "run", False)
+    assert [Image.open(tmp_path / "run" / "b" / "pages" / f"D{n}-1.webp").size for n in (1, 2)] == [
+        (1400, 1982), (4000, 2829)]

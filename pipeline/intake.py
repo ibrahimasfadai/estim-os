@@ -21,6 +21,8 @@ a scanned sheet, adds no line. An image file is one such page (image_pages).
 A file that intake does not read, cannot open, or cannot unpack from its zip is listed as unread with why, and the rest
 is read. The file check (file_check) is what code knows of each file before the model reads anything; run.py writes it
 again beside the result.
+The pages of PDFs are read side by side in worker processes (_workers), in two passes: first the text of every page,
+then the pictures. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, pictures and all.
 """
 import bisect
 import csv
@@ -30,13 +32,18 @@ import errno
 import hashlib
 import io
 import lzma
+import multiprocessing
+import os
 import re
 import shutil
 import tempfile
+import threading
+import time
 import warnings
 import zipfile
 import zlib
 from collections.abc import Collection
+from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -66,6 +73,7 @@ PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the line
 NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 ZIP_ROOM = 4 << 30     # what a tender's zips unpack to at most, together: what an upload may hold (api/reading.py)
+PAGES_PER_TASK = 4     # a worker reads or draws this many pages of a PDF at a time
 # What a damaged zip raises as one of its files is unpacked, and the errno of an OSError that is the zip's own: none (a
 # broken bzip2 stream), EINVAL (a file whose header lies before the zip's first byte) or a name the disk cannot hold.
 ZIP_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, lzma.LZMAError, EOFError, OSError)
@@ -167,13 +175,13 @@ def _pdf_lines(tp, frame: _Frame):
     return out
 
 
-def _ocr_lines(img: Image.Image):
-    """A picture read by Tesseract with the Swedish model, as sparse text: its lines as [x, y, w, h, text] in percent,
-    in the order Tesseract reads them. Where Tesseract finds nothing, its iterator still stands on one element, which
-    is empty and has no text to give."""
+def _ocr_lines(img: Image.Image, tessdata: Path):
+    """A picture read by Tesseract with the Swedish model in tessdata, as sparse text: its lines as [x, y, w, h, text]
+    in percent, in the order Tesseract reads them. Where Tesseract finds nothing, its iterator still stands on one
+    element, which is empty and has no text to give."""
     w, h = img.size
     out = []
-    with tesserocr.PyTessBaseAPI(path=str(TESSDATA), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
+    with tesserocr.PyTessBaseAPI(path=str(tessdata), lang="swe", psm=tesserocr.PSM.SPARSE_TEXT) as api:
         api.SetImage(img)
         api.Recognize()
         level = tesserocr.RIL.TEXTLINE
@@ -353,36 +361,106 @@ def _notes(page, frame: _Frame):
     return out
 
 
-def pdf_pages(path: Path, doc: str, b: Path):
+def _workers() -> Executor:
+    """The worker processes that read and draw the pages of PDFs: one per processor thread of this machine, or
+    ESTIM_INTAKE_WORKERS for a measurement. Each starts as a new process, as on macOS, so the Linux server runs the
+    same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is intake's own process."""
+    count = int(os.environ.get("ESTIM_INTAKE_WORKERS") or os.cpu_count() or 1)
+    if count == 1:
+        return _Here()
+    return ProcessPoolExecutor(count, multiprocessing.get_context("spawn"), _worker, (os.getpid(),))
+
+
+class _Here(Executor):
+    """Intake's own process as its one worker: each call runs when its result is asked for, so a PDF is read when
+    intake keeps it, as before there were workers."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        return _Later(lambda: fn(*args, **kwargs))
+
+
+class _Later(Future):
+    def __init__(self, call):
+        super().__init__()
+        self.call = call
+
+    def result(self, timeout=None):
+        if not self.done():
+            self.set_result(self.call())
+        return super().result(timeout)
+
+
+def _worker(parent: int) -> None:
+    """A worker ends itself once the process that started it is gone: run.py's cancel ends that process at once and
+    leaves its workers to end on their own."""
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(0.2)
+        os._exit(1)
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def pdf_pages(path: Path, pool: Executor) -> list[Future]:
+    """The text pass of a PDF: its pages handed to the workers PAGES_PER_TASK at a time, each future giving its pages in
+    order as (entry, lines) (_pdf_text). It is opened here only to count its pages, so a PDF that does not open raises
+    PdfiumError here."""
     pdf = pdfium.PdfDocument(str(path))
-    pages, lines = [], []
-    for i in range(len(pdf)):
+    n = len(pdf)
+    pdf.close()
+    return [pool.submit(_pdf_text, path, k, min(n, k + PAGES_PER_TASK), TESSDATA) for k in range(0, n, PAGES_PER_TASK)]
+
+
+def _pdf_text(path: Path, first: int, last: int, tessdata: Path) -> list[tuple[dict, list]]:
+    """Pages first to last - 1 of a PDF, read in a worker: each page's entry in intake.json and its lines. tessdata is
+    the Tesseract model of the process that started the worker."""
+    pdf = pdfium.PdfDocument(str(path))
+    out = []
+    for i in range(first, last):
         page = pdf[i]
         w, h = page.get_size()
         tp = page.get_textpage()
         frame = _Frame(page, w, h)
         entry = {"p": i + 1, "w": round(w), "h": round(h), "text": tp.get_text_range()}
-        drawing = max(w, h) > A3_LONG_SIDE_PT
-        if drawing:
+        if max(w, h) > A3_LONG_SIDE_PT:
             entry["drawing"] = True
             entry["labels"] = _labels(_overprinted(page, tp, frame, _runs(tp, frame)), frame)
         chars, printed = len("".join(entry["text"].split())), _pdf_lines(tp, frame)
         notes = _notes(page, frame)
         printed += notes
         if chars >= OCR_BELOW and chars * OCR_PATHS > sum(1 for _ in page.get_objects([pdfium_c.FPDF_PAGEOBJ_PATH])):
-            lines.append(printed)
+            out.append((entry, printed))
             entry["text"] = "\n".join([entry["text"]] + [ln[4] for ln in notes])
         else:
             picture = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType]
-            read = [ln for ln in _ocr_lines(picture) if 2 * _under(ln, printed) < ln[2] * ln[3]]
-            lines.append(printed + read)
+            read = [ln for ln in _ocr_lines(picture, tessdata) if 2 * _under(ln, printed) < ln[2] * ln[3]]
+            out.append((entry, printed + read))
             head = [entry["text"]] if chars else []
             entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in notes + read]), True
-        scale = DRAWING_PX / max(w, h) if drawing else PAGE_PX / w
-        _images(b, doc, i + 1, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
-        pages.append(entry)
     pdf.close()
-    return pages, lines, False
+    return out
+
+
+def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
+    """The pictures of these pages of a PDF, drawn in a worker (_images)."""
+    pdf = pdfium.PdfDocument(str(path))
+    for p in pages:
+        page = pdf[p - 1]
+        w, h = page.get_size()
+        scale = DRAWING_PX / max(w, h) if max(w, h) > A3_LONG_SIDE_PT else PAGE_PX / w
+        _images(b, doc, p, page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil())
+    pdf.close()
+
+
+def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> None:
+    """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, drawn by the workers PAGES_PER_TASK
+    pages at a time; returns when all are drawn. A picture in b is of the file whose text is kept: intake removes the
+    pictures of a PDF before it keeps the text it read again."""
+    missing = {doc: (path, [p for p in pages if not all((b / folder / f"{doc}-{p}.webp").is_file()
+                                                        for folder in ("pages", "thumbs"))])
+               for doc, (path, pages) in pdfs.items()}
+    for part in [pool.submit(_pdf_pictures, path, doc, pages[k:k + PAGES_PER_TASK], b)
+                 for doc, (path, pages) in missing.items() for k in range(0, len(pages), PAGES_PER_TASK)]:
+        part.result()
 
 
 class Unreadable(Exception):
@@ -404,7 +482,7 @@ def image_pages(path: Path, doc: str, b: Path):
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as e:
         raise Unreadable(str(e)) from None
     w, h = picture.width * 72 / dpi, picture.height * 72 / dpi
-    lines = _ocr_lines(picture.convert("L"))
+    lines = _ocr_lines(picture.convert("L"), TESSDATA)
     entry = {"p": 1, "w": round(w), "h": round(h), "text": "\n".join(ln[4] for ln in lines), "ocr": True,
              **({"pictures": count} if count > 1 else {})}
     drawing = max(w, h) > A3_LONG_SIDE_PT
@@ -710,46 +788,96 @@ def _unread(path: Path) -> tuple[str, str]:
 
 
 def intake(root: Path, run: Path, mask: bool) -> dict:
-    b = run / "b"
+    """The tender read in passes. The text: each PDF's pages in the workers, side by side, and each other file whole in
+    this process, pictures and all. Then the pictures of the PDF pages the duplicate check compares, the duplicate
+    check, and last the pictures of every other PDF page. What is made of each file is kept in run/intake/<doc>.json,
+    of a PDF once its lines are written and of another file once its pictures are too. So an intake that is cut goes
+    on at the file it was reading, and draws only the PDF pictures that are missing; a record of other bytes is read
+    again."""
+    b, kept = run / "b", run / "intake"
     found = []
     _collect(root, run, found)
-    files, seen_file, seen_page, manifest, ids = [], {}, {}, {}, 0
-    for rel, path, unread in found:
-        sha = _sha256(path)
-        f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
-        files.append(f)
-        if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
-            f["duplicate_of"] = seen_file[sha]
-            f["kind"], f["pages"] = "duplicate", []
-            continue
-        ids += 1
-        f["id"] = f"D{ids}"
-        if not unread:
-            seen_file[sha] = f["id"]
-        kind, reader = _reader(path)
-        if unread or reader is None:
-            f["kind"], f["pages"] = "unread", []
-            f["reason"], f["why"] = unread or _unread(path)
-            continue
-        f["kind"] = kind
-        made = _read(reader, path, f["id"], sha, b, run / "intake")
-        if "why" in made:
-            f["kind"], f["pages"], f["reason"], f["why"] = "unread", [], "broken", made["why"]
-            continue
-        f["pages"], approx = made["pages"], made["approx"]
-        ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
-        manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
-                             "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
-        for pg in f["pages"]:
-            if mask:
+    files, seen_file, ids = [], {}, 0
+    made, reading = {}, {}     # what is made of each file; each PDF the workers read, {doc: (path, sha, parts)}
+    pool = _workers()
+    try:
+        for rel, path, unread in found:
+            sha = _sha256(path)
+            f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
+            files.append(f)
+            if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
+                f["duplicate_of"] = seen_file[sha]
+                f["kind"], f["pages"] = "duplicate", []
+                continue
+            ids += 1
+            f["id"] = f"D{ids}"
+            if not unread:
+                seen_file[sha] = f["id"]
+            kind, reader = _reader(path)
+            if unread or reader is None:
+                f["kind"], f["pages"] = "unread", []
+                f["reason"], f["why"] = unread or _unread(path)
+                continue
+            f["kind"] = kind
+            record = kept / f"{f['id']}.json"
+            if record.is_file() and (old := load(record))["sha256"] == sha:
+                made[f["id"]] = old
+            elif kind != "pdf":
+                made[f["id"]] = _read(reader, path, f["id"], sha, b, record)
+            else:
+                try:
+                    reading[f["id"]] = (path, sha, pdf_pages(path, pool))
+                except pdfium.PdfiumError as e:
+                    made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
+                    save(record, made[f["id"]])
+        for doc, (path, sha, parts) in reading.items():
+            try:
+                read = [page for part in parts for page in part.result()]
+            except pdfium.PdfiumError as e:
+                made[doc] = {"sha256": sha, "why": _why(e, path)}
+                save(kept / f"{doc}.json", made[doc])
+                continue
+            for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
+                for old in (b / folder).glob(f"{doc}-*.webp"):
+                    old.unlink()
+            save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
+            made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
+            save(kept / f"{doc}.json", made[doc])
+        manifest = {}
+        for f in files:
+            if (m := made.get(f.get("id"))) is None:
+                continue
+            if "why" in m:
+                f["kind"], f["pages"], f["reason"], f["why"] = "unread", [], "broken", m["why"]
+                continue
+            f["pages"], approx = m["pages"], m["approx"]
+            ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
+            manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
+                                 "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
+        pages = [((f["id"], pg["p"]), pg) for f in files for pg in f["pages"]]
+        if mask:
+            for _, pg in pages:
                 pg["text"] = AMOUNT.sub(MASK, pg["text"])
-            key = hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest()
-            page, earlier = (f["id"], pg["p"]), seen_page.setdefault(key, [])
+        key = {page: hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest() for page, pg in pages}
+        sharing = {}
+        for page, pg in pages:
+            sharing.setdefault(key[page], []).append((page, len(pg["text"]) > 200))
+        compared = {page for group in sharing.values() if len(group) > 1 and any(long for _, long in group)
+                    for page, _ in group}      # each page the duplicate check may draw on
+        pdfs = {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
+        _draw_missing(pool, b, {doc: (path, [p for p in ps if (doc, p) in compared])
+                                for doc, (path, ps) in pdfs.items()})
+        seen_page = {}
+        for page, pg in pages:
+            earlier = seen_page.setdefault(key[page], [])
             orig = next((o for o in earlier if _looks_same(b, page, o)), None) if len(pg["text"]) > 200 else None
             if orig:
                 pg["duplicate_of"] = f"{orig[0]} p{orig[1]}"
             else:
                 earlier.append(page)
+        _draw_missing(pool, b, pdfs)
+    finally:
+        pool.shutdown(cancel_futures=True)
     data = {"root": str(root), "masked": mask, "files": files}
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
     save(run / "files.json", file_check(data))
@@ -758,21 +886,21 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
     return data
 
 
-def _read(reader, path: Path, doc: str, sha: str, b: Path, kept: Path) -> dict:
-    """What the reader made of a file: its pages and whether they are approximate, or why it cannot be opened. It is
-    kept in kept/<doc>.json once the file's lines and images are written, so an intake that is cut, as when its process
-    is killed, goes on at the file it was reading when the run is continued. A record of other bytes is read again."""
-    record = kept / f"{doc}.json"
-    if record.is_file() and (made := load(record))["sha256"] == sha:
-        return made
+def _read(reader, path: Path, doc: str, sha: str, b: Path, record: Path) -> dict:
+    """What the reader made of a whole file in this process: its pages and whether they are approximate, or why it
+    cannot be opened, kept in record once the file's lines and images are written."""
     try:
         pages, lines, approx = reader(path, doc, b)
         save(b / "lines" / f"{doc}.json", lines)
         made = {"sha256": sha, "pages": pages, "approx": approx}
-    except (Unreadable, pdfium.PdfiumError) as e:
-        made = {"sha256": sha, "why": "the file cannot be opened: " + str(e).replace(str(path), path.name)}
+    except Unreadable as e:
+        made = {"sha256": sha, "why": _why(e, path)}
     save(record, made)
     return made
+
+
+def _why(e: Exception, path: Path) -> str:
+    return "the file cannot be opened: " + str(e).replace(str(path), path.name)
 
 
 def file_check(data: dict) -> list[dict]:

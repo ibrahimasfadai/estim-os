@@ -335,3 +335,21 @@ def test_the_file_check_counts_the_drawing_pages_and_the_empty_pages_of_a_file_r
     assert [f.get("ocr_empty") for f in check] == [None, 1, 1, None, None]
     assert check[3] == {"name": "Ritning.dwg", "bytes": 9, "kind": "unread", "pages": 0, "why": "en CAD-fil",
                         "reason": "dwg"}
+
+
+def test_a_label_alone_among_the_lines_of_a_drawing_is_read():
+    """Tesseract reads a picture as text scattered over it, as a drawing holds its labels: read as blocks of text, the
+    grid of this plan loses the label Brytare."""
+    picture = Image.new("L", (3000, 2000), 255)
+    draw, font = ImageDraw.Draw(picture), ImageFont.truetype(str(FONT), 40)
+    for x in range(0, 3000, 150):
+        draw.line([(x, 0), (x, 2000)], fill=0, width=3)
+    for y in range(0, 2000, 200):
+        draw.line([(0, y), (3000, y)], fill=0, width=3)
+    labels = [(170, 260, "Uttag"), (1210, 460, "Brytare"), (2420, 860, "Elcentral"), (620, 1460, "Kabelstege"),
+              (1830, 1660, "Armatur")]
+    for x, y, label in labels:
+        draw.rectangle([x - 5, y - 5, x + 260, y + 50], fill=255)
+        draw.text((x, y), label, fill=0, font=font)
+    read = [line[4] for line in intake_module._ocr_lines(picture, intake_module.TESSDATA)]
+    assert [label for _, _, label in labels if label not in read] == []

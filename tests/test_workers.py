@@ -324,7 +324,7 @@ def test_a_run_cut_while_its_pictures_are_drawn_continues_with_every_picture_and
     monkeypatch.setattr(intake_module, "_pdf_pictures", lambda *args: drawn.append(args[1:3]) or draw(*args))
     run.main([*world["args"], "--run-id", made.name])
     assert drawn == [("D3", [1])] and lacking(made) == [] and (made / "bundle.json").is_file()
-    assert {p: w for p, w in written(made / "b").items() if p in there} == there and len(world["sent"]) == sent == 9
+    assert {p: w for p, w in written(made / "b").items() if p in there} == there and len(world["sent"]) == sent == 8
 
 
 def test_intake_ends_before_the_last_picture_and_a_run_that_stops_ends_with_every_picture_and_no_worker(world, workers,

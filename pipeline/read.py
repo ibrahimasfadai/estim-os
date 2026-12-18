@@ -1,4 +1,4 @@
-"""Read (model): every request carries the whole tender; the answer is asked for in bounded pieces, so no answer has
+"""Read (model): a request carries the tender or pages of it; the answer is asked in bounded pieces, so no answer has
 to fit a whole bundle inside the model's output limit. First the list of what the tender asks (krav), alone, before
 any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
 frame (project facts, sections, quantity tables, and the outline that names every post and the entries of the list it
@@ -8,9 +8,10 @@ request, and the counts the calculation rests on. Code numbers the entries K1, K
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
 (ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
-when the request it would send now equals the one its record holds; otherwise it is asked again and the record it
-replaces is moved aside to calls-<time>/. The model and the thinking level are the run's: run.py refuses other flags. A
-step's request carries the answers of the steps it takes, so a changed answer makes each step that takes it ask again.
+when the request it would send now, to the same model, equals the one its record holds; otherwise it is asked again
+and the record it replaces is moved aside to calls-<time>/. The model and the thinking level are the run's, and run.py
+refuses other flags, unless a step names its own. A step's request carries the answers of the steps it takes, so a
+changed answer makes each step that takes it ask again.
 The model gives an answer in segments of at most 65,536 tokens: one that ends with the finish reason CONTINUATION
 carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
 keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach MAX_OUT.
@@ -20,6 +21,7 @@ contract, tender) comes first and is byte-identical, so Gemini's implicit cache 
 offered for Gemini 4 models.
 """
 import hashlib
+import io
 import json
 import os
 import re
@@ -32,6 +34,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from itertools import groupby
 from pathlib import Path
+from typing import NamedTuple
+
+import pypdfium2 as pdfium
 
 from pipeline import Refused, data_dir, event, load, save, step_events
 
@@ -276,13 +281,60 @@ def aside(run: Path) -> Path:
     return run / f"calls-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')}"
 
 
-def tender_parts(intake: dict, pages: Path) -> tuple[list[dict], dict[str, Path]]:
-    """The tender as request parts, each file by the sha256 of its bytes, and the file each sha256 names. Each PDF goes
-    whole, from the path intake.json holds, and each picture as the page intake drew of it in `pages`. A PDF that is no
-    longer at its path refuses the run before anything is asked."""
-    text, files = [], []
-    for f in intake["files"]:
-        if "id" not in f:
+Page = tuple[str, int]     # (document id, page number)
+
+
+class Choice(NamedTuple):
+    """The part of the tender one request carries: the pages whose text it carries, and the pages it shows as files
+    beside the text, a PDF's as a PDF of them and a picture as itself. A choice of no page carries no part of it."""
+    text: frozenset[Page]
+    seen: frozenset[Page]
+
+
+def spans(pages: list[int]) -> str:
+    """Page numbers in rising order as runs, as "2–4, 7"."""
+    runs: list[list[int]] = []
+    for p in pages:
+        if runs and p == runs[-1][1] + 1:
+            runs[-1][1] = p
+        else:
+            runs.append([p, p])
+    return ", ".join(f"{a}–{b}" if b > a else str(a) for a, b in runs)
+
+
+def cut(path: Path, pages: list[int]) -> bytes:
+    """A new PDF of these pages of the PDF at path. Two cuts of the same pages differ in their bytes."""
+    whole, part = pdfium.PdfDocument(path), pdfium.PdfDocument.new()
+    try:
+        part.import_pages(whole, [p - 1 for p in pages])
+        out = io.BytesIO()
+        part.save(out)
+        return out.getvalue()
+    finally:
+        part.close()
+        whole.close()
+
+
+def tender_parts(intake: dict, run: Path, choice: Choice | None = None, keep: bool = True
+                 ) -> tuple[list[dict], dict[str, Path]]:
+    """The part of the tender that choice names, the whole tender without one, as request parts: its text, then a
+    label and a file for each file shown, each file by the sha256 of its bytes; and the file each sha256 names. A
+    document is shown with its pages whose text is chosen, and its header names them when they are not all; a file with
+    no page, as one that cannot be read, is named beside any text. A PDF whose every page is seen goes whole, from the
+    path intake.json holds. One of which only some are goes as a PDF of those pages, cut once and kept in run's cuts/
+    (with keep false, as in --plan, cut and not kept), so a continued run names the same file. A picture goes as the
+    page intake drew of it in run's b/pages/. A PDF that is no longer at its path refuses the run before anything is
+    asked."""
+    docs = [f for f in intake["files"] if "id" in f]
+    if choice is None:
+        every = frozenset((f["id"], p["p"]) for f in docs for p in f["pages"])
+        choice = Choice(every, every)
+    if not (choice.text or choice.seen):
+        return [], {}
+    text = []
+    for f in docs:
+        shown = [p for p in f["pages"] if (f["id"], p["p"]) in choice.text]
+        if f["pages"] and not shown:
             continue
         if f["kind"] == "unread":
             text.append(f"\n=== {f['id']} | {f['name']} | ej läst (formatet kan inte läsas) ===")
@@ -292,8 +344,9 @@ def tender_parts(intake: dict, pages: Path) -> tuple[list[dict], dict[str, Path]
             dup = f["pages"][0]["duplicate_of"] if f["pages"] else "?"
             text.append(f"\n=== {f['id']} | {f['name']} | samma innehåll som {dup}, visas inte igen ===")
             continue
-        text.append(f"\n=== {f['id']} | {f['name']} | {f['kind']} | {len(f['pages'])} sidor ===")
-        for p in f["pages"]:
+        some = "" if len(shown) == len(f["pages"]) else f", här visas sidorna {spans([p['p'] for p in shown])}"
+        text.append(f"\n=== {f['id']} | {f['name']} | {f['kind']} | {len(f['pages'])} sidor{some} ===")
+        for p in shown:
             if p.get("duplicate_of"):
                 text.append(f"\n--- {f['id']} sida {p['p']}: samma innehåll som {p['duplicate_of']} ---")
                 continue
@@ -303,18 +356,30 @@ def tender_parts(intake: dict, pages: Path) -> tuple[list[dict], dict[str, Path]
                 text.append(f"\n[etikettlista {f['id']} sida {p['p']}]")
                 for tok, pos in sorted(p["labels"].items()):
                     text.append(f"{tok}: {len(pos)} st @ " + " ".join(f"{x},{y}" for x, y in pos))
-        if f["kind"] in ("pdf", "image"):
-            files.append(f)
     parts, named = [{"text": "FÖRFRÅGNINGSUNDERLAG\n" + "\n".join(text)}], {}
-    for f in files:
+    for f in docs:
+        seen = [p["p"] for p in f["pages"] if (f["id"], p["p"]) in choice.seen]
+        if f["kind"] not in ("pdf", "image") or not seen or all(p.get("duplicate_of") for p in f["pages"]):
+            continue
         pdf = f["kind"] == "pdf"
-        path = Path(f["path"]) if pdf else pages / f"{f['id']}-1.webp"
+        path = Path(f["path"]) if pdf else run / "b" / "pages" / f"{f['id']}-1.webp"
         if pdf and not path.is_file():
             raise Refused("missing", f"refused: {f['name']} is no longer at {path}, where this run's intake.json has "
                           "it: put it back there, or read the tender again with --fresh")
         with path.open("rb") as fh:
             sha = hashlib.file_digest(fh, "sha256").hexdigest()
-        parts += [{"text": f"[bifogad {'PDF' if pdf else 'bild'}: {f['id']} | {f['name']}]"},
+        label = f"{f['id']} | {f['name']}"
+        if len(seen) < len(f["pages"]):     # a picture is one page, so only a PDF is cut
+            key = hashlib.sha256(f"{sha} {seen}".encode()).hexdigest()[:16]
+            whole, path = path, run / "cuts" / f"{f['id']}-{key}.pdf"
+            if path.is_file():
+                raw = path.read_bytes()
+            else:
+                raw = cut(whole, seen)
+                if keep:
+                    save(path, raw)
+            sha, label = hashlib.sha256(raw).hexdigest(), f"{label} | sidorna {spans(seen)} av {len(f['pages'])}"
+        parts += [{"text": f"[bifogad {'PDF' if pdf else 'bild'}: {label}]"},
                   {"inline_data": {"mime_type": "application/pdf" if pdf else "image/webp", "sha256": sha}}]
         named[sha] = path
     return parts, named
@@ -362,12 +427,12 @@ class Vertex:
     The AI gateway's own refusal, a 429 with the header X-AI-Gateway, stops the run at once, and so does Google's
     refusal of the AI gateway's account or its permission, which the AI gateway passes on. Its 429 with Retry-After
     says that requests under way hold what is left of a limit: the request waits for them and does not count it as a
-    try. A request names the files in `files` by their sha256; when the AI gateway answers that it lacks one, the
-    reader hands it over and asks again, once."""
+    try. A request names the model in its address, and files of `files` by their sha256; when the AI gateway answers
+    that it lacks one, the reader hands over the files the request names and asks again, once."""
 
-    def __init__(self, model: str, run: str, files: dict[str, Path] | None = None, events: Path | None = None):
+    def __init__(self, run: str, files: dict[str, Path] | None = None, events: Path | None = None):
         self.root = setting("AI_GATEWAY_URL").rstrip("/")
-        self.url, self.run, self.files, self.events = f"{self.root}/generate/{model}", run, files or {}, events
+        self.run, self.files, self.events = run, files or {}, events
         self.lock = threading.Lock()
 
     def waits(self, step: str, reason: str, why: str) -> None:
@@ -380,15 +445,15 @@ class Vertex:
         """AI_GATEWAY_TOKEN, read again after a 401 in case it was changed."""
         return setting("AI_GATEWAY_TOKEN")
 
-    def post(self, body: dict, step: str) -> dict:
-        """One generateContent call. A 401 fetches a new token. Each request is tried TRIES times in all; HTTP 429/5xx
-        and network errors wait before the next try, the delay Google's answer names, else 15 s doubled per try up to
-        300 s, about 18 minutes in all. The last failure stops the run."""
+    def post(self, body: dict, step: str, model: str) -> dict:
+        """One generateContent call to model. A 401 fetches a new token. Each request is tried TRIES times in all; HTTP
+        429/5xx and network errors wait before the next try, the delay Google's answer names, else 15 s doubled per try
+        up to 300 s, about 18 minutes in all. The last failure stops the run."""
         data, token, failed, handed = json.dumps(body).encode(), self.token(), "", False
         for attempt in range(TRIES):
-            req = urllib.request.Request(self.url, data=data, headers={"Authorization": f"Bearer {token}",
-                                                                       "Content-Type": "application/json",
-                                                                       "X-Run": self.run, "X-Step": step})
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Run": self.run,
+                       "X-Step": step}
+            req = urllib.request.Request(f"{self.root}/generate/{model}", data=data, headers=headers)
             try:
                 return self.answer(req, step)
             except urllib.error.HTTPError as e:
@@ -397,7 +462,8 @@ class Vertex:
                 answer = e.read().decode(errors="ignore").replace(token, "***")
                 failed, named = f"HTTP {e.code}: {answer[:400]}", retry_delay(answer)
                 if e.headers.get("X-AI-Gateway") == "missing" and not handed:
-                    self.hand_over(token)
+                    self.hand_over(token, [p["inline_data"]["sha256"] for p in body["contents"][0]["parts"]
+                                           if "inline_data" in p])
                     handed = True
                     continue
                 if provider_refused(e.code, answer):
@@ -416,15 +482,15 @@ class Vertex:
                 time.sleep(named or min(15 * 2 ** attempt, 300))
         raise Stop("tries", failed)
 
-    def hand_over(self, token: str) -> None:
-        """Hands the AI gateway each file it does not have, asking first, one thread at a time, so a file is handed
-        over once. A file larger than PIECE goes in pieces, each kept under its own sha256, and the AI gateway joins
-        them."""
+    def hand_over(self, token: str, shas: list[str]) -> None:
+        """Hands the AI gateway each of the files shas names that it does not have, asking first, one thread at a time,
+        so a file is handed over once. A file larger than PIECE goes in pieces, each kept under its own sha256, and the
+        AI gateway joins them."""
         with self.lock:
-            for sha, path in self.files.items():
+            for sha in shas:
                 if self.call("GET", sha, token) == 200:
                     continue
-                raw = path.read_bytes()
+                raw = self.files[sha].read_bytes()
                 pieces = [raw[i:i + PIECE] for i in range(0, len(raw), PIECE)] or [raw]
                 names = [hashlib.sha256(piece).hexdigest() for piece in pieces]
                 for name, piece in zip(names, pieces, strict=True):
@@ -468,17 +534,18 @@ class Vertex:
 
 
 class Reader:
-    """Asks each step whose request differs from the one its record holds. With plan it asks nothing: it notes each
-    such step and the first part of its request that differs, and goes on with the stored answers. With only it gives
-    every other step its stored answer, asks that one step when its request differs, and stops the reading there. With
-    stored it asks nothing and gives every step the answer its record holds, also when its request differs."""
+    """Asks each step whose request differs from the one its record holds. With plan it asks nothing and keeps no cut
+    of a PDF: it notes each such step and the first part of its request that differs, and goes on with the stored
+    answers. With only it gives every other step its stored answer, asks that one step when its request differs, and
+    stops the reading there. With stored it asks nothing and gives every step the answer its record holds, also when
+    its request differs."""
 
     def __init__(self, run: Path, intake: dict, model: str, thinking: str, plan: bool = False,
                  only: str | None = None, stored: bool = False):
         self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
-        self.stored = stored
+        self.stored, self.intake = stored, intake
         self.head = [{"text": TASK + FORMAT + CONTRACT.read_text()}]
-        self.tender, self.files = tender_parts(intake, run / "b" / "pages")
+        self.tender, self.files = tender_parts(intake, run)
         self.pages = [(f["id"], p["p"]) for f in intake["files"] for p in f.get("pages") or []]
         self.found = {step_of(name): run / "calls" / name for name in records(run)}
         self.used: set[Path] = set()           # the records this reading keeps or writes
@@ -489,10 +556,12 @@ class Reader:
         self.live = 0
         self.lock = threading.Lock()
 
-    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None) -> dict:
-        """The answer of step, whose request ends with extra, the parts that carry the answers of the steps in takes,
-        and the closing instruction of spec. A step that is asked tells its events the name of its section, if it has
-        one, and its end the length of each list in its answer."""
+    def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None,
+            tender: Choice | None = None, model: str | None = None, thinking: str | None = None) -> dict:
+        """The answer of step, whose request carries the part of the tender that tender chooses, by default all of it,
+        and ends with extra, the parts that carry the answers of the steps in takes, and the closing instruction of
+        spec. It asks model at thinking, by default the run's. A step that is asked tells its events the name of its
+        section, if it has one, and its end the length of each list in its answer."""
         keys, label = spec
         old = self.found.get(step)
         record = load(old) if old else None
@@ -502,11 +571,13 @@ class Reader:
             if record is None:
                 raise Stop("only", f"--only {self.only}: step {step} before it has no record to give its answer")
             return self._keys(json.loads(record["answer"]), keys)
+        model, thinking = model or self.model, thinking or self.thinking
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
-               "thinkingConfig": {"thinkingLevel": self.thinking}}
+               "thinkingConfig": {"thinkingLevel": thinking}}
         tail = [*extra, {"text": label}]
-        request = {"contents": [{"role": "user", "parts": self.head + self.tender + tail}], "generationConfig": gen}
-        differs = self.differs(record, request, len(extra))
+        request = {"contents": [{"role": "user", "parts": self.head + self.chosen(tender) + tail}],
+                   "generationConfig": gen}
+        differs = self.differs(record, request, model, len(extra))
         if self.plan:
             with self.lock:
                 after = next((s for s in takes if s in self.changing), None)
@@ -524,55 +595,81 @@ class Reader:
             return self._keys(json.loads(record["answer"]), keys)
         path = self.run / "calls" / f"{nn:02d}-{step}.json"
         with step_events(self.run, step, **({"section": section} if section else {})) as end:
-            answer = self._keys(self._post(nn, step, request, path, old), keys)
+            answer = self._keys(self._post(nn, step, request, path, old, model, thinking), keys)
             end["found"] = {k: len(v) for k, v in answer.items() if isinstance(v, list)}
         if self.only:
             raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
                        + (f", the one it replaced in {self.moved}" if old else ""))
         return answer
 
-    def differs(self, record: dict | None, request: dict, extra: int) -> str:
-        """The first part of request that differs from the one record holds, in words, or "" when none does."""
+    def chosen(self, tender: Choice | None) -> list[dict]:
+        """The parts of the tender that tender chooses, all of them without it. The files they name join the ones the
+        AI gateway may be handed."""
+        if tender is None:
+            return self.tender
+        with self.lock:     # one cut of the same pages at a time, so every request names the one that is kept
+            parts, named = tender_parts(self.intake, self.run, tender, keep=not self.plan)
+            self.files.update(named)
+        return parts
+
+    def differs(self, record: dict | None, request: dict, model: str, extra: int) -> str:
+        """Whether request, to model, differs from the one record holds: the model, or the first part that differs,
+        in words, or "" when nothing does. A request is read as the instructions, the part of the tender it carries,
+        the extra parts that carry the answers of the steps before it, and the closing instruction; the stored one is
+        read so too, with as many extra parts."""
         if record is None:
             return "no record"
+        if record["model"] != model:
+            return f"the model: stored {record['model']}, now {model}"
         old, new = record["request"]["contents"][0]["parts"], request["contents"][0]["parts"]
-        i = first_difference(old, new)
-        if i == len(old) == len(new):
+        if old == new:
             return "" if record["request"] == request else "the output settings (thinking level, output limit)"
-        tender, closing = len(self.head), len(new) - 1
-        part = ("the instructions and the result format" if i < tender else
-                "the tender text" if i == tender else
-                f"the tender part {self.tender[i - tender - 1]['text']}" if "inline_data" in new[i] else
-                f"the tender part {new[i]['text']}" if i < closing - extra else
-                "the closing instruction" if i == closing else
-                f"the part {new[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it")
-        a, b = old[i].get("text"), new[i].get("text")
-        if a is None or b is None:
-            return f"{part}, its file"
-        c = first_difference(a, b)
-        return (f"{part} from character {c}: stored {json.dumps(a[max(0, c - 20):c + 40], ensure_ascii=False)}, now "
-                f"{json.dumps(b[max(0, c - 20):c + 40], ensure_ascii=False)}")
+        h = len(self.head)
 
-    def _post(self, nn: int, step: str, request: dict, path: Path, old: Path | None):
-        """Ask the model, then keep the record in path and move the one it replaces, old, aside."""
+        def split(parts: list) -> list[list]:
+            end = len(parts) - 1
+            return [parts[:h], parts[h:end - extra], parts[end - extra:end], parts[end:]]
+
+        k, a, b = next((k, a, b) for k, (a, b) in enumerate(zip(split(old), split(new), strict=True)) if a != b)
+        i = first_difference(a, b)
+        named = b if i < len(b) else a     # the part as it is now, or as stored when the request no longer carries it
+        part = ("the instructions and the result format" if k == 0 else
+                "the tender text" if k == 1 and i == 0 else
+                f"the tender part {named[i - 1]['text']}" if k == 1 and "inline_data" in named[i] else
+                f"the tender part {named[i]['text']}" if k == 1 else
+                f"the part {named[i]['text'].split("\n", 1)[0]}, which carries the answers of the steps before it"
+                if k == 2 else "the closing instruction")
+        if i == len(a):
+            return f"{part}, which the stored request does not carry"
+        if i == len(b):
+            return f"{part}, which the request no longer carries"
+        x, y = a[i].get("text"), b[i].get("text")
+        if x is None or y is None:
+            return f"{part}, its file"
+        c = first_difference(x, y)
+        return (f"{part} from character {c}: stored {json.dumps(x[max(0, c - 20):c + 40], ensure_ascii=False)}, now "
+                f"{json.dumps(y[max(0, c - 20):c + 40], ensure_ascii=False)}")
+
+    def _post(self, nn: int, step: str, request: dict, path: Path, old: Path | None, model: str, thinking: str):
+        """Ask model, then keep the record in path and move the one it replaces, old, aside."""
         with self.lock:
-            gateway = self.gateway = self.gateway or Vertex(self.model, f"{self.run.parent.name}/{self.run.name}",
-                                                            self.files, self.run)
-        print(f"{step}: asking {self.model}", flush=True)
+            gateway = self.gateway = self.gateway or Vertex(f"{self.run.parent.name}/{self.run.name}", self.files,
+                                                            self.run)
+        print(f"{step}: asking {model}", flush=True)
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
-        outs = [gateway.post(request, step)]
+        outs = [gateway.post(request, step, model)]
         while ((last := candidate(outs[-1])).get("finishReason") == "CONTINUATION" and last.get("continuationToken")
                and sum(tokens(out)["output"] for out in outs) < MAX_OUT):
-            outs.append(gateway.post(request | {"continuationToken": last["continuationToken"]}, step))
+            outs.append(gateway.post(request | {"continuationToken": last["continuationToken"]}, step, model))
         parts = [p for out in outs for p in (candidate(out).get("content") or {}).get("parts") or []]
         text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
         counts = [tokens(out) for out in outs]
         usage = {k: sum(c[k] for c in counts) for k in counts[0]}
         finish = last.get("finishReason") or f"none ({outs[-1].get('promptFeedback')})"
-        record = {"step": step, "model": self.model, "version": outs[-1].get("modelVersion"),
-                  "thinking": self.thinking, "started": started, "seconds": round(time.time() - t0, 1),
+        record = {"step": step, "model": model, "version": outs[-1].get("modelVersion"),
+                  "thinking": thinking, "started": started, "seconds": round(time.time() - t0, 1),
                   "finish": finish, "segments": len(outs), "usage": usage, "answer": text, "request": request}
         print(f"  {step}: {record['seconds']} s, {finish}, prompt {usage['prompt']} (cached {usage['cached']}), output "
               f"{usage['output']}", flush=True)

@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import pypdfium2 as pdfium
 import pytest
 from docx import Document
 
@@ -61,7 +62,8 @@ ANSWERS = {"krav": ('{"krav": [...]}', {"krav": KRAV}),
            "form": ('{"form": [...]}', {"form": []}),
            "docs": ("för dessa sidor", summaries),
            "antal": ('{"tallies": [...]}', {"tallies": []})}
-URL = "https://ai-gateway.test/generate/gemini-4-neon"
+MODEL = "gemini-4-neon"
+URL = f"https://ai-gateway.test/generate/{MODEL}"
 TOKEN = "gateway-token-from-env-file"
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS, which is also the sha256 of the request
 # its record holds, so a stored reading asks nothing again. Changing what a request asks changes its hash here. They
@@ -114,11 +116,11 @@ def http_error(code: int, body: str, **headers: str) -> urllib.error.HTTPError:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
-    sha256 of the wire bytes) and `named` its headers (X-Run, X-Step); `texts` keeps the parts of each step's request
-    after the tender. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it gets instead of an answer,
-    or None. `finish` takes a step and gives the finish reason of its answer; an answer that does not finish with STOP
-    is its text cut in half. A wait is recorded in `slept` instead of slept, and how long each request waits for its
-    answer in `waits`."""
+    sha256 of the wire bytes), `addresses` the address it asked and `named` its headers (X-Run, X-Step); `texts` keeps
+    the last two parts of each step's request. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it
+    gets instead of an answer, or None. `finish` takes a step and gives the finish reason of its answer; an answer that
+    does not finish with STOP is its text cut in half. A wait is recorded in `slept` instead of slept, and how long each
+    request waits for its answer in `waits`."""
     data, tender = tmp_path / "data", tmp_path / "tender"
     for d in (data, tender):
         d.mkdir()
@@ -134,11 +136,11 @@ def world(tmp_path, monkeypatch):
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
     w: dict[str, Any] = {"data": data, "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "named": [], "texts": {}, "slept": [], "waits": [], "fail": lambda n: None,
-                         "finish": lambda step: "STOP"}
+                         "sent": [], "addresses": [], "named": [], "texts": {}, "slept": [], "waits": [],
+                         "fail": lambda n: None, "finish": lambda step: "STOP"}
 
     def urlopen(req, timeout):
-        assert req.full_url == URL
+        w["addresses"].append(req.full_url)
         w["waits"].append(timeout)
         assert serve.unlike_reader(json.loads(req.data)) == ""
         parts = json.loads(req.data)["contents"][0]["parts"]
@@ -400,7 +402,7 @@ def test_the_body_is_the_request_in_recorded_form_and_no_token_is_kept(world, mo
     first = run.main(world["args"])
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
-    assert {token for _, token, _ in sent} == {TOKEN}
+    assert {token for _, token, _ in sent} == {TOKEN} and set(world["addresses"]) == {URL}
     assert {r for r, _ in world["named"]} == {f"brf-test/{first.name}"}
     assert sorted(s for _, s in world["named"]) == sorted(["krav", "villkor", "frame", "posts-1", "review-a",
                                                            "review-b", "form", "docs-1", "antal"])
@@ -925,3 +927,117 @@ def test_a_built_result_keeps_the_label_index_and_the_overlapping_pages_it_was_b
         assert scorecard.built_overlaps(first) == overlap
         meta = json.loads((first / "bundle.json").read_text())["meta"]
         assert (meta["id"], meta["addedAt"]) == ("brf-test", json.loads((first / "run.json").read_text())["created"])
+
+
+def pages_pdf(*pages) -> bytes:
+    """A PDF of these pages, each a list of lines, put together from one-page PDFs."""
+    whole = pdfium.PdfDocument.new()
+    for lines in pages:
+        whole.import_pages(pdfium.PdfDocument(pdf(lines)))
+    out = io.BytesIO()
+    whole.save(out)
+    return out.getvalue()
+
+
+def with_plans(world) -> tuple[Path, dict, str]:
+    """A finished run of the tender with a PDF of three plans, Ritningar.pdf, its intake, and that PDF's id."""
+    (Path(world["args"][0]) / "Ritningar.pdf").write_bytes(pages_pdf(["Plan 1 hall"], ["Plan 2 kok"], ["Plan 3 bad"]))
+    first = run.main(world["args"])
+    intake = json.loads((first / "intake.json").read_text())
+    return first, intake, next(f["id"] for f in intake["files"] if f["name"] == "Ritningar.pdf")
+
+
+def asked(first: Path, step: str) -> list[dict]:
+    """The parts of the request that step's record holds."""
+    [record] = (first / "calls").glob(f"*-{step}.json")
+    return json.loads(record.read_text())["request"]["contents"][0]["parts"]
+
+
+def test_chosen_pages_carry_their_text_alone_and_a_cut_of_their_pdf_kept_for_a_continued_run(world):
+    """A step that chooses pages carries the text of those pages and of no other, and a PDF of which it sees only some
+    pages as a PDF of those pages, which its label names. --plan cuts nothing into the run. The cut is kept in the
+    run's cuts/, so a second reader of the run names the same file and asks nothing. The AI gateway takes the request
+    as the reader's (the fixture checks each)."""
+    first, intake, plans = with_plans(world)
+    sheet = next(f["id"] for f in intake["files"] if f["name"] == "Witty Pro.pdf")
+    chosen = read.Choice(frozenset({(plans, 2), (plans, 3), (sheet, 1)}), frozenset({(plans, 2), (plans, 3)}))
+    planned = read.Reader(first, intake, MODEL, "high", plan=True)
+    planned.ask(20, "chosen", [], read.LIST, tender=chosen)
+    assert planned.planned == [(20, "chosen: asked, no record")] and not (first / "cuts").exists()
+    sent = len(world["sent"])
+    read.Reader(first, intake, MODEL, "high").ask(20, "chosen", [], read.LIST, tender=chosen)
+    assert len(world["sent"]) == sent + 1
+    text, label, file, _ = asked(first, "chosen")[1:]
+    assert all(t in text["text"] for t in ("Plan 2 kok", "Plan 3 bad", "Produktblad Witty Pro"))
+    assert not any(t in text["text"] for t in ("Plan 1 hall", "Garantitiden"))
+    assert f"=== {plans} | Ritningar.pdf | pdf | 3 sidor, här visas sidorna 2–3 ===" in text["text"]
+    assert label == {"text": f"[bifogad PDF: {plans} | Ritningar.pdf | sidorna 2–3 av 3]"}
+    [kept] = (first / "cuts").iterdir()
+    assert file == {"inline_data": {"mime_type": "application/pdf",
+                                    "sha256": hashlib.sha256(kept.read_bytes()).hexdigest()}}
+    cut = pdfium.PdfDocument(kept)
+    assert [cut[i].get_textpage().get_text_range().strip() for i in range(len(cut))] == ["Plan 2 kok", "Plan 3 bad"]
+    read.Reader(first, intake, MODEL, "high").ask(20, "chosen", [], read.LIST, tender=chosen)
+    assert len(world["sent"]) == sent + 1 and list((first / "cuts").iterdir()) == [kept]
+
+
+def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_whole(world):
+    """With every page chosen a step's request is byte for byte the one it sends with no choice, so the stored list is
+    not asked again. A PDF whose every page is seen goes whole by the sha256 of its own bytes, also when only one of its
+    pages carries its text, and nothing is cut."""
+    first, intake, plans = with_plans(world)
+    reader = read.Reader(first, intake, MODEL, "high")
+    every = frozenset(reader.pages)
+    sent = len(world["sent"])
+    assert reader.ask(1, "krav", [], read.LIST, tender=read.Choice(every, every)) == {"krav": KRAV}
+    assert len(world["sent"]) == sent
+    reader.ask(20, "seen", [], read.LIST, tender=read.Choice(frozenset({(plans, 1)}),
+                                                             frozenset({(plans, 1), (plans, 2), (plans, 3)})))
+    whole = (Path(world["args"][0]) / "Ritningar.pdf").read_bytes()
+    assert asked(first, "seen")[2:4] == [
+        {"text": f"[bifogad PDF: {plans} | Ritningar.pdf]"},
+        {"inline_data": {"mime_type": "application/pdf", "sha256": hashlib.sha256(whole).hexdigest()}}]
+    assert not (first / "cuts").exists()
+
+
+def test_a_request_with_no_file_or_no_part_of_the_tender(world):
+    """A step that sees no page carries the text of its pages and no file. A step that chooses no page carries no part
+    of the tender: its request is the instructions, the answers it takes and its closing instruction. --plan then names
+    what the whole tender adds as a part the stored request does not carry."""
+    first, intake, plans = with_plans(world)
+    reader = read.Reader(first, intake, MODEL, "high")
+    every = frozenset(reader.pages)
+    reader.ask(20, "text", [], read.LIST, tender=read.Choice(every, frozenset()))
+    assert asked(first, "text")[1:] == [reader.tender[0], {"text": read.LIST[1]}]
+    listed = [{"text": "KRAV\n[]"}]
+    reader.ask(21, "none", listed, read.TERMS, ("krav",), tender=read.Choice(frozenset(), frozenset()))
+    assert asked(first, "none") == [*reader.head, *listed, {"text": read.TERMS[1]}]
+    planned = read.Reader(first, intake, MODEL, "high", plan=True)
+    planned.ask(20, "text", [], read.LIST)
+    planned.ask(21, "none", listed, read.TERMS, ("krav",))
+    assert planned.planned == [
+        (20, f"text: asked, the tender part [bifogad PDF: {plans} | Ritningar.pdf], which the stored request does "
+             "not carry"),
+        (21, "none: asked, the tender text, which the stored request does not carry")]
+
+
+def test_a_step_asks_its_own_model_and_a_record_of_another_model_is_asked_again(world, capsys):
+    """A step that names a model and a thinking level asks that model's address at that level, and its record keeps
+    both. When a step's record was made by another model than the one it asks, --plan names the model and continuing
+    the run asks that step again, of the run's model."""
+    first = run.main(world["args"])
+    intake = json.loads((first / "intake.json").read_text())
+    read.Reader(first, intake, MODEL, "high").ask(20, "other", [], read.LIST, model="gemini-4-hydrogen",
+                                                  thinking="low")
+    assert world["addresses"][-1] == "https://ai-gateway.test/generate/gemini-4-hydrogen"
+    record = json.loads((first / "calls" / "20-other.json").read_text())
+    assert (record["model"], record["thinking"], record["request"]["generationConfig"]["thinkingConfig"]) == (
+        "gemini-4-hydrogen", "low", {"thinkingLevel": "low"})
+    krav = first / "calls" / "01-krav.json"
+    krav.write_text(json.dumps({**json.loads(krav.read_text()), "model": "gemini-4-hydrogen"}))
+    world["sent"].clear()
+    capsys.readouterr()
+    run.main([*world["args"], "--run-id", first.name, "--plan"])
+    assert "krav: asked, the model: stored gemini-4-hydrogen, now gemini-4-neon" in capsys.readouterr().out.splitlines()
+    run.main([*world["args"], "--run-id", first.name])
+    assert steps(world) == ["krav"] and world["addresses"][-1] == URL

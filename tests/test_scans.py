@@ -198,7 +198,7 @@ def test_an_image_file_is_one_page_read_from_its_picture_and_sent_to_the_model_a
     assert abs(y - boxes[2][1]) < 0.3 and abs(x - boxes[2][0]) < 0.3                          # on the drawn words
     assert (bundle["docs"][0]["kind"], bundle["files"][0].get("doc")) == ("pdf", "D1") and "unrendered" not in bundle
 
-    parts, files = tender_parts(data, b / "pages")
+    parts, files = tender_parts(data, b.parent)
     picture = hashlib.sha256((b / "pages" / "D1-1.webp").read_bytes()).hexdigest()
     assert parts[1:] == [{"text": f"[bifogad bild: D1 | {name}]"},
                          {"inline_data": {"mime_type": "image/webp", "sha256": picture}}]
@@ -219,7 +219,7 @@ def test_each_image_file_sends_its_own_picture(tmp_path):
     note("Elcentral A1").save(tender / "Plan 1.png")
     note("Kabelstege K2").save(tender / "Plan 2.png")
     data = intake(tender, tmp_path / "run", False)
-    parts, files = tender_parts(data, tmp_path / "run" / "b" / "pages")
+    parts, files = tender_parts(data, tmp_path / "run")
     pictures = {f["id"]: (tmp_path / "run" / "b" / "pages" / f"{f['id']}-1.webp").read_bytes() for f in data["files"]}
     assert len(set(pictures.values())) == 2
     for f in data["files"]:

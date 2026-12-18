@@ -212,6 +212,7 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     report = json.loads((first / "report.json").read_text())
     assert {k: report["requirements"][k] for k in ("entries", "taken", "set_aside", "open")} == {
         "entries": 5, "taken": 1, "set_aside": 1, "open": 1}
+    assert "asked_again" not in report     # no step was asked again
     assert {json.loads(p.read_text())["version"] for p in (first / "calls").glob("*.json")} == {"gemini-4-neon"}
     assert b["anbud"]["sections"] == [] and report["form"] == {"fields": 0, "filled": 0, "dropped": 0}
     assert "usd" not in report and not any("usd" in json.loads(p.read_text()) for p in (first / "calls").iterdir())
@@ -1253,6 +1254,77 @@ def test_a_page_a_batch_leaves_out_of_its_picture_answer_must_be_seen(world, mon
     first = run.main(world["args"])
     listed, seen = read.listing(read.Reader(first, json.loads((first / "intake.json").read_text()), MODEL, "high"))
     assert [k["text"] for k in listed] == [k["text"] for k in LISTED] and seen == {("D2", 1)}
+
+
+def not_json(monkeypatch, step: str, times: int) -> None:
+    """The first `times` answers to step end with STOP and are not JSON: a quote holds the escape \\a where a line
+    break was meant, as one of 14 batches of a tender of 402 pages answered on 18 Dec 2026."""
+    inner, left = urllib.request.urlopen, [times]
+
+    def urlopen(req, timeout):
+        out = inner(req, timeout)
+        if req.get_header("X-step") != step or not left[0]:
+            return out
+        left[0] -= 1
+        body = json.loads(out.read())
+        part = body["candidates"][0]["content"]["parts"][0]
+        part["text"] = part["text"].replace('"Laddbox 11 kW"', '"Laddbox\\a11 kW"')
+        with pytest.raises(json.JSONDecodeError, match="Invalid \\\\escape"):
+            json.loads(part["text"])
+        return io.BytesIO(json.dumps(body).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+def test_a_batch_whose_answer_is_not_json_is_asked_once_more_and_the_list_comes_out(world, monkeypatch):
+    """One batch's answer ends with STOP and is not JSON; the other batch answers whole. The broken answer is kept
+    beside the records, the events say that the step is asked again, and the same request is asked once more. Its
+    whole answer makes the list, the batch that had answered is not asked again, and the report lists the answer that
+    was paid for and not used. A continued run asks nothing. On the tender of 402 pages one such answer stopped the
+    reading, and the 13 whole answers waited until it was started again (18 Dec 2026)."""
+    monkeypatch.setattr(read, "SIZE", 1)
+    not_json(monkeypatch, "list-2", 1)
+    first = run.main(world["args"])
+    asked = [(s, body) for (_, s), body in zip(world["named"], world["bodies"], strict=True) if s.startswith("list")]
+    assert sorted(s for s, _ in asked) == ["list-1", "list-2", "list-2", "list-merge"]
+    one, again = [body for s, body in asked if s == "list-2"]
+    assert one == again
+    assert rows(world["texts"]["frame"][0], "KRAV") == [{**k, "id": f"K{n}"} for n, k in enumerate(BATCHED, 1)]
+    kept = json.loads((first / "calls" / "02-list-2.incomplete.json").read_text())
+    assert kept["finish"] == "STOP, but the answer is not JSON" and '"Laddbox\\a11 kW"' in kept["answer"]
+    told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
+    assert [(e["event"], e.get("reason")) for e in told if e["step"] == "list-2"] == [
+        ("start", None), ("wait", "retry"), ("end", None)]
+    report = json.loads((first / "report.json").read_text())
+    assert [(a["step"], a["finish"]) for a in report["asked_again"]] == [("list-2", "STOP, but the answer is not JSON")]
+    assert report["asked_again"][0]["usage"] == kept["usage"]
+    sent, bundle = len(world["sent"]), (first / "bundle.json").read_bytes()
+    run.main([*world["args"], "--run-id", first.name])
+    assert len(world["sent"]) == sent and (first / "bundle.json").read_bytes() == bundle
+
+
+def test_a_batch_whose_answer_is_not_json_twice_stops_the_reading_and_keeps_both_answers(world, monkeypatch):
+    """Asked once more, the batch answers again with text that is not JSON. The reading stops with the reason
+    incomplete and asks no third time. Both broken answers stay on disk, the first moved aside, and a continued run asks
+    that batch alone again. A report of a reading where no step was asked again has no asked_again."""
+    monkeypatch.setattr(read, "SIZE", 1)
+    not_json(monkeypatch, "list-2", 2)
+    with pytest.raises(SystemExit) as stopped:
+        run.main(world["args"])
+    [made] = (world["data"] / "runs" / "brf-test").iterdir()
+    assert str(stopped.value).startswith(
+        "stopped: list-2: the answer is not complete (STOP, but the answer is not JSON); its raw text is kept in ")
+    assert sorted(s for _, s in world["named"]) == ["list-1", "list-2", "list-2"]
+    [aside] = made.glob("calls-*")
+    answers = [json.loads(p.read_text())["answer"] for p in (aside / "02-list-2.incomplete.json",
+                                                             made / "calls" / "02-list-2.incomplete.json")]
+    assert all('"Laddbox\\a11 kW"' in a for a in answers)
+    end = json.loads((made / "events.jsonl").read_text().splitlines()[-1])
+    assert (end["outcome"], end["reason"]) == ("stopped", "incomplete")
+    world["named"].clear()
+    run.main([*world["args"], "--run-id", made.name])
+    assert [s for _, s in world["named"]][:2] == ["list-2", "list-merge"]
+    assert "asked_again" in json.loads((made / "report.json").read_text())
 
 
 def test_the_frame_reads_the_whole_tender_and_a_sections_posts_only_its_own_pages(world, monkeypatch):

@@ -1099,14 +1099,15 @@ def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkey
     assert kept(cloud)["spent_usd"] == pytest.approx(2 * segment) and kept(cloud)["held_usd"] == pytest.approx(0)
 
 
-@pytest.mark.parametrize(("model", "why"), [
-    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON"),
-    (listing(2 * json.dumps(LISTED)), "the answer is not JSON")], ids=["two segments", "one segment"])
-def test_an_answer_whose_text_is_not_json_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path, model,
-                                                                                why):
-    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reading stops with
-    the reason incomplete, says that the answer joined from two segments is not JSON, and keeps the joined text beside
-    the records. An answer of one segment that is not JSON says only that."""
+@pytest.mark.parametrize(("model", "why", "segments"), [
+    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON", 2),
+    (listing(2 * json.dumps(LISTED)), "the answer is not JSON", 1)], ids=["two segments", "one segment"])
+def test_an_answer_whose_text_is_not_json_twice_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path,
+                                                                                      model, why, segments):
+    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reader asks the
+    same request once more, through the AI gateway, which counts each segment of both. When that answer is not JSON
+    either, the reading stops with the reason incomplete, says that the answer joined from two segments is not JSON,
+    and keeps the joined text beside the records. An answer of one segment that is not JSON says only that."""
     run = tmp_path / "runs" / "brf-test" / "r1"
     with pytest.raises(read.Stop) as stopped:
         asking(cloud, monkeypatch, run, model).ask(1, "list-1", [], read.BATCH)
@@ -1114,6 +1115,8 @@ def test_an_answer_whose_text_is_not_json_stops_the_reading_with_a_plain_reason(
     assert stopped.value.reason == "incomplete" and str(stopped.value) == (
         f"list-1: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == 2 * json.dumps(LISTED)
+    assert len(cloud.asked) == 2 * segments
+    assert len([n for n in cloud.docs if "/lines/" in n]) == 2 * segments
 
 
 def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_reading_as_cut(cloud, monkeypatch,

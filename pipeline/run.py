@@ -28,8 +28,8 @@ sys.path.insert(0, str(ROOT))
 
 from pipeline import Refused, data_dir, dump, event, load, save, step_events, why  # noqa: E402
 from pipeline.check import build, overlaps  # noqa: E402
-from pipeline.intake import READ, file_check, guard, intake, labels, pictures, summary, workers  # noqa: E402
-from pipeline.read import Only, Reader, Stop, aside, read, records, step_of  # noqa: E402
+from pipeline.intake import file_check, guard, intake, labels, pictures, summary, workers  # noqa: E402
+from pipeline.read import Only, Reader, Stop, aside, read, records, step_of, tender_lines  # noqa: E402
 
 INVOCATION_FILES = ("lock", "events.jsonl", "log.txt")
 
@@ -207,7 +207,7 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
 def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict]:
     """The files of the run's result but report.json, by their paths in the run, built by check from its intake and
     the model's draft, bundle.json last; and what check counted, for the report."""
-    lines = {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json") for f in data["files"] if f["kind"] in READ}
+    lines = tender_lines(run, data)
     index = labels(data)
     overlap = overlaps(data, index)
     bundle, checked, guided = build(draft, data, lines, run.parent.name, created, index, overlap)
@@ -219,13 +219,17 @@ def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict
 
 
 def report(run: Path, meta: dict, checked: dict) -> dict:
-    """report.json of a result built from every record in the run's calls/ (see pipeline/README.md)."""
+    """report.json of a result built from every record in the run's calls/ (see pipeline/README.md), and, when there
+    are any, the answers beside them that were not whole, whose steps were asked again."""
     calls = [load(run / "calls" / name) for name in records(run)]
+    again = [load(p) for p in sorted((run / "calls").glob("*.incomplete.json"))]
     return {"slug": run.parent.name, "run_id": run.name, "model": meta["settings"]["model"],
             "thinking": meta["settings"]["thinking"],
             "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
             "requests": len(calls), "calls": records(run),
             "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output", "thoughts")},
+            **({"asked_again": [{k: a[k] for k in ("step", "finish", "seconds", "usage")} for a in again]}
+               if again else {}),
             **checked}
 
 

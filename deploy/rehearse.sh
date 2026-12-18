@@ -48,6 +48,7 @@ ended() {  # waits until no process reads the run $2 of the project $1, 5 minute
   echo running
 }
 backups() { find "$DATA/backups" -name 'estim-*.db' | wc -l; }
+result() { (cd "$1" && find bundle.json report.json b -type f -exec sha256sum {} + | sort -k 2); }    # of the run $1
 ready() {  # waits until the app answers through Caddy, a minute at most
   for _ in $(seq 60); do [ -f "$CA" ] && web -f -o /dev/null "$URL/" 2>/dev/null && return; sleep 1; done
   fail "$URL/ does not answer"
@@ -118,8 +119,8 @@ variant() {  # a commit after this one whose file $2 is what stdin gives, on the
 commit=$(git -C "$HERE/.." -c safe.directory='*' rev-parse HEAD)
 RELEASE=$CODE/releases/$commit
 invented=$(find "$DATA/runs" -mindepth 2 -maxdepth 2 -type d | wc -l)    # made with no records of their answers
-counts() {
-  echo "$1 rebuilt, $2 the same, $invented cannot be built, 0 kept for a stored change, 0 being read, 0 failed"
+counts() {  # $3 cannot be built, by default the invented runs
+  echo "$1 rebuilt, $2 the same, ${3:-$invented} cannot be built, 0 kept for a stored change, 0 being read, 0 failed"
 }
 
 # The server as main's deploy/machine.sh set it up, and this commit deployed over it as a deploy of main will.
@@ -202,6 +203,7 @@ ok "a connection that sends its headers and no body through Caddy is closed afte
 run=$(upload rehearsal-1)
 [ "$(ended rehearsal-1 "$run")" = done ] || fail "the reading of an upload did not end done: $(state rehearsal-1 "$run")"
 ok "an upload is read to its end by the service user, on the code it cannot write, asking the stand-in AI gateway"
+first=$DATA/runs/rehearsal-1/$run
 
 [ "$(ss -Hltn 'sport = :8787' | awk '{print $4}' | sort -u)" = 127.0.0.1:8787 ] || fail "8787 listens beyond 127.0.0.1"
 ! curl -sS --max-time 3 -o /dev/null "http://$(hostname -I | awk '{print $1}'):8787/" 2>/dev/null ||
@@ -290,6 +292,7 @@ ready
 ok "a deploy from GitHub while a reading runs changes nothing, the reading and the server go on, and it says why"
 
 reading=$(pgrep -u estim -f pipeline/run.py)
+result "$first" > "$JAR/result"
 since=$(mark)
 watch
 github rollback.sh > "$JAR/back" 2>&1 ||
@@ -303,17 +306,27 @@ restart "the rollback from GitHub"
   fail "the reading runs on other code than it started with: $(tr '\0' ' ' < "/proc/$reading/cmdline")"
 ok "a rollback from GitHub puts main's version back, which answers, $gap s without an answer, while a reading goes" \
   "on on the code it started with"
-# main's code builds the finished upload's result as this commit's did, or otherwise when this commit changes the build
+# main's code builds the finished upload's result as this commit's did, or otherwise when this commit changes the
+# build. When this commit's reading has steps that main's does not, main's code finds no record for a step of its own
+# and cannot build the result: it leaves it as this commit built it.
 back="rollback.sh: ${main##*/} runs on the server, and $commit is the version before.
 rollback.sh: stored results:"
+journalctl --sync
+built=$(journalctl -u estim-rebuild --after-cursor="$since" --no-pager --output=cat | grep '^rehearsal-1/' || true)
+norecord="^rehearsal-1/${first##*/}: cannot be built: Stop: step [^ ]+ has no record to give its answer$"
 again=
 for n in 0 1; do [ "$(cat "$JAR/back")" = "$back $(counts $n $((1 - n)))" ] && again=$n; done
-[ "$again" ] || fail "the rollback from GitHub said other than its two lines: $(cat "$JAR/back")"
-journalctl --sync
+[ "$(cat "$JAR/back")" = "$back $(counts 0 0 $((invented + 1)))" ] && [[ $built =~ $norecord ]] && again=0
+[ "$again" ] || { echo "$built"; fail "the rollback from GitHub said other than its two lines: $(cat "$JAR/back")"; }
 journalctl -t estim-deploy --after-cursor="$since" --no-pager --output=cat |
   grep -qx "estim-rollback: $main runs, and $RELEASE is the version before." ||
   fail "the machine's journal does not hold what estim-rollback said"
 ok "it said which commit runs and which is the version before, and estim-rollback spoke only to the machine's journal"
+[ "$again" = 1 ] || [ "$(result "$first")" = "$(cat "$JAR/result")" ] ||
+  fail "main's code did not build the upload's result otherwise, yet the rollback changed it: $built"
+web -b "$JAR/session" "$URL/api/projects/rehearsal-1" | cmp -s - "$first/bundle.json" ||
+  fail "after the rollback from GitHub the app does not get the upload's result as it is stored"
+ok "main's code built the upload's result again or left it as it was, file for file, and the app gets it: $built"
 curl -sS -o /dev/null -d '{"go": true}' "$STANDIN/standin"
 curl -sS -o /dev/null -d '{}' "$STANDIN/standin"
 [ "$(ended rehearsal-2 "$run")" = done ] || fail "the held reading did not end done"
@@ -437,7 +450,6 @@ ok "a deploy whose lock has one package's hash changed is red before the server 
 next=$({ cat "$HERE/../pipeline/check.py"; printf '%s\n' "" "_build = build" "" "" "def build(*args):" \
   "    bundle, checked, guided = _build(*args)" "    bundle[\"meta\"][\"name\"] = \"rehearsal: built otherwise\"" \
   "    return bundle, checked, guided"; } | variant next pipeline/check.py)
-first=$(find "$DATA/runs/rehearsal-1" -mindepth 1 -maxdepth 1 -type d)
 cp "$first/bundle.json" "$JAR/bundle"
 main_at "$next"
 watch

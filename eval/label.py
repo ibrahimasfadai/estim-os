@@ -57,16 +57,21 @@ Posts:
 """
 
 
-def ask_claude(text: str, schema: dict, model: str) -> str:
-    """What `claude -p` prints for the prompt: a session in an empty folder, without tools, MCP servers or settings."""
+def ask_claude(text: str, schema: dict, model: str, wait: int = 1800) -> str:
+    """What `claude -p` prints for the prompt: a session in an empty folder, without tools, MCP servers or settings.
+    A session with no answer in wait seconds is ended, and what it gives is an error whose result says so, with what
+    the session printed by then."""
     with tempfile.TemporaryDirectory() as tmp:
         try:
             return subprocess.run(["claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config",
                                    "--no-session-persistence", "--output-format", "json", "--model", model,
                                    "--json-schema", json.dumps(schema)],
-                                  input=text, capture_output=True, text=True, cwd=tmp, timeout=1800).stdout
-        except subprocess.TimeoutExpired:
-            return ""
+                                  input=text, capture_output=True, text=True, cwd=tmp, timeout=wait).stdout
+        except subprocess.TimeoutExpired as e:
+            got = {k: v.decode(errors="replace") if isinstance(v, bytes) else v or ""
+                   for k, v in (("stdout", e.stdout), ("stderr", e.stderr))}
+            return json.dumps({"is_error": True, "result": f"no answer in {wait} s, so the session was ended", **got},
+                              ensure_ascii=False)
 
 
 def parse(printed: str, schema: dict, ids: list, fits):

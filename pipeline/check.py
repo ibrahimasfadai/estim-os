@@ -109,7 +109,7 @@ def _printed(page, q: str):
     return None
 
 
-def _place(ref, lines):
+def place(ref, lines):
     """(page, quote as printed there) of the ref: its own page first, then the doc's other pages in order."""
     if not isinstance(ref, dict) or not isinstance(ref.get("q"), str) or ref.get("d") not in lines:
         return None
@@ -117,6 +117,12 @@ def _place(ref, lines):
     own = [ref["p"]] if isinstance(ref.get("p"), int) and 1 <= ref["p"] <= len(pages) else []
     order = own + [n for n in range(1, len(pages) + 1) if n not in own]
     return next(((n, q) for n in order if (q := _printed(pages[n - 1], ref["q"]))), None)
+
+
+def unplaced(kind, item, ref):
+    """The report's entry of a ref of item, of the bundle key kind, that resolves nowhere, and why."""
+    return {"kind": kind, "item": item, "ref": ref,
+            "why": "quote not found" if isinstance(ref, dict) and ref.get("q") else "no quote"}
 
 
 def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
@@ -133,10 +139,9 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
     item = node.get("nr") or node.get("id") or node.get("k") or node.get("label") or item
 
     def keep(ref):
-        found = _place(ref, lines)
+        found = place(ref, lines)
         if found is None:
-            why = "quote not found" if isinstance(ref, dict) and ref.get("q") else "no quote"
-            dropped.append({"kind": kind, "item": item, "ref": ref, "why": why})
+            dropped.append(unplaced(kind, item, ref))
             return False
         page, ref["q"] = found
         tally["verified" if page == ref.get("p") else "moved"] += 1
@@ -595,9 +600,10 @@ def _docs(intake, model_docs):
 def build(draft, intake, lines, slug, added_at, labels, overlap):
     """The bundle, the report's content part and the guide counts (count_table, b/guides.json). labels
     is code's label index (intake.labels, b/labels.json), and overlap the pages that overlap by it (overlaps,
-    b/overlaps.json)."""
+    b/overlaps.json). The draft's dropped, the refs of the list that read.py's check removed, are counted and listed
+    first among the refs dropped."""
     bundle = dict(draft)
-    tally, dropped, cited = {"verified": 0, "moved": 0}, [], []
+    tally, dropped, cited = {"verified": 0, "moved": 0}, list(bundle.pop("dropped", [])), []
     for kind, value in bundle.items():
         verify_refs(value, lines, tally, dropped, cited, kind)
     by_sha = {f["sha256"]: f for f in intake["files"] if f.get("id")}

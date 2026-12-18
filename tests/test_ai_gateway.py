@@ -1000,7 +1000,7 @@ def test_a_cut_of_chosen_pages_is_handed_over_like_any_other_file(cloud, monkeyp
     cloud.model = listing()
     reader(cloud, gateway(day=1e6, month=1e6), monkeypatch, PAUSE)
     run, seen = tmp_path / "runs" / "brf-test" / "r1", frozenset({("D1", 2), ("D1", 3)})
-    read.Reader(run, intake, MODEL, "high").ask(1, "krav", [], read.LIST, tender=read.Choice(seen, seen))
+    read.Reader(run, intake, MODEL, "high").ask(1, "list-1", [], read.BATCH, tender=read.Choice(seen, seen))
     [kept_cut] = (run / "cuts").iterdir()
     name = sha(kept_cut.read_bytes())
     assert cloud.objects == {f"b/{name}": kept_cut.read_bytes()}
@@ -1032,7 +1032,7 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
 
     monkeypatch.setattr(d, "handle", watched)
     reader(cloud, d, monkeypatch, PAUSE)
-    read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "krav", [], read.LIST)
+    read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "list-1", [], read.BATCH)
     asked = [n for m, path, n in seen if path.startswith("/generate/")]
     assert len(asked) == 2 and max(asked) < 2 ** 20
     assert max(n for _, _, n in seen) <= read.PIECE <= 32 * 2 ** 20 // 2
@@ -1065,11 +1065,11 @@ def test_an_answer_in_two_segments_is_read_as_one(cloud, monkeypatch, tmp_path):
     sends the same request again with the token through the AI gateway, which passes it on, and the two segments'
     text joined is the step's answer. The answer may be 131,072 tokens long, both segments together."""
     run = tmp_path / "runs" / "brf-test" / "r1"
-    assert asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "krav", [], read.LIST) == LISTED
+    assert asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH) == LISTED
     first, second = cloud.asked
     assert second.pop("continuationToken") and first == second
     assert first["generationConfig"]["maxOutputTokens"] == 131072
-    record = json.loads((run / "calls" / "01-krav.json").read_text())
+    record = json.loads((run / "calls" / "001-list-1.json").read_text())
     assert (record["finish"], record["segments"], record["answer"]) == ("STOP", 2, json.dumps(LISTED))
 
 
@@ -1078,8 +1078,8 @@ def test_the_record_of_an_answer_in_two_segments_counts_the_tokens_of_both(cloud
     sums them, so the scorecard's share of the answer limit is that of the whole answer, and the report's tokens are
     all that was asked."""
     run = tmp_path / "runs" / "brf-test" / "r1"
-    asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "krav", [], read.LIST)
-    assert json.loads((run / "calls" / "01-krav.json").read_text())["usage"] == {
+    asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH)
+    assert json.loads((run / "calls" / "001-list-1.json").read_text())["usage"] == {
         "prompt": 2 * PROMPT, "cached": 400, "output": 160, "thoughts": 60}
 
 
@@ -1090,30 +1090,33 @@ def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkey
     reader = asking(cloud, monkeypatch, tmp_path / "runs" / "brf-test" / "r1", fake.in_two(listing()))
     held, model = [], cloud.model
     cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or model(body)
-    reader.ask(1, "krav", [], read.LIST)
+    reader.ask(1, "list-1", [], read.BATCH)
     assert held == pytest.approx(2 * [(PROMPT * PRICE["input"] + 131072 * PRICE["output"]) / 1e6])
     counts = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
     assert [(x["step"], x["status"], x["input"], x["cached"], x["answer"], x["thinking"]) for x in counts] == [
-        ("krav", 200, PROMPT - 200, 200, 50, 30)] * 2
+        ("list-1", 200, PROMPT - 200, 200, 50, 30)] * 2
     segment = serve.cost(PRICE, usage(50, cached=200, thinking=30))[1]
     assert kept(cloud)["spent_usd"] == pytest.approx(2 * segment) and kept(cloud)["held_usd"] == pytest.approx(0)
 
 
-@pytest.mark.parametrize(("model", "why"), [
-    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON"),
-    (listing(2 * json.dumps(LISTED)), "the answer is not JSON")], ids=["two segments", "one segment"])
-def test_an_answer_whose_text_is_not_json_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path, model,
-                                                                                why):
-    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reading stops with
-    the reason incomplete, says that the answer joined from two segments is not JSON, and keeps the joined text beside
-    the records. An answer of one segment that is not JSON says only that."""
+@pytest.mark.parametrize(("model", "why", "segments"), [
+    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON", 2),
+    (listing(2 * json.dumps(LISTED)), "the answer is not JSON", 1)], ids=["two segments", "one segment"])
+def test_an_answer_whose_text_is_not_json_twice_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path,
+                                                                                      model, why, segments):
+    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reader asks the
+    same request once more, through the AI gateway, which counts each segment of both. When that answer is not JSON
+    either, the reading stops with the reason incomplete, says that the answer joined from two segments is not JSON,
+    and keeps the joined text beside the records. An answer of one segment that is not JSON says only that."""
     run = tmp_path / "runs" / "brf-test" / "r1"
     with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, model).ask(1, "krav", [], read.LIST)
-    kept_at = run / "calls" / "01-krav.incomplete.json"
+        asking(cloud, monkeypatch, run, model).ask(1, "list-1", [], read.BATCH)
+    kept_at = run / "calls" / "001-list-1.incomplete.json"
     assert stopped.value.reason == "incomplete" and str(stopped.value) == (
-        f"krav: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
+        f"list-1: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == 2 * json.dumps(LISTED)
+    assert len(cloud.asked) == 2 * segments
+    assert len([n for n in cloud.docs if "/lines/" in n]) == 2 * segments
 
 
 def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_reading_as_cut(cloud, monkeypatch,
@@ -1124,10 +1127,10 @@ def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_readi
     run = tmp_path / "runs" / "brf-test" / "r1"
     with pytest.raises(read.Stop) as stopped:
         asking(cloud, monkeypatch, run, fake.in_two(listing(json.dumps(LISTED)[:-10], "MAX_TOKENS"))).ask(
-            1, "krav", [], read.LIST)
-    kept_at = run / "calls" / "01-krav.incomplete.json"
+            1, "list-1", [], read.BATCH)
+    kept_at = run / "calls" / "001-list-1.incomplete.json"
     assert stopped.value.reason == "cut" and str(stopped.value) == (
-        f"krav: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
+        f"list-1: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == json.dumps(LISTED)[:-10] and len(cloud.asked) == 2
 
 
@@ -1140,9 +1143,9 @@ def test_a_model_that_never_ends_its_answer_is_asked_no_more_once_the_answer_rea
     endless = (200, {"candidates": [{"content": {"parts": [{"text": "{"}]}, "finishReason": "CONTINUATION",
                                      "continuationToken": "again"}], "usageMetadata": usage(10_000, thinking=30_000)})
     with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "krav", [], read.LIST)
+        asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "list-1", [], read.BATCH)
     assert len(cloud.asked) == 4 and stopped.value.reason == "cut"
-    assert json.loads((run / "calls" / "01-krav.incomplete.json").read_text())["usage"]["output"] == 160_000
+    assert json.loads((run / "calls" / "001-list-1.incomplete.json").read_text())["usage"]["output"] == 160_000
 
 
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():

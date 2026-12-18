@@ -135,28 +135,37 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). Every request but the posts' carries the instructions, the result format `app/src/types/bundle.ts`
-   and the whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead
-   of the whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then
-   shown with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes
-   whole; one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name
-   its own model, thinking level and answer limit: the frame and the posts ask `gemini-4-hydrogen` at high thinking for
-   at most 65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
-   calculation exists: one obligation per entry, each with a quote and a kind from a fixed list (`arbete`, `material`,
-   `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`, `produktdata`,
-   `ritningsnot`). A second request, given the list, adds each contract term that is not yet a row of its own, also one
-   addressed to the main contractor, as `villkor`; a term the tender itself leaves open is a row that says so and quotes
-   the sentence that leaves it open, and so is a term that needs an amount, percentage or date the tender gives nowhere.
+3. Read (`read.py`). Every request but the list's and the posts' carries the instructions, the result format
+   `app/src/types/bundle.ts` and the whole tender, in that order and byte for byte the same. The reader can also give a
+   step chosen pages instead of the whole tender: the text of some pages and the PDFs of some pages, or no part of the
+   tender. A document is then shown with its chosen pages, and its header names them when they are not all. A PDF whose
+   every page is chosen goes whole; one of which only some are goes as a PDF of those pages, cut once and kept in
+   `cuts/`. A step can also name its own model, thinking level and answer limit, and its own instructions in place of
+   the shared ones: the frame and the posts ask `gemini-4-hydrogen` at high thinking for at most 65,536 tokens. The
+   list of what the tender asks comes first, before any calculation exists. Code cuts each document, in intake's
+   order, into near-equal runs of at most 7 pages (`LIST_PAGES`), as few as that allows: a document of 26 pages is
+   1–7, 8–14, 15–21 and 22–26, and the tender of 402 pages makes 142 requests. They are asked side by side, at most 32
+   at once (`LIST_AT_ONCE`), `list-1`, `list-2` ..., on `gemini-4-hydrogen` at thinking `minimal` for at most 24,576
+   tokens (`LIST`), each with the text of its pages, no file, and instructions of its own that name its pages and say
+   that others read the rest. Each answers one obligation per entry, each with a quote and a kind from a fixed list
+   (`arbete`, `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`,
+   `produktdata`, `ritningsnot`), the contract terms among them as `villkor`: a term its page leaves open is a row
+   that says so and quotes the sentence that leaves it open. It also says of each of its pages whether the page must
+   be seen as a picture to be read right; a page it leaves out must be. As each answer arrives, code removes each
+   quote that check finds on no page of its document and keeps the others as written; the record keeps the answer as
+   given, and `report.json` counts and lists each quote removed so. No request merges the rows: the list is every
+   request's rows in the requests' order, so one demand can be several rows, each with its own quotes. `listing`
+   gives the list and the pages to be seen as a picture, which no later step uses yet.
    Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as
    `{nr, sec, name, krav}` where `krav` names the entries the post takes, so the parallel section requests cannot both
-   write the same work. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
+   write the same work, and rows that state the same demand go in the same post. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
    table `shared` in `tables` of the figures more than one section uses or a post would otherwise guess, each with its
    level, sources and posts, and `pages`, the pages of each section and the pages every section gets. Then the posts of
-   each section in parallel, each post as the outline names it, with a quantity and a time per unit. A section's request
-   carries the frame, the entries its posts take, the text and the PDFs of its pages. Its pages are the frame's for it
-   and for every section, those its entries and the frame's tables quote, and the page each copy among them repeats. A
-   page the tender does not have is left out, and check drops `pages` from the result. Then two review requests in
-   parallel (flags; checklist and products),
+   each section in parallel, at most 16 at once, each post as the outline names it, with a quantity and a time per
+   unit. A section's request carries the frame, the entries its posts take, the text and the PDFs of its pages. Its
+   pages are the frame's for it and for every section, those its entries and the frame's tables quote, and the page
+   each copy among them repeats. A page the tender does not have is left out, and check drops `pages` from the result.
+   Then two review requests in parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
    itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
@@ -171,9 +180,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
    in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
    asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined
-   and their tokens summed. It asks no more once the segments reach the limit. An answer that ends with a finish reason
-   other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached
-   the limit stops it as `cut`.
+   and their tokens summed. It asks no more once the segments reach the limit. An answer that is not whole is kept in
+   `calls/<nnn>-<step>.incomplete.json`, and one kept there before is moved aside. One that ends with `STOP` but is not
+   JSON is asked once more, the same request, and the step's events say so with a `wait`: on the tender of 402 pages
+   one request of 14 wrote an invalid escape in a quote, and asked again it answered whole (18 Dec 2026). A second such
+   answer, or one that ends with another finish reason, stops the run; one that reached the limit stops it as `cut`.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9
@@ -202,8 +213,10 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
    and is kept as printed. A quote of a word broken over two lines of a PDF, which the page text writes with U+FFFE for
    the hyphen, is kept with the word joined. A ref that resolves nowhere is removed and listed in `report.json`. Its
-   item stays. A kept ref loses the `label` the model wrote on it, so the app names it by its document and page: on
-   the test tenders 391 of 1,665 such labels named the document by the reading's code, as "D4 s. 3". The project's
+   item stays. A quote of the list that resolves nowhere is already gone (Read), and `report.json` counts and lists it
+   too, its item the list request's step. A kept ref loses the `label` the model wrote on it, so the app names it by its
+   document and page: on the test tenders 391 of 1,665 such labels named the document by the reading's code, as
+   "D4 s. 3". The project's
    status is code's, "Under kalkyl": the tender holds no status, and every stored frame answer took one of the two the
    result format offered. Hours are
    `q * t`, and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its
@@ -244,7 +257,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
-| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in its answer by the answer's key, as `{"krav": 112}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`list-<n>`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in the answer it passes on by the answer's key, as `{"krav": 112, "sidor": 26}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `found` of `list-<n>` has `dropped`, how many quotes code removed from its answer; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |
@@ -257,10 +270,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `cuts/<doc>-<key>.pdf` | a PDF of the chosen pages of a tender PDF, `key` from the PDF's sha256 and the pages; made once, so a continued run names the same file |
-| `calls/<nn>-<step>.json` | one answer of the model: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
+| `calls/<nnn>-<step>.incomplete.json` | an answer that was not whole, as a record holds one: paid for, and not used |
+| `calls/<nnn>-<step>.json` | one answer of the model, `<nnn>` the step's number in three digits so the names sort in the order of the steps, also past 99: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped), `counts` (stated, counted, worked out, unknown) and, when a step was asked again after an answer that was not whole, `asked_again`: each such answer in `calls/`, its step, finish reason, seconds and tokens, which `tokens` does not count |
 
 ## Reasons
 
@@ -269,8 +283,8 @@ An app tells the estimator why in its own words from `reason`, never from the En
 | Where | `reason` |
 | --- | --- |
 | an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open, or as a file of a zip it does not unpack) |
-| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
-| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason or is no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
+| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error, or the model's answer ended with `STOP` and is not JSON), `no-answer` (it did not answer) |
+| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason, or was no JSON when asked twice), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags), `missing` (a PDF is no longer at the path `intake.json` holds) |
 
 A run that `failed` stopped on an error in the code and has no `reason`.
@@ -278,5 +292,5 @@ A run that `failed` stopped on an error in the code and has no `reason`.
 ## Context caching
 
 Gemini 4 models do not support explicit context caches. The API answers
-`Explicit caching is not supported for models/gemini-4-neon.` The shared part of every request comes first and is
-identical, so implicit caching can serve it. Each call record shows `usage.cached`.
+`Explicit caching is not supported for models/gemini-4-neon.` The shared part of every request but the list's comes
+first and is identical, so implicit caching can serve it. Each call record shows `usage.cached`.

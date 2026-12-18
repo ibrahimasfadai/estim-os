@@ -82,6 +82,7 @@ NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DA
          "GITHUB_REPO", "GITHUB_TOKEN", "FILES_BUCKET")
 
 Reply = tuple[int, dict[str, str], bytes]
+Snapshot = tuple[dict, dict]            # period fields and Firestore precondition
 
 
 def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
@@ -104,6 +105,19 @@ def price(rows: list[dict], model: str, today: str, location: str = "eu") -> dic
     return p | p.get("global", {}) if location == "global" else p
 
 
+def reservation(p: dict, prompt: int, maximum: int) -> float:
+    """Most one invocation can cost. For Gemini 4 every output token displaces at most one input token.
+    Output costs more, so fill the non-streamed segment first, then the rest of the window with uncached input.
+    A smaller prompt bound is used only for the first ordinary text call. Other models have separate limits."""
+    rate = p.get("cache_write", p["input"])
+    if segment := SEGMENT.get(p["model"]):
+        maximum = min(maximum, segment)
+        prompt = min(prompt, CONTEXT - maximum)
+    if p["cached_input"] > rate or (maximum and rate > p["output"]):
+        raise ValueError("Price order no longer supports the reservation bound")
+    return round((prompt * rate + maximum * p["output"]) * (UNITS // 1_000_000)) / UNITS
+
+
 def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:
     """Tokens by kind and their cost in USD: input and cached input each at its own price, the answer and the thinking
     at the output price."""
@@ -112,6 +126,19 @@ def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:
     rate = p.get("cache_write", p["input"])  # upper bound where the bill doesn't distinguish cache writes
     usd = ((prompt - cached) * rate + cached * p["cached_input"] + (answer + thinking) * p["output"]) / 1e6
     return {"input": prompt - cached, "cached": cached, "answer": answer, "thinking": thinking}, usd
+
+
+def balance(fields: dict, held: float, spent: float) -> dict:
+    """The two USD fields after one reservation or settlement. Allow previous double cancellation roundoff."""
+    remaining = fields["held_usd"] + held
+    if remaining < -1e-9:
+        raise StoreError("Period no longer covers its reservation")
+    amounts: dict = {"held_usd": max(0.0, remaining), "spent_usd": fields["spent_usd"] + spent}
+    # A reset to a numeric zero looks valid even to Firestore. Keep a check on the total across other
+    # settlements. Install it after any pre-upgrade handlers, which cannot maintain it, have released their holds.
+    if "booked_units" in fields or fields["held_usd"] < 1 / UNITS or remaining < 1 / UNITS:
+        amounts["booked_units"] = round((amounts["spent_usd"] + amounts["held_usd"]) * UNITS)
+    return amounts
 
 
 def encode(v) -> dict:
@@ -180,22 +207,31 @@ class Store:
             raise StoreError("Invalid pilot counts")
         return doc["spent"], doc["held"], unchanged
 
-    def still_open(self, unchanged: dict, pilot: bool) -> dict:
+    def still_open(self, unchanged: dict, pilot: bool, day: str, month: str) -> dict:
         """A masked write with the version we read. Firestore rejects the whole hold if the owner paused first."""
-        fields = {"paused": False}
+        fields = {"paused": False, "day": day, "month": month}
         if pilot:
             fields["pilot_started"] = True
         return self.write(CONTROL, fields) | {"updateMask": {"fieldPaths": list(fields)}, "currentDocument": unchanged}
 
-    def period(self, doc: str) -> tuple[dict, dict]:
-        """Earlier versions and a newly raised day can lack USD fields. Reject damaged amounts that add room."""
+    def period(self, doc: str, minimum: float | None = None) -> tuple[dict, dict]:
+        """A new day, an owner raise and older counters can lack USD fields. A guarded period needs all three.
+        No other settlement can reduce the dollars already spent when we reserved."""
         fields, version = self.snapshot(doc)
         spent, held = fields.get("spent_usd", 0), fields.get("held_usd", 0)
         # Older USD counters use doubles. Allow cancellation roundoff, never add it to available funds.
         if (not number(spent) or spent < 0 or not number(held) or held < -1e-9
+                or (minimum is not None and (not {"spent_usd", "held_usd", "booked_units"} <= fields.keys()
+                                             or spent < minimum))
+                or ("booked_units" in fields and (type(fields["booked_units"]) is not int
+                                                   or fields["booked_units"] != round((spent + held) * UNITS)))
                 or not isinstance(fields.get("raised", False), bool)):
             raise StoreError("Invalid day or month counts")
-        return fields | {"held_usd": max(0, held)}, version
+        return fields | {"spent_usd": spent, "held_usd": max(0, held)}, version
+
+    def replace(self, doc: str, amounts: dict, version: dict) -> dict:
+        """Set validated balances together, preserving raised and legacy fields. Never increment missing data."""
+        return self.write(doc, amounts) | {"updateMask": {"fieldPaths": list(amounts)}, "currentDocument": version}
 
     def bump(self, doc: str, amounts: dict[str, float], unchanged: dict | None = None) -> dict:
         """A write that adds each amount to its field, creating what is missing; with `unchanged` from snapshot, it
@@ -210,13 +246,11 @@ class Store:
         return {"delete": f"{self.root}/{doc}", "currentDocument": {"exists": True}}
 
     def commit(self, writes: list[dict]) -> list[dict] | None:
-        """Applies the writes together or not at all. Each write's fields after its increments, or None when a
+        """Applies the writes together or not at all. The WriteResults, including each updateTime, or None when a
         precondition failed: another commit changed what this one holds on."""
         status, data = self.call("POST", ":commit", {"writes": writes})
         if status == 200:
-            return [dict(zip([t["fieldPath"] for t in w.get("updateTransforms", [])],
-                             map(decode, r.get("transformResults", [])), strict=True))
-                    for w, r in zip(writes, data["writeResults"], strict=True)]
+            return data["writeResults"]
         if isinstance(data, dict) and (data.get("error") or {}).get("status") in CONFLICT:
             return None
         raise StoreError(f"Firestore answered {status}: {data}")
@@ -383,6 +417,49 @@ def text(status: int, says: str, **headers: str) -> Reply:
 
 def json_reply(value: dict) -> Reply:
     return 200, {"Content-Type": "application/json", "Cache-Control": "no-store"}, json.dumps(value).encode()
+
+
+def invalid_success(usage: dict | None = None) -> Reply:
+    """A provider 200 the pilot reader must not retry as a network error. Never echo the provider reply."""
+    data: dict = {"error": "invalid"}
+    if usage is not None:
+        prompt = usage["promptTokenCount"]
+        data["usage"] = {"prompt": prompt, "cached": usage.get("cachedContentTokenCount", 0),
+                         "output": usage["totalTokenCount"] - prompt, "thoughts": usage.get("thoughtsTokenCount", 0)}
+    _, headers, body = json_reply(data)
+    return 502, headers | {"X-AI-Gateway": "invalid"}, body
+
+
+def generation_segment(data: dict, req: dict) -> bool:
+    """Validate the envelope and complete JSON. The reader joins segments and checks the full answer schema."""
+    candidates = data.get("candidates")
+    if not isinstance(candidates, list) or len(candidates) != 1 or not isinstance(candidates[0], dict):
+        return False
+    c = candidates[0]
+    finish, token = c.get("finishReason"), c.get("continuationToken")
+    if finish == "CONTINUATION" and not (isinstance(token, str) and token):
+        return False
+    if finish not in ("STOP", "CONTINUATION", "MAX_TOKENS"):
+        return False
+    content = c.get("content", {})
+    parts = content.get("parts", []) if isinstance(content, dict) else None
+    if not isinstance(parts, list) or not all(isinstance(p, dict) and isinstance(p.get("text", ""), str)
+                                              and type(p.get("thought", False)) is bool for p in parts):
+        return False
+    if finish != "STOP":
+        return True
+    answer = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    if "continuationToken" in req:
+        return True  # this text is only the end of the JSON value
+    gen = req["generationConfig"]
+    if gen.get("responseMimeType") == "application/json":
+        try:
+            obj = json.loads(answer, object_pairs_hook=unique)
+        except (ValueError, RecursionError):
+            return False
+        if "responseSchema" in gen and not isinstance(obj, dict):
+            return False
+    return bool(answer.strip())
 
 
 def text_request(model: str, req: Any) -> dict:
@@ -592,9 +669,11 @@ class Gateway:
                     self.refused_by_google(self.periods(now)[0], line["at"], status)
                     return status, {"Content-Type": kind}, got
                 try:
-                    prompt = json.loads(got, object_pairs_hook=unique)["totalTokens"]
+                    counted = json.loads(got, object_pairs_hook=unique)
+                    prompt = counted["totalTokens"]
                     if type(prompt) is not int or not 0 < prompt <= CONTEXT:
                         raise ValueError
+                    breakdown(counted, "promptTokensDetails", prompt)
                 except (ValueError, KeyError, TypeError, RecursionError):
                     return text(502, "Vertex AI gave no usable prompt count.")
             if model in SEGMENT and ("experiment" in line or "responseSchema" in gen
@@ -620,11 +699,12 @@ class Gateway:
             if p is None:
                 return text(400, "The AI gateway has no current price for this model.")
             line = line | {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "price_date": p["starts_on"]}
-            worst = (prompt * p.get("cache_write", p["input"]) + gen.get("maxOutputTokens", 0) * p["output"]) / 1e6
+            worst = reservation(p, prompt, gen.get("maxOutputTokens", 0))
             control, version = self.store.snapshot(CONTROL)
             if control.get("paused", False) is not False:
                 return self.refuse("paused", line)
-            (d, d_at), (m, m_at) = self.store.period(day), self.store.period(month)
+            d, d_at = self.store.period(day, 0 if control.get("day") == day else None)
+            m, m_at = self.store.period(month, 0 if control.get("month") == month else None)
             raised, before = bool(d.get("raised")), self.before(now, m)
             pilot = self.store.pilot() if "experiment" in line else None
             if self.periods(self.clock()) != (day, month):
@@ -636,10 +716,17 @@ class Gateway:
                 self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
                 return self.refuse(over, line)
             busy = any(spent[k] + c["held_usd"] + worst > limit[k] for k, c in counts.items())
-            writes = [self.store.bump(day, {"held_usd": worst}, d_at),
-                      self.store.bump(month, {"held_usd": worst}, m_at),
-                      self.store.write(f"holds/{name}", line | {"usd": worst, "day": day, "month": month}),
-                      self.store.still_open(version, pilot is not None)]
+            balances = {day: balance(d, worst, 0.0), month: balance(m, worst, 0.0)}
+            hold = line | {"usd": worst, "day": day, "month": month}
+            if "booked_units" in balances[day]:
+                hold["day_floor"] = d["spent_usd"]
+            if "booked_units" in balances[month]:
+                hold["month_floor"] = m["spent_usd"]
+            writes = [self.store.replace(day, balances[day], d_at),
+                      self.store.replace(month, balances[month], m_at),
+                      self.store.write(f"holds/{name}", hold),
+                      self.store.still_open(version, pilot is not None, day if "day_floor" in hold else "",
+                                            month if "month_floor" in hold else "")]
             if pilot is not None:
                 paid, held, unchanged = pilot
                 units = round(worst * UNITS)
@@ -651,19 +738,21 @@ class Gateway:
             if busy:
                 return text(429, BUSY, **{"Retry-After": str(WAIT)})
             headers = self.vertex_headers()
-            if self.periods(self.clock()) != (day, month) or self.store.commit(writes) is None:
+            if self.periods(self.clock()) != (day, month) or (done := self.store.commit(writes)) is None:
                 continue
+            snapshots: dict[str, Snapshot] = {doc: (balances[doc], {"updateTime": result["updateTime"]})
+                                               for doc, result in zip((day, month), done[:2], strict=True)}
             if self.periods(self.clock()) == (day, month):
                 break
             # The commit crossed Stockholm midnight. No paid request left the gateway. Give back all three
             # holds together, then obtain a fresh price and reservation before sending.
-            if self.finish(name, day, month, worst, 0.0, line, record=False) is None:
+            if self.finish(name, hold, 0.0, snapshots) is None:
                 raise StoreError("Cannot release a reservation at midnight")
         else:
             return text(429, BUSY, **{"Retry-After": str(WAIT)})
         reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line)
         status = reply[0]
-        self.settle(name, day, month, worst, usd, line | tokens | {"status": status, "usd": usd}, before["day"])
+        self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
         self.refused_by_google(day, line["at"], status)
         return reply
 
@@ -688,7 +777,7 @@ class Gateway:
         if status != 200:
             return text(502, "Unexpected response from Vertex AI."), {"unknown": True}, worst
         legacy = model not in INPUT_LIMIT and not pilot and "responseSchema" not in gen
-        invalid = text(502, "Vertex AI returned no usable usage.")
+        invalid = invalid_success() if pilot else text(502, "Vertex AI returned no usable usage.")
         try:
             data = json.loads(got, object_pairs_hook=unique)
         except (ValueError, RecursionError):
@@ -696,6 +785,9 @@ class Gateway:
         feedback = data.get("promptFeedback") if isinstance(data, dict) else None
         blocked = ((model == DECISION and isinstance(data, dict) and bool(data.get("prompt_feedback")))
                    or (model not in INPUT_LIMIT and isinstance(feedback, dict) and bool(feedback.get("blockReason"))))
+        if pilot and model not in INPUT_LIMIT and isinstance(data, dict) and isinstance(data.get("candidates"), list):
+            blocked |= any(isinstance(c, dict) and c.get("finishReason") in (
+                "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY") for c in data["candidates"])
         if blocked:
             reply = text(422, "Vertex AI blocked the request.")
         try:
@@ -706,11 +798,16 @@ class Gateway:
             return (reply if blocked or legacy else invalid), {"unknown": True}, worst
         if "cache_write" in p:
             tokens["cache_bound"] = True
+        if round(usd * UNITS) > round(worst * UNITS):
+            # Only a plain, first, non-pilot prompt relies on countTokens. Keep a higher valid bill in full.
+            tokens["over_hold"] = True
         if model in INPUT_LIMIT and not blocked:
             try:
                 reply = text_answer(model, req, data, usage["promptTokenCount"])
             except (ValueError, TypeError, KeyError):
-                reply = text(502, "Vertex AI returned an invalid answer.")
+                reply = invalid_success(usage) if pilot else text(502, "Vertex AI returned an invalid answer.")
+        elif pilot and not blocked and not generation_segment(data, req):
+            reply = invalid_success(usage)
         return reply, tokens, usd
 
     def refused_by_google(self, day: str, at: str, status: int) -> None:
@@ -747,39 +844,53 @@ class Gateway:
         self.bucket.join(sha, pieces)
         return text(201, f"The AI gateway has the file {sha}.")
 
-    def finish(self, name: str, day: str, month: str, worst: float, usd: float, line: dict,
-               record: bool = True) -> float | None:
-        """Replace a hold once, including on expiry. Never recreate a damaged or missing pilot at settlement."""
-        amounts = {"held_usd": -worst, "spent_usd": usd}
-        writes = [self.store.remove(f"holds/{name}"), self.store.bump(day, amounts), self.store.bump(month, amounts)]
-        if record:
-            writes.append(self.store.write(f"lines/{name}", line))
-        if line.get("experiment") != EXPERIMENT:
-            done = self.store.commit(writes)
-            return done[1]["spent_usd"] if done else None
-        units = round(worst * UNITS)
+    def finish(self, name: str, hold: dict, usd: float, snapshots: dict[str, Snapshot] | None,
+               line: dict | None = None) -> float | None:
+        """Replace one reservation or cancel it before dispatch. A conflict retries only the bookkeeping.
+        The commit that reserved the periods supplies their first versions. On a conflict or expiry read both
+        again and check that neither spent balance decreased and both still cover the hold."""
+        day, month, worst = hold["day"], hold["month"], hold["usd"]
+        if not number(worst) or worst <= 0 or not number(usd) or usd < 0:
+            raise StoreError("Invalid reservation amount")
         for _ in range(RACES):
-            _, held, version = self.store.pilot()
-            if held < units:
-                return None
-            debit = self.store.bump(PILOT, {"held": -units, "spent": round(usd * UNITS)}, version)
-            if done := self.store.commit([*writes, debit]):
-                return done[1]["spent_usd"]
+            if snapshots is None:
+                snapshots = {day: self.store.period(day, hold.get("day_floor")),
+                             month: self.store.period(month, hold.get("month_floor"))}
+            writes = [self.store.remove(f"holds/{name}")]
+            for doc in (day, month):
+                fields, version = snapshots[doc]
+                writes.append(self.store.replace(doc, balance(fields, -worst, usd), version))
+            if line is not None:
+                writes.append(self.store.write(f"lines/{name}", line))
+            if hold.get("experiment") == EXPERIMENT:
+                _, held, version = self.store.pilot()
+                units = round(worst * UNITS)
+                if held < units or round(usd * UNITS) > units:
+                    return None
+                writes.append(self.store.bump(PILOT, {"held": -units, "spent": round(usd * UNITS)}, version))
+            if self.store.commit(writes):
+                return snapshots[day][0]["spent_usd"] + usd
             if not self.store.read(f"holds/{name}"):
                 return None
+            snapshots = None
         return None
 
-    def settle(self, name: str, day: str, month: str, worst: float, usd: float, line: dict,
+    def settle(self, name: str, hold: dict, line: dict, snapshots: dict[str, Snapshot] | None = None,
                prior: float | None = None) -> None:
         """Lapse and ordinary receipts use the same warning threshold. A failed settlement keeps its hold."""
         try:
-            spent = self.finish(name, day, month, worst, usd, line)
+            if "kr" in hold and "usd" not in hold:
+                # A pre-dollar hold never reserved USD. Its lapse cannot write either USD balance.
+                self.store.commit([self.store.remove(f"holds/{name}"), self.store.write(f"lines/{name}", line)])
+                return
+            spent = self.finish(name, hold, line["usd"], snapshots, line)
             if spent is not None:
-                if usd > 0:
-                    self.warn(day, month, spent, line["at"], prior)
+                if line["usd"] > 0:
+                    self.warn(hold["day"], hold["month"], spent, line["at"], prior)
                 return
             why = "its hold had lapsed, or Firestore refused the commit"
-        except (StoreError, OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError) as e:
+        except Exception as e:
+            # Even a malformed Firestore response after dispatch must not trigger a retry of the paid operation.
             why = type(e).__name__
         print(f"a request's real cost was not counted, its worst case is: {why}", file=sys.stderr, flush=True)
 
@@ -801,9 +912,8 @@ class Gateway:
         worst case in dollars, and its line then counts as before() counts it."""
         start = (now - timedelta(seconds=LAPSE)).astimezone(UTC).isoformat(timespec="seconds")
         for name, hold in self.store.query("holds", "LESS_THAN_OR_EQUAL", start):
-            line = {k: v for k, v in hold.items() if k not in ("day", "month")} | {"status": 0, "lapsed": True}
-            worst = hold.get("usd", 0.0)
-            self.settle(name, hold["day"], hold["month"], worst, worst, line)
+            line = {k: v for k, v in hold.items() if k not in ("day", "month", "day_floor", "month_floor")}
+            self.settle(name, hold, line | {"status": 0, "lapsed": True})
 
     def before(self, now: datetime, month: dict) -> dict[str, float]:
         """What the code before this one, which counted in kronor until December 2026, counted today and this month, in

@@ -666,7 +666,7 @@ def test_no_other_answer_of_google_tells_the_phone_of_its_account(cloud):
 
 
 def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud):
-    """The hold counts the request's own maxOutputTokens, from 1 up to the most the reader names."""
+    """The first invocation counts the smaller of maxOutputTokens and the model's segment limit."""
     seen = []
     answer = cloud.model
     cloud.model = lambda body: seen.append(kept(cloud)["held_usd"]) or answer(body)
@@ -674,7 +674,7 @@ def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud)
     for n in (1, 3 * MOST, serve.MAX_OUT):
         assert ask(d, body=BODY | {"generationConfig": {"maxOutputTokens": n}})[0] == 200
     assert seen == pytest.approx([(PROMPT * PRICE["input"] + n * PRICE["output"]) / 1e6
-                                  for n in (1, 3 * MOST, serve.MAX_OUT)])
+                                  for n in (1, 3 * MOST, 65536)])
 
 
 def test_no_answer_from_google_keeps_the_hold_counted(cloud):
@@ -952,7 +952,7 @@ def test_a_file_holds_the_input_window_then_counts_what_the_model_reads(monkeypa
     assert ask(d, body=naming(files))[0] == 200
     [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
     tokens, usd = serve.cost(PRICE, answer(inside)[1]["usageMetadata"])
-    assert held == [pytest.approx((serve.CONTEXT * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
+    assert held == [pytest.approx(((serve.CONTEXT - MOST) * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
     assert kept(c)["spent_usd"] == pytest.approx(usd) and tokens["input"] > 3000 * 4 // 3 // 4
     assert {k: line[k] for k in tokens} == tokens
 
@@ -1088,8 +1088,8 @@ def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkey
     held, model = [], cloud.model
     cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or model(body)
     reader.ask(1, "krav", [], read.LIST)
-    assert held == pytest.approx([(n * PRICE["input"] + 131072 * PRICE["output"]) / 1e6
-                                  for n in (PROMPT, serve.CONTEXT)])
+    assert held == pytest.approx([(n * PRICE["input"] + 65536 * PRICE["output"]) / 1e6
+                                  for n in (PROMPT, serve.CONTEXT - 65536)])
     counts = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
     assert [(x["step"], x["status"], x["input"], x["cached"], x["answer"], x["thinking"]) for x in counts] == [
         ("krav", 200, PROMPT - 200, 200, 50, 65536 - 50),
@@ -1419,7 +1419,7 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
     rate = serve.price(json.loads((serve.HERE / "model_prices.json").read_text())["prices"], MODEL,
                        datetime.now(serve.ZONE).date().isoformat())
     assert rate
-    limit = (serve.CONTEXT * rate.get("cache_write", rate["input"]) + MOST * rate["output"]) * 1.2 / 1e6
+    limit = ((serve.CONTEXT - MOST) * rate.get("cache_write", rate["input"]) + MOST * rate["output"]) * 1.2 / 1e6
     a, b = b"%PDF-1.4 first half " * 50, b"second half %%EOF" * 50
     whole = sha(a + b)
     caller = {"Authorization": "Bearer caller-token"}

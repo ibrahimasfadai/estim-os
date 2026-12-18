@@ -48,12 +48,14 @@ longer than the route takes: 4 MiB on this route, over ten times the largest req
    (see The files), it answers HTTP 409 with the header `X-AI-Gateway: missing` and a text that names each it lacks;
    it asks nothing and counts nothing. Otherwise it puts each in as `{"fileData": {"mimeType", "fileUri":
    "gs://<bucket>/<sha256>"}}`, the form Vertex AI's generateContent and countTokens take for a file in Cloud Storage.
-4. A first, text-only request without a schema or experiment reserves the countTokens prompt at the input price
-   plus `maxOutputTokens` at the output price, including thinking.
-   [Google estimates the count for pictures](https://docs.cloud.google.com/gemini/platform/models/capabilities/get-token-count).
-   A continuation's prompt can also grow by an entire segment. For files, continuations, schemas and all pilot
-   requests the gateway reserves the full 1,048,576-token input window plus the requested output. Older callers
-   with files may therefore have to wait for other requests to finish or stop earlier near the daily limit.
+4. The gateway holds the most one invocation can cost, including thinking. For Gemini 4 the prompt, output
+   and thinking share 1,048,576 tokens. Let `n` be the smaller of `maxOutputTokens` and the non-streamed
+   segment limit, 65,536 on [Neon](https://docs.cloud.google.com/gemini/platform/models/gemini/4-neon)
+   and Hydrogen or 32,768 on Carbon. Each output token displaces at most one input token and costs more.
+   The maximum therefore charges `n` output tokens and up to `1,048,576 − n` input tokens at the highest
+   applicable input rate. Flash retains its separate input and output limits.
+   Files, continuations, schemas and every pilot call use the full applicable input bound. In particular,
+   each continuation can include prior output in its prompt and gets a new reservation.
    Gemini 4 pilot, schema and long requests use
    [v1beta1 support for continuations](https://docs.cloud.google.com/gemini/platform/models/gemini/4-hydrogen)
    from the first segment. Each segment has its own reservation and bill.
@@ -71,6 +73,13 @@ reaches the caller as Google gave it, without the header, and the reader tries i
 at most in all, and no notice is sent.
 
 The day and the month are Stockholm's. Today's limit resets at midnight by itself.
+
+Ordinary text-only first requests without a schema still use [countTokens](https://docs.cloud.google.com/gemini/platform/models/capabilities/get-token-count)
+to narrow the input bound. A missing, invalid or contradictory count stops the call before dispatch.
+Google explicitly describes media counts as estimates. For plain text, the gateway assumes the count covers
+the submitted text. A higher actual bill would be charged in full and marked `over_hold` and could exceed
+the day or month near its limit. There is no documented margin to add to that count. The pilot never uses
+this assumption.
 
 ## Questions, embeddings and the reading pilot
 
@@ -101,6 +110,16 @@ on Hydrogen and Neon cost 1.25 times standard input. The gateway does not accept
 It reserves that higher rate and counts uncached input at that rate as an upper bound, since this receipt
 does not separate writes from other uncached input. Such lines carry `cache_bound`. Cache hits keep their own rate.
 
+For a 131,072-token request with files, the EU maximum per invocation is as follows. Four long Hydrogen
+requests can reserve $8.650752 together in December. With the January cache-write rates, the fourth must wait
+or stop if the other three used their full reservations.
+
+| Model | Input tokens at the maximum | Output including thinking | 18 December 2026 | 12 January 2027 |
+| --- | ---: | ---: | ---: | ---: |
+| Gemini 4 Neon | 983,040 | 65,536 | $4.325376 | $5.136384 |
+| Gemini 4 Hydrogen | 983,040 | 65,536 | $2.162688 | $2.568192 |
+| Gemini 4 Carbon | 1,015,808 | 32,768 | $5.1904512 | $5.1904512 |
+
 Send `X-Experiment: reading-200-v1` on every pilot request, including capability checks, retries and continuations.
 All runs and all three operations then share one $10 limit in addition to the day and month. Requests without that
 header use only the ordinary limits. Any other experiment ID is rejected. With caller authentication,
@@ -112,8 +131,16 @@ Each known bill counts even if the answer is unusable. The prompt, answer and th
 Gemini 4 receipts must also fit the model's segment limit and the shared input and output window.
 Visible answer text requires answer tokens. Missing or inconsistent receipts, unexpected response statuses and
 lost connections spend the reservation and mark the line `unknown`. A successful legacy generation response
-without a usable bill still goes to its caller. The pilot and schema routes return HTTP 502 for unusable bills,
-except for a blocked decision, which stays HTTP 422.
+without a usable bill still goes to its caller. A safety block returns HTTP 422 and stops the reader.
+
+When a provider HTTP 200 has an invalid reply or receipt, pilot requests receive HTTP 502 with
+`X-AI-Gateway: invalid`. The JSON contains no provider text. For example, a bad answer with 100 prompt tokens
+including 75 cached, 5 answer tokens and 17 thinking tokens returns
+`{"error":"invalid","usage":{"prompt":100,"cached":75,"output":22,"thoughts":17}}`.
+With no trustworthy receipt the whole response body is `{"error":"invalid"}`. Record the invalid attempt and
+its known usage. Retry at most once as an invalid answer, and stop if usage is unknown. A connection failure
+or an actual provider HTTP 5xx never carries this header. The gateway checks generation segments and complete
+single-call JSON. The reader joins partial segments and validates the result against the full schema.
 
 [Provider errors](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/api-errors)
 such as HTTP 429 or 503 release the reservation. [Google can bill Gemini 4 completions over 32K tokens on timeout](https://cloud.google.com/model-garden/pricing).
@@ -156,10 +183,10 @@ Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway` or `ai-gateway-
 
 | Document | Fields |
 | --- | --- |
-| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent_usd`, `held_usd` (worst cases under way), and for a day `raised` |
+| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent_usd`, `held_usd`, their sum in `booked_units`, and for a day `raised` |
 | `experiments/reading-200-v1` | `spent` and `held` as integers, 10 billion units per USD to cover every price exactly |
-| `holds/<id>` | one per request under way: its line, its worst case `usd`, its day and its month |
-| `gateway/control` | `paused`, and `pilot_started` from the first pilot reservation |
+| `holds/<id>` | one per request under way with its line, maximum `usd`, day and month and their prior `day_floor` and `month_floor` spend |
+| `gateway/control` | `paused`, most recently guarded `day` and `month`, and `pilot_started` from the first pilot reservation |
 | `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost `usd`, `refused`, `lapsed` |
 | `notices/<key>` | that the phone was told this level today or this month, or that Google refused today |
 
@@ -176,8 +203,17 @@ emulator, with room for four, held four and were told to wait twelve; with room 
 at most 28 tries of one. A request told to wait or refused writes no count, so a failed write cannot leave room held for
 it.
 
-The real cost replaces a hold in one commit that also deletes the hold, and that commit holds only while the hold is
-there. Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout=1800`), so a hold that old has no
+Settlement uses the day and month versions returned by the reservation commit. One conditional commit replaces
+both USD balances, updates any pilot, records the receipt and deletes the hold while it still exists.
+[Firestore increments can recreate missing or nonnumeric fields](https://firebase.google.com/docs/firestore/reference/rest/v1/Write).
+The gateway writes both period amounts under version checks instead. A conflict retries only the bookkeeping.
+On a retry or expiry, both periods must still cover the hold and their spend cannot have fallen below the
+amounts at admission. The gateway checks `booked_units` against the sum of the two USD fields so a numeric
+reset after a concurrent settlement also stops spending. Each dollar is 10 billion units. Old USD periods
+without this check acquire it once their earlier holds clear. Avoid mixing older writers into a guarded period.
+If the store fails after dispatch, the gateway preserves the provider reply. An unsettled hold remains reserved.
+
+Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout=1800`), so a hold that old has no
 request left: its handler stopped between the hold and the count, as when the caller went away and the instance was
 stopped. Each request first lapses such holds: it counts each as spent at its worst case, since its request may have
 reached Vertex AI, and writes its line with `lapsed`, so the count is never under the bill and a day can be set against

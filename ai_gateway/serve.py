@@ -129,16 +129,17 @@ def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:
 
 
 def balance(fields: dict, held: float, spent: float) -> dict:
-    """The two USD fields after one reservation or settlement. Allow previous double cancellation roundoff."""
-    remaining = fields["held_usd"] + held
-    if remaining < -1e-9:
+    """Keep the original writers' USD fields. Checkpoint spend and reservations separately in exact units."""
+    remaining = round(fields["held_usd"] * UNITS) + round(held * UNITS)
+    if remaining < 0:
         raise StoreError("Period no longer covers its reservation")
-    amounts: dict = {"held_usd": max(0.0, remaining), "spent_usd": fields["spent_usd"] + spent}
-    # A reset to a numeric zero looks valid even to Firestore. Keep a check on the total across other
-    # settlements. Install it after any pre-upgrade handlers, which cannot maintain it, have released their holds.
-    if "booked_units" in fields or fields["held_usd"] < 1 / UNITS or remaining < 1 / UNITS:
-        amounts["booked_units"] = round((amounts["spent_usd"] + amounts["held_usd"]) * UNITS)
-    return amounts
+    paid = round(fields["spent_usd"] * UNITS) + round(spent * UNITS)
+    return {"held_usd": remaining / UNITS, "spent_usd": paid / UNITS,
+            "spent_floor_units": paid, "booked_units": paid + remaining}
+
+
+def pilot_guard(spent: int, held: int) -> dict:
+    return {"pilot_started": True, "pilot_spent": spent, "pilot_held": held}
 
 
 def encode(v) -> dict:
@@ -194,40 +195,66 @@ class Store:
     def write(self, doc: str, fields: dict) -> dict:
         return {"update": {"name": f"{self.root}/{doc}", "fields": {k: encode(v) for k, v in fields.items()}}}
 
-    def pilot(self) -> tuple[int, int, dict]:
-        """Only a pilot that has never reserved can start at zero. A missing counter cannot reset it."""
-        doc, unchanged = self.snapshot(PILOT)
-        if unchanged == {"exists": False}:
-            if not self.read(CONTROL).get("pilot_started"):
-                return 0, 0, unchanged
-            # A concurrent first hold could have created the counter between these two reads.
+    def pilot(self, gate: Snapshot | None = None) -> tuple[int, int, dict, dict]:
+        """Validate both balances against the independent copy in control. A commit between the two
+        reads can look like damage. Each write requires both versions to still hold."""
+        control, version = gate or self.snapshot(CONTROL)
+        for _ in range(RACES):
             doc, unchanged = self.snapshot(PILOT)
-        if (doc.keys() != {"spent", "held"} or not all(type(n) is int and n >= 0 for n in doc.values())
-                or doc["spent"] + doc["held"] > LIMIT * UNITS):
-            raise StoreError("Invalid pilot counts")
-        return doc["spent"], doc["held"], unchanged
+            mirrored = "pilot_spent" in control or "pilot_held" in control
+            if unchanged == {"exists": False} and not mirrored and "pilot_started" not in control:
+                return 0, 0, unchanged, version
+            if (doc.keys() != {"spent", "held"} or not all(type(n) is int and n >= 0 for n in doc.values())
+                    or doc["spent"] + doc["held"] > LIMIT * UNITS):
+                raise StoreError("Invalid pilot counts")
+            spent, held = doc["spent"], doc["held"]
+            if not mirrored or (control.get("pilot_started") is True
+                                and type(control.get("pilot_spent")) is int and control["pilot_spent"] == spent
+                                and type(control.get("pilot_held")) is int and control["pilot_held"] == held):
+                return spent, held, unchanged, version
+            control, current = self.snapshot(CONTROL)
+            if current == version:
+                raise StoreError("Inconsistent pilot counts")
+            version = current
+        raise StoreError("Pilot counts changed repeatedly")
 
-    def still_open(self, unchanged: dict, pilot: bool, day: str, month: str) -> dict:
-        """A masked write with the version we read. Firestore rejects the whole hold if the owner paused first."""
-        fields = {"paused": False, "day": day, "month": month}
-        if pilot:
-            fields["pilot_started"] = True
-        return self.write(CONTROL, fields) | {"updateMask": {"fieldPaths": list(fields)}, "currentDocument": unchanged}
+    def outstanding(self, doc: str) -> int:
+        """Check the live USD holds only when an older writer changed the reserved balance."""
+        active = 0
+        for _, hold in self.query("holds", "GREATER_THAN_OR_EQUAL", ""):
+            if doc not in (hold.get("day"), hold.get("month")) or ("kr" in hold and "usd" not in hold):
+                continue
+            if not number(hold.get("usd")) or hold["usd"] <= 0:
+                raise StoreError("Invalid outstanding reservation")
+            active += round(hold["usd"] * UNITS)
+        return active
 
-    def period(self, doc: str, minimum: float | None = None) -> tuple[dict, dict]:
-        """A new day, an owner raise and older counters can lack USD fields. A guarded period needs all three.
-        No other settlement can reduce the dollars already spent when we reserved."""
-        fields, version = self.snapshot(doc)
-        spent, held = fields.get("spent_usd", 0), fields.get("held_usd", 0)
-        # Older USD counters use doubles. Allow cancellation roundoff, never add it to available funds.
-        if (not number(spent) or spent < 0 or not number(held) or held < -1e-9
-                or (minimum is not None and (not {"spent_usd", "held_usd", "booked_units"} <= fields.keys()
-                                             or spent < minimum))
-                or ("booked_units" in fields and (type(fields["booked_units"]) is not int
-                                                   or fields["booked_units"] != round((spent + held) * UNITS)))
-                or not isinstance(fields.get("raised", False), bool)):
-            raise StoreError("Invalid day or month counts")
-        return fields | {"spent_usd": spent, "held_usd": max(0, held)}, version
+    def period(self, doc: str, minimum: float | None = None) -> Snapshot:
+        """Older writers increment USD but never lower spend. A change in held dollars since our last
+        checkpoint is legitimate only if the surviving reservations agree with it."""
+        for _ in range(RACES):
+            fields, version = self.snapshot(doc)
+            spent, held = fields.get("spent_usd", 0), fields.get("held_usd", 0)
+            guarded = minimum is not None or "booked_units" in fields or "spent_floor_units" in fields
+            if (not number(spent) or spent < 0 or not number(held) or held < -1e-9
+                    or not isinstance(fields.get("raised", False), bool)
+                    or (guarded and not {"spent_usd", "held_usd", "booked_units"} <= fields.keys())):
+                raise StoreError("Invalid day or month counts")
+            paid, reserved = round(spent * UNITS), round(max(0, held) * UNITS)
+            booked = fields.get("booked_units", 0)
+            # The first guarded format recorded only the total. Preserve its lower bound on migration.
+            floor = fields.get("spent_floor_units", 0)
+            if (type(booked) is not int or type(floor) is not int or not 0 <= floor <= booked
+                    or paid < floor or paid < round((minimum or 0) * UNITS)
+                    or ("spent_floor_units" not in fields and paid + reserved < booked)):
+                raise StoreError("Inconsistent day or month counts")
+            if "spent_floor_units" in fields and reserved != booked - floor and self.outstanding(doc) != reserved:
+                # The period and its holds change together. If another writer won between reads, try again.
+                if self.snapshot(doc)[1] != version:
+                    continue
+                raise StoreError("Inconsistent outstanding reservations")
+            return fields | {"spent_usd": spent, "held_usd": max(0, held)}, version
+        raise StoreError("Period changed repeatedly")
 
     def replace(self, doc: str, amounts: dict, version: dict) -> dict:
         """Set validated balances together, preserving raised and legacy fields. Never increment missing data."""
@@ -623,7 +650,7 @@ class Gateway:
 
     def experiment(self) -> Reply:
         self.lapse(self.clock())
-        spent, held, _ = self.store.pilot()
+        spent, held, _, _ = self.store.pilot()
         return json_reply({"spent_usd": spent / UNITS, "held_usd": held / UNITS, "limit_usd": LIMIT})
 
     def vertex_headers(self) -> dict[str, str]:
@@ -722,35 +749,35 @@ class Gateway:
             d, d_at = self.store.period(day, 0 if control.get("day") == day else None)
             m, m_at = self.store.period(month, 0 if control.get("month") == month else None)
             raised, before = bool(d.get("raised")), self.before(now, m)
-            pilot = self.store.pilot() if "experiment" in line else None
-            if self.periods(self.clock()) != (day, month):
+            pilot = self.store.pilot((control, version)) if "experiment" in line else None
+            if self.periods(self.clock()) != (day, month) or (pilot and pilot[3] != version):
                 continue
             limit, counts = self.limits(raised), {"day": d, "month": m}
-            spent = {k: c.get("spent_usd", 0.0) + before[k] for k, c in counts.items()}
-            if over := next((k for k in counts if spent[k] + worst > limit[k]), None):
+            units = round(worst * UNITS)
+            room = {k: round(limit[k] * UNITS) - round(c["spent_usd"] * UNITS) - round(before[k] * UNITS)
+                    for k, c in counts.items()}
+            if over := next((k for k in counts if units > room[k]), None):
                 key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
                 self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
                 return self.refuse(over, line)
-            busy = any(spent[k] + c["held_usd"] + worst > limit[k] for k, c in counts.items())
+            busy = any(units + round(c["held_usd"] * UNITS) > room[k] for k, c in counts.items())
             balances = {day: balance(d, worst, 0.0), month: balance(m, worst, 0.0)}
-            hold = line | {"usd": worst, "day": day, "month": month}
-            if "booked_units" in balances[day]:
-                hold["day_floor"] = d["spent_usd"]
-            if "booked_units" in balances[month]:
-                hold["month_floor"] = m["spent_usd"]
+            hold = line | {"usd": worst, "day": day, "month": month,
+                           "day_floor": d["spent_usd"], "month_floor": m["spent_usd"]}
+            gate = {"paused": False, "day": day, "month": month}
             writes = [self.store.replace(day, balances[day], d_at),
                       self.store.replace(month, balances[month], m_at),
-                      self.store.write(f"holds/{name}", hold),
-                      self.store.still_open(version, pilot is not None, day if "day_floor" in hold else "",
-                                            month if "month_floor" in hold else "")]
+                      self.store.write(f"holds/{name}", hold)]
             if pilot is not None:
-                paid, held, unchanged = pilot
-                units = round(worst * UNITS)
+                paid, held, unchanged, _ = pilot
                 needed = paid + units
                 if needed > LIMIT * UNITS:
                     return self.refuse("experiment", line)
                 busy |= needed + held > LIMIT * UNITS
                 writes.append(self.store.bump(PILOT, {"spent": 0, "held": units}, unchanged))
+                gate.update(pilot_guard(paid, held + units))
+            # Firestore rejects the whole reservation if the owner paused first.
+            writes.append(self.store.replace(CONTROL, gate, version))
             if busy:
                 return text(429, BUSY, **{"Retry-After": str(WAIT)})
             headers = self.vertex_headers()
@@ -873,20 +900,22 @@ class Gateway:
             if snapshots is None:
                 snapshots = {day: self.store.period(day, hold.get("day_floor")),
                              month: self.store.period(month, hold.get("month_floor"))}
+            balances = {doc: balance(snapshots[doc][0], -worst, usd) for doc in (day, month)}
             writes = [self.store.remove(f"holds/{name}")]
-            for doc in (day, month):
-                fields, version = snapshots[doc]
-                writes.append(self.store.replace(doc, balance(fields, -worst, usd), version))
+            for doc, amounts in balances.items():
+                writes.append(self.store.replace(doc, amounts, snapshots[doc][1]))
             if line is not None:
                 writes.append(self.store.write(f"lines/{name}", line))
             if hold.get("experiment") == EXPERIMENT:
-                _, held, version = self.store.pilot()
+                paid, held, version, gate = self.store.pilot()
                 units = round(worst * UNITS)
-                if held < units or round(usd * UNITS) > units:
+                debit = round(usd * UNITS)
+                if held < units or debit > units:
                     return None
-                writes.append(self.store.bump(PILOT, {"held": -units, "spent": round(usd * UNITS)}, version))
+                writes.append(self.store.bump(PILOT, {"held": -units, "spent": debit}, version))
+                writes.append(self.store.replace(CONTROL, pilot_guard(paid + debit, held - units), gate))
             if self.store.commit(writes):
-                return snapshots[day][0]["spent_usd"] + usd
+                return balances[day]["spent_usd"]
             if not self.store.read(f"holds/{name}"):
                 return None
             snapshots = None
@@ -965,13 +994,13 @@ class Gateway:
         try:
             self.store.ok("POST", ":commit", {"writes": [self.store.write(f"lines/{uuid.uuid4().hex}",
                                                                           line | {"status": 429, "refused": why})]})
-        except (StoreError, OSError) as e:
-            print(f"a refusal's line was not written: {e}", file=sys.stderr, flush=True)
+        except Exception as e:
+            print(f"a refusal's line was not confirmed: {type(e).__name__}", file=sys.stderr, flush=True)
         return text(429, f"{WHY[why]} {STOP}", **{"X-AI-Gateway": "refused"})
 
     def tell(self, key: str, level: str, at: str) -> None:
-        """Tells the owner's phone once per key: the notice is claimed in the store before it is sent, and given up
-        again when sending failed, so a later request tries again. A notice that fails never fails the request."""
+        """Claim a notice before dispatch. Release the claim on a send error so a later request can retry.
+        Either acknowledgement may be lost. A notice that fails never fails the request."""
         try:
             if not self.store.claim(f"notices/{key}", at):
                 return

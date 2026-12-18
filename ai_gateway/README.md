@@ -67,7 +67,8 @@ longer than the route takes: 4 MiB on this route, over ten times the largest req
    plus thinking, each at its own price. The answer goes back unchanged.
 
 A refusal is HTTP 429 with the header `X-AI-Gateway: refused` and a text that tells the caller to stop. It holds no
-amount. The reader stops the run at once and tries nothing again; `--run-id` continues it later. A 429 from Google
+amount. Even if Firestore fails to confirm the refusal line, the caller still gets the stop.
+The reader stops the run at once and tries nothing again. `--run-id` continues it later. A 429 from Google
 reaches the caller as Google gave it, without the header, and the reader tries it again as before. The plain 429 with
 `Retry-After` is the AI gateway's wait: the reader waits that long and asks again without counting a try, four hours
 at most in all, and no notice is sent.
@@ -183,12 +184,12 @@ Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway` or `ai-gateway-
 
 | Document | Fields |
 | --- | --- |
-| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent_usd`, `held_usd`, their sum in `booked_units`, and for a day `raised` |
+| `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent_usd`, `held_usd`, last checked spend in `spent_floor_units`, last checked total in `booked_units`, and for a day `raised` |
 | `experiments/reading-200-v1` | `spent` and `held` as integers, 10 billion units per USD to cover every price exactly |
 | `holds/<id>` | one per request under way with its line, maximum `usd`, day and month and their prior `day_floor` and `month_floor` spend |
-| `gateway/control` | `paused`, most recently guarded `day` and `month`, and `pilot_started` from the first pilot reservation |
+| `gateway/control` | `paused`, most recently guarded `day` and `month`, `pilot_started` and copies of the pilot counts in `pilot_spent` and `pilot_held` |
 | `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost `usd`, `refused`, `lapsed` |
-| `notices/<key>` | that the phone was told this level today or this month, or that Google refused today |
+| `notices/<key>` | a claim to send a warning for this level and period |
 
 Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and refuses a commit
 whose precondition fails. A request holds room only on the counts it has just read: the commit carries the update time
@@ -207,10 +208,9 @@ Settlement uses the day and month versions returned by the reservation commit. O
 both USD balances, updates any pilot, records the receipt and deletes the hold while it still exists.
 [Firestore increments can recreate missing or nonnumeric fields](https://firebase.google.com/docs/firestore/reference/rest/v1/Write).
 The gateway writes both period amounts under version checks instead. A conflict retries only the bookkeeping.
-On a retry or expiry, both periods must still cover the hold and their spend cannot have fallen below the
-amounts at admission. The gateway checks `booked_units` against the sum of the two USD fields so a numeric
-reset after a concurrent settlement also stops spending. Each dollar is 10 billion units. Old USD periods
-without this check acquire it once their earlier holds clear. Avoid mixing older writers into a guarded period.
+On a retry or expiry, both periods must still cover the hold. Spend cannot fall below the amount at admission
+or the most recent checked spend. The gateway compares each amount in units of $0.0000000001, the precision
+of the price list. This admits an exact fit at the day or month limit without a floating-point allowance.
 If the store fails after dispatch, the gateway preserves the provider reply. An unsettled hold remains reserved.
 
 Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout=1800`), so a hold that old has no
@@ -218,13 +218,35 @@ request left: its handler stopped between the hold and the count, as when the ca
 stopped. Each request first lapses such holds: it counts each as spent at its worst case, since its request may have
 reached Vertex AI, and writes its line with `lapsed`, so the count is never under the bill and a day can be set against
 it line by line. Of all who find one hold, one counts it, and an answer that comes after its hold lapsed is not counted
-again. Daily warnings include billable failures and lapsed requests. A pilot document must have both integer counts
-from its first reservation. A damaged counter or one missing after the pilot started stops admission.
-A failed settlement keeps its hold.
-Drain the pilot and verify zero held dollars before reverting to code without pilot accounting. That code cannot
-settle the pilot share of a lapsed hold. A stranded amount requires reconciliation with the lines before reuse.
-The counts hold no request body and no
-answer.
+again. Daily warnings include billable failures and lapsed requests. The counts hold no request body or answer.
+
+The pilot document must have both integer counts from its first reservation. Each pilot reservation and settlement
+also writes both counts to `gateway/control` in the same commit, conditional on both documents' versions.
+An existing pilot with two valid counts acquires this check on its first write. A missing pilot after it started,
+an invalid count or a mismatch stops pilot spending. A failed settlement keeps its hold.
+
+### Rolling upgrades and rollback
+
+Ordinary traffic can overlap the earlier USD gateway, even while it is counting tokens before taking a hold.
+Both versions share the USD fields. The earlier gateway can add spend and take or release holds without updating
+the checkpoints. When held dollars differ from `booked_units` minus `spent_floor_units`, the gateway verifies
+the sum of live USD holds for that period and retries if the period changed during the check. The next successful
+write records both checkpoints. This also covers ordinary traffic during rollback and the next upgrade.
+An older document with only `booked_units` must still cover that total at migration. Original USD amounts and
+lines keep their historical prices. The spend floor protects only amounts observed at a checkpoint. It cannot
+detect damage predating migration, the loss of new spend added by an older writer between checkpoints, or a
+coordinated rewrite of both balances and checks.
+
+1. Route pilot calls only to the revision that enforces the shared limit. The earlier production gateway can
+   ignore the experiment header. Before rollback stop pilot callers, let their requests finish, then check
+   `GET /experiment/reading-200-v1` on the current revision for zero held dollars.
+2. After upgrading again verify the revision, pilot totals and period counts before resuming the pilot.
+   The version and pilot status routes alone do not exercise day or month admission.
+3. If a counter fails validation, pause and drain requests. Reconcile USD lines and outstanding holds by period
+   and across all dates for the pilot. Compare both pilot copies. An earlier production gateway that expires a
+   pilot hold can charge the periods while leaving its pilot amount reserved. Account for that line at the full
+   reservation before correcting either copy. Restore consistent counts together and verify them before resuming.
+   Never clear a counter or checkpoint to reopen spending.
 
 Until December 2026 the AI gateway counted in kronor, at a rate the owner typed once. The documents it wrote then hold
 `spent`, `held` and a line's `kr`, and the code reads none of those figures as an amount. In a month with such a count,
@@ -250,8 +272,10 @@ for billing on 13 Dec 2026), the AI gateway starts the workflow `.github/workflo
 notice of the development AI gateway says so. Google's answer still goes back to the caller unchanged, and the reader
 stops the reading with the reason `provider`. The workflow comments on the pinned issue `AI_GATEWAY_ISSUE` as
 github-actions[bot] and mentions the owner, and the GitHub app pushes it. The repository is public, so the comments are
-public; they hold no amount. A level is told once, also across restarts.
-Raising today's limit makes its 80 % and its refusal new levels.
+public and hold no amount. Raising today's limit makes its 80 % and its refusal new levels.
+Delivery is best effort. A Firestore claim normally prevents repeats across restarts. Losing the acknowledgement
+of that claim can suppress the warning. Losing GitHub's acknowledgement after dispatch can lead to a second
+warning when the gateway releases the claim and retries later. Neither failure repeats the model request.
 
 ## Settings
 

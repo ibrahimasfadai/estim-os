@@ -107,6 +107,7 @@ def test_vertex_paths_request_shapes_keyed_answers_and_actual_usage(cloud, monke
     assert counts(g) == {"spent_usd": pytest.approx(expected), "held_usd": 0, "limit_usd": 10}
     for doc in g.periods(NOW):
         assert g.store.read(doc) == {"spent_usd": pytest.approx(expected), "held_usd": 0,
+                                     "spent_floor_units": round(expected * serve.UNITS),
                                      "booked_units": round(expected * serve.UNITS)}
     ledger = lines(g)
     assert len(ledger) == 3 and sum(x["usd"] for x in ledger) == pytest.approx(expected)
@@ -270,7 +271,8 @@ def test_a_crash_or_failed_settlement_keeps_the_hold_until_lapse_and_lapses_once
     for _ in range(2):
         assert counts(later) == {"spent_usd": both, "held_usd": 0, "limit_usd": 10}
     for doc in g.periods(NOW):
-        assert g.store.read(doc) == {"spent_usd": both, "held_usd": pytest.approx(0), "booked_units": 304742400}
+        assert g.store.read(doc) == {"spent_usd": both, "held_usd": pytest.approx(0),
+                                     "spent_floor_units": 304742400, "booked_units": 304742400}
     assert len(lines(g)) == 2 and all(x["lapsed"] for x in lines(g))
 
 
@@ -1200,3 +1202,234 @@ def test_a_continuation_can_just_think_but_must_make_progress(cloud, thoughts):
         assert status == 502 and headers["X-AI-Gateway"] == "invalid" and b"PRIVATE" not in raw
         assert json.loads(raw)["usage"]["prompt"] == 10
     assert counts(g)["spent_usd"] == pytest.approx((10 * 1.65 + thoughts * 8.25) / 1e6)
+
+
+def old_reservation(g, amount=1.0):
+    """The pre-pilot main writer only increments USD, writes a hold and later replaces it with a line."""
+    day, month = g.periods(NOW)
+    line = {"model": "gemini-4-neon", "at": NOW.isoformat(), "step": "old"}
+    writes = [g.store.bump(doc, {"held_usd": amount}, g.store.snapshot(doc)[1]) for doc in (day, month)]
+    assert g.store.commit([*writes, g.store.write("holds/old", line | {"day": day, "month": month, "usd": amount})])
+
+    def release(cost):
+        delta = {"held_usd": -amount, "spent_usd": cost}
+        assert g.store.commit([g.store.remove("holds/old"), g.store.bump(day, delta), g.store.bump(month, delta),
+                               g.store.write("lines/old", line | {"status": 200 if cost else 503, "usd": cost})])
+
+    return release
+
+
+@pytest.mark.parametrize("when", ["after", "during", "before", "rollback"])
+@pytest.mark.parametrize("cost", [0.0, 0.125])
+def test_old_main_can_finish_either_side_of_a_new_reservation_and_reupgrade(cloud, when, cost):
+    g = gateway()
+    if when != "before":
+        assert ask(g, DECIDE)[0] == 200
+    release = old_reservation(g)
+    if when == "rollback":
+        release(cost)
+    elif when == "during":
+        def overlapped(req):
+            release(cost)
+            return fake.embed(req)
+        cloud.embed = overlapped
+    assert ask(gateway(), EMBED)[0] == 200
+    cloud.embed = fake.embed
+    if when in ("after", "before"):
+        release(cost)
+    assert ask(gateway(), DECIDE)[0] == 200
+    assert ask(gateway(NOW + timedelta(days=1)), EMBED)[0] == 200
+    paid = sum(x["usd"] for x in lines(g) if "experiment" in x)
+    assert counts(g) == {"spent_usd": pytest.approx(paid), "held_usd": 0, "limit_usd": 10}
+    month = g.store.read(g.periods(NOW)[1])
+    assert month["spent_usd"] == pytest.approx(paid + cost) and month["held_usd"] == pytest.approx(0)
+    assert len(lines(g)) == len(cloud.asked) + 1 and not g.store.query("holds", "GREATER_THAN_OR_EQUAL", "")
+
+
+@pytest.mark.parametrize("field", ["spent", "held"])
+def test_a_numeric_pilot_reset_during_settlement_stops_spending_across_restarts(cloud, field):
+    g = gateway()
+    seed(g, 7)
+    saved = {}
+
+    def reset(body):
+        saved.update(g.store.read(serve.PILOT))
+        g.store.put(serve.PILOT, {field: 0})
+        return fake.answer(body)
+
+    cloud.model = reset
+    assert ask(g, GENERATE)[0] == 200
+    assert not lines(g) and len(cloud.asked) == 1
+    for later in (gateway(), gateway(NOW + timedelta(days=40))):
+        with pytest.raises(serve.StoreError):
+            counts(later)
+        with pytest.raises(serve.StoreError):
+            ask(later, GENERATE)
+    assert len(cloud.asked) == 1 and not lines(g)
+    g.store.put(serve.PILOT, saved)
+    assert counts(gateway(NOW + timedelta(minutes=31)))["spent_usd"] == 7 + WORST[GENERATE]
+    assert len(lines(g)) == 1 and lines(g)[0]["lapsed"]
+
+
+def test_a_later_pilot_settlement_cannot_hide_a_concurrent_numeric_reset(cloud):
+    g = gateway()
+
+    def older(body):
+        assert ask(gateway(), EMBED)[0] == 200
+        assert counts(g)["spent_usd"] > 0
+        g.store.put(serve.PILOT, {"spent": 0})
+        return fake.decide(body)
+
+    cloud.decide = older
+    assert ask(g, DECIDE)[0] == 200
+    with pytest.raises(serve.StoreError):
+        ask(gateway(), EMBED)
+    assert len(lines(g)) == 1 and len(cloud.asked) == 2
+
+
+@pytest.mark.parametrize("period", [0, 1])
+@pytest.mark.parametrize("extra", [-1, 0, 1])
+def test_period_boundary_after_a_full_segment_is_exact_to_one_unit(cloud, period, extra):
+    g = gateway()
+    doc = g.periods(NOW)[period]
+    maximum = (45, 450)[period]
+    g.store.put(doc, {"spent_usd": maximum - 2 * 2.162688 + extra / serve.UNITS})
+
+    def full(body):
+        return 200, fake.answer(body)[1] | {"usageMetadata": {
+            "promptTokenCount": 983040, "candidatesTokenCount": 65536, "totalTokenCount": 1048576}}
+
+    cloud.model = full
+    assert ask(g, GENERATE, long_request())[0] == 200
+    assert ask(g, GENERATE, long_request())[0] == (429 if extra > 0 else 200)
+    assert len(cloud.asked) == (1 if extra > 0 else 2)
+    assert round(g.store.read(doc)["spent_usd"] * serve.UNITS) <= maximum * serve.UNITS
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_unreadable_firestore_refusal_acknowledgement_preserves_stop(cloud, monkeypatch, paused):
+    g = gateway(DAY_LIMIT_USD="0")
+    if paused:
+        owner(g, "POST", "/pause")
+    handle = cloud.handle
+
+    def broken(method, url, body):
+        if url.endswith(":commit") and b"/lines/" in body:
+            return 503, b"<html>private error</html>"
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", broken)
+    status, headers, body = ask(g, EMBED)
+    assert status == 429 and headers["X-AI-Gateway"] == "refused" and "Retry-After" not in headers
+    assert b"private" not in body and not cloud.asked
+
+
+def test_migration_preserves_an_earlier_total_and_the_original_pilot_balance(cloud):
+    g = gateway()
+    day, month = g.periods(NOW)
+    for doc in day, month:
+        g.store.put(doc, {"spent_usd": 20.0, "held_usd": 0.0, "booked_units": 20 * serve.UNITS})
+    g.store.put(serve.CONTROL, {"day": day, "month": month, "pilot_started": True})
+    seed(g, 9.5)
+    old_reservation(g)(0.25)
+    assert ask(g, EMBED)[0] == 200
+    [receipt] = [x for x in lines(g) if "experiment" in x]
+    for doc in day, month:
+        assert g.store.read(doc)["spent_floor_units"] == round((20.25 + receipt["usd"]) * serve.UNITS)
+    assert counts(g)["spent_usd"] == pytest.approx(9.5 + receipt["usd"])
+    assert ask(g, GENERATE)[1]["X-AI-Gateway"] == "refused" and len(cloud.asked) == 1
+
+
+def test_a_previous_guard_with_a_shortfall_is_not_treated_as_an_old_release(cloud):
+    g = gateway()
+    day, _ = g.periods(NOW)
+    g.store.put(day, {"spent_usd": 0, "held_usd": 0, "booked_units": 1})
+    with pytest.raises(serve.StoreError):
+        ask(g, EMBED)
+    assert not cloud.asked
+
+
+def test_an_old_release_between_a_balance_read_and_the_hold_query_is_rechecked(cloud, monkeypatch):
+    g = gateway()
+    assert ask(g, EMBED)[0] == 200
+    release = old_reservation(g)
+    query, checks = g.store.query, []
+
+    def finish_before_query(collection, op, at):
+        if collection == "holds" and op == "GREATER_THAN_OR_EQUAL":
+            checks.append(at)
+            if len(checks) == 1:
+                release(0.25)
+        return query(collection, op, at)
+
+    monkeypatch.setattr(g.store, "query", finish_before_query)
+    assert ask(g, DECIDE)[0] == 200
+    assert checks and len(lines(g)) == 3
+    for doc in g.periods(NOW):
+        assert g.store.read(doc)["spent_usd"] == pytest.approx(counts(g)["spent_usd"] + 0.25)
+
+
+def test_an_old_release_cannot_mask_the_loss_of_a_new_reservation(cloud):
+    g = gateway()
+    release = old_reservation(g)
+    _, month = g.periods(NOW)
+
+    def corrupt(body):
+        release(0.125)
+        g.store.put(month, {"held_usd": 0})
+        return fake.embed(body)
+
+    cloud.embed = corrupt
+    assert ask(g, EMBED)[0] == 200
+    assert counts(g)["held_usd"] == WORST[EMBED]
+    with pytest.raises(serve.StoreError):
+        ask(gateway(), DECIDE)
+    assert len(cloud.asked) == len(lines(g)) == 1
+
+
+def test_concurrent_pilot_settlement_between_control_and_counter_reads_is_not_damage(cloud, monkeypatch):
+    g = gateway()
+    assert ask(g, DECIDE)[0] == 200
+    snapshot, seen = g.store.snapshot, []
+
+    def interleave(doc):
+        if doc == serve.PILOT and not seen:
+            seen.append(doc)
+            assert ask(gateway(), EMBED)[0] == 200
+        return snapshot(doc)
+
+    monkeypatch.setattr(g.store, "snapshot", interleave)
+    assert ask(g, DECIDE)[0] == 200 and len(cloud.asked) == 3
+    assert counts(g)["spent_usd"] == pytest.approx(sum(x["usd"] for x in lines(g)))
+
+
+def test_pause_between_pilot_reads_and_settlement_survives_the_retry(cloud, monkeypatch):
+    g = gateway()
+    commit, attempts = g.store.commit, []
+
+    def pause(writes):
+        if any("/holds/" in w.get("delete", "") for w in writes):
+            attempts.append(writes)
+            if len(attempts) == 1:
+                owner(gateway(), "POST", "/pause")
+        return commit(writes)
+
+    monkeypatch.setattr(g.store, "commit", pause)
+    assert ask(g, EMBED)[0] == 200 and len(attempts) == 2
+    assert counts(g)["held_usd"] == 0 and counts(g)["spent_usd"] > 0
+    assert ask(gateway(), DECIDE)[1]["X-AI-Gateway"] == "refused" and len(cloud.asked) == 1
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_one_unit_extra_in_an_older_hold_only_requires_a_wait(cloud, extra):
+    g = gateway()
+    day, _ = g.periods(NOW)
+    g.store.put(day, {"spent_usd": 45 - 1 - WORST[EMBED]})
+    release = old_reservation(g, 1 + extra / serve.UNITS)
+    status, headers, _ = ask(g, EMBED)
+    if extra:
+        assert status == 429 and "Retry-After" in headers and "X-AI-Gateway" not in headers and not cloud.asked
+    else:
+        assert status == 200
+    release(0.0)
+    assert ask(gateway(), EMBED)[0] == 200

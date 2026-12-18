@@ -120,9 +120,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    A file of another kind, one that does not open (a broken PDF, DOCX, XLSX, CSV, picture or zip), a file of a zip
    that does not unpack, a zip that holds no file, or one that would take the tender's zips past 4 GiB unpacked, is
    `unread` with `why`, and the rest is read. Last, intake writes the file check, `files.json`, before any model
-   request. Intake keeps what it made of each file as soon as its lines and pictures are written, so an intake that
-   is cut, as when
-   its process is killed, reads only the files left when the run is continued. On 16 Dec 2026 two intake runs of the
+   request. Intake keeps what it made of each file as soon as that file is read, of a PDF once its lines are written,
+   so an intake that is cut, as when its process is killed, reads only the files left when the run is continued and
+   draws only the PDF pictures that are missing. On 16 Dec 2026 two intake runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
@@ -226,7 +226,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in its answer by the answer's key, as `{"krav": 112}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
-| `intake/<doc>.json` | while intake is unfinished: what it made of each file whose lines and pictures it has written, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |
+| `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |
 | `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |

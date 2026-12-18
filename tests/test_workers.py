@@ -6,10 +6,12 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from pipeline import intake as intake_module  # noqa: E402
 from pipeline.intake import FONT, intake  # noqa: E402
 
 SHARED = ["Elinstallationen omfattar komplett installation av belysning, kraft och tele i hela byggnaden.",
@@ -87,3 +89,34 @@ def test_intake_json_holds_each_page_in_order_and_the_fifth_as_a_copy_of_the_fir
     lines = {doc: json.loads((run / "b" / "lines" / f"{doc}.json").read_text()) for doc in ("D1", "D2")}
     assert [[ln[4] for ln in page] for page in lines["D1"]] == PAGES
     assert [[ln[4] for ln in page] for page in lines["D2"]] == [["Elcentral"]]
+
+
+@pytest.mark.parametrize("cut_at", [1, 2], ids=["before-any-picture", "after-the-compared-pictures"])
+def test_a_cut_intake_continued_reads_no_pdf_again_and_draws_only_the_missing_pictures(tmp_path, monkeypatch, cut_at):
+    """Intake is cut once the text of the PDF is read: before any of its pictures is drawn, or once the two pages the
+    duplicate check compares are drawn. Continued, it does not read the PDF again, draws no picture that is there, and
+    writes the same files as an intake that was not cut."""
+    at = tender(tmp_path / "tender")
+    whole = tmp_path / "whole" / "brf-test" / "run"
+    intake(at, whole, False)
+    run = tmp_path / "cut" / "brf-test" / "run"
+    draw, calls = intake_module._draw_missing, []
+
+    def cut(*args):
+        calls.append(args)
+        if len(calls) == cut_at:
+            raise KeyboardInterrupt
+        draw(*args)
+    monkeypatch.setattr(intake_module, "_draw_missing", cut)
+    with pytest.raises(KeyboardInterrupt):
+        intake(at, run, False)
+    monkeypatch.setattr(intake_module, "_draw_missing", draw)
+
+    def written(folder: Path) -> dict[Path, tuple[int, int]]:
+        return {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in folder.rglob("*.*") if p.is_file()}
+    lines, pictures = written(run / "b" / "lines"), written(run / "b" / "pages") | written(run / "b" / "thumbs")
+    assert sorted(p.name for p in run.glob("b/pages/D1-*")) == (["D1-1.webp", "D1-5.webp"] if cut_at == 2 else [])
+    intake(at, run, False)
+    assert written(run / "b" / "lines")[run / "b" / "lines" / "D1.json"] == lines[run / "b" / "lines" / "D1.json"]
+    assert {p: written(p.parent)[p] for p in pictures} == pictures
+    assert made(run) == made(whole)

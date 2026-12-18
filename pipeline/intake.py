@@ -430,10 +430,16 @@ def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
     pdf.close()
 
 
-def _pictures(pool: ProcessPoolExecutor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> dict[str, list[Future]]:
-    """The picture pass of each PDF {doc: (path, pages)}: its pages handed to the workers PAGES_PER_TASK at a time."""
-    return {doc: [pool.submit(_pdf_pictures, path, doc, pages[k:k + PAGES_PER_TASK], b)
-                  for k in range(0, len(pages), PAGES_PER_TASK)] for doc, (path, pages) in pdfs.items()}
+def _draw_missing(pool: ProcessPoolExecutor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> None:
+    """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, drawn by the workers PAGES_PER_TASK
+    pages at a time; returns when all are drawn. A picture in b is of the file whose text is kept: intake removes the
+    pictures of a PDF before it keeps the text it read again."""
+    missing = {doc: (path, [p for p in pages if not all((b / folder / f"{doc}-{p}.webp").is_file()
+                                                        for folder in ("pages", "thumbs"))])
+               for doc, (path, pages) in pdfs.items()}
+    for part in [pool.submit(_pdf_pictures, path, doc, pages[k:k + PAGES_PER_TASK], b)
+                 for doc, (path, pages) in missing.items() for k in range(0, len(pages), PAGES_PER_TASK)]:
+        part.result()
 
 
 class Unreadable(Exception):
@@ -763,9 +769,10 @@ def _unread(path: Path) -> tuple[str, str]:
 def intake(root: Path, run: Path, mask: bool) -> dict:
     """The tender read in passes. The text: each PDF's pages in the workers, side by side, and each other file whole in
     this process, pictures and all. Then the pictures of the PDF pages the duplicate check compares, the duplicate
-    check, and last the pictures of every other PDF page. What is made of each file is kept in run/intake/<doc>.json
-    once its lines and pictures are written, so an intake that is cut goes on at the file it was reading; a record of
-    other bytes is read again."""
+    check, and last the pictures of every other PDF page. What is made of each file is kept in run/intake/<doc>.json,
+    of a PDF once its lines are written and of another file once its pictures are too. So an intake that is cut goes
+    on at the file it was reading, and draws only the PDF pictures that are missing; a record of other bytes is read
+    again."""
     b, kept = run / "b", run / "intake"
     found = []
     _collect(root, run, found)
@@ -802,7 +809,6 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                 except pdfium.PdfiumError as e:
                     made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
                     save(record, made[f["id"]])
-        pdfs = {}     # the PDFs read here, {doc: (path, page numbers)}, whose pictures are drawn here
         for doc, (path, sha, parts) in reading.items():
             try:
                 read = [page for part in parts for page in part.result()]
@@ -810,9 +816,12 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                 made[doc] = {"sha256": sha, "why": _why(e, path)}
                 save(kept / f"{doc}.json", made[doc])
                 continue
+            for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
+                for old in (b / folder).glob(f"{doc}-*.webp"):
+                    old.unlink()
             save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
             made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
-            pdfs[doc] = (path, [entry["p"] for entry, _ in read])
+            save(kept / f"{doc}.json", made[doc])
         manifest = {}
         for f in files:
             if (m := made.get(f.get("id"))) is None:
@@ -834,10 +843,9 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
             sharing.setdefault(key[page], []).append((page, len(pg["text"]) > 200))
         compared = {page for group in sharing.values() if len(group) > 1 and any(long for _, long in group)
                     for page, _ in group}      # each page the duplicate check may draw on
-        for parts in _pictures(pool, b, {doc: (path, [p for p in ps if (doc, p) in compared])
-                                         for doc, (path, ps) in pdfs.items()}).values():
-            for part in parts:
-                part.result()
+        pdfs = {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
+        _draw_missing(pool, b, {doc: (path, [p for p in ps if (doc, p) in compared])
+                                for doc, (path, ps) in pdfs.items()})
         seen_page = {}
         for page, pg in pages:
             earlier = seen_page.setdefault(key[page], [])
@@ -846,11 +854,7 @@ def intake(root: Path, run: Path, mask: bool) -> dict:
                 pg["duplicate_of"] = f"{orig[0]} p{orig[1]}"
             else:
                 earlier.append(page)
-        for doc, parts in _pictures(pool, b, {doc: (path, [p for p in ps if (doc, p) not in compared])
-                                              for doc, (path, ps) in pdfs.items()}).items():
-            for part in parts:
-                part.result()
-            save(kept / f"{doc}.json", made[doc])
+        _draw_missing(pool, b, pdfs)
     finally:
         pool.shutdown(cancel_futures=True)
     data = {"root": str(root), "masked": mask, "files": files}

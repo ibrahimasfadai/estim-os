@@ -42,7 +42,7 @@ from typing import NamedTuple
 import pypdfium2 as pdfium
 
 from pipeline import Refused, data_dir, event, load, save, step_events
-from pipeline.check import place
+from pipeline.check import place, unplaced
 from pipeline.intake import READ
 
 HERE = Path(__file__).resolve().parent
@@ -64,6 +64,9 @@ PAGES = 100
 SIZE = 50000
 # The list's requests and its merge name their own model. Less thinking shortened the list on both models (17 Dec 2026).
 BATCH_MODEL, MERGE_MODEL, LIST_THINKING = "gemini-4-hydrogen", "gemini-4-neon", "high"
+# Requests of one step asked at once, the list's batches and the posts' sections alike: the AI gateway holds each
+# request under way at its worst case against the day's limit (ai_gateway/README.md).
+AT_ONCE = 16
 FORMAT = "\nKONTRAKT (TypeScript)\n"   # in every request, the result format follows this line
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
@@ -593,22 +596,22 @@ class Reader:
 
     def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None,
             tender: Choice | None = None, model: str | None = None, thinking: str | None = None,
-            head: list[dict] | None = None, check: Callable[[dict], tuple[dict, dict]] | None = None) -> dict:
+            head: list[dict] | None = None, check: Callable[[dict], dict] | None = None) -> dict:
         """The answer of step, whose request starts with head, by default the shared instructions and the result
         format, carries the part of the tender that tender chooses, by default all of it, and ends with extra, the parts
         that carry the answers of the steps in takes, and the closing instruction of spec. It asks model at thinking, by
-        default the run's. check, when given, makes every answer, asked or kept, into the answer passed on, and says
-        what the step's end tells beside it. A step that is asked tells its events the name of its section, if it has
-        one, and its end the length of each list in the answer passed on."""
+        default the run's. check, when given, makes every answer, asked or kept, into the answer passed on. A step that
+        is asked tells its events the name of its section, if it has one, and its end the length of each list in the
+        answer passed on."""
         keys, label = spec
         head = self.head if head is None else head
-        given = check or (lambda answer: (answer, {}))
+        given = check or (lambda answer: answer)
         old = self.found.get(step)
         record = load(old) if old else None
 
         def kept() -> dict:
             """The answer record holds, as it is passed on; {} with no record, as in --plan."""
-            return given(self._keys(json.loads(record["answer"]), keys) if record else {})[0]
+            return given(self._keys(json.loads(record["answer"]), keys) if record else {})
 
         if self.stored and record is None:
             raise Stop("record", f"step {step} has no record to give its answer")
@@ -640,9 +643,8 @@ class Reader:
             return kept()
         path = self.run / "calls" / f"{nn:02d}-{step}.json"
         with step_events(self.run, step, **({"section": section} if section else {})) as end:
-            answer, told = given(self._keys(self._post(nn, step, request, path, old, model, thinking), keys))
+            answer = given(self._keys(self._post(nn, step, request, path, old, model, thinking), keys))
             end["found"] = {k: len(v) for k, v in answer.items() if isinstance(v, list)}
-            end.update(told)
         if self.only:
             raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
                        + (f", the one it replaced in {self.moved}" if old else ""))
@@ -823,19 +825,19 @@ def tender_lines(run: Path, intake: dict) -> dict:
     return {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json") for f in intake["files"] if f["kind"] in READ}
 
 
-def checked(answer: dict, lines: dict) -> tuple[dict, dict]:
-    """A batch's answer with each ref removed whose quote check.py finds on no page of its document, each kept ref as
-    the model wrote it, and a row whose every ref is removed kept; and the count of refs removed, which the step's end
-    tells."""
-    rows, removed = [], 0
+def checked(answer: dict, lines: dict, step: str) -> dict:
+    """The answer of the batch step with each ref removed whose quote check.py finds on no page of its document, each
+    kept ref as the model wrote it, and a row whose every ref is removed kept; and under dropped each ref removed, as
+    report.json lists a dropped ref, with step as its item."""
+    rows, dropped = [], []
     for row in answer.get("krav") or []:
         if not isinstance(row, dict):
             continue
         refs = row["refs"] if isinstance(row.get("refs"), list) else []
         kept = [r for r in refs if place(r, lines)]
-        removed += len(refs) - len(kept)
+        dropped += [unplaced("krav", step, r) for r in refs if r not in kept]
         rows.append({**row, "refs": kept})
-    return {**answer, "krav": rows}, {"removed": removed}
+    return {**answer, "krav": rows, "dropped": dropped}
 
 
 def pictures(batch: Batch, answer: dict) -> set[Page]:
@@ -870,21 +872,22 @@ def refs_of(rows: list[Row]) -> set[str]:
     return {json.dumps(r, sort_keys=True) for row in rows for r in row["refs"]}
 
 
-def guarded(rows: list[Row], answer: dict) -> tuple[dict, dict]:
+def guarded(rows: list[Row], answer: dict) -> dict:
     """The rows merged by the merge's answer, as the list passed on. A merge that loses a ref of rows is a fault in
     this code, and stops the step."""
     after = merged(rows, answer)
     if lost := refs_of(rows) - refs_of(after):
         raise RuntimeError(f"the merge lost {len(lost)} refs of the list, as {sorted(lost)[0]}")
-    return {"krav": after}, {}
+    return {"krav": after}
 
 
-def listing(reader: Reader) -> tuple[list[Row], frozenset[Page]]:
+def listing(reader: Reader, dropped: list[dict] | None = None) -> tuple[list[Row], frozenset[Page]]:
     """The list of what the tender asks, before it is numbered, and the pages that must be seen as a picture to be
-    read right, as (document id, page number). The batches are asked side by side, list-1, list-2 ..., each with the
-    text of its pages, no file and the list of every document, and each answer's quotes are checked as it arrives.
-    Then list-merge, given every row numbered and the list of every document but no part of the tender, groups the
-    rows that are one demand, and code merges each group. A tender of one batch is not merged."""
+    read right, as (document id, page number). The batches are asked side by side, at most AT_ONCE at once, list-1,
+    list-2 ..., each with the text of its pages, no file and the list of every document, and each answer's quotes are
+    checked as it arrives; each ref the check removed is added to dropped, as report.json lists it. Then list-merge,
+    given every row numbered and the list of every document but no part of the tender, groups the rows that are one
+    demand, and code merges each group. A tender of one batch is not merged."""
     lines = tender_lines(reader.run, reader.intake)
     parts = batches(reader.intake)
     steps = [f"list-{i}" for i in range(1, len(parts) + 1)]
@@ -892,10 +895,12 @@ def listing(reader: Reader) -> tuple[list[Row], frozenset[Page]]:
     def ask(i: int) -> dict:
         return reader.ask(i + 1, steps[i], [], BATCH, tender=Choice(frozenset(parts[i]), frozenset()),
                           model=BATCH_MODEL, thinking=LIST_THINKING, head=batch_head(reader.intake, parts[i]),
-                          check=lambda answer: checked(answer, lines))
+                          check=lambda answer: checked(answer, lines, steps[i]))
 
-    with ThreadPoolExecutor(max(1, len(parts))) as pool:
+    with ThreadPoolExecutor(AT_ONCE) as pool:
         answers = list(pool.map(ask, range(len(parts))))
+    if dropped is not None:
+        dropped += [d for a in answers for d in a["dropped"]]
     rows = [row for a in answers for row in a["krav"]]
     seen = frozenset(p for batch, a in zip(parts, answers, strict=True) for p in pictures(batch, a))
     if len(parts) < 2:
@@ -910,8 +915,10 @@ def listing(reader: Reader) -> tuple[list[Row], frozenset[Page]]:
 
 def read(reader: Reader) -> dict:
     """The model's draft: the list, the frame built from it, posts per section, review, the tender form's fields, the
-    documents with their page summaries, and the counts the calculation rests on."""
-    krav, _ = listing(reader)
+    documents with their page summaries, and the counts the calculation rests on; and under dropped each ref of the
+    list that its check removed, which no request carries."""
+    dropped: list[dict] = []
+    krav, _ = listing(reader, dropped)
     for n, k in enumerate(krav, 1):
         k["id"] = f"K{n}"
     listed = [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
@@ -928,7 +935,7 @@ def read(reader: Reader) -> dict:
         spec = (POSTS[0], POSTS[1].format(k=secs[i].get("k"), name=name))
         return reader.ask(n + 1 + i, steps[i], ram, spec, (*lists, "frame"), name if isinstance(name, str) else None)
 
-    with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
+    with ThreadPoolExecutor(AT_ONCE) as pool:
         draft["posts"] = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
     last = [(step, kalkyl, spec, (*lists, "frame", *steps)) for step, spec in REVIEW.items()]
@@ -944,4 +951,4 @@ def read(reader: Reader) -> dict:
             got = j.result()
             draft["docs"] += got.pop("docs", None) or []
             draft.update(got)
-    return draft
+    return draft | {"dropped": dropped}

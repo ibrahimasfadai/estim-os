@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -223,7 +224,7 @@ def test_each_model_step_ends_with_what_it_found_and_a_section_has_its_name(worl
     first = run.main(world["args"])
     told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
     ends = {e["step"]: e.get("found") for e in told if e["event"] == "end" and e["step"] != "run"}
-    assert ends == {"guard": None, "intake": None, "list-1": {"krav": 5, "sidor": 2},
+    assert ends == {"guard": None, "intake": None, "list-1": {"krav": 5, "sidor": 2, "dropped": 0},
                     "frame": {"sections": 1, "tables": 0, "fill": 0, "outline": 1, "aside": 1},
                     "posts-1": {"posts": 1}, "review-a": {"flags": 0}, "review-b": {"checklist": 0, "products": 0},
                     "form": {"form": 0}, "docs-1": {"docs": 2}, "antal": {"tallies": 0}, "check": None}
@@ -1129,8 +1130,53 @@ def test_a_quote_not_on_its_page_is_removed_before_the_merge_and_a_kept_one_goes
     assert json.loads(json.loads(next((first / "calls").glob("*-list-1.json")).read_text())["answer"]) == {
         "krav": [priced]}
     told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
-    assert sorted((e["step"], e["removed"]) for e in told if e["event"] == "end" and "removed" in e) == [
+    assert sorted((e["step"], e["found"]["dropped"]) for e in told if "dropped" in e.get("found", {})) == [
         ("list-1", 1), ("list-2", 0)]
+
+
+def test_a_list_quote_the_check_removed_is_counted_and_listed_as_dropped_asked_or_kept(world, monkeypatch):
+    """A quote of the list that is on no page of its document is gone before the merge, and the report counts it among
+    the quotes dropped and lists it under its batch's step, when the step is asked and when a continued run keeps its
+    answer, so the scorecard sees a list that invents quotes."""
+    invented = {"d": "D1", "p": 1, "q": "ingen sådan rad"}
+    monkeypatch.setitem(ANSWERS, "list", (ANSWERS["list"][0], lambda parts: {
+        "krav": [{**KRAV[0], "refs": [*KRAV[0]["refs"], invented]}, *LISTED[1:]]}))
+    first = run.main(world["args"])
+    sent = len(world["sent"])
+    for told in (first, run.main([*world["args"], "--run-id", first.name])):
+        report = json.loads((told / "report.json").read_text())
+        assert [(d["kind"], d["item"], d["ref"]["q"], d["why"]) for d in report["dropped"]] == [
+            ("krav", "list-1", "ingen sådan rad", "quote not found"),
+            ("posts", "1.1", "står inte där", "quote not found")]
+        assert report["quotes"]["dropped"] == 2
+    assert len(world["sent"]) == sent
+
+
+def test_the_lists_batches_and_the_posts_are_asked_at_most_as_many_at_once_as_one_cap_says(world, monkeypatch):
+    """The list's batches and the posts' sections are each asked side by side, at most AT_ONCE at once, so a tender of
+    many batches does not send them all together: the AI gateway holds each request under way at its worst case
+    against the day's limit."""
+    monkeypatch.setattr(read, "SIZE", 1)
+    monkeypatch.setattr(read, "AT_ONCE", 2)
+    (Path(world["args"][0]) / "Bilaga.pdf").write_bytes(pdf(["Bilaga med text nog att inte vara en skanning"]))
+    sections = [{"k": k, "name": f"Del {k}"} for k in "123"]
+    monkeypatch.setitem(ANSWERS, "frame", (ANSWERS["frame"][0], {**ANSWERS["frame"][1], "sections": sections}))
+    live, peak, lock, inner = {}, {}, threading.Lock(), urllib.request.urlopen
+
+    def urlopen(req, timeout):
+        kind = req.get_header("X-step").rsplit("-", 1)[0]
+        with lock:
+            live[kind] = live.get(kind, 0) + 1
+            peak[kind] = max(peak.get(kind, 0), live[kind])
+        threading.Event().wait(0.1)     # time.sleep is the world's stand-in
+        with lock:
+            live[kind] -= 1
+        return inner(req, timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    run.main(world["args"])
+    assert {"list-1", "list-2", "list-3", "posts-1", "posts-2", "posts-3"} <= {step for _, step in world["named"]}
+    assert (peak["list"], peak["posts"]) == (2, 2)
 
 
 def test_the_merge_carries_the_rows_and_every_file_and_no_part_of_the_tender(world, monkeypatch):

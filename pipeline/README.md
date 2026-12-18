@@ -126,7 +126,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    `cuts/`. A step can also name its own model and thinking level, and its own instructions in place of the shared
    ones. The list of what the tender asks comes first, before any calculation exists. Code packs the documents, whole
    and in intake's order, into batches of at most 50,000 characters of page text (`SIZE`); a larger document is a
-   batch alone. The batches are asked side by side, `list-1`, `list-2` ..., on `gemini-4-hydrogen` at thinking `high`,
+   batch alone. The batches are asked side by side, at most 16 at once as the posts are, `list-1`, `list-2` ..., on
+   `gemini-4-hydrogen` at thinking `high`,
    each with the text of its pages, no file, and instructions of its own that name its pages and every file of the
    tender. Each answers one obligation per entry, each with a quote and a kind from a fixed list (`arbete`,
    `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`,
@@ -134,7 +135,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    row that says so and quotes the sentence that leaves it open, and so is a term that needs an amount, percentage or
    date its document gives nowhere. It also says of each of its pages whether the page must be seen as a picture to be
    read right; a page it leaves out must be. As each answer arrives, code removes each quote that check finds on no
-   page of its document and keeps the others as written; the record keeps the answer as given. Then `list-merge`, on
+   page of its document and keeps the others as written; the record keeps the answer as given, and `report.json`
+   counts and lists each quote removed so. Then `list-merge`, on
    `gemini-4-neon` at thinking `high`, gets every row numbered and every file of the tender, but no part of it, and
    answers groups of row numbers, each the same row written twice or two sources of one demand. Code makes each group
    one row where its first row stood, with that row's text and kind and every quote of the group; a group that names a
@@ -144,7 +146,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as `{nr, sec, name, krav}` where
    `krav` names the entries the post takes, so the parallel section requests cannot both write the same work. It also
    writes `aside`, `{id, why}` for each entry of work or material that no post takes. Then the posts of each section in
-   parallel, each post as the outline names it, then two review requests in parallel (flags; checklist and products),
+   parallel, at most 16 at once,
+   each post as the outline names it, then two review requests in parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
    itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
@@ -189,8 +192,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
    and is kept as printed. A quote of a word broken over two lines of a PDF, which the page text writes with U+FFFE for
    the hyphen, is kept with the word joined. A ref that resolves nowhere is removed and listed in `report.json`. Its
-   item stays. A quote of the list that resolves nowhere is already gone (Read): the end of its batch's step counts it,
-   and `report.json` does not list it. A kept ref loses the `label` the model wrote on it, so the app names it by its
+   item stays. A quote of the list that resolves nowhere is already gone (Read), and `report.json` counts and lists it
+   too, its item the batch's step. A kept ref loses the `label` the model wrote on it, so the app names it by its
    document and page: on the test tenders 391 of 1,665 such labels named the document by the reading's code, as
    "D4 s. 3". The project's
    status is code's, "Under kalkyl": the tender holds no status, and every stored frame answer took one of the two the
@@ -233,7 +236,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
-| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`list-<n>`, `list-merge`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in the answer it passes on by the answer's key, as `{"krav": 112, "sidor": 26}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `end` of `list-<n>` has `removed`, how many quotes code removed from its answer; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`list-<n>`, `list-merge`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in the answer it passes on by the answer's key, as `{"krav": 112, "sidor": 26}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `found` of `list-<n>` has `dropped`, how many quotes code removed from its answer; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |

@@ -240,4 +240,4 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path,
     bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
     events = [json.loads(line) for line in (runs / "test" / "r1" / "events.jsonl").read_text().splitlines()]
     assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
-    assert [e["removed"] for e in events if (e["step"], e["event"]) == ("list-1", "end")] == [1]
+    assert [e["found"]["dropped"] for e in events if (e["step"], e["event"]) == ("list-1", "end")] == [1]

@@ -778,3 +778,77 @@ def test_a_long_request_cannot_release_an_impossible_single_segment_receipt(clou
     [line] = lines(g)
     rate = {"gemini-4-neon": 3.3, "gemini-4-carbon": 4.4, "gemini-4-hydrogen": 1.65}[model]
     assert line["unknown"] and counts(g)["spent_usd"] == pytest.approx((1048576 + 131072 * 5) * rate / 1e6)
+
+
+@pytest.mark.parametrize("route,field", [
+    (GENERATE, "promptTokensDetails"), (GENERATE, "candidatesTokensDetails"),
+    (GENERATE, "cacheTokensDetails"), (GENERATE, "toolUsePromptTokensDetails"),
+    (EMBED, "promptTokensDetails"), (DECIDE, "input_tokens_by_modality"),
+])
+def test_contradictory_modality_counts_keep_the_reservation(cloud, route, field):
+    g = gateway()
+    if route == DECIDE:
+        def decision(req):
+            status, data = fake.decide(req)
+            data["usage"][field] = [{"modality": "text", "tokens": 90000}]
+            return status, data
+        cloud.decide = decision
+    else:
+        def answer(req):
+            status, data = (fake.embed if route == EMBED else fake.answer)(req)
+            data["usageMetadata"][field] = [{"modality": "TEXT", "tokenCount": 950000}]
+            return status, data
+        if route == EMBED:
+            cloud.embed = answer
+        else:
+            cloud.model = answer
+    assert ask(g, route)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx(WORST[route]) and lines(g)[0]["unknown"]
+
+
+def test_modality_totals_can_include_several_parts_but_never_negative_or_boolean_counts():
+    usage = {"promptTokenCount": 5, "totalTokenCount": 5, "cachedContentTokenCount": 2,
+             "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 2}],
+             "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 3}, {"modality": "IMAGE", "tokenCount": 2}]}
+    assert serve.measured("gemini-4-hydrogen", {"usageMetadata": usage}, 100) == usage
+    for bad in ([{"tokenCount": True}, {"tokenCount": 4}], [{"tokenCount": 6}, {"tokenCount": -1}], {}, None):
+        with pytest.raises(ValueError):
+            serve.measured("gemini-4-hydrogen", {"usageMetadata": usage | {"promptTokensDetails": bad}}, 100)
+    bill = {"input_tokens_by_modality": [{"modality": "text", "tokens": 5}],
+            "total_input_tokens": 5, "total_output_tokens": 0, "total_tokens": 5}
+    assert serve.measured(serve.DECISION, {"usage": bill}, 0)["promptTokenCount"] == 5
+
+
+@pytest.mark.parametrize("with_usage", [True, False])
+def test_generation_prompt_block_stops_after_one_request(cloud, with_usage):
+    g = gateway()
+    data: dict = {"promptFeedback": {"blockReason": "MODEL_ARMOR", "blockReasonMessage": "PRIVATE"}}
+    if with_usage:
+        data["usageMetadata"] = {"promptTokenCount": 100, "totalTokenCount": 100}
+    cloud.model = lambda body: (200, data)
+    status, headers, body = ask(g, GENERATE)
+    assert status == 422 and "Retry-After" not in headers and b"PRIVATE" not in body
+    assert len(lines(g)) == 1 and counts(g)["spent_usd"] == pytest.approx(100 * 1.65 / 1e6 if with_usage
+                                                                           else WORST[GENERATE])
+
+
+@pytest.mark.parametrize("failure", ["html", "offline"])
+def test_failed_warning_keeps_the_paid_answer_and_the_next_request_can_warn(cloud, monkeypatch, failure):
+    g = gateway()
+    day = g.periods(NOW)[0]
+    g.store.put(day, {"spent_usd": 36.0})
+    handle = cloud.handle
+
+    def fail(method, url, body):
+        if failure == "html" and cloud.asked and url.endswith("/" + day):
+            return 503, b"<html>Unreachable</html>"
+        if failure == "offline" and url.endswith("/dispatches"):
+            raise ConnectionError
+        return handle(method, url, body)
+
+    with monkeypatch.context() as m:
+        m.setattr(cloud, "handle", fail)
+        assert ask(g, GENERATE)[0] == 200
+    assert len(lines(g)) == 1 and counts(g)["held_usd"] == 0 and not cloud.told
+    assert ask(gateway(), GENERATE)[0] == 200
+    assert cloud.told == [{"level": "day-80", "gateway": "ai-gateway"}]

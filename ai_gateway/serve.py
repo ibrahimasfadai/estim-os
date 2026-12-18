@@ -405,12 +405,30 @@ def text_request(model: str, req: Any) -> dict:
     return body
 
 
+def breakdown(usage: dict, key: str, total: int, field: str = "tokenCount") -> None:
+    """Optional counts by modality must agree with the aggregate used for billing."""
+    if key not in usage:
+        return
+    parts = usage[key]
+    if not isinstance(parts, list):
+        raise ValueError
+    tokens = 0
+    for part in parts:
+        if not isinstance(part, dict) or type(part.get(field)) is not int or part[field] < 0:
+            raise ValueError
+        tokens += part[field]
+    if tokens != total:
+        raise ValueError
+
+
 def measured(model: str, data: dict, max_out: int) -> dict:
     """Usage in generateContent's units. Missing, negative or inconsistent counts must never release the hold."""
     if model == DECISION:
         usage = data["usage"]
         counts = {"promptTokenCount": usage["total_input_tokens"], "candidatesTokenCount": usage["total_output_tokens"],
                   "totalTokenCount": usage["total_tokens"]}
+        breakdown(usage, "input_tokens_by_modality", counts["promptTokenCount"], "tokens")
+        breakdown(usage, "output_tokens_by_modality", counts["candidatesTokenCount"], "tokens")
     else:
         counts = data["usageMetadata"]
     if not isinstance(counts, dict):
@@ -425,6 +443,10 @@ def measured(model: str, data: dict, max_out: int) -> dict:
             or (model in SEGMENT and (total > CONTEXT or answer + thoughts > SEGMENT[model]))
             or (model in INPUT_LIMIT and (cached or total != prompt))):
         raise ValueError
+    breakdown(counts, "promptTokensDetails", prompt)
+    breakdown(counts, "cacheTokensDetails", cached)
+    breakdown(counts, "candidatesTokensDetails", answer)
+    breakdown(counts, "toolUsePromptTokensDetails", tools)
     if model not in INPUT_LIMIT and not answer:
         for candidate in data.get("candidates", []):
             for part in candidate.get("content", {}).get("parts", []):
@@ -671,9 +693,11 @@ class Gateway:
             data = json.loads(got, object_pairs_hook=unique)
         except (ValueError, RecursionError):
             return invalid, {"unknown": True}, worst
-        blocked = model == DECISION and isinstance(data, dict) and bool(data.get("prompt_feedback"))
+        feedback = data.get("promptFeedback") if isinstance(data, dict) else None
+        blocked = ((model == DECISION and isinstance(data, dict) and bool(data.get("prompt_feedback")))
+                   or (model not in INPUT_LIMIT and isinstance(feedback, dict) and bool(feedback.get("blockReason"))))
         if blocked:
-            reply = text(422, "Vertex AI blocked the decision request.")
+            reply = text(422, "Vertex AI blocked the request.")
         try:
             usage = measured(model, data, gen.get("maxOutputTokens", 0))
             tokens, usd = cost(p, usage)
@@ -755,8 +779,8 @@ class Gateway:
                     self.warn(day, month, spent, line["at"], prior)
                 return
             why = "its hold had lapsed, or Firestore refused the commit"
-        except (StoreError, OSError) as e:
-            why = str(e)
+        except (StoreError, OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError) as e:
+            why = type(e).__name__
         print(f"a request's real cost was not counted, its worst case is: {why}", file=sys.stderr, flush=True)
 
     def warn(self, day: str, month: str, spent: float, at: str, prior: float | None) -> None:
@@ -767,8 +791,9 @@ class Gateway:
                 raised = bool(self.store.read(day).get("raised"))
                 if spent + prior >= TOLD_AT * self.limits(raised)["day"]:
                     self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", at)
-        except (StoreError, OSError) as e:
-            print(f"the daily warning could not be checked: {e}", file=sys.stderr, flush=True)
+        except Exception as e:
+            # A notification failure must never turn a completed operation into a paid retry.
+            print(f"the daily warning could not be checked: {type(e).__name__}", file=sys.stderr, flush=True)
 
     def lapse(self, now: datetime) -> None:
         """Counts each hold as old as LAPSE as spent at its worst case, with a line that says it lapsed: no request
@@ -824,14 +849,17 @@ class Gateway:
             if not self.store.claim(f"notices/{key}", at):
                 return
             told = {"ref": "main", "inputs": {"level": level, "gateway": self.name}}
-            status, _, _ = http("POST", self.github, json.dumps(told).encode(),
-                                {"Authorization": f"Bearer {self.github_token}",
-                                 "Accept": "application/vnd.github+json"}, 15)
-            if status != 204:
+            try:
+                status, _, _ = http("POST", self.github, json.dumps(told).encode(),
+                                    {"Authorization": f"Bearer {self.github_token}",
+                                     "Accept": "application/vnd.github+json"}, 15)
+                if status != 204:
+                    raise StoreError(f"GitHub answered {status}")
+            except Exception:
                 self.store.drop(f"notices/{key}")
-                raise StoreError(f"GitHub answered {status}")
-        except (StoreError, OSError) as e:
-            print(f"the phone was not told {level}: {e}", file=sys.stderr, flush=True)
+                raise
+        except Exception as e:
+            print(f"the phone was not told {level}: {type(e).__name__}", file=sys.stderr, flush=True)
 
     def page(self) -> str:
         now = self.clock()

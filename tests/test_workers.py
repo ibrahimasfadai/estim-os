@@ -1,6 +1,7 @@
 """Intake reads the pages of a PDF side by side in worker processes, and writes what intake wrote when it read one page
-after another, with any number of workers. Driven through intake() on an invented tender: a PDF of six pages, more than
-one worker's share, whose first and fifth page print the same text, and a picture file."""
+after another, with any number of workers. With one, as in the other tests, it reads them in its own process. Driven
+through intake() on an invented tender: a PDF of six pages, more than one worker's share, whose first and fifth page
+print the same text, and a picture file."""
 import hashlib
 import json
 import os
@@ -58,14 +59,15 @@ def made(run: Path) -> dict[str, str]:
             if p.is_file()}
 
 
-def test_intake_writes_the_same_files_with_one_worker_or_two(tmp_path, monkeypatch):
-    """Every file intake writes, its pictures too, is the same whatever the number of workers that read the pages."""
+def test_intake_writes_the_same_files_in_its_own_process_as_in_workers(tmp_path, monkeypatch, workers):
+    """Every file intake writes, its pictures too, is the same whether it reads the pages in its own process, as with
+    one worker, or in worker processes."""
     at = tender(tmp_path / "tender")
     runs = []
-    for workers in ("1", "2"):
-        monkeypatch.setenv("ESTIM_INTAKE_WORKERS", workers)
-        intake(at, tmp_path / workers / "brf-test" / "run", False)
-        runs.append(made(tmp_path / workers / "brf-test" / "run"))
+    for count in ("1", str(workers)):
+        monkeypatch.setenv("ESTIM_INTAKE_WORKERS", count)
+        intake(at, tmp_path / count / "brf-test" / "run", False)
+        runs.append(made(tmp_path / count / "brf-test" / "run"))
     assert runs[0] == runs[1]
     assert {f"b/{kind}/D1-{n}.webp" for kind in ("pages", "thumbs") for n in range(1, 7)} <= runs[0].keys()
 
@@ -94,7 +96,8 @@ def test_intake_json_holds_each_page_in_order_and_the_fifth_as_a_copy_of_the_fir
 
 
 @pytest.mark.parametrize("cut_at", [1, 2], ids=["before-any-picture", "after-the-compared-pictures"])
-def test_a_cut_intake_continued_reads_no_pdf_again_and_draws_only_the_missing_pictures(tmp_path, monkeypatch, cut_at):
+def test_a_cut_intake_continued_reads_no_pdf_again_and_draws_only_the_missing_pictures(tmp_path, monkeypatch, workers,
+                                                                                         cut_at):
     """Intake is cut once the text of the PDF is read: before any of its pictures is drawn, or once the two pages the
     duplicate check compares are drawn. Continued, it does not read the PDF again, draws no picture that is there, and
     writes the same files as an intake that was not cut."""
@@ -130,7 +133,8 @@ def with_a_page_missing(pdf: bytes) -> bytes:
     return pdf.replace(b"/Kids [4 0 R 6 0 R]", b"/Kids [4 0 R 9 0 R]")
 
 
-def test_a_file_that_does_not_open_is_kept_unread_and_a_continued_intake_reads_none_again(tmp_path, monkeypatch):
+def test_a_file_that_does_not_open_is_kept_unread_and_a_continued_intake_reads_none_again(tmp_path, monkeypatch,
+                                                                                            workers):
     """A PDF whose second page does not load, found so in a worker, and a DOCX and a PDF that do not open, found so in
     this process, are listed unread with why, and the PDF after the first is read. Cut before any picture is drawn,
     a continued intake reads none of the four again and writes the same files as one that was not cut."""

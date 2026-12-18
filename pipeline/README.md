@@ -91,8 +91,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 2. Intake (`intake.py`). Text, line boxes and an image per page. The pages of PDFs are read side by side in worker
    processes, one per processor thread of the machine (`ESTIM_INTAKE_WORKERS` sets another count, for a measurement),
    each taking 4 pages of a PDF at a time and opening the PDF itself: first the text, line boxes, labels and Tesseract
-   lines of every page, then the pictures. A DOCX, a spreadsheet or a picture file is read whole in intake's own
-   process, its pictures with it. A cancel, which ends `run.py` at once, leaves no worker: each ends itself within
+   lines of every page, then the pictures. With one worker, as in the tests, intake reads each PDF in its own process
+   when it keeps it. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, its pictures with
+   it. A cancel, which ends `run.py` at once, leaves no worker: each ends itself within
    0.2 s of the process that started it. A worker that dies ends the intake with an error. A file whose PDF header
    starts within its first 1024 bytes is a PDF whatever its name.
    PDF lines come from the text layer, rotation applied. A note typed over a page (a

@@ -361,12 +361,33 @@ def _notes(page, frame: _Frame):
     return out
 
 
-def _workers() -> ProcessPoolExecutor:
+def _workers() -> Executor:
     """The worker processes that read and draw the pages of PDFs: one per processor thread of this machine, or
     ESTIM_INTAKE_WORKERS for a measurement. Each starts as a new process, as on macOS, so the Linux server runs the
-    same way; each opens a PDF itself, as pdfium is not safe on threads."""
+    same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is intake's own process."""
     count = int(os.environ.get("ESTIM_INTAKE_WORKERS") or os.cpu_count() or 1)
+    if count == 1:
+        return _Here()
     return ProcessPoolExecutor(count, multiprocessing.get_context("spawn"), _worker, (os.getpid(),))
+
+
+class _Here(Executor):
+    """Intake's own process as its one worker: each call runs when its result is asked for, so a PDF is read when
+    intake keeps it, as before there were workers."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        return _Later(lambda: fn(*args, **kwargs))
+
+
+class _Later(Future):
+    def __init__(self, call):
+        super().__init__()
+        self.call = call
+
+    def result(self, timeout=None):
+        if not self.done():
+            self.set_result(self.call())
+        return super().result(timeout)
 
 
 def _worker(parent: int) -> None:
@@ -379,7 +400,7 @@ def _worker(parent: int) -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def pdf_pages(path: Path, pool: ProcessPoolExecutor) -> list[Future]:
+def pdf_pages(path: Path, pool: Executor) -> list[Future]:
     """The text pass of a PDF: its pages handed to the workers PAGES_PER_TASK at a time, each future giving its pages in
     order as (entry, lines) (_pdf_text). It is opened here only to count its pages, so a PDF that does not open raises
     PdfiumError here."""

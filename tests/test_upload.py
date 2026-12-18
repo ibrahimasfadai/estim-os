@@ -615,7 +615,7 @@ def scans(n: int) -> bytes:
     return raw.getvalue()
 
 
-def test_a_reading_cut_while_its_files_are_read_in_reads_only_the_files_left_when_it_is_continued(world):
+def test_a_reading_cut_while_its_files_are_read_in_reads_only_the_files_left_when_it_is_continued(world, workers):
     """The process is killed while intake reads the third file, as on 16 Dec 2026 two intake runs of the largest test
     tender were killed with the session that started them, after 39 minutes, and had kept nothing. Until the reading
     is continued, no process reads it and it has no end and no file check, which the wait screen says as a reading
@@ -647,7 +647,7 @@ def test_a_reading_cut_while_its_files_are_read_in_reads_only_the_files_left_whe
     assert not (run / "intake").exists()
 
 
-def test_a_reading_cancelled_while_its_files_are_read_in_leaves_no_process_behind(world):
+def test_a_reading_cancelled_while_its_files_are_read_in_leaves_no_process_behind(world, workers):
     """Cancel ends the reading's process at once, and the workers that read the PDFs' pages are not told: each ends
     itself once that process is gone. It is cancelled once the second PDF is kept, while a worker reads the third."""
     api, _, data = world

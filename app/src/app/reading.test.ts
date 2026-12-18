@@ -13,9 +13,8 @@ const FILES: FileCheck[] = [
 ]
 const status = (events: RunEvent[], running = true, files: FileCheck[] | null = FILES): Omit<RunStatus, 'now'> => ({ run_id: '20261212-161317', running, files, events })
 const LAST = ['review-a', 'review-b', 'form', 'docs-1', 'antal']
-const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'list-1', 'list-2', 'list-merge'), ev('frame', 'start')]
-const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver, 2 delar samtidigt',
-  'Slog ihop listan över vad underlaget kräver']
+const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'list-1', 'list-2'), ev('frame', 'start')]
+const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver i 2 delar']
 
 test('while the frame is asked, one line says so and the steps before it are a record in the past tense', () => {
   const v = view(status(upToFrame))
@@ -52,18 +51,26 @@ test('the sections of the calculation are said as sections, and one alone by its
   expect(two.side.map((s) => s.text)).toEqual(['Sammanfattar sidorna, del 1', 'Sammanfattar sidorna, del 2'])
 })
 
-test('the parts of the list are one line while they run, and the merge is one line after them', () => {
-  const started = [ev('run', 'start'), ...steps('guard', 'intake'), ...['list-1', 'list-2', 'list-3'].map((s) => ev(s, 'start')), ev('list-2', 'end', { found: { krav: 40 } })]
-  const v = view(status(started))
-  expect(v.title).toBe('Listar vad underlaget kräver, 3 delar samtidigt')
-  expect(v.side.map((s) => s.text)).toEqual(['Listar vad underlaget kräver, del 1', 'Listade 40 krav i underlaget, del 2', 'Listar vad underlaget kräver, del 3'])
-  const merging = view(status([...started, ev('list-1', 'end', { found: { krav: 30 } }), ev('list-3', 'end', { found: { krav: 12 } }), ev('list-merge', 'start')]))
-  expect(merging.title).toBe('Slår ihop listan över vad underlaget kräver')
-  expect(merging.side).toEqual([])
-  expect(merging.record.pop()).toBe('Listade 82 krav i 3 delar samtidigt')
-  // a tender read in one part has no merge, and its part is said alone
-  const one = [ev('run', 'start'), ...steps('guard', 'intake'), ev('list-1', 'start'), ev('list-1', 'end', { found: { krav: 3 } }), ev('frame', 'start')]
-  expect(view(status(one)).record.pop()).toBe('Listade 3 krav i underlaget')
+test('the parts of the list are one line that counts those done, also when they are many, and no merge follows', () => {
+  const started = [ev('run', 'start'), ...steps('guard', 'intake'), ...['list-1', 'list-2', 'list-3'].map((s) => ev(s, 'start'))]
+  expect(view(status(started)).title).toBe('Listar vad underlaget kräver')
+  const one = view(status([...started, ev('list-2', 'end', { found: { krav: 40 } })]))
+  expect(one.title).toBe('Listar vad underlaget kräver, 1 del klar')
+  expect(one.side).toEqual([])
+  const ended = [...started, ev('list-2', 'end', { found: { krav: 40 } }), ev('list-1', 'end', { found: { krav: 30 } }), ev('list-3', 'end', { found: { krav: 12 } })]
+  const framing = view(status([...ended, ev('frame', 'start')]))
+  expect(framing.title).toBe('Lägger upp kalkylens poster')
+  expect(framing.record.pop()).toBe('Listade 82 krav i 3 delar')
+  // the 142 parts of a tender of 402 pages, 32 under way: still one line, and no line per part
+  const parts = Array.from({ length: 142 }, (_, i) => `list-${i + 1}`)
+  const many = view(status([ev('run', 'start'), ...steps('guard', 'intake'), ...parts.slice(0, 110).flatMap((s) => [ev(s, 'start'), ev(s, 'end', { found: { krav: 5 } })]),
+    ...parts.slice(110).map((s) => ev(s, 'start'))]))
+  expect([many.title, many.side, many.record.length]).toEqual(['Listar vad underlaget kräver, 110 delar klara', [], 2])
+  const all = view(status([ev('run', 'start'), ...steps('guard', 'intake'), ...parts.flatMap((s) => [ev(s, 'start'), ev(s, 'end', { found: { krav: 5 } })]), ev('frame', 'start')]))
+  expect(all.record.pop()).toBe('Listade 710 krav i 142 delar')
+  // a tender read in one part is said alone
+  const alone = [ev('run', 'start'), ...steps('guard', 'intake'), ev('list-1', 'start'), ev('list-1', 'end', { found: { krav: 3 } }), ev('frame', 'start')]
+  expect(view(status(alone)).record.pop()).toBe('Listade 3 krav i underlaget')
 })
 
 test('a step that waits says why by its reason, and the reading goes on by itself', () => {
@@ -141,12 +148,12 @@ test('a step the app does not know is read, not named', () => {
 // The tests above use events with no found and no section, as a run read before the pipeline wrote them.
 test('each step that is done says what its end found, and a section is named by its name', () => {
   const ended = (step: string, found: RunEvent['found'], more: Partial<RunEvent> = {}) => [ev(step, 'start', more), ev(step, 'end', { ...more, found })]
-  const sections = [ev('run', 'start'), ...steps('guard', 'intake'), ...ended('list-1', { krav: 112 }), ...ended('list-2', { krav: 9 }), ...ended('list-merge', { krav: 118 }),
+  const sections = [ev('run', 'start'), ...steps('guard', 'intake'), ...ended('list-1', { krav: 112 }), ...ended('list-2', { krav: 9 }),
     ...ended('frame', { sections: 2, outline: 34 }), ev('posts-1', 'start', { section: 'Belysning' }), ev('posts-2', 'start', { section: 'Kraft' }),
     ev('posts-1', 'end', { section: 'Belysning', found: { posts: 14 } })]
   const v = view(status(sections))
-  expect(v.record).toEqual(['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade 121 krav i 2 delar samtidigt',
-    'Slog ihop listan till 118 krav', 'Lade upp 2 avsnitt med 34 poster'])
+  expect(v.record).toEqual(['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade 121 krav i 2 delar',
+    'Lade upp 2 avsnitt med 34 poster'])
   expect(v.title).toBe('Skriver posterna, 2 avsnitt samtidigt')
   expect(v.side).toEqual([{ text: 'Skrev 14 poster i avsnittet Belysning', state: 'done' }, { text: 'Skriver posterna i avsnittet Kraft', state: 'active' }])
   const posts = [...sections, ev('posts-2', 'end', { section: 'Kraft', found: { posts: 1 } })]
@@ -172,10 +179,10 @@ test('each step that is done says what its end found, and a section is named by 
 
 test('what happens now carries when it began, and a clock of it never goes back or counts down', () => {
   const at = (hms: string) => `2026-12-12T${hms}+00:00`
-  const reading = [ev('run', 'start', { at: at('16:00:00') }), ...steps('guard', 'intake', 'list-1'), ev('list-merge', 'start', { at: at('16:01:00') })]
+  const reading = [ev('run', 'start', { at: at('16:00:00') }), ...steps('guard', 'intake', 'list-1'), ev('frame', 'start', { at: at('16:01:00') })]
   expect(view(status(reading)).since).toBe(at('16:01:00'))
   // sections started in turns: the first one done, the clock still counts from it
-  const posts = [...reading, ev('list-merge', 'end'), ev('frame', 'start'), ev('frame', 'end'), ev('posts-1', 'start', { at: at('16:09:00') }),
+  const posts = [...reading, ev('frame', 'end'), ev('posts-1', 'start', { at: at('16:09:00') }),
     ev('posts-2', 'start', { at: at('16:09:30') }), ev('posts-1', 'end', { at: at('16:10:00') })]
   expect(view(status(posts)).since).toBe(at('16:09:00'))
   // continued after a cancel: a section done before counts no more, the one asked again counts from its new start

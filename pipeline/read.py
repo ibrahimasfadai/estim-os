@@ -1,15 +1,16 @@
 """Read (model): a request carries the tender or pages of it; the answer is asked in bounded pieces, so no answer has
 to fit a whole bundle inside the model's output limit. First the list of what the tender asks, alone, before any
-calculation exists: requests side by side, each over whole documents, write its rows, the contract terms among them;
-code checks each quote as an answer arrives, and one request groups the rows that are one demand, which code merges.
-Then the frame (project facts, sections, quantity tables with the figures several sections share, the outline that
-names every post and the entries of the list it takes, and each section's pages) from the whole tender, then the posts
-of each section in parallel, each from its own pages, then the review as two parallel requests (flags; checklist and
-products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a
-request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order of the list.
+calculation exists: requests side by side, each over at most LIST_PAGES pages of one document, write its rows, the
+contract terms among them, and code checks each quote as an answer arrives; no request merges them. Then the frame
+(project facts, sections, quantity tables with the figures several sections share, the outline that names every post
+and the entries of the list it takes, and each section's pages) from the whole tender, which puts the rows that state
+one demand in one post, then the posts of each section in parallel, each from its own pages, then the review as two
+parallel requests (flags; checklist and products) and beside them the fields of the tender form, the documents with a
+summary per page, at most PAGES pages a request, and the counts the calculation rests on. Code numbers the entries
+K1, K2 ... in the order of the list.
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
-(ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
+(ai_gateway/README.md). Each request leaves a record in calls/<nnn>-<step>.json with the request as sent. A step is kept
 when the request it would send now, to the same model, equals the one its record holds; otherwise it is asked again
 and the record it replaces is moved aside to calls-<time>/. The model and the thinking level are the run's, and run.py
 refuses other flags, unless a step names its own. A step's request carries the answers of the steps it takes, so a
@@ -18,7 +19,7 @@ The model gives an answer in segments of at most 65,536 tokens: one that ends wi
 carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
 keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach the
 step's limit, MAX_OUT unless the step names its own. An answer that is not whole is kept in
-calls/<nn>-<step>.incomplete.json. One that ends with STOP but is not JSON is asked once more; a second such answer, or
+calls/<nnn>-<step>.incomplete.json. One that ends with STOP but is not JSON is asked once more; a second such answer, or
 one that ends with another finish reason, stops the run, and one that reached its limit stops it as cut.
 The shared part of the requests (instructions, contract, and the whole tender in all but the list's and the posts')
 comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini
@@ -34,7 +35,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -60,15 +60,17 @@ PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run ta
 # Pages summarised by one request. In the frame, the summaries of 400 pages were 62 % of an answer that reached the
 # output limit; a request of 100 pages used at most 27 %.
 PAGES = 100
-# Characters of page text in one request of the list; a larger document is a request alone. On the tender of 402 pages
-# that makes 14 requests, and the AF, the E-BSK and the fire safety description, which held most of its rows, are each
-# a request alone or with one page more. Each of them, asked alone with the list's wording, ended in one segment in 95
-# to 199 s (17 Dec 2026). At 60,000 the E-BSK and an appendix, which listed 142 and 57 rows alone, share a request.
-SIZE = 50000
-# The list's requests and its merge name their own model. Less thinking shortened the list on both models (17 Dec 2026).
-BATCH_MODEL, MERGE_MODEL, LIST_THINKING = "gemini-4-hydrogen", "gemini-4-neon", "high"
-# Requests of one step asked at once, the list's batches and the posts' sections alike: the AI gateway holds each
-# request under way at its worst case against the day's limit (ai_gateway/README.md).
+# Pages of one document in one request of the list, each document cut in near-equal runs: the tender of 402 pages makes
+# 142 requests. The list's requests ask gemini-4-hydrogen with no thinking. Over 87 pages, 28 such requests answered in
+# one segment each, the largest with 8,288 tokens and in 63 s at most (17 Dec 2026), so an answer limit of 24,576 leaves
+# three times the room and holds each request at the AI gateway at 0.19 to 0.20 dollars.
+LIST_PAGES = 7
+LIST = {"model": "gemini-4-hydrogen", "thinking": "minimal", "max_out": 24576}
+# The AI gateway holds each request under way at its worst case against the day's limit (ai_gateway/README.md). The
+# list's requests are asked LIST_AT_ONCE at once, which hold at most 6.15 dollars: drawn from the 28 measured times, the
+# 142 requests would take about 254 s at 16 at once and 150 s at 32, and the list and the frame together must end in
+# 461 s, of which the frame took 221 s at worst (#198). The posts' sections are asked AT_ONCE at once.
+LIST_AT_ONCE = 32
 AT_ONCE = 16
 FORMAT = "\nKONTRAKT (TypeScript)\n"   # in every request, the result format follows this line
 
@@ -101,11 +103,13 @@ Regler:
 
 # step -> (the keys its answer may set, the closing instruction)
 # The list comes first and alone, so what the tender asks is written before any calculation exists. Requests side by
-# side each read whole documents and get the list of every file, so each knows what the others read: requests of 7
-# pages wrote 407 to 659 rows of 87 pages where one request wrote 170 to 240, and one that saw only pages of the fire
-# safety description listed 54 to 64 rows from it, where one request over the whole tender lists 5 to 12. One request a
-# document with this wording, on gemini-4-hydrogen at thinking high, kept all 108 priced rows that three readings of the
-# whole tender share (17 Dec 2026).
+# side each read at most 7 pages of one document with no thinking, and their instructions name only their own pages.
+# Over 87 pages of four documents, 14 such requests kept all 108 priced rows that three readings of the whole tender
+# share, on both of two tries, for 0.45 and 0.46 dollars in 63 and 36 s; their priced rows were 290 and 306, 5 % apart.
+# One request a document at thinking high gave 255 and 288, 12 % apart, and with no thinking lacked 11 and 27 of the 108
+# (17 Dec 2026). Small requests write a demand more than once, and the frame puts those rows in one post: a request
+# that merged the rows of a reading of 402 pages joined 53 of 771 for 0.83 dollars in 249 s, and left about 50 doubles
+# in four documents (18 Dec 2026).
 # Its kinds are a fixed list, and two of them name text that only looks like an obligation, so the model can say what
 # an entry is.
 # The main contractor has a kind of its own: on a total contract every stored list typed some duties of TE (BAS-P, the
@@ -120,11 +124,11 @@ Regler:
 # delivery.
 # The same request asks for the contract terms, as rows of kind villkor that no post has to take. Over the whole
 # tender they had a request of their own, given the list: asked inside it, they came out on one reading of a tender
-# with an AF and not on the next. No reading has yet asked a request over whole documents for them. A term the tender
-# itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a term that needs an
-# amount, percentage or date its document gives nowhere: on that tender the result named a security without saying its
-# amount was not given. Asked to say so of any term whose amount, time or scope was not given, the request said it of
-# general duties too: 17 to 26 of 26 to 33 such rows a reading were empty and up to 2 were false.
+# with an AF and not on the next. Asked in requests of whole documents at thinking high, the terms held 99 of the 111 of
+# the stored reading (18 Dec 2026); requests of 7 pages have not been asked for them. A term the tender itself leaves
+# open on the page is a row that says so and quotes the sentence that leaves it open. A request of 7 pages sees neither
+# the rest of its document nor the other documents, so it is not asked whether a term's amount is given anywhere or
+# whether a document a term names is in the tender.
 # It also says of each of its pages whether the page must be seen as a picture to be read right.
 BATCH = (("krav", "sidor"),
          "Svara nu ENDAST med {\"krav\": [...], \"sidor\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg "
@@ -160,32 +164,15 @@ BATCH = (("krav", "sidor"),
          "de administrativa föreskrifterna och anbudsformuläret, och varje annat ställe där ett villkor står. Ett "
          "villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Ta också med ett villkor som underlaget "
          "självt lämnar öppet, med en mening som säger att det bestäms senare, enligt överenskommelse eller senare "
-         "besked, som lämnar en uppgift tom eller som hänvisar till en handling som inte finns i underlaget: säg i "
-         "text vad som är öppet och citera den meningen. Säg också i text när ett villkor behöver ett belopp, en "
-         "procentsats eller ett datum för att kunna prissättas eller uppfyllas och dess dokument inte anger det "
-         "någonstans. Skriv inte att något saknas om ett allmänt åtagande som aldrig anger sådant. För ett villkor är "
-         "q hela den mening där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går "
-         "över flera rader.\n"
+         "besked, eller som lämnar en uppgift tom: säg i text vad som är öppet och citera den meningen. För ett "
+         "villkor är q hela den mening där just det villkoret står, kopierad exakt ur den sidans text, också när "
+         "meningen går över flera rader.\n"
          "sidor har en rad för varje sida här: {\"d\": dokument-id, \"p\": sida, \"bild\": true när sidan måste ses "
          "som bild för att läsas rätt, false när dess text räcker}.\n"
          "Ta bara med det som står på sidorna här.")
-# The merge gets every row, numbered, and the list of every file, but no part of the tender. It answers with groups of
-# row numbers, each the same row written twice or two sources of one demand, and never yes or no of a pair. Code
-# merges each group, so no row is written again: the time of a request follows the tokens it writes, on 17 Dec about
-# 157 a second on gemini-4-neon at thinking high. In the stored result of the tender of 402 pages 63 of 271 rows quote
-# more than one document, so a merged row keeps every ref of its group.
-MERGE = (("groups",),
-         "Svara nu ENDAST med {\"groups\": [...]}. Samma krav kan stå på flera rader i RADER: en läsare skrev samma "
-         "rad två gånger, eller flera dokument ställer samma krav. Varje grupp är {\"rows\": [nr för raderna i "
-         "gruppen], \"kind\": \"samma\" när raderna är samma rad skriven flera gånger, \"källor\" när raderna är "
-         "flera källor till samma krav}. Raderna i en grupp blir en rad med alla deras citat, med texten och slaget "
-         "från den rad som står först i gruppen, så skriv först den rad som bäst säger kravet. En rad som inte är "
-         "samma krav som någon annan rad står inte i någon grupp och står kvar som den är. Ingen rad står i mer än "
-         "en grupp. Rader som bara liknar varandra, till exempel samma arbete i två olika rum eller två villkor med "
-         "var sitt belopp, är olika rader. En rad av slaget huvudentreprenör och en rad av slaget arbete med samma "
-         "citat är olika rader: den ena är huvudentreprenörens åtagande, den andra elentreprenörens del av det.")
 # The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates
-# the work and the entries, so the section requests that run in parallel cannot both write the same work.
+# the work and the entries, so the section requests that run in parallel cannot both write the same work. The list's
+# requests each see a few pages, so one demand can be several rows, and the frame puts them in one post.
 # It writes the figures more than one section uses in the table shared: three tries of one section's posts assumed a
 # length the tender does not state as 4,500, 4,800 and 3,800 m, each section alone (#198). And it names each section's
 # pages, so a section's posts request carries those and not the whole tender of about 608,000 tokens.
@@ -195,7 +182,8 @@ FRAME = (("meta", "overview", "sections", "tables", "crew", "fill", "outline", "
          "tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som "
          "{nr, sec, name, krav}, numrerade sektion.löpnummer (1.1, 1.2 ...), där krav är id för de rader i KRAV som "
          "posten tar. Varje arbete och varje material står i exakt en post, och allmänna poster (etablering, "
-         "arbetsledning, dokumentation) står en gång. Varje rad i KRAV av slaget arbete eller material tas av en post, "
+         "arbetsledning, dokumentation) står en gång. Rader i KRAV som ställer samma krav, också när de citerar olika "
+         "sidor eller dokument, tas av samma post. Varje rad i KRAV av slaget arbete eller material tas av en post, "
          "eller står i aside som {id, why}, där why säger varför ingen post i kalkylen tar den. Posternas mängder, "
          "tider och källor skrivs i nästa steg. "
          "En av tabellerna i tables har id \"shared\" och kolumnerna uppgift, värde (ett tal), enhet och grund: de "
@@ -326,7 +314,7 @@ def records(run: Path) -> dict:
 
 
 def step_of(name: str) -> str:
-    """The step a record's file name, <nn>-<step>.json, names."""
+    """The step a record's file name, <nnn>-<step>.json, names."""
     return name.split("-", 1)[1].removesuffix(".json")
 
 
@@ -664,7 +652,7 @@ class Reader:
             with self.lock:
                 self.used.add(old)
             return kept()
-        path = self.run / "calls" / f"{nn:02d}-{step}.json"
+        path = self.run / "calls" / f"{nn:03d}-{step}.json"
         with step_events(self.run, step, **({"section": section} if section else {})) as end:
             answer = given(self._keys(self._post(nn, step, request, path, old, model, thinking), keys))
             end["found"] = {k: len(v) for k, v in answer.items() if isinstance(v, list)}
@@ -723,14 +711,14 @@ class Reader:
 
     def _post(self, nn: int, step: str, request: dict, path: Path, old: Path | None, model: str, thinking: str):
         """Ask model, then keep the record in path and move the one it replaces, old, aside. An answer that is not
-        whole is kept in <nn>-<step>.incomplete.json beside path, and one kept there before is moved aside. One that
+        whole is kept in <nnn>-<step>.incomplete.json beside path, and one kept there before is moved aside. One that
         ends with STOP but is not JSON is asked once more, and the events say so: on a tender of 402 pages one batch of
         14 wrote an invalid escape in a quote, and the same request asked again answered whole (18 Dec 2026). A second
         such answer, or one that ends for another reason, stops the run."""
         with self.lock:
             gateway = self.gateway = self.gateway or Vertex(f"{self.run.parent.name}/{self.run.name}", self.files,
                                                             self.run)
-        bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
+        bad = path.with_name(f"{nn:03d}-{step}.incomplete.json")
 
         def keep(record: dict) -> str:
             """Keep an answer that is not whole in bad, and say where."""
@@ -820,50 +808,29 @@ def pieces(pages: list) -> list[str]:
     return [named(pages[i:i + PAGES]) for i in range(0, len(pages), PAGES)]
 
 
-Batch = tuple[Page, ...]    # the pages of whole documents that one request of the list reads, in intake's order
+Batch = tuple[Page, ...]    # the pages of one document that one request of the list reads, in intake's order
 Row = dict                  # a row of the list as a request writes it: {"text", "cat", "refs": [{"d", "p", "q"}]}
-# The merge's answer is {"groups": [{"rows": [the number of each row of the group, from 1], "kind": "samma" or
-# "källor"}]}: the same row written twice, or two sources of one demand. A row in no group is a row of its own.
 
 
 def batches(intake: dict) -> list[Batch]:
-    """Every page of the tender once, in intake's order, each document whole, packed into batches of at most SIZE
-    characters of page text; a document larger than that is a batch alone. A page shown as a copy of another counts
-    no characters."""
-    out: list[list[Page]] = []
-    held = 0
+    """Every page of the tender once, in intake's order, each document cut in near-equal runs of at most LIST_PAGES
+    pages, as many as it takes. A file with no page is in no batch."""
+    out: list[Batch] = []
     for f in intake["files"]:
-        if "id" not in f or not f.get("pages"):
+        pages = [(f["id"], p["p"]) for p in f.get("pages") or []] if "id" in f else []
+        if not pages:
             continue
-        size = sum(len(p["text"]) for p in f["pages"] if not p.get("duplicate_of"))
-        if not out or held + size > SIZE:
-            out.append([])
-            held = 0
-        out[-1] += [(f["id"], p["p"]) for p in f["pages"]]
-        held += size
-    return [tuple(b) for b in out]
+        size = -(-len(pages) // -(-len(pages) // LIST_PAGES))
+        out += [tuple(pages[i:i + size]) for i in range(0, len(pages), size)]
+    return out
 
 
-def contents(intake: dict) -> str:
-    """Every document of the tender on a line of its own: its id, its name and its number of pages."""
-    return "\n".join(f"{f['id']} | {f['name']} | {len(f.get('pages') or [])} sidor" for f in intake["files"]
-                     if "id" in f)
-
-
-def batch_head(intake: dict, batch: Batch) -> list[dict]:
-    """The instructions of the request that reads batch: the pages it carries, every document of the tender, and the
-    rules of TASK without its first paragraph, which says that the whole tender follows."""
+def batch_head(batch: Batch) -> list[dict]:
+    """The instructions of the request that reads batch: the pages it carries, and the rules of TASK without its first
+    paragraph, which says that the whole tender follows."""
     return [{"text": "Du är en erfaren svensk elkalkylator. Nedan finns sidor ur ett förfrågningsunderlag, text per "
-             f"sida: {named(batch)}. Hela underlaget består av dessa dokument:\n{contents(intake)}\nÖvriga sidor och "
-             "dokument läses parallellt av andra. Svara med ett enda JSON-objekt. All text på svenska.\n\n"
-             + TASK.split("\n\n", 1)[1]}]
-
-
-def merge_head(intake: dict) -> list[dict]:
-    """The instructions of the merge: what the rows are, and every document of the tender."""
-    return [{"text": "Du är en erfaren svensk elkalkylator. Flera läsare har läst var sin del av ett "
-             "förfrågningsunderlag och listat vad det kräver av elentreprenören. Deras rader finns nedan (RADER), "
-             f"var och en med sitt nummer, nr. Hela underlaget består av dessa dokument:\n{contents(intake)}\n"}]
+             f"sida: {named(batch)}. Övriga sidor och dokument läses parallellt av andra. Svara med ett enda "
+             "JSON-objekt. All text på svenska.\n\n" + TASK.split("\n\n", 1)[1]}]
 
 
 def tender_lines(run: Path, intake: dict) -> dict:
@@ -893,70 +860,26 @@ def pictures(batch: Batch, answer: dict) -> set[Page]:
     return set(batch) - {(s.get("d"), s.get("p")) for s in said if s.get("bild") is False}
 
 
-def merged(rows: list[Row], answer: dict) -> list[Row]:
-    """rows with each group of the merge's answer made one row, where its first row stood, with that row's text and
-    kind and every ref of the group's rows, a ref held twice once. A group that names a row rows lacks, or a row that
-    another group holds, is not applied, and its rows stay as they are, as does a row in no group."""
-    groups = [list(dict.fromkeys(g["rows"])) for g in answer.get("groups") or []
-              if isinstance(g, dict) and isinstance(g.get("rows"), list) and g["rows"]
-              and all(type(n) is int for n in g["rows"])]
-    held = Counter(n for g in groups for n in g)
-    applied = {g[0]: g for g in groups if all(1 <= n <= len(rows) and held[n] == 1 for n in g)}
-    gone = {n for g in applied.values() for n in g[1:]}
-    out = []
-    for n, row in enumerate(rows, 1):
-        if n in applied:
-            refs = [r for m in applied[n] for r in rows[m - 1]["refs"]]
-            row = {**row, "refs": list({json.dumps(r, sort_keys=True): r for r in refs}.values())}
-        if n not in gone:
-            out.append(row)
-    return out
-
-
-def refs_of(rows: list[Row]) -> set[str]:
-    """Every ref of rows, each once."""
-    return {json.dumps(r, sort_keys=True) for row in rows for r in row["refs"]}
-
-
-def guarded(rows: list[Row], answer: dict) -> dict:
-    """The rows merged by the merge's answer, as the list passed on. A merge that loses a ref of rows is a fault in
-    this code, and stops the step."""
-    after = merged(rows, answer)
-    if lost := refs_of(rows) - refs_of(after):
-        raise RuntimeError(f"the merge lost {len(lost)} refs of the list, as {sorted(lost)[0]}")
-    return {"krav": after}
-
-
 def listing(reader: Reader, dropped: list[dict] | None = None) -> tuple[list[Row], frozenset[Page]]:
     """The list of what the tender asks, before it is numbered, and the pages that must be seen as a picture to be
-    read right, as (document id, page number). The batches are asked side by side, at most AT_ONCE at once, list-1,
-    list-2 ..., each with the text of its pages, no file and the list of every document, and each answer's quotes are
-    checked as it arrives; each ref the check removed is added to dropped, as report.json lists it. Then list-merge,
-    given every row numbered and the list of every document but no part of the tender, groups the rows that are one
-    demand, and code merges each group. A tender of one batch is not merged."""
+    read right, as (document id, page number). The batches are asked side by side, at most LIST_AT_ONCE at once,
+    list-1, list-2 ..., each with the text of its pages and no file, and each answer's quotes are checked as it
+    arrives; each ref the check removed is added to dropped, as report.json lists it. The rows are the batches' rows in
+    the batches' order, and no request merges them."""
     lines = tender_lines(reader.run, reader.intake)
     parts = batches(reader.intake)
-    steps = [f"list-{i}" for i in range(1, len(parts) + 1)]
 
     def ask(i: int) -> dict:
-        return reader.ask(i + 1, steps[i], [], BATCH, tender=Choice(frozenset(parts[i]), frozenset()),
-                          model=BATCH_MODEL, thinking=LIST_THINKING, head=batch_head(reader.intake, parts[i]),
-                          check=lambda answer: checked(answer, lines, steps[i]))
+        step = f"list-{i + 1}"
+        return reader.ask(i + 1, step, [], BATCH, tender=Choice(frozenset(parts[i]), frozenset()),
+                          head=batch_head(parts[i]), check=lambda answer: checked(answer, lines, step), **LIST)
 
-    with ThreadPoolExecutor(AT_ONCE) as pool:
+    with ThreadPoolExecutor(LIST_AT_ONCE) as pool:
         answers = list(pool.map(ask, range(len(parts))))
     if dropped is not None:
         dropped += [d for a in answers for d in a["dropped"]]
     rows = [row for a in answers for row in a["krav"]]
-    seen = frozenset(p for batch, a in zip(parts, answers, strict=True) for p in pictures(batch, a))
-    if len(parts) < 2:
-        return rows, seen
-    numbered = [{"nr": n, **row} for n, row in enumerate(rows, 1)]
-    merge = reader.ask(len(parts) + 1, "list-merge", [{"text": "RADER\n" + json.dumps(numbered, ensure_ascii=False)}],
-                       MERGE, tuple(steps), tender=Choice(frozenset(), frozenset()), model=MERGE_MODEL,
-                       thinking=LIST_THINKING, head=merge_head(reader.intake),
-                       check=lambda answer: guarded(rows, answer))
-    return merge["krav"], seen
+    return rows, frozenset(p for batch, a in zip(parts, answers, strict=True) for p in pictures(batch, a))
 
 
 def listed(krav: list[dict]) -> list[dict]:
@@ -1026,7 +949,7 @@ def read(reader: Reader) -> dict:
     list that its check removed, which no request carries."""
     dropped: list[dict] = []
     krav, _ = listing(reader, dropped)
-    lists = (*(f"list-{i}" for i in range(1, len(batches(reader.intake)) + 1)), "list-merge")
+    lists = tuple(f"list-{i}" for i in range(1, len(batches(reader.intake)) + 1))
     # Each ask names, last, the steps whose answers its request carries.
     draft, steps = calculation(reader, krav, lists)
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]

@@ -324,14 +324,14 @@ def test_a_run_cut_while_its_pictures_are_drawn_continues_with_every_picture_and
     monkeypatch.setattr(intake_module, "_pdf_pictures", lambda *args: drawn.append(args[1:3]) or draw(*args))
     run.main([*world["args"], "--run-id", made.name])
     assert drawn == [("D3", [1])] and lacking(made) == [] and (made / "bundle.json").is_file()
-    assert {p: w for p, w in written(made / "b").items() if p in there} == there and len(world["sent"]) == sent == 8
+    assert {p: w for p, w in written(made / "b").items() if p in there} == there and len(world["sent"]) == sent == 10
 
 
 def test_intake_ends_before_the_last_picture_and_a_run_that_stops_ends_with_every_picture_and_no_worker(world, workers,
                                                                                                          monkeypatch):
     """With worker processes, the step intake ends with the text read and only the two pictures the duplicate check
-    compares drawn. The AI gateway then refuses the first model step: the run stops, and it ends once its workers have
-    drawn every picture they were handed, and none of them is left."""
+    compares drawn. The AI gateway then refuses the list's three requests, one a document, which are asked side by side:
+    the run stops, and it ends once its workers have drawn every picture they were handed, and none of them is left."""
     runs = with_drawings(world)
     world["fail"] = lambda n: test_rerun.http_error(429, test_rerun.REFUSED, **{"X-AI-Gateway": "refused"})
     told, at_intake_end, started = pipeline.event, [], []
@@ -348,7 +348,7 @@ def test_intake_ends_before_the_last_picture_and_a_run_that_stops_ends_with_ever
     [stopped] = runs.iterdir()
     assert at_intake_end == [f"{folder}/D{d}-{p}.webp" for d, p in [(2, 2), (2, 3), (2, 4), (2, 6), (3, 1)]
                              for folder in ("pages", "thumbs")]
-    assert lacking(stopped) == [] and [step for step, _, _ in world["sent"]] == ["list"]
+    assert lacking(stopped) == [] and [step for step, _, _ in world["sent"]] == ["list"] * 3
     assert len(started) >= workers and not [pid for pid in started if alive(pid)]
 
 

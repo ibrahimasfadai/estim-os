@@ -118,7 +118,7 @@ const same = (now: string, done: string, found?: (f: Found) => string | false): 
 const section = (x: Step) => (x.section ? `avsnittet ${x.section}` : `avsnitt ${x.part}`)
 const piece = (x: Step, parts: number) => (parts > 1 ? `, del ${x.part}` : '')
 /** Each step the pipeline writes events for (pipeline/README.md, Run folder). list-<n>, posts-<k> and docs-<n> carry a
- * part; list-merge is a step of its own. */
+ * part. */
 const KIND: Record<string, Kind> = {
   guard: same('Kontrollerar filerna', 'Kontrollerade filerna'),
   intake: same('Läser in filerna', 'Läste in filerna'),
@@ -127,7 +127,6 @@ const KIND: Record<string, Kind> = {
     done: (x, parts) => (x.found.krav !== undefined ? `Listade ${fmtNum(x.found.krav)} krav i underlaget` : 'Listade vad underlaget kräver') + piece(x, parts),
     group: 'list',
   },
-  'list-merge': same('Slår ihop listan över vad underlaget kräver', 'Slog ihop listan över vad underlaget kräver', ({ krav }) => krav !== undefined && `Slog ihop listan till ${fmtNum(krav)} krav`),
   frame: same('Lägger upp kalkylens poster', 'Lade upp kalkylens poster', ({ sections, outline }) => sections !== undefined && outline !== undefined && `Lade upp ${plural(sections, 'avsnitt', 'avsnitt')} med ${plural(outline, 'post', 'poster')}`),
   posts: {
     now: (x) => `Skriver posterna i ${section(x)}`,
@@ -156,11 +155,15 @@ const UNKNOWN_KIND = same('Läser underlaget', 'Läste en del av underlaget')
 const all = (steps: Step[], key: Listed) => (steps.every((x) => x.found[key] !== undefined) ? steps.reduce((a, x) => a + (x.found[key] ?? 0), 0) : undefined)
 /** Steps that run side by side, said together when more than one of them is in the reading. */
 const GROUP: Record<Group, { now: (steps: Step[]) => string; done: (steps: Step[]) => string }> = {
+  // a part is a few pages, so a tender of 402 pages is 142 parts, read some at a time: one line counts those done
   list: {
-    now: (xs) => `Listar vad underlaget kräver, ${xs.length} delar samtidigt`,
+    now: (xs) => {
+      const done = xs.filter((x) => x.state === 'done').length
+      return done ? `Listar vad underlaget kräver, ${plural(done, 'del', 'delar')} ${done === 1 ? 'klar' : 'klara'}` : 'Listar vad underlaget kräver'
+    },
     done: (xs) => {
       const n = all(xs, 'krav')
-      return n === undefined ? `Listade vad underlaget kräver, ${xs.length} delar samtidigt` : `Listade ${fmtNum(n)} krav i ${xs.length} delar samtidigt`
+      return n === undefined ? `Listade vad underlaget kräver i ${fmtNum(xs.length)} delar` : `Listade ${fmtNum(n)} krav i ${fmtNum(xs.length)} delar`
     },
   },
   posts: {
@@ -176,7 +179,7 @@ const GROUP: Record<Group, { now: (steps: Step[]) => string; done: (steps: Step[
   },
 }
 
-/** A step id as its kind and part: posts-63.B is posts and 63.B; review-a and list-merge are themselves. */
+/** A step id as its kind and part: posts-63.B is posts and 63.B; review-a is itself. */
 function parse(id: string): { kind: string; part: string } {
   if (Object.hasOwn(KIND, id)) return { kind: id, part: '' }
   const i = id.indexOf('-')
@@ -224,7 +227,7 @@ export interface View {
   /** What happens now, or how the reading ended. */
   title: string
   note: string
-  /** The steps that run side by side now, each in its own tense. Empty while one step runs. */
+  /** The steps that run side by side now, each in its own tense. Empty while one step runs, and for the list's parts. */
   side: SideStep[]
   /** The steps that are done, oldest first, in the past tense. */
   record: string[]
@@ -254,7 +257,7 @@ export function view(s: Omit<RunStatus, 'now'>): View {
     phase,
     title: phase === 'reading' ? (now ? said(now, 'now') : PHASE.reading.title) : PHASE[phase].title,
     note: waiting ? WAIT[waiting.reason ?? ''] ?? WAIT_ELSE : endNote(phase, state.end),
-    side: now && now.steps.length > 1 ? now.steps.map((x) => ({ text: say(x, x.state === 'done' ? 'done' : 'now'), state: x.state === 'failed' ? 'stopped' : x.state })) : [],
+    side: now && now.steps.length > 1 && now.group !== 'list' ? now.steps.map((x) => ({ text: say(x, x.state === 'done' ? 'done' : 'now'), state: x.state === 'failed' ? 'stopped' : x.state })) : [],
     record,
     since: starts[0] ?? null,
   }

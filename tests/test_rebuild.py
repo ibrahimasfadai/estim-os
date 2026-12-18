@@ -243,10 +243,10 @@ def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
     half_before = files(half)
     shutil.copytree(ROOT / "app" / "e2e-live" / "runs" / "kv-asken", runs / "kv-asken")
     older, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
-    (older / "calls" / "01-list-1.json").rename(older / "calls" / "01-krav.json")
+    (older / "calls" / "001-list-1.json").rename(older / "calls" / "01-krav.json")
     shutil.copy(older / "calls" / "01-krav.json", older / "calls" / "02-villkor.json")
     save(older / "report.json", {**json.loads((older / "report.json").read_bytes()), "calls": read.records(older)})
-    (moved / "calls" / "09-antal.json").rename(tmp_path / "antal-2.json")
+    (moved / "calls" / "009-antal.json").rename(tmp_path / "antal-2.json")
     folders = (runs / "kv-asken" / "20260101-120000", older, moved)
     before = [files(p) for p in folders]
     assert rebuilt(made) == ["same", "unbuilt", "unbuilt", "unbuilt"]

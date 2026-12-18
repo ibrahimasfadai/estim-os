@@ -1069,7 +1069,7 @@ def test_an_answer_in_two_segments_is_read_as_one(cloud, monkeypatch, tmp_path):
     first, second = cloud.asked
     assert second.pop("continuationToken") and first == second
     assert first["generationConfig"]["maxOutputTokens"] == 131072
-    record = json.loads((run / "calls" / "01-list-1.json").read_text())
+    record = json.loads((run / "calls" / "001-list-1.json").read_text())
     assert (record["finish"], record["segments"], record["answer"]) == ("STOP", 2, json.dumps(LISTED))
 
 
@@ -1079,7 +1079,7 @@ def test_the_record_of_an_answer_in_two_segments_counts_the_tokens_of_both(cloud
     all that was asked."""
     run = tmp_path / "runs" / "brf-test" / "r1"
     asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH)
-    assert json.loads((run / "calls" / "01-list-1.json").read_text())["usage"] == {
+    assert json.loads((run / "calls" / "001-list-1.json").read_text())["usage"] == {
         "prompt": 2 * PROMPT, "cached": 400, "output": 160, "thoughts": 60}
 
 
@@ -1111,7 +1111,7 @@ def test_an_answer_whose_text_is_not_json_twice_stops_the_reading_with_a_plain_r
     run = tmp_path / "runs" / "brf-test" / "r1"
     with pytest.raises(read.Stop) as stopped:
         asking(cloud, monkeypatch, run, model).ask(1, "list-1", [], read.BATCH)
-    kept_at = run / "calls" / "01-list-1.incomplete.json"
+    kept_at = run / "calls" / "001-list-1.incomplete.json"
     assert stopped.value.reason == "incomplete" and str(stopped.value) == (
         f"list-1: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == 2 * json.dumps(LISTED)
@@ -1128,7 +1128,7 @@ def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_readi
     with pytest.raises(read.Stop) as stopped:
         asking(cloud, monkeypatch, run, fake.in_two(listing(json.dumps(LISTED)[:-10], "MAX_TOKENS"))).ask(
             1, "list-1", [], read.BATCH)
-    kept_at = run / "calls" / "01-list-1.incomplete.json"
+    kept_at = run / "calls" / "001-list-1.incomplete.json"
     assert stopped.value.reason == "cut" and str(stopped.value) == (
         f"list-1: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == json.dumps(LISTED)[:-10] and len(cloud.asked) == 2
@@ -1145,7 +1145,7 @@ def test_a_model_that_never_ends_its_answer_is_asked_no_more_once_the_answer_rea
     with pytest.raises(read.Stop) as stopped:
         asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "list-1", [], read.BATCH)
     assert len(cloud.asked) == 4 and stopped.value.reason == "cut"
-    assert json.loads((run / "calls" / "01-list-1.incomplete.json").read_text())["usage"]["output"] == 160_000
+    assert json.loads((run / "calls" / "001-list-1.incomplete.json").read_text())["usage"]["output"] == 160_000
 
 
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():

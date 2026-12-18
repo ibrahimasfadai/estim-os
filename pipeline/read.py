@@ -203,21 +203,27 @@ DOCS = (("docs", "form"),
         "som listas här och inga andra. Övriga sidor sammanfattas parallellt av andra.\n")
 # The tender form is not in the list: the list holds what the tender puts on the electrical contractor, and a form's
 # fields (a price, a name, a signature) are not obligations. Code checks the quote of each field's label and of each
-# answer, and fills a field only with an answer whose quote checked.
+# answer, and fills a field only with an answer whose quote checked. On a table each cell to fill in is a field, as an
+# estimator prices each area (the user, #199): asked for "en ruta eller rad", three asks gave a price table of 17 rows
+# with up to 7 areas a row 17, 12 and 24 fields. check keeps a cell's first checked quote, its row's, as its source.
 FORM = ("form är fälten i anbudsformuläret som står på dessa sidor. Ett anbudsformulär är en blankett i "
         "underlaget som anbudsgivaren ska fylla i och lämna med anbudet, till exempel ett anbudsformulär, en "
         "prisbilaga eller en à-prislista med tomma rutor. Har dessa sidor ingen sådan blankett, är form []. "
-        "Ett fält är en ruta eller rad där anbudsgivaren ska skriva något: ett belopp, ett antal, en uppgift, ett Ja "
-        "eller en underskrift. Står flera ledtexter i samma ruta, till exempel namn, adress och telefon, är varje "
-        "ledtext ett eget fält. Ta med varje fält i blanketten i den ordning det står, också fält för andra yrken än "
-        "el. Text som bara förklarar eller ställer ett villkor, utan en ruta att fylla i, är inget fält.\n"
+        "Ett fält är en ruta eller linje där anbudsgivaren ska skriva något: ett belopp, ett antal, en uppgift, ett "
+        "Ja eller en underskrift. I en tabell är varje ruta som anbudsgivaren ska fylla i ett eget fält: en rad med "
+        "flera sådana rutor är ett fält per ruta, inte ett fält. Står flera ledtexter i samma ruta, till exempel "
+        "namn, adress och telefon, är varje ledtext ett eget fält. Ta med varje fält i blanketten i den ordning det "
+        "står, också fält för andra yrken än el. Text som bara förklarar eller ställer ett villkor, utan en ruta att "
+        "fylla i, är inget fält.\n"
         "Varje fält är {\"section\": rubriken i blanketten som fältet står under, \"label\": fältets ledtext som "
         "den står, \"kind\": slag, \"unit\": enheten som blanketten skriver vid fältet (till exempel kr, kr/tim, %) "
         "eller \"\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": fältets ledtext kopierad exakt ur den "
         "sidans text}], \"answer\": null eller {\"value\": svaret, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
-        "\"q\": ordagrant citat där underlaget anger svaret}]}}. Står samma ledtext flera gånger på sidan, citera "
-        "också raden närmast före, så att citatet bara står en gång på sidan, och kopiera då varje tecken mellan "
-        "raderna, också | mellan rutorna. kind är ett av:\n"
+        "\"q\": ordagrant citat där underlaget anger svaret}]}}. En ruta på en tabellrad med flera rutor att fylla "
+        "i har label \"radens ledtext – kolumnens ledtext\", var och en som den står, och i refs två citat, först "
+        "radens ledtext och sedan kolumnens, kopierade exakt ur den sidans text. Står samma ledtext flera gånger på "
+        "sidan, citera också raden närmast före, så att citatet bara står en gång på sidan, och kopiera då varje "
+        "tecken mellan raderna, också | mellan rutorna. kind är ett av:\n"
         "price: ett belopp eller ett pris i kronor.\n"
         "pct: en procentsats.\n"
         "number: ett antal, till exempel veckor.\n"

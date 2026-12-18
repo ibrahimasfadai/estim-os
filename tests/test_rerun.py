@@ -85,14 +85,14 @@ TOKEN = "gateway-token-from-env-file"
 # changed when the answer limit went from 65,536 to 131,072 tokens: each step of a reading stored before that is asked
 # again. Frame, posts and the steps that take them changed when the frame and the posts began to carry chosen pages.
 # The reviews, the counts and the pages changed when each began to carry only what its task needs. The counts changed
-# again when they began to ask at medium thinking.
+# again when they began to ask at medium thinking, and the pages when each cell to fill in on a table became a field.
 WIRE = {"krav": "5024380ce82fff9ac7f4c49386d66285037c0b292c04f98d36bc37ebd9a86ebe",
         "villkor": "701d99718008a3b82aa6d9d23d346babb60293ea481fff9c7f35f5daebf98697",
         "frame": "ae0e2a19f8182efad03c7a160e948d3728194ef93f3187ac93aac1d4213fa960",
         "posts": "fa62bcd19db78cb7eaee621b16e1d9f762655b5b1448f4fe6333d89787aaa131",
         "review-a": "d4317b861815f0b3cf756b22e5cee9d521b446d8a86d4ded35bd331a5eea36d6",
         "review-b": "2be834b84d62e4fe2a5400e2ca4db29bf6cf1aa7e13b76d85a7a3af5179e769f",
-        "docs": "b460a4c268fbf6c4486bf69297a10565f5c3837aca42e329f27ed36326ea407d",
+        "docs": "3a86f40cdd2fa2734e9217f75898a9cee610fbdd74679f6d4d8c5fc39be87da0",
         "antal": "229867dc3a51243d6d67503939cf3e4fcdfdd7841bb3769f21b847315b9870f9"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording

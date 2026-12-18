@@ -171,6 +171,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    tender were 62 % of an answer that reached the output limit. It also writes the fields of the tender form on its
    pages (`form`), `[]` when they hold none: each field with its heading, its label and a quote of the label, its kind
    (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender itself states what goes in the field.
+   On a table each cell to fill in is a field. On a row of several such cells, a cell's label is its row's and its
+   column's, and it quotes both, the row first.
    The form's fields of every pile are joined in the tender's order, and check takes each page's summary by its page
    number.
    An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it

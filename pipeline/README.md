@@ -127,13 +127,14 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    draws only the PDF pictures that are missing. On 16 Dec 2026 two intake runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). Every request but the posts' carries the instructions, the result format `app/src/types/bundle.ts`
-   and the whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead
-   of the whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then
-   shown with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes
-   whole; one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name
-   its own model, thinking level and answer limit: the frame and the posts ask `gemini-4-hydrogen` at high thinking for
-   at most 65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
+3. Read (`read.py`). The list's, the terms' and the frame's requests carry the instructions, the result format
+   `app/src/types/bundle.ts` and the whole tender, in that order and byte for byte the same. The reader can also give a
+   step its own instructions in place of the shared ones, and chosen pages instead of the whole tender: the text of
+   some pages and the PDFs of some pages, or no part of the tender. A document is then shown with its chosen pages, and
+   its header names them when they are not all. A PDF whose every page is chosen goes whole; one of which only some are
+   goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name its own model, thinking level and
+   answer limit: the frame, the posts and the closing requests ask `gemini-4-hydrogen` at high thinking for at most
+   65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
    calculation exists: one obligation per entry, each with a quote and a kind from a fixed list (`arbete`, `material`,
    `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`, `produktdata`,
    `ritningsnot`). A second request, given the list, adds each contract term that is not yet a row of its own, also one
@@ -147,19 +148,22 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    each section in parallel, each post as the outline names it, with a quantity and a time per unit. A section's request
    carries the frame, the entries its posts take, the text and the PDFs of its pages. Its pages are the frame's for it
    and for every section, those its entries and the frame's tables quote, and the page each copy among them repeats. A
-   page the tender does not have is left out, and check drops `pages` from the result. Then two review requests in
-   parallel (flags; checklist and products),
-   and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
-   and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
-   itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
-   alone for the documents (`docs`) and a summary of each page, each request for at most 100 pages, so that no answer
-   grows with the tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached
-   the output limit. Check takes each page's summary by its page number. And beside them, a request given the
-   calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
-   sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
-   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts that
-   rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
-   (`null` when it says no such thing).
+   page the tender does not have is left out, and check drops `pages` from the result. Then the closing requests side
+   by side (`closing()`). Two review requests (flags; checklist and products) and a request for the counts the
+   calculation rests on (`tallies`) each carry the calculation and no page or file of the tender. Their instructions
+   say so, and that a quote in a ref must be one the calculation already holds, copied exactly. The counts are flats,
+   premises, rooms of each kind, risers, stages, fixtures, sets of documents, each with its number or `null`, how it
+   was had, `src` for the line that states that number in digits or in words (`null` for a count made on a drawing,
+   worked out, assumed, or given two numbers), the posts that rest on it, and `guide` for the line where the tender
+   says the drawing the count was taken from is only a guide (`null` when it says no such thing). Beside them, the
+   pages go in piles of whole documents of at most 50 pages, a longer document cut every 50 pages, and a request
+   `docs-<n>` per pile carries the text and the PDFs of its pages alone. It writes the documents (`docs`) with a
+   summary of each page, so that no answer grows with the tender's pages: in the frame, the summaries of a 400-page
+   tender were 62 % of an answer that reached the output limit. It also writes the fields of the tender form on its
+   pages (`form`), `[]` when they hold none: each field with its heading, its label and a quote of the label, its kind
+   (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender itself states what goes in the field.
+   The form's fields of every pile are joined in the tender's order, and check takes each page's summary by its page
+   number.
    An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
    in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
    asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined
@@ -236,7 +240,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
-| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in its answer by the answer's key, as `{"krav": 112}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `antal`, `docs-<n>`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in its answer by the answer's key, as `{"krav": 112}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |

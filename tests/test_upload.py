@@ -213,7 +213,7 @@ def test_no_model_request_is_made_before_the_check_is_stored(read_through_a_rest
 
 def test_the_events_are_the_ones_the_pipeline_wrote_in_order_after_the_api_was_restarted(read_through_a_restart):
     """The API that saw the start stopped during the frame; the one started after tells every event the pipeline wrote,
-    in the order of its file: each step's start and end, the five last steps side by side, and the run's end. The
+    in the order of its file: each step's start and end, the four closing steps side by side, and the run's end. The
     finished reading is the project's result."""
     api, _, data, run_id, before = read_through_a_restart
     after = api.ended("brf-test", run_id)
@@ -225,7 +225,7 @@ def test_the_events_are_the_ones_the_pipeline_wrote_in_order_after_the_api_was_r
     assert told[:11] == [("run", "start"), ("guard", "start"), ("guard", "end"), ("intake", "start"),
                          ("intake", "end"), ("krav", "start"), ("krav", "end"), ("villkor", "start"),
                          ("villkor", "end"), ("frame", "start"), ("frame", "end")]
-    last = ("review-a", "review-b", "form", "docs-1", "antal")
+    last = ("review-a", "review-b", "antal", "docs-1")
     assert sorted(told[11:-3]) == sorted((s, e) for s in last for e in ("start", "end"))
     assert told[-3:] == [("check", "start"), ("check", "end"), ("run", "end")]
     assert after["events"][-1]["outcome"] == "done"

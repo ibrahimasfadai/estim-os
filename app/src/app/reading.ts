@@ -137,10 +137,9 @@ const KIND: Record<string, Kind> = {
     ...same('Går igenom checklistan och produkterna', 'Gick igenom checklistan och produkterna', ({ checklist, products }) => checklist !== undefined && products !== undefined && `Gick igenom ${plural(checklist, 'punkt', 'punkter')} i checklistan och ${plural(products, 'produkt', 'produkter')}`),
     group: 'last',
   },
-  form: { ...same('Läser anbudsformuläret', 'Läste anbudsformuläret', ({ form }) => (form === 0 ? 'Hittade inget anbudsformulär' : !!form && `Läste ${plural(form, 'fält', 'fält')} i anbudsformuläret`)), group: 'last' },
   docs: {
     now: (x, parts) => `Sammanfattar sidorna${piece(x, parts)}`,
-    done: (x, parts) => (x.found.docs !== undefined ? `Sammanfattade sidorna i ${plural(x.found.docs, 'handling', 'handlingar')}` : 'Sammanfattade sidorna') + piece(x, parts),
+    done: (x, parts) => (x.found.docs !== undefined ? `Sammanfattade sidorna i ${plural(x.found.docs, 'handling', 'handlingar')}` : 'Sammanfattade sidorna') + (x.found.form ? ` och läste ${plural(x.found.form, 'fält', 'fält')} i anbudsformuläret` : '') + piece(x, parts),
     group: 'last',
   },
   antal: { ...same('Räknar antalen kalkylen vilar på', 'Räknade antalen kalkylen vilar på', ({ tallies }) => tallies !== undefined && `Räknade ${tallies === 1 ? 'antalet' : 'antalen'} för ${plural(tallies, 'sak', 'saker')} kalkylen vilar på`), group: 'last' },

@@ -21,8 +21,10 @@ a scanned sheet, adds no line. An image file is one such page (image_pages).
 A file that intake does not read, cannot open, or cannot unpack from its zip is listed as unread with why, and the rest
 is read. The file check (file_check) is what code knows of each file before the model reads anything; run.py writes it
 again beside the result.
-The pages of PDFs are read side by side in worker processes (_workers), in two passes: first the text of every page,
-then the pictures. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, pictures and all.
+The pages of PDFs are read side by side in worker processes (workers): intake hands them the text of every page and
+the pictures the duplicate check compares, and ends; run.py then hands them the other pictures (pictures), which they
+draw while the model reads. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, pictures and
+all.
 """
 import bisect
 import csv
@@ -361,10 +363,11 @@ def _notes(page, frame: _Frame):
     return out
 
 
-def _workers() -> Executor:
+def workers() -> Executor:
     """The worker processes that read and draw the pages of PDFs: one per processor thread of this machine, or
     ESTIM_INTAKE_WORKERS for a measurement. Each starts as a new process, as on macOS, so the Linux server runs the
-    same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is intake's own process."""
+    same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is the process that asks for a
+    result. Leaving the pool waits for what its worker processes were handed."""
     count = int(os.environ.get("ESTIM_INTAKE_WORKERS") or os.cpu_count() or 1)
     if count == 1:
         return _Here()
@@ -372,8 +375,8 @@ def _workers() -> Executor:
 
 
 class _Here(Executor):
-    """Intake's own process as its one worker: each call runs when its result is asked for, so a PDF is read when
-    intake keeps it, as before there were workers."""
+    """The process that asks for a result as its one worker: each call runs when its result is asked for, so a PDF is
+    read when intake keeps it, as before there were workers, and a picture is drawn when run.py waits for it."""
 
     def submit(self, fn, /, *args, **kwargs):
         return _Later(lambda: fn(*args, **kwargs))
@@ -451,16 +454,27 @@ def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
     pdf.close()
 
 
-def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> None:
-    """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, drawn by the workers PAGES_PER_TASK
-    pages at a time; returns when all are drawn. A picture in b is of the file whose text is kept: intake removes the
-    pictures of a PDF before it keeps the text it read again."""
+def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> list[Future]:
+    """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, handed to the workers PAGES_PER_TASK
+    pages at a time: each future ends when its pages are drawn. A picture in b is of the file whose text is kept: intake
+    removes the pictures of a PDF before it keeps the text it read again."""
     missing = {doc: (path, [p for p in pages if not all((b / folder / f"{doc}-{p}.webp").is_file()
                                                         for folder in ("pages", "thumbs"))])
                for doc, (path, pages) in pdfs.items()}
-    for part in [pool.submit(_pdf_pictures, path, doc, pages[k:k + PAGES_PER_TASK], b)
-                 for doc, (path, pages) in missing.items() for k in range(0, len(pages), PAGES_PER_TASK)]:
-        part.result()
+    return [pool.submit(_pdf_pictures, path, doc, pages[k:k + PAGES_PER_TASK], b)
+            for doc, (path, pages) in missing.items() for k in range(0, len(pages), PAGES_PER_TASK)]
+
+
+def _pdfs(files: list[dict]) -> dict[str, tuple[Path, list[int]]]:
+    """Each PDF of intake.json's files, {doc: (path, pages)}."""
+    return {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
+
+
+def pictures(pool: Executor, run: Path, data: dict) -> list[Future]:
+    """The pictures of the PDF pages that run/b lacks, handed to the workers to be drawn while the model reads: each
+    future ends when its pages are drawn, or raises why one cannot be. Intake drew those the duplicate check compares;
+    a cut or a cancel may have left others undrawn, so a continued run draws those too."""
+    return _draw_missing(pool, run / "b", _pdfs(data["files"]))
 
 
 class Unreadable(Exception):
@@ -787,97 +801,92 @@ def _unread(path: Path) -> tuple[str, str]:
                                   + "; intake reads PDF, DOCX, XLSX, CSV and pictures")
 
 
-def intake(root: Path, run: Path, mask: bool) -> dict:
-    """The tender read in passes. The text: each PDF's pages in the workers, side by side, and each other file whole in
-    this process, pictures and all. Then the pictures of the PDF pages the duplicate check compares, the duplicate
-    check, and last the pictures of every other PDF page. What is made of each file is kept in run/intake/<doc>.json,
-    of a PDF once its lines are written and of another file once its pictures are too. So an intake that is cut goes
-    on at the file it was reading, and draws only the PDF pictures that are missing; a record of other bytes is read
-    again."""
+def intake(root: Path, run: Path, mask: bool, pool: Executor) -> dict:
+    """The tender read in passes, with the workers of pool. The text: each PDF's pages in the workers, side by side,
+    and each other file whole in this process, pictures and all. Then the pictures of the PDF pages the duplicate check
+    compares, and the duplicate check. The pictures of the other PDF pages are left to pictures. What is made of each
+    file is kept in run/intake/<doc>.json, of a PDF once its lines are written and of another file once its pictures
+    are too. So an intake that is cut goes on at the file it was reading, and draws only the PDF pictures that are
+    missing; a record of other bytes is read again."""
     b, kept = run / "b", run / "intake"
     found = []
     _collect(root, run, found)
     files, seen_file, ids = [], {}, 0
     made, reading = {}, {}     # what is made of each file; each PDF the workers read, {doc: (path, sha, parts)}
-    pool = _workers()
-    try:
-        for rel, path, unread in found:
-            sha = _sha256(path)
-            f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
-            files.append(f)
-            if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
-                f["duplicate_of"] = seen_file[sha]
-                f["kind"], f["pages"] = "duplicate", []
-                continue
-            ids += 1
-            f["id"] = f"D{ids}"
-            if not unread:
-                seen_file[sha] = f["id"]
-            kind, reader = _reader(path)
-            if unread or reader is None:
-                f["kind"], f["pages"] = "unread", []
-                f["reason"], f["why"] = unread or _unread(path)
-                continue
-            f["kind"] = kind
-            record = kept / f"{f['id']}.json"
-            if record.is_file() and (old := load(record))["sha256"] == sha:
-                made[f["id"]] = old
-            elif kind != "pdf":
-                made[f["id"]] = _read(reader, path, f["id"], sha, b, record)
-            else:
-                try:
-                    reading[f["id"]] = (path, sha, pdf_pages(path, pool))
-                except pdfium.PdfiumError as e:
-                    made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
-                    save(record, made[f["id"]])
-        for doc, (path, sha, parts) in reading.items():
+    for rel, path, unread in found:
+        sha = _sha256(path)
+        f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
+        files.append(f)
+        if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
+            f["duplicate_of"] = seen_file[sha]
+            f["kind"], f["pages"] = "duplicate", []
+            continue
+        ids += 1
+        f["id"] = f"D{ids}"
+        if not unread:
+            seen_file[sha] = f["id"]
+        kind, reader = _reader(path)
+        if unread or reader is None:
+            f["kind"], f["pages"] = "unread", []
+            f["reason"], f["why"] = unread or _unread(path)
+            continue
+        f["kind"] = kind
+        record = kept / f"{f['id']}.json"
+        if record.is_file() and (old := load(record))["sha256"] == sha:
+            made[f["id"]] = old
+        elif kind != "pdf":
+            made[f["id"]] = _read(reader, path, f["id"], sha, b, record)
+        else:
             try:
-                read = [page for part in parts for page in part.result()]
+                reading[f["id"]] = (path, sha, pdf_pages(path, pool))
             except pdfium.PdfiumError as e:
-                made[doc] = {"sha256": sha, "why": _why(e, path)}
-                save(kept / f"{doc}.json", made[doc])
-                continue
-            for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
-                for old in (b / folder).glob(f"{doc}-*.webp"):
-                    old.unlink()
-            save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
-            made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
+                made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
+                save(record, made[f["id"]])
+    for doc, (path, sha, parts) in reading.items():
+        try:
+            read = [page for part in parts for page in part.result()]
+        except pdfium.PdfiumError as e:
+            made[doc] = {"sha256": sha, "why": _why(e, path)}
             save(kept / f"{doc}.json", made[doc])
-        manifest = {}
-        for f in files:
-            if (m := made.get(f.get("id"))) is None:
-                continue
-            if "why" in m:
-                f["kind"], f["pages"], f["reason"], f["why"] = "unread", [], "broken", m["why"]
-                continue
-            f["pages"], approx = m["pages"], m["approx"]
-            ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
-            manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
-                                 "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
-        pages = [((f["id"], pg["p"]), pg) for f in files for pg in f["pages"]]
-        if mask:
-            for _, pg in pages:
-                pg["text"] = AMOUNT.sub(MASK, pg["text"])
-        key = {page: hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest() for page, pg in pages}
-        sharing = {}
-        for page, pg in pages:
-            sharing.setdefault(key[page], []).append((page, len(pg["text"]) > 200))
-        compared = {page for group in sharing.values() if len(group) > 1 and any(long for _, long in group)
-                    for page, _ in group}      # each page the duplicate check may draw on
-        pdfs = {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
-        _draw_missing(pool, b, {doc: (path, [p for p in ps if (doc, p) in compared])
-                                for doc, (path, ps) in pdfs.items()})
-        seen_page = {}
-        for page, pg in pages:
-            earlier = seen_page.setdefault(key[page], [])
-            orig = next((o for o in earlier if _looks_same(b, page, o)), None) if len(pg["text"]) > 200 else None
-            if orig:
-                pg["duplicate_of"] = f"{orig[0]} p{orig[1]}"
-            else:
-                earlier.append(page)
-        _draw_missing(pool, b, pdfs)
-    finally:
-        pool.shutdown(cancel_futures=True)
+            continue
+        for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
+            for old in (b / folder).glob(f"{doc}-*.webp"):
+                old.unlink()
+        save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
+        made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
+        save(kept / f"{doc}.json", made[doc])
+    manifest = {}
+    for f in files:
+        if (m := made.get(f.get("id"))) is None:
+            continue
+        if "why" in m:
+            f["kind"], f["pages"], f["reason"], f["why"] = "unread", [], "broken", m["why"]
+            continue
+        f["pages"], approx = m["pages"], m["approx"]
+        ocr = [p["p"] for p in f["pages"] if p.get("ocr")]
+        manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
+                             "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
+    pages = [((f["id"], pg["p"]), pg) for f in files for pg in f["pages"]]
+    if mask:
+        for _, pg in pages:
+            pg["text"] = AMOUNT.sub(MASK, pg["text"])
+    key = {page: hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest() for page, pg in pages}
+    sharing = {}
+    for page, pg in pages:
+        sharing.setdefault(key[page], []).append((page, len(pg["text"]) > 200))
+    compared = {page for group in sharing.values() if len(group) > 1 and any(long for _, long in group)
+                for page, _ in group}      # each page the duplicate check may draw on
+    for part in _draw_missing(pool, b, {doc: (path, [p for p in ps if (doc, p) in compared])
+                                        for doc, (path, ps) in _pdfs(files).items()}):
+        part.result()
+    seen_page = {}
+    for page, pg in pages:
+        earlier = seen_page.setdefault(key[page], [])
+        orig = next((o for o in earlier if _looks_same(b, page, o)), None) if len(pg["text"]) > 200 else None
+        if orig:
+            pg["duplicate_of"] = f"{orig[0]} p{orig[1]}"
+        else:
+            earlier.append(page)
     data = {"root": str(root), "masked": mask, "files": files}
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
     save(run / "files.json", file_check(data))

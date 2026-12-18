@@ -90,11 +90,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    that file the guard says in one line that it had nothing to check, and the run goes on.
 2. Intake (`intake.py`). Text, line boxes and an image per page. The pages of PDFs are read side by side in worker
    processes, one per processor thread of the machine (`ESTIM_INTAKE_WORKERS` sets another count, for a measurement),
-   each taking 4 pages of a PDF at a time and opening the PDF itself: first the text, line boxes, labels and Tesseract
-   lines of every page, then the pictures. With one worker, as in the tests, intake reads each PDF in its own process
-   when it keeps it. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, its pictures with
-   it. A cancel, which ends `run.py` at once, leaves no worker: each ends itself within
-   0.2 s of the process that started it. A worker that dies ends the intake with an error. A file whose PDF header
+   each taking 4 pages of a PDF at a time and opening the PDF itself: the text, line boxes, labels and Tesseract lines
+   of every page. Intake ends once it has those, the pictures the duplicate check compares (below) and `intake.json`.
+   The model steps start then, and the same workers draw the other pictures of PDF pages meanwhile; the step `check`
+   waits for them before it builds the result, so every picture is there before `bundle.json` is, and a picture that
+   cannot be drawn fails the run there. With one worker, as in the tests, `run.py` reads each PDF in its own process
+   when intake keeps it, and draws a picture when the check waits for it. A DOCX, a spreadsheet or a picture file is
+   read whole in intake's own process, its pictures with it. A cancel, which ends `run.py` at once, leaves no worker:
+   each ends itself within 0.2 s of the process that started it. A run that stops or fails ends once its workers have
+   drawn the pictures they were handed. A worker that dies ends the run with an error. A file whose PDF header
    starts within its first 1024 bytes is a PDF whatever its name.
    PDF lines come from the text layer, rotation applied. A note typed over a page (a
    FreeText annotation, the one kind a PDF shows as text on the page) adds each of its lines after the printed ones,
@@ -117,14 +121,17 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    scan is and marked `ocr`, its size from the resolution the file states (past A3 it is a drawing); each request
    carries the picture as intake drew it, beside the PDFs. A page is marked `duplicate_of` an earlier page when
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
-   pages. The pictures of PDF pages that share their text are drawn before that check, the others after it.
+   pages. The pictures of PDF pages that share their text are drawn before that check, the others while the model
+   reads.
    A zip is unpacked a file at a time, and a file of it that would land outside the zip's folder is left out.
    A file of another kind, one that does not open (a broken PDF, DOCX, XLSX, CSV, picture or zip), a file of a zip
    that does not unpack, a zip that holds no file, or one that would take the tender's zips past 4 GiB unpacked, is
    `unread` with `why`, and the rest is read. Last, intake writes the file check, `files.json`, before any model
    request. Intake keeps what it made of each file as soon as that file is read, of a PDF once its lines are written,
-   so an intake that is cut, as when its process is killed, reads only the files left when the run is continued and
-   draws only the PDF pictures that are missing. On 16 Dec 2026 two intake runs of the
+   so an intake that is cut, as when its process is killed, reads only the files left when the run is continued. Each
+   invocation of `run.py` draws the PDF pictures its run lacks, also when `intake.json` is there, so a run cut while
+   they were drawn and then continued ends with every one, and draws none that is there. On 16 Dec 2026 two intake
+   runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the

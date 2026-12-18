@@ -93,7 +93,7 @@ export const sourceLabel = (live = LIVE) => (live ? 'Källa' : 'Leveranskravet')
 /* ---------------------------------------------------------------- requirements */
 
 /**
- * The kinds the reading gives a row of the requirement list (pipeline/read.py LIST). A line of the calculation must
+ * The kinds the reading gives a row of the requirement list (pipeline/read.py BATCH). A line of the calculation must
  * take a row of work or material; the other kinds are judged by themselves. A kind not in the table, as in a result
  * made before the kinds, counts as one a line must take, so a row without a line is never hidden.
  */

@@ -226,9 +226,9 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path,
     tender.mkdir()
     workbook(tender / "Mängdförteckning el.xlsx")
     true, false = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt"
-    answers = {"krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
-                                                                        {"d": "D1", "p": 1, "q": false}]}]},
-               "villkor": {"villkor": []}, "frame": {"sections": []}, "review-a": {"flags": []},
+    answers = {"list-1": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
+                                                                          {"d": "D1", "p": 1, "q": false}]}]},
+               "frame": {"sections": []}, "review-a": {"flags": []},
                "review-b": {"checklist": [], "products": []}, "form": {"form": []}, "docs-1": {"docs": []},
                "antal": {"tallies": []}}
     monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
@@ -238,6 +238,6 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path,
     ).encode()))
     run([str(tender), "test", "--runs", str(runs), "--run-id", "r1", "--keys", str(tmp_path / "no-keys.json")])
     bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
-    report = json.loads((runs / "test" / "r1" / "report.json").read_text())
+    events = [json.loads(line) for line in (runs / "test" / "r1" / "events.jsonl").read_text().splitlines()]
     assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
-    assert [d["ref"]["q"] for d in report["dropped"]] == [false]
+    assert [e["removed"] for e in events if (e["step"], e["event"]) == ("list-1", "end")] == [1]

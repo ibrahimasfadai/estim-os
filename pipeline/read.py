@@ -1,10 +1,11 @@
 """Read (model): a request carries the tender or pages of it; the answer is asked in bounded pieces, so no answer has
-to fit a whole bundle inside the model's output limit. First the list of what the tender asks (krav), alone, before
-any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
-frame (project facts, sections, quantity tables, and the outline that names every post and the entries of the list it
-takes), then the posts of each section in parallel, then the review as two parallel requests (flags; checklist and
-products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a
-request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order answered.
+to fit a whole bundle inside the model's output limit. First the list of what the tender asks, alone, before any
+calculation exists: requests side by side, each over whole documents, write its rows, the contract terms among them;
+code checks each quote as an answer arrives, and one request groups the rows that are one demand, which code merges.
+Then the frame (project facts, sections, quantity tables, and the outline that names every post and the entries of the
+list it takes), then the posts of each section in parallel, then the review as two parallel requests (flags; checklist
+and products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES
+pages a request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order of the list.
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
 (ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
@@ -16,9 +17,9 @@ The model gives an answer in segments of at most 65,536 tokens: one that ends wi
 carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
 keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach MAX_OUT.
 An answer that ends with a finish reason other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json
-and stops the run; one that reached MAX_OUT stops it as cut. The shared part of every request (instructions,
-contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not
-offered for Gemini 4 models.
+and stops the run; one that reached MAX_OUT stops it as cut. The shared part of every request but the list's
+(instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit
+caches are not offered for Gemini 4 models.
 """
 import hashlib
 import io
@@ -30,6 +31,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from itertools import groupby
@@ -39,6 +42,8 @@ from typing import NamedTuple
 import pypdfium2 as pdfium
 
 from pipeline import Refused, data_dir, event, load, save, step_events
+from pipeline.check import place
+from pipeline.intake import READ
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parent / "app" / "src" / "types" / "bundle.ts"   # the result format, defined once in the app
@@ -52,6 +57,13 @@ PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run ta
 # Pages summarised by one request. In the frame, the summaries of 400 pages were 62 % of an answer that reached the
 # output limit; a request of 100 pages used at most 27 %.
 PAGES = 100
+# Characters of page text in one request of the list; a larger document is a request alone. On the tender of 402 pages
+# that makes 14 requests, and the AF, the E-BSK and the fire safety description, which held most of its rows, are each
+# a request alone or with one page more. Each of them, asked alone with the list's wording, ended in one segment in 95
+# to 199 s (17 Dec 2026). At 60,000 the E-BSK and an appendix, which listed 142 and 57 rows alone, share a request.
+SIZE = 50000
+# The list's requests and its merge name their own model. Less thinking shortened the list on both models (17 Dec 2026).
+BATCH_MODEL, MERGE_MODEL, LIST_THINKING = "gemini-4-hydrogen", "gemini-4-neon", "high"
 FORMAT = "\nKONTRAKT (TypeScript)\n"   # in every request, the result format follows this line
 
 TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
@@ -82,8 +94,14 @@ Regler:
 """
 
 # step -> (the keys its answer may set, the closing instruction)
-# The list comes first and alone, so what the tender asks is written before any calculation exists. Its kinds are a
-# fixed list, and two of them name text that only looks like an obligation, so the model can say what an entry is.
+# The list comes first and alone, so what the tender asks is written before any calculation exists. Requests side by
+# side each read whole documents and get the list of every file, so each knows what the others read: requests of 7
+# pages wrote 407 to 659 rows of 87 pages where one request wrote 170 to 240, and one that saw only pages of the fire
+# safety description listed 54 to 64 rows from it, where one request over the whole tender lists 5 to 12. One request a
+# document with this wording, on gemini-4-hydrogen at thinking high, kept all 108 priced rows that three readings of the
+# whole tender share (17 Dec 2026).
+# Its kinds are a fixed list, and two of them name text that only looks like an obligation, so the model can say what
+# an entry is.
 # The main contractor has a kind of its own: on a total contract every stored list typed some duties of TE (BAS-P, the
 # site manager, notices to residents) as another party's, as annans was all there was for a party other than the
 # electrical contractor. Three wordings that made them villkor took priced work out of the calculation with them.
@@ -94,42 +112,42 @@ Regler:
 # material in one and a condition in the other: 95 of them a unit price the tender asks for, 26 a demand on how the
 # work is done, such as which wiring system to install. Both are work; a condition is what is not itself work or a
 # delivery.
-LIST = (("krav",),
-        "Svara nu ENDAST med {\"krav\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg ur listan. krav är "
-        "varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. "
-        "Varje rad i listan är ett enda åtagande: en sak att utföra, att leverera eller att iaktta. En mening eller en "
-        "uppräkning som kräver tre saker ger tre rader. Står samma åtagande på flera ställen blir det en rad, med en "
-        "ref per ställe. Ta också med det som underlaget lägger på någon annan (beställaren, byggentreprenören, en "
-        "annan installatör) där det gränsar mot elarbetet.\n"
-        "Varje rad är {\"text\": kort vad som krävs, \"cat\": slag, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
-        "\"q\": ordagrant citat kopierat exakt ur den sidans text (inom en rad)}]}. cat är ett av:\n"
-        "arbete: något elentreprenören ska utföra, också när underlaget skriver det som ett krav på hur det ska "
-        "utföras eller som ett à-pris att lämna.\n"
-        "material: något elentreprenören ska leverera, eller ett krav på det som levereras.\n"
-        "villkor: något elentreprenören ska iaktta som inte självt är ett arbete eller en leverans, till exempel en "
-        "tid, ett ansvar eller en regel för anbudet.\n"
-        "huvudentreprenör: något som underlaget lägger på huvudentreprenören (totalentreprenören, "
-        "generalentreprenören, TE, GE) när den är en annan part än elentreprenören, och som varken är elarbete, "
-        "elmaterial eller en annan disciplins arbete. Gäller ett sådant åtagande hela entreprenaden, till exempel "
-        "städning, avfall, utsättning eller provisorier, är elentreprenörens del för sitt eget arbete dessutom en egen "
-        "rad av slaget arbete med samma citat.\n"
-        "annans: något som någon annan än elentreprenören och huvudentreprenören ska göra eller leverera, och en "
-        "annan disciplins arbete.\n"
-        "produktdata: det ett produktblad eller en tillverkare anger om en produkt, till exempel en egenskap, ett mått "
-        "eller en monteringsanvisning. Det lägger inget på elentreprenören utöver att leverera produkten.\n"
-        "ritningsnot: en anteckning på en annan disciplins ritning (arkitekt, bygg, VVS) som inte lägger något på "
-        "elentreprenören.\n"
-        "Text som liknar ett krav men bara är produktdata eller en ritningsnot får det slaget, aldrig arbete eller "
-        "material.")
-# The contract terms get a request of their own, given the list: asked inside the list, they came out on one reading
-# of a tender with an AF and not on the next. Its rows join the list as kind villkor; no post has to take them. A term
-# the tender itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a term
-# that needs an amount, percentage or date the tender gives nowhere: on that tender the result named a security
-# without saying its amount was not given. Asked to say so of any term whose amount, time or scope was not given, the
-# request said it of general duties too: 17 to 26 of 26 to 33 such rows a reading were empty and up to 2 were false.
-TERMS = (("villkor",),
-         "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Svara nu ENDAST med "
-         "{\"villkor\": [...]}: varje avtalsvillkor i underlaget som inte redan står som en egen rad i KRAV. Ett "
+# The same request asks for the contract terms, as rows of kind villkor that no post has to take. Over the whole
+# tender they had a request of their own, given the list: asked inside it, they came out on one reading of a tender
+# with an AF and not on the next. No reading has yet asked a request over whole documents for them. A term the tender
+# itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a term that needs an
+# amount, percentage or date its document gives nowhere: on that tender the result named a security without saying its
+# amount was not given. Asked to say so of any term whose amount, time or scope was not given, the request said it of
+# general duties too: 17 to 26 of 26 to 33 such rows a reading were empty and up to 2 were false.
+# It also says of each of its pages whether the page must be seen as a picture to be read right.
+BATCH = (("krav", "sidor"),
+         "Svara nu ENDAST med {\"krav\": [...], \"sidor\": [...]} och inte med kalkylen; kalkylen byggs i nästa steg "
+         "ur listan. krav är varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje "
+         "dokument och varje sida. Varje rad i listan är ett enda åtagande: en sak att utföra, att leverera eller att "
+         "iaktta. En mening eller en uppräkning som kräver tre saker ger tre rader. Står samma åtagande på flera "
+         "ställen blir det en rad, med en ref per ställe. Ta också med det som underlaget lägger på någon annan "
+         "(beställaren, byggentreprenören, en annan installatör) där det gränsar mot elarbetet.\n"
+         "Varje rad är {\"text\": kort vad som krävs, \"cat\": slag, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
+         "\"q\": ordagrant citat kopierat exakt ur den sidans text (inom en rad)}]}. cat är ett av:\n"
+         "arbete: något elentreprenören ska utföra, också när underlaget skriver det som ett krav på hur det ska "
+         "utföras eller som ett à-pris att lämna.\n"
+         "material: något elentreprenören ska leverera, eller ett krav på det som levereras.\n"
+         "villkor: något elentreprenören ska iaktta som inte självt är ett arbete eller en leverans, till exempel en "
+         "tid, ett ansvar eller en regel för anbudet.\n"
+         "huvudentreprenör: något som underlaget lägger på huvudentreprenören (totalentreprenören, "
+         "generalentreprenören, TE, GE) när den är en annan part än elentreprenören, och som varken är elarbete, "
+         "elmaterial eller en annan disciplins arbete. Gäller ett sådant åtagande hela entreprenaden, till exempel "
+         "städning, avfall, utsättning eller provisorier, är elentreprenörens del för sitt eget arbete dessutom en "
+         "egen rad av slaget arbete med samma citat.\n"
+         "annans: något som någon annan än elentreprenören och huvudentreprenören ska göra eller leverera, och en "
+         "annan disciplins arbete.\n"
+         "produktdata: det ett produktblad eller en tillverkare anger om en produkt, till exempel en egenskap, ett "
+         "mått eller en monteringsanvisning. Det lägger inget på elentreprenören utöver att leverera produkten.\n"
+         "ritningsnot: en anteckning på en annan disciplins ritning (arkitekt, bygg, VVS) som inte lägger något på "
+         "elentreprenören.\n"
+         "Text som liknar ett krav men bara är produktdata eller en ritningsnot får det slaget, aldrig arbete eller "
+         "material.\n"
+         "Ta också med, som rader av slaget villkor, varje avtalsvillkor som inte redan står som en egen rad. Ett "
          "avtalsvillkor är något som avtalet eller de administrativa föreskrifterna bestämmer och som kan kosta "
          "entreprenören pengar eller tid eller lägga en risk på den, också när underlaget riktar det till "
          "entreprenören i allmänhet, totalentreprenören eller underentreprenörer. Gå igenom varje sida av avtalet, "
@@ -138,11 +156,28 @@ TERMS = (("villkor",),
          "självt lämnar öppet, med en mening som säger att det bestäms senare, enligt överenskommelse eller senare "
          "besked, som lämnar en uppgift tom eller som hänvisar till en handling som inte finns i underlaget: säg i "
          "text vad som är öppet och citera den meningen. Säg också i text när ett villkor behöver ett belopp, en "
-         "procentsats eller ett datum för att kunna prissättas eller uppfyllas och underlaget inte anger det "
-         "någonstans. Skriv inte att något saknas om ett allmänt åtagande som aldrig anger sådant. Varje rad är "
-         "{\"text\": kort vad "
-         "villkoret säger, \"cat\": \"villkor\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": hela den mening "
-         "där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går över flera rader}]}.")
+         "procentsats eller ett datum för att kunna prissättas eller uppfyllas och dess dokument inte anger det "
+         "någonstans. Skriv inte att något saknas om ett allmänt åtagande som aldrig anger sådant. För ett villkor är "
+         "q hela den mening där just det villkoret står, kopierad exakt ur den sidans text, också när meningen går "
+         "över flera rader.\n"
+         "sidor har en rad för varje sida här: {\"d\": dokument-id, \"p\": sida, \"bild\": true när sidan måste ses "
+         "som bild för att läsas rätt, false när dess text räcker}.\n"
+         "Ta bara med det som står på sidorna här.")
+# The merge gets every row, numbered, and the list of every file, but no part of the tender. It answers with groups of
+# row numbers, each the same row written twice or two sources of one demand, and never yes or no of a pair. Code
+# merges each group, so no row is written again: the time of a request follows the tokens it writes, on 17 Dec about
+# 157 a second on gemini-4-neon at thinking high. In the stored result of the tender of 402 pages 63 of 271 rows quote
+# more than one document, so a merged row keeps every ref of its group.
+MERGE = (("groups",),
+         "Svara nu ENDAST med {\"groups\": [...]}. Samma krav kan stå på flera rader i RADER: en läsare skrev samma "
+         "rad två gånger, eller flera dokument ställer samma krav. Varje grupp är {\"rows\": [nr för raderna i "
+         "gruppen], \"kind\": \"samma\" när raderna är samma rad skriven flera gånger, \"källor\" när raderna är "
+         "flera källor till samma krav}. Raderna i en grupp blir en rad med alla deras citat, med texten och slaget "
+         "från den rad som står först i gruppen, så skriv först den rad som bäst säger kravet. En rad som inte är "
+         "samma krav som någon annan rad står inte i någon grupp och står kvar som den är. Ingen rad står i mer än "
+         "en grupp. Rader som bara liknar varandra, till exempel samma arbete i två olika rum eller två villkor med "
+         "var sitt belopp, är olika rader. En rad av slaget huvudentreprenör och en rad av slaget arbete med samma "
+         "citat är olika rader: den ena är huvudentreprenörens åtagande, den andra elentreprenörens del av det.")
 # The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates
 # the work and the entries, so the section requests that run in parallel cannot both write the same work.
 FRAME = (("meta", "overview", "sections", "tables", "crew", "fill", "outline", "aside"),
@@ -557,27 +592,37 @@ class Reader:
         self.lock = threading.Lock()
 
     def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None,
-            tender: Choice | None = None, model: str | None = None, thinking: str | None = None) -> dict:
-        """The answer of step, whose request carries the part of the tender that tender chooses, by default all of it,
-        and ends with extra, the parts that carry the answers of the steps in takes, and the closing instruction of
-        spec. It asks model at thinking, by default the run's. A step that is asked tells its events the name of its
-        section, if it has one, and its end the length of each list in its answer."""
+            tender: Choice | None = None, model: str | None = None, thinking: str | None = None,
+            head: list[dict] | None = None, check: Callable[[dict], tuple[dict, dict]] | None = None) -> dict:
+        """The answer of step, whose request starts with head, by default the shared instructions and the result
+        format, carries the part of the tender that tender chooses, by default all of it, and ends with extra, the parts
+        that carry the answers of the steps in takes, and the closing instruction of spec. It asks model at thinking, by
+        default the run's. check, when given, makes every answer, asked or kept, into the answer passed on, and says
+        what the step's end tells beside it. A step that is asked tells its events the name of its section, if it has
+        one, and its end the length of each list in the answer passed on."""
         keys, label = spec
+        head = self.head if head is None else head
+        given = check or (lambda answer: (answer, {}))
         old = self.found.get(step)
         record = load(old) if old else None
+
+        def kept() -> dict:
+            """The answer record holds, as it is passed on; {} with no record, as in --plan."""
+            return given(self._keys(json.loads(record["answer"]), keys) if record else {})[0]
+
         if self.stored and record is None:
             raise Stop("record", f"step {step} has no record to give its answer")
         if self.stored or self.only not in (None, step):
             if record is None:
                 raise Stop("only", f"--only {self.only}: step {step} before it has no record to give its answer")
-            return self._keys(json.loads(record["answer"]), keys)
+            return kept()
         model, thinking = model or self.model, thinking or self.thinking
         gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
                "thinkingConfig": {"thinkingLevel": thinking}}
         tail = [*extra, {"text": label}]
-        request = {"contents": [{"role": "user", "parts": self.head + self.chosen(tender) + tail}],
+        request = {"contents": [{"role": "user", "parts": head + self.chosen(tender) + tail}],
                    "generationConfig": gen}
-        differs = self.differs(record, request, model, len(extra))
+        differs = self.differs(record, request, model, head, len(extra))
         if self.plan:
             with self.lock:
                 after = next((s for s in takes if s in self.changing), None)
@@ -585,18 +630,19 @@ class Reader:
                     self.changing.add(step)
                     self.planned.append((nn, f"{step}: asked, {differs}" if differs else
                                          f"{step}: asked when the new answer of {after} differs from the stored one"))
-            return self._keys(json.loads(record["answer"]), keys) if record else {}
+            return kept()
         if not differs:
             assert old and record
             if self.only:
                 raise Only(f"{step}: its request is the one its record holds, so nothing was asked")
             with self.lock:
                 self.used.add(old)
-            return self._keys(json.loads(record["answer"]), keys)
+            return kept()
         path = self.run / "calls" / f"{nn:02d}-{step}.json"
         with step_events(self.run, step, **({"section": section} if section else {})) as end:
-            answer = self._keys(self._post(nn, step, request, path, old, model, thinking), keys)
+            answer, told = given(self._keys(self._post(nn, step, request, path, old, model, thinking), keys))
             end["found"] = {k: len(v) for k, v in answer.items() if isinstance(v, list)}
+            end.update(told)
         if self.only:
             raise Only(f"{step}: asked, {differs}; the new answer is in {path}"
                        + (f", the one it replaced in {self.moved}" if old else ""))
@@ -612,11 +658,11 @@ class Reader:
             self.files.update(named)
         return parts
 
-    def differs(self, record: dict | None, request: dict, model: str, extra: int) -> str:
+    def differs(self, record: dict | None, request: dict, model: str, head: list, extra: int) -> str:
         """Whether request, to model, differs from the one record holds: the model, or the first part that differs,
-        in words, or "" when nothing does. A request is read as the instructions, the part of the tender it carries,
-        the extra parts that carry the answers of the steps before it, and the closing instruction; the stored one is
-        read so too, with as many extra parts."""
+        in words, or "" when nothing does. A request is read as its head, the part of the tender it carries, the extra
+        parts that carry the answers of the steps before it, and the closing instruction; the stored one is read so
+        too, with as many parts of head and extra parts."""
         if record is None:
             return "no record"
         if record["model"] != model:
@@ -624,7 +670,7 @@ class Reader:
         old, new = record["request"]["contents"][0]["parts"], request["contents"][0]["parts"]
         if old == new:
             return "" if record["request"] == request else "the output settings (thinking level, output limit)"
-        h = len(self.head)
+        h = len(head)
 
         def split(parts: list) -> list[list]:
             end = len(parts) - 1
@@ -633,7 +679,7 @@ class Reader:
         k, a, b = next((k, a, b) for k, (a, b) in enumerate(zip(split(old), split(new), strict=True)) if a != b)
         i = first_difference(a, b)
         named = b if i < len(b) else a     # the part as it is now, or as stored when the request no longer carries it
-        part = ("the instructions and the result format" if k == 0 else
+        part = (("the instructions and the result format" if head is self.head else "the instructions") if k == 0 else
                 "the tender text" if k == 1 and i == 0 else
                 f"the tender part {named[i - 1]['text']}" if k == 1 and "inline_data" in named[i] else
                 f"the tender part {named[i]['text']}" if k == 1 else
@@ -711,33 +757,168 @@ class Reader:
         return {k: answer[k] for k in keys if isinstance(answer, dict) and k in answer}
 
 
+def named(pages) -> str:
+    """Pages, each document's in a run from its first to its last, as the text that names them: "D1 sida 1–3, D2 sida
+    1"."""
+    out = []
+    for d, run in groupby(pages, key=lambda dp: dp[0]):
+        ps = [p for _, p in run]
+        out.append(f"{d} sida {ps[0]}" + (f"–{ps[-1]}" if len(ps) > 1 else ""))
+    return ", ".join(out)
+
+
 def pieces(pages: list) -> list[str]:
     """Every page of the tender once, at most PAGES a piece, each piece as the text that names its pages."""
+    return [named(pages[i:i + PAGES]) for i in range(0, len(pages), PAGES)]
+
+
+Batch = tuple[Page, ...]    # the pages of whole documents that one request of the list reads, in intake's order
+Row = dict                  # a row of the list as a request writes it: {"text", "cat", "refs": [{"d", "p", "q"}]}
+# The merge's answer is {"groups": [{"rows": [the number of each row of the group, from 1], "kind": "samma" or
+# "källor"}]}: the same row written twice, or two sources of one demand. A row in no group is a row of its own.
+
+
+def batches(intake: dict) -> list[Batch]:
+    """Every page of the tender once, in intake's order, each document whole, packed into batches of at most SIZE
+    characters of page text; a document larger than that is a batch alone. A page shown as a copy of another counts
+    no characters."""
+    out: list[list[Page]] = []
+    held = 0
+    for f in intake["files"]:
+        if "id" not in f or not f.get("pages"):
+            continue
+        size = sum(len(p["text"]) for p in f["pages"] if not p.get("duplicate_of"))
+        if not out or held + size > SIZE:
+            out.append([])
+            held = 0
+        out[-1] += [(f["id"], p["p"]) for p in f["pages"]]
+        held += size
+    return [tuple(b) for b in out]
+
+
+def contents(intake: dict) -> str:
+    """Every document of the tender on a line of its own: its id, its name and its number of pages."""
+    return "\n".join(f"{f['id']} | {f['name']} | {len(f.get('pages') or [])} sidor" for f in intake["files"]
+                     if "id" in f)
+
+
+def batch_head(intake: dict, batch: Batch) -> list[dict]:
+    """The instructions of the request that reads batch: the pages it carries, every document of the tender, and the
+    rules of TASK without its first paragraph, which says that the whole tender follows."""
+    return [{"text": "Du är en erfaren svensk elkalkylator. Nedan finns sidor ur ett förfrågningsunderlag, text per "
+             f"sida: {named(batch)}. Hela underlaget består av dessa dokument:\n{contents(intake)}\nÖvriga sidor och "
+             "dokument läses parallellt av andra. Svara med ett enda JSON-objekt. All text på svenska.\n\n"
+             + TASK.split("\n\n", 1)[1]}]
+
+
+def merge_head(intake: dict) -> list[dict]:
+    """The instructions of the merge: what the rows are, and every document of the tender."""
+    return [{"text": "Du är en erfaren svensk elkalkylator. Flera läsare har läst var sin del av ett "
+             "förfrågningsunderlag och listat vad det kräver av elentreprenören. Deras rader finns nedan (RADER), "
+             f"var och en med sitt nummer, nr. Hela underlaget består av dessa dokument:\n{contents(intake)}\n"}]
+
+
+def tender_lines(run: Path, intake: dict) -> dict:
+    """The printed lines of every page of each document intake read, b/lines/<doc>.json in run, by document id."""
+    return {f["id"]: load(run / "b" / "lines" / f"{f['id']}.json") for f in intake["files"] if f["kind"] in READ}
+
+
+def checked(answer: dict, lines: dict) -> tuple[dict, dict]:
+    """A batch's answer with each ref removed whose quote check.py finds on no page of its document, each kept ref as
+    the model wrote it, and a row whose every ref is removed kept; and the count of refs removed, which the step's end
+    tells."""
+    rows, removed = [], 0
+    for row in answer.get("krav") or []:
+        if not isinstance(row, dict):
+            continue
+        refs = row["refs"] if isinstance(row.get("refs"), list) else []
+        kept = [r for r in refs if place(r, lines)]
+        removed += len(refs) - len(kept)
+        rows.append({**row, "refs": kept})
+    return {**answer, "krav": rows}, {"removed": removed}
+
+
+def pictures(batch: Batch, answer: dict) -> set[Page]:
+    """The pages of batch that must be seen as a picture to be read right: each one its answer does not say its text
+    is enough for."""
+    said = [s for s in answer.get("sidor") or [] if isinstance(s, dict)]
+    return set(batch) - {(s.get("d"), s.get("p")) for s in said if s.get("bild") is False}
+
+
+def merged(rows: list[Row], answer: dict) -> list[Row]:
+    """rows with each group of the merge's answer made one row, where its first row stood, with that row's text and
+    kind and every ref of the group's rows, a ref held twice once. A group that names a row rows lacks, or a row that
+    another group holds, is not applied, and its rows stay as they are, as does a row in no group."""
+    groups = [list(dict.fromkeys(g["rows"])) for g in answer.get("groups") or []
+              if isinstance(g, dict) and isinstance(g.get("rows"), list) and g["rows"]
+              and all(type(n) is int for n in g["rows"])]
+    held = Counter(n for g in groups for n in g)
+    applied = {g[0]: g for g in groups if all(1 <= n <= len(rows) and held[n] == 1 for n in g)}
+    gone = {n for g in applied.values() for n in g[1:]}
     out = []
-    for i in range(0, len(pages), PAGES):
-        named = []
-        for d, run in groupby(pages[i:i + PAGES], key=lambda dp: dp[0]):
-            ps = [p for _, p in run]
-            named.append(f"{d} sida {ps[0]}" + (f"–{ps[-1]}" if len(ps) > 1 else ""))
-        out.append(", ".join(named))
+    for n, row in enumerate(rows, 1):
+        if n in applied:
+            refs = [r for m in applied[n] for r in rows[m - 1]["refs"]]
+            row = {**row, "refs": list({json.dumps(r, sort_keys=True): r for r in refs}.values())}
+        if n not in gone:
+            out.append(row)
     return out
 
 
-def read(reader: Reader) -> dict:
-    """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section,
-    review, the tender form's fields, the documents with their page summaries, and the counts the calculation rests
-    on."""
-    def listed():
-        """The list numbered K1, K2 ... in the order answered, as a request part."""
-        for n, k in enumerate(krav, 1):
-            k["id"] = f"K{n}"
-        return [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
+def refs_of(rows: list[Row]) -> set[str]:
+    """Every ref of rows, each once."""
+    return {json.dumps(r, sort_keys=True) for row in rows for r in row["refs"]}
 
+
+def guarded(rows: list[Row], answer: dict) -> tuple[dict, dict]:
+    """The rows merged by the merge's answer, as the list passed on. A merge that loses a ref of rows is a fault in
+    this code, and stops the step."""
+    after = merged(rows, answer)
+    if lost := refs_of(rows) - refs_of(after):
+        raise RuntimeError(f"the merge lost {len(lost)} refs of the list, as {sorted(lost)[0]}")
+    return {"krav": after}, {}
+
+
+def listing(reader: Reader) -> tuple[list[Row], frozenset[Page]]:
+    """The list of what the tender asks, before it is numbered, and the pages that must be seen as a picture to be
+    read right, as (document id, page number). The batches are asked side by side, list-1, list-2 ..., each with the
+    text of its pages, no file and the list of every document, and each answer's quotes are checked as it arrives.
+    Then list-merge, given every row numbered and the list of every document but no part of the tender, groups the
+    rows that are one demand, and code merges each group. A tender of one batch is not merged."""
+    lines = tender_lines(reader.run, reader.intake)
+    parts = batches(reader.intake)
+    steps = [f"list-{i}" for i in range(1, len(parts) + 1)]
+
+    def ask(i: int) -> dict:
+        return reader.ask(i + 1, steps[i], [], BATCH, tender=Choice(frozenset(parts[i]), frozenset()),
+                          model=BATCH_MODEL, thinking=LIST_THINKING, head=batch_head(reader.intake, parts[i]),
+                          check=lambda answer: checked(answer, lines))
+
+    with ThreadPoolExecutor(max(1, len(parts))) as pool:
+        answers = list(pool.map(ask, range(len(parts))))
+    rows = [row for a in answers for row in a["krav"]]
+    seen = frozenset(p for batch, a in zip(parts, answers, strict=True) for p in pictures(batch, a))
+    if len(parts) < 2:
+        return rows, seen
+    numbered = [{"nr": n, **row} for n, row in enumerate(rows, 1)]
+    merge = reader.ask(len(parts) + 1, "list-merge", [{"text": "RADER\n" + json.dumps(numbered, ensure_ascii=False)}],
+                       MERGE, tuple(steps), tender=Choice(frozenset(), frozenset()), model=MERGE_MODEL,
+                       thinking=LIST_THINKING, head=merge_head(reader.intake),
+                       check=lambda answer: guarded(rows, answer))
+    return merge["krav"], seen
+
+
+def read(reader: Reader) -> dict:
+    """The model's draft: the list, the frame built from it, posts per section, review, the tender form's fields, the
+    documents with their page summaries, and the counts the calculation rests on."""
+    krav, _ = listing(reader)
+    for n, k in enumerate(krav, 1):
+        k["id"] = f"K{n}"
+    listed = [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
+    lists = (*(f"list-{i}" for i in range(1, len(batches(reader.intake)) + 1)), "list-merge")
+    n = len(lists) + 1     # the frame's record follows the list's
     # Each ask names, last, the steps whose answers its request carries.
-    krav = [k for k in reader.ask(1, "krav", [], LIST).get("krav") or [] if isinstance(k, dict)]
-    krav += [k for k in reader.ask(2, "villkor", listed(), TERMS, ("krav",)).get("villkor") or []
-             if isinstance(k, dict)]
-    draft = {"krav": krav, **reader.ask(3, "frame", listed(), FRAME, ("krav", "villkor"))}
+    draft = {"krav": krav, **reader.ask(n, "frame", listed, FRAME, lists)}
     secs = [s for s in draft.get("sections") or [] if isinstance(s, dict)]
     ram = [{"text": "RAM\n" + json.dumps(draft, ensure_ascii=False)}]
     steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
@@ -745,21 +926,20 @@ def read(reader: Reader) -> dict:
     def posts(i):
         name = secs[i].get("name")
         spec = (POSTS[0], POSTS[1].format(k=secs[i].get("k"), name=name))
-        return reader.ask(4 + i, steps[i], ram, spec, ("krav", "villkor", "frame"),
-                          name if isinstance(name, str) else None)
+        return reader.ask(n + 1 + i, steps[i], ram, spec, (*lists, "frame"), name if isinstance(name, str) else None)
 
     with ThreadPoolExecutor(max(1, min(16, len(secs)))) as pool:
         draft["posts"] = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    last = [(step, kalkyl, spec, ("krav", "villkor", "frame", *steps)) for step, spec in REVIEW.items()]
+    last = [(step, kalkyl, spec, (*lists, "frame", *steps)) for step, spec in REVIEW.items()]
     last += [("form", [], FORM, ())]
     last += [(f"docs-{i}", [], (DOCS[0], DOCS[1].format(pages=piece)), ())
              for i, piece in enumerate(pieces(reader.pages), 1)]
-    last += [("antal", kalkyl, TALLY, ("krav", "villkor", "frame", *steps))]
-    n = 4 + len(secs)
+    last += [("antal", kalkyl, TALLY, (*lists, "frame", *steps))]
+    m = n + 1 + len(secs)
     draft["docs"] = []
     with ThreadPoolExecutor(len(last)) as pool:
-        jobs = [pool.submit(reader.ask, n + i, *job) for i, job in enumerate(last)]
+        jobs = [pool.submit(reader.ask, m + i, *job) for i, job in enumerate(last)]
         for j in jobs:
             got = j.result()
             draft["docs"] += got.pop("docs", None) or []

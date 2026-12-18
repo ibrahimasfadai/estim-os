@@ -4,7 +4,7 @@
 import { fmtNum, plural } from '../lib/format'
 
 /** The lists of a model step's answer whose length the wait screen says, by the answer's key. */
-type Listed = 'krav' | 'villkor' | 'sections' | 'outline' | 'posts' | 'flags' | 'checklist' | 'products' | 'form' | 'docs' | 'tallies'
+type Listed = 'krav' | 'sections' | 'outline' | 'posts' | 'flags' | 'checklist' | 'products' | 'form' | 'docs' | 'tallies'
 type Found = Partial<Record<Listed, number>>
 /** One line of the run's events.jsonl. An event written before `found` and `section` existed has neither. */
 export interface RunEvent {
@@ -105,7 +105,7 @@ const WAIT_ELSE = 'Väntar en stund. Läsningen fortsätter av sig själv.'
 
 /* ---------------------------------------------------------------- steps */
 
-type Group = 'posts' | 'last'
+type Group = 'list' | 'posts' | 'last'
 type StepState = 'active' | 'waiting' | 'done' | 'failed' | 'stopped'
 /** since is the time of the step's start in this invocation; found and section are what its events told, empty in an
  * old run. */
@@ -117,12 +117,17 @@ const same = (now: string, done: string, found?: (f: Found) => string | false): 
 /** A section by the name the frame gave it, or by its key where the events do not name it. */
 const section = (x: Step) => (x.section ? `avsnittet ${x.section}` : `avsnitt ${x.part}`)
 const piece = (x: Step, parts: number) => (parts > 1 ? `, del ${x.part}` : '')
-/** Each step the pipeline writes events for (pipeline/README.md, Run folder). posts-<k> and docs-<n> carry a part. */
+/** Each step the pipeline writes events for (pipeline/README.md, Run folder). list-<n>, posts-<k> and docs-<n> carry a
+ * part; list-merge is a step of its own. */
 const KIND: Record<string, Kind> = {
   guard: same('Kontrollerar filerna', 'Kontrollerade filerna'),
   intake: same('Läser in filerna', 'Läste in filerna'),
-  krav: same('Listar vad underlaget kräver', 'Listade vad underlaget kräver', ({ krav }) => krav !== undefined && `Listade ${fmtNum(krav)} krav i underlaget`),
-  villkor: same('Går igenom avtalsvillkoren', 'Gick igenom avtalsvillkoren', ({ villkor }) => !!villkor && `Gick igenom avtalsvillkoren och lade till ${fmtNum(villkor)} krav`),
+  list: {
+    now: (x, parts) => `Listar vad underlaget kräver${piece(x, parts)}`,
+    done: (x, parts) => (x.found.krav !== undefined ? `Listade ${fmtNum(x.found.krav)} krav i underlaget` : 'Listade vad underlaget kräver') + piece(x, parts),
+    group: 'list',
+  },
+  'list-merge': same('Slår ihop listan över vad underlaget kräver', 'Slog ihop listan över vad underlaget kräver', ({ krav }) => krav !== undefined && `Slog ihop listan till ${fmtNum(krav)} krav`),
   frame: same('Lägger upp kalkylens poster', 'Lade upp kalkylens poster', ({ sections, outline }) => sections !== undefined && outline !== undefined && `Lade upp ${plural(sections, 'avsnitt', 'avsnitt')} med ${plural(outline, 'post', 'poster')}`),
   posts: {
     now: (x) => `Skriver posterna i ${section(x)}`,
@@ -147,14 +152,21 @@ const KIND: Record<string, Kind> = {
   check: same('Kontrollerar varje källa mot underlaget', 'Kontrollerade varje källa mot underlaget'),
 }
 const UNKNOWN_KIND = same('Läser underlaget', 'Läste en del av underlaget')
-/** The posts of every section, once each section's end told how many it wrote. */
-const allPosts = (steps: Step[]) => (steps.every((x) => x.found.posts !== undefined) ? steps.reduce((a, x) => a + (x.found.posts ?? 0), 0) : undefined)
+/** The sum of one count over the steps of a group, once each step's end told it. */
+const all = (steps: Step[], key: Listed) => (steps.every((x) => x.found[key] !== undefined) ? steps.reduce((a, x) => a + (x.found[key] ?? 0), 0) : undefined)
 /** Steps that run side by side, said together when more than one of them is in the reading. */
 const GROUP: Record<Group, { now: (steps: Step[]) => string; done: (steps: Step[]) => string }> = {
+  list: {
+    now: (xs) => `Listar vad underlaget kräver, ${xs.length} delar samtidigt`,
+    done: (xs) => {
+      const n = all(xs, 'krav')
+      return n === undefined ? `Listade vad underlaget kräver, ${xs.length} delar samtidigt` : `Listade ${fmtNum(n)} krav i ${xs.length} delar samtidigt`
+    },
+  },
   posts: {
     now: (xs) => `Skriver posterna, ${xs.length} avsnitt samtidigt`,
     done: (xs) => {
-      const n = allPosts(xs)
+      const n = all(xs, 'posts')
       return n === undefined ? `Skrev posterna, ${xs.length} avsnitt samtidigt` : `Skrev ${plural(n, 'post', 'poster')} i ${xs.length} avsnitt samtidigt`
     },
   },
@@ -164,7 +176,7 @@ const GROUP: Record<Group, { now: (steps: Step[]) => string; done: (steps: Step[
   },
 }
 
-/** A step id as its kind and part: posts-63.B is posts and 63.B; review-a is itself. */
+/** A step id as its kind and part: posts-63.B is posts and 63.B; review-a and list-merge are themselves. */
 function parse(id: string): { kind: string; part: string } {
   if (Object.hasOwn(KIND, id)) return { kind: id, part: '' }
   const i = id.indexOf('-')
@@ -225,11 +237,11 @@ export function view(s: Omit<RunStatus, 'now'>): View {
   const state = runState(s)
   const phase = phaseOf(state)
   const all = entries(s.events)
-  const docs = all.flatMap((e) => e.steps).filter((x) => x.kind === 'docs').length
+  const parts = (kind: string) => all.flatMap((e) => e.steps).filter((x) => x.kind === kind).length
   const say = (x: Step, tense: 'now' | 'done') => {
     const k = KIND[x.kind] ?? UNKNOWN_KIND
     if (x.kind === 'intake' && tense === 'done' && s.files) return intakeDone(s.files)
-    return k[tense](x, x.kind === 'docs' ? docs : 1)
+    return k[tense](x, parts(x.kind))
   }
   const said = (e: Entry, tense: 'now' | 'done') => (e.group && e.steps.length > 1 ? GROUP[e.group][tense](e.steps) : say(e.steps[0], tense))
   const running = (x: Step) => x.state === 'active' || x.state === 'waiting'

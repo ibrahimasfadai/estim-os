@@ -109,7 +109,7 @@ def _printed(page, q: str):
     return None
 
 
-def _place(ref, lines):
+def place(ref, lines):
     """(page, quote as printed there) of the ref: its own page first, then the doc's other pages in order."""
     if not isinstance(ref, dict) or not isinstance(ref.get("q"), str) or ref.get("d") not in lines:
         return None
@@ -133,7 +133,7 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None):
     item = node.get("nr") or node.get("id") or node.get("k") or node.get("label") or item
 
     def keep(ref):
-        found = _place(ref, lines)
+        found = place(ref, lines)
         if found is None:
             why = "quote not found" if isinstance(ref, dict) and ref.get("q") else "no quote"
             dropped.append({"kind": kind, "item": item, "ref": ref, "why": why})

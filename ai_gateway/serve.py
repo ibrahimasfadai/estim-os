@@ -1,6 +1,6 @@
 """The AI gateway: every model request of estim-os passes here (ai_gateway/README.md). Before it sends a request to
-Vertex AI as the service's own identity, it holds back the request's worst cost against the day's and the month's limit;
-after the answer it counts the real cost from usageMetadata and the price table. Limits and costs are US dollars, as
+Vertex AI as the service's own identity, it holds room against the day, the month and any named experiment.
+After the answer it counts the real cost from usage and the price table. Limits and costs are US dollars, as
 Google prices the models, so no exchange rate comes into a count. A request whose worst cost does not fit
 beside what is spent, or the owner's pause, answers 429 with the header X-AI-Gateway: refused and a text that tells the
 caller to stop. A request that fits once the requests under way are answered answers a plain 429 with Retry-After.
@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import html
 import json
+import math
 import os
 import sys
 import threading
@@ -33,6 +34,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPException
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,6 +44,15 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count are the owner's
 MAX_OUT = 131072                        # the most answer tokens a request may name: the reader's (pipeline/read.py)
+CONTEXT = 1_048_576                     # full input window, including schema and media, for all writing models here
+DECISION = "gemini-decision-2"
+EMBEDDING = "gemini-embedding-2"
+INPUT_LIMIT = {DECISION: 262_144, EMBEDDING: 8192}
+VECTOR_SIZE = 3072                      # default dimensionality of Gemini Embedding 2
+EXPERIMENT = "reading-200-v1"
+PILOT = f"experiments/{EXPERIMENT}"
+LIMIT = 10                             # USD, across all runs and dates
+UNITS = 10**10                         # exact integer increments, down to $0.0001 per million tokens
 ASKED = 4 * 2 ** 20                     # bytes a model request may carry: over ten times the largest of the 485
                                         # requests the reader had sent by 15 Dec 2026 (377 kB)
 PIECE = 16 * 2 ** 20                    # bytes a file request may carry: the reader's pieces (pipeline/read.py)
@@ -56,6 +67,7 @@ RACES = 100                             # tries to hold: a try fails only when a
 CONFLICT = ("ALREADY_EXISTS", "FAILED_PRECONDITION", "NOT_FOUND", "ABORTED")    # a commit's precondition failed
 CONTROL = "gateway/control"
 WHY = {"paused": "The owner has paused model requests.",
+       "experiment": "This request would exceed the reading pilot's budget.",
        "day": "Model requests are closed for today.",
        "month": "Model requests are closed for this month."}
 STOP = ("Stop the work that needs the model now. Do not try again, do not wait for the AI gateway to open, and do not "
@@ -80,10 +92,13 @@ def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str,
         return e.code, e.headers.get("Content-Type", ""), e.read()
 
 
-def price(rows: list[dict], model: str, today: str) -> dict | None:
+def price(rows: list[dict], model: str, today: str, location: str = "eu") -> dict | None:
     """The model's price row in force today: USD per million tokens of input, cached input and output."""
     rows = [r for r in rows if r["model"] == model and r["starts_on"] <= today]
-    return max(rows, key=lambda r: r["starts_on"]) if rows else None
+    if not rows:
+        return None
+    p = max(rows, key=lambda r: r["starts_on"])
+    return p | p.get("global", {}) if location == "global" else p
 
 
 def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:
@@ -113,6 +128,14 @@ def decode(v: dict):
 
 class StoreError(Exception):
     pass
+
+
+def pilot_counts(doc: dict) -> tuple[int, int]:
+    """Only a new counter can start empty. A damaged counter must not make new room."""
+    spent, held = doc.get("spent", 0), doc.get("held", 0)
+    if doc.keys() - {"spent", "held"} or not all(type(n) is int and n >= 0 for n in (spent, held)):
+        raise StoreError("Invalid pilot counts")
+    return spent, held
 
 
 class Store:
@@ -153,7 +176,7 @@ class Store:
         """A write that adds each amount to its field, creating what is missing; with `unchanged` from snapshot, it
         holds only while the document is as read."""
         return ({"update": {"name": f"{self.root}/{doc}", "fields": {}}, "updateMask": {"fieldPaths": []},
-                 "updateTransforms": [{"fieldPath": f, "increment": {"doubleValue": float(n)}}
+                 "updateTransforms": [{"fieldPath": f, "increment": encode(n)}
                                       for f, n in amounts.items()]}
                 | ({"currentDocument": unchanged} if unchanged else {}))
 
@@ -232,11 +255,58 @@ def is_sha(name: object) -> bool:
     return isinstance(name, str) and len(name) == 64 and set(name) <= set("0123456789abcdef")
 
 
+def unique(pairs: list[tuple[str, Any]]) -> dict:
+    """Never let the JSON decoder silently pick the last of two questions or answers with the same ID."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return fields
+
+
+def names(values: Any) -> bool:
+    return (isinstance(values, list) and all(isinstance(s, str) and s.strip() for s in values)
+            and len(set(values)) == len(values))
+
+
+def number(x: Any) -> bool:
+    return type(x) in (float, int) and -sys.float_info.max <= x <= sys.float_info.max
+
+
+def schema(node: Any, depth: int = 1) -> bool:
+    """The reader's subset of Vertex responseSchema. Reject unknown fields even where Vertex silently ignores them."""
+    if not isinstance(node, dict) or depth > 16:
+        return False
+    if depth == 1 and (node.get("type") != "OBJECT" or len(json.dumps(node).encode()) > 65536):
+        return False
+    if not (isinstance(node.get("description", ""), str) and isinstance(node.get("nullable", False), bool)):
+        return False
+    extra = node.keys() - {"type", "description", "nullable"}
+    kind = node.get("type")
+    if kind == "OBJECT":
+        props = node.get("properties")
+        return (extra <= {"properties", "required", "propertyOrdering"} and isinstance(props, dict) and bool(props)
+                and all(names(node[k]) and set(node[k]) <= props.keys() for k in ("required", "propertyOrdering")
+                        if k in node)
+                and all(k.strip() and schema(v, depth + 1) for k, v in props.items()))
+    if kind == "ARRAY":
+        low, high = node.get("minItems", 0), node.get("maxItems", MAX_OUT)
+        return (extra <= {"items", "minItems", "maxItems"} and schema(node.get("items"), depth + 1)
+                and all(type(n) is int or (isinstance(n, str) and n.isascii() and n.isdigit() and len(n) <= 6)
+                        for n in (low, high)) and 0 <= int(low) <= int(high) <= MAX_OUT)
+    if kind == "STRING":
+        return (extra <= {"enum", "format"} and ("enum" not in node or (bool(node["enum"]) and names(node["enum"])))
+                and ("format" not in node or node["format"] in ("date", "date-time", "time", "duration")))
+    if kind in ("INTEGER", "NUMBER"):
+        return (extra <= {"minimum", "maximum"} and all(number(node[k]) for k in extra)
+                and node.get("minimum", -math.inf) <= node.get("maximum", math.inf))
+    return kind == "BOOLEAN" and not extra
+
+
 def unlike_reader(req: Any) -> str:
     """What sets req apart from a request pipeline/read.py sends, in one sentence, or "" when nothing does. The reader
     sends one turn of the user whose parts are texts and files named by sha256, and generationConfig with
-    maxOutputTokens, responseMimeType and thinkingConfig.thinkingLevel; when it asks for the next segment of an answer,
-    also the continuationToken the last segment ended with. The AI gateway counts and asks only such a request, so no
+    maxOutputTokens, responseMimeType, responseSchema and thinkingConfig.thinkingLevel. To continue, it also sends
+    the continuationToken the last segment ended with. The AI gateway counts and asks only such a request, so no
     part or setting reaches the model that the count leaves out."""
     if not (isinstance(req, dict) and req.keys() - {"continuationToken"} == {"contents", "generationConfig"}):
         return "A request holds contents and generationConfig, may hold continuationToken, and nothing else."
@@ -252,14 +322,17 @@ def unlike_reader(req: Any) -> str:
                 "sha256 of the file's bytes, 64 lowercase hex digits>}}}}.")
     think = gen.get("thinkingConfig", {}) if isinstance(gen, dict) else None
     if not (isinstance(gen, dict) and "maxOutputTokens" in gen
-            and gen.keys() <= {"maxOutputTokens", "responseMimeType", "thinkingConfig"}
+            and gen.keys() <= {"maxOutputTokens", "responseMimeType", "thinkingConfig", "responseSchema"}
             and isinstance(gen.get("responseMimeType", ""), str)
             and isinstance(think, dict) and think.keys() <= {"thinkingLevel"}
             and isinstance(think.get("thinkingLevel", ""), str)):
-        return ("generationConfig holds maxOutputTokens, may hold responseMimeType and thinkingConfig with "
-                "thinkingLevel, and holds nothing else.")
+        return ("generationConfig holds maxOutputTokens and may hold responseMimeType, responseSchema and "
+                "thinkingConfig with thinkingLevel.")
     if type(most := gen["maxOutputTokens"]) is not int or not 1 <= most <= MAX_OUT:
         return f"maxOutputTokens is a whole number from 1 to {MAX_OUT}."
+    if "responseSchema" in gen and (gen.get("responseMimeType") != "application/json"
+                                    or not schema(gen["responseSchema"])):
+        return "responseSchema needs application/json and a bounded Vertex object schema."
     return ""
 
 
@@ -283,6 +356,69 @@ def text(status: int, says: str, **headers: str) -> Reply:
     return status, {"Content-Type": "text/plain; charset=utf-8", **headers}, says.encode()
 
 
+def json_reply(value: dict) -> Reply:
+    return 200, {"Content-Type": "application/json", "Cache-Control": "no-store"}, json.dumps(value).encode()
+
+
+def text_request(model: str, req: Any) -> dict:
+    """Translate only one text, plus keyed yes/no questions for Decisions. Local byte limits supplement token caps."""
+    if not isinstance(req, dict) or not isinstance(req.get("text"), str) or not req["text"].strip():
+        raise ValueError
+    if model == EMBEDDING:
+        if req.keys() != {"text"} or len(req["text"].encode()) > INPUT_LIMIT[model]:
+            raise ValueError
+        return {"content": {"parts": [{"text": req["text"]}]}}
+    questions = req.get("questions")
+    if (req.keys() != {"text", "questions"} or not isinstance(questions, dict) or not 1 <= len(questions) <= 1000
+            or not all(k.strip() and isinstance(q, str) and q.strip() for k, q in questions.items())):
+        raise ValueError
+    body = {"model": model, "input": req["text"],
+            "questions": {k: {"type": "noul", "instructions": q} for k, q in questions.items()}}
+    if len(json.dumps(body).encode()) > INPUT_LIMIT[model]:
+        raise ValueError
+    return body
+
+
+def measured(model: str, data: dict, max_out: int) -> dict:
+    """Usage in generateContent's units. Missing, negative or inconsistent counts must never release the hold."""
+    if model == DECISION:
+        usage = data["usage"]
+        counts = {"promptTokenCount": usage["total_input_tokens"], "candidatesTokenCount": usage["total_output_tokens"],
+                  "totalTokenCount": usage["total_tokens"]}
+    else:
+        counts = data["usageMetadata"]
+    if not isinstance(counts, dict):
+        raise ValueError
+    prompt, total = counts["promptTokenCount"], counts["totalTokenCount"]
+    cached, answer, thoughts = (counts.get(k, 0) for k in ("cachedContentTokenCount", "candidatesTokenCount",
+                                                           "thoughtsTokenCount"))
+    if (not all(type(n) is int and n >= 0 for n in (prompt, total, cached, answer, thoughts))
+            or not 0 < prompt <= INPUT_LIMIT.get(model, CONTEXT) or cached > prompt
+            or not prompt + answer + thoughts <= total <= prompt + max_out
+            or (model in INPUT_LIMIT and (cached or total != prompt))):
+        raise ValueError
+    return counts
+
+
+def text_answer(model: str, req: dict, data: dict, prompt: int) -> Reply:
+    usage = {"prompt": prompt, "cached": 0, "output": 0, "thoughts": 0}
+    if model == EMBEDDING:
+        vector = data["embedding"]["values"]
+        if (data.get("truncated", False) is not False or not isinstance(vector, list) or len(vector) != VECTOR_SIZE
+                or not all(number(v) for v in vector) or not 0 < math.hypot(*vector) < math.inf):
+            raise ValueError
+        return json_reply({"vector": vector, "usage": usage})
+    answers = data["answers"]
+    if not isinstance(answers, dict) or answers.keys() != req["questions"].keys() or data.get("prompt_feedback"):
+        raise ValueError
+    probabilities = {}
+    for k, a in answers.items():
+        if not isinstance(a, dict) or a.get("type") != "noul" or not number(a.get("noul")) or not 0 <= a["noul"] <= 1:
+            raise ValueError
+        probabilities[k] = a["noul"]
+    return json_reply({"probabilities": probabilities, "usage": usage})
+
+
 def dollars(x: float) -> str:
     return f"${x:,.2f}"
 
@@ -299,7 +435,11 @@ class Gateway:
         project, loc = env["GOOGLE_CLOUD_PROJECT"], env.get("VERTEX_LOCATION") or "eu"
         host = env.get("VERTEX_HOST") or ("https://aiplatform.googleapis.com" if loc == "global"
                                           else f"https://aiplatform.{loc}.rep.googleapis.com")
-        self.vertex = f"{host}/v1/projects/{project}/locations/{loc}/publishers/google/models"
+        self.location = loc
+        self.vertex = f"{host}/v1/projects/{project}/locations/{loc}"
+        self.long_decode = f"{host}/v1beta1/projects/{project}/locations/{loc}"
+        fallback = env.get("VERTEX_HOST") or "https://aiplatform.googleapis.com"
+        self.global_vertex = f"{fallback}/v1/projects/{project}/locations/global"
         self.metadata = env.get("TOKEN_URL") or ("http://metadata.google.internal/computeMetadata/v1/instance/"
                                                  "service-accounts/default/token")
         self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
@@ -333,41 +473,85 @@ class Gateway:
     def limits(self, raised: bool) -> dict[str, float]:
         return {"day": self.day + (self.step if raised else 0.0), "month": self.month}
 
-    def generate(self, model: str, body: bytes, run: str, step: str) -> Reply:
-        """Holds back the worst cost, asks Vertex AI, counts the real cost and returns its answer unchanged. A request
-        the reader would not send is refused before anything is held, counted or asked."""
+    def experiment(self) -> Reply:
+        self.lapse(self.clock())
+        spent, held = pilot_counts(self.store.read(PILOT))
+        return json_reply({"spent_usd": spent / UNITS, "held_usd": held / UNITS, "limit_usd": LIMIT})
+
+    def post(self, url: str, req: dict, timeout: int) -> tuple[int, str, bytes]:
+        google = {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
+        return http("POST", url, json.dumps(req).encode(), google, timeout)
+
+    def ask(self, route: str, model: str, body: bytes, headers: dict) -> Reply:
+        """Check the model and body before any cloud requests, then use the same holds for all three operations."""
         now = self.clock()
-        p = price(self.prices, model, now.astimezone(ZONE).date().isoformat())
+        p = price(self.prices, model, now.astimezone(ZONE).date().isoformat(), self.location)
         if p is None:
             return text(400, f"The AI gateway has no price for the model {model}, so it cannot count it.")
+        if route != {DECISION: "decisions", EMBEDDING: "embed"}.get(model, "generate"):
+            return text(400, "The model does not support this operation.")
         try:
-            req = json.loads(body)
+            req = json.loads(body, object_pairs_hook=unique)
+            if route != "generate":
+                req = text_request(model, req)
+            elif why := unlike_reader(req):
+                return text(400, why)
         except (ValueError, RecursionError):
-            return text(400, "A request is a JSON object.")
-        if why := unlike_reader(req):
-            return text(400, why)
-        day, month = self.periods(now)
-        line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "run": run[:200],
-                "step": step[:200], "input": 0, "cached": 0, "answer": 0, "thinking": 0, "usd": 0.0}
+            return text(400, "Expected a bounded JSON request with distinct keys and nonempty text.")
+        line = {"at": now.astimezone(UTC).isoformat(timespec="seconds"), "model": model, "location": self.location,
+                "price_date": p["starts_on"],
+                "run": headers.get("x-run", "")[:200], "step": headers.get("x-step", "")[:200],
+                "input": 0, "cached": 0, "answer": 0, "thinking": 0, "usd": 0.0}
+        if "x-experiment" in headers:
+            line["experiment"] = EXPERIMENT
         if self.store.read(CONTROL).get("paused"):
             return self.refuse("paused", line)
-        files = [part for part in req["contents"][0]["parts"] if "inline_data" in part]
-        named = list(dict.fromkeys(part["inline_data"]["sha256"] for part in files))
-        if lacking := [sha for sha in named if not self.bucket.has(sha)]:
-            return missing(lacking)
-        for part in files:
-            ref = part.pop("inline_data")
-            part["fileData"] = {"mimeType": ref["mime_type"], "fileUri": self.bucket.uri(ref["sha256"])}
-        body = json.dumps(req).encode()
-        google = {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
-        status, kind, got = http("POST", f"{self.vertex}/{model}:countTokens",
-                                 json.dumps({"contents": req["contents"]}).encode(), google, 120)
-        if status != 200:
-            self.refused_by_google(day, line["at"], status)
-            return status, {"Content-Type": kind}, got
-        most = req["generationConfig"]["maxOutputTokens"]
-        worst = (json.loads(got)["totalTokens"] * p["input"] + most * p["output"]) / 1e6
+        base = f"{self.vertex}/publishers/google/models/{model}"
+        if model in INPUT_LIMIT:
+            url = f"{self.vertex}/decisions" if model == DECISION else f"{base}:embedContent"
+            worst = INPUT_LIMIT[model] * p["input"] / 1e6
+        else:
+            files = [part for part in req["contents"][0]["parts"] if "inline_data" in part]
+            named = list(dict.fromkeys(part["inline_data"]["sha256"] for part in files))
+            if lacking := [sha for sha in named if not self.bucket.has(sha)]:
+                return missing(lacking)
+            for part in files:
+                ref = part.pop("inline_data")
+                part["fileData"] = {"mimeType": ref["mime_type"], "fileUri": self.bucket.uri(ref["sha256"])}
+            gen = req["generationConfig"]
+            if "experiment" in line or "responseSchema" in gen:
+                # countTokens is only an estimate for pictures. Reserve the entire window, including schema,
+                # every file and any continuation. Gemini 4 long decodes require v1beta1 from the first segment.
+                prompt = CONTEXT
+                if model.startswith("gemini-4-"):
+                    base = f"{self.long_decode}/publishers/google/models/{model}"
+            else:
+                status, kind, got = self.post(f"{base}:countTokens", {"contents": req["contents"]}, 120)
+                if status != 200:
+                    self.refused_by_google(self.periods(now)[0], line["at"], status)
+                    return status, {"Content-Type": kind}, got
+                try:
+                    prompt = json.loads(got, object_pairs_hook=unique)["totalTokens"]
+                    if type(prompt) is not int or not 0 < prompt <= CONTEXT:
+                        raise ValueError
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    return text(502, "Vertex AI gave no usable prompt count.")
+            url = f"{base}:generateContent"
+            worst = (prompt * p["input"] + gen["maxOutputTokens"] * p["output"]) / 1e6
         self.lapse(now)
+        reply = self.dispatch(now, line, worst, p, url, req)
+        if model == EMBEDDING and self.location == "eu" and reply[0] == 404:
+            # The EU endpoint may lack this model. A definite refusal costs zero. Any global attempt needs
+            # its own pause check, reservation and line. Never change region on a timeout or quota refusal.
+            line = line | {"location": "global"}
+            if self.store.read(CONTROL).get("paused"):
+                return self.refuse("paused", line)
+            url = f"{self.global_vertex}/publishers/google/models/{model}:embedContent"
+            return self.dispatch(now, line, worst, p, url, req)
+        return reply
+
+    def dispatch(self, now: datetime, line: dict, worst: float, p: dict, url: str, req: dict) -> Reply:
+        day, month = self.periods(now)
         name = uuid.uuid4().hex
         for _ in range(RACES):
             (d, d_at), (m, m_at) = self.store.snapshot(day), self.store.snapshot(month)
@@ -378,26 +562,61 @@ class Gateway:
                 key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
                 self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
                 return self.refuse(over, line)
-            if any(spent[k] + c.get("held_usd", 0.0) + worst > limit[k] for k, c in counts.items()):
-                return text(429, BUSY, **{"Retry-After": str(WAIT)})     # fits once the requests under way end
-            if self.store.commit([self.store.bump(day, {"held_usd": worst}, d_at),
-                                  self.store.bump(month, {"held_usd": worst}, m_at),
-                                  self.store.write(f"holds/{name}", line | {"usd": worst, "day": day,
-                                                                            "month": month})]) is not None:
+            busy = any(spent[k] + c.get("held_usd", 0.0) + worst > limit[k] for k, c in counts.items())
+            writes = [self.store.bump(day, {"held_usd": worst}, d_at),
+                      self.store.bump(month, {"held_usd": worst}, m_at),
+                      self.store.write(f"holds/{name}", line | {"usd": worst, "day": day, "month": month})]
+            if "experiment" in line:
+                pilot, unchanged = self.store.snapshot(PILOT)
+                paid, held = pilot_counts(pilot)
+                units = round(worst * UNITS)
+                needed = paid + units
+                if needed > LIMIT * UNITS:
+                    return self.refuse("experiment", line)
+                busy |= needed + held > LIMIT * UNITS
+                writes.append(self.store.bump(PILOT, {"held": units}, unchanged))
+            if busy:
+                return text(429, BUSY, **{"Retry-After": str(WAIT)})
+            if self.store.commit(writes) is not None:
                 break
         else:
             return text(429, BUSY, **{"Retry-After": str(WAIT)})
-        try:
-            status, kind, got = http("POST", f"{self.vertex}/{model}:generateContent", body, google, 900)
-        except OSError as e:     # no answer: whether Google counted it is unknown, so the hold stays counted
-            self.settle(name, day, month, worst, worst, line | {"status": 0, "usd": worst})
-            return text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again.")
-        tokens, usd = cost(p, json.loads(got).get("usageMetadata") or {}) if status == 200 else ({}, 0.0)
+        reply, tokens, usd = self.invoke(url, req, p, worst, "experiment" in line)
+        status = reply[0]
         today = self.settle(name, day, month, worst, usd, line | tokens | {"status": status, "usd": usd})
         if today is not None and status == 200 and today + before["day"] >= TOLD_AT * limit["day"]:
             self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", line["at"])
         self.refused_by_google(day, line["at"], status)
-        return status, {"Content-Type": kind}, got
+        return reply
+
+    def invoke(self, url: str, req: dict, p: dict, worst: float, pilot: bool) -> tuple[Reply, dict, float]:
+        """A missing or unreadable bill spends the hold. A bad answer with a known bill still costs its tokens."""
+        try:
+            status, kind, got = self.post(url, req, 900)
+        except (OSError, HTTPException) as e:
+            return (text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again."),
+                    {"unknown": True}, worst)
+        reply = status, {"Content-Type": kind}, got
+        gen = req.get("generationConfig", {})
+        bounded = pilot or "responseSchema" in gen or p["model"] in INPUT_LIMIT
+        if status != 200:
+            # A refusal is free. Timeouts of long Gemini 4 completions can still be billed.
+            if bounded and (status in (408, 499) or status >= 500):
+                return reply, {"unknown": True}, worst
+            return reply, {}, 0.0
+        try:
+            data = json.loads(got, object_pairs_hook=unique)
+            max_out = gen.get("maxOutputTokens", 0) if bounded else CONTEXT
+            usage = measured(p["model"], data, max_out)
+            tokens, usd = cost(p, usage)
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return text(502, "Vertex AI returned no usable usage."), {"unknown": True}, worst
+        if p["model"] in INPUT_LIMIT:
+            try:
+                reply = text_answer(p["model"], req, data, usage["promptTokenCount"])
+            except (ValueError, TypeError, KeyError):
+                reply = text(502, "Vertex AI returned an invalid answer.")
+        return reply, tokens, usd
 
     def refused_by_google(self, day: str, at: str, status: int) -> None:
         """Vertex AI's 401 or 403 is Google refusing the AI gateway's account or its permission, which every request
@@ -436,8 +655,12 @@ class Gateway:
     def count(self, name: str, day: str, month: str, worst: float, usd: float, line: dict) -> list[dict]:
         """The writes that put the cost usd in place of the hold `name` and write the request's line under the same
         name: a commit of them fails when the hold is already gone, so a request is counted once."""
-        return [self.store.remove(f"holds/{name}"), self.store.bump(day, {"held_usd": -worst, "spent_usd": usd}),
-                self.store.bump(month, {"held_usd": -worst, "spent_usd": usd}), self.store.write(f"lines/{name}", line)]
+        amounts = {"held_usd": -worst, "spent_usd": usd}
+        writes = [self.store.remove(f"holds/{name}"), self.store.bump(day, amounts), self.store.bump(month, amounts),
+                  self.store.write(f"lines/{name}", line)]
+        if line.get("experiment") == EXPERIMENT:
+            writes.append(self.store.bump(PILOT, {"held": -round(worst * UNITS), "spent": round(usd * UNITS)}))
+        return writes
 
     def settle(self, name: str, day: str, month: str, worst: float, usd: float, line: dict) -> float | None:
         """Puts the real cost in place of the hold and writes the request's line. When the hold lapsed meanwhile, or the
@@ -558,16 +781,23 @@ class Gateway:
         is read only once its token is checked."""
         h = {k.lower(): v for k, v in headers.items()}
         path = urllib.parse.urlsplit(path).path
-        if path.startswith(("/generate/", "/files/")) or path == "/name":
+        if path.startswith(("/generate/", "/decisions/", "/embed/", "/experiment/", "/files/")) or path == "/name":
             if not hmac.compare_digest(h.get("authorization", "").encode(), f"Bearer {self.caller}".encode()):
                 return text(401, "The AI gateway needs the caller's token, AI_GATEWAY_TOKEN, as a bearer token.")
+            if "x-experiment" in h and h["x-experiment"] != EXPERIMENT:
+                return text(400, "The AI gateway does not support this experiment.")
             if method == "GET" and path == "/name":
                 return text(200, self.name)
-            most = ASKED if path.startswith("/generate/") else PIECE
+            if path.startswith("/experiment/"):
+                if method == "GET" and path == f"/experiment/{EXPERIMENT}":
+                    return self.experiment()
+                return text(404, "Not here.")
+            most = PIECE if path.startswith("/files/") else ASKED
             if (raw := body(most)) is None:
                 return text(413, f"The AI gateway takes at most {most} bytes in one request here.")
-            if method == "POST" and path.startswith("/generate/"):
-                return self.generate(path.removeprefix("/generate/"), raw, h.get("x-run", ""), h.get("x-step", ""))
+            if method == "POST" and path.startswith(("/generate/", "/decisions/", "/embed/")):
+                route, model = path[1:].split("/", 1)
+                return self.ask(route, model, raw, h)
             if method in ("GET", "PUT", "POST") and path.startswith("/files/"):
                 return self.files(method, path.removeprefix("/files/"), raw)
         if method == "GET" and path == "/version":

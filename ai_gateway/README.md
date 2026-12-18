@@ -10,7 +10,7 @@ own token and limits (Two AI gateways).
 
 | File | What it is |
 | --- | --- |
-| `serve.py` | the service: the model route, the files, the page, the counts |
+| `serve.py` | the model routes, files, owner page and counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
 | `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
 | `golive.sh` | go-live, and the one run that lets GitHub deploy the AI gateway |
@@ -31,8 +31,11 @@ longer than the route takes: 4 MiB on this route, over ten times the largest req
 1. A request of another shape than the reader's gets HTTP 400 and one sentence that says what is wrong, and nothing is
    held, counted or asked. The reader's shape: `contents` is one turn, `{"role": "user", "parts": [...]}`, each part
    `{"text": ...}` or `{"inline_data": {"mime_type": ..., "sha256": ...}}`; `generationConfig` holds `maxOutputTokens`,
-   a whole number from 1 to 131072, may hold `responseMimeType` and `thinkingConfig` with `thinkingLevel`, and holds
-   nothing else. Beside them a request may hold `continuationToken`, the token the last segment of an answer ended
+   a whole number from 1 to 131072. Optional fields are `responseMimeType`, `thinkingConfig` with `thinkingLevel`,
+   and `responseSchema` for `application/json`. The [Vertex schema](https://docs.cloud.google.com/gemini/platform/models/capabilities/control-generated-output)
+   must describe an object with properties. The gateway checks each type and its allowed fields, requires distinct
+   property names, and limits the schema to 16 levels and 64 KiB of serialized JSON.
+   Beside them a request may hold `continuationToken`, the token the last segment of an answer ended
    with: the model gives an answer in segments of at most 65,536 tokens, and the reader asks for the next with the same
    request and that token. `tests/test_rerun.py` checks every request of a reading against it.
 2. Paused: refuse.
@@ -40,9 +43,12 @@ longer than the route takes: 4 MiB on this route, over ten times the largest req
    (see The files), it answers HTTP 409 with the header `X-AI-Gateway: missing` and a text that names each it lacks;
    it asks nothing and counts nothing. Otherwise it puts each in as `{"fileData": {"mimeType", "fileUri":
    "gs://<bucket>/<sha256>"}}`, the form Vertex AI's generateContent and countTokens take for a file in Cloud Storage.
-4. countTokens gives the prompt's tokens. The worst case is those tokens at the input price plus the request's
-   `maxOutputTokens` at the output price. The answer's thinking counts within `maxOutputTokens`. Each segment of an
-   answer is a request of its own: it is held at this worst case and counted at its own tokens, its prompt again too.
+4. The original route reserves the countTokens prompt at the input price plus `maxOutputTokens` at the output price,
+   including thinking. [Google estimates the count for pictures](https://docs.cloud.google.com/gemini/platform/models/capabilities/get-token-count).
+   For every pilot or schema request the gateway skips that estimate and reserves the entire 1,048,576-token input
+   window including files and schema, plus the requested output. For these requests it uses Gemini 4's
+   [v1beta1 support for continuations](https://docs.cloud.google.com/gemini/platform/models/gemini/4-hydrogen)
+   from the first segment. Each segment has its own reservation and bill.
 5. Each hold 30 minutes old lapses (see The counts). Then the AI gateway reads today's and this month's counts. If
    `spent` plus the worst case passes a limit, the request can never fit there: it refuses. If only the room `held`
    for requests under way makes it pass, it answers a plain 429 with `Retry-After`: the request fits once those are
@@ -57,6 +63,41 @@ reaches the caller as Google gave it, without the header, and the reader tries i
 at most in all, and no notice is sent.
 
 The day and the month are Stockholm's. Today's limit resets at midnight by itself.
+
+## Questions, embeddings and the reading pilot
+
+The same caller headers, pause, day and month apply on both text routes. The gateway accepts only the named model
+on its own route. Both replies include `usage` with an integer `prompt` and zero `cached`, `output` and `thoughts`.
+
+- `POST /decisions/gemini-decision-2` accepts `{"text":"shared","questions":{"K1":"Does K1 require work?"}}`.
+  The gateway sends 1 to 1,000 named `noul` questions to
+  [Decisions](https://docs.cloud.google.com/gemini/platform/models/capabilities/decisions/developer-guide)
+  under the project and location. The whole provider body is limited locally to 262,144 UTF-8 bytes.
+  `probabilities` must have the exact question IDs once each, with values from zero to one. The reservation covers
+  [262,144 input tokens](https://docs.cloud.google.com/gemini/platform/models/gemini/decision), including the questions.
+- `POST /embed/gemini-embedding-2` accepts `{"text":"one row"}` of up to 8,192 UTF-8 bytes. The gateway sends one
+  [embedContent request](https://docs.cloud.google.com/gemini/platform/models/embeddings/get-multimodal-embeddings)
+  for one `vector` of [3,072 values](https://docs.cloud.google.com/gemini/platform/models/gemini/embedding-2).
+  It rejects truncated input and zero or nonfinite vectors. It holds 8,192 input tokens. Only an EU embedding
+  request answered with HTTP 404 can try global, with its own reservation and line.
+
+The [Google Cloud Standard rates](https://cloud.google.com/model-garden/pricing) in `model_prices.json` are USD per
+million tokens. The EU price for Decision 2 is $0.11 for shared input and questions together. The global price is
+$0.10. Embedding 2 costs $0.20 for online text input. Neither has a separate output or per-question charge.
+Generation rows from 18 December 2026 use non-global rates by default, with global overrides. Earlier generation
+rows stay in the table for history. Settled dollar amounts never change. The request line records the model,
+location and price row's start date. Recheck cache-write pricing before a trial on or after 12 January 2027.
+
+Send `X-Experiment: reading-200-v1` on every pilot request, including capability checks, retries and continuations.
+All runs and all three operations then share one $10 limit in addition to the day and month. Requests without that
+header use only the ordinary limits. Any other experiment ID is rejected. With caller authentication,
+`GET /experiment/reading-200-v1` returns `spent_usd`, `held_usd` and `limit_usd`. There is no reset or raise for it.
+If only pending holds prevent a reservation the caller receives 429 with `Retry-After`. If it cannot fit beside
+settled spend the caller gets 429 with `X-AI-Gateway: refused` and must stop.
+
+Each known bill counts even if the answer is unusable. Missing or invalid usage and transport failures spend the
+reservation. The pilot and new routes also count timeouts and server errors at the full reservation because long
+answers can still incur charges. Such lines carry `unknown`. An explicit provider refusal such as 429 costs zero.
 
 ## The files
 
@@ -94,6 +135,7 @@ Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway` or `ai-gateway-
 | Document | Fields |
 | --- | --- |
 | `days/<yyyy-mm-dd>`, `months/<yyyy-mm>` | `spent_usd`, `held_usd` (worst cases under way), and for a day `raised` |
+| `experiments/reading-200-v1` | `spent` and `held` as integers, 10 billion units per USD to cover every price exactly |
 | `holds/<id>` | one per request under way: its line, its worst case `usd`, its day and its month |
 | `gateway/control` | `paused` |
 | `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost `usd`, `refused`, `lapsed` |
@@ -101,7 +143,7 @@ Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway` or `ai-gateway-
 
 Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and refuses a commit
 whose precondition fails. A request holds room only on the counts it has just read: the commit carries the update time
-of today's and this month's document, and Firestore refuses it when another commit has changed either since. The AI
+of today's, this month's and any pilot document. Firestore refuses it when another commit has changed any since. The AI
 gateway then reads again, up to 100 times, and else answers the wait. So each hold is decided on counts that hold every
 hold before it, and two requests side by side cannot both pass a limit. Sixteen requests sent at once to the Firestore
 emulator, with room for four, held four and were told to wait twelve; with room for all, all held, and Firestore refused

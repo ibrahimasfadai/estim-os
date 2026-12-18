@@ -1,0 +1,420 @@
+"""One reading budget across all model operations. Only the local Cloud sees these invented requests."""
+import hashlib
+import json
+import threading
+import urllib.request
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from test_ai_gateway import Clock, Stopped, given, over_http, owner, program, settings, store_down_after_one_write
+
+from ai_gateway import fake, serve
+
+NOW = datetime(2026, 12, 18, 12, tzinfo=UTC)
+AUTH = {"Authorization": "Bearer caller-token"}
+PILOT = AUTH | {"X-Experiment": "reading-200-v1", "X-Run": "r1", "X-Step": "example"}
+STATUS = "/experiment/reading-200-v1"
+GENERATE = "/generate/gemini-4-hydrogen"
+DECIDE = "/decisions/gemini-decision-2"
+EMBED = "/embed/gemini-embedding-2"
+EU = "https://aiplatform.eu.rep.googleapis.com/v1/projects/p/locations/eu"
+SCHEMA = {"type": "OBJECT", "properties": {"rows": {"type": "ARRAY", "items": {
+    "type": "OBJECT", "properties": {"text": {"type": "STRING"}, "page": {"type": "INTEGER", "minimum": 1}},
+    "required": ["text", "page"]}}}, "required": ["rows"]}
+CONFIG = {"maxOutputTokens": 32768, "responseMimeType": "application/json", "responseSchema": SCHEMA,
+          "thinkingConfig": {"thinkingLevel": "low"}}
+ROW = {"text": "Installera två uttag."}
+ASK = {EMBED: ROW, DECIDE: ROW | {"questions": {"a": "Is it an order?", "b": "Does it name a row?"}},
+       GENERATE: {"contents": [{"role": "user", "parts": [ROW]}], "generationConfig": CONFIG}}
+WORST = {EMBED: 8192 * 0.20 / 1e6, DECIDE: 262144 * 0.11 / 1e6,
+         GENERATE: (1048576 * 1.65 + 32768 * 8.25) / 1e6}
+ENV = settings() | {"DAY_LIMIT_USD": "45", "MONTH_LIMIT_USD": "450"}
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    cloud = fake.Cloud()
+    monkeypatch.setattr(urllib.request, "urlopen", cloud.urlopen)
+    return cloud
+
+
+def gateway(now=NOW, **env):
+    return serve.Gateway(ENV | env, Clock(now))
+
+
+def ask(g, path, body=None, headers=PILOT):
+    raw = json.dumps(ASK[path] if body is None else body).encode()
+    return g.handle("POST", path, headers, given(raw))
+
+
+def counts(g):
+    status, headers, body = g.handle("GET", STATUS, AUTH, given(b""))
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    return json.loads(body)
+
+
+def lines(g):
+    return [fields for _, fields in g.store.query("lines", "GREATER_THAN_OR_EQUAL", "")]
+
+
+def test_prices_change_only_on_the_new_date_and_match_the_endpoint(cloud):
+    g = gateway()
+    for model, rates in {"gemini-4-hydrogen": (1.65, 0.0825, 8.25), "gemini-4-neon": (3.3, 0.165, 16.5),
+                         "gemini-4-carbon": (4.4, 0.22, 22), "gemini-3.8-flash": (0.825, 0.0825, 4.125)}.items():
+        eu = serve.price(g.prices, model, "2026-12-18")
+        old = serve.price(g.prices, model, "2026-12-17")
+        worldwide = serve.price(g.prices, model, "2026-12-18", "global")
+        assert eu and old and worldwide
+        for key, rate in zip(("input", "cached_input", "output"), rates, strict=True):
+            assert eu[key] == rate
+            assert old[key] == worldwide[key] == pytest.approx(rate / 1.1)
+    assert (serve.price(g.prices, "gemini-3.8-flash", "2027-01-01") or {})["input"] == 1.65
+
+
+def test_vertex_paths_request_shapes_keyed_answers_and_actual_usage(cloud, monkeypatch):
+    g = gateway()
+    sent, handle = [], cloud.handle
+
+    def capture(method, url, body):
+        if "/locations/" in url:
+            sent.append((method, url, json.loads(body), counts(g)["held_usd"]))
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", capture)
+    assert counts(g) == {"limit_usd": 10, "spent_usd": 0, "held_usd": 0}
+    assert ask(g, GENERATE)[0] == 200
+    status, _, raw = ask(g, DECIDE)
+    decision = json.loads(raw)
+    assert status == 200 and decision["probabilities"] == {"a": 0.9, "b": 0.1}
+    status, _, raw = ask(g, EMBED)
+    embed = json.loads(raw)
+    assert status == 200 and len(embed["vector"]) == 3072 and any(embed["vector"])
+    assert sent == [
+        ("POST", EU.replace("/v1/", "/v1beta1/") + "/publishers/google/models/gemini-4-hydrogen:generateContent",
+         ASK[GENERATE], pytest.approx(WORST[GENERATE])),
+        ("POST", EU + "/decisions", {"model": "gemini-decision-2", "input": ROW["text"], "questions": {
+            "a": {"type": "noul", "instructions": "Is it an order?"},
+            "b": {"type": "noul", "instructions": "Does it name a row?"}}}, pytest.approx(WORST[DECIDE])),
+        ("POST", EU + "/publishers/google/models/gemini-embedding-2:embedContent",
+         {"content": {"parts": [ROW]}}, pytest.approx(WORST[EMBED]))]
+    d, e = decision["usage"]["prompt"], embed["usage"]["prompt"]
+    assert d == fake.decide(sent[1][2])[1]["usage"]["total_input_tokens"]
+    assert e == fake.embed(sent[2][2])[1]["usageMetadata"]["promptTokenCount"]
+    for response, prompt in ((decision, d), (embed, e)):
+        assert response["usage"] == {"prompt": prompt, "cached": 0, "output": 0, "thoughts": 0}
+    n = fake.prompt_tokens(ASK[GENERATE])
+    expected = ((n - n // 10) * 1.65 + n // 10 * 0.0825 + 440 * 8.25 + d * 0.11 + e * 0.2) / 1e6
+    assert counts(g) == {"spent_usd": pytest.approx(expected), "held_usd": 0, "limit_usd": 10}
+    for doc in g.periods(NOW):
+        assert g.store.read(doc) == {"spent_usd": pytest.approx(expected), "held_usd": 0}
+    ledger = lines(g)
+    assert len(ledger) == 3 and sum(x["usd"] for x in ledger) == pytest.approx(expected)
+    assert all((x["step"], x["run"], x["experiment"]) == ("example", "r1", "reading-200-v1") for x in ledger)
+    assert {x["model"] for x in ledger} == {path.split("/")[-1] for path in ASK}
+    assert "Installera" not in str(cloud.docs) and "order?" not in str(cloud.docs)
+
+
+def test_fake_cloud_and_gateway_over_http_accept_two_independent_vectors_and_a_group():
+    cloud = fake.Cloud()
+    with program(cloud, ENV) as (port, log):
+        def post(path, body):
+            status, _, raw = over_http(port, "POST", path, json.dumps(body).encode(), PILOT)
+            assert status == 200
+            return json.loads(raw)
+
+        a, b = [post(EMBED, {"text": t})["vector"] for t in ("Row one", "Row two")]
+        assert a != b and len(a) == len(b) == 3072
+        assert post(DECIDE, ASK[DECIDE])["probabilities"] == {"a": 0.9, "b": 0.1}
+        assert post(GENERATE, ASK[GENERATE])["usageMetadata"]["promptTokenCount"] > 0
+        assert json.loads(over_http(port, "GET", STATUS, headers=AUTH)[2])["spent_usd"] > 0
+    assert "Row one" not in str(log)
+
+
+def test_authentication_experiment_id_and_wrong_routes_are_checked_before_dispatch(cloud):
+    g = gateway()
+    for path in [*ASK, STATUS]:
+        method = "GET" if path == STATUS else "POST"
+        assert g.handle(method, path, {"Cookie": "gateway=owner-key"}, lambda n: pytest.fail())[0] == 401
+        for bad in ("", "reading-200-v2", "../days"):
+            assert g.handle(method, path, AUTH | {"X-Experiment": bad}, lambda n: pytest.fail())[0] == 400
+    assert g.handle("GET", STATUS + "0", AUTH, given(b""))[0] == 404
+    assert g.handle("POST", STATUS, AUTH, given(b""))[0] == 404
+    for route in ("generate", "decisions", "embed"):
+        for path in ASK:
+            wrong = f"/{route}/{path.split('/')[-1]}"
+            if path != wrong:
+                assert ask(g, wrong, ASK[path])[0] == 400
+    assert cloud.docs == {} and cloud.issued == {} and cloud.asked == []
+
+
+def test_only_bounded_text_and_distinct_question_ids_reach_vertex(cloud):
+    g = gateway()
+    for body in ([], {}, {"text": " "}, {"text": ["a", "b"]}, {"text": "x" * 8193}, ROW | {"dimension": 1}):
+        assert ask(g, EMBED, body)[0] == 400
+    for questions in ([], {}, {"": "q"}, {"a": False}, {"a": " "}, {"a": "x" * 262144},
+                      {f"k{i}": "q" for i in range(1001)}):
+        assert ask(g, DECIDE, ROW | {"questions": questions})[0] == 400
+    assert ask(g, DECIDE, ASK[DECIDE] | {"tools": []})[0] == 400
+    raw = b'{"text":"x","questions":{"k":"a","k":"b"}}'
+    assert g.handle("POST", DECIDE, PILOT, given(raw))[0] == 400
+    assert not cloud.issued
+    assert ask(g, DECIDE, ROW | {"questions": {f"k{i}": "q" for i in range(1000)}})[0] == 200
+    assert ask(g, EMBED, {"text": "x" * 8192})[0] == 200
+
+
+def test_reject_unsupported_inconsistent_or_unbounded_schemas_before_any_cloud_call(cloud):
+    g = gateway()
+    deep = {"type": "STRING"}
+    for _ in range(16):
+        deep = {"type": "ARRAY", "items": deep}
+    for value in (None, {}, {"type": "OBJECT"}, SCHEMA | {"required": ["x"]}, SCHEMA | {"required": ["rows", "rows"]},
+                  SCHEMA | {"propertyOrdering": ["no"]}, SCHEMA | {"description": "x" * 65536},
+                  *({"type": "OBJECT", "properties": {"x": child}} for child in (
+                      deep, {"type": "STRING", "enum": [""]}, {"type": "ARRAY", "items": {}, "maxItems": True},
+                      {"type": "STRING", "pattern": "x"}, {"type": "INTEGER", "maximum": -2, "minimum": 42},
+                      {"type": "NUMBER", "minimum": float("nan")}, {"type": "BOOLEAN", "nullable": 1},
+                      {"type": "OBJECT", "properties": {"": {"type": "STRING"}}}, {"$ref": "foreign"}))):
+        assert ask(g, GENERATE, ASK[GENERATE] | {"generationConfig": CONFIG | {"responseSchema": value}})[0] == 400
+    for mime in ("", "text/plain"):
+        assert ask(g, GENERATE, ASK[GENERATE] | {"generationConfig": CONFIG | {"responseMimeType": mime}})[0] == 400
+    assert not cloud.issued
+
+
+@pytest.mark.parametrize("route", ASK)
+def test_all_routes_obey_pause_day_month_and_opt_in(cloud, route):
+    assert ask(gateway(DAY_LIMIT_USD="0"), route)[1]["X-AI-Gateway"] == "refused"
+    assert ask(gateway(MONTH_LIMIT_USD="0"), route)[1]["X-AI-Gateway"] == "refused"
+    g = gateway()
+    owner(g, "POST", "/pause")
+    assert ask(g, route)[1]["X-AI-Gateway"] == "refused"
+    assert {x["refused"] for x in lines(g)} == {"day", "month", "paused"}
+    assert not cloud.asked
+    owner(g, "POST", "/resume")
+    assert ask(g, route, headers=AUTH)[0] == 200
+    assert counts(g)["spent_usd"] == 0 and g.store.read(g.periods(NOW)[0])["spent_usd"] > 0
+
+
+def test_mixed_requests_racing_in_different_months_cannot_both_spend_the_rest(cloud, monkeypatch):
+    """The pilot is the only shared counter. Force the same first read, keep the winner's hold until the others wait."""
+    callers = [gateway(NOW + timedelta(days=31 * n)) for n in range(3)]
+    amount = max(WORST.values())
+    callers[0].store.put(serve.PILOT, {"spent": round((10 - amount) * serve.UNITS)})
+    start, release = threading.Barrier(3), threading.Event()
+    entered, first, handle = [], {threading.get_ident()}, cloud.handle
+
+    def simultaneous(method, url, body):
+        result = handle(method, url, body)
+        if url.endswith("/experiments/reading-200-v1") and threading.get_ident() not in first:
+            first.add(threading.get_ident())
+            start.wait(timeout=5)
+        if "/locations/" in url:
+            entered.append(url)
+            assert release.wait(timeout=10)
+        return result
+
+    # Either the writing model fits alone, or the two text operations fit together.
+    monkeypatch.setattr(cloud, "handle", simultaneous)
+    with ThreadPoolExecutor(3) as pool:
+        futures = [pool.submit(ask, g, route) for g, route in zip(callers, ASK, strict=True)]
+        try:
+            done, _ = wait(futures, timeout=5, return_when=FIRST_COMPLETED)
+            assert done
+            for future in done:
+                status, headers, _ = future.result()
+                assert status == 429 and headers.get("Retry-After") and "X-AI-Gateway" not in headers
+            held = callers[0].store.read(serve.PILOT)
+            assert 0 < held["held"] <= 10 * serve.UNITS - held["spent"]
+        finally:
+            release.set()
+        replies = [future.result()[0] for future in futures]
+    assert 429 in replies and 200 in replies
+    assert len(entered) == replies.count(200) < 3
+
+
+@pytest.mark.parametrize("route", ASK)
+def test_a_hold_that_reaches_ten_exactly_fits_and_a_restart_cannot_spend_it_again(cloud, route):
+    g = gateway()
+    g.store.put(serve.PILOT, {"spent": round((10 - WORST[route]) * serve.UNITS)})
+
+    def silent(req):
+        raise TimeoutError
+
+    cloud.model = cloud.decide = cloud.embed = silent
+    assert ask(g, route)[0] == 502
+    again = gateway(NOW + timedelta(days=31))
+    assert counts(again) == {"limit_usd": 10, "spent_usd": 10, "held_usd": 0}
+    owner(again, "POST", "/raise")
+    for path in ASK:
+        status, headers, _ = ask(again, path)
+        assert status == 429 and headers.get("X-AI-Gateway") == "refused" and "Retry-After" not in headers
+    assert len(cloud.asked) == 1 and not cloud.told
+    assert counts(again)["spent_usd"] == 10
+    assert [x.get("refused") for x in lines(g)].count("experiment") == 3
+
+
+def test_a_crash_or_failed_settlement_keeps_the_hold_until_lapse_and_lapses_once(cloud, monkeypatch):
+    g = gateway()
+
+    def crash(req):
+        raise Stopped
+
+    cloud.decide = crash
+    with pytest.raises(Stopped):
+        ask(g, DECIDE)
+    with store_down_after_one_write(cloud, monkeypatch):
+        assert ask(g, EMBED)[0] == 200
+    both = pytest.approx(WORST[DECIDE] + WORST[EMBED])
+    assert counts(gateway()) == {"spent_usd": 0, "held_usd": both, "limit_usd": 10}
+    later = gateway(NOW + timedelta(minutes=30))
+    for _ in range(2):
+        assert counts(later) == {"spent_usd": both, "held_usd": 0, "limit_usd": 10}
+    for doc in g.periods(NOW):
+        assert g.store.read(doc) == {"spent_usd": both, "held_usd": pytest.approx(0)}
+    assert len(lines(g)) == 2 and all(x["lapsed"] for x in lines(g))
+
+
+@pytest.mark.parametrize("route", ASK)
+def test_bad_bills_and_timeout_responses_cannot_release_free_room(cloud, route):
+    g = gateway()
+    bad = [b'{"bad"', [], {}, {"usage": [], "usageMetadata": "no"},
+           {"usage": {"total_input_tokens": 4, "total_output_tokens": 0, "total_tokens": 1},
+            "usageMetadata": {"promptTokenCount": 4, "cachedContentTokenCount": 5, "totalTokenCount": 4}},
+           {"usage": {"total_input_tokens": True, "total_output_tokens": 0, "total_tokens": 1},
+            "usageMetadata": {"promptTokenCount": -1, "totalTokenCount": 1}},
+           {"usage": {"total_input_tokens": 262145, "total_output_tokens": 0, "total_tokens": 262145},
+            "usageMetadata": {"promptTokenCount": 1048577, "totalTokenCount": 1048577}}]
+    for i, body in enumerate(bad):
+        # Spend only one hold per test case, even if the invalid response covers a full generation window.
+        cloud.docs.clear()
+        cloud.model = cloud.decide = cloud.embed = lambda req, body=body: (200, body)
+        assert ask(g, route)[0] == 502, i
+        assert counts(g) == {"limit_usd": 10, "spent_usd": pytest.approx(WORST[route]), "held_usd": 0}
+        assert lines(g)[0]["unknown"]
+    cloud.model = cloud.decide = cloud.embed = lambda req: (504, {"error": {}})
+    assert ask(g, route)[0] == 504
+    assert counts(g)["spent_usd"] == pytest.approx(WORST[route] * 2)
+
+
+def test_refusals_pass_through_and_only_an_unavailable_eu_embedding_can_use_global(cloud, monkeypatch):
+    g = gateway()
+    handle, sent = cloud.handle, []
+
+    def refuse(method, url, body):
+        if "/locations/" in url:
+            sent.append(url)
+            if "/locations/eu/" in url:
+                return code, {"error": {"code": code}}
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", refuse)
+    for code in (401, 403, 429, 404):
+        for route in ASK:
+            if route == EMBED and code == 404:
+                continue
+            status, headers, raw = ask(g, route)
+            assert status == code and "X-AI-Gateway" not in headers and json.loads(raw)["error"]["code"] == code
+    assert counts(g)["spent_usd"] == counts(g)["held_usd"] == 0
+    assert all("/locations/eu/" in url for url in sent)
+    assert cloud.told == [{"level": "provider", "gateway": "ai-gateway"}]
+    assert ask(g, EMBED)[0] == 200
+    assert sent[-1] == ("https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/google/"
+                        "models/gemini-embedding-2:embedContent")
+    assert len(lines(g)) == len(sent) and counts(g)["spent_usd"] > 0
+
+
+def test_bad_answers_do_not_escape_or_erase_known_usage(cloud):
+    g = gateway()
+    correct = {"type": "noul", "noul": 0.1}
+    answers = [{"a": correct}, {"a": correct, "c": correct}, {"a": correct, "b": correct, "c": correct},
+               {"a": correct, "b": {"type": "score", "noul": 0.1}},
+               *({"a": correct, "b": {"type": "noul", "noul": x}} for x in (None, True, 1.1, -0.1, float("nan")))]
+    bill = {"total_input_tokens": 50, "total_tokens": 50, "total_output_tokens": 0}
+    for values in answers:
+        cloud.decide = lambda req, values=values: (200, {"answers": values, "usage": bill})
+        assert ask(g, DECIDE)[0] == 502
+    cloud.decide = lambda req: (200, {"prompt_feedback": {"block_reason": "SAFETY"},
+                                      "answers": {"a": correct, "b": correct}, "usage": bill})
+    assert ask(g, DECIDE)[0] == 502
+    bad = [[1], [True] * 3072, [0] * 3072, [float("inf")] * 3072, [1] * 3072]
+    for vector in bad:
+        cloud.embed = lambda req, v=vector: (200, {"embedding": {"values": v}, "truncated": v is bad[-1],
+                                                  "usageMetadata": {"promptTokenCount": 40, "totalTokenCount": 40}})
+        assert ask(g, EMBED)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx(((len(answers) + 1) * 50 * 0.11 + len(bad) * 40 * 0.20) / 1e6)
+    assert all(x["status"] == 502 and x["input"] > 0 for x in lines(g))
+
+
+def test_schema_and_files_survive_each_segment_and_missing_files_spend_nothing(cloud):
+    g = gateway()
+    raw = b"example drawing"
+    sha = hashlib.sha256(raw).hexdigest()
+    reference = {"inline_data": {"mime_type": "application/pdf", "sha256": sha}}
+    req = ASK[GENERATE] | {"contents": [{"role": "user", "parts": [ROW, reference]}]}
+    status, headers, _ = ask(g, GENERATE, req)
+    assert status == 409 and headers["X-AI-Gateway"] == "missing" and not cloud.asked
+    assert counts(g)["spent_usd"] == counts(g)["held_usd"] == 0
+    assert g.handle("PUT", f"/files/{sha}", AUTH, given(raw))[0] == 201
+    cloud.model = fake.in_two(fake.answer)
+    first = json.loads(ask(g, GENERATE, req)[2])["candidates"][0]
+    assert first["finishReason"] == "CONTINUATION"
+    continuation = req | {"continuationToken": first["continuationToken"]}
+    assert json.loads(ask(g, GENERATE, continuation)[2])["candidates"][0]["finishReason"] == "STOP"
+    assert len(cloud.asked) == 2 and len(lines(g)) == 2
+    for body in cloud.asked:
+        assert body["generationConfig"] == CONFIG
+        assert body["contents"][0]["parts"][1] == {
+            "fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{sha}"}}
+    assert counts(g)["spent_usd"] == pytest.approx(sum(line["usd"] for line in lines(g)))
+
+
+def test_pilot_without_schema_waits_for_a_hold_then_the_same_request_fits(cloud):
+    g = gateway()
+    waiting, release = threading.Event(), threading.Event()
+
+    def hold_embedding(body):
+        waiting.set()
+        assert release.wait(5)
+        return fake.embed(body)
+
+    cloud.embed = hold_embedding
+    g.store.put(serve.PILOT, {"spent": round((10 - WORST[GENERATE] - WORST[EMBED] / 2) * serve.UNITS)})
+    req = ASK[GENERATE] | {"generationConfig": {"maxOutputTokens": CONFIG["maxOutputTokens"]}}
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(ask, g, EMBED)
+        try:
+            assert waiting.wait(5)
+            status, headers, _ = ask(gateway(), GENERATE, req)
+            assert status == 429 and headers.get("Retry-After") and "X-AI-Gateway" not in headers
+            assert len(cloud.asked) == 1 and not lines(g)
+        finally:
+            release.set()
+        assert future.result()[0] == 200
+    assert ask(gateway(), GENERATE, req)[0] == 200
+    assert len(lines(g)) == 2 and counts(g)["held_usd"] == 0
+
+
+def test_duplicate_provider_answer_cannot_be_accepted_as_the_last_one(cloud):
+    g = gateway()
+    duplicate = (b'{"answers":{"a":{"type":"noul","noul":1},"a":{"type":"noul","noul":0},'
+                 b'"b":{"type":"noul","noul":0}},'
+                 b'"usage":{"total_input_tokens":10,"total_tokens":10,"total_output_tokens":0}}')
+    cloud.decide = lambda req: (200, duplicate)
+    assert ask(g, DECIDE)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx(WORST[DECIDE])
+
+
+def test_a_corrupt_counter_never_frees_room(cloud):
+    g = gateway()
+    g.store.put(serve.PILOT, {"held": -1})
+    with pytest.raises(serve.StoreError):
+        ask(g, EMBED)
+    assert not cloud.asked
+
+
+def test_untrusted_output_or_cache_counts_cannot_spend_outside_the_hold(cloud):
+    g = gateway()
+    for change in ({"cachedContentTokenCount": -1}, {"candidatesTokenCount": 32769, "totalTokenCount": 32770}):
+        cloud.model = lambda req, c=change: (200, {"usageMetadata": {"promptTokenCount": 1, "totalTokenCount": 1} | c})
+        assert ask(g, GENERATE)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx(2 * WORST[GENERATE])

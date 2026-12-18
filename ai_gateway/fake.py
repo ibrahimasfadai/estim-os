@@ -1,6 +1,7 @@
 """The cloud around the AI gateway, faked for the tests and a local run: the Firestore calls the AI gateway makes, as
 the Firestore emulator answers them; the metadata server's token; the Cloud Storage bucket of the files; Vertex AI's
-countTokens and generateContent, which read a file named by a gs:// URI from that bucket; GitHub's workflow dispatch.
+countTokens and generateContent, which read a file named by a gs:// URI from that bucket, the Decisions and
+embedContent endpoints for text, and GitHub's workflow dispatch.
 Like Google, it refuses a request that lacks what Google needs (Cloud.refusal). Cloud.handle answers every other
 request. The tests route urlopen to both, and
 
@@ -24,14 +25,41 @@ from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+def prompt_tokens(body: dict) -> int:
+    schema = body.get("generationConfig", {}).get("responseSchema")
+    return (len(json.dumps(body.get("contents"))) + (len(json.dumps(schema)) if schema else 0)) // 4
+
+
 def answer(body: dict) -> tuple[int, dict]:
     """A model that answers {} to everything, its tokens growing with the request: a tenth of the prompt cached, and
     some thinking."""
-    prompt = len(json.dumps(body.get("contents"))) // 4
-    usage = {"promptTokenCount": prompt, "cachedContentTokenCount": prompt // 10, "candidatesTokenCount": 40,
-             "thoughtsTokenCount": 400, "totalTokenCount": prompt + 440}
+    prompt = prompt_tokens(body)
+    out = min(440, body.get("generationConfig", {}).get("maxOutputTokens", 440))
+    usage = {"promptTokenCount": prompt, "cachedContentTokenCount": prompt // 10, "candidatesTokenCount": min(40, out),
+             "thoughtsTokenCount": max(0, out - 40), "totalTokenCount": prompt + out}
     return 200, {"candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}],
                  "usageMetadata": usage, "modelVersion": "fake"}
+
+
+def decide(body: dict) -> tuple[int, dict]:
+    questions = body["questions"]
+    if (body["model"] != "gemini-decision-2" or not isinstance(body["input"], str) or not 1 <= len(questions) <= 1000
+            or any(q["type"] != "noul" or not q["instructions"] for q in questions.values())):
+        return 400, {"error": {"status": "INVALID_ARGUMENT"}}
+    prompt = max(1, len(json.dumps(body, ensure_ascii=False)) // 4)
+    answers = {k: {"type": "noul", "noul": 0.1 if i % 2 else 0.9, "confidence": 0.9}
+               for i, k in enumerate(questions)}
+    return 200, {"answers": answers,
+                 "usage": {"total_input_tokens": prompt, "total_output_tokens": 0, "total_tokens": prompt}}
+
+
+def embed(body: dict) -> tuple[int, dict]:
+    [part] = body["content"]["parts"]
+    raw = part["text"].encode()
+    prompt = max(1, len(raw) // 4)
+    vector = [(n - 128) / 4096 for n in hashlib.shake_256(raw).digest(3072)]
+    return 200, {"embedding": {"values": vector}, "truncated": False,
+                 "usageMetadata": {"promptTokenCount": prompt, "totalTokenCount": prompt}}
 
 
 def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Callable[[dict], tuple[int, dict]]:
@@ -70,13 +98,14 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
 class Cloud:
     def __init__(self, model: Callable[[dict], tuple[int, dict]] = answer):
         self.model = model
-        self.tokens: Callable[[dict], int] = lambda counted: len(json.dumps(counted.get("contents"))) // 4
+        self.tokens: Callable[[dict], int] = prompt_tokens
+        self.decide, self.embed = decide, embed
         self.docs: dict[str, dict] = {}      # Firestore: document name -> fields as Firestore values
         self.times: dict[str, str] = {}      # Firestore: document name -> the time a commit last changed it
         self.commits = 0
         self.told: list[dict] = []           # the inputs of each workflow GitHub was asked to dispatch
         self.objects: dict[str, bytes] = {}  # Cloud Storage: <bucket>/<object> -> its bytes
-        self.asked: list[dict] = []          # each generateContent body as Vertex AI got it
+        self.asked: list[dict] = []          # each paid model request as Vertex AI got it
         self.issued: dict[str, float] = {}   # the metadata server: each access token it gave -> when it expires
         self.lifetime = 3600                 # seconds an access token lasts
         self.lock = threading.Lock()
@@ -116,6 +145,10 @@ class Cloud:
         if "/storage/v1/b/" in path:
             with self.lock:
                 return self.storage(method, url, body or b"")
+        if path.endswith(("/decisions", "/gemini-embedding-2:embedContent")):
+            req = json.loads(body or b"{}")
+            self.asked.append(req)
+            return self.decide(req) if path.endswith("/decisions") else self.embed(req)
         if path.endswith((":countTokens", ":generateContent")):
             req = json.loads(body or b"{}")
             if path.endswith(":generateContent"):
@@ -211,9 +244,12 @@ class Cloud:
                 doc.update(fields)
             done = []
             for t in w.get("updateTransforms", []):
-                old = doc.get(t["fieldPath"], {"doubleValue": 0.0})
-                doc[t["fieldPath"]] = {"doubleValue": float(next(iter(old.values())))
-                                       + t["increment"]["doubleValue"]}
+                field, increment = t["fieldPath"], t["increment"]
+                old = next(iter(doc.get(field, {"integerValue": "0"}).values()))
+                if "integerValue" in increment:
+                    doc[field] = {"integerValue": str(int(old) + int(increment["integerValue"]))}
+                else:
+                    doc[field] = {"doubleValue": float(old) + increment["doubleValue"]}
                 done.append(doc[t["fieldPath"]])
             if json.dumps(doc, sort_keys=True) != before:
                 self.times[name] = now

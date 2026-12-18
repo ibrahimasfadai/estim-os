@@ -619,25 +619,29 @@ def test_a_reading_cut_while_its_files_are_read_in_reads_only_the_files_left_whe
     """The process is killed while intake reads the third file, as on 16 Dec 2026 two intake runs of the largest test
     tender were killed with the session that started them, after 39 minutes, and had kept nothing. Until the reading
     is continued, no process reads it and it has no end and no file check, which the wait screen says as a reading
-    stopped unexpectedly whose read part is kept, with a button to go on (gone in app/src/app/reading.ts). Retry reads
-    the files left: the two read before the cut are not drawn again, and every file is read."""
+    stopped unexpectedly whose read part is kept, with a button to go on (gone in app/src/app/reading.ts). Intake
+    keeps each PDF in file order once its text is read, and draws no picture of a PDF before all are kept. So it is
+    cut once the second is kept, while Tesseract reads the four scanned pages of the third. Retry reads the files
+    left: the two kept before the cut are not read again, and every file is read."""
     api, _, data = world
     tender = [("A.pdf", pdf(["Arbetet omfattar 14 laddboxar."])), ("B.pdf", pdf(["Kabelstegar monteras."])),
               ("C.pdf", scans(4))]
     _, made = api.upload("brf-test", tender)
     run = data / "runs" / "brf-test" / made["run_id"]
-    until(lambda: (run / "b" / "pages" / "D3-1.webp").is_file())
+    until(lambda: (run / "intake" / "D2.json").is_file())
     os.kill(int((run / "lock").read_text()), signal.SIGKILL)
     cut = api.ended("brf-test", made["run_id"])
     assert not (run / "intake.json").is_file()
     assert cut["files"] is None and [(e["step"], e["event"]) for e in cut["events"]] == [
         ("run", "start"), ("guard", "start"), ("guard", "end"), ("intake", "start")]
-    drawn_before = {p: p.stat().st_mtime_ns for p in (run / "b" / "pages").glob("D[12]-*.webp")}
-    assert len(drawn_before) == 2
+    assert sorted(p.name for p in (run / "intake").iterdir()) == ["D1.json", "D2.json"]
+    assert not list(run.glob("b/pages/*"))
+    read_before = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in (run / "b" / "lines").iterdir()}
+    assert sorted(p.name for p in read_before) == ["D1.json", "D2.json"]
     assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")[0] == 202
     done = api.ended("brf-test", made["run_id"])
     assert done["events"][-1]["outcome"] == "done"
-    assert {p: p.stat().st_mtime_ns for p in drawn_before} == drawn_before
+    assert {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in read_before} == read_before
     assert [(f["name"], f["kind"], f["pages"]) for f in done["files"]] == [
         ("A.pdf", "pdf", 1), ("B.pdf", "pdf", 1), ("C.pdf", "pdf", 4)]
     assert not (run / "intake").exists()

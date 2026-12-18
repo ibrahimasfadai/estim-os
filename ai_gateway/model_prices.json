@@ -1,5 +1,5 @@
 {
- "source": "https://ai.google.dev/gemini-api/docs/pricing (read 4 Dec 2026), paid tier, standard; output includes thinking tokens. Same figures as the main branch's estim_engine/gemini.py.",
+ "source": "https://cloud.google.com/model-garden/pricing (read 18 Dec 2026), Standard, USD per million tokens. Default rates are non-global (eu). Output includes thinking. Embedding 2 is online text only.",
  "prices": [
   {
    "model": "gemini-3.8-flash",
@@ -7,13 +7,6 @@
    "input": 0.75,
    "cached_input": 0.075,
    "output": 3.75
-  },
-  {
-   "model": "gemini-3.8-flash",
-   "starts_on": "2027-01-01",
-   "input": 1.5,
-   "cached_input": 0.15,
-   "output": 7.5
   },
   {
    "model": "gemini-4-neon",
@@ -35,6 +28,112 @@
    "input": 4.0,
    "cached_input": 0.2,
    "output": 20.0
+  },
+  {
+   "model": "gemini-3.8-flash",
+   "starts_on": "2026-12-18",
+   "input": 0.825,
+   "cached_input": 0.0825,
+   "output": 4.125,
+   "global": {
+    "input": 0.75,
+    "cached_input": 0.075,
+    "output": 3.75
+   }
+  },
+  {
+   "model": "gemini-3.8-flash",
+   "starts_on": "2027-01-01",
+   "input": 1.65,
+   "cached_input": 0.165,
+   "output": 8.25,
+   "global": {
+    "input": 1.5,
+    "cached_input": 0.15,
+    "output": 7.5
+   }
+  },
+  {
+   "model": "gemini-4-neon",
+   "starts_on": "2026-12-18",
+   "input": 3.3,
+   "cached_input": 0.165,
+   "output": 16.5,
+   "global": {
+    "input": 3.0,
+    "cached_input": 0.15,
+    "output": 15.0
+   }
+  },
+  {
+   "model": "gemini-4-hydrogen",
+   "starts_on": "2026-12-18",
+   "input": 1.65,
+   "cached_input": 0.0825,
+   "output": 8.25,
+   "global": {
+    "input": 1.5,
+    "cached_input": 0.075,
+    "output": 7.5
+   }
+  },
+  {
+   "model": "gemini-4-carbon",
+   "starts_on": "2026-12-18",
+   "input": 4.4,
+   "cached_input": 0.22,
+   "output": 22.0,
+   "global": {
+    "input": 4.0,
+    "cached_input": 0.2,
+    "output": 20.0
+   }
+  },
+  {
+   "model": "gemini-decision-2",
+   "starts_on": "2026-12-01",
+   "input": 0.11,
+   "cached_input": 0,
+   "output": 0,
+   "global": {
+    "input": 0.1
+   }
+  },
+  {
+   "model": "gemini-embedding-2",
+   "starts_on": "2026-12-01",
+   "input": 0.2,
+   "cached_input": 0,
+   "output": 0
+  },
+  {
+   "model": "gemini-4-neon",
+   "starts_on": "2027-01-12",
+   "input": 3.3,
+   "cached_input": 0.165,
+   "output": 16.5,
+   "global": {
+    "input": 3.0,
+    "cached_input": 0.15,
+    "output": 15.0,
+    "cache_write": 3.75
+   },
+   "cache_write": 4.125
+  },
+  {
+   "model": "gemini-4-hydrogen",
+   "starts_on": "2027-01-12",
+   "input": 1.65,
+   "cached_input": 0.0825,
+   "output": 8.25,
+   "global": {
+    "input": 1.5,
+    "cached_input": 0.075,
+    "output": 7.5,
+    "cache_write": 1.875
+   },
+   "cache_write": 2.0625
   }
- ]
+ ],
+ "historical_source": "https://ai.google.dev/gemini-api/docs/pricing (read 4 Dec 2026), paid tier, standard; output includes thinking tokens. Same figures as the main branch's estim_engine/gemini.py."
 }

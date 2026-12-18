@@ -135,22 +135,23 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    parallel section requests cannot both write the same work. It also writes `aside`, `{id, why}` for each entry of work
    or material that no post takes, a table `shared` in `tables` of the figures more than one section uses or a post
    would otherwise guess, each with its level, sources and posts, and `pages`, the pages of each section and the pages
-   every section gets. The frame request carries the text of every page and no file. Then the posts of each section in
-   parallel, each post as the outline names it, with a quantity and a time per unit. A section's request carries the
-   frame, the entries its posts take, and the text and the pictures of its pages: the frame's for it and for every
-   section, and those its entries and the frame's tables quote. A page the tender does not have is left out, and check
-   drops `pages` from the result. Then two review requests in parallel (flags; checklist and products), and beside them
-   a request given the tender alone for the fields of the tender form: each with its heading, its label and a quote of
-   the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender itself states what
-   goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender alone for the
-   documents (`docs`) and a summary of each page, each request for at most 100 pages, so that no answer grows with the
-   tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached the output
-   limit. Check takes each page's summary by its page number. And beside them, a request given the calculation lists the
-   counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures, sets of documents,
-   each with its number or `null`, how it was had, `src` for the line that states that number in digits or in words
-   (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts that rest on it, and
-   `guide` for the line where the tender says the drawing the count was taken from is only a guide (`null` when it says
-   no such thing).
+   every section gets. The frame request carries the text of every page and the pictures of the drawings, the pages
+   larger than A3 that intake marks `drawing`, and no other file. Then the posts of each section in parallel, each post
+   as the outline names it, with a quantity and a time per unit. A section's request carries the frame, the entries its
+   posts take, the text of its pages and the pictures of those of them that are drawings. Its pages are the frame's for
+   it and for every section, and those its entries and the frame's tables quote. A page the tender does not have is left
+   out, and check drops `pages` from the result. Then two review requests in parallel (flags; checklist and products),
+   and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
+   and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
+   itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
+   alone for the documents (`docs`) and a summary of each page, each request for at most 100 pages, so that no answer
+   grows with the tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached
+   the output limit. Check takes each page's summary by its page number. And beside them, a request given the
+   calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
+   sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
+   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts that
+   rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
+   (`null` when it says no such thing).
    An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
    in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
    asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined

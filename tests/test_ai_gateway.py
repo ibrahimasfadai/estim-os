@@ -865,7 +865,7 @@ def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):
     """Four requests side by side name two files the AI gateway does not have. Each is told which it lacks; the reader
     asks for each file whether the AI gateway has it, hands it over once, and asks again. Later requests hand nothing
     over."""
-    files, d = tender(tmp_path, 100, 200), gateway()
+    files, d = tender(tmp_path, 100, 200), gateway(day=1000, month=1000)
     put = d.bucket.put
     monkeypatch.setattr(d.bucket, "put", lambda name, raw: PAUSE(0.05) or put(name, raw))    # so the four overlap
     vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
@@ -928,7 +928,7 @@ def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_byt
     """Vertex AI gets each file, a PDF and a picture, as a Cloud Storage reference to the bucket with the file's own
     type, in the place the request names it, and none of its bytes."""
     files, types = tender(tmp_path, 3000, 4000), ("application/pdf", "image/webp")
-    vertex, _ = reader(cloud, gateway(), monkeypatch, PAUSE, files)
+    vertex, _ = reader(cloud, gateway(day=1000, month=1000), monkeypatch, PAUSE, files)
     vertex.post(naming(files, types), "krav", MODEL)
     [asked] = cloud.asked
     assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
@@ -936,9 +936,8 @@ def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_byt
     assert not any(base64.b64encode(p.read_bytes()).decode()[:100] in json.dumps(asked) for p in files.values())
 
 
-def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_inside(monkeypatch, tmp_path):
-    """The fake model's tokens grow with what the request holds, as Vertex AI's do. A request that names its files
-    holds back and counts what Vertex AI counts for the same request with the files' bytes inside."""
+def test_a_file_holds_the_input_window_then_counts_what_the_model_reads(monkeypatch, tmp_path):
+    """An estimate can miss file tokens. Hold the full window and settle using the bytes the model read."""
     files = tender(tmp_path, 3000, 5000)
     inside = {"contents": [{"role": "user", "parts": BODY["contents"][0]["parts"] + [
         {"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(p.read_bytes()).decode()}}
@@ -953,7 +952,7 @@ def test_the_hold_and_the_count_are_those_of_the_same_request_with_the_bytes_ins
     assert ask(d, body=naming(files))[0] == 200
     [line] = [kept(c, n) for n in c.docs if "/lines/" in n]
     tokens, usd = serve.cost(PRICE, answer(inside)[1]["usageMetadata"])
-    assert held == [pytest.approx((c.tokens(inside) * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
+    assert held == [pytest.approx((serve.CONTEXT * PRICE["input"] + MOST * PRICE["output"]) / 1e6)]
     assert kept(c)["spent_usd"] == pytest.approx(usd) and tokens["input"] > 3000 * 4 // 3 // 4
     assert {k: line[k] for k in tokens} == tokens
 
@@ -966,7 +965,7 @@ def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over
     with the AI gateway's words."""
     files = tender(tmp_path, 100, 200, 300)
     a, b, c = files
-    d = gateway()
+    d = gateway(day=1000, month=1000)
     file_route(d, "PUT", a, files[a].read_bytes())
     status, headers, said = ask(d, body=naming(files))
     assert status == 409 and headers["X-AI-Gateway"] == "missing"
@@ -1074,13 +1073,11 @@ def test_an_answer_in_two_segments_is_read_as_one(cloud, monkeypatch, tmp_path):
 
 
 def test_the_record_of_an_answer_in_two_segments_counts_the_tokens_of_both(cloud, monkeypatch, tmp_path):
-    """Each segment counts the whole prompt again and its own half of the answer and the thinking. The step's record
-    sums them, so the scorecard's share of the answer limit is that of the whole answer, and the report's tokens are
-    all that was asked."""
+    """The second prompt includes the whole first segment. The step records both prompts, answers and thinking."""
     run = tmp_path / "runs" / "brf-test" / "r1"
     asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "krav", [], read.LIST)
     assert json.loads((run / "calls" / "01-krav.json").read_text())["usage"] == {
-        "prompt": 2 * PROMPT, "cached": 400, "output": 160, "thoughts": 60}
+        "prompt": 2 * PROMPT + 65536, "cached": 400, "output": 65536 + 80, "thoughts": 65536 - 50 + 30}
 
 
 def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkeypatch, tmp_path):
@@ -1091,12 +1088,15 @@ def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkey
     held, model = [], cloud.model
     cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or model(body)
     reader.ask(1, "krav", [], read.LIST)
-    assert held == pytest.approx(2 * [(PROMPT * PRICE["input"] + 131072 * PRICE["output"]) / 1e6])
+    assert held == pytest.approx([(n * PRICE["input"] + 131072 * PRICE["output"]) / 1e6
+                                  for n in (PROMPT, serve.CONTEXT)])
     counts = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
     assert [(x["step"], x["status"], x["input"], x["cached"], x["answer"], x["thinking"]) for x in counts] == [
-        ("krav", 200, PROMPT - 200, 200, 50, 30)] * 2
-    segment = serve.cost(PRICE, usage(50, cached=200, thinking=30))[1]
-    assert kept(cloud)["spent_usd"] == pytest.approx(2 * segment) and kept(cloud)["held_usd"] == pytest.approx(0)
+        ("krav", 200, PROMPT - 200, 200, 50, 65536 - 50),
+        ("krav", 200, PROMPT + 65536 - 200, 200, 50, 30)]
+    first = serve.cost(PRICE, usage(50, cached=200, thinking=65536 - 50))[1]
+    second = serve.cost(PRICE, usage(50, prompt=PROMPT + 65536, cached=200, thinking=30))[1]
+    assert kept(cloud)["spent_usd"] == pytest.approx(first + second) and kept(cloud)["held_usd"] == pytest.approx(0)
 
 
 @pytest.mark.parametrize(("model", "why"), [
@@ -1415,11 +1415,15 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
     in two pieces, joins them and asks with the whole file, the phone is told at 80 % through the GitHub the settings
     name, and the owner pauses, resumes and raises. When Firestore fails, the caller gets 503 and the log says what
     failed."""
-    cloud.model = model(answer=MOST)                    # an answer costs WORST: past 80 % of 1.2 WORST
+    cloud.model = model(answer=MOST, prompt=serve.CONTEXT - MOST)    # near the full media reservation
+    rate = serve.price(json.loads((serve.HERE / "model_prices.json").read_text())["prices"], MODEL,
+                       datetime.now(serve.ZONE).date().isoformat())
+    assert rate
+    limit = (serve.CONTEXT * rate.get("cache_write", rate["input"]) + MOST * rate["output"]) * 1.2 / 1e6
     a, b = b"%PDF-1.4 first half " * 50, b"second half %%EOF" * 50
     whole = sha(a + b)
     caller = {"Authorization": "Bearer caller-token"}
-    with program(cloud, settings(day=1.2)) as (port, log):
+    with program(cloud, settings() | {"DAY_LIMIT_USD": str(limit), "MONTH_LIMIT_USD": "50"}) as (port, log):
         status, headers, page = over_http(port, "GET", "/")
         assert status == 200 and "AI gateway: Sign in" in shown(page)
         status, headers, _ = over_http(port, "POST", "/login", b"key=wrong")
@@ -1427,7 +1431,7 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
         status, headers, _ = over_http(port, "POST", "/login", b"key=owner-key")
         assert status == 303 and headers["Set-Cookie"].startswith("gateway=owner-key;")
         signed_in = {"Cookie": "gateway=owner-key"}
-        assert f"Today $0.00 of {serve.dollars(1.2 * WORST)}" in shown(over_http(port, "GET", "/", b"", signed_in)[2])
+        assert f"Today $0.00 of {serve.dollars(limit)}" in shown(over_http(port, "GET", "/", b"", signed_in)[2])
         assert [over_http(port, "PUT", f"/files/{sha(x)}", x, caller)[0] for x in (a, b)] == [201, 201]
         joined = json.dumps({"pieces": [sha(a), sha(b)]}).encode()
         assert over_http(port, "POST", f"/files/{whole}", joined, caller)[0] == 201

@@ -23,7 +23,7 @@ SCHEMA = {"type": "OBJECT", "properties": {"rows": {"type": "ARRAY", "items": {
     "type": "OBJECT", "properties": {"text": {"type": "STRING"}, "page": {"type": "INTEGER", "minimum": 1}},
     "required": ["text", "page"]}}}, "required": ["rows"]}
 CONFIG = {"maxOutputTokens": 32768, "responseMimeType": "application/json", "responseSchema": SCHEMA,
-          "thinkingConfig": {"thinkingLevel": "low"}}
+          "thinkingConfig": {"thinkingLevel": "LOW"}}
 ROW = {"text": "Installera två uttag."}
 ASK = {EMBED: ROW, DECIDE: ROW | {"questions": {"a": "Is it an order?", "b": "Does it name a row?"}},
        GENERATE: {"contents": [{"role": "user", "parts": [ROW]}], "generationConfig": CONFIG}}
@@ -199,7 +199,7 @@ def test_mixed_requests_racing_in_different_months_cannot_both_spend_the_rest(cl
     """The pilot is the only shared counter. Force the same first read, keep the winner's hold until the others wait."""
     callers = [gateway(NOW + timedelta(days=31 * n)) for n in range(3)]
     amount = max(WORST.values())
-    callers[0].store.put(serve.PILOT, {"spent": round((10 - amount) * serve.UNITS)})
+    seed(callers[0], 10 - amount)
     start, release = threading.Barrier(3), threading.Event()
     entered, first, handle = [], {threading.get_ident()}, cloud.handle
 
@@ -216,7 +216,7 @@ def test_mixed_requests_racing_in_different_months_cannot_both_spend_the_rest(cl
     # Either the writing model fits alone, or the two text operations fit together.
     monkeypatch.setattr(cloud, "handle", simultaneous)
     with ThreadPoolExecutor(3) as pool:
-        futures = [pool.submit(ask, g, route) for g, route in zip(callers, ASK, strict=True)]
+        futures = [pool.submit(ask, g, route) for g, route in zip(callers, reversed(ASK), strict=True)]
         try:
             done, _ = wait(futures, timeout=5, return_when=FIRST_COMPLETED)
             assert done
@@ -235,7 +235,7 @@ def test_mixed_requests_racing_in_different_months_cannot_both_spend_the_rest(cl
 @pytest.mark.parametrize("route", ASK)
 def test_a_hold_that_reaches_ten_exactly_fits_and_a_restart_cannot_spend_it_again(cloud, route):
     g = gateway()
-    g.store.put(serve.PILOT, {"spent": round((10 - WORST[route]) * serve.UNITS)})
+    seed(g, 10 - WORST[route])
 
     def silent(req):
         raise TimeoutError
@@ -275,7 +275,7 @@ def test_a_crash_or_failed_settlement_keeps_the_hold_until_lapse_and_lapses_once
 
 
 @pytest.mark.parametrize("route", ASK)
-def test_bad_bills_and_timeout_responses_cannot_release_free_room(cloud, route):
+def test_bad_bills_and_only_potentially_billable_timeouts_take_the_whole_reservation(cloud, route):
     g = gateway()
     bad = [b'{"bad"', [], {}, {"usage": [], "usageMetadata": "no"},
            {"usage": {"total_input_tokens": 4, "total_output_tokens": 0, "total_tokens": 1},
@@ -287,13 +287,14 @@ def test_bad_bills_and_timeout_responses_cannot_release_free_room(cloud, route):
     for i, body in enumerate(bad):
         # Spend only one hold per test case, even if the invalid response covers a full generation window.
         cloud.docs.clear()
+        cloud.times.clear()
         cloud.model = cloud.decide = cloud.embed = lambda req, body=body: (200, body)
         assert ask(g, route)[0] == 502, i
         assert counts(g) == {"limit_usd": 10, "spent_usd": pytest.approx(WORST[route]), "held_usd": 0}
         assert lines(g)[0]["unknown"]
     cloud.model = cloud.decide = cloud.embed = lambda req: (504, {"error": {}})
     assert ask(g, route)[0] == 504
-    assert counts(g)["spent_usd"] == pytest.approx(WORST[route] * 2)
+    assert counts(g)["spent_usd"] == pytest.approx(WORST[route] * (2 if route == GENERATE else 1))
 
 
 def test_refusals_pass_through_and_only_an_unavailable_eu_embedding_can_use_global(cloud, monkeypatch):
@@ -335,14 +336,14 @@ def test_bad_answers_do_not_escape_or_erase_known_usage(cloud):
         assert ask(g, DECIDE)[0] == 502
     cloud.decide = lambda req: (200, {"prompt_feedback": {"block_reason": "SAFETY"},
                                       "answers": {"a": correct, "b": correct}, "usage": bill})
-    assert ask(g, DECIDE)[0] == 502
+    assert ask(g, DECIDE)[0] == 422
     bad = [[1], [True] * 3072, [0] * 3072, [float("inf")] * 3072, [1] * 3072]
     for vector in bad:
         cloud.embed = lambda req, v=vector: (200, {"embedding": {"values": v}, "truncated": v is bad[-1],
                                                   "usageMetadata": {"promptTokenCount": 40, "totalTokenCount": 40}})
         assert ask(g, EMBED)[0] == 502
     assert counts(g)["spent_usd"] == pytest.approx(((len(answers) + 1) * 50 * 0.11 + len(bad) * 40 * 0.20) / 1e6)
-    assert all(x["status"] == 502 and x["input"] > 0 for x in lines(g))
+    assert all(x["status"] in (422, 502) and x["input"] > 0 for x in lines(g))
 
 
 def test_schema_and_files_survive_each_segment_and_missing_files_spend_nothing(cloud):
@@ -350,19 +351,27 @@ def test_schema_and_files_survive_each_segment_and_missing_files_spend_nothing(c
     raw = b"example drawing"
     sha = hashlib.sha256(raw).hexdigest()
     reference = {"inline_data": {"mime_type": "application/pdf", "sha256": sha}}
-    req = ASK[GENERATE] | {"contents": [{"role": "user", "parts": [ROW, reference]}]}
+    config = CONFIG | {"maxOutputTokens": 131072}
+    req = ASK[GENERATE] | {"contents": [{"role": "user", "parts": [ROW, reference]}], "generationConfig": config}
     status, headers, _ = ask(g, GENERATE, req)
     assert status == 409 and headers["X-AI-Gateway"] == "missing" and not cloud.asked
     assert counts(g)["spent_usd"] == counts(g)["held_usd"] == 0
     assert g.handle("PUT", f"/files/{sha}", AUTH, given(raw))[0] == 201
     cloud.model = fake.in_two(fake.answer)
-    first = json.loads(ask(g, GENERATE, req)[2])["candidates"][0]
-    assert first["finishReason"] == "CONTINUATION"
-    continuation = req | {"continuationToken": first["continuationToken"]}
-    assert json.loads(ask(g, GENERATE, continuation)[2])["candidates"][0]["finishReason"] == "STOP"
+    first = json.loads(ask(g, GENERATE, req)[2])
+    part = first["candidates"][0]
+    assert part["finishReason"] == "CONTINUATION"
+    n = first["usageMetadata"]["promptTokenCount"]
+    assert first["usageMetadata"]["totalTokenCount"] == n + 65536
+    continuation = req | {"continuationToken": part["continuationToken"]}
+    second = json.loads(ask(g, GENERATE, continuation)[2])
+    assert second["candidates"][0]["finishReason"] == "STOP"
+    assert second["usageMetadata"]["promptTokenCount"] == n + 65536
+    full = "".join(x["candidates"][0]["content"]["parts"][0]["text"] for x in (first, second))
+    assert json.loads(full) == {"rows": []}
     assert len(cloud.asked) == 2 and len(lines(g)) == 2
     for body in cloud.asked:
-        assert body["generationConfig"] == CONFIG
+        assert body["generationConfig"] == config
         assert body["contents"][0]["parts"][1] == {
             "fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{sha}"}}
     assert counts(g)["spent_usd"] == pytest.approx(sum(line["usd"] for line in lines(g)))
@@ -378,7 +387,7 @@ def test_pilot_without_schema_waits_for_a_hold_then_the_same_request_fits(cloud)
         return fake.embed(body)
 
     cloud.embed = hold_embedding
-    g.store.put(serve.PILOT, {"spent": round((10 - WORST[GENERATE] - WORST[EMBED] / 2) * serve.UNITS)})
+    seed(g, 10 - WORST[GENERATE] - WORST[EMBED] / 2)
     req = ASK[GENERATE] | {"generationConfig": {"maxOutputTokens": CONFIG["maxOutputTokens"]}}
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(ask, g, EMBED)
@@ -418,3 +427,354 @@ def test_untrusted_output_or_cache_counts_cannot_spend_outside_the_hold(cloud):
         cloud.model = lambda req, c=change: (200, {"usageMetadata": {"promptTokenCount": 1, "totalTokenCount": 1} | c})
         assert ask(g, GENERATE)[0] == 502
     assert counts(g)["spent_usd"] == pytest.approx(2 * WORST[GENERATE])
+
+
+DECEMBER = datetime(2026, 12, 31, 22, 59, 59, tzinfo=UTC)
+JANUARY = DECEMBER + timedelta(seconds=2)
+
+
+def seed(g, spent):
+    g.store.put(serve.PILOT, {"spent": round(spent * serve.UNITS), "held": 0})
+
+
+@pytest.mark.parametrize("when", ["file", "conflict", "commit"])
+def test_flash_rechecks_price_even_if_the_reservation_itself_crosses_midnight(cloud, monkeypatch, when):
+    clock = Clock(DECEMBER)
+    g = serve.Gateway(ENV, clock)
+    seed(g, 9)
+    sha = "a" * 64
+    req = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/png", "sha256": sha}}]}],
+           "generationConfig": {"maxOutputTokens": 8192}}
+    cloud.objects[f"b/{sha}"] = b"picture"
+    handle = cloud.handle
+
+    def rollover(method, url, body):
+        if when == "file" and sha in url:
+            clock.at = JANUARY
+        if clock.at == DECEMBER and url.endswith(":commit") and b"/holds/" in body:
+            clock.at = JANUARY
+            if when == "conflict":
+                return 409, {"error": {"status": "ABORTED"}}
+        return handle(method, url, body)
+
+    monkeypatch.setattr(cloud, "handle", rollover)
+    status, headers, _ = ask(g, "/generate/gemini-3.8-flash", req)
+    assert status == 429 and headers["X-AI-Gateway"] == "refused" and not cloud.asked
+    assert counts(g) == {"spent_usd": 9, "held_usd": 0, "limit_usd": 10}
+    assert not g.store.query("holds", "GREATER_THAN_OR_EQUAL", "")
+    [line] = lines(g)
+    assert line["price_date"] == "2027-01-01" and line["at"] == JANUARY.isoformat()
+    assert line["refused"] == "experiment"
+    for doc in g.periods(DECEMBER):
+        assert g.store.read(doc).get("held_usd", 0) == 0
+
+
+@pytest.mark.parametrize("blocked", ["day", "month", "pause", "none"])
+def test_global_fallback_admits_at_its_own_time_price_and_limits(cloud, blocked):
+    clock = Clock(DECEMBER)
+    g = serve.Gateway(ENV, clock)
+    g.prices.append({"starts_on": "2027-01-01", "model": serve.EMBEDDING, "input": 1.5, "cached_input": 0,
+                     "output": 0, "global": {"input": 0.75}})
+    day, month = g.periods(JANUARY)
+    if blocked in ("day", "month"):
+        g.store.put(day if blocked == "day" else month, {"spent_usd": 45.0 if blocked == "day" else 450.0})
+
+    def fallback(body):
+        if clock.at == DECEMBER:
+            clock.at = JANUARY
+            if blocked == "pause":
+                owner(g, "POST", "/pause")
+            return 404, {"error": {"status": "NOT_FOUND"}}
+        assert counts(g)["held_usd"] == pytest.approx(8192 * 0.75 / 1e6)
+        return fake.embed(body)
+
+    cloud.embed = fallback
+    status, _, _ = ask(g, EMBED)
+    assert status == (200 if blocked == "none" else 429)
+    eu, worldwide = sorted(lines(g), key=lambda x: x["at"])
+    assert eu["location"] == "eu" and eu["usd"] == 0 and eu["status"] == 404
+    assert worldwide["location"] == "global" and worldwide["at"] == JANUARY.isoformat()
+    if blocked == "none":
+        assert worldwide["usd"] == pytest.approx(worldwide["input"] * 0.75 / 1e6)
+        assert counts(g)["spent_usd"] == pytest.approx(worldwide["usd"])
+    else:
+        assert len(cloud.asked) == 1 and counts(g)["spent_usd"] == 0
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_pause_after_snapshot_wins_before_admission_even_without_a_spending_conflict(cloud, monkeypatch, existing):
+    g = gateway()
+    if existing:
+        g.store.put(serve.CONTROL, {"paused": False, "preserved": True})
+    commit, observed = g.store.commit, []
+
+    def pause_during_commit(writes):
+        if any("/holds/" in w.get("update", {}).get("name", "") for w in writes):
+            observed.append(writes)
+            if len(observed) == 1:
+                owner(gateway(), "POST", "/pause")
+        return commit(writes)
+
+    monkeypatch.setattr(g.store, "commit", pause_during_commit)
+    assert ask(g, DECIDE)[0] == 429 and not cloud.asked
+    [line] = lines(g)
+    assert line["refused"] == "paused" and len(observed) == 1
+    assert g.store.read(serve.CONTROL)["paused"] and counts(g)["held_usd"] == 0
+    owner(g, "POST", "/resume")
+    assert ask(g, DECIDE)[0] == 200 and g.store.read(serve.CONTROL).get("preserved", False) == existing
+
+
+@pytest.mark.parametrize("fields", [{}, {"held": 0}, {"spent": 0}, {"held": True, "spent": 0},
+                                    {"held": 0, "spent": 0.5}, {"held": 1, "spent": 10 * serve.UNITS}])
+def test_existing_pilot_needs_two_complete_counts(cloud, fields):
+    g = gateway()
+    g.store.commit([g.store.write(serve.PILOT, fields)])
+    with pytest.raises(serve.StoreError):
+        counts(g)
+    with pytest.raises(serve.StoreError):
+        ask(g, DECIDE)
+    assert not cloud.asked
+
+
+@pytest.mark.parametrize("status", [201, 204, 206, 302])
+def test_unexpected_status_never_releases_the_hold_as_a_free_rejection(cloud, status):
+    g = gateway()
+    cloud.model = lambda body: (status, b"" if status == 204 else fake.answer(body)[1])
+    assert ask(g, GENERATE)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx(WORST[GENERATE]) and lines(g)[0]["unknown"]
+
+
+@pytest.mark.parametrize("bill", [
+    {"promptTokenCount": 1000, "totalTokenCount": 1000},
+    {"promptTokenCount": 1000, "totalTokenCount": 1700, "candidatesTokenCount": 10, "thoughtsTokenCount": 50},
+    {"promptTokenCount": 1000, "totalTokenCount": 1010, "thoughtsTokenCount": 10},
+])
+def test_generation_receipt_and_visible_answer_must_agree(cloud, bill):
+    g = gateway()
+    cloud.model = lambda req: (200, fake.answer(req)[1] | {"usageMetadata": bill})
+    assert ask(g, GENERATE)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx(WORST[GENERATE]) and lines(g)[0]["unknown"]
+
+
+@pytest.mark.parametrize("with_usage", [True, False])
+@pytest.mark.parametrize("answers", [{}, {"answers": {}}])
+def test_safety_block_is_sanitized_nonretryable_and_accounted_for(cloud, with_usage, answers):
+    g = gateway()
+    data: dict = {"prompt_feedback": {"block_reason": "safety", "block_reason_message": "PRIVATE"}} | answers
+    if with_usage:
+        data["usage"] = {"total_input_tokens": 13, "total_output_tokens": 0, "total_tokens": 13}
+    cloud.decide = lambda req: (200, data)
+    status, headers, body = ask(g, DECIDE)
+    assert status == 422 and "Retry-After" not in headers
+    assert b"PRIVATE" not in body and "PRIVATE" not in str(cloud.docs)
+    assert counts(g)["spent_usd"] == pytest.approx(13 * 0.11 / 1e6 if with_usage else WORST[DECIDE])
+
+
+def test_documented_unavailability_and_unknown_timeouts_have_different_bills(cloud):
+    g = gateway()
+    req = ASK[GENERATE] | {"generationConfig": CONFIG | {"maxOutputTokens": 65536}}
+    cloud.model = lambda body: (503, {"error": {"code": 503, "status": "UNAVAILABLE"}})
+    for _ in range(6):
+        assert ask(g, GENERATE, req)[0] == 503
+    assert counts(g)["spent_usd"] == counts(g)["held_usd"] == 0
+    cloud.model = lambda body: (504, {"error": {"code": 504, "status": "DEADLINE_EXCEEDED"}})
+    assert ask(g, GENERATE, req)[0] == 504
+    assert counts(g)["spent_usd"] == pytest.approx((1048576 * 1.65 + 65536 * 8.25) / 1e6)
+    legacy = req | {"generationConfig": {"maxOutputTokens": 65536}}
+    assert ask(g, GENERATE, legacy, AUTH)[0] == 504
+    assert len([line for line in lines(g) if line["usd"]]) == 2
+
+
+def test_legacy_generation_still_returns_a_success_with_no_bill_and_keeps_the_hold_spent(cloud):
+    g = gateway()
+    req = ASK[GENERATE] | {"generationConfig": {"maxOutputTokens": 100}}
+    answer = {"candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}]}
+    cloud.model = lambda body: (200, answer)
+    status, _, body = ask(g, GENERATE, req, AUTH)
+    assert status == 200 and json.loads(body) == answer
+    [line] = lines(g)
+    assert line["unknown"] and line["usd"] > 0 and counts(g)["spent_usd"] == 0
+
+
+@pytest.mark.parametrize("lapse", [True, False])
+def test_the_daily_warning_counts_uncertain_charges_and_lapses_once(cloud, lapse):
+    g = gateway()
+    g.store.put(g.periods(NOW)[0], {"spent_usd": 35.0})
+
+    def fail(body):
+        if lapse:
+            raise Stopped
+        return 504, {"error": {"status": "DEADLINE_EXCEEDED"}}
+
+    cloud.model = fail
+    req = ASK[GENERATE] | {"generationConfig": CONFIG | {"maxOutputTokens": 65536}}
+    if lapse:
+        with pytest.raises(Stopped):
+            ask(g, GENERATE, req)
+        g = gateway(NOW + timedelta(minutes=31))
+    else:
+        assert ask(g, GENERATE, req)[0] == 504
+    assert counts(g)["spent_usd"] > 1 and counts(g)["held_usd"] == 0
+    assert cloud.told == [{"level": "day-80", "gateway": "ai-gateway"}]
+
+
+@pytest.mark.parametrize("key", ["K1:K2", "Å", "k" * 65, "k\n", "", "k k"])
+def test_google_question_key_limits_are_checked_in_gateway_and_fake(cloud, key):
+    req = ROW | {"questions": {key: "Is there work?"}}
+    assert ask(gateway(), DECIDE, req)[0] == 400 and not cloud.issued
+    assert fake.decide({"model": serve.DECISION, "input": "text",
+                        "questions": {key: {"type": "noul", "instructions": "q"}}})[0] == 400
+
+
+def test_question_ids_and_generate_content_enums_at_the_boundaries(cloud):
+    g = gateway()
+    assert ask(g, DECIDE, ROW | {"questions": {"a": "x", "k1-_" * 16: "y"}})[0] == 200
+    for model in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash"):
+        for level in ("minimal", "", "invalid", "low", "MEDIUM", "high", "xhigh"):
+            gen = CONFIG | {"thinkingConfig": {"thinkingLevel": level}}
+            status, _, _ = ask(g, "/generate/" + model, ASK[GENERATE] | {"generationConfig": gen})
+            if level in ("low", "MEDIUM", "high") or (
+                    level == "xhigh" and model in ("gemini-4-neon", "gemini-4-hydrogen")):
+                assert status == 200
+                assert cloud.asked[-1]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == level.upper()
+            else:
+                assert status == 400
+
+
+def test_conflicting_experiment_headers_cannot_opt_in_or_out_over_http(cloud):
+    with program(cloud, ENV) as (port, _):
+        for first, last in (("bad", serve.EXPERIMENT), (serve.EXPERIMENT, "bad")):
+            headers = AUTH | {"X-Experiment": first, "x-experiment": last}
+            assert over_http(port, "POST", EMBED, json.dumps(ROW).encode(), headers)[0] == 400
+    assert not cloud.asked and not cloud.issued
+
+
+def test_a_damaged_counter_during_settlement_cannot_start_a_new_pilot(cloud):
+    g = gateway()
+
+    def damage(body):
+        g.store.commit([g.store.write(serve.PILOT, {"held": round(WORST[DECIDE] * serve.UNITS)})])
+        return fake.decide(body)
+
+    seed(g, 9)
+    cloud.decide = damage
+    assert ask(g, DECIDE)[0] == 200
+    assert not lines(g) and len(g.store.query("holds", "GREATER_THAN_OR_EQUAL", "")) == 1
+    with pytest.raises(serve.StoreError):
+        ask(gateway(), EMBED)
+    assert len(cloud.asked) == 1
+    for doc in g.periods(NOW):
+        assert g.store.read(doc)["held_usd"] == pytest.approx(WORST[DECIDE])
+
+
+@pytest.mark.parametrize("damage", [{"spent_usd": -10}, {"held_usd": -10}, {"spent_usd": False},
+                                     {"held_usd": "NaN"}, {"raised": "no"}])
+def test_bad_period_fields_cannot_make_extra_room(cloud, damage):
+    g = gateway()
+    for doc in g.periods(NOW):
+        g.store.put(doc, damage)
+        with pytest.raises(serve.StoreError):
+            ask(g, EMBED)
+        g.store.commit([g.store.remove(doc)])
+    assert not cloud.asked
+
+
+def test_legacy_media_cannot_take_room_needed_by_a_simultaneous_pilot_request(cloud):
+    g = gateway()
+    day, month = g.periods(NOW)
+    for doc, limit in ((day, 45), (month, 450)):
+        g.store.put(doc, {"spent_usd": limit - WORST[EMBED] - (1000 * 1.65 + 100 * 8.25) / 1e6 - 0.00001})
+    sha = "a" * 64
+    cloud.objects[f"b/{sha}"] = b"picture"
+    cloud.tokens = lambda body: 1000
+    req = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/png", "sha256": sha}}]}],
+           "generationConfig": {"maxOutputTokens": 100}}
+
+    def while_held(body):
+        assert counts(g)["held_usd"] == pytest.approx(WORST[EMBED])
+        assert ask(gateway(), GENERATE, req, AUTH)[1]["X-AI-Gateway"] == "refused"
+        return fake.embed(body)
+
+    cloud.embed = while_held
+    assert ask(g, EMBED)[0] == 200 and len(cloud.asked) == 1
+    assert g.store.read(day)["spent_usd"] < 45 and g.store.read(month)["spent_usd"] < 450
+
+
+@pytest.mark.parametrize(("location", "rate"), [("eu", 1.65), ("global", 1.5)])
+def test_published_cache_write_boundary_reserves_and_charges_a_bound_without_repricing(cloud, location, rate):
+    clock = Clock(datetime(2027, 1, 11, 22, 59, 59, tzinfo=UTC))
+    g = serve.Gateway(ENV | {"VERTEX_LOCATION": location}, clock)
+    held = []
+
+    def during(req):
+        held.append(counts(g)["held_usd"])
+        return fake.answer(req)
+
+    cloud.model = during
+    assert ask(g, GENERATE)[0] == 200
+    before = counts(g)["spent_usd"]
+    clock.at += timedelta(seconds=2)
+    assert ask(g, GENERATE)[0] == 200
+    old, new = sorted(lines(g), key=lambda x: x["at"])
+    assert old["usd"] == pytest.approx(before) and "cache_bound" not in old
+    assert new["cache_bound"] and new["price_date"] == "2027-01-12"
+    assert held == pytest.approx([(1048576 * factor + 32768 * 5) * rate / 1e6 for factor in (1, 1.25)])
+    assert new["usd"] - before == pytest.approx(new["input"] * rate * 0.25 / 1e6)
+    assert counts(g)["spent_usd"] == pytest.approx(before + new["usd"])
+
+
+def test_fake_rejects_bad_provider_enums_and_cannot_continue_a_short_answer(cloud):
+    cloud.model = fake.in_two(fake.answer)
+    path = EU + "/publishers/google/models/"
+    for model, level in (("gemini-4-hydrogen", "low"), ("gemini-4-carbon", "XHIGH"), ("gemini-4-neon", "MINIMAL")):
+        req = ASK[GENERATE] | {"generationConfig": CONFIG | {"thinkingConfig": {"thinkingLevel": level}}}
+        assert cloud.handle("POST", path + model + ":generateContent", json.dumps(req).encode())[0] == 400
+    status, _, body = ask(gateway(), GENERATE)
+    assert status == 200
+    [candidate] = json.loads(body)["candidates"]
+    assert candidate["finishReason"] == "STOP" and "continuationToken" not in candidate
+    assert json.loads(candidate["content"]["parts"][0]["text"]) == {"rows": []}
+
+
+def test_explicit_short_timeout_is_free_but_a_lost_connection_has_no_receipt(cloud):
+    g = gateway()
+    req = ASK[GENERATE] | {"generationConfig": CONFIG | {"maxOutputTokens": 4096}}
+    cloud.model = lambda body: (504, {"error": {"status": "DEADLINE_EXCEEDED"}})
+    assert ask(g, GENERATE, req)[0] == 504
+    assert counts(g)["spent_usd"] == 0
+
+    def lost(body):
+        raise ConnectionResetError
+
+    cloud.model = lost
+    assert ask(g, GENERATE, req)[0] == 502
+    assert counts(g)["spent_usd"] == pytest.approx((1048576 * 1.65 + 4096 * 8.25) / 1e6)
+
+
+def test_deleting_the_pilot_counter_does_not_restore_ten_dollars(cloud):
+    g = gateway()
+    assert ask(g, DECIDE)[0] == 200 and counts(g)["spent_usd"] > 0
+    owner(g, "POST", "/pause")
+    owner(g, "POST", "/resume")
+    assert g.store.commit([g.store.remove(serve.PILOT)])
+    with pytest.raises(serve.StoreError):
+        counts(gateway())
+    with pytest.raises(serve.StoreError):
+        ask(gateway(), EMBED)
+    assert len(cloud.asked) == 1
+
+
+@pytest.mark.parametrize(("model", "limit"), [("gemini-4-neon", 65536), ("gemini-4-carbon", 32768),
+                                              ("gemini-4-hydrogen", 65536)])
+@pytest.mark.parametrize("over", ["segment", "context"])
+def test_a_long_request_cannot_release_an_impossible_single_segment_receipt(cloud, model, limit, over):
+    g = gateway()
+    req = ASK[GENERATE] | {"generationConfig": CONFIG | {"maxOutputTokens": 131072}}
+    prompt = 100 if over == "segment" else 1048576 - limit + 1
+    answer = limit + 1 if over == "segment" else limit
+    receipt = {"promptTokenCount": prompt, "candidatesTokenCount": answer, "totalTokenCount": prompt + answer}
+    cloud.model = lambda body: (200, fake.answer(body)[1] | {"usageMetadata": receipt})
+    assert ask(g, "/generate/" + model, req)[0] == 502
+    [line] = lines(g)
+    rate = {"gemini-4-neon": 3.3, "gemini-4-carbon": 4.4, "gemini-4-hydrogen": 1.65}[model]
+    assert line["unknown"] and counts(g)["spent_usd"] == pytest.approx((1048576 + 131072 * 5) * rate / 1e6)

@@ -14,6 +14,8 @@ import email.message
 import hashlib
 import io
 import json
+import math
+import re
 import sys
 import threading
 import time
@@ -30,21 +32,52 @@ def prompt_tokens(body: dict) -> int:
     return (len(json.dumps(body.get("contents"))) + (len(json.dumps(schema)) if schema else 0)) // 4
 
 
+def example(node: dict):
+    """A small, empty example with every required field of a reader schema. Never invent tender facts."""
+    kind = node["type"]
+    if kind == "OBJECT":
+        return {k: example(node["properties"][k]) for k in node.get("required", [])}
+    if kind == "ARRAY":
+        if int(node.get("minItems", 0)):
+            raise ValueError("The empty fixture cannot supply rows.")
+        return []
+    if kind == "STRING":
+        if "enum" in node:
+            return node["enum"][0]
+        return {"date": "2000-01-01", "date-time": "2000-01-01T00:00:00Z",
+                "time": "00:00:00", "duration": "0s"}.get(node.get("format", ""), "")
+    if kind == "BOOLEAN":
+        return False
+    value = max(node.get("minimum", -math.inf), min(0, node.get("maximum", math.inf)))
+    if kind == "INTEGER":
+        value = math.ceil(node["minimum"]) if "minimum" in node else math.floor(value)
+        if value > node.get("maximum", math.inf):
+            raise ValueError
+    return value
+
+
 def answer(body: dict) -> tuple[int, dict]:
-    """A model that answers {} to everything, its tokens growing with the request: a tenth of the prompt cached, and
-    some thinking."""
+    """An empty answer, a tenth of the prompt cached and some thinking."""
+    config = body.get("generationConfig", {})
+    try:
+        text = json.dumps(example(config["responseSchema"])) if "responseSchema" in config else "{}"
+    except (KeyError, TypeError, ValueError):
+        return 400, {"error": {"status": "INVALID_ARGUMENT"}}
     prompt = prompt_tokens(body)
-    out = min(440, body.get("generationConfig", {}).get("maxOutputTokens", 440))
+    out = min(440, config.get("maxOutputTokens", 440))
     usage = {"promptTokenCount": prompt, "cachedContentTokenCount": prompt // 10, "candidatesTokenCount": min(40, out),
              "thoughtsTokenCount": max(0, out - 40), "totalTokenCount": prompt + out}
-    return 200, {"candidates": [{"content": {"parts": [{"text": "{}"}]}, "finishReason": "STOP"}],
+    return 200, {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}],
                  "usageMetadata": usage, "modelVersion": "fake"}
 
 
 def decide(body: dict) -> tuple[int, dict]:
-    questions = body["questions"]
-    if (body["model"] != "gemini-decision-2" or not isinstance(body["input"], str) or not 1 <= len(questions) <= 1000
-            or any(q["type"] != "noul" or not q["instructions"] for q in questions.values())):
+    questions = body.get("questions")
+    if (body.get("model") != "gemini-decision-2" or not isinstance(body.get("input"), str) or not body["input"].strip()
+            or not isinstance(questions, dict) or not 1 <= len(questions) <= 1000
+            or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", k) or not isinstance(q, dict) or q.get("type") != "noul"
+                   or not isinstance(q.get("instructions"), str) or not q["instructions"].strip()
+                   for k, q in questions.items())):
         return 400, {"error": {"status": "INVALID_ARGUMENT"}}
     prompt = max(1, len(json.dumps(body, ensure_ascii=False)) // 4)
     answers = {k: {"type": "noul", "noul": 0.1 if i % 2 else 0.9, "confidence": 0.9}
@@ -66,24 +99,31 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
     """model, its answer given in two segments as Gemini 4 gives an answer longer than one segment of 65,536 tokens. The
     first holds the first half of the text and ends with the finish reason CONTINUATION and a continuationToken; the
     same request with that token at its top level gets the rest, which ends as the model's answer ends. Each segment
-    counts the whole prompt and half of the answer and of the thinking. With again, each segment holds the whole text,
+    counts its own answer. Thinking fills the first segment. The next prompt includes all its decoded tokens.
+    With again, each segment holds the whole text,
     as a model would that gave each segment as a JSON answer of its own. A second segment that ends with MAX_TOKENS
     carries a token too, as Gemini's does; like any token this model did not give for the same request as one that
     continues it, it gets a 400."""
     def segment(body: dict) -> tuple[int, dict]:
+        body = body.copy()
         token = body.pop("continuationToken", None)
         same = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
         if token not in (None, same):
             return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Invalid continuation token."}}
         status, out = model(body)
-        if status != 200:
+        limit = body.get("generationConfig", {}).get("maxOutputTokens", 131072)
+        if status != 200 or limit <= 65536:
             return status, out
         whole, usage = out["candidates"][0], out["usageMetadata"]
         text = "".join(part.get("text") or "" for part in whole["content"]["parts"])
         first = token is None
-        half = {k: n - n // 2 if first else n // 2 for k, n in usage.items()
-                if k in ("candidatesTokenCount", "thoughtsTokenCount")}
-        half["totalTokenCount"] = usage["promptTokenCount"] + sum(half.values())
+        prompt = usage["promptTokenCount"] + (0 if first else 65536)
+        reply = min(65536 if first else limit - 65536, (usage["candidatesTokenCount"] + int(first)) // 2)
+        thinking = 65536 - reply if first else limit - 65536 - reply
+        if not first and whole["finishReason"] != "MAX_TOKENS":
+            thinking = min(thinking, usage.get("thoughtsTokenCount", 0) // 2)
+        half = {"promptTokenCount": prompt, "candidatesTokenCount": reply, "thoughtsTokenCount": thinking,
+                "totalTokenCount": prompt + reply + thinking}
         piece = text if again else text[:len(text) // 2] if first else text[len(text) // 2:]
         if first:
             ends = {"finishReason": "CONTINUATION", "continuationToken": same}
@@ -153,6 +193,12 @@ class Cloud:
             req = json.loads(body or b"{}")
             if path.endswith(":generateContent"):
                 self.asked.append(json.loads(body or b"{}"))
+                thinking = req.get("generationConfig", {}).get("thinkingConfig", {})
+                levels = ["LOW", "MEDIUM", "HIGH"]
+                if path.endswith(("/gemini-4-neon:generateContent", "/gemini-4-hydrogen:generateContent")):
+                    levels.append("XHIGH")
+                if "thinkingLevel" in thinking and thinking["thinkingLevel"] not in levels:
+                    return 400, {"error": {"status": "INVALID_ARGUMENT"}}
             if lacking := self.read_files(req):
                 return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": f"No {lacking}."}}
             return (200, {"totalTokens": self.tokens(req)}) if path.endswith(":countTokens") else self.model(req)

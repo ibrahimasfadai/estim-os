@@ -258,7 +258,7 @@ def texts_of_gh(args: list[Token], cwd: Path | None, named: set[Path]) -> list[T
         if flag in BODY and text.text is not None and not text.text.strip():
             text = Text(where, own, None, "the body is empty, and the post would leave it empty on GitHub",
                         "A failed step probably left the file empty, as gh issue view > file does when gh fails. "
-                        "Write the body again and post.")
+                        "Write the body again and post." if role == "file" else "Give the body's text and post.")
         out.append(text)
     if needs_text and not any(valued[f] != "title" for f, _ in given):
         out.append(Text(f"gh {args[0].text} {args[1].text}", kind, None, "it names no body"))

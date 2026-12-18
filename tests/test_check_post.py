@@ -76,7 +76,9 @@ REFUSED = [    # the call, and a part of what the hook says
      "GitHub. A failed step probably left the file empty, as gh issue view > file does when gh fails. Write the body "
      "again and post.\n"),
     (bash("gh pr edit 7 -F blank.md"), "-F blank.md: the hook cannot find the text, as the body is empty"),
-    (bash("gh issue comment 5 --body '  '"), "--body: the hook cannot find the text, as the body is empty"),
+    (bash("gh issue comment 5 --body '  '"),
+     "--body: the hook cannot find the text, as the body is empty, and the post would leave it empty on GitHub. Give "
+     "the body's text and post.\n"),
     (bash("cat > new.md <<'EOF'\nIt's new.\nEOF\ngh issue comment 5 --body-file new.md"),
      "names new.md and may change it. Write the file in one command and post it in the next.\n"),
     (bash("echo hi | tee sub/note.md && gh issue comment 5 --body-file sub/note.md"), "names sub/note.md"),

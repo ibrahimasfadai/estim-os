@@ -137,8 +137,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    level, sources and posts, and `pages`, the pages of each section and the pages every section gets. Then the posts of
    each section in parallel, each post as the outline names it, with a quantity and a time per unit. A section's request
    carries the frame, the entries its posts take, the text and the PDFs of its pages. Its pages are the frame's for it
-   and for every section, and those its entries and the frame's tables quote. A page the tender does not have is left
-   out, and check drops `pages` from the result. Then two review requests in parallel (flags; checklist and products),
+   and for every section, those its entries and the frame's tables quote, and the page each copy among them repeats. A
+   page the tender does not have is left out, and check drops `pages` from the result. Then two review requests in
+   parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
    itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender

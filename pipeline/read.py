@@ -772,9 +772,13 @@ def calculation(reader: Reader, krav: list[dict]) -> tuple[dict, list[str]]:
     """The draft of the calculation, given the list krav: the list numbered K1, K2 ..., the frame built from it, and the
     posts of each section asked in parallel; and the steps that wrote the posts. The frame's request carries the whole
     tender. A section's posts request carries the frame, the rows of the list its posts take, and the text and the
-    PDFs of its pages. Its pages are those the frame names for it and for every section, and those its rows and the
-    frame's tables quote. A page the tender does not have is left out."""
+    PDFs of its pages. Its pages are those the frame names for it and for every section, those its rows and the frame's
+    tables quote, and the page each copy among them repeats. A page the tender does not have is left out."""
     every = frozenset(reader.pages)
+    # A copy goes as a pointer to the page it repeats, with no text and, when its whole file is copies, no PDF.
+    original = {(f["id"], p["p"]): (d, int(n)) for f in reader.intake["files"] if "id" in f
+                for p in f.get("pages") or [] if p.get("duplicate_of")
+                for d, _, n in [p["duplicate_of"].rpartition(" p")]}
     frame = reader.ask(3, "frame", listed(krav), FRAME, ("krav", "villkor"), **CALCULATION)
     secs = [s for s in frame.get("sections") or [] if isinstance(s, dict)]
     steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
@@ -789,6 +793,7 @@ def calculation(reader: Reader, krav: list[dict]) -> tuple[dict, list[str]]:
                  for n in o.get("krav") or []}
         rows = [r for r in krav if r["id"] in takes]
         shown = every & (named(own.get(str(k))) | common | quoted(rows))
+        shown |= {original[p] for p in shown if p in original}
         ram = [{"text": "RAM\n" + json.dumps({"krav": rows, **frame}, ensure_ascii=False)}]
         spec = (POSTS[0], POSTS[1].format(k=k, name=name))
         return reader.ask(4 + i, steps[i], ram, spec, ("krav", "villkor", "frame"),

@@ -1084,6 +1084,28 @@ def test_the_frame_reads_the_whole_tender_and_a_sections_posts_only_its_own_page
     assert "pages" not in b and [t["id"] for t in b["tables"]] == ["shared"]
 
 
+def test_a_sections_posts_get_the_original_of_a_copy_they_are_given(world, monkeypatch):
+    """A page that repeats an earlier one goes in a request as a pointer to that page, and a file whose every page is
+    such a copy goes with no PDF. When the frame names a copy alone for a section, the section's posts request carries
+    the page it repeats too, its text and its PDF."""
+    drawing = [f"Ritning rad {n}: armatur A1 i korridor och trapphus enligt beskrivningen" for n in range(5)]
+    folder = Path(world["args"][0])
+    (folder / "Ritningar.pdf").write_bytes(pages_pdf(["Plan 1 hall"], drawing))
+    (folder / "Ritningar2.pdf").write_bytes(pages_pdf(drawing))
+    key, frame = ANSWERS["frame"]
+    monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "pages": {"all": [], "sections": {"1": [{"d": "D3",
+                                                                                                    "p": [1]}]}}}))
+    first = run.main(world["args"])
+    intake = json.loads((first / "intake.json").read_text())
+    assert [(f["id"], f["name"], [p.get("duplicate_of") for p in f["pages"]]) for f in intake["files"]][1:3] == [
+        ("D2", "Ritningar.pdf", [None, None]), ("D3", "Ritningar2.pdf", ["D2 p2"])]
+    posts = asked(first, "posts-1")
+    assert "=== D3 | Ritningar2.pdf | samma innehåll som D2 p2, visas inte igen ===" in posts[1]["text"]
+    assert "--- D2 sida 2 ---\n" + drawing[0] in posts[1]["text"] and "Plan 1 hall" not in posts[1]["text"]
+    assert [p["text"] for p in posts if "[bifogad" in p.get("text", "")] == [
+        "[bifogad PDF: D2 | Ritningar.pdf | sidorna 2 av 2]"]
+
+
 def test_frame_and_posts_are_asked_from_a_stored_list_and_no_other_step(world, monkeypatch):
     """read with stored gives a stored reading's list, numbered, and calculation asks the frame and each section's
     posts from it, and no other step. A change to their output limit is what makes them differ from their records."""

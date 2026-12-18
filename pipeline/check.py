@@ -508,15 +508,16 @@ def place_marks(products, tables, posts, index, dup, overlap):
 
 # ---- the tender form ----
 
-KINDS = ("price", "pct", "number", "text")     # what a field of the form asks for; the form request's kinds
+KINDS = ("price", "pct", "number", "text")     # what a field of the form asks for; the kinds FORM names
 OFFER = ("price", "pct")                        # the kinds that are the bidder's offer, never filled from the tender
 
 
 def form(fields):
-    """The Anbud tab's sections and the counts, from the form request's fields after their quotes are checked. A field
-    keeps its first checked label quote as src; one without is dropped. An answer whose quote checked fills a field
-    that is not a price or a percentage, which are the bidder's offer: kind readonly, its value and valueSrc. Every
-    other field is the estimator's to fill. Fields one after the other under the same heading make one section."""
+    """The Anbud tab's sections and the counts, from the form's fields that the docs requests wrote, after their quotes
+    are checked. A field keeps its first checked label quote as src; one without is dropped. An answer whose quote
+    checked fills a field that is not a price or a percentage, which are the bidder's offer: kind readonly, its value
+    and valueSrc. Every other field is the estimator's to fill. Fields one after the other under the same heading make
+    one section."""
     sections, counts = [], {"fields": 0, "filled": 0, "dropped": 0}
     for f in fields:
         label = str(f.get("label") or "").strip() if isinstance(f, dict) else ""

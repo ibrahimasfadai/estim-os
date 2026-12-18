@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.check import resolve_quote  # noqa: E402
-from pipeline.intake import intake  # noqa: E402
+from pipeline.intake import intake, workers  # noqa: E402
 
 CMAP = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Test def "
         "1 begincodespacerange <00> <FF> endcodespacerange "
@@ -55,7 +55,7 @@ def read(tmp_path: Path, name: str, raw: bytes):
     tender, run = tmp_path / "tender", tmp_path / "run"
     tender.mkdir()
     (tender / name).write_bytes(raw)
-    data = intake(tender, run, False)
+    data = intake(tender, run, False, workers())
     lines = run / "b" / "lines" / "D1.json"
     return data["files"][0], json.loads(lines.read_text(encoding="utf-8")) if lines.is_file() else None
 
@@ -64,7 +64,7 @@ def test_a_letter_outside_the_basic_plane_is_read_and_a_quote_of_it_checks(tmp_p
     tender, run = tmp_path / "tender", tmp_path / "run"
     tender.mkdir()
     (tender / "PM Geoteknik.pdf").write_bytes(pdf(["Jordarten har torrskorpekaraktar (wL = 30 %)", "Grundlaggning"]))
-    data = intake(tender, run, False)
+    data = intake(tender, run, False, workers())
     page = data["files"][0]["pages"][0]["text"]
     assert "(\U0001d464\U0001d43f = 30 %)" in page
     lines = json.loads((run / "b" / "lines" / "D1.json").read_text(encoding="utf-8"))

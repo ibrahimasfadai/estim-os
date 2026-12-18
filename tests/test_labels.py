@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.intake import intake, labels  # noqa: E402
+from pipeline.intake import intake, labels, workers  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
 
 A1, A3, A4 = (2384, 1684), (1190.55, 841.89), (595.28, 841.89)
@@ -65,7 +65,7 @@ def read(tmp_path: Path, files: dict[str, bytes]) -> dict:
     tender.mkdir()
     for name, data in files.items():
         (tender / name).write_bytes(data)
-    return intake(tender, tmp_path / "run", False)
+    return intake(tender, tmp_path / "run", False, workers())
 
 
 def sheet(tmp_path) -> tuple[dict, dict]:

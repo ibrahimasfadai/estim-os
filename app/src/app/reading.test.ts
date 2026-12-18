@@ -108,6 +108,13 @@ test('steps read side by side move up into the record together, once the last of
   expect(all.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 4 delar samtidigt'])
 })
 
+test('a reading stopped before the form moved into the page summaries still says its form step among the steps side by side', () => {
+  const old = ['review-a', 'review-b', 'form', 'docs-1', 'antal']
+  const events = [...upToFrame, ev('frame', 'end'), ...old.map((s) => ev(s, 'start')), ...old.map((s) => ev(s, 'end')), ev('run', 'end', { outcome: 'stopped', reason: 'gateway' })]
+  const v = view(status(events, false))
+  expect(v.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 5 delar samtidigt'])
+})
+
 test('a retry that has begun is being read, even before its first event, and asks again what had no answer', () => {
   const cancelled = [...upToFrame, ev('run', 'end', { outcome: 'cancelled' })]
   expect(phaseOf({ running: true, end: cancelled[cancelled.length - 1] })).toBe('reading')

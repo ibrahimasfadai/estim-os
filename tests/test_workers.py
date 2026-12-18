@@ -187,6 +187,32 @@ def test_a_file_that_does_not_open_is_kept_unread_and_a_continued_intake_reads_n
     assert made(run) == made(whole)
 
 
+def test_an_intake_that_fails_leaves_no_page_waiting_for_a_worker(tmp_path, monkeypatch, workers):
+    """Intake hands the workers the text of twelve PDFs of eight pages, 24 tasks, and then fails on the picture file it
+    reads itself, as Tesseract has no language model. When the error leaves intake, each text task no worker had
+    started is cancelled, so no page is read after it and the run ends at once. The PDFs print their text, so the
+    workers need no Tesseract."""
+    at = tmp_path / "tender"
+    at.mkdir()
+    for n in range(12):
+        (at / f"Del {n:02d}.pdf").write_bytes(a4_pdf([[f"Del {n} sida {p}", *PAGES[p % 6]] for p in range(8)]))
+    picture = Image.new("L", (900, 300), 255)
+    ImageDraw.Draw(picture).text((40, 110), "Elcentral", fill=0, font=ImageFont.truetype(str(FONT), 64))
+    picture.save(at / "Skiss.png")
+    monkeypatch.setattr(intake_module, "TESSDATA", tmp_path / "tessdata")
+    pdf_pages, handed = intake_module.pdf_pages, []
+
+    def hand(path: Path, pool: Executor) -> list[Future]:
+        handed.extend(parts := pdf_pages(path, pool))
+        return parts
+    monkeypatch.setattr(intake_module, "pdf_pages", hand)
+    with intake_module.workers() as pool:
+        with pytest.raises(RuntimeError):
+            intake(at, tmp_path / "run", False, pool)
+        waiting = [part for part in handed if not (part.running() or part.done())]
+    assert len(handed) == 24 and waiting == []
+
+
 class Handed(Executor):
     """A pool that runs nothing and keeps each call it is handed."""
 

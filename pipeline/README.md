@@ -98,8 +98,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    when intake keeps it, and draws a picture when the check waits for it. A DOCX, a spreadsheet or a picture file is
    read whole in intake's own process, its pictures with it. A cancel, which ends `run.py` at once, leaves no worker:
    each ends itself within 0.2 s of the process that started it. A run that stops or fails ends once its workers have
-   drawn the pictures they were handed. A worker that dies ends the run with an error. A file whose PDF header
-   starts within its first 1024 bytes is a PDF whatever its name.
+   drawn the pictures they were handed. An intake that fails cancels the text it handed the workers and they had
+   not started, so the run ends without reading the pages left. A worker that dies ends the run with an error. A
+   file whose PDF header starts within its first 1024 bytes is a PDF whatever its name.
    PDF lines come from the text layer, rotation applied. A note typed over a page (a
    FreeText annotation, the one kind a PDF shows as text on the page) adds each of its lines after the printed ones,
    over the note's box, to the lines and to the page text, but to no label index. The text of a mark of another kind,

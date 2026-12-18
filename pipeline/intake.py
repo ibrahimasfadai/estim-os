@@ -807,54 +807,61 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor) -> dict:
     compares, and the duplicate check. The pictures of the other PDF pages are left to pictures. What is made of each
     file is kept in run/intake/<doc>.json, of a PDF once its lines are written and of another file once its pictures
     are too. So an intake that is cut goes on at the file it was reading, and draws only the PDF pictures that are
-    missing; a record of other bytes is read again."""
+    missing; a record of other bytes is read again. An intake that fails cancels each text task no worker has started,
+    so the run ends without reading the pages left."""
     b, kept = run / "b", run / "intake"
     found = []
     _collect(root, run, found)
     files, seen_file, ids = [], {}, 0
     made, reading = {}, {}     # what is made of each file; each PDF the workers read, {doc: (path, sha, parts)}
-    for rel, path, unread in found:
-        sha = _sha256(path)
-        f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
-        files.append(f)
-        if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
-            f["duplicate_of"] = seen_file[sha]
-            f["kind"], f["pages"] = "duplicate", []
-            continue
-        ids += 1
-        f["id"] = f"D{ids}"
-        if not unread:
-            seen_file[sha] = f["id"]
-        kind, reader = _reader(path)
-        if unread or reader is None:
-            f["kind"], f["pages"] = "unread", []
-            f["reason"], f["why"] = unread or _unread(path)
-            continue
-        f["kind"] = kind
-        record = kept / f"{f['id']}.json"
-        if record.is_file() and (old := load(record))["sha256"] == sha:
-            made[f["id"]] = old
-        elif kind != "pdf":
-            made[f["id"]] = _read(reader, path, f["id"], sha, b, record)
-        else:
+    try:
+        for rel, path, unread in found:
+            sha = _sha256(path)
+            f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
+            files.append(f)
+            if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
+                f["duplicate_of"] = seen_file[sha]
+                f["kind"], f["pages"] = "duplicate", []
+                continue
+            ids += 1
+            f["id"] = f"D{ids}"
+            if not unread:
+                seen_file[sha] = f["id"]
+            kind, reader = _reader(path)
+            if unread or reader is None:
+                f["kind"], f["pages"] = "unread", []
+                f["reason"], f["why"] = unread or _unread(path)
+                continue
+            f["kind"] = kind
+            record = kept / f"{f['id']}.json"
+            if record.is_file() and (old := load(record))["sha256"] == sha:
+                made[f["id"]] = old
+            elif kind != "pdf":
+                made[f["id"]] = _read(reader, path, f["id"], sha, b, record)
+            else:
+                try:
+                    reading[f["id"]] = (path, sha, pdf_pages(path, pool))
+                except pdfium.PdfiumError as e:
+                    made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
+                    save(record, made[f["id"]])
+        for doc, (path, sha, parts) in reading.items():
             try:
-                reading[f["id"]] = (path, sha, pdf_pages(path, pool))
+                read = [page for part in parts for page in part.result()]
             except pdfium.PdfiumError as e:
-                made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
-                save(record, made[f["id"]])
-    for doc, (path, sha, parts) in reading.items():
-        try:
-            read = [page for part in parts for page in part.result()]
-        except pdfium.PdfiumError as e:
-            made[doc] = {"sha256": sha, "why": _why(e, path)}
+                made[doc] = {"sha256": sha, "why": _why(e, path)}
+                save(kept / f"{doc}.json", made[doc])
+                continue
+            for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
+                for old in (b / folder).glob(f"{doc}-*.webp"):
+                    old.unlink()
+            save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
+            made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
             save(kept / f"{doc}.json", made[doc])
-            continue
-        for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
-            for old in (b / folder).glob(f"{doc}-*.webp"):
-                old.unlink()
-        save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
-        made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
-        save(kept / f"{doc}.json", made[doc])
+    except BaseException:
+        for _, _, parts in reading.values():     # a failed intake reads no page it has not started
+            for part in parts:
+                part.cancel()
+        raise
     manifest = {}
     for f in files:
         if (m := made.get(f.get("id"))) is None:

@@ -118,22 +118,28 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    its process is killed, reads only the files left when the run is continued. On 16 Dec 2026 two intake runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
-   whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead of the
-   whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then shown
-   with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes whole;
-   one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name its own
-   model and thinking level. No step does either yet. The first request writes the list of what the tender asks
-   (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
-   list (`arbete`, `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`,
-   `produktdata`, `ritningsnot`). A second request, given the list,
-   adds each contract term that is not yet a row of its own, also one addressed to the main contractor, as `villkor`;
-   a term the tender itself leaves open is a row that says so and quotes the sentence that leaves it open, and so is a
-   term that needs an amount, percentage or date the tender gives nowhere.
-   Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as `{nr, sec, name, krav}` where
-   `krav` names the entries the post takes, so the parallel section requests cannot both write the same work. It also
-   writes `aside`, `{id, why}` for each entry of work or material that no post takes. Then the posts of each section in
-   parallel, each post as the outline names it, then two review requests in parallel (flags; checklist and products),
+3. Read (`read.py`). Every request but the posts' carries the instructions, the result format `app/src/types/bundle.ts`
+   and the whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead
+   of the whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then
+   shown with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes
+   whole; one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name
+   its own model, thinking level and answer limit: the frame and the posts ask `gemini-4-hydrogen` at high thinking for
+   at most 65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
+   calculation exists: one obligation per entry, each with a quote and a kind from a fixed list (`arbete`, `material`,
+   `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`, `produktdata`,
+   `ritningsnot`). A second request, given the list, adds each contract term that is not yet a row of its own, also one
+   addressed to the main contractor, as `villkor`; a term the tender itself leaves open is a row that says so and quotes
+   the sentence that leaves it open, and so is a term that needs an amount, percentage or date the tender gives nowhere.
+   Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as
+   `{nr, sec, name, krav}` where `krav` names the entries the post takes, so the parallel section requests cannot both
+   write the same work. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
+   table `shared` in `tables` of the figures more than one section uses or a post would otherwise guess, each with its
+   level, sources and posts, and `pages`, the pages of each section and the pages every section gets. Then the posts of
+   each section in parallel, each post as the outline names it, with a quantity and a time per unit. A section's request
+   carries the frame, the entries its posts take, the text and the PDFs of its pages. Its pages are the frame's for it
+   and for every section, those its entries and the frame's tables quote, and the page each copy among them repeats. A
+   page the tender does not have is left out, and check drops `pages` from the result. Then two review requests in
+   parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
    itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
@@ -142,14 +148,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    the output limit. Check takes each page's summary by its page number. And beside them, a request given the
    calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
    sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
-   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts
-   that rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
+   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts that
+   rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
    (`null` when it says no such thing).
-   An answer may be 131,072 tokens long, its thinking included. The model gives it in segments of at most 65,536: one
-   that ends with the finish reason `CONTINUATION` carries a token, and the reader asks the same request again with it
-   until the answer ends, then keeps the segments as one answer, their text joined and their tokens summed. It asks no
-   more once the segments reach 131,072. An answer that ends with a finish reason other than `STOP`, or is not JSON, is
-   kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached 131,072 stops it as `cut`.
+   An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
+   in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
+   asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined
+   and their tokens summed. It asks no more once the segments reach the limit. An answer that ends with a finish reason
+   other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached
+   the limit stops it as `cut`.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9

@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline import intake as intake_module  # noqa: E402
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import FONT, file_check, intake  # noqa: E402
+from pipeline.intake import FONT, file_check, intake, workers  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
 
 TEXT = ["Elcentralen placeras i förrådet på entréplan.", "Kabelstegar monteras ovan undertak i korridoren.",
@@ -113,7 +113,7 @@ def read(tmp_path: Path, make) -> tuple[dict, list, dict]:
     tender = tmp_path / "tender"
     tender.mkdir()
     make(tender / "Sida.pdf")
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     b = tmp_path / "run" / "b"
     lines = json.loads((b / "lines" / "D1.json").read_text())
     return data["files"][0]["pages"][0], lines[0], json.loads((b / "manifest.json").read_text())["docs"]["D1"]
@@ -123,7 +123,7 @@ def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_p
     tender = tmp_path / "tender"
     tender.mkdir()
     boxes = scan(tender / "Inskannad beskrivning.pdf")
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     page = data["files"][0]["pages"][0]
     lines = json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())
     assert [_norm(t) for t in TEXT] == [_norm(ln[4]) for ln in lines[0]]
@@ -178,7 +178,7 @@ def test_an_image_file_is_one_page_read_from_its_picture_and_sent_to_the_model_a
     img, boxes = drawn()
     img = img.resize((W * 3 // 2, H * 3 // 2), Image.Resampling.LANCZOS)     # scanned at 300 dpi
     img.convert(mode).save(tender / name, dpi=(300, 300))
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     [f] = data["files"]
     b = tmp_path / "run" / "b"
     lines = json.loads((b / "lines" / "D1.json").read_text())
@@ -218,7 +218,7 @@ def test_each_image_file_sends_its_own_picture(tmp_path):
     tender.mkdir()
     note("Elcentral A1").save(tender / "Plan 1.png")
     note("Kabelstege K2").save(tender / "Plan 2.png")
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     parts, files = tender_parts(data, tmp_path / "run")
     pictures = {f["id"]: (tmp_path / "run" / "b" / "pages" / f"{f['id']}-1.webp").read_bytes() for f in data["files"]}
     assert len(set(pictures.values())) == 2
@@ -236,7 +236,7 @@ def test_a_see_through_picture_is_laid_on_white(tmp_path):
     clear = Image.new("RGBA", ink.size, (0, 0, 0, 0))                          # see-through black, text opaque
     clear.putalpha(ink.point([255 - v for v in range(256)]))
     clear.save(tender / "Skiss.png")
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     page = Image.open(tmp_path / "run" / "b" / "pages" / "D1-1.webp").convert("L")
     assert page.getpixel((5, 5)) == 255 and "Elcentral" in data["files"][0]["pages"][0]["text"]
 
@@ -253,7 +253,7 @@ def test_a_picture_pil_refuses_makes_its_file_unread_and_the_rest_is_read(tmp_pa
         (tender / "Plan 2.png").write_bytes(raw.getvalue())
     else:
         (tender / "Plan 2.png").write_bytes(raw.getvalue()[:len(raw.getvalue()) // 2])
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     assert [(f["name"], f["kind"], len(f["pages"])) for f in data["files"]] == [("Plan 1.png", "image", 1),
                                                                               ("Plan 2.png", "unread", 0)]
     assert [(f["name"], f.get("reason")) for f in file_check(data)] == [("Plan 1.png", None), ("Plan 2.png", "broken")]
@@ -266,7 +266,7 @@ def test_a_file_of_two_pictures_reads_the_first_and_lists_the_second_as_not_read
     tender = tmp_path / "tender"
     tender.mkdir()
     note("Elcentral A1").save(tender / "Ritning.tif", save_all=True, append_images=[note("Kabelstege K2")])
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     [f] = data["files"]
     assert f["kind"] == "image" and len(f["pages"]) == 1 and f["pages"][0]["pictures"] == 2
     assert "Elcentral" in f["pages"][0]["text"] and "Kabelstege" not in f["pages"][0]["text"]
@@ -281,7 +281,7 @@ def test_a_scanned_page_with_nothing_on_it_has_no_text_and_the_rest_is_read(tmp_
     tender.mkdir()
     Image.new("L", (W, H), shade).save(tender / "Baksida.pdf", resolution=200)
     scan(tender / "Beskrivning.pdf")
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     b = tmp_path / "run" / "b"
     back, text = data["files"]
     assert back["pages"] == [{"p": 1, "w": 595, "h": 842, "text": "", "ocr": True}]
@@ -296,7 +296,7 @@ def test_an_image_file_with_nothing_on_it_has_no_text_and_the_rest_is_read(tmp_p
     tender.mkdir()
     note("Elcentral A1").save(tender / "Plan.png")
     Image.new("L", (900, 300), 255).save(tender / "Tom.png")
-    data = intake(tender, tmp_path / "run", False)
+    data = intake(tender, tmp_path / "run", False, workers())
     plan, empty = data["files"]
     assert "Elcentral" in plan["pages"][0]["text"]
     assert (empty["kind"], empty["pages"][0]["text"], empty["pages"][0]["ocr"]) == ("image", "", True)
@@ -310,7 +310,7 @@ def test_a_tesseract_without_its_language_model_ends_the_reading(tmp_path, monke
     tender.mkdir()
     scan(tender / "Beskrivning.pdf")
     with pytest.raises(RuntimeError):
-        intake(tender, tmp_path / "run", False)
+        intake(tender, tmp_path / "run", False, workers())
 
 
 def test_the_file_check_counts_the_drawing_pages_and_the_empty_pages_of_a_file_read_from_the_picture():

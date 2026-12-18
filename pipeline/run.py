@@ -7,6 +7,8 @@ the one its record holds are kept, so rerunning a finished run with unchanged co
 the same bundle.json. --from starts a new run as a copy of a stored one. --plan says which steps would be asked and
 asks nothing. --only asks one step and builds no result.
 While it reads a run, the process holds the run's lock and writes its events (see pipeline/README.md); SIGTERM cancels.
+The model steps start once intake has the text; the workers draw the page pictures meanwhile, and the result is built
+once every picture is drawn.
 """
 import argparse
 import fcntl
@@ -16,6 +18,7 @@ import signal
 import sys
 import time
 from collections.abc import Iterator
+from concurrent.futures import Executor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 
 from pipeline import Refused, data_dir, dump, event, load, save, step_events, why  # noqa: E402
 from pipeline.check import build, overlaps  # noqa: E402
-from pipeline.intake import file_check, guard, intake, labels, summary  # noqa: E402
+from pipeline.intake import file_check, guard, intake, labels, pictures, summary, workers  # noqa: E402
 from pipeline.read import Only, Reader, Stop, aside, read, records, step_of, tender_lines  # noqa: E402
 
 INVOCATION_FILES = ("lock", "events.jsonl", "log.txt")
@@ -76,8 +79,8 @@ def main(argv=None) -> Path:
     if source and run.exists():
         raise SystemExit(f"refused: {run} exists; --from starts a new run")
     try:
-        with reading(run):
-            return read_run(a, run, tender, source, settings)
+        with reading(run), workers() as pool:
+            return read_run(a, run, tender, source, settings, pool)
     except Only:
         return run
     except Stop as e:
@@ -128,8 +131,12 @@ def outcome(e: BaseException) -> str:
             return "failed"
 
 
-def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None, settings: dict) -> Path:
-    """Guard, intake, read and check, in a run whose lock this process holds."""
+def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None, settings: dict,
+             pool: Executor) -> Path:
+    """Guard, intake, read and check, in a run whose lock this process holds, with the workers of pool. The pictures
+    of PDF pages that intake leaves, or that a cut left undrawn, are handed to the workers once the model can be asked,
+    and the check waits for them before it builds the result. A run that stops or fails ends once the worker
+    processes have drawn what they were handed."""
     t0 = time.time()
     with step_events(run, "guard"):
         guard(tender, a.keys.expanduser())
@@ -153,11 +160,12 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
     did_intake = a.fresh or not (run / "intake.json").is_file()
     if did_intake:
         with step_events(run, "intake"):
-            data = intake(tender, run, a.mask_amounts)
+            data = intake(tender, run, a.mask_amounts, pool)
         print(summary(data), flush=True)
     else:
         data = load(run / "intake.json")
     reader = Reader(run, data, a.model, a.thinking, only=a.only)
+    drawing = pictures(pool, run, data)
 
     def log_invocation(outcome):
         meta["invocations"].append({"started": datetime.fromtimestamp(t0, UTC).isoformat(timespec="seconds"),
@@ -181,6 +189,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, source: Path | None
                          + ", ".join(step_of(name) for name in records(run)))
     reader.put_aside_unused()
     with step_events(run, "check"):
+        for part in drawing:
+            part.result()
         files, checked = result(run, data, draft, meta["created"])
     for path, value in files.items():
         save(run / path, value)

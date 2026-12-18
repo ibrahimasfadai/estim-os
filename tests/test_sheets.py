@@ -20,7 +20,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import MASK, intake  # noqa: E402
+from pipeline.intake import MASK, intake, workers  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
 from pipeline.run import main as run  # noqa: E402
 
@@ -72,7 +72,7 @@ def read(tmp_path: Path, files: dict[str, object], mask: bool = False):
     tender.mkdir()
     for name, make in files.items():
         make(tender / name) if callable(make) else (tender / name).write_bytes(make)  # type: ignore[arg-type]
-    data = intake(tender, tmp_path / "run", mask)
+    data = intake(tender, tmp_path / "run", mask, workers())
     b = tmp_path / "run" / "b"
     lines = {f["id"]: json.loads((b / "lines" / f"{f['id']}.json").read_text()) for f in data["files"]
              if (b / "lines" / f"{f['id']}.json").is_file()}

@@ -50,6 +50,12 @@ def batch(parts: list) -> dict:
     pages = re.findall(r"--- (D\d+) sida (\d+)", shown)
     return {"krav": [k for k in LISTED if all(f"=== {r['d']} |" in shown for r in k["refs"])],
             "sidor": [{"d": d, "p": int(p), "bild": False} for d, p in pages]}
+SHARED = {"id": "shared", "title": "Gemensamma uppgifter",
+          "cols": [{"k": "uppgift", "label": "Uppgift"}, {"k": "värde", "label": "Värde", "num": True},
+                   {"k": "enhet", "label": "Enhet"}, {"k": "grund", "label": "Grund"}],
+          "rows": [{"id": "g1", "cells": {"uppgift": "Kabel per laddplats", "värde": 25, "enhet": "m",
+                                          "grund": "Garagets mått"}, "lvl": "A",
+                    "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}], "posts": ["1.1"]}]}
 
 
 def summaries(asked: str) -> dict:
@@ -66,9 +72,10 @@ def summaries(asked: str) -> dict:
 ANSWERS = {"list": ('{"krav": [...], "sidor": [...]}', batch),
            "merge": ('{"groups": [...]}', {"groups": []}),
            "frame": ("nycklarna: meta", {"meta": {"name": "Test"}, "sections": [{"k": "1", "name":
-                     "Laddboxar"}], "tables": [], "fill": [],
+                     "Laddboxar"}], "tables": [SHARED], "fill": [],
                      "outline": [{"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "krav": ["K1"]}],
-                     "aside": [{"id": "K3", "why": "Beställaren skyltar."}]}),
+                     "aside": [{"id": "K3", "why": "Beställaren skyltar."}],
+                     "pages": {"all": [{"d": "D1", "p": [1]}], "sections": {"1": [{"d": "D2", "p": [1, 7]}]}}}),
            "posts": ('{"posts": [...]}', {"posts": [POST]}),
            "review-a": ("nyckeln: flags", {"flags": []}),
            "review-b": ("nycklarna: checklist", {"checklist": [], "products": []}),
@@ -81,15 +88,15 @@ TOKEN = "gateway-token-from-env-file"
 # sha256 of each request's bytes on the wire for this tender and CONTRACT_TS, which is also the sha256 of the request
 # its record holds, so a stored reading asks nothing again. Changing what a request asks changes its hash here. They
 # changed when the answer limit went from 65,536 to 131,072 tokens: each step of a reading stored before that is asked
-# again.
+# again. Frame, posts and the steps that take them changed when the frame and the posts began to carry chosen pages.
 WIRE = {"list": "5dd44fe17a10850d1b05bcaecdff6da5667216dd93bda587cb19c7caf0c961b7",
-        "frame": "6ffdb5d6aae8b666c623ea0683dce66db5d37ee990ca8659584a88b29acd962a",
-        "posts": "61104fa1a5c558788c4ea866c68217e299bf9fcdf325444fe0c8b3cb0b06c50d",
-        "review-a": "7d9b9a285286f1e3987d6378ac6b72d64aa4bd80023d71a361ac656b35faaf07",
-        "review-b": "a2e3284c35bf6eb7d62269662a0b98fd22f9706d85f73db87a1fdb2b34bbee85",
+        "frame": "ae0e2a19f8182efad03c7a160e948d3728194ef93f3187ac93aac1d4213fa960",
+        "posts": "fa62bcd19db78cb7eaee621b16e1d9f762655b5b1448f4fe6333d89787aaa131",
+        "review-a": "e17f897aa586d245041cd4f1cffb012788b14a7fe945e8b0fd36e5dcd2e3dedf",
+        "review-b": "97de6052e1c36533c3ee1a0476ce19737b3ef99b06b5a046eb346edf2fa73bf7",
         "form": "e42a0aefe7acac25bd706f074ace69047cadc7de4163c48e7706b6cad4818e1a",
         "docs": "d7b447778a78bc2e3fd4d5af9efacf3cd777ac1b9eeb8e6f435b4367202d994f",
-        "antal": "0e98343fb5397a102e8c4f067140de33c1489fd23c534fc964366a7af0dea9cc"}
+        "antal": "4825bc614f123cdf7260212420176b0a4475d42b15fcd941310ffa808390623c"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 BATCH = read.BATCH          # the list's request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -128,11 +135,11 @@ def http_error(code: int, body: str, **headers: str) -> urllib.error.HTTPError:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The invented tender, $ESTIM_DATA with .env, and a fake AI gateway. `sent` lists each request as (step, token,
-    sha256 of the wire bytes), `addresses` the address it asked and `named` its headers (X-Run, X-Step); `texts` keeps
-    the last two parts of each step's request. `fail` takes a request's number (1, 2 ...) and gives the HTTPError it
-    gets instead of an answer, or None. `finish` takes a step and gives the finish reason of its answer; an answer that
-    does not finish with STOP is its text cut in half. A wait is recorded in `slept` instead of slept, and how long each
-    request waits for its answer in `waits`."""
+    sha256 of the wire bytes), `addresses` the address it asked, `named` its headers (X-Run, X-Step) and `bodies` the
+    request as sent; `texts` keeps the last two parts of each step's request. `fail` takes a request's number (1, 2
+    ...) and gives the HTTPError it gets instead of an answer, or None. `finish` takes a step and gives the finish
+    reason of its answer; an answer that does not finish with STOP is its text cut in half. A wait is recorded in
+    `slept` instead of slept, and how long each request waits for its answer in `waits`."""
     data, tender = tmp_path / "data", tmp_path / "tender"
     for d in (data, tender):
         d.mkdir()
@@ -148,7 +155,7 @@ def world(tmp_path, monkeypatch):
     doc.save(tender / "Beskrivning.docx")
     (tender / "Witty Pro.pdf").write_bytes(pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas"]))
     w: dict[str, Any] = {"data": data, "args": [str(tender), "brf-test", "--mask-amounts"],
-                         "sent": [], "addresses": [], "named": [], "texts": {}, "slept": [], "waits": [],
+                         "sent": [], "addresses": [], "named": [], "bodies": [], "texts": {}, "slept": [], "waits": [],
                          "fail": lambda n: None, "finish": lambda step: "STOP"}
 
     def urlopen(req, timeout):
@@ -160,6 +167,7 @@ def world(tmp_path, monkeypatch):
         answer = answer(parts) if callable(answer) else answer
         w["texts"][step] = [p.get("text") for p in parts[-2:]]
         w["named"].append((req.get_header("X-run"), req.get_header("X-step")))
+        w["bodies"].append(json.loads(req.data))
         token = (req.get_header("Authorization") or "").removeprefix("Bearer ")
         w["sent"].append((step, token, hashlib.sha256(req.data).hexdigest()))
         if error := w["fail"](len(w["sent"])):
@@ -225,7 +233,7 @@ def test_each_model_step_ends_with_what_it_found_and_a_section_has_its_name(worl
     told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
     ends = {e["step"]: e.get("found") for e in told if e["event"] == "end" and e["step"] != "run"}
     assert ends == {"guard": None, "intake": None, "list-1": {"krav": 5, "sidor": 2, "dropped": 0},
-                    "frame": {"sections": 1, "tables": 0, "fill": 0, "outline": 1, "aside": 1},
+                    "frame": {"sections": 1, "tables": 1, "fill": 0, "outline": 1, "aside": 1},
                     "posts-1": {"posts": 1}, "review-a": {"flags": 0}, "review-b": {"checklist": 0, "products": 0},
                     "form": {"form": 0}, "docs-1": {"docs": 2}, "antal": {"tallies": 0}, "check": None}
     assert [(e["event"], e.get("section")) for e in told if e["step"] == "posts-1"] == [
@@ -414,7 +422,8 @@ def test_the_body_is_the_request_in_recorded_form_and_no_token_is_kept(world, mo
     sent = world["sent"]
     assert {step: wire for step, _, wire in sent} == WIRE, "the request body is no longer the one built before"
     assert {token for _, token, _ in sent} == {TOKEN}
-    assert set(world["addresses"]) == {URL, "https://ai-gateway.test/generate/gemini-4-hydrogen"}
+    assert set(world["addresses"]) == {URL, f"https://ai-gateway.test/generate/{read.BATCH_MODEL}",
+                                       f"https://ai-gateway.test/generate/{read.CALCULATION['model']}"}
     assert {r for r, _ in world["named"]} == {f"brf-test/{first.name}"}
     assert sorted(s for _, s in world["named"]) == sorted(["list-1", "frame", "posts-1", "review-a", "review-b",
                                                            "form", "docs-1", "antal"])
@@ -635,7 +644,7 @@ def test_plan_asks_nothing_writes_nothing_and_names_the_step_and_the_part(world,
     out = capsys.readouterr().out.splitlines()
     assert world["sent"] == [] and files(world["data"]) == before
     assert out[2].startswith("frame: asked, the closing instruction from character ")
-    assert out[2].endswith(': stored "skrivs i nästa steg.", now "skrivs i nästa steg. Var noggrann."')
+    assert out[2].endswith(': stored " poster tar citerar.", now " poster tar citerar. Var noggrann."')
     assert out[3:] == [f"{s}: asked when the new answer of frame differs from the stored one"
                        for s in ("posts-1", "review-a", "review-b", "antal")]
 
@@ -803,14 +812,12 @@ EVERY = ["list-1", "frame", "posts-1", "review-a", "review-b", "form", "docs-1",
     (lambda world, first, mp: (Path(world["args"][0]) / "Witty Pro.pdf").write_bytes(
         pdf(["Produktblad Witty Pro", "Laddbox 11 kW, 3-fas", "En ny rad"])),
      "the tender part [bifogad PDF: D2 | Witty Pro.pdf], its file", EVERY[1:]),
-    (lambda world, first, mp: mp.setattr(read, "MAX_OUT", 1000), "the output settings (thinking level, output limit)",
-     EVERY),
-], ids=["the instructions", "the tender text", "an attached file", "the output settings"])
+], ids=["the instructions", "the tender text", "an attached file"])
 def test_a_change_to_what_every_request_shares_asks_every_step(world, monkeypatch, capsys, change, part,
                                                                planned_steps):
-    """The rules of the instructions, the tender text, an attached file and the output settings are in every request
-    but the list's, which carries the tender's text and no file. A change to one of them makes --plan name that part
-    for every step that carries it, and continuing the run asks each such step again."""
+    """The rules of the instructions, the tender text and an attached file are in every request but the list's, which
+    carries the tender's text and no file. A change to one of them makes --plan name that part for every step that
+    carries it, and continuing the run asks each such step again."""
     first = run.main(world["args"])
     change(world, first, monkeypatch)
     world["sent"].clear()
@@ -976,11 +983,12 @@ def test_chosen_pages_carry_their_text_alone_and_a_cut_of_their_pdf_kept_for_a_c
     run's cuts/, so a second reader of the run names the same file and asks nothing. The AI gateway takes the request
     as the reader's (the fixture checks each)."""
     first, intake, plans = with_plans(world)
+    posts = set((first / "cuts").glob("*"))     # the cuts the run's posts requests made
     sheet = next(f["id"] for f in intake["files"] if f["name"] == "Witty Pro.pdf")
     chosen = read.Choice(frozenset({(plans, 2), (plans, 3), (sheet, 1)}), frozenset({(plans, 2), (plans, 3)}))
     planned = read.Reader(first, intake, MODEL, "high", plan=True)
     planned.ask(20, "chosen", [], read.FORM, tender=chosen)
-    assert planned.planned == [(20, "chosen: asked, no record")] and not (first / "cuts").exists()
+    assert planned.planned == [(20, "chosen: asked, no record")] and set((first / "cuts").glob("*")) == posts
     sent = len(world["sent"])
     read.Reader(first, intake, MODEL, "high").ask(20, "chosen", [], read.FORM, tender=chosen)
     assert len(world["sent"]) == sent + 1
@@ -989,13 +997,13 @@ def test_chosen_pages_carry_their_text_alone_and_a_cut_of_their_pdf_kept_for_a_c
     assert not any(t in text["text"] for t in ("Plan 1 hall", "Garantitiden"))
     assert f"=== {plans} | Ritningar.pdf | pdf | 3 sidor, här visas sidorna 2–3 ===" in text["text"]
     assert label == {"text": f"[bifogad PDF: {plans} | Ritningar.pdf | sidorna 2–3 av 3]"}
-    [kept] = (first / "cuts").iterdir()
+    [kept] = set((first / "cuts").glob("*")) - posts
     assert file == {"inline_data": {"mime_type": "application/pdf",
                                     "sha256": hashlib.sha256(kept.read_bytes()).hexdigest()}}
     cut = pdfium.PdfDocument(kept)
     assert [cut[i].get_textpage().get_text_range().strip() for i in range(len(cut))] == ["Plan 2 kok", "Plan 3 bad"]
     read.Reader(first, intake, MODEL, "high").ask(20, "chosen", [], read.FORM, tender=chosen)
-    assert len(world["sent"]) == sent + 1 and list((first / "cuts").iterdir()) == [kept]
+    assert len(world["sent"]) == sent + 1 and set((first / "cuts").glob("*")) == posts | {kept}
 
 
 def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_whole(world):
@@ -1003,6 +1011,7 @@ def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_wh
     not asked again. A PDF whose every page is seen goes whole by the sha256 of its own bytes, also when only one of its
     pages carries its text, and nothing is cut."""
     first, intake, plans = with_plans(world)
+    posts = set((first / "cuts").glob("*"))     # the cuts the run's posts requests made
     reader = read.Reader(first, intake, MODEL, "high")
     every = frozenset(reader.pages)
     sent = len(world["sent"])
@@ -1014,7 +1023,7 @@ def test_every_page_chosen_is_the_request_as_before_and_a_pdf_seen_whole_goes_wh
     assert asked(first, "seen")[2:4] == [
         {"text": f"[bifogad PDF: {plans} | Ritningar.pdf]"},
         {"inline_data": {"mime_type": "application/pdf", "sha256": hashlib.sha256(whole).hexdigest()}}]
-    assert not (first / "cuts").exists()
+    assert set((first / "cuts").glob("*")) == posts
 
 
 def test_a_request_with_no_file_or_no_part_of_the_tender(world):
@@ -1050,15 +1059,15 @@ def test_a_step_asks_its_own_model_and_a_record_of_another_model_is_asked_again(
     record = json.loads((first / "calls" / "20-other.json").read_text())
     assert (record["model"], record["thinking"], record["request"]["generationConfig"]["thinkingConfig"]) == (
         "gemini-4-hydrogen", "low", {"thinkingLevel": "low"})
-    frame = first / "calls" / "03-frame.json"
-    frame.write_text(json.dumps({**json.loads(frame.read_text()), "model": "gemini-4-hydrogen"}))
+    form = first / "calls" / "07-form.json"
+    form.write_text(json.dumps({**json.loads(form.read_text()), "model": "gemini-4-hydrogen"}))
     world["sent"].clear()
     capsys.readouterr()
     run.main([*world["args"], "--run-id", first.name, "--plan"])
     said = capsys.readouterr().out.splitlines()
-    assert "frame: asked, the model: stored gemini-4-hydrogen, now gemini-4-neon" in said
+    assert "form: asked, the model: stored gemini-4-hydrogen, now gemini-4-neon" in said
     run.main([*world["args"], "--run-id", first.name])
-    assert steps(world) == ["frame"] and world["addresses"][-1] == URL
+    assert steps(world) == ["form"] and world["addresses"][-1] == URL
 
 
 # ---- the list: batches of whole documents, the quote check, the merge
@@ -1244,3 +1253,73 @@ def test_a_page_a_batch_leaves_out_of_its_picture_answer_must_be_seen(world, mon
     first = run.main(world["args"])
     listed, seen = read.listing(read.Reader(first, json.loads((first / "intake.json").read_text()), MODEL, "high"))
     assert [k["text"] for k in listed] == [k["text"] for k in LISTED] and seen == {("D2", 1)}
+
+
+def test_the_frame_reads_the_whole_tender_and_a_sections_posts_only_its_own_pages(world, monkeypatch):
+    """The frame's request carries the whole tender, byte for byte as the form's does: the text and the PDF of every
+    page. A section's posts request carries the text and the PDF of its pages and of no other: its pages are those the
+    frame names for it and for every section, and those its rows of the list and the frame's tables quote; a page the
+    tender does not have is left out. Frame and posts ask gemini-4-hydrogen at high thinking for an answer of at most
+    65,536 tokens, the list's batch its own model, and the other steps the run's model as before. The result keeps the
+    frame's table shared, and not the pages it named."""
+    key, frame = ANSWERS["frame"]
+    monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "pages": {
+        "all": [{"d": "D1", "p": [1]}], "sections": {"1": [{"d": "D2", "p": [1, 2, 7]}]}}}))
+    first, _, plans = with_plans(world)
+    assert plans == "D2"     # the frame names the plans 1 and 2 for section 1, and the plan 7 the tender lacks
+    files = lambda parts: [p["text"] for p in parts if "[bifogad" in p.get("text", "")]     # noqa: E731
+    form, frame = asked(first, "form"), asked(first, "frame")
+    assert frame[:len(form) - 1] == form[:-1]
+    assert files(frame) == ["[bifogad PDF: D2 | Ritningar.pdf]", "[bifogad PDF: D3 | Witty Pro.pdf]"]
+    posts = asked(first, "posts-1")
+    assert all(t in posts[1]["text"] for t in ("Arbetet omfattar", "Plan 1 hall", "Plan 2 kok"))
+    assert not any(t in posts[1]["text"] for t in ("Plan 3 bad", "Produktblad Witty Pro"))
+    assert files(posts) == ["[bifogad PDF: D2 | Ritningar.pdf | sidorna 1–2 av 3]"]
+    assert sum("inline_data" in part for part in posts) == 1
+    asks = {step: (address.rsplit("/", 1)[1], body["generationConfig"]["maxOutputTokens"],
+                   body["generationConfig"]["thinkingConfig"]["thinkingLevel"])
+            for (_, step), address, body in zip(world["named"], world["addresses"], world["bodies"], strict=True)}
+    assert asks == {"list-1": ("gemini-4-hydrogen", 131072, "high"), "frame": ("gemini-4-hydrogen", 65536, "high"),
+                    "posts-1": ("gemini-4-hydrogen", 65536, "high"),
+                    **{s: (MODEL, 131072, "high") for s in ("review-a", "review-b", "form", "docs-1", "antal")}}
+    b = json.loads((first / "bundle.json").read_text())
+    assert "pages" not in b and [t["id"] for t in b["tables"]] == ["shared"]
+
+
+def test_a_sections_posts_get_the_original_of_a_copy_they_are_given(world, monkeypatch):
+    """A page that repeats an earlier one goes in a request as a pointer to that page, and a file whose every page is
+    such a copy goes with no PDF. When the frame names a copy alone for a section, the section's posts request carries
+    the page it repeats too, its text and its PDF."""
+    drawing = [f"Ritning rad {n}: armatur A1 i korridor och trapphus enligt beskrivningen" for n in range(5)]
+    folder = Path(world["args"][0])
+    (folder / "Ritningar.pdf").write_bytes(pages_pdf(["Plan 1 hall"], drawing))
+    (folder / "Ritningar2.pdf").write_bytes(pages_pdf(drawing))
+    key, frame = ANSWERS["frame"]
+    monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "pages": {"all": [], "sections": {"1": [{"d": "D3",
+                                                                                                    "p": [1]}]}}}))
+    first = run.main(world["args"])
+    intake = json.loads((first / "intake.json").read_text())
+    assert [(f["id"], f["name"], [p.get("duplicate_of") for p in f["pages"]]) for f in intake["files"]][1:3] == [
+        ("D2", "Ritningar.pdf", [None, None]), ("D3", "Ritningar2.pdf", ["D2 p2"])]
+    posts = asked(first, "posts-1")
+    assert "=== D3 | Ritningar2.pdf | samma innehåll som D2 p2, visas inte igen ===" in posts[1]["text"]
+    assert "--- D2 sida 2 ---\n" + drawing[0] in posts[1]["text"] and "Plan 1 hall" not in posts[1]["text"]
+    assert [p["text"] for p in posts if "[bifogad" in p.get("text", "")] == [
+        "[bifogad PDF: D2 | Ritningar.pdf | sidorna 2 av 2]"]
+
+
+def test_frame_and_posts_are_asked_from_a_stored_list_and_no_other_step(world, monkeypatch):
+    """read with stored gives a stored reading's list, numbered, and calculation asks the frame and each section's
+    posts from it, and no other step. A change to their output limit is what makes them differ from their records."""
+    first = run.main(world["args"])
+    intake = json.loads((first / "intake.json").read_text())
+    krav = read.read(read.Reader(first, intake, MODEL, "high", stored=True))["krav"]
+    monkeypatch.setitem(read.CALCULATION, "max_out", 1000)
+    planned = read.Reader(first, intake, MODEL, "high", plan=True)
+    read.calculation(planned, krav, ("list-1", "list-merge"))
+    assert planned.planned == [(3, "frame: asked, the output settings (thinking level, output limit)"),
+                               (4, "posts-1: asked, the output settings (thinking level, output limit)")]
+    world["sent"].clear()
+    draft, steps = read.calculation(read.Reader(first, intake, MODEL, "high"), krav, ("list-1", "list-merge"))
+    assert sorted(s for s, _, _ in world["sent"]) == ["frame", "posts"] and steps == ["posts-1"]
+    assert [k["id"] for k in draft["krav"]] == ["K1", "K2", "K3", "K4", "K5"] and draft["posts"] == [POST]

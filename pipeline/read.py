@@ -2,10 +2,11 @@
 to fit a whole bundle inside the model's output limit. First the list of what the tender asks, alone, before any
 calculation exists: requests side by side, each over whole documents, write its rows, the contract terms among them;
 code checks each quote as an answer arrives, and one request groups the rows that are one demand, which code merges.
-Then the frame (project facts, sections, quantity tables, and the outline that names every post and the entries of the
-list it takes), then the posts of each section in parallel, then the review as two parallel requests (flags; checklist
-and products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES
-pages a request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order of the list.
+Then the frame (project facts, sections, quantity tables with the figures several sections share, the outline that
+names every post and the entries of the list it takes, and each section's pages) from the whole tender, then the posts
+of each section in parallel, each from its own pages, then the review as two parallel requests (flags; checklist and
+products) and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a
+request, and the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order of the list.
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
 (ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
@@ -15,11 +16,12 @@ refuses other flags, unless a step names its own. A step's request carries the a
 changed answer makes each step that takes it ask again.
 The model gives an answer in segments of at most 65,536 tokens: one that ends with the finish reason CONTINUATION
 carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
-keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach MAX_OUT.
-An answer that ends with a finish reason other than STOP, or is not JSON, is kept in calls/<nn>-<step>.incomplete.json
-and stops the run; one that reached MAX_OUT stops it as cut. The shared part of every request but the list's
-(instructions, contract, tender) comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit
-caches are not offered for Gemini 4 models.
+keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach the
+step's limit, MAX_OUT unless the step names its own. An answer that ends with a finish reason other than STOP, or is
+not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run; one that reached its limit stops it as cut.
+The shared part of the requests (instructions, contract, and the whole tender in all but the list's and the posts')
+comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini
+4 models.
 """
 import hashlib
 import io
@@ -183,20 +185,38 @@ MERGE = (("groups",),
          "citat är olika rader: den ena är huvudentreprenörens åtagande, den andra elentreprenörens del av det.")
 # The frame also decides the outline: every post of the calculation as {nr, sec, name, krav}. One request allocates
 # the work and the entries, so the section requests that run in parallel cannot both write the same work.
-FRAME = (("meta", "overview", "sections", "tables", "crew", "fill", "outline", "aside"),
+# It writes the figures more than one section uses in the table shared: three tries of one section's posts assumed a
+# length the tender does not state as 4,500, 4,800 and 3,800 m, each section alone (#198). And it names each section's
+# pages, so a section's posts request carries those and not the whole tender of about 608,000 tokens.
+FRAME = (("meta", "overview", "sections", "tables", "crew", "fill", "outline", "aside", "pages"),
          "Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Bygg kalkylen ur den. Svara nu "
-         "ENDAST med nycklarna: meta, overview, sections, tables, crew, fill, outline, aside. Sektionerna ska "
+         "ENDAST med nycklarna: meta, overview, sections, tables, crew, fill, outline, aside, pages. Sektionerna ska "
          "tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som "
          "{nr, sec, name, krav}, numrerade sektion.löpnummer (1.1, 1.2 ...), där krav är id för de rader i KRAV som "
          "posten tar. Varje arbete och varje material står i exakt en post, och allmänna poster (etablering, "
          "arbetsledning, dokumentation) står en gång. Varje rad i KRAV av slaget arbete eller material tas av en post, "
          "eller står i aside som {id, why}, där why säger varför ingen post i kalkylen tar den. Posternas mängder, "
-         "tider och källor skrivs i nästa steg.")
+         "tider och källor skrivs i nästa steg. "
+         "En av tabellerna i tables har id \"shared\" och kolumnerna uppgift, värde (ett tal), enhet och grund: de "
+         "uppgifter som fler än en sektion använder, och de som underlaget inte anger och som en post annars skulle "
+         "gissa, till exempel en längd. Varje rad har lvl B när underlaget anger uppgiften, R när du har räknat fram "
+         "den och A när du antar den, refs till källorna och posts med nr för de poster som använder den. En antagen "
+         "uppgift säger i grund vad den är framräknad ur. "
+         "pages är {\"all\": [...], \"sections\": {sektionens k: [...]}}, där varje lista är [{\"d\": dokument-id, "
+         "\"p\": [sidnummer]}]. Under sections står för varje sektion de sidor som dess poster bygger på, och under "
+         "all de sidor som varje sektion behöver, till exempel tidplanen, allmänna bestämmelser och "
+         "teckenförklaringar. I nästa steg ser en sektion bara sina sidor, sidorna under all och de sidor som tables "
+         "och raderna i KRAV som dess poster tar citerar.")
 POSTS = (("posts",),
          "Ramen från förra steget finns nedan (RAM), med listan över vad underlaget kräver (krav). Svara nu ENDAST med "
          "{{\"posts\": [...]}} för sektion {k}: {name}. Skriv exakt de poster som outline listar för sektionen, med "
          "samma nr, name och krav, och låt varje post täcka det som raderna den tar kräver. Lägg inte till och ta inte "
-         "bort poster; övriga sektioner skrivs parallellt av andra efter samma outline.")
+         "bort poster; övriga sektioner skrivs parallellt av andra efter samma outline. Ge varje post en mängd (q) och "
+         "en tid per enhet (t). En uppgift som står i tabellen shared i RAM tar du som tabellen anger den.")
+# Frame and posts ask a faster model for a shorter answer: on one try of the old requests at low thinking,
+# gemini-4-hydrogen answered 2 to 4 times faster than gemini-4-neon, and the stored frame of a 402-page tender wrote
+# 49,928 tokens with its thinking (#198). The list names its own models above, and the other steps ask the run's.
+CALCULATION = {"model": "gemini-4-hydrogen", "thinking": "high", "max_out": 65536}
 # The tender form gets a request of its own, given the tender alone: the requirement list holds what the tender puts on
 # the electrical contractor, and a form's fields (a price, a name, a signature) are not obligations. Code checks the
 # quote of each field's label and of each answer, and fills a field only with an answer whose quote checked.
@@ -596,13 +616,14 @@ class Reader:
 
     def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None,
             tender: Choice | None = None, model: str | None = None, thinking: str | None = None,
-            head: list[dict] | None = None, check: Callable[[dict], dict] | None = None) -> dict:
+            head: list[dict] | None = None, check: Callable[[dict], dict] | None = None,
+            max_out: int = MAX_OUT) -> dict:
         """The answer of step, whose request starts with head, by default the shared instructions and the result
         format, carries the part of the tender that tender chooses, by default all of it, and ends with extra, the parts
         that carry the answers of the steps in takes, and the closing instruction of spec. It asks model at thinking, by
-        default the run's. check, when given, makes every answer, asked or kept, into the answer passed on. A step that
-        is asked tells its events the name of its section, if it has one, and its end the length of each list in the
-        answer passed on."""
+        default the run's, for an answer of at most max_out tokens. check, when given, makes every answer, asked or
+        kept, into the answer passed on. A step that is asked tells its events the name of its section, if it has one,
+        and its end the length of each list in the answer passed on."""
         keys, label = spec
         head = self.head if head is None else head
         given = check or (lambda answer: answer)
@@ -620,7 +641,7 @@ class Reader:
                 raise Stop("only", f"--only {self.only}: step {step} before it has no record to give its answer")
             return kept()
         model, thinking = model or self.model, thinking or self.thinking
-        gen = {"responseMimeType": "application/json", "maxOutputTokens": MAX_OUT,
+        gen = {"responseMimeType": "application/json", "maxOutputTokens": max_out,
                "thinkingConfig": {"thinkingLevel": thinking}}
         tail = [*extra, {"text": label}]
         request = {"contents": [{"role": "user", "parts": head + self.chosen(tender) + tail}],
@@ -707,9 +728,10 @@ class Reader:
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
             self.live += 1
+        most = request["generationConfig"]["maxOutputTokens"]
         outs = [gateway.post(request, step, model)]
         while ((last := candidate(outs[-1])).get("finishReason") == "CONTINUATION" and last.get("continuationToken")
-               and sum(tokens(out)["output"] for out in outs) < MAX_OUT):
+               and sum(tokens(out)["output"] for out in outs) < most):
             outs.append(gateway.post(request | {"continuationToken": last["continuationToken"]}, step, model))
         parts = [p for out in outs for p in (candidate(out).get("content") or {}).get("parts") or []]
         text = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
@@ -729,7 +751,7 @@ class Reader:
         if answer is None:
             bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
             save(bad, record)
-            raise Stop("cut" if finish == "MAX_TOKENS" or usage["output"] >= MAX_OUT else "incomplete",
+            raise Stop("cut" if finish == "MAX_TOKENS" or usage["output"] >= most else "incomplete",
                        f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
         if old:
             self.put_aside(old)
@@ -913,40 +935,86 @@ def listing(reader: Reader, dropped: list[dict] | None = None) -> tuple[list[Row
     return merge["krav"], seen
 
 
+def listed(krav: list[dict]) -> list[dict]:
+    """The list numbered K1, K2 ... in the order answered, as a request part."""
+    for n, k in enumerate(krav, 1):
+        k["id"] = f"K{n}"
+    return [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
+
+
+def pages_of(items) -> frozenset[Page]:
+    """The pages items name, each item {"d": a document id, "p": a page number or a list of them}, as a ref names its
+    page and the frame its sections' pages."""
+    out = set()
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and isinstance(it.get("d"), str):
+            ps = p if isinstance(p := it.get("p"), list) else [p]
+            out |= {(it["d"], n) for n in ps if isinstance(n, int)}
+    return frozenset(out)
+
+
+def quoted(items: list) -> frozenset[Page]:
+    """The pages the refs of items quote."""
+    return pages_of([r for it in items if isinstance(it, dict) for r in it.get("refs") or []])
+
+
+def calculation(reader: Reader, krav: list[dict], lists: tuple[str, ...]) -> tuple[dict, list[str]]:
+    """The draft of the calculation, given the list krav that the steps lists wrote: the list numbered K1, K2 ..., the
+    frame built from it, and the posts of each section asked in parallel, at most AT_ONCE at once; and the steps that
+    wrote the posts. The frame's record follows the list's. The frame's request carries the whole tender. A section's
+    posts request carries the frame, the rows of the list its posts take, and the text and the PDFs of its pages. Its
+    pages are those the frame names for it and for every section, those its rows and the frame's tables quote, and the
+    page each copy among them repeats. A page the tender does not have is left out."""
+    every = frozenset(reader.pages)
+    # A copy goes as a pointer to the page it repeats, with no text and, when its whole file is copies, no PDF.
+    original = {(f["id"], p["p"]): (d, int(n)) for f in reader.intake["files"] if "id" in f
+                for p in f.get("pages") or [] if p.get("duplicate_of")
+                for d, _, n in [p["duplicate_of"].rpartition(" p")]}
+    n = len(lists) + 1
+    frame = reader.ask(n, "frame", listed(krav), FRAME, lists, **CALCULATION)
+    secs = [s for s in frame.get("sections") or [] if isinstance(s, dict)]
+    steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
+    pages = given if isinstance(given := frame.get("pages"), dict) else {}
+    own = by if isinstance(by := pages.get("sections"), dict) else {}
+    common = pages_of(pages.get("all")) | quoted([r for t in frame.get("tables") or [] if isinstance(t, dict)
+                                                  for r in t.get("rows") or []])
+
+    def posts(i):
+        k, name = secs[i].get("k"), secs[i].get("name")
+        takes = {str(n) for o in frame.get("outline") or [] if isinstance(o, dict) and str(o.get("sec")) == str(k)
+                 for n in o.get("krav") or []}
+        rows = [r for r in krav if r["id"] in takes]
+        shown = every & (pages_of(own.get(str(k))) | common | quoted(rows))
+        shown |= {original[p] for p in shown if p in original}
+        ram = [{"text": "RAM\n" + json.dumps({"krav": rows, **frame}, ensure_ascii=False)}]
+        spec = (POSTS[0], POSTS[1].format(k=k, name=name))
+        return reader.ask(n + 1 + i, steps[i], ram, spec, (*lists, "frame"),
+                          name if isinstance(name, str) else None, tender=Choice(shown, shown), **CALCULATION)
+
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        written = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]
+    return {"krav": krav, **frame, "posts": written}, steps
+
+
 def read(reader: Reader) -> dict:
     """The model's draft: the list, the frame built from it, posts per section, review, the tender form's fields, the
     documents with their page summaries, and the counts the calculation rests on; and under dropped each ref of the
     list that its check removed, which no request carries."""
     dropped: list[dict] = []
     krav, _ = listing(reader, dropped)
-    for n, k in enumerate(krav, 1):
-        k["id"] = f"K{n}"
-    listed = [{"text": "KRAV\n" + json.dumps(krav, ensure_ascii=False)}]
     lists = (*(f"list-{i}" for i in range(1, len(batches(reader.intake)) + 1)), "list-merge")
-    n = len(lists) + 1     # the frame's record follows the list's
     # Each ask names, last, the steps whose answers its request carries.
-    draft = {"krav": krav, **reader.ask(n, "frame", listed, FRAME, lists)}
-    secs = [s for s in draft.get("sections") or [] if isinstance(s, dict)]
-    ram = [{"text": "RAM\n" + json.dumps(draft, ensure_ascii=False)}]
-    steps = ["posts-" + re.sub(r"[^\w.-]+", "_", str(s.get("k"))) for s in secs]
-
-    def posts(i):
-        name = secs[i].get("name")
-        spec = (POSTS[0], POSTS[1].format(k=secs[i].get("k"), name=name))
-        return reader.ask(n + 1 + i, steps[i], ram, spec, (*lists, "frame"), name if isinstance(name, str) else None)
-
-    with ThreadPoolExecutor(AT_ONCE) as pool:
-        draft["posts"] = [p for a in pool.map(posts, range(len(secs))) for p in a.get("posts") or []]
+    draft, steps = calculation(reader, krav, lists)
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
     last = [(step, kalkyl, spec, (*lists, "frame", *steps)) for step, spec in REVIEW.items()]
     last += [("form", [], FORM, ())]
     last += [(f"docs-{i}", [], (DOCS[0], DOCS[1].format(pages=piece)), ())
              for i, piece in enumerate(pieces(reader.pages), 1)]
     last += [("antal", kalkyl, TALLY, (*lists, "frame", *steps))]
-    m = n + 1 + len(secs)
+    n = len(lists) + 2 + len(steps)
     draft["docs"] = []
     with ThreadPoolExecutor(len(last)) as pool:
-        jobs = [pool.submit(reader.ask, m + i, *job) for i, job in enumerate(last)]
+        jobs = [pool.submit(reader.ask, n + i, *job) for i, job in enumerate(last)]
         for j in jobs:
             got = j.result()
             draft["docs"] += got.pop("docs", None) or []

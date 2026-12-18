@@ -9,7 +9,8 @@ It finds each text the call sends to GitHub and refuses the call, with exit 2 an
   - tools/plain_text.py finds a rule broken in an issue's body or a comment on an issue;
   - the guard $ESTIM_DATA/reviews/tools/github_text_guard.py finds a private value in any text, or is missing;
   - it cannot find the text: the text comes from stdin, the shell would change it, or its file is missing or named
-    by another part of the command.
+    by another part of the command;
+  - a body given with --body, -b, --body-file or -F is empty or only white space.
 It refuses a git push with force, a git push that does not run under tools/as-agent.sh, which would go out under the
 owner's login, and a push of a commit that another than the agent made or committed, which shows on GitHub as that
 login's, or of a commit the hook cannot see because it cannot tell the repository or read the refs. A command the
@@ -36,6 +37,7 @@ Kind = Literal["guard", "issue"]    # the checks on a text: the guard alone, or 
 
 TEXT = {"--title": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "file", "-F": "file"}
 CLOSE = {"--comment": "body", "-c": "body"}
+BODY = {"--body", "-b", "--body-file", "-F"}    # the flags of a body, which may not be empty
 MERGE = {"--subject": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "file", "-F": "file"}
 # (group, verb) of gh: the kind of its body, the flags that give a text, and whether it posts nothing without one
 POSTS: dict[tuple[str, str], tuple[Kind, dict[str, str], bool]] = {
@@ -252,7 +254,12 @@ def texts_of_gh(args: list[Token], cwd: Path | None, named: set[Path]) -> list[T
         role = valued[flag]
         where = f"{flag} {word.text}" if role == "file" else flag
         own: Kind = "guard" if role == "title" else kind
-        out.append(from_file(where, own, word, cwd, named) if role == "file" else inline(where, own, word))
+        text = from_file(where, own, word, cwd, named) if role == "file" else inline(where, own, word)
+        if flag in BODY and text.text is not None and not text.text.strip():
+            text = Text(where, own, None, "the body is empty, and the post would leave it empty on GitHub",
+                        "A failed step probably left the file empty, as gh issue view > file does when gh fails. "
+                        "Write the body again and post." if role == "file" else "Give the body's text and post.")
+        out.append(text)
     if needs_text and not any(valued[f] != "title" for f, _ in given):
         out.append(Text(f"gh {args[0].text} {args[1].text}", kind, None, "it names no body"))
     return out

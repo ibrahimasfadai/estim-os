@@ -88,8 +88,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    them into a folder that is deleted after. If one matches a `role: "estimate"` entry in `$ESTIM_DATA/MANIFEST.json`
    (`--keys`), the run is refused: its folder holds only its lock and its events, which end with the refusal. Without
    that file the guard says in one line that it had nothing to check, and the run goes on.
-2. Intake (`intake.py`). Text, line boxes and an image per page. A file whose PDF header starts within its first 1024
-   bytes is a PDF whatever its name. PDF lines come from the text layer, rotation applied. A note typed over a page (a
+2. Intake (`intake.py`). Text, line boxes and an image per page. The pages of PDFs are read side by side in worker
+   processes, one per processor thread of the machine (`ESTIM_INTAKE_WORKERS` sets another count, for a measurement),
+   each taking 4 pages of a PDF at a time and opening the PDF itself: first the text, line boxes, labels and Tesseract
+   lines of every page, then the pictures. With one worker, as in the tests, intake reads each PDF in its own process
+   when it keeps it. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, its pictures with
+   it. A cancel, which ends `run.py` at once, leaves no worker: each ends itself within
+   0.2 s of the process that started it. A worker that dies ends the intake with an error. A file whose PDF header
+   starts within its first 1024 bytes is a PDF whatever its name.
+   PDF lines come from the text layer, rotation applied. A note typed over a page (a
    FreeText annotation, the one kind a PDF shows as text on the page) adds each of its lines after the printed ones,
    over the note's box, to the lines and to the page text, but to no label index. The text of a mark of another kind,
    which the page does not show (a comment in a pop-up, a stamp's name, a CAD program's hidden copy of text it drew as
@@ -110,23 +117,26 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    scan is and marked `ocr`, its size from the resolution the file states (past A3 it is a drawing); each request
    carries the picture as intake drew it, beside the PDFs. A page is marked `duplicate_of` an earlier page when
    its text is the same and the two look the same drawn small: two drawings that share only their legend are two
-   pages. A zip is unpacked a file at a time, and a file of it that would land outside the zip's folder is left out.
+   pages. The pictures of PDF pages that share their text are drawn before that check, the others after it.
+   A zip is unpacked a file at a time, and a file of it that would land outside the zip's folder is left out.
    A file of another kind, one that does not open (a broken PDF, DOCX, XLSX, CSV, picture or zip), a file of a zip
    that does not unpack, a zip that holds no file, or one that would take the tender's zips past 4 GiB unpacked, is
    `unread` with `why`, and the rest is read. Last, intake writes the file check, `files.json`, before any model
-   request. Intake keeps what it made of each file as soon as that file is read, so an intake that is cut, as when
-   its process is killed, reads only the files left when the run is continued. On 16 Dec 2026 two intake runs of the
+   request. Intake keeps what it made of each file as soon as that file is read, of a PDF once its lines are written,
+   so an intake that is cut, as when its process is killed, reads only the files left when the run is continued and
+   draws only the PDF pictures that are missing. On 16 Dec 2026 two intake runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). Every request but the list's carries the instructions, the result format
+3. Read (`read.py`). Every request but the list's and the posts' carries the instructions, the result format
    `app/src/types/bundle.ts` and the whole tender, in that order and byte for byte the same. The reader can also give a
    step chosen pages instead of the whole tender: the text of some pages and the PDFs of some pages, or no part of the
    tender. A document is then shown with its chosen pages, and its header names them when they are not all. A PDF whose
    every page is chosen goes whole; one of which only some are goes as a PDF of those pages, cut once and kept in
-   `cuts/`. A step can also name its own model and thinking level, and its own instructions in place of the shared
-   ones. The list of what the tender asks comes first, before any calculation exists. Code packs the documents, whole
-   and in intake's order, into batches of at most 50,000 characters of page text (`SIZE`); a larger document is a
-   batch alone. The batches are asked side by side, at most 16 at once as the posts are, `list-1`, `list-2` ..., on
+   `cuts/`. A step can also name its own model, thinking level and answer limit, and its own instructions in place of
+   the shared ones: the frame and the posts ask `gemini-4-hydrogen` at high thinking for at most 65,536 tokens. The
+   list of what the tender asks comes first, before any calculation exists. Code packs the documents, whole and in
+   intake's order, into batches of at most 50,000 characters of page text (`SIZE`); a larger document is a batch
+   alone. The batches are asked side by side, at most 16 at once as the posts are, `list-1`, `list-2` ..., on
    `gemini-4-hydrogen` at thinking `high`,
    each with the text of its pages, no file, and instructions of its own that name its pages and every file of the
    tender. Each answers one obligation per entry, each with a quote and a kind from a fixed list (`arbete`,
@@ -143,11 +153,16 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    row the list lacks, or one that another group holds, is not applied. A merge that would lose a quote fails the run.
    A tender of one batch is not merged. `listing` gives the list and the pages to be seen as a picture, which no later
    step uses yet.
-   Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as `{nr, sec, name, krav}` where
-   `krav` names the entries the post takes, so the parallel section requests cannot both write the same work. It also
-   writes `aside`, `{id, why}` for each entry of work or material that no post takes. Then the posts of each section in
-   parallel, at most 16 at once,
-   each post as the outline names it, then two review requests in parallel (flags; checklist and products),
+   Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as
+   `{nr, sec, name, krav}` where `krav` names the entries the post takes, so the parallel section requests cannot both
+   write the same work. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
+   table `shared` in `tables` of the figures more than one section uses or a post would otherwise guess, each with its
+   level, sources and posts, and `pages`, the pages of each section and the pages every section gets. Then the posts of
+   each section in parallel, at most 16 at once, each post as the outline names it, with a quantity and a time per
+   unit. A section's request carries the frame, the entries its posts take, the text and the PDFs of its pages. Its
+   pages are the frame's for it and for every section, those its entries and the frame's tables quote, and the page
+   each copy among them repeats. A page the tender does not have is left out, and check drops `pages` from the result.
+   Then two review requests in parallel (flags; checklist and products),
    and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
    and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
    itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
@@ -156,14 +171,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    the output limit. Check takes each page's summary by its page number. And beside them, a request given the
    calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
    sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
-   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts
-   that rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
+   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts that
+   rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
    (`null` when it says no such thing).
-   An answer may be 131,072 tokens long, its thinking included. The model gives it in segments of at most 65,536: one
-   that ends with the finish reason `CONTINUATION` carries a token, and the reader asks the same request again with it
-   until the answer ends, then keeps the segments as one answer, their text joined and their tokens summed. It asks no
-   more once the segments reach 131,072. An answer that ends with a finish reason other than `STOP`, or is not JSON, is
-   kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached 131,072 stops it as `cut`.
+   An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
+   in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
+   asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined
+   and their tokens summed. It asks no more once the segments reach the limit. An answer that ends with a finish reason
+   other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached
+   the limit stops it as `cut`.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9

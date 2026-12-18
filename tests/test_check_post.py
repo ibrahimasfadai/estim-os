@@ -28,7 +28,8 @@ sys.exit(bad)
 """
 BAD = "One part; another part.\n"
 FILES = {"good.md": "The hook checks each post.\n", "bad.md": BAD, "secret.md": f"It runs on {SECRET}.\n",
-         "pr.md": BAD, "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n"}
+         "pr.md": BAD, "bad.json": json.dumps({"body": BAD}), "sub/note.md": "A note.\n",
+         "empty.md": "", "blank.md": " \n\n"}
 
 
 def bash(command: str) -> dict:
@@ -69,6 +70,15 @@ REFUSED = [    # the call, and a part of what the hook says
     (bash("gh issue comment 5 --body-file - <<'EOF'\nOne; two.\nEOF"), "stdin"),
     (bash('gh issue comment 5 --body "$(cat bad.md)"'), "a $ or a backtick"),
     (bash("gh issue comment 5 --body-file missing.md"), "there is no text file at"),
+    # 18 Dec: gh issue view > file failed outside the repository, and the empty file wiped an issue's body
+    (bash("tools/as-agent.sh gh issue edit 198 --body-file empty.md"),
+     "--body-file empty.md: the hook cannot find the text, as the body is empty, and the post would leave it empty on "
+     "GitHub. A failed step probably left the file empty, as gh issue view > file does when gh fails. Write the body "
+     "again and post.\n"),
+    (bash("gh pr edit 7 -F blank.md"), "-F blank.md: the hook cannot find the text, as the body is empty"),
+    (bash("gh issue comment 5 --body '  '"),
+     "--body: the hook cannot find the text, as the body is empty, and the post would leave it empty on GitHub. Give "
+     "the body's text and post.\n"),
     (bash("cat > new.md <<'EOF'\nIt's new.\nEOF\ngh issue comment 5 --body-file new.md"),
      "names new.md and may change it. Write the file in one command and post it in the next.\n"),
     (bash("echo hi | tee sub/note.md && gh issue comment 5 --body-file sub/note.md"), "names sub/note.md"),

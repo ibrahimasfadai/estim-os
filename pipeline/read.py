@@ -17,8 +17,9 @@ changed answer makes each step that takes it ask again.
 The model gives an answer in segments of at most 65,536 tokens: one that ends with the finish reason CONTINUATION
 carries a token, and the same request with that token asks for the next. The reader asks until the answer ends and
 keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach the
-step's limit, MAX_OUT unless the step names its own. An answer that ends with a finish reason other than STOP, or is
-not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run; one that reached its limit stops it as cut.
+step's limit, MAX_OUT unless the step names its own. An answer that is not whole is kept in
+calls/<nn>-<step>.incomplete.json. One that ends with STOP but is not JSON is asked once more; a second such answer, or
+one that ends with another finish reason, stops the run, and one that reached its limit stops it as cut.
 The shared part of the requests (instructions, contract, and the whole tender in all but the list's and the posts')
 comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini
 4 models.
@@ -295,8 +296,8 @@ class Stop(Exception):
     setting (no address or token for the AI gateway), gateway (the AI gateway refused), provider (Google refused the AI
     gateway's account or its permission), held (it kept the request waiting too long), request (it answered with an
     error that is not tried again), tries (every try failed), handover (a file could not be handed over), cut (the
-    answer reached the model's answer limit), incomplete (the answer ended for another reason or is no JSON), only
-    (--only met a step with no record) or record (a rebuild met a step with no record)."""
+    answer reached the model's answer limit), incomplete (the answer ended for another reason, or was no JSON when
+    asked twice), only (--only met a step with no record) or record (a rebuild met a step with no record)."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -495,7 +496,8 @@ class Vertex:
 
     def waits(self, step: str, reason: str, why: str) -> None:
         """Tell the run's events that step waits before it asks again, why, and its reason: held (requests under way
-        hold the room), retry (the AI gateway answered with an error) or no-answer (it did not answer)."""
+        hold the room), retry (the AI gateway answered with an error, or the model's answer is not JSON) or no-answer
+        (it did not answer)."""
         if self.events:
             event(self.events, step, "wait", why=why, reason=reason)
 
@@ -720,10 +722,42 @@ class Reader:
                 f"{json.dumps(y[max(0, c - 20):c + 40], ensure_ascii=False)}")
 
     def _post(self, nn: int, step: str, request: dict, path: Path, old: Path | None, model: str, thinking: str):
-        """Ask model, then keep the record in path and move the one it replaces, old, aside."""
+        """Ask model, then keep the record in path and move the one it replaces, old, aside. An answer that is not
+        whole is kept in <nn>-<step>.incomplete.json beside path, and one kept there before is moved aside. One that
+        ends with STOP but is not JSON is asked once more, and the events say so: on a tender of 402 pages one batch of
+        14 wrote an invalid escape in a quote, and the same request asked again answered whole (18 Dec 2026). A second
+        such answer, or one that ends for another reason, stops the run."""
         with self.lock:
             gateway = self.gateway = self.gateway or Vertex(f"{self.run.parent.name}/{self.run.name}", self.files,
                                                             self.run)
+        bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
+
+        def keep(record: dict) -> str:
+            """Keep an answer that is not whole in bad, and say where."""
+            if bad.exists():
+                self.put_aside(bad)
+            save(bad, record)
+            return f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}"
+
+        record, answer = self._answer(gateway, step, request, model, thinking)
+        if answer is None and record["finish"].startswith("STOP"):
+            gateway.waits(step, "retry", keep(record) + "; the same request is asked again")
+            record, answer = self._answer(gateway, step, request, model, thinking)
+        if answer is None:
+            most = request["generationConfig"]["maxOutputTokens"]
+            raise Stop("cut" if record["finish"] == "MAX_TOKENS" or record["usage"]["output"] >= most else
+                       "incomplete", keep(record))
+        if old:
+            self.put_aside(old)
+        save(path, record)
+        with self.lock:
+            self.used.add(path)
+        return answer
+
+    def _answer(self, gateway: Vertex, step: str, request: dict, model: str, thinking: str
+                ) -> tuple[dict, dict | list | None]:
+        """Ask model once, in segments until the answer ends or reaches the request's answer limit: the record of the
+        answer, and the answer, or None when it ends with another finish reason than STOP or is not JSON."""
         print(f"{step}: asking {model}", flush=True)
         started, t0 = datetime.now(UTC).isoformat(timespec="seconds"), time.time()
         with self.lock:
@@ -741,24 +775,14 @@ class Reader:
         record = {"step": step, "model": model, "version": outs[-1].get("modelVersion"),
                   "thinking": thinking, "started": started, "seconds": round(time.time() - t0, 1),
                   "finish": finish, "segments": len(outs), "usage": usage, "answer": text, "request": request}
-        print(f"  {step}: {record['seconds']} s, {finish}, prompt {usage['prompt']} (cached {usage['cached']}), output "
-              f"{usage['output']}", flush=True)
         try:
             answer = json.loads(text) if finish == "STOP" else None
         except json.JSONDecodeError:
             joined = f" joined from {len(outs)} segments" if len(outs) > 1 else ""
             answer, record["finish"] = None, f"STOP, but the answer{joined} is not JSON"
-        if answer is None:
-            bad = path.with_name(f"{nn:02d}-{step}.incomplete.json")
-            save(bad, record)
-            raise Stop("cut" if finish == "MAX_TOKENS" or usage["output"] >= most else "incomplete",
-                       f"{step}: the answer is not complete ({record['finish']}); its raw text is kept in {bad}")
-        if old:
-            self.put_aside(old)
-        save(path, record)
-        with self.lock:
-            self.used.add(path)
-        return answer
+        print(f"  {step}: {record['seconds']} s, {record['finish']}, prompt {usage['prompt']} (cached "
+              f"{usage['cached']}), output {usage['output']}", flush=True)
+        return record, answer
 
     def put_aside(self, record: Path) -> None:
         """Move a record to this invocation's calls-<time>/."""

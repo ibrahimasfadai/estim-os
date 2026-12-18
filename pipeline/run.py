@@ -209,13 +209,17 @@ def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict
 
 
 def report(run: Path, meta: dict, checked: dict) -> dict:
-    """report.json of a result built from every record in the run's calls/ (see pipeline/README.md)."""
+    """report.json of a result built from every record in the run's calls/ (see pipeline/README.md), and, when there
+    are any, the answers beside them that were not whole, whose steps were asked again."""
     calls = [load(run / "calls" / name) for name in records(run)]
+    again = [load(p) for p in sorted((run / "calls").glob("*.incomplete.json"))]
     return {"slug": run.parent.name, "run_id": run.name, "model": meta["settings"]["model"],
             "thinking": meta["settings"]["thinking"],
             "wall_seconds": round(sum(i["seconds"] for i in meta["invocations"] if i["intake"] or i["requests"]), 1),
             "requests": len(calls), "calls": records(run),
             "tokens": {k: sum(c["usage"][k] for c in calls) for k in ("prompt", "cached", "output", "thoughts")},
+            **({"asked_again": [{k: a[k] for k in ("step", "finish", "seconds", "usage")} for a in again]}
+               if again else {}),
             **checked}
 
 

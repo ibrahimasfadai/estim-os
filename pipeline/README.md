@@ -177,9 +177,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
    in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
    asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined
-   and their tokens summed. It asks no more once the segments reach the limit. An answer that ends with a finish reason
-   other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached
-   the limit stops it as `cut`.
+   and their tokens summed. It asks no more once the segments reach the limit. An answer that is not whole is kept in
+   `calls/<nn>-<step>.incomplete.json`, and one kept there before is moved aside. One that ends with `STOP` but is not
+   JSON is asked once more, the same request, and the step's events say so with a `wait`: on the tender of 402 pages
+   one batch of 14 wrote an invalid escape in a quote, and asked again it answered whole (18 Dec 2026). A second such
+   answer, or one that ends with another finish reason, stops the run; one that reached the limit stops it as `cut`.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9
@@ -265,10 +267,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `cuts/<doc>-<key>.pdf` | a PDF of the chosen pages of a tender PDF, `key` from the PDF's sha256 and the pages; made once, so a continued run names the same file |
+| `calls/<nn>-<step>.incomplete.json` | an answer that was not whole, as a record holds one: paid for, and not used |
 | `calls/<nn>-<step>.json` | one answer of the model: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped), `counts` (stated, counted, worked out, unknown) and, when a step was asked again after an answer that was not whole, `asked_again`: each such answer in `calls/`, its step, finish reason, seconds and tokens, which `tokens` does not count |
 
 ## Reasons
 
@@ -277,8 +280,8 @@ An app tells the estimator why in its own words from `reason`, never from the En
 | Where | `reason` |
 | --- | --- |
 | an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open, or as a file of a zip it does not unpack) |
-| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
-| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason or is no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
+| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error, or the model's answer ended with `STOP` and is not JSON), `no-answer` (it did not answer) |
+| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason, or was no JSON when asked twice), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags), `missing` (a PDF is no longer at the path `intake.json` holds) |
 
 A run that `failed` stopped on an error in the code and has no `reason`.

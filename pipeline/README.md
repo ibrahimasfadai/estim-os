@@ -142,7 +142,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    its header names them when they are not all. A PDF whose every page is chosen goes whole; one of which only some are
    goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name its own model, thinking level and
    answer limit: the frame, the posts and the closing requests ask `gemini-4-hydrogen` at high thinking for at most
-   65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
+   65,536 tokens, the counts at medium.
+   The first request writes the list of what the tender asks (`krav`) alone, before any
    calculation exists: one obligation per entry, each with a quote and a kind from a fixed list (`arbete`, `material`,
    `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`, `produktdata`,
    `ritningsnot`). A second request, given the list, adds each contract term that is not yet a row of its own, also one

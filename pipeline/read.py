@@ -189,6 +189,10 @@ POSTS = (("posts",),
 # thinking, gemini-4-hydrogen answered 2 to 4 times faster than gemini-4-neon, and the stored frame of a 402-page tender
 # wrote 49,928 tokens with its thinking (#198). The list and the terms ask the run's model.
 CALCULATION = {"model": "gemini-4-hydrogen", "thinking": "high", "max_out": 65536}
+# The counts ask at medium thinking. On the tender of 402 pages they were the one closing request over 3 minutes: one
+# try at high took 201.7 s and wrote 44,814 tokens, one at medium 131.5 s and 25,576, with 73 counts against 79 and no
+# quote dropped (#199).
+COUNTING = {**CALCULATION, "thinking": "medium"}
 # The documents with a summary per page, and the fields of the tender form on those pages, given those pages alone:
 # asked in the frame, the summaries grew with the tender's pages until the frame's answer reached the output limit. A
 # docs request ends with DOCS and then FORM.
@@ -830,13 +834,14 @@ def closing(reader: Reader, draft: dict, steps: list[str]) -> dict:
     calculated = [{"text": TASK.replace(WHOLE, CALCULATED) + contract}]
     some = [{"text": TASK.replace(WHOLE, SOME) + contract}]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    judges, piled = [*REVIEW.items(), ("antal", TALLY)], piles(reader.pages)
+    judges = [*((step, spec, CALCULATION) for step, spec in REVIEW.items()), ("antal", TALLY, COUNTING)]
+    piled = piles(reader.pages)
     n = 4 + len(steps)
 
     def judge(i: int) -> dict:
-        step, spec = judges[i]
+        step, spec, settings = judges[i]
         return reader.ask(n + i, step, kalkyl, spec, ("krav", "villkor", "frame", *steps),
-                          tender=Choice(frozenset(), frozenset()), head=calculated, **CALCULATION)
+                          tender=Choice(frozenset(), frozenset()), head=calculated, **settings)
 
     def summarise(i: int) -> dict:
         pile = piled[i]

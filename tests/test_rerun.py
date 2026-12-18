@@ -84,7 +84,8 @@ TOKEN = "gateway-token-from-env-file"
 # its record holds, so a stored reading asks nothing again. Changing what a request asks changes its hash here. They
 # changed when the answer limit went from 65,536 to 131,072 tokens: each step of a reading stored before that is asked
 # again. Frame, posts and the steps that take them changed when the frame and the posts began to carry chosen pages.
-# The reviews, the counts and the pages changed when each began to carry only what its task needs.
+# The reviews, the counts and the pages changed when each began to carry only what its task needs. The counts changed
+# again when they began to ask at medium thinking.
 WIRE = {"krav": "5024380ce82fff9ac7f4c49386d66285037c0b292c04f98d36bc37ebd9a86ebe",
         "villkor": "701d99718008a3b82aa6d9d23d346babb60293ea481fff9c7f35f5daebf98697",
         "frame": "ae0e2a19f8182efad03c7a160e948d3728194ef93f3187ac93aac1d4213fa960",
@@ -92,7 +93,7 @@ WIRE = {"krav": "5024380ce82fff9ac7f4c49386d66285037c0b292c04f98d36bc37ebd9a86eb
         "review-a": "d4317b861815f0b3cf756b22e5cee9d521b446d8a86d4ded35bd331a5eea36d6",
         "review-b": "2be834b84d62e4fe2a5400e2ca4db29bf6cf1aa7e13b76d85a7a3af5179e769f",
         "docs": "b460a4c268fbf6c4486bf69297a10565f5c3837aca42e329f27ed36326ea407d",
-        "antal": "032c7709fa84e148b5eb994251073ad559422e64b32c8d1b18852530e0b6f309"}
+        "antal": "229867dc3a51243d6d67503939cf3e4fcdfdd7841bb3769f21b847315b9870f9"}
 CONTRACT_TS = "export interface ProjectBundle { meta: { id: string } }\n"
 TERMS = read.TERMS          # the terms request as written, before a test changes its wording
 BUSY = ('{"error": {"code": 429, "message": "Resource exhausted. Please try again later.", '
@@ -292,7 +293,8 @@ def test_each_closing_request_carries_only_what_its_task_needs(world, monkeypatc
     they say the whole tender follows no more, and that a quote must be one the calculation already holds. Each docs
     request carries the text and the PDF of its own pages and of no other, and its instructions say it holds pages of
     the tender. Every page of the tender is in exactly one docs request, and a document of PAGES pages or fewer is not
-    cut in two. Every closing request asks gemini-4-hydrogen at high thinking for an answer of at most 65,536 tokens."""
+    cut in two. Every closing request asks gemini-4-hydrogen for an answer of at most 65,536 tokens, the counts at
+    medium thinking and the others at high."""
     monkeypatch.setattr(read, "PAGES", 2)
     first, intake, plans = with_plans(world)
     assert plans == "D2"     # Beskrivning.docx D1 (1 page), Ritningar.pdf D2 (3 pages), Witty Pro.pdf D3 (1 page)
@@ -303,7 +305,7 @@ def test_each_closing_request_carries_only_what_its_task_needs(world, monkeypatc
     for step in closing:
         r = records[step]
         assert (r["model"], r["thinking"], r["request"]["generationConfig"]["maxOutputTokens"]) == (
-            "gemini-4-hydrogen", "high", 65536), step
+            "gemini-4-hydrogen", "medium" if step == "antal" else "high", 65536), step
     for step in ("review-a", "review-b", "antal"):
         head, kalkyl, last = records[step]["request"]["contents"][0]["parts"]
         assert read.WHOLE not in head["text"] and read.CALCULATED in head["text"]
@@ -1144,9 +1146,9 @@ def test_the_frame_reads_the_whole_tender_and_a_sections_posts_only_its_own_page
     """The frame's request carries the whole tender, byte for byte as the list's does: the text and the PDF of every
     page. A section's posts request carries the text and the PDF of its pages and of no other: its pages are those the
     frame names for it and for every section, and those its rows of the list and the frame's tables quote; a page the
-    tender does not have is left out. Frame, posts and the closing steps ask gemini-4-hydrogen at high thinking for an
-    answer of at most 65,536 tokens, the list and the terms the run's model. The result keeps the frame's table shared,
-    and not the pages it named."""
+    tender does not have is left out. Frame, posts and the closing steps ask gemini-4-hydrogen for an answer of at most
+    65,536 tokens, at high thinking but the counts at medium, the list and the terms the run's model. The result keeps
+    the frame's table shared, and not the pages it named."""
     key, frame = ANSWERS["frame"]
     monkeypatch.setitem(ANSWERS, "frame", (key, {**frame, "pages": {
         "all": [{"d": "D1", "p": [1]}], "sections": {"1": [{"d": "D2", "p": [1, 2, 7]}]}}}))
@@ -1166,7 +1168,8 @@ def test_the_frame_reads_the_whole_tender_and_a_sections_posts_only_its_own_page
             for (_, step), address, body in zip(world["named"], world["addresses"], world["bodies"], strict=True)}
     assert asks == {"krav": (MODEL, 131072, "high"), "villkor": (MODEL, 131072, "high"),
                     "frame": ("gemini-4-hydrogen", 65536, "high"), "posts-1": ("gemini-4-hydrogen", 65536, "high"),
-                    **{s: ("gemini-4-hydrogen", 65536, "high") for s in ("review-a", "review-b", "antal", "docs-1")}}
+                    **{s: ("gemini-4-hydrogen", 65536, "high") for s in ("review-a", "review-b", "docs-1")},
+                    "antal": ("gemini-4-hydrogen", 65536, "medium")}
     b = json.loads((first / "bundle.json").read_text())
     assert "pages" not in b and [t["id"] for t in b["tables"]] == ["shared"]
 

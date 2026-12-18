@@ -430,6 +430,13 @@ def invalid_success(usage: dict | None = None) -> Reply:
     return 502, headers | {"X-AI-Gateway": "invalid"}, body
 
 
+def finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Nonfinite JSON number")
+    return value
+
+
 def generation_segment(data: dict, req: dict) -> bool:
     """Validate the envelope and complete JSON. The reader joins segments and checks the full answer schema."""
     candidates = data.get("candidates")
@@ -437,8 +444,11 @@ def generation_segment(data: dict, req: dict) -> bool:
         return False
     c = candidates[0]
     finish, token = c.get("finishReason"), c.get("continuationToken")
-    if finish == "CONTINUATION" and not (isinstance(token, str) and token):
-        return False
+    if finish == "CONTINUATION":
+        # A segment may consist entirely of thinking, but a token alone makes no progress.
+        usage = data["usageMetadata"]
+        if not (isinstance(token, str) and token) or usage["totalTokenCount"] == usage["promptTokenCount"]:
+            return False
     if finish not in ("STOP", "CONTINUATION", "MAX_TOKENS"):
         return False
     content = c.get("content", {})
@@ -454,7 +464,7 @@ def generation_segment(data: dict, req: dict) -> bool:
     gen = req["generationConfig"]
     if gen.get("responseMimeType") == "application/json":
         try:
-            obj = json.loads(answer, object_pairs_hook=unique)
+            obj = json.loads(answer, object_pairs_hook=unique, parse_constant=finite_float, parse_float=finite_float)
         except (ValueError, RecursionError):
             return False
         if "responseSchema" in gen and not isinstance(obj, dict):
@@ -482,20 +492,24 @@ def text_request(model: str, req: Any) -> dict:
     return body
 
 
-def breakdown(usage: dict, key: str, total: int, field: str = "tokenCount") -> None:
+def breakdown(usage: dict, key: str, total: int, field: str = "tokenCount") -> dict[str, int]:
     """Optional counts by modality must agree with the aggregate used for billing."""
     if key not in usage:
-        return
+        return {}
     parts = usage[key]
     if not isinstance(parts, list):
         raise ValueError
-    tokens = 0
+    tokens: dict[str, int] = {}
     for part in parts:
         if not isinstance(part, dict) or type(part.get(field)) is not int or part[field] < 0:
             raise ValueError
-        tokens += part[field]
-    if tokens != total:
+        kind = part.get("modality", "")
+        if not isinstance(kind, str):
+            raise ValueError
+        tokens[kind] = tokens.get(kind, 0) + part[field]
+    if sum(tokens.values()) != total:
         raise ValueError
+    return tokens
 
 
 def measured(model: str, data: dict, max_out: int) -> dict:
@@ -520,8 +534,10 @@ def measured(model: str, data: dict, max_out: int) -> dict:
             or (model in SEGMENT and (total > CONTEXT or answer + thoughts > SEGMENT[model]))
             or (model in INPUT_LIMIT and (cached or total != prompt))):
         raise ValueError
-    breakdown(counts, "promptTokensDetails", prompt)
-    breakdown(counts, "cacheTokensDetails", cached)
+    inputs = breakdown(counts, "promptTokensDetails", prompt)
+    hits = breakdown(counts, "cacheTokensDetails", cached)
+    if inputs and any(n > inputs.get(kind, 0) for kind, n in hits.items()):
+        raise ValueError
     breakdown(counts, "candidatesTokensDetails", answer)
     breakdown(counts, "toolUsePromptTokensDetails", tools)
     if model not in INPUT_LIMIT and not answer:
@@ -787,7 +803,8 @@ class Gateway:
                    or (model not in INPUT_LIMIT and isinstance(feedback, dict) and bool(feedback.get("blockReason"))))
         if pilot and model not in INPUT_LIMIT and isinstance(data, dict) and isinstance(data.get("candidates"), list):
             blocked |= any(isinstance(c, dict) and c.get("finishReason") in (
-                "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY") for c in data["candidates"])
+                "SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "MODEL_ARMOR")
+                           for c in data["candidates"])
         if blocked:
             reply = text(422, "Vertex AI blocked the request.")
         try:

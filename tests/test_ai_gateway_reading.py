@@ -1142,3 +1142,61 @@ def test_four_forms_fit_at_december_rates_but_january_must_use_the_cache_write_b
     status, _, _ = ask(g, GENERATE, long_request())
     assert status == (200 if at == NOW else 429)
     assert len(cloud.asked) == int(at == NOW)
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e500"])
+def test_a_nonfinite_json_number_is_a_metered_invalid_answer(cloud, literal):
+    g = gateway()
+    content = {"parts": [{"text": '{"rows":[{"page":' + literal + '}]}'}]}
+    cloud.model = lambda body: (200, fake.answer(body)[1] | {
+        "candidates": [{"finishReason": "STOP", "content": content}]})
+    status, headers, raw = ask(g, GENERATE)
+    assert status == 502 and headers["X-AI-Gateway"] == "invalid"
+    assert json.loads(raw)["usage"]["output"] == 440 and b"rows" not in raw
+    assert 0 < counts(g)["spent_usd"] < 0.01
+
+
+@pytest.mark.parametrize("kind", ["TEXT", "IMAGE", "AUDIO"])
+def test_each_cached_modality_is_part_of_the_prompt_even_with_repeated_entries(cloud, kind):
+    g = gateway()
+    bill = {"promptTokenCount": 950000, "cachedContentTokenCount": 940000, "candidatesTokenCount": 1,
+            "totalTokenCount": 950001,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 100},
+                                    {"modality": "IMAGE", "tokenCount": 500000},
+                                    {"modality": "IMAGE", "tokenCount": 449900}],
+            "cacheTokensDetails": [{"modality": kind, "tokenCount": 500000},
+                                   {"modality": kind, "tokenCount": 440000}]}
+    cloud.model = lambda req: (200, fake.answer(req)[1] | {"usageMetadata": bill})
+    status, headers, raw = ask(g, GENERATE)
+    if kind == "IMAGE":
+        assert status == 200 and counts(g)["spent_usd"] == pytest.approx((10000 * 1.65 + 940000 * .0825 + 8.25) / 1e6)
+    else:
+        assert status == 502 and headers["X-AI-Gateway"] == "invalid" and json.loads(raw) == {"error": "invalid"}
+        assert counts(g)["spent_usd"] == pytest.approx(WORST[GENERATE]) and lines(g)[0]["unknown"]
+
+
+@pytest.mark.parametrize("with_usage", [True, False])
+def test_model_armor_response_block_never_asks_the_reader_to_retry(cloud, with_usage):
+    g = gateway()
+    data: dict = {"candidates": [{"finishReason": "MODEL_ARMOR", "finishMessage": "PRIVATE"}]}
+    if with_usage:
+        data["usageMetadata"] = {"promptTokenCount": 100, "totalTokenCount": 100}
+    cloud.model = lambda body: (200, data)
+    status, headers, raw = ask(g, GENERATE)
+    assert status == 422 and "X-AI-Gateway" not in headers and b"PRIVATE" not in raw
+    assert counts(g)["spent_usd"] == pytest.approx(100 * 1.65 / 1e6 if with_usage else WORST[GENERATE])
+
+
+@pytest.mark.parametrize("thoughts", [0, 100])
+def test_a_continuation_can_just_think_but_must_make_progress(cloud, thoughts):
+    g = gateway()
+    data = {"candidates": [{"finishReason": "CONTINUATION", "continuationToken": "PRIVATE"}],
+            "usageMetadata": {"promptTokenCount": 10, "totalTokenCount": 10 + thoughts, "thoughtsTokenCount": thoughts}}
+    cloud.model = lambda body: (200, data)
+    status, headers, raw = ask(g, GENERATE)
+    if thoughts:
+        assert status == 200 and json.loads(raw) == data
+    else:
+        assert status == 502 and headers["X-AI-Gateway"] == "invalid" and b"PRIVATE" not in raw
+        assert json.loads(raw)["usage"]["prompt"] == 10
+    assert counts(g)["spent_usd"] == pytest.approx((10 * 1.65 + thoughts * 8.25) / 1e6)

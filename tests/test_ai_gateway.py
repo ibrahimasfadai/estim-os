@@ -21,6 +21,7 @@ import urllib.response
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -236,7 +237,7 @@ def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep, files: dict | Non
     monkeypatch.setattr(read.time, "sleep", sleep)
     monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
     monkeypatch.setenv("AI_GATEWAY_TOKEN", "caller-token")
-    return read.Vertex(MODEL, "brf-test/r1", files), sent
+    return read.Vertex("brf-test/r1", files), sent
 
 
 def sha(raw: bytes) -> str:
@@ -267,7 +268,8 @@ def file_route(d: serve.Gateway, method: str, name: str, raw: bytes = b"", token
 
 def side_by_side_posts(vertex: read.Vertex, body: dict, n: int) -> list:
     got = []
-    threads = [threading.Thread(target=lambda i=i: got.append(vertex.post(body, f"posts-{i}"))) for i in range(n)]
+    threads = [threading.Thread(target=lambda i=i: got.append(vertex.post(body, f"posts-{i}", MODEL)))
+               for i in range(n)]
     for t in threads:
         t.start()
     for t in threads:
@@ -309,7 +311,7 @@ def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_toget
 
     def one(step):
         try:
-            got.append(vertex.post(BODY, step))
+            got.append(vertex.post(BODY, step, MODEL))
         except read.Stop as e:
             got.append(e)
 
@@ -378,7 +380,7 @@ def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(clo
             first.join()
 
     vertex, sent = reader(cloud, d, monkeypatch, wait)
-    assert vertex.post(BODY, "frame")["usageMetadata"] == usage(100) and len(sent) == read.TRIES + 3
+    assert vertex.post(BODY, "frame", MODEL)["usageMetadata"] == usage(100) and len(sent) == read.TRIES + 3
     dead_hold(cloud, d)                                  # the gateway's clock stands still, so it never lapses
     slept.clear()
 
@@ -388,7 +390,7 @@ def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(clo
 
     vertex, _ = reader(cloud, d, monkeypatch, endless)
     with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "posts-1")
+        vertex.post(BODY, "posts-1", MODEL)
     assert sum(slept) == read.WAITING and "a hold may be stuck" in str(stopped.value)
 
 
@@ -818,13 +820,13 @@ def test_the_reader_stops_on_the_ai_gateways_own_refusal_and_tries_googles_429_a
     vertex, sent = reader(cloud, d, monkeypatch, slept.append)
     owner(d, "POST", "/pause")
     with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "krav")
+        vertex.post(BODY, "krav", MODEL)
     assert str(stopped.value).startswith("The owner has paused model requests.") and sent == ["krav"]
     owner(d, "POST", "/resume")
     busy = iter([(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})])
     answer = cloud.model
     cloud.model = lambda body: next(busy, None) or answer(body)
-    assert vertex.post(BODY, "frame")["usageMetadata"] == usage(100)
+    assert vertex.post(BODY, "frame", MODEL)["usageMetadata"] == usage(100)
     assert sent == ["krav", "frame", "frame"] and len(slept) == 1
 
 
@@ -839,7 +841,7 @@ def test_googles_refusal_of_the_ai_gateways_account_stops_the_reader_as_the_prov
     d, slept = gateway(), []
     vertex, sent = reader(cloud, d, monkeypatch, slept.append)
     with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "krav")
+        vertex.post(BODY, "krav", MODEL)
     assert stopped.value.reason == "provider" and sent == ["krav"] and slept == []
     assert REFUSAL[code]["error"]["message"] in str(stopped.value)
 
@@ -855,7 +857,7 @@ def test_the_ai_gateways_own_refusal_is_never_filed_as_the_providers(cloud, monk
     if own == "pause":
         owner(d, "POST", "/pause")
     with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "krav")
+        vertex.post(BODY, "krav", MODEL)
     assert stopped.value.reason == reason and sent == ["krav"]
 
 
@@ -871,7 +873,7 @@ def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):
     assert sorted(s for s in sent if s.startswith("PUT")) == sorted(f"PUT /files/{s}" for s in files)
     assert {k: v for k, v in cloud.objects.items()} == {f"b/{s}": p.read_bytes() for s, p in files.items()}
     sent.clear()
-    vertex.post(naming(files), "review-a")
+    vertex.post(naming(files), "review-a", MODEL)
     assert sent == ["review-a"]
 
 
@@ -927,7 +929,7 @@ def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_byt
     type, in the place the request names it, and none of its bytes."""
     files, types = tender(tmp_path, 3000, 4000), ("application/pdf", "image/webp")
     vertex, _ = reader(cloud, gateway(), monkeypatch, PAUSE, files)
-    vertex.post(naming(files, types), "krav")
+    vertex.post(naming(files, types), "krav", MODEL)
     [asked] = cloud.asked
     assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
         {"fileData": {"mimeType": t, "fileUri": f"gs://b/{s}"}} for s, t in zip(files, types, strict=True)]
@@ -971,19 +973,39 @@ def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over
     assert b in said.decode() and c in said.decode() and a not in said.decode()
     assert kept(cloud) == {} and cloud.asked == []
     vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
-    vertex.post(naming(files), "frame")
+    vertex.post(naming(files), "frame", MODEL)
     assert sent == ["frame", f"GET /files/{a}", *[f"{m} /files/{x}" for x in (b, c) for m in ("GET", "PUT")], "frame"]
     handed = ["posts-1", *[f"{m} /files/{x}" for x in files for m in ("GET", "PUT")], "posts-1"]
     cloud.objects.clear()
     sent.clear()
-    vertex.post(naming(files), "posts-1")
+    vertex.post(naming(files), "posts-1", MODEL)
     assert sent == handed
     monkeypatch.setattr(d.bucket, "put", lambda name, raw: None)        # a bucket that loses what it is handed
     cloud.objects.clear()
     sent.clear()
     with pytest.raises(read.Stop) as stopped:
-        vertex.post(naming(files), "posts-1")
+        vertex.post(naming(files), "posts-1", MODEL)
     assert sent == handed and str(stopped.value).startswith("HTTP 409: The AI gateway does not have the files ")
+
+
+def test_a_cut_of_chosen_pages_is_handed_over_like_any_other_file(cloud, monkeypatch, tmp_path):
+    """A step that sees two of a PDF's three pages names the cut of them that the reader keeps in the run. The AI
+    gateway lacks it and is handed its bytes, and Vertex AI gets it by reference; the whole PDF is never handed over."""
+    plans = pdfium.PdfDocument.new()
+    for _ in range(3):
+        plans.new_page(595, 842)
+    plans.save(tmp_path / "plans.pdf")
+    intake = {"files": [{"id": "D1", "name": "plans.pdf", "kind": "pdf", "path": str(tmp_path / "plans.pdf"),
+                         "pages": [{"p": n, "text": f"Plan {n}"} for n in (1, 2, 3)]}]}
+    cloud.model = listing()
+    reader(cloud, gateway(day=1e6, month=1e6), monkeypatch, PAUSE)
+    run, seen = tmp_path / "runs" / "brf-test" / "r1", frozenset({("D1", 2), ("D1", 3)})
+    read.Reader(run, intake, MODEL, "high").ask(1, "krav", [], read.LIST, tender=read.Choice(seen, seen))
+    [kept_cut] = (run / "cuts").iterdir()
+    name = sha(kept_cut.read_bytes())
+    assert cloud.objects == {f"b/{name}": kept_cut.read_bytes()}
+    assert [p for p in cloud.asked[0]["contents"][0]["parts"] if "fileData" in p] == [
+        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{name}"}}]
 
 
 def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, monkeypatch, tmp_path):

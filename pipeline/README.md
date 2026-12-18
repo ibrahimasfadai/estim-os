@@ -14,12 +14,13 @@ From the repository root:
 
 Each command starts a new run in `$ESTIM_DATA/runs/<slug>/<run_id>/` (`--runs` sets another folder). To continue a
 stopped run, or to rerun a finished one, repeat the same command with `--run-id <run_id>`. A step keeps its answer when
-the request it would send now is the one its call record holds. Otherwise the step is asked again, and the record it
-replaces moves to `calls-<time>/`. The model and the thinking level stay the run's, because `--run-id` and `--from`
-refuse other flags. A request carries the answers of the steps it takes, so each step that takes a changed answer is
-asked again too. A finished run with unchanged code makes no model request and writes the
-same `bundle.json`. A record that no step uses any more also moves aside, so the result is built from every record in
-`calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo intake and ask every step again.
+the request it would send now, to the same model, is the one its call record holds. Otherwise the step is asked again,
+and the record it replaces moves to `calls-<time>/`. The model and the thinking level stay the run's, because
+`--run-id` and `--from` refuse other flags, unless a step names its own. A request carries the answers of the steps
+it takes, so each step that takes a changed answer is asked again too. A finished run with unchanged code makes no
+model request and writes the same `bundle.json`. A record that no step uses any more also moves aside, so the result
+is built from every record in `calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo
+intake and ask every step again.
 The old records move to `calls-<time>/`. `deploy/rebuild.py` builds a finished run's result again with this code from
 its intake and records, and asks nothing, also when a step's request differs from its record (README, Deploy).
 
@@ -35,8 +36,8 @@ Three flags work on a stored run:
   not judge the run until it is continued.
 
 `--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices. It writes
-`[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF whole, so
-the flag hides only the amounts of a DOCX or a spreadsheet.
+`[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF, whole or as
+its chosen pages, so the flag hides only the amounts of a DOCX or a spreadsheet.
 
 Gemini is reached through the AI gateway (`ai_gateway/README.md`) at `AI_GATEWAY_URL` with the token `AI_GATEWAY_TOKEN`,
 each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gateway calls Vertex AI in the location
@@ -126,7 +127,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
 3. Read (`read.py`). Every request carries the instructions, the result format `app/src/types/bundle.ts` and the
-   whole tender, in that order and byte for byte the same. The first request writes the list of what the tender asks
+   whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead of the
+   whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then shown
+   with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes whole;
+   one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name its own
+   model and thinking level. No step does either yet. The first request writes the list of what the tender asks
    (`krav`) alone, before any calculation exists: one obligation per entry, each with a quote and a kind from a fixed
    list (`arbete`, `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`,
    `produktdata`, `ritningsnot`). A second request, given the list,
@@ -235,6 +240,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/guides.json` | the guide counts and the posts that rest on them, `{counts: {row id of the counts table: guide}, posts: {post nr: [guide, ...]}}`, each guide the checked line where the tender says the drawing the count was taken from is only a guide (see Check); the app and the scorecard read it. A result built before it shows none |
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
+| `cuts/<doc>-<key>.pdf` | a PDF of the chosen pages of a tender PDF, `key` from the PDF's sha256 and the pages; made once, so a continued run names the same file |
 | `calls/<nn>-<step>.json` | one answer of the model: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |

@@ -108,7 +108,7 @@ def test_the_request_is_made_as_before(tmp_path):
     """The request reads what intake stored: every label of a sheet larger than A3, its legend's too, and no A3 page as
     a drawing."""
     data = read(tmp_path, {"A.pdf": pdf(A1, LEGEND + PLAN, WALLS), "B.pdf": pdf(A3, [(200, 400, 8, "Q5A")], WALLS)})
-    text = tender_parts(data, tmp_path / "run" / "b" / "pages")[0][0]["text"]
+    text = tender_parts(data, tmp_path / "run")[0][0]["text"]
     assert "--- D1 sida 1 (ritning) ---" in text and "RV1: 4 st @ " in text and "RV2: 3 st @ " in text
     assert "--- D2 sida 1 ---" in text and "etikettlista D2" not in text
 
@@ -126,7 +126,7 @@ def test_a_label_printed_over_other_text_is_counted_where_it_stands(tmp_path):
 def test_a_label_printed_over_other_text_is_in_the_request_once_where_it_stands(tmp_path):
     data = read(tmp_path, {"Plan.pdf": pdf(A1, OVER, WALLS)})
     (x, y), = labels(data)["D1"]["1"]["RV4"]
-    text = tender_parts(data, tmp_path / "run" / "b" / "pages")[0][0]["text"]
+    text = tender_parts(data, tmp_path / "run")[0][0]["text"]
     assert [row for row in text.splitlines() if row.startswith("RV4:")] == [f"RV4: 1 st @ {x},{y}"]
     assert abs(x - 100 * 540 / A1[0]) < 0.2
 

@@ -43,7 +43,7 @@ import warnings
 import zipfile
 import zlib
 from collections.abc import Collection
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -430,7 +430,7 @@ def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
     pdf.close()
 
 
-def _draw_missing(pool: ProcessPoolExecutor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> None:
+def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> None:
     """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, drawn by the workers PAGES_PER_TASK
     pages at a time; returns when all are drawn. A picture in b is of the file whose text is kept: intake removes the
     pictures of a PDF before it keeps the text it read again."""

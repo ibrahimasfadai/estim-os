@@ -647,6 +647,30 @@ def test_a_reading_cut_while_its_files_are_read_in_reads_only_the_files_left_whe
     assert not (run / "intake").exists()
 
 
+def test_a_reading_cancelled_while_its_files_are_read_in_leaves_no_process_behind(world):
+    """Cancel ends the reading's process at once, and the workers that read the PDFs' pages are not told: each ends
+    itself once that process is gone. It is cancelled once the second PDF is kept, while a worker reads the third."""
+    api, _, data = world
+    tender = [("A.pdf", pdf(["Arbetet omfattar 14 laddboxar."])), ("B.pdf", pdf(["Kabelstegar monteras."])),
+              ("C.pdf", scans(4))]
+    _, made = api.upload("brf-test", tender)
+    run = data / "runs" / "brf-test" / made["run_id"]
+    until(lambda: (run / "intake" / "D2.json").is_file())
+    found = subprocess.run(["pgrep", "-P", (run / "lock").read_text().strip()], capture_output=True, text=True)
+    workers = [int(pid) for pid in found.stdout.split()]
+    try:
+        assert workers
+        assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/cancel")[0] == 202
+        events = api.ended("brf-test", made["run_id"])["events"]
+        assert [(e["step"], e["event"]) for e in events][-2:] == [("intake", "start"), ("run", "end")]
+        assert events[-1]["outcome"] == "cancelled"
+        until(lambda: not any(alive(pid) for pid in workers))
+    finally:
+        for pid in workers:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+
 def test_a_project_read_twice_without_a_result_is_listed_by_its_latest_reading(world):
     api, _, data = world
     ends = {}

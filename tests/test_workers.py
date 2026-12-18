@@ -3,7 +3,9 @@ after another, with any number of workers. Driven through intake() on an invente
 one worker's share, whose first and fifth page print the same text, and a picture file."""
 import hashlib
 import json
+import os
 import sys
+from concurrent.futures import Executor, Future
 from pathlib import Path
 
 import pytest
@@ -120,3 +122,84 @@ def test_a_cut_intake_continued_reads_no_pdf_again_and_draws_only_the_missing_pi
     assert written(run / "b" / "lines")[run / "b" / "lines" / "D1.json"] == lines[run / "b" / "lines" / "D1.json"]
     assert {p: written(p.parent)[p] for p in pictures} == pictures
     assert made(run) == made(whole)
+
+
+def with_a_page_missing(pdf: bytes) -> bytes:
+    """A PDF of a4_pdf's two pages whose second is a reference to no object: it opens, and that page does not load."""
+    assert pdf.count(b"/Kids [4 0 R 6 0 R]") == 1
+    return pdf.replace(b"/Kids [4 0 R 6 0 R]", b"/Kids [4 0 R 9 0 R]")
+
+
+def test_a_file_that_does_not_open_is_kept_unread_and_a_continued_intake_reads_none_again(tmp_path, monkeypatch):
+    """A PDF whose second page does not load, found so in a worker, and a DOCX and a PDF that do not open, found so in
+    this process, are listed unread with why, and the PDF after the first is read. Cut before any picture is drawn,
+    a continued intake reads none of the four again and writes the same files as one that was not cut."""
+    at = tmp_path / "tender"
+    at.mkdir()
+    (at / "Avbruten.pdf").write_bytes(with_a_page_missing(a4_pdf(PAGES[1:3])))
+    (at / "Beskrivning.pdf").write_bytes(a4_pdf(PAGES[:1]))
+    (at / "Trasig.docx").write_bytes(b"not a docx")
+    (at / "Trasig.pdf").write_bytes(b"not a pdf")
+    whole = tmp_path / "whole" / "brf-test" / "run"
+    intake(at, whole, False)
+    assert [(f["name"], f["kind"], f.get("why")) for f in json.loads((whole / "intake.json").read_text())["files"]] == [
+        ("Avbruten.pdf", "unread", "the file cannot be opened: Failed to load page."),
+        ("Beskrivning.pdf", "pdf", None),
+        ("Trasig.docx", "unread", "the file cannot be opened: File is not a zip file"),
+        ("Trasig.pdf", "unread", "the file cannot be opened: Failed to load document (PDFium: Data format error).")]
+    run = tmp_path / "cut" / "brf-test" / "run"
+    draw, pdf_pages, read_whole, read = intake_module._draw_missing, intake_module.pdf_pages, intake_module._read, []
+
+    def cut(*_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(intake_module, "_draw_missing", cut)
+    with pytest.raises(KeyboardInterrupt):
+        intake(at, run, False)
+    monkeypatch.setattr(intake_module, "_draw_missing", draw)
+    monkeypatch.setattr(intake_module, "pdf_pages", lambda path, pool: read.append(path.name) or pdf_pages(path, pool))
+    monkeypatch.setattr(intake_module, "_read",
+                        lambda reader, path, *more: read.append(path.name) or read_whole(reader, path, *more))
+    intake(at, run, False)
+    assert read == []
+    assert made(run) == made(whole)
+
+
+class Handed(Executor):
+    """A pool that runs nothing and keeps each call it is handed."""
+
+    def __init__(self):
+        self.calls = []
+
+    def submit(self, fn, /, *args, **kwargs):
+        self.calls.append((fn, *args))
+        done = Future()
+        done.set_result(None)
+        return done
+
+
+def test_the_workers_are_handed_each_page_whose_picture_or_thumb_is_missing_once_four_at_a_time(tmp_path):
+    """A page is drawn when the run lacks its picture or its thumb, and not when it holds both. Each is handed to the
+    workers once, in tasks of 4 pages of one PDF."""
+    b = tmp_path / "b"
+    for there in ("pages/D1-2.webp", "thumbs/D1-2.webp", "pages/D1-3.webp", "thumbs/D1-5.webp"):
+        (b / there).parent.mkdir(parents=True, exist_ok=True)
+        (b / there).write_bytes(b"")
+    pool = Handed()
+    intake_module._draw_missing(pool, b, {"D1": (Path("A.pdf"), list(range(1, 11))), "D2": (Path("B.pdf"), [1])})
+    draw = intake_module._pdf_pictures
+    assert pool.calls == [(draw, Path("A.pdf"), "D1", [1, 3, 4, 5], b), (draw, Path("A.pdf"), "D1", [6, 7, 8, 9], b),
+                          (draw, Path("A.pdf"), "D1", [10], b), (draw, Path("B.pdf"), "D2", [1], b)]
+
+
+@pytest.mark.parametrize(("set_to", "count"), [(None, os.cpu_count()), ("3", 3)])
+def test_intake_starts_a_fresh_worker_per_processor_thread_or_as_many_as_it_is_told(monkeypatch, set_to, count):
+    """One worker per processor thread, or as many as ESTIM_INTAKE_WORKERS says for a measurement. Each starts fresh
+    (spawn) on Linux as on macOS: Linux's default copies intake's process, threads' locks and all."""
+    if set_to:
+        monkeypatch.setenv("ESTIM_INTAKE_WORKERS", set_to)
+    else:
+        monkeypatch.delenv("ESTIM_INTAKE_WORKERS", raising=False)
+    pool = intake_module._workers()
+    pool.shutdown()
+    held = vars(pool)    # what the pool was made with, which it keeps under names of its own
+    assert (held["_max_workers"], held["_mp_context"].get_start_method()) == (count, "spawn")

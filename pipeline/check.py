@@ -619,6 +619,7 @@ def build(draft, intake, lines, slug, added_at, labels, overlap):
     covered = coverage(bundle["docs"], lines, cited, dup)
     asked = take(bundle.setdefault("krav", []), posts, bundle.pop("outline", None) or [],
                  bundle.pop("aside", None) or [])
+    bundle.pop("pages", None)     # the pages the frame named for the posts requests
     more = [f for f in intake["files"] if f["kind"] == "image" and f["pages"][0].get("pictures")]
     if more:     # a file that is not read at all is in the file check, files.json
         bundle["unrendered"] = [{"label": "/".join(sorted({f["name"].rsplit(".", 1)[-1].upper() for f in more}))

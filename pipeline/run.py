@@ -186,10 +186,12 @@ def reading(run: Path, integrated: bool = False) -> Iterator[None]:
         lock.flush()
 
         if integrated:
-            from pipeline.operations import restore_publication
-            restore_publication(run)
+            # An interrupted reader from before the marker lock may have moved the old bundle aside.
+            retired, bundle = run / ".retiring", run / "bundle.json"
+            if retired.is_file() and not bundle.exists():
+                retired.replace(bundle)
             # Only a new ID gets permission. The app can withdraw it permanently, even before a pin.
-            if not (run / "run.json").exists() and not (run / "bundle.json").exists():
+            if not (run / "run.json").exists() and not bundle.exists():
                 (run / ".replaceable").touch(mode=0o600)
 
         def clear():
@@ -198,8 +200,6 @@ def reading(run: Path, integrated: bool = False) -> Iterator[None]:
                 preview.clear(run)
 
         def cancel(signum, frame):
-            if integrated:
-                restore_publication(run)
             clear()
             event(run, "run", "end", outcome="cancelled")
             os._exit(128 + signum)

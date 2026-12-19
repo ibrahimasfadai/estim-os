@@ -1,8 +1,8 @@
 """Recorded operations for the development reading. One path for generation, decisions and embeddings."""
+import fcntl
 import hashlib
 import json
 import math
-import threading
 import time
 from collections.abc import Callable
 from contextlib import nullcontext, suppress
@@ -232,42 +232,25 @@ def split_record(run: Path, step: str, marker: dict) -> dict:
         raise Stop("record", f"{step}: invalid split: {error}") from None
 
 
-_publication = threading.Lock()
-_RETIRING = ".retiring"
-
-
-def restore_publication(run: Path) -> None:
-    """A marker in transit still belongs to the unchanged generation. No writer has passed replacement yet."""
-    with suppress(FileNotFoundError):
-        (run / _RETIRING).replace(run / "bundle.json")
-
-
 def replacement(run: Path, *, unpublish: bool = False) -> None:
     """Check before a live request and again immediately before changing a finished generation.
 
     The app removes .replaceable before listing the run as finished. Older runs without this permission
     are protected too.
     """
-    with _publication:
-        bundle = run / "bundle.json"
-        if not bundle.is_file():
-            return
-        marker = run / ".replaceable"
+    bundle = run / "bundle.json"
+    if not bundle.is_file():
+        return
+    marker = run / ".replaceable"
+    with suppress(FileNotFoundError), marker.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # The app may have unlinked the marker while we waited on its open file.
         if marker.is_file():
-            if not unpublish:
-                return
-            # The app can claim the run between the check and the rename. Check again while the
-            # bundle is out of the listing and put it back if the app won.
-            retired = run / _RETIRING
-            try:
-                bundle.replace(retired)
-                if marker.is_file():
-                    retired.unlink()
-                    return
-            finally:
-                restore_publication(run)
-        raise Refused("settings", f"refused: {run.parent.name}/{run.name} is published and may be pinned by the "
-                      f"app. Use --from {run} with a different --run-id, or start a new run")
+            if unpublish:
+                bundle.unlink(missing_ok=True)
+            return
+    raise Refused("settings", f"refused: {run.parent.name}/{run.name} is published and may be pinned by the "
+                  f"app. Use --from {run} with a different --run-id, or start a new run")
 
 
 class Operations:

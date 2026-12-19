@@ -70,16 +70,26 @@ def test_first_pin_cannot_choose_a_copy_retired_during_listing(pilot, monkeypatc
     store = open_store(source)
     assert store.finished("hus") == ["r1"]
     copy = run.main([*args[:-1], "r2", "--from", str(source)])
-    unlink = Path.unlink
+    flock, unlink = fcntl.flock, Path.unlink
 
-    def retire(path, *a, **kw):
-        if path == copy / ".replaceable":
-            operations.replacement(copy, unpublish=True)
+    def retire_first(lock, mode):
+        # The listing saw the copy, but the writer wins the race for it.
+        monkeypatch.setattr(fcntl, "flock", lambda fd, flags: flock(fd, flags | fcntl.LOCK_NB))
+        operations.replacement(copy, unpublish=True)
+        return flock(lock, mode)
+
+    def during_retirement(path, *a, **kw):
+        if path == copy / "bundle.json":
+            # A second listing must wait. A pin here would lose its bundle at the next instruction.
+            with pytest.raises(BlockingIOError):
+                store.pinned("hus")
         return unlink(path, *a, **kw)
 
-    monkeypatch.setattr(Path, "unlink", retire)
+    monkeypatch.setattr(fcntl, "flock", retire_first)
+    monkeypatch.setattr(Path, "unlink", during_retirement)
     assert store.pinned("hus") == "r1"
     assert not (copy / "bundle.json").exists()
+    assert (copy / ".replaceable").is_file()
 
 
 def test_pinned_unchanged_run_and_copy_are_free_and_leave_original_in_place(pilot):
@@ -176,39 +186,26 @@ def test_cancel_new_copy_at_publication_can_resume_without_rebilling_or_disturbi
     assert_rebuilt(dest)
 
 
-@pytest.mark.parametrize("at", ["intent", "rename", "custom", "interrupt"])
-def test_first_pin_at_fresh_intent_keeps_the_entire_previous_generation(pilot, monkeypatch, at):
+def test_first_pin_while_refresh_waits_keeps_the_entire_previous_generation(pilot, monkeypatch):
     args = pilot["args"]
     folder = run.main(args)
+    store = open_store(folder, "app-state")
     original = committed(folder)
     pilot["sent"].clear()
-    mkdir = Path.mkdir
-    replace = Path.replace
-    state = "app-state" if at == "custom" else "state"
+    flock = fcntl.flock
 
-    def pin(path, *a, **kw):
-        mkdir(path, *a, **kw)
-        if at == "intent" and path == folder / run.REFRESH:
-            assert open_store(folder).pinned("hus") == "r1"
+    def pin_first(lock, mode):
+        if (folder / run.REFRESH).exists():
+            # The reader has already opened its permission. The API takes the lock first.
+            monkeypatch.setattr(fcntl, "flock", flock)
+            assert store.pinned("hus") == "r1"
+        return flock(lock, mode)
 
-    def pin_before_rename(path, dest):
-        if at in ("rename", "custom", "interrupt") and path == folder / "bundle.json":
-            assert open_store(folder, state).pinned("hus") == "r1"
-            if at == "interrupt":
-                replace(path, dest)
-                raise KeyboardInterrupt
-        return replace(path, dest)
-
-    monkeypatch.setattr(Path, "mkdir", pin)
-    monkeypatch.setattr(Path, "replace", pin_before_rename)
-    if at == "interrupt":
-        with pytest.raises(KeyboardInterrupt):
-            run.main([*args, "--fresh"])
-        assert open_store(folder).projects()[0]["run_id"] == "r1" and committed(folder) == original
+    monkeypatch.setattr(fcntl, "flock", pin_first)
     with pytest.raises(SystemExit, match="pinned"):
         run.main([*args, "--fresh"])
     assert not pilot["sent"] and committed(folder) == original and not (folder / run.REFRESH).exists()
-    assert open_store(folder, state).projects()[0]["run_id"] == "r1"
+    assert store.projects()[0]["run_id"] == "r1"
 
 
 @pytest.mark.parametrize("mode", ["ordinary", "only", "overflow"])

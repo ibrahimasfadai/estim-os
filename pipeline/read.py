@@ -3,9 +3,10 @@ to fit a whole bundle inside the model's output limit. First the list of what th
 any calculation exists. Then, given the list, the contract terms it lacks, which join it as kind villkor. Then the
 frame (project facts, sections, quantity tables with the figures several sections share, the outline that names every
 post and the entries of the list it takes, and each section's pages) from the whole tender, then the posts of each
-section in parallel, each from its own pages, then the review as two parallel requests (flags; checklist and products)
-and beside them the fields of the tender form, the documents with a summary per page, at most PAGES pages a request, and
-the counts the calculation rests on. Code numbers the entries K1, K2 ... in the order answered.
+section in parallel, each from its own pages, then the closing requests side by side: the review as two requests
+(flags; checklist and products) and the counts the calculation rests on, each given the calculation and no page, and the
+documents with a summary per page and the fields of the tender form on them, whole documents of at most PAGES pages a
+request. Code numbers the entries K1, K2 ... in the order answered.
 
 A request names each file of the tender by the sha256 of its bytes; the AI gateway keeps the files and puts each in
 (ai_gateway/README.md). Each request leaves a record in calls/<nn>-<step>.json with the request as sent. A step is kept
@@ -18,8 +19,9 @@ carries a token, and the same request with that token asks for the next. The rea
 keeps the segments as one answer, their text joined and their tokens summed, and asks no more once they reach the
 step's limit, MAX_OUT unless the step names its own. An answer that ends with a finish reason other than STOP, or is
 not JSON, is kept in calls/<nn>-<step>.incomplete.json and stops the run; one that reached its limit stops it as cut.
-The shared part of the requests (instructions, contract, and the whole tender in all but the posts') comes first and
-is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini 4 models.
+The shared part of the requests (instructions, contract, and the whole tender in the list's, the terms' and the frame's)
+comes first and is byte-identical, so Gemini's implicit cache can serve it; explicit caches are not offered for Gemini 4
+models.
 """
 import hashlib
 import io
@@ -50,13 +52,22 @@ ANSWER_WAIT = 1860  # seconds a request waits for its answer: longer than the 18
 WAITING = 4 * 3600  # seconds a request waits in all while the AI gateway says requests under way hold the room: 15
                     # section requests side by side of at most 15 minutes each, ahead of it one at a time
 PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run takes 32 MiB a request
-# Pages summarised by one request. In the frame, the summaries of 400 pages were 62 % of an answer that reached the
-# output limit; a request of 100 pages used at most 27 %.
-PAGES = 100
+# Pages one docs request carries at most: a document of no more goes whole, a longer one is cut every PAGES pages. In
+# the frame, the summaries of 400 pages were 62 % of an answer that reached the output limit; a request of 100 pages
+# used at most 27 %.
+PAGES = 50
 FORMAT = "\nKONTRAKT (TypeScript)\n"   # in every request, the result format follows this line
 
-TASK = """Du är en erfaren svensk elkalkylator. Nedan finns ett helt förfrågningsunderlag så som det kom in:
-varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.
+# What the shared instructions say a request holds: the whole tender. A request that carries less says instead what it
+# holds, SOME or CALCULATED.
+WHOLE = ("Nedan finns ett helt förfrågningsunderlag så som det kom in:\n"
+         "varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.")
+SOME = ("Nedan finns sidor ur ett förfrågningsunderlag så som det kom in:\n"
+        "varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.")
+CALCULATED = ("Nedan finns kalkylen som har byggts ur ett förfrågningsunderlag (KALKYL), men ingen sida ur "
+              "underlaget.\nEtt citat i en ref måste därför vara ett som redan står i kalkylen, kopierat exakt med "
+              "samma d och p.")
+TASK = "Du är en erfaren svensk elkalkylator. " + WHOLE + """
 Ta fram kalkylunderlaget för elentreprenören. Svara med ett enda JSON-objekt enligt TypeScript-kontraktet
 (ProjectBundle) längre ned. All text på svenska.
 
@@ -174,28 +185,45 @@ POSTS = (("posts",),
          "samma nr, name och krav, och låt varje post täcka det som raderna den tar kräver. Lägg inte till och ta inte "
          "bort poster; övriga sektioner skrivs parallellt av andra efter samma outline. Ge varje post en mängd (q) och "
          "en tid per enhet (t). En uppgift som står i tabellen shared i RAM tar du som tabellen anger den.")
-# Frame and posts ask a faster model for a shorter answer: on one try of the old requests at low thinking,
-# gemini-4-hydrogen answered 2 to 4 times faster than gemini-4-neon, and the stored frame of a 402-page tender wrote
-# 49,928 tokens with its thinking (#198). The other steps ask the run's model.
+# Frame, posts and the closing steps ask a faster model for a shorter answer: on one try of the old requests at low
+# thinking, gemini-4-hydrogen answered 2 to 4 times faster than gemini-4-neon, and the stored frame of a 402-page tender
+# wrote 49,928 tokens with its thinking (#198). The list and the terms ask the run's model.
 CALCULATION = {"model": "gemini-4-hydrogen", "thinking": "high", "max_out": 65536}
-# The tender form gets a request of its own, given the tender alone: the requirement list holds what the tender puts on
-# the electrical contractor, and a form's fields (a price, a name, a signature) are not obligations. Code checks the
-# quote of each field's label and of each answer, and fills a field only with an answer whose quote checked.
-FORM = (("form",),
-        "Svara nu ENDAST med {\"form\": [...]}: fälten i anbudsformuläret. Ett anbudsformulär är en blankett i "
+# The counts ask at medium thinking. On the tender of 402 pages they were the one closing request over 3 minutes: one
+# try at high took 201.7 s and wrote 44,814 tokens, one at medium 131.5 s and 25,576, with 73 counts against 79 and no
+# quote dropped (#199).
+COUNTING = {**CALCULATION, "thinking": "medium"}
+# The documents with a summary per page, and the fields of the tender form on those pages, given those pages alone:
+# asked in the frame, the summaries grew with the tender's pages until the frame's answer reached the output limit. A
+# docs request ends with DOCS and then FORM.
+DOCS = (("docs", "form"),
+        "Svara nu ENDAST med {{\"docs\": [...], \"form\": [...]}} för dessa sidor: {pages}. Ett objekt per dokument "
+        "som har sidor här, med id, name, short, group, type och relevant enligt Doc i kontraktet, sheet för en "
+        "ritning, och pages som [{{\"p\": sidnummer, \"summary\": vad sidan innehåller}}] med en rad för varje sida "
+        "som listas här och inga andra. Övriga sidor sammanfattas parallellt av andra.\n")
+# The tender form is not in the list: the list holds what the tender puts on the electrical contractor, and a form's
+# fields (a price, a name, a signature) are not obligations. Code checks the quote of each field's label and of each
+# answer, and fills a field only with an answer whose quote checked. On a table each cell to fill in is a field, as an
+# estimator prices each area (the user, #199): asked for "en ruta eller rad", three asks gave a price table of 17 rows
+# with up to 7 areas a row 17, 12 and 24 fields. check keeps a cell's first checked quote, its row's, as its source.
+FORM = ("form är fälten i anbudsformuläret som står på dessa sidor. Ett anbudsformulär är en blankett i "
         "underlaget som anbudsgivaren ska fylla i och lämna med anbudet, till exempel ett anbudsformulär, en "
-        "prisbilaga eller en à-prislista med tomma rutor. Har underlaget ingen sådan blankett, svara {\"form\": []}. "
-        "Ett fält är en ruta eller rad där anbudsgivaren ska skriva något: ett belopp, ett antal, en uppgift, ett Ja "
-        "eller en underskrift. Står flera ledtexter i samma ruta, till exempel namn, adress och telefon, är varje "
-        "ledtext ett eget fält. Ta med varje fält i blanketten i den ordning det står, också fält för andra yrken än "
-        "el. Text som bara förklarar eller ställer ett villkor, utan en ruta att fylla i, är inget fält.\n"
+        "prisbilaga eller en à-prislista med tomma rutor. Har dessa sidor ingen sådan blankett, är form []. "
+        "Ett fält är en ruta eller linje där anbudsgivaren ska skriva något: ett belopp, ett antal, en uppgift, ett "
+        "Ja eller en underskrift. I en tabell är varje ruta som anbudsgivaren ska fylla i ett eget fält: en rad med "
+        "flera sådana rutor är ett fält per ruta, inte ett fält. Står flera ledtexter i samma ruta, till exempel "
+        "namn, adress och telefon, är varje ledtext ett eget fält. Ta med varje fält i blanketten i den ordning det "
+        "står, också fält för andra yrken än el. Text som bara förklarar eller ställer ett villkor, utan en ruta att "
+        "fylla i, är inget fält.\n"
         "Varje fält är {\"section\": rubriken i blanketten som fältet står under, \"label\": fältets ledtext som "
         "den står, \"kind\": slag, \"unit\": enheten som blanketten skriver vid fältet (till exempel kr, kr/tim, %) "
         "eller \"\", \"refs\": [{\"d\": dokument-id, \"p\": sida, \"q\": fältets ledtext kopierad exakt ur den "
         "sidans text}], \"answer\": null eller {\"value\": svaret, \"refs\": [{\"d\": dokument-id, \"p\": sida, "
-        "\"q\": ordagrant citat där underlaget anger svaret}]}}. Står samma ledtext flera gånger på sidan, citera "
-        "också raden närmast före, så att citatet bara står en gång på sidan, och kopiera då varje tecken mellan "
-        "raderna, också | mellan rutorna. kind är ett av:\n"
+        "\"q\": ordagrant citat där underlaget anger svaret}]}}. En ruta på en tabellrad med flera rutor att fylla "
+        "i har label \"radens ledtext – kolumnens ledtext\", var och en som den står, och i refs två citat, först "
+        "radens ledtext och sedan kolumnens, kopierade exakt ur den sidans text. Står samma ledtext flera gånger på "
+        "sidan, citera också raden närmast före, så att citatet bara står en gång på sidan, och kopiera då varje "
+        "tecken mellan raderna, också | mellan rutorna. kind är ett av:\n"
         "price: ett belopp eller ett pris i kronor.\n"
         "pct: en procentsats.\n"
         "number: ett antal, till exempel veckor.\n"
@@ -203,13 +231,6 @@ FORM = (("form",),
         "answer sätts bara när underlaget självt anger det som ska stå i fältet, med ett citat där det står. Ett "
         "pris, en procentsats, anbudsgivarens egna uppgifter, ett intygande och en underskrift fyller anbudsgivaren "
         "i själv: då är answer null.")
-# The documents and a summary per page, given the tender alone, at most PAGES pages a request: asked in the frame, the
-# summaries grew with the tender's pages until the frame's answer reached the output limit.
-DOCS = (("docs",),
-        "Svara nu ENDAST med {{\"docs\": [...]}} för dessa sidor: {pages}. Ett objekt per dokument som har sidor här, "
-        "med id, name, short, group, type och relevant enligt Doc i kontraktet, sheet för en ritning, och pages som "
-        "[{{\"p\": sidnummer, \"summary\": vad sidan innehåller}}] med en rad för varje sida som listas här och inga "
-        "andra. Övriga sidor sammanfattas parallellt av andra.")
 REVIEW = {"review-a": (("flags",),
                        "Ramen och alla poster finns nedan (KALKYL). Svara nu ENDAST med nyckeln: flags. Hänvisa till "
                        "posterna med deras nr. Checklista och inköpslista skrivs parallellt av en annan."),
@@ -577,13 +598,14 @@ class Reader:
 
     def ask(self, nn: int, step: str, extra: list, spec, takes: tuple = (), section: str | None = None,
             tender: Choice | None = None, model: str | None = None, thinking: str | None = None,
-            max_out: int = MAX_OUT) -> dict:
-        """The answer of step, whose request carries the part of the tender that tender chooses, by default all of it,
-        and ends with extra, the parts that carry the answers of the steps in takes, and the closing instruction of
-        spec. It asks model at thinking, by default the run's, for an answer of at most max_out tokens. A step that is
-        asked tells its events the name of its section, if it has one, and its end the length of each list in its
-        answer."""
+            max_out: int = MAX_OUT, head: list[dict] | None = None) -> dict:
+        """The answer of step, whose request starts with head, by default the shared instructions and the result
+        format, carries the part of the tender that tender chooses, by default all of it, and ends with extra, the parts
+        that carry the answers of the steps in takes, and the closing instruction of spec. It asks model at thinking, by
+        default the run's, for an answer of at most max_out tokens. A step that is asked tells its events the name of
+        its section, if it has one, and its end the length of each list in its answer."""
         keys, label = spec
+        head = self.head if head is None else head
         old = self.found.get(step)
         record = load(old) if old else None
         if self.stored and record is None:
@@ -591,14 +613,17 @@ class Reader:
         if self.stored or self.only not in (None, step):
             if record is None:
                 raise Stop("only", f"--only {self.only}: step {step} before it has no record to give its answer")
+            assert old
+            with self.lock:
+                self.used.add(old)
             return self._keys(json.loads(record["answer"]), keys)
         model, thinking = model or self.model, thinking or self.thinking
         gen = {"responseMimeType": "application/json", "maxOutputTokens": max_out,
                "thinkingConfig": {"thinkingLevel": thinking}}
         tail = [*extra, {"text": label}]
-        request = {"contents": [{"role": "user", "parts": self.head + self.chosen(tender) + tail}],
+        request = {"contents": [{"role": "user", "parts": head + self.chosen(tender) + tail}],
                    "generationConfig": gen}
-        differs = self.differs(record, request, model, len(extra))
+        differs = self.differs(record, request, model, head, len(extra))
         if self.plan:
             with self.lock:
                 after = next((s for s in takes if s in self.changing), None)
@@ -633,11 +658,11 @@ class Reader:
             self.files.update(named)
         return parts
 
-    def differs(self, record: dict | None, request: dict, model: str, extra: int) -> str:
+    def differs(self, record: dict | None, request: dict, model: str, head: list, extra: int) -> str:
         """Whether request, to model, differs from the one record holds: the model, or the first part that differs,
-        in words, or "" when nothing does. A request is read as the instructions, the part of the tender it carries,
-        the extra parts that carry the answers of the steps before it, and the closing instruction; the stored one is
-        read so too, with as many extra parts."""
+        in words, or "" when nothing does. A request is read as its head, the part of the tender it carries, the extra
+        parts that carry the answers of the steps before it, and the closing instruction; the stored one is read so
+        too, with as many parts of head and extra parts."""
         if record is None:
             return "no record"
         if record["model"] != model:
@@ -645,7 +670,7 @@ class Reader:
         old, new = record["request"]["contents"][0]["parts"], request["contents"][0]["parts"]
         if old == new:
             return "" if record["request"] == request else "the output settings (thinking level, output limit)"
-        h = len(self.head)
+        h = len(head)
 
         def split(parts: list) -> list[list]:
             end = len(parts) - 1
@@ -654,7 +679,7 @@ class Reader:
         k, a, b = next((k, a, b) for k, (a, b) in enumerate(zip(split(old), split(new), strict=True)) if a != b)
         i = first_difference(a, b)
         named = b if i < len(b) else a     # the part as it is now, or as stored when the request no longer carries it
-        part = ("the instructions and the result format" if k == 0 else
+        part = (("the instructions and the result format" if head is self.head else "the instructions") if k == 0 else
                 "the tender text" if k == 1 and i == 0 else
                 f"the tender part {named[i - 1]['text']}" if k == 1 and "inline_data" in named[i] else
                 f"the tender part {named[i]['text']}" if k == 1 else
@@ -733,18 +758,6 @@ class Reader:
         return {k: answer[k] for k in keys if isinstance(answer, dict) and k in answer}
 
 
-def pieces(pages: list) -> list[str]:
-    """Every page of the tender once, at most PAGES a piece, each piece as the text that names its pages."""
-    out = []
-    for i in range(0, len(pages), PAGES):
-        named = []
-        for d, run in groupby(pages[i:i + PAGES], key=lambda dp: dp[0]):
-            ps = [p for _, p in run]
-            named.append(f"{d} sida {ps[0]}" + (f"–{ps[-1]}" if len(ps) > 1 else ""))
-        out.append(", ".join(named))
-    return out
-
-
 def listed(krav: list[dict]) -> list[dict]:
     """The list numbered K1, K2 ... in the order answered, as a request part."""
     for n, k in enumerate(krav, 1):
@@ -804,27 +817,61 @@ def calculation(reader: Reader, krav: list[dict]) -> tuple[dict, list[str]]:
     return {"krav": krav, **frame, "posts": written}, steps
 
 
+def piles(pages: list[Page]) -> list[list[Page]]:
+    """Every page of the tender once, in intake's order, in piles of at most PAGES pages: each document whole, and one
+    longer than PAGES cut every PAGES pages, each part of it as a document of its own."""
+    out: list[list[Page]] = []
+    for _, run in groupby(pages, key=lambda dp: dp[0]):
+        doc = list(run)
+        for part in (doc[i:i + PAGES] for i in range(0, len(doc), PAGES)):
+            if not out or len(out[-1]) + len(part) > PAGES:
+                out.append([])
+            out[-1] += part
+    return out
+
+
+def closing(reader: Reader, draft: dict, steps: list[str]) -> dict:
+    """The draft with the answers of the closing requests, asked side by side once the posts, steps, are written: the
+    flags, the checklist and the products, and the counts, each given the calculation and no part of the tender; and
+    for each pile of pages the documents with their page summaries and the fields of the tender form on those pages,
+    given the text and the PDFs of those pages alone. The form's fields are joined in the order of the piles, which is
+    the tender's."""
+    contract = FORMAT + CONTRACT.read_text()
+    calculated = [{"text": TASK.replace(WHOLE, CALCULATED) + contract}]
+    some = [{"text": TASK.replace(WHOLE, SOME) + contract}]
+    kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
+    judges = [*((step, spec, CALCULATION) for step, spec in REVIEW.items()), ("antal", TALLY, COUNTING)]
+    piled = piles(reader.pages)
+    n = 4 + len(steps)
+
+    def judge(i: int) -> dict:
+        step, spec, settings = judges[i]
+        return reader.ask(n + i, step, kalkyl, spec, ("krav", "villkor", "frame", *steps),
+                          tender=Choice(frozenset(), frozenset()), head=calculated, **settings)
+
+    def summarise(i: int) -> dict:
+        pile = piled[i]
+        pages = ", ".join(f"{d} sida {spans([p for _, p in run])}" for d, run in groupby(pile, key=lambda dp: dp[0]))
+        return reader.ask(n + len(judges) + i, f"docs-{i + 1}", [], (DOCS[0], DOCS[1].format(pages=pages) + FORM),
+                          tender=Choice(frozenset(pile), frozenset(pile)), head=some, **CALCULATION)
+
+    out = {**draft, "docs": [], "form": []}
+    with ThreadPoolExecutor(len(judges) + len(piled)) as pool:
+        jobs = [pool.submit(judge, i) for i in range(len(judges))] + [pool.submit(summarise, i)
+                                                                      for i in range(len(piled))]
+        for job in jobs:
+            got = job.result()
+            out["docs"] += got.pop("docs", None) or []
+            out["form"] += got.pop("form", None) or []
+            out.update(got)
+    return out
+
+
 def read(reader: Reader) -> dict:
-    """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section,
-    review, the tender form's fields, the documents with their page summaries, and the counts the calculation rests
-    on."""
+    """The model's draft: the list, the contract terms it lacks, the frame built from both, posts per section, review,
+    the counts the calculation rests on, and the documents with their page summaries and the tender form's fields."""
     # Each ask names, last, the steps whose answers its request carries.
     krav = [k for k in reader.ask(1, "krav", [], LIST).get("krav") or [] if isinstance(k, dict)]
     krav += [k for k in reader.ask(2, "villkor", listed(krav), TERMS, ("krav",)).get("villkor") or []
              if isinstance(k, dict)]
-    draft, steps = calculation(reader, krav)
-    kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]
-    last = [(step, kalkyl, spec, ("krav", "villkor", "frame", *steps)) for step, spec in REVIEW.items()]
-    last += [("form", [], FORM, ())]
-    last += [(f"docs-{i}", [], (DOCS[0], DOCS[1].format(pages=piece)), ())
-             for i, piece in enumerate(pieces(reader.pages), 1)]
-    last += [("antal", kalkyl, TALLY, ("krav", "villkor", "frame", *steps))]
-    n = 4 + len(steps)
-    draft["docs"] = []
-    with ThreadPoolExecutor(len(last)) as pool:
-        jobs = [pool.submit(reader.ask, n + i, *job) for i, job in enumerate(last)]
-        for j in jobs:
-            got = j.result()
-            draft["docs"] += got.pop("docs", None) or []
-            draft.update(got)
-    return draft
+    return closing(reader, *calculation(reader, krav))

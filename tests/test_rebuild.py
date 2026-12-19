@@ -242,10 +242,10 @@ def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
     half_before = files(half)
     shutil.copytree(ROOT / "app" / "e2e-live" / "runs" / "kv-asken", runs / "kv-asken")
     missing, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
-    (missing / "calls" / "09-antal.json").rename(tmp_path / "antal.json")
+    (missing / "calls" / "07-antal.json").rename(tmp_path / "antal.json")
     told = json.loads((missing / "report.json").read_bytes())
-    save(missing / "report.json", {**told, "calls": {k: v for k, v in told["calls"].items() if k != "09-antal.json"}})
-    (moved / "calls" / "09-antal.json").rename(tmp_path / "antal-2.json")
+    save(missing / "report.json", {**told, "calls": {k: v for k, v in told["calls"].items() if k != "07-antal.json"}})
+    (moved / "calls" / "07-antal.json").rename(tmp_path / "antal-2.json")
     folders = (runs / "kv-asken" / "20260101-120000", missing, moved)
     before = [files(p) for p in folders]
     assert rebuilt(made) == ["same", "unbuilt", "unbuilt", "unbuilt"]
@@ -257,6 +257,24 @@ def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
     assert "brf-test/20990101-000002: cannot be built: Stop: the records in calls/ are not the ones its result was " \
         "built from" in said.err
     assert "kv-asken/20260101-120000: cannot be built: FileNotFoundError" in said.err
+
+
+def test_a_result_with_the_record_of_a_step_this_code_does_not_ask_stays_as_it_is(made, capsys):
+    """A result read while the tender form had a request of its own holds that step's record, form, and a docs-1 whose
+    answer has no form. Built from the stored answers alone it would lose its form, so a result with a record that no
+    step of this code asks for stays as it is, and the rebuild names that step."""
+    r = made["run"]
+    record = json.loads(next((r / "calls").glob("*-docs-1.json")).read_bytes())
+    field = {"section": "Anbud", "label": "Anbudssumma", "kind": "price", "unit": "kr", "answer": None,
+             "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}]}
+    save(r / "calls" / "09-form.json", {**record, "step": "form", "answer": json.dumps({"form": [field]})})
+    save(r / "report.json", {**json.loads((r / "report.json").read_bytes()), "calls": read.records(r)})
+    before = files(r)
+    assert rebuilt(made) == ["unbuilt"]
+    assert files(r) == {**before, "lock": b""}
+    said = capsys.readouterr()
+    assert said.out == COUNTS.format(0, 0, 1, 0, 0, 0)
+    assert f"brf-test/{r.name}: cannot be built: Stop: the records of form answer no step this code asks" in said.err
 
 
 @pytest.mark.parametrize("at", ["bundle.json", "b/overlaps.json"], ids=["a-replaced-file", "a-new-file"])

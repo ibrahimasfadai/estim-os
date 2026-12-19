@@ -233,12 +233,16 @@ def rebuild(run: Path) -> dict[str, bytes]:
     """The result of a finished run as this code builds it from the run's intake and the answers its records hold,
     each file by its path in the run, report.json and then bundle.json last. It asks nothing, also when a step's
     request differs from its record, and writes nothing. Raises Stop when the records now in calls/ are not the ones
-    the stored result was built from, or a step has none, and Refused when a PDF is no longer where intake.json says."""
+    the stored result was built from, a step has none, or one is of a step this code does not ask, as the form's of a
+    reading made when the form had a request of its own; and Refused when a PDF is no longer where intake.json says."""
     meta, data = load(run / "run.json"), load(run / "intake.json")
     if load(run / "report.json").get("calls") != records(run):
         raise Stop("record", "the records in calls/ are not the ones its result was built from")
     reader = Reader(run, data, meta["settings"]["model"], meta["settings"]["thinking"], stored=True)
-    files, checked = result(run, data, read(reader), meta["created"])
+    draft = read(reader)
+    if unused := [step_of(name) for name in records(run) if run / "calls" / name not in reader.used]:
+        raise Stop("record", f"the records of {', '.join(unused)} answer no step this code asks")
+    files, checked = result(run, data, draft, meta["created"])
     bundle = files.pop("bundle.json")
     files |= {"report.json": report(run, meta, checked), "bundle.json": bundle}
     return {path: dump(value) for path, value in files.items()}

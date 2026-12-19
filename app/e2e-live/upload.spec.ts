@@ -121,10 +121,11 @@ test('the wait screen says what each step found as the record grows, and how lon
   await page.screenshot({ path: test.info().outputPath('sections-1440.png'), animations: 'disabled' })
 
   const flag = { id: 'F1', kind: 'saknas', title: 'Ritning över garaget saknas', desc: 'Planen är i DWG.', refs: [], posts: [] }
-  await standin({ hold: ['antal'], answer: { ...answer, 'review-a': { flags: [flag] }, form: { form: [] } } })
-  await expect(now(page)).toHaveText('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt', { timeout: 20_000 })
+  const field = { section: 'Anbud', label: 'Anbudssumma', kind: 'price', unit: 'kr', refs: [], answer: null }
+  await standin({ hold: ['antal'], answer: { ...answer, 'review-a': { flags: [flag] }, 'docs-1': { docs: [{ id: 'D1', name: 'Beskrivning', pages: [] }], form: [field] } } })
+  await expect(now(page)).toHaveText('Granskar kalkylen och läser resten av underlaget, 4 delar samtidigt', { timeout: 20_000 })
   await expect(record).toContainText('Skrev 3 poster i 2 avsnitt samtidigt')
-  for (const text of ['Skrev 1 notering om saknade handlingar och motsägelser', 'Hittade inget anbudsformulär']) await expect(side.filter({ hasText: text })).toHaveAttribute('data-state', 'done')
+  for (const text of ['Skrev 1 notering om saknade handlingar och motsägelser', 'Sammanfattade sidorna i 1 handling och läste 1 fält i anbudsformuläret']) await expect(side.filter({ hasText: text })).toHaveAttribute('data-state', 'done')
   await expect(side.filter({ hasText: 'Räknar antalen kalkylen vilar på' })).toHaveAttribute('data-state', 'active')
   await expect(clock).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })

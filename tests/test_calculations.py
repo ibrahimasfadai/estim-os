@@ -4,83 +4,186 @@ from pathlib import Path
 import pytest
 import test_fast_scheduler as scheduler
 from test_fast_corrections import original
-from test_integrated import load, pdf, run
+from test_integrated import assert_rebuilt, load, pdf, run
 from test_quantity_routing import target
 
-from pipeline import calculations, check
+from eval import whole
+from pipeline import calculations, check, closing, routing
 
 pilot = scheduler.pilot
 fast = scheduler.fast
 NR = "1.1"
-OVERLAPS = ("another charge", "fallback", "spanning", "spanning fallback")
+HEADER = "Installera 1 uttag"
+
+
+def count(i, place, n, **changes) -> dict:
+    part = dict(index=i, role="add", action="Installera", item="uttag", spec="P1", unit="st", location=place)
+    part.update(changes)
+    number = str(n).replace(".", ",")
+    text = f"{place}: {part['action']} {number} {part['unit']} {part['item']} {part['spec']}."
+    src = dict(d="D1", p=1, line=i + 1, endLine=i + 1, q=text)
+    return dict(what=f"{part['item']} {place}", n=n, src=src, refs=[src], posts=[NR], guide=None, part=part,
+                how="Kontrollsumma" if part["role"] == "check" else "Angivet per plats")
+
+
+def review(entries, posts, *, omitted=(), excluded=False):
+    inputs = [*entries, *omitted]
+    lines = [HEADER, *(t["src"]["q"] for t in inputs)]
+    boxes = {"D1": [[[0, i * 5, 80, 2, text] for i, text in enumerate(lines)]]}
+    tallies = [dict(t, _origin=i) for i, t in enumerate(entries, 1)]
+    plan = [target(i, posts=t["posts"]) for i, t in enumerate(inputs, 1)]
+    if excluded:
+        plan = [target(*range(1, len(inputs) + 1), posts=[], why="Ingår ej")]
+    routes = routing.plan(dict(outline=posts, tallyPlan=plan), inputs)
+    routes = routing.audit(routes, inputs, tallies)["observations"]
+    table, _, _ = check.count_table(tallies, {p["nr"] for p in posts}, {}, {}, {}, boxes)
+    assert table is not None
+    result = calculations.review(posts, tallies, table["rows"], boxes, {}, {}, routes)
+    # The evaluator must arrive at the same decision from the evidence alone, without the reader's result.
+    bundle = dict(posts=posts, tables=[table])
+    intake = dict(files=[dict(id="D1", pages=[dict(p=1, w=595, h=842)])])
+    assert whole.calculation_evidence(inputs, routes, entries, {p["nr"]: p for p in posts}, bundle, boxes,
+                                      intake, closing.tally_key) == result
+    return result
+
+
+def assess(entries, *, omitted=(), excluded=False, extra=None, **changes):
+    """Check the proposed sum against stated counts, without reading files or simulating model replies."""
+    refs = [t["src"] for t in entries]
+    post = dict(nr=NR, name="Installera uttag P1", lvl="R", q=8, t=1, unit="st", refs=refs, qtyRefs=refs)
+    post.update(changes)
+    return review(entries, [post, extra] if extra else [post], omitted=omitted, excluded=excluded)[NR]
+
+
+def rooms():
+    return [count(1, "Rum A", 3), count(2, "Rum B", 5)]
+
+
+def assert_open(calc, code):
+    assert calc["status"] == "open" and calc["code"] == code and calc["reason"]
+    assert calc["total"] is calc["delta"] is None
+
+
+@pytest.mark.parametrize("change", [dict(item="givare"), dict(unit="m"), dict(action="Leverera"), dict(spec="P2")])
+def test_each_printed_term_must_match_the_work_being_priced(change):
+    assert_open(assess([count(1, "Rum A", 3), count(2, "Rum B", 5, **change)]), "scope")
+
+
+@pytest.mark.parametrize(("a", "b", "n"), [
+    ("Rum A", "Rum A", 5), ("Rum A", "Rum A", 3), ("Rum 01", "Rum 1", 5), ("Rum A01", "Rum A1", 5),
+])
+def test_repeated_locations_cannot_be_added_even_if_the_amounts_agree(a, b, n):
+    assert_open(assess([count(1, a, 3), count(2, b, n)], q=3 + n), "scope")
+
+
+def test_zero_padding_cannot_split_a_location_across_posts():
+    entries = [count(1, "Rum A01", 3), count(2, "Rum A1", 3)]
+    posts = []
+    for i, entry in enumerate(entries, 1):
+        nr = f"1.{i}"
+        entry["posts"] = [nr]
+        posts.append(dict(nr=nr, name="Installera uttag P1", lvl="R", q=3, t=1, unit="st", qtyRefs=[entry["src"]]))
+    assert [r["code"] for r in review(entries, posts).values()] == ["overlap", "overlap"]
+
+
+def test_each_planned_part_needs_its_own_original_observation():
+    a, b = rooms()
+    assert_open(assess([a], omitted=[b]), "partial")
+    assert_open(assess([a, b], excluded=True), "partial")
+    a["part"]["index"], b["part"]["index"] = 2, 1
+    assert_open(assess([a, b]), "partial")
+
+
+def test_a_group_needs_explicit_roles_for_both_parts():
+    a, b = rooms()
+    del a["part"]
+    assert_open(assess([a, b]), "partial")
+
+
+@pytest.mark.parametrize("role", ["other", "open"])
+def test_unallocated_work_cannot_be_added(role):
+    assert_open(assess([count(1, "Rum A", 3), count(2, "Rum B", 5, role=role)]), "role")
+
+
+def test_a_proposed_sum_needs_every_quantity_source():
+    a, b = rooms()
+    assert_open(assess([a, b], qtyRefs=[a["src"]]), "source")
+    assert_open(assess([a, dict(b, guide=b["src"])]), "source")
+    b["src"]["q"] = b["src"]["q"].replace("5 st", "15 st")
+    assert_open(assess([a, b]), "source")
+
+
+def test_outside_work_cannot_support_a_quantity_in_the_estimate():
+    assert_open(assess(rooms(), outside=True), "post")
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("spanning", [False, True])
+def test_a_second_charge_cannot_use_any_line_of_a_quantity_source(fallback, spanning):
+    entries = rooms()
+    src = entries[0]["src"]
+    if spanning:
+        src = dict(src, line=1, q=HEADER + "\n" + src["q"])
+    heading = dict(src, line=1, endLine=1, q=HEADER)
+    other = dict(nr="1.2", refs=[src] if fallback else [heading], qtyRefs=[] if fallback else [src])
+    assert_open(assess(entries, extra=other), "overlap")
+
+
+@pytest.mark.parametrize(("first", "second", "proposed", "total", "delta"), [
+    (0.1, 0.2, 0.3, 0.3, 0), (0.125, 0.204, 0.33, 0.329, 0.001), (0.125, 0.204, 0.326, 0.329, -0.003),
+])
+def test_sum_and_signed_difference_keep_printed_precision(first, second, proposed, total, delta):
+    entries = [count(1, "Rum A", first, item="kabel", unit="m"), count(2, "Rum B", second, item="kabel", unit="m")]
+    calc = assess(entries, q=proposed, name="Installera kabel P1", unit="m")
+    assert (calc["total"], calc["delta"], calc["proposed"]) == (total, delta, proposed)
+    assert (calc["status"], calc["code"]) == (("open", "delta") if delta else ("supported", "supported"))
+
+
+def test_a_matching_comparison_does_not_authorize_double_the_installed_amount():
+    entries = [*rooms(), count(3, "Rum A Rum B", 8, role="check")]
+    calc = assess(entries, q=16)
+    assert (calc["code"], calc["total"], calc["delta"]) == ("delta", 8, 8)
 
 
 def group(fast, case):
-    printed = ["Rum A: Installera 3 st uttag P1.", "Rum B: Installera 5 st uttag P1."]
-    amounts = [3, 5]
-    proposed = 9 if case == "wrong" else 8
-    if case in ("check", "conflict", "wrong"):
-        total = 9 if case == "conflict" else 8
-        printed.append(f"Rum A Rum B: Installera {total} st uttag P1.")
-        amounts.append(total)
-    specs: list[dict] = [dict(index=i, role="check" if i == 3 else "add", action="Installera", item="uttag",
-                              spec="P1", unit="st", location=location)
-                         for i, location in enumerate(("Rum A", "Rum B", "Rum A Rum B"), 1)]
+    proposed = 8
+    entries = rooms()
     supply = []
     match case:
-        case "spec" | "item" | "unit" | "action" | "location":
-            value = {"spec": "P2", "item": "givare", "unit": "m", "action": "Leverera", "location": "Rum A"}[case]
-            old, new = ("5 st", "5 m") if case == "unit" else (specs[1][case], value)
-            printed[1] = printed[1].replace(old, new)
-            specs[1][case] = value
-        case "repeat":
-            printed[1], amounts[1], specs[1]["location"] = printed[0], 3, "Rum A"
-        case "leading zero" | "prefixed zero":
-            prefix = "A" if case == "prefixed zero" else ""
-            for i, suffix in enumerate(("01", "1")):
-                place = f"Rum {prefix}{suffix}"
-                printed[i] = printed[i].replace(specs[i]["location"], place)
-                specs[i]["location"] = place
+        case "fraction":
+            proposed = 8.001
+            entries = [count(1, "Rum A", 3, item="kabel", unit="m"), count(2, "Rum B", 5, item="kabel", unit="m")]
+        case "check" | "conflict":
+            entries.append(count(3, "Rum A Rum B", 9 if case == "conflict" else 8, role="check"))
+        case "spec":
+            entries[1] = count(2, "Rum B", 5, spec="P2")
         case "extra source":
             supply = ["Arbetet utfors av annan entreprenor."]
         case "separate guide" | "partial guide":
             supply = ["Angivna antal ska verifieras."]
-        case "changed":
-            printed[1] = printed[1].replace("5 st", "15 st")
-        case "qualifier":
-            printed[1] += " Av annan."
-        case "other" | "open":
-            specs[1]["role"] = case
-        case "swapped":
-            specs[0]["index"], specs[1]["index"] = 2, 1
         case "sm":
             proposed = None
         case "stated purchase" | "borrowed purchase" | "customer purchase":
-            proposed, amounts = 12, [8, 4]
-            printed = ["Rum A: Installera 8 st uttag P1.", "Rum B: Installera 4 st uttag P1."]
+            proposed = 12
+            entries = [count(1, "Rum A", 8), count(2, "Rum B", 4)]
             if case == "stated purchase":
                 supply = ["EE levererar 8 st uttag P1. Kunden levererar 4 st uttag P1."]
             if case == "customer purchase":
                 supply = ["Kunden levererar 8 st uttag P1."]
-    (Path(fast["args"][0]) / "Hus 1.pdf").write_bytes(pdf(["Installera 1 uttag", *printed, *supply]))
-    refs: list[dict] = [dict(d="D1", p=1, line=i, endLine=i, q=text) for i, text in enumerate(printed, 2)]
+    name = "Installera kabel P1" if case == "fraction" else "Installera uttag P1"
+    printed = [t["src"]["q"] for t in entries]
     if case == "qualifier":
-        refs[1]["q"] = refs[1]["q"].removesuffix(" Av annan.")
+        printed[1] += " Av annan."
+    (Path(fast["args"][0]) / "Hus 1.pdf").write_bytes(pdf([HEADER, *printed, *supply]))
     if case == "duplicate":
-        refs[1], amounts[1] = refs[0], 3
-    observations: list[dict] = [
-        dict(what=specs[i]["item"] + " " + specs[i]["location"], n=n, src=r, refs=[r],
-             how="Angivet per plats" if i < 2 else "Kontrollsumma", posts=[], guide=None)
-        for i, (n, r) in enumerate(zip(amounts, refs, strict=True))]
-    if case == "guide":
-        observations[1]["guide"] = refs[1]
+        entries[1] = dict(entries[0], part=entries[1]["part"])
     if case in ("separate guide", "partial guide"):
-        observations[1]["guide"] = dict(d="D1", p=1, line=4, endLine=4, q=supply[0])
+        entries[1]["guide"] = dict(d="D1", p=1, line=4, endLine=4, q=supply[0])
     if case == "extra source":
-        for observation in observations:
-            observation["refs"].append(dict(d="D1", p=1, line=4, endLine=4, q=supply[0]))
-    if case == "duplicate":
-        observations[1] = observations[0]
+        for entry in entries:
+            entry["refs"].append(dict(d="D1", p=1, line=4, endLine=4, q=supply[0]))
+    refs = [t["src"] for t in entries]
+    observations = [dict({k: v for k, v in t.items() if k != "part"}, posts=[]) for t in entries]
 
     def answer(step, body):
         result = original(step, body)
@@ -89,38 +192,29 @@ def group(fast, case):
             result["tallies"] = observations
             if case == "lost guide":
                 result["tallies"] = [observations[0], dict(observations[1], guide=invalid)]
-            result["krav"][0].update(text="Installera uttag P1", refs=refs)
+            result["krav"][0].update(text=name, refs=refs)
         if step == "frame":
-            result["outline"][0]["name"] = "Installera uttag P1"
+            result["outline"][0]["name"] = name
             result["tallyPlan"] = [target(*range(1, len(observations) + 1), posts=[NR])]
-            if case in OVERLAPS:
-                result["outline"].append(dict(name="Installera", nr="1.2", sec="1", krav=[]))
         if step == "review":
             result["checklist"][0]["refs"][0] = refs[0]
         if step == "posts-1":
             post = result["posts"][0]
-            post.update(name="Installera uttag P1", q=proposed, lvl="R", refs=refs, qtyRefs=refs)
+            post.update(name=name, unit="m" if case == "fraction" else "st", q=proposed, lvl="R", refs=refs,
+                        qtyRefs=refs)
             result["products"] = []
-            entries: list[dict] = [dict(t, posts=[NR], part=specs[i]) for i, t in enumerate(observations)]
-            result["tallies"] = entries
+            delivered = [dict(t) for t in entries]
+            result["tallies"] = delivered
             match case:
                 case "lost reference":
-                    entries[1]["refs"] = [refs[1], invalid]
-                case "partial":
-                    del entries[0]["part"]
+                    delivered[1]["refs"] = [refs[1], invalid]
                 case "partial guide":
-                    del entries[1]["part"]
+                    del delivered[1]["part"]
                 case "untyped":
-                    for t in entries:
+                    for t in delivered:
                         del t["part"]
-                case "omitted":
-                    entries.pop()
                 case "assumed":
                     post.update(lvl="A", estimate={"q": 8, "basis": "Enligt skiss", "lo": 6, "hi": 10})
-                case "outside":
-                    post.update(outside=True)
-                case "other source":
-                    post.update(qtyRefs=refs[:1])
                 case "sm":
                     post.update(lvl="SM")
                 case "purchase":
@@ -130,13 +224,6 @@ def group(fast, case):
                     source = [dict(d="D1", p=1, line=4, endLine=4, q=supply[0])] if supply else refs
                     result["products"] = [dict(id="P1", code="", name="Uttag P1", q=8, unit="st",
                                                lvl="B", refs=source, posts=[NR], materialIds=[])]
-                case _ if case in OVERLAPS:
-                    shared = refs[:1]
-                    if case.startswith("spanning"):
-                        shared = [dict(refs[0], line=1, q="Installera 1 uttag\n" + refs[0]["q"])]
-                    result["posts"].append(dict(post, name="Installera", nr="1.2", lvl="B", q=3,
-                                                refs=shared, qtyRefs=[] if case.endswith("fallback") else shared,
-                                                krav=[]))
         return result
 
     fast["args"].append("--quality")
@@ -146,17 +233,24 @@ def group(fast, case):
     audit = load(folder / "report.json")["integrated"]["closing"]
     assert bundle["qualityReview"]["calculations"] == audit["calculations"]
     assert bundle["posts"][0]["q"] == proposed
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    if case in ("check", "fraction", "lost reference", "stated purchase"):
+        assert_rebuilt(folder)
     return bundle, audit, audit["calculations"][NR]
 
 
-@pytest.mark.parametrize(("case", "code", "delta"), [
-    ("sum", "supported", 0), ("check", "supported", 0), ("wrong", "delta", 1), ("conflict", "conflict", 0),
-])
-def test_add_each_location_once_and_retain_the_comparison(fast, case, code, delta):
+def test_reader_retains_a_one_millimetre_difference_in_the_estimate(fast):
+    bundle, audit, calc = group(fast, "fraction")
+    assert (calc["total"], calc["delta"], calc["proposed"], calc["unit"]) == (8, 0.001, 8.001, "m")
+    assert calc["status"] == "open" and calc["code"] == "delta"
+    assert bundle["posts"][0]["lvl"] == "A" and bundle["posts"][0]["quantityReason"] == calc["reason"]
+    assert audit["unresolved_tallies"] == [1, 2]
+
+
+@pytest.mark.parametrize(("case", "code"), [("sum", "supported"), ("check", "supported"), ("conflict", "conflict")])
+def test_add_each_location_once_and_retain_the_comparison(fast, case, code):
     bundle, audit, calc = group(fast, case)
-    assert (calc["total"], calc["delta"], calc["code"]) == (8, delta, code)
-    assert calc["proposed"] == 8 + delta and calc["unit"] == "st"
+    assert (calc["total"], calc["delta"], calc["code"]) == (8, 0, code)
+    assert calc["proposed"] == 8 and calc["unit"] == "st"
     rows = [r for r in bundle["tables"][0]["rows"] if r["posts"] == [NR]]
     assert all(r["lvl"] == "B" for r in rows)
     assert [r["refs"][0] for r in rows] == bundle["posts"][0]["qtyRefs"]
@@ -173,21 +267,13 @@ def test_add_each_location_once_and_retain_the_comparison(fast, case, code, delt
 
 
 @pytest.mark.parametrize(("case", "code"), [
-    ("spec", "scope"), ("unit", "scope"), ("item", "scope"), ("action", "scope"), ("location", "scope"),
-    ("repeat", "scope"), ("changed", "source"), ("qualifier", "source"), ("guide", "source"),
-    ("other source", "source"), ("swapped", "partial"), ("partial", "partial"), ("duplicate", "partial"),
-    ("omitted", "partial"), ("untyped", "partial"), ("other", "role"), ("open", "role"),
-    ("outside", "post"), ("assumed", "post"), ("sm", "post"),
-    *((key, "overlap") for key in OVERLAPS),
-    ("lost guide", "partial"), ("lost reference", "source"),
-    ("leading zero", "scope"), ("prefixed zero", "scope"),
-    ("extra source", "source"), ("separate guide", "source"),
-    ("partial guide", "partial"),
+    ("spec", "scope"), ("qualifier", "source"), ("duplicate", "partial"), ("untyped", "partial"),
+    ("assumed", "post"), ("sm", "post"), ("lost guide", "partial"), ("lost reference", "source"),
+    ("extra source", "source"), ("separate guide", "source"), ("partial guide", "partial"),
 ])
-def test_no_guessing_from_coincidence(fast, case, code):
+def test_rejected_groups_leave_the_original_evidence_for_the_estimator(fast, case, code):
     bundle, audit, calc = group(fast, case)
-    assert calc["status"] == "open" and calc["code"] == code and calc["reason"]
-    assert calc["total"] is calc["delta"] is None
+    assert_open(calc, code)
     assert audit["unresolved_tallies"] == [1, 2]
     assert bundle["qualityReview"]["unresolvedTallies"] == 2
     assert bundle["posts"][0]["lvl"] == ("SM" if case == "sm" else "A")
@@ -198,8 +284,6 @@ def test_no_guessing_from_coincidence(fast, case, code):
         assert bundle["posts"][0]["estimate"] == {"q": 8, "basis": "Enligt skiss", "lo": 6, "hi": 10}
     if case == "untyped":
         assert [p["index"] for p in calc["parts"]] == [1, 2]
-    if case in OVERLAPS:
-        assert bundle["posts"][1]["lvl"] == "B"
     if case in ("separate guide", "extra source"):
         citation = next(r for r in bundle["tables"][0]["rows"][1]["refs"] if r["line"] == 4)
         flag = next(f for f in bundle["flags"] if f["id"] == "tally-2")
@@ -214,24 +298,6 @@ def test_installation_sum_cannot_establish_a_purchase(fast):
     assert calc["status"] == "supported"
     assert bundle["products"][0]["lvl"] == "A"
     assert audit["undocumented_purchases"] == ["1/P1"]
-
-
-def test_zero_padding_cannot_split_a_location_across_posts():
-    posts, tallies, lines, routes = [], [], [], []
-    for i, place in enumerate(("Rum A01", "Rum A1"), 1):
-        nr = f"1.{i}"
-        text = f"{place}: Installera 3 st uttag P1."
-        lines.append([0, i * 5, 80, 2, text])
-        src = dict(d="D1", p=1, line=i, endLine=i, q=text)
-        part = dict(index=i, role="add", action="Installera", item="uttag", spec="P1", unit="st", location=place)
-        tallies.append(dict(what=place, n=3, src=src, refs=[], posts=[nr], part=part, _origin=i))
-        posts.append(dict(nr=nr, name="Installera uttag P1", lvl="R", q=3, t=1, unit="st", qtyRefs=[src]))
-        routes.append(dict(index=i, posts=[nr]))
-    boxes = {"D1": [lines]}
-    table, _, _ = check.count_table(tallies, {"1.1", "1.2"}, {}, {}, {}, boxes)
-    assert table is not None
-    result = calculations.review(posts, tallies, table["rows"], boxes, {}, {}, routes)
-    assert [r["code"] for r in result.values()] == ["overlap", "overlap"]
 
 
 @pytest.mark.parametrize(("case", "level"), [

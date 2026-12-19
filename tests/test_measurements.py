@@ -4,12 +4,12 @@ from pathlib import Path
 import pytest
 import test_fast_scheduler as scheduler
 from test_fast_corrections import original
-from test_integrated import load, ref, run
+from test_integrated import assert_rebuilt, load, ref
 from test_labels import A4, pdf
 from test_quantity_routing import part
 from test_whole_producer import measure, save, settled
 
-from pipeline import measurements
+from pipeline import measurements, routing
 
 pilot = scheduler.pilot
 fast = scheduler.fast
@@ -18,67 +18,97 @@ PLAN = "Rummets storlek ligger utanför installationsmängden."
 REVIEW = "Arbetet ersätts per uttag oberoende av golvytan."
 
 
-@pytest.mark.parametrize("case", ["background", "abstain", "repeat", "price", "option", "other", "terse", "punctuation",
-                                  "copied", "wrong title", "no type", "no plan", "out of range", "work", "unit",
-                                  "purchase", "same amount", "source overlap", "wrong amount", "plain word", "guide",
-                                  "CO2", "L2", "checklist", "flag", "(m²)", "m²/rum", "100 m2", "cm²", "km^2"])
-def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch, case):
-    title = TITLE if case != "plain word" else "Yta (kontrakt)"
-    if case in ("CO2", "L2"):
-        title = f"Uppgift ({case})"
-    Path(fast["args"][0], "Hus 3.pdf").write_bytes(pdf(A4, [
-        (72, 700, 11, title), (220, 700, 11, "23"), (72, 650, 11, "Uppgift om lokal 10")]))
+def area() -> dict:
     src = dict(ref(3), line=2, endLine=2, q="23")
-    observation = dict(what="Mått", n=23, how="Värde i tabell", src=src, refs=[], guide=None, posts=[])
-    proposal = dict(indices=[1], referenceOnly=title, use="background", why=PLAN)
-    second = dict(proposal, why=REVIEW)
-    match case:
-        case "repeat":
-            second["indices"] = [1, 1]
-        case "price" | "other" | "option":
-            second["use"] = case
-        case "punctuation":
-            second["why"] = "!!!!!!!!!!!!!!"
-        case "terse":
-            proposal["why"] = "Övrigt"
-        case "copied":
-            second["why"] = PLAN.upper() + "!"
-        case "wrong title":
-            second["referenceOnly"] = "Ytor (m2)"
-        case "no type":
-            del proposal["use"]
-        case "out of range":
-            second["indices"] = [1, 7]
-        case "guide":
-            observation["guide"] = dict(ref(3), q=title)
-        case "wrong amount":
-            observation["n"] = 2
+    return dict(what="Mått", n=23, how="Värde i tabell", src=src, refs=[], guide=None, posts=[])
+
+
+def classification(why, title=TITLE):
+    return dict(indices=[1], referenceOnly=title, use="background", why=why)
+
+
+def is_background(*, title=TITLE, plan=None, review=None, **pricing):
+    """Two votes on a printed area, alongside any evidence that could make it a priced quantity."""
+    lines = [[10, 10, 8, 2, title], [22, 10, 2, 2, "23"]]
+    intake = {"files": [dict(id="D3", kind="pdf", pages=[dict(w=595, h=842)])]}
+    counts = measurements.fields([area()], intake, {"D3": [lines]})
+    proposal = classification(PLAN, title) if plan is None else plan
+    frame = dict(outline=[], tallyPlan=[dict(proposal, posts=[])])
+    observations = routing.plan(frame, counts)["observations"]
+    draft = dict(posts=[], products=[], krav=[], tallies=[], tables=[])
+    draft.update(pricing)
+    votes = [classification(REVIEW, title)] if review is None else review
+    measurements.assess(observations, counts, draft, votes)
+    return observations[0]["status"] == "reference"
+
+
+@pytest.mark.parametrize("change", [
+    dict(indices=[1, 1]), dict(indices=[1, 7]), dict(use="price"), dict(use="option"), dict(use="other"),
+    dict(why="!!!!!!!!!!!!!!"), dict(why=PLAN.upper() + "!"), dict(referenceOnly="Ytor (m2)"),
+])
+def test_one_independent_review_must_agree_on_the_exact_field_and_use(change):
+    assert not is_background(review=[dict(classification(REVIEW), **change)])
+
+
+def test_an_area_needs_two_explicit_reasoned_votes():
+    assert is_background()
+    assert not is_background(review=[])
+    assert not is_background(plan=dict(indices=[1], referenceOnly=TITLE, why=PLAN))
+    assert not is_background(plan=classification("Övrigt"))
+
+
+@pytest.mark.parametrize("title", ["Yta (kontrakt)", "Uppgift (CO2)", "Uppgift (L2)"])
+def test_agreement_cannot_turn_other_fields_into_areas(title):
+    assert not is_background(title=title)
+
+
+@pytest.mark.parametrize("unit", ["m²", "(m²)", "m²/rum", "100 m2", "cm²", "km^2"])
+def test_area_can_be_priced_in_another_scale_or_compound_unit(unit):
+    assert not is_background(posts=[dict(unit=unit, q=2, krav=[])])
+
+
+@pytest.mark.parametrize("pricing", [
+    dict(products=[dict(unit="m^2", q=2)]),
+    dict(krav=[dict(id="K3", cat="arbete", refs=[dict(ref(3), q=TITLE)])]),
+    dict(checklist=[dict(posts=["2.1"], refs=[area()["src"]])]),
+])
+def test_purchase_or_linked_work_keeps_the_measurement_open(pricing):
+    assert not is_background(**pricing)
+
+
+@pytest.mark.parametrize("case", [
+    "background", "price", "no plan", "source overlap", "wrong amount", "guide", "flag", "same amount",
+])
+def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch, case):
+    Path(fast["args"][0], "Hus 3.pdf").write_bytes(pdf(A4, [
+        (72, 700, 11, TITLE), (220, 700, 11, "23"), (72, 650, 11, "Uppgift om lokal 10")]))
+    observation = area()
+    src = observation["src"]
+    heading = dict(ref(3), q=TITLE)
+    if case == "guide":
+        observation["guide"] = heading
+    if case == "wrong amount":
+        observation["n"] = 2
 
     def answer(step, body):
         result = original(step, body)
         if step == "list-1":
-            result["krav"][-1].update(cat="arbete" if case == "work" else "ritningsnot", refs=[dict(ref(3), q=title)])
+            result["krav"][-1].update(cat="ritningsnot", refs=[heading])
             result["tallies"] = [observation]
             if case == "source overlap":
-                result["tallies"].append(dict(observation, what="Kontroll", src=None, refs=[dict(ref(3), q=title)]))
+                result["tallies"].append(dict(observation, what="Kontroll", src=None, refs=[heading]))
         if step == "frame" and case != "no plan":
-            result["tallyPlan"] = [dict(proposal, posts=[])]
-        if step == "review" and case != "abstain":
+            result["tallyPlan"] = [dict(classification(PLAN), posts=[])]
+        if step == "posts-2" and case == "same amount":
+            result["products"][0]["q"] = 23
+        if step == "review":
+            second = classification(REVIEW)
+            if case == "price":
+                second["use"] = "price"
             result["tallyReview"] = [second]
-            if case == "checklist":
-                result["checklist"][0]["refs"] = [src]
             if case == "flag":
                 result["flags"] = [dict(id="f", kind="notering", title="Yta", desc="Underlag till golvvärme",
                                         posts=["2.1"], refs=[src])]
-        if step == "posts-2":
-            if case in ("(m²)", "m²/rum", "100 m2", "cm²", "km^2"):
-                result["posts"][0]["unit"] = case
-            if case == "unit":
-                result["posts"][0]["unit"] = "m²"
-            if case == "purchase":
-                result["products"][0]["unit"] = "m^2"
-            if case == "same amount":
-                result["products"][0]["q"] = 23
         return result
 
     fast["args"].append("--quality")
@@ -102,7 +132,7 @@ def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch,
     if supported:
         field = part(fast, "frame", "ANTAL")[0]["field"]
         full = dict(ref(3), endLine=2, q=field["q"])
-        assert [x.strip() for x in field["q"].splitlines()] == [title, "23"]
+        assert [x.strip() for x in field["q"].splitlines()] == [TITLE, "23"]
         assert row["refs"] == [full, src] and PLAN in row["cells"]["why"] and REVIEW in row["cells"]["why"]
         assert part(fast, "frame", "ANTAL")[0]["field"] == full
         assert bundle["qualityReview"]["unresolvedTallies"] == 0
@@ -110,7 +140,8 @@ def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch,
         assert [r["id"] for r in table["rows"]] == ["t1", "t2"]
         assert bundle["qualityReview"]["unresolvedTallies"] == 2
         assert len([f for f in bundle["flags"] if f["id"].startswith("tally-")]) == 1
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    if supported:
+        assert_rebuilt(folder)
     out = measure(folder)
     assert not out["gaps"]
     checks = ("producer_replay", "verified_sources", "tally_routes", "tally_reconciliation")

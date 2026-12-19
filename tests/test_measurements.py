@@ -98,7 +98,7 @@ def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch,
             if case == "source overlap":
                 result["tallies"].append(dict(observation, what="Kontroll", src=None, refs=[heading]))
         if step == "frame" and case != "no plan":
-            why = "Övrigt" if case == "short reason" else PLAN
+            why = "Yta är bara yta." if case == "short reason" else PLAN
             result["tallyPlan"] = [dict(classification(why), posts=[])]
         if step == "posts-2" and case == "priced area":
             result["posts"][0]["unit"] = "m²"

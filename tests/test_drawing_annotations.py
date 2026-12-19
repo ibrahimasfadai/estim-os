@@ -30,6 +30,15 @@ def test_same_sheet_pairs_preserve_positions_and_whole_rows_without_interpreting
     assert len(result.encode()) <= 2048
 
 
+def test_a_stray_number_distant_equation_and_legend_text_leave_the_later_pair():
+    page = [[25, 10, 2, .5, "250"], [25, 10.7, 4, .5, "Z=900 mm"],
+            [25, 15, 2, .5, "ZZ 200"], [25, 17, 4, .5, "Z=800 mm"],
+            [91, 20, 2, .5, "ZZ 100"], [91, 20.7, 4, .5, "Z=600 mm"], *PAGE[:2], *PAGE[-2:]]
+    result = hint(page)
+    assert "[9] → [7–8]" in result
+    assert all(pair not in result for pair in ("[1–2]", "[3–4]", "[5–6]"))
+
+
 @pytest.mark.parametrize("kwargs", [
     {"drawing": False}, {"ocr": True}, {"kind": "image"}, {"original": ("B", 2)}, {"duplicate_of": "C p1"},
 ])

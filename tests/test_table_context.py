@@ -44,6 +44,10 @@ def test_only_the_quoted_printed_row_follows_the_requirement():
     assert row == before
     assert citations(dict(row, rowContext=result)) == citations(row)
     assert "X10" not in result["q"]
+    material = dict(row, cat="material", text="X1 Exempelvara", refs=[printed(PAGE, 2, 2)])
+    data = dict(row, cat="produktdata", text="X10 20 W", refs=[printed(PAGE, 10, 10)])
+    assert fast.row_context(material, hints) == printed(PAGE, 1, 6)
+    assert fast.row_context(data, hints) == printed(PAGE, 7, 12)
     assert fast.row_context(dict(row, text="Montera X10 i hallen"), hints) is None
     assert fast.row_context(dict(row, refs=[]), hints) is None
     assert fast.row_context(dict(row, refs=[printed(PAGE, 5, 5), printed(PAGE, 11, 11)]), hints) is None

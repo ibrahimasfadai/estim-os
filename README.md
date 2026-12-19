@@ -94,8 +94,8 @@ nothing to check, and the run goes on.
 The run folder is the only thing `pipeline/` and `api/` share. No file under `api/` imports `pipeline`, and no file
 under `pipeline/` imports `api`; `tests/test_boundary.py` fails otherwise.
 
-The result format is defined once, in `app/src/types/bundle.ts`. The reading prompt sends that file to the model,
-and `eval/typecheck.py` checks bundles against it with the app's `tsc`.
+The result format is defined once, in `app/src/types/bundle.ts`. The reading prompt stops before the fields the
+quality pass adds. `eval/typecheck.py` checks bundles against the whole file with the app's `tsc`.
 
 ## Check
 

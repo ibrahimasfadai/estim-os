@@ -1,8 +1,7 @@
 import { COUNTS } from '../../lib/marks'
 import { chipNames, refKey, refLabel } from '../../lib/refs'
-import type { Post, ProjectBundle, Ref } from '../../types/bundle'
+import type { Post, ProjectBundle, QuantityCalculation, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
-import type { QuantityCalculation } from '../../types/quality'
 
 /** Match the selection used by the source panel. An observation index is never a row number. */
 export function postEvidence(p: Post, b: Pick<ProjectBundle, 'qualityReview' | 'tables'>) {

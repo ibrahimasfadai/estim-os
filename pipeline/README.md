@@ -279,9 +279,9 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). The frame carries the instructions, the result format
-   `app/src/types/bundle.ts` and the whole tender in that order. The reader can also give a
-   step its own instructions in place of the shared ones, and chosen pages instead of the whole tender: the text of
+3. Read (`read.py`). The frame carries the instructions, the result format from `app/src/types/bundle.ts` and the
+   whole tender in that order. It omits the fields the quality pass adds. The reader can also give a step its own
+   instructions in place of the shared ones, and chosen pages instead of the whole tender: the text of
    some pages and the PDFs of some pages, or no part of the tender. A document is then shown with its chosen pages, and
    its header names them when they are not all. A PDF whose every page is chosen goes whole; one of which only some are
    goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name its own model, thinking level and

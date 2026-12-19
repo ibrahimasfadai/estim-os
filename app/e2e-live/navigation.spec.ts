@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { ProjectBundle } from '../src/types/bundle'
-import type { QualityReview } from '../src/types/quality'
+import type { ProjectBundle, QualityReview } from '../src/types/bundle'
 
 // Extend the invented runs for this browser only. The other specs exercise their original readings.
 const review: QualityReview = { unresolved: {}, missingMaterials: {}, unresolvedTallies: 0, undocumentedAssumptions: 0, assumedPurchases: 0 }

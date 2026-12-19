@@ -2,8 +2,7 @@
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { calculationHint } from '../../lib/truth'
-import type { Post, Ref, Table } from '../../types/bundle'
-import type { QualityReview, QuantityCalculation } from '../../types/quality'
+import type { Post, QualityReview, QuantityCalculation, Ref, Table } from '../../types/bundle'
 import { Calculation, postEvidence } from './Calculation'
 
 const refs: Ref[] = [12, 14, 15].map((line) => ({ d: 'D1', p: 2, q: 'Uttag', line, endLine: line }))

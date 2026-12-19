@@ -259,3 +259,46 @@ export interface SymFile {
 
 /** public/b/<id>/tables/<doc>.json */
 export interface TableFile { sheets: { name: string; cols: string[]; rows: (string | number | null)[][] }[] }
+
+// End of reader prompt. The quality pass adds these optional fields.
+export interface Krav {
+  rowContext?: Ref // wider table excerpt, separate from the model's evidence
+}
+
+export interface Product {
+  materialIds?: string[] // material requirements covered by this purchase, when recorded
+  estimate?: Post['estimate']
+}
+
+export interface ProjectBundle {
+  qualityReview?: QualityReview
+}
+
+export type ReviewReason = 'unassigned' | 'purchase' | 'outside' | 'missing' | 'zero' | 'base'
+export interface QualityReview {
+  /** Frozen at delivery. An edit or sign-off changes neither the original warning nor its evidence. */
+  unresolved: Record<string, ReviewReason>
+  missingMaterials: Record<string, string[]>
+  calculations?: Record<string, QuantityCalculation>
+  unresolvedTallies: number
+  undocumentedAssumptions: number
+  assumedPurchases: number
+}
+
+/** Reading-time check from pipeline/calculations.py. A null total leaves the parts uncombined. */
+export interface QuantityCalculation {
+  status: 'supported' | 'open'
+  code: string
+  reason: string
+  proposed: number | null
+  unit: string
+  total: number | null
+  delta: number | null    // proposed minus total, independent of any check counts
+  parts: {
+    index: number
+    row?: string          // exact counts row, independent of index
+    role: 'add' | 'check' | 'other' | 'open'
+    action: string; item: string; spec: string; location: string
+    what: string; n: number | null; unit: string
+  }[]
+}

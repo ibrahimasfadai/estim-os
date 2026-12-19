@@ -898,6 +898,11 @@ class Vertex:
             waited += after
 
 
+def prompt_contract() -> str:
+    """Keep the quality pass's output fields out of the model's instructions."""
+    return CONTRACT.read_text().partition("\n// End of reader prompt")[0]
+
+
 class Reader:
     """Asks each step whose request differs from the one its record holds. With plan it asks nothing and keeps no cut
     of a PDF: it notes each such step and the first part of its request that differs, and goes on with the stored
@@ -910,7 +915,7 @@ class Reader:
         self.run, self.model, self.thinking, self.plan, self.only = run, model, thinking, plan, only
         self.stored, self.intake, self.integrated = stored, intake, integrated
         self.fast = bool(integrated and integrated.get("fast"))
-        self.head = [{"text": TASK + FORMAT + CONTRACT.read_text()}]
+        self.head = [{"text": TASK + FORMAT + prompt_contract()}]
         self.tender, self.files = tender_parts(intake, run) if not integrated else ([], {})
         self.pages = [(f["id"], p["p"]) for f in intake["files"] for p in f.get("pages") or []]
         self.found = {step_of(name): run / "calls" / name for name in records(run)}
@@ -1317,7 +1322,7 @@ def closing(reader: Reader, draft: dict, steps: list[str], lists: tuple[str, ...
     for each pile of pages the documents with their page summaries and the fields of the tender form on those pages,
     given the text and the PDFs of those pages alone. The form's fields are joined in the order of the piles, which is
     the tender's."""
-    contract = FORMAT + CONTRACT.read_text()
+    contract = FORMAT + prompt_contract()
     calculated = [{"text": TASK.replace(WHOLE, CALCULATED) + contract}]
     some = [{"text": TASK.replace(WHOLE, SOME) + contract}]
     kalkyl = [{"text": "KALKYL\n" + json.dumps(draft, ensure_ascii=False)}]

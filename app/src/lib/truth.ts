@@ -6,8 +6,9 @@
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
 import { API } from '../projects'
-import type { AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
-import type { QualityReview, ReviewReason } from '../types/quality'
+import type {
+  AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl,
+} from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
 import type { FileCheck } from '../app/reading'

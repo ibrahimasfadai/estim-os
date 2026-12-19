@@ -391,14 +391,18 @@ def test_each_closing_request_carries_only_what_its_task_needs(world, monkeypatc
     records = {r["step"]: r for r in (json.loads(p.read_text()) for p in (first / "calls").glob("*.json"))}
     closing = [s for s in records if s in ("review-a", "review-b", "antal") or s.startswith("docs-")]
     assert sorted(closing) == ["antal", "docs-1", "docs-2", "docs-3", "review-a", "review-b"]
+    frame = records["frame"]["request"]["contents"][0]["parts"][0]["text"]
+    contract = frame.split(read.FORMAT)[1]
+    assert "interface ProjectBundle" in contract and read.CONTRACT.read_text().startswith(contract)
+    assert all(field not in contract for field in ("qualityReview", "rowContext", "materialIds"))
     for step in closing:
         r = records[step]
+        assert r["request"]["contents"][0]["parts"][0]["text"].endswith(read.FORMAT + contract)
         assert (r["model"], r["thinking"], r["request"]["generationConfig"]["maxOutputTokens"]) == (
             "gemini-4-hydrogen", "medium" if step == "antal" else "high", 65536), step
     for step in ("review-a", "review-b", "antal"):
         head, kalkyl, last = records[step]["request"]["contents"][0]["parts"]
         assert read.WHOLE not in head["text"] and read.CALCULATED in head["text"]
-        assert head["text"].endswith(read.FORMAT + read.CONTRACT.read_text())
         assert kalkyl["text"].startswith("KALKYL\n") and "docs" not in json.loads(kalkyl["text"][7:])
         assert last == {"text": (read.TALLY if step == "antal" else read.REVIEW[step])[1]}
     held = {}

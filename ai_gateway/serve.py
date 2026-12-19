@@ -54,8 +54,10 @@ INPUT_LIMIT = {DECISION: 262_144, EMBEDDING: 8192}
 VECTOR_SIZE = 3072                      # default dimensionality of Gemini Embedding 2
 EXPERIMENT = "reading-200-v1"
 PILOT = f"experiments/{EXPERIMENT}"
-LIMIT = 10                             # USD, across all runs and dates
 UNITS = 10**10                         # exact integer increments, down to $0.0001 per million tokens
+PILOT_LIMIT = 10 * UNITS               # across all runs and dates
+DEV_PILOT_LIMIT = 155 * UNITS // 10    # $15.50 cumulative, including the first reading
+DEV_PILOT_FLOOR = 55_001_464_975       # already spent, never seed or replace the stored counts
 ASKED = 4 * 2 ** 20                     # bytes a model request may carry: over ten times the largest of the 485
                                         # requests the reader had sent by 15 Dec 2026 (377 kB)
 PIECE = 16 * 2 ** 20                    # bytes a file request may carry: the reader's pieces (pipeline/read.py)
@@ -164,9 +166,11 @@ class StoreError(Exception):
 class Store:
     """Firestore over its REST API, as the service's identity."""
 
-    def __init__(self, host: str, project: str, database: str, token: Callable[[], str]):
+    def __init__(self, host: str, project: str, database: str, token: Callable[[], str], *, development: bool):
         self.root = f"projects/{project}/databases/{database}/documents"
         self.url, self.token = f"{host}/v1/{self.root}", token
+        self.pilot_limit = DEV_PILOT_LIMIT if development else PILOT_LIMIT
+        self.pilot_floor = DEV_PILOT_FLOOR if development else 0
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, Any]:
         status, _, data = http(method, self.url + path, None if body is None else json.dumps(body).encode(),
@@ -202,10 +206,12 @@ class Store:
         for _ in range(RACES):
             doc, unchanged = self.snapshot(PILOT)
             mirrored = "pilot_spent" in control or "pilot_held" in control
+            if self.pilot_floor and not mirrored:
+                raise StoreError("Missing development pilot mirror")
             if unchanged == {"exists": False} and not mirrored and "pilot_started" not in control:
                 return 0, 0, unchanged, version
             if (doc.keys() != {"spent", "held"} or not all(type(n) is int and n >= 0 for n in doc.values())
-                    or doc["spent"] + doc["held"] > LIMIT * UNITS):
+                    or doc["spent"] < self.pilot_floor or doc["spent"] + doc["held"] > self.pilot_limit):
                 raise StoreError("Invalid pilot counts")
             spent, held = doc["spent"], doc["held"]
             if not mirrored or (control.get("pilot_started") is True
@@ -625,8 +631,9 @@ class Gateway:
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
         self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
-        self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
-                           env.get("FIRESTORE_DATABASE") or "ai-gateway", self.google)
+        database = env.get("FIRESTORE_DATABASE") or "ai-gateway"
+        self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project, database,
+                           self.google, development=self.name == database == "ai-gateway-dev")
         self.bucket = Bucket(env.get("STORAGE_HOST") or "https://storage.googleapis.com", env["FILES_BUCKET"],
                              self.google)
 
@@ -651,7 +658,9 @@ class Gateway:
     def experiment(self) -> Reply:
         self.lapse(self.clock())
         spent, held, _, _ = self.store.pilot()
-        return json_reply({"spent_usd": spent / UNITS, "held_usd": held / UNITS, "limit_usd": LIMIT})
+        limit = self.store.pilot_limit / UNITS
+        return json_reply({"spent_usd": spent / UNITS, "held_usd": held / UNITS,
+                           "limit_usd": int(limit) if limit.is_integer() else limit})
 
     def vertex_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
@@ -771,9 +780,9 @@ class Gateway:
             if pilot is not None:
                 paid, held, unchanged, _ = pilot
                 needed = paid + units
-                if needed > LIMIT * UNITS:
+                if needed > self.store.pilot_limit:
                     return self.refuse("experiment", line)
-                busy |= needed + held > LIMIT * UNITS
+                busy |= needed + held > self.store.pilot_limit
                 writes.append(self.store.bump(PILOT, {"spent": 0, "held": units}, unchanged))
                 gate.update(pilot_guard(paid, held + units))
             # Firestore rejects the whole reservation if the owner paused first.

@@ -122,11 +122,19 @@ or stop if the other three used their full reservations.
 | Gemini 4 Carbon | 1,015,808 | 32,768 | $5.1904512 | $5.1904512 |
 
 Send `X-Experiment: reading-200-v1` on every pilot request, including capability checks, retries and continuations.
-All runs and all three operations then share one $10 limit in addition to the day and month. Requests without that
-header use only the ordinary limits. Any other experiment ID is rejected. With caller authentication,
-`GET /experiment/reading-200-v1` returns `spent_usd`, `held_usd` and `limit_usd`. There is no reset or raise for it.
+All runs and all three operations share a cumulative limit in addition to the day and month. The limit is $15.50
+when both `K_SERVICE` and `FIRESTORE_DATABASE` are `ai-gateway-dev`. It stays at $10 everywhere else, including
+production. Requests without the header use only the ordinary limits. Any other experiment ID is rejected.
+There is no reset or raise for the pilot.
 If only pending holds prevent a reservation the caller receives 429 with `Retry-After`. If it cannot fit beside
 settled spend the caller gets 429 with `X-AI-Gateway: refused` and must stop.
+
+Before the one additional development reading, verify `/version`, `/name` and authenticated
+`GET /experiment/reading-200-v1`. Expect `limit_usd` 15.50, `spent_usd` 5.5001464975 and `held_usd` 0 before checks.
+That leaves $9.9998535025 including checks. Keep other pilot callers stopped. Development requires the existing
+counter, its matching copy in `gateway/control` and at least that prior spend. Never recreate or lower either copy.
+After the reading, stop pilot calls and verify zero held. A $10 revision rejects totals above $10.
+Once spend plus holds exceeds $10, use only revisions that accept the full balance, including for rollback.
 
 Each known bill counts even if the answer is unusable. The prompt, answer and thinking must sum to the total.
 Gemini 4 receipts must also fit the model's segment limit and the shared input and output window.
@@ -309,8 +317,8 @@ the server's deploy is red unless it is `ai-gateway` (README, Deploy). They diff
 `ai-gateway-dev`, so each keeps its own counts, pause and notices, and what one spends never fills the other's limit.
 Each holds its own `DAY_LIMIT_USD`, `MONTH_LIMIT_USD` and `DAY_STEP_USD`, changed as under Settings with its own name;
 the development AI gateway starts with the production one's. Both run as the identity `ai-gateway@<project>` and keep
-the files in one bucket, under the sha256 of their bytes, so a file handed to one is there for the other. The code does
-nothing otherwise for either. It only sends its service's name with a notice (The phone) and answers it on
+the files in one bucket, under the sha256 of their bytes, so a file handed to one is there for the other. The service
+name and database select the reading pilot limit. The gateway sends its name with notices (The phone) and on
 `GET /name`, and `.github/workflows/ai-gateway-notify.yml` takes `ai-gateway` and `ai-gateway-dev` alone, so a service
 of another name needs its name added there, or its notices are refused.
 
@@ -404,10 +412,10 @@ keeps code from production: `gcloud run deploy <name> --image=<image>` and nothi
 revision every setting of the one before that the command does not name: "Subsequent revisions will also
 automatically get this configuration setting unless you make explicit updates to change it" (Google, [environment
 variables](https://cloud.google.com/run/docs/configuring/services/environment-variables)), and gcloud changes the
-invoker check only when its flag is given. So a deploy changes code and no setting: not the limits, the keys, the
-tokens or the invoker check. `tests/test_ai_gateway_deploy.py` fails when its words name more than the image. Nor does
-it change the address, which is the service's: of one form Google says "After you deploy the service, however, the URL
-remains stable", and the other is made of the service's name, the project's number and the region (Google, [invoke
+invoker check only when its flag is given. A deploy keeps the day and month limits, keys, tokens and invoker check.
+`tests/test_ai_gateway_deploy.py` fails when its words name more than the image. Both service addresses stay the same.
+Google says of one form "After you deploy the service, however, the URL remains stable". The other uses the
+service's name, the project's number and the region (Google, [invoke
 with an HTTPS request](https://cloud.google.com/run/docs/triggering/https-request)). Then it asks each AI gateway `GET /version`,
 which answers anyone the commit the image was built of, and is red at the first where the new commit does not answer.
 

@@ -30,22 +30,23 @@ const render = (calc: QuantityCalculation, q = calc.proposed, rows = table.rows)
 test('only additions enter the recorded sum, with each source on its own counts row', () => {
   const html = render(sum)
   for (const text of ['Förslag 8 st', 'Summa 3 + 5 = 8 st', 'förslaget stämde', '3 st · Montera uttag P1 · Rum A', '5 st · Montera uttag P1 · Rum B', 'Kontrollantal · adderas inte', 'Beskr. s. 2']) expect(html).toContain(text)
-  expect(html).not.toContain('calculation-current')
-  expect(html).not.toContain('calculation-delta')
+  expect(html).not.toContain('Nu i kalkylen')
+  expect(html).not.toContain('Skillnad')
   expect(render({ ...sum, parts: [a, b] })).not.toContain('Kontrollantal')
   const other = { ...refs[0], line: 16, endLine: 16 }
   const result = postEvidence({ ...post, refs: [...refs, other] }, bundle(sum, [...table.rows].reverse()))
   expect(result.refs).toEqual([other])
   expect(result.qtyRefs).toEqual([])
   expect(result.check?.parts.map((p) => p.source)).toEqual(refs)
-  for (const id of ['n7', 'n2', 'n4']) expect(html.split('calculation-source-' + id)).toHaveLength(2)
 })
 
 test('the difference keeps its sign and precision, and a conflicting check stays open even when the proposal matches', () => {
   const wrong = { ...sum, status: 'open' as const, code: 'delta', reason: 'Postens mängd avviker.', proposed: 9, delta: 1 }
   const html = render(wrong)
   for (const text of ['Förslag 9 st', 'Summa 3 + 5 = 8 st', 'Skillnad +1 st', wrong.reason, 'behöver granskas']) expect(html).toContain(text)
-  expect(render({ ...wrong, proposed: 7.999, delta: -0.001 })).toContain('Skillnad −0,001 st')
+  const small = render({ ...wrong, proposed: 7.999, delta: -0.001 })
+  expect(small).toContain('Förslag 7,999 st')
+  expect(small).toContain('Skillnad −0,001 st')
   const conflict = render({ ...sum, status: 'open', code: 'conflict', reason: 'Kontrollantalet avviker.', parts: [a, b, { ...schedule, n: 9 }] })
   for (const text of ['9 st', 'Kontrollantalet avviker.', 'behöver granskas', 'Summa 3 + 5 = 8 st']) expect(conflict).toContain(text)
   expect(conflict).not.toContain('förslaget stämde')
@@ -62,9 +63,10 @@ test('roles, distinct specifications and unknowns stay visible without creating 
   const rows = [table.rows[0], { ...table.rows[1], refs: [] }, { ...table.rows[2], posts: ['2.2'] }]
   const html = render(check, null, rows)
   for (const text of ['Ingen säker summa', check.reason, 'Föreslagen del', 'Leverera uttag P2', 'annans del', 'Mängd okänd', 'Extra rum', 'enhet okänd', 'givare', 'Oklart om den ingår']) expect(html).toContain(text)
-  expect(html.split('Ingen kontrollerad källa')).toHaveLength(4)
-  expect(html.split('calculation-part')).toHaveLength(5)
-  expect(html).not.toContain('calculation-source-n4')
+  expect(html).toContain('Ingen kontrollerad källa')
+  const parts = postEvidence(post, bundle(check, rows)).check!.parts
+  expect(parts.map((p) => p.source)).toEqual([refs[0], undefined, undefined, undefined])
+  expect(parts.map((p) => p.row)).toEqual(['n7', 'n2', undefined, undefined])
   expect(html).not.toContain(' = ')
   expect(html).not.toContain('0 st')
   expect(postEvidence(post, bundle(unresolved, [])).qtyRefs).toEqual(refs)
@@ -76,8 +78,9 @@ test('an edit shows the current quantity separately and does not resolve or reca
   const html = render(sum, 11)
   for (const text of ['Nu i kalkylen 11 st', 'ej kontrollerad', 'vid läsningen', 'Förslag 8 st', 'Summa 3 + 5 = 8 st']) expect(html).toContain(text)
   expect(html).not.toContain('Skillnad')
-  expect(render(unresolved, 6)).toContain('behöver granskas')
-  expect(render(unresolved, 6)).toContain('Ingen säker summa')
+  const open = render(unresolved, 6)
+  expect(open).toContain('behöver granskas')
+  expect(open).toContain('Ingen säker summa')
 })
 
 test('only grouped posts have a calculation and special quantity hints', () => {

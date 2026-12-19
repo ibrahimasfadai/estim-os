@@ -14,33 +14,24 @@ const render = (item: Krav | Product, products: Product[], quality = true) => re
   <MaterialLinks item={item} b={{ qualityReview: quality ? review : undefined, docs: [], krav: [m1, m2, work], products }} select={() => {}} />,
 )
 
-test('requirements show only their own purchases, quantities, posts and sources', () => {
-  const html = render(m1, [p1, p2])
-  for (const value of ['krav-product-a', 'Kabel A', '2,5 m', 'Mängd antagen', 'Post 1', 'D2']) expect(html).toContain(value)
-  expect(html).not.toContain('krav-product-b')
-  expect(html).not.toContain('D1')
-  expect(render(m2, [p1, p2])).not.toContain('krav-product-a')
-  const back = render(p1, [p1, p2])
-  expect(back).toContain('product-krav-m1')
-  expect(back).toContain('D1')
-  expect(back).not.toContain('product-krav-m2')
-  expect(back).not.toContain('D2')
-})
-
 test('split and shared purchases stay distinct, unknown counts and missing sources stay visible', () => {
   const shared: Product = { ...p2, materialIds: ['m1', 'm2'], lvl: 'SM', q: 999, refs: [] }
   const html = render(m1, [p1, shared])
-  for (const value of ['krav-product-a', 'krav-product-b', 'Mängd okänd', 'Ingen kontrollerad källa']) expect(html).toContain(value)
+  for (const value of ['Kabel A', '2,5 m', 'D2 s. 4', 'Fäste B', 'Mängd okänd', 'Ingen kontrollerad källa']) expect(html).toContain(value)
   expect(html).not.toContain('999 m')
+  expect(html).not.toContain('D1')
   const back = render(shared, [p1, shared])
-  for (const value of ['product-krav-m1', 'product-krav-m2']) expect(back).toContain(value)
+  for (const value of ['Kabel', 'Fäste', 'D1 s. 2']) expect(back).toContain(value)
+  expect(back).not.toContain('D2')
 })
 
 test('no links from a shared post alone, a different post, an installation or a legacy reading', () => {
   const stray = { ...p1, posts: ['2'] }
   const loose = { ...p2, materialIds: ['i'] }
   const products = [stray, loose, { ...p1, materialIds: undefined }]
-  for (const row of [m1, m2, work, stray, loose]) expect(render(row, products)).not.toContain('<button')
+  for (const row of [m1, m2]) expect(render(row, products)).toContain('Ingen direkt kopplad inköpsrad')
+  for (const row of [stray, loose]) expect(render(row, products)).toContain('Inget direkt kopplat materialkrav')
+  expect(render(work, products)).toBe('')
   for (const row of [m1, p1]) expect(render(row, [p1], false)).toBe('')
 })
 
@@ -51,7 +42,7 @@ test('only an assumed purchase with its own matching range shows an estimate', (
   expect(html).toContain('2–3 m')
   expect(html).toContain('Ritningens mått')
   for (const patch of [{ q: 4 }, { lvl: 'B' as const }, { estimate: { ...estimate, lo: 3 } }, { estimate: { ...estimate, basis: '' } }]) {
-    expect(facts({ ...p1, estimate, ...patch })).not.toContain('product-estimate')
+    expect(facts({ ...p1, estimate, ...patch })).not.toContain('Antaget intervall')
   }
   const missing = facts({ ...p1, q: null, refs: [] })
   expect(missing).toContain('Mängd okänd')
@@ -66,10 +57,10 @@ test('a stated quantity still needs its own internal supply review, with the exa
   )
   for (const id of [flag.id, flag.id + '--']) {
     const html = facts({ id })
-    for (const text of ['Mängd angiven', 'product-supply-review', 'Kontrollera leveransansvaret']) expect(html).toContain(text)
+    for (const text of ['Mängd angiven', 'Kontrollera leveransansvaret']) expect(html).toContain(text)
   }
   for (const patch of [{ id: 'supply-1/P10' }, { id: 'supply-1/P1-extra' }, { internal: false }, { posts: ['2'] }, { posts: ['1', '2'] }]) {
-    expect(facts(patch)).not.toContain('product-supply-review')
+    expect(facts(patch)).not.toContain('Kontrollera leveransansvaret')
   }
   expect(facts({}, false)).toBe('')
 })

@@ -354,19 +354,26 @@ def test_report_without_the_attempt_ledger_does_not_claim_zero_spend_or_no_failu
     assert result["checks"]["no_refusals"] is result["checks"]["gateway_within_5_usd"] is None
 
 
-@pytest.mark.parametrize("n", [199, 200])
-def test_missing_source_and_rejected_reference_are_counted_before_discard_without_double_counting(tmp_path, n):
+@pytest.mark.parametrize(("listed", "calculated", "closed", "overall"), [
+    (199, 200, 201, True), (200, 199, 200, False), (200, 200, 199, False),
+])
+def test_missing_and_rejected_sources_count_once_per_stage_and_overall(tmp_path, listed, calculated, closed, overall):
     run = reading(tmp_path)
     bad = REF | {"q": "Lampor 13"}  # right page, wrong occurrence
-    answers = [{"krav": [{"refs": [REF] * (n - 1)}, {"refs": [bad]}]},
-               {"flags": [{"refs": []}, {"refs": [REF] * (n - 1)}]}]
+    answers = [{"krav": [{"refs": [REF] * (listed - 1)}, {"refs": [bad]}]},
+               {"posts": [{"lvl": "B", "refs": []}, {"refs": [REF] * (calculated - 1)}]},
+               {"flags": [{"refs": []}, {"refs": [REF] * (closed - 1)}]}]
     report = {"quotes": {"dropped": 1, "moved": 0}, "dropped": [{"kind": "krav", "ref": bad}],
-              "without_source": [{"kind": "krav"}, {"kind": "flags"}]}
+              "without_source": []}
     out = {"checks": {}, "gaps": []}
     whole.sources(run, answers, load(run / "bundle.json"), report, out)
-    assert out["sources"]["failed"] == 2 and out["sources"]["total"] == 2 * n
-    assert out["sources"]["list"]["dropped"] == out["sources"]["closing"]["missing"] == 1
-    assert out["checks"]["sources_within_1_in_200"] is (n == 200)
+    sources = out["sources"]
+    assert not out["gaps"] and sources["failed"] == 3 and sources["total"] == listed + calculated + closed
+    assert sources["list"]["dropped"] == sources["calculation"]["missing"] == sources["closing"]["missing"] == 1
+    assert sources["list"]["within_1_in_200"] is (listed >= 200)
+    assert sources["calculation"]["within_1_in_200"] is (calculated >= 200)
+    assert sources["closing"]["within_1_in_200"] is (closed >= 200)
+    assert out["checks"]["sources_within_1_in_200"] is overall
 
 
 def test_checks_use_final_marks_not_model_levels_and_keep_the_two_quantity_tests_separate(tmp_path):

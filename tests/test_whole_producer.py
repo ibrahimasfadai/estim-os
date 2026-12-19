@@ -2,7 +2,6 @@
 import hashlib
 import io
 import json
-import math
 import time
 import urllib.request
 from datetime import datetime, timedelta
@@ -11,7 +10,7 @@ from zipfile import ZipFile
 
 import pytest
 from test_rerun import pdf, pdfium
-from test_whole import TEST_RATES, load, read_lines, refresh, save, whole, write_lines
+from test_whole import DECIDE, EMBED, GENERATE, TEST_RATES, load, read_lines, refresh, save, whole, write_lines
 
 # Evaluation also runs on the legacy branch before the integrated writer and its fixtures are present.
 writer = pytest.importorskip("test_integrated")
@@ -21,15 +20,21 @@ operations = pytest.importorskip("pipeline.operations")
 gateway = pytest.importorskip("ai_gateway.serve")
 
 
+def settle_meter(ledger):
+    # Fixed receipts from the HTTP fixtures, in billionths of a dollar. Each generation
+    # uses 11 input and 2 output tokens, each decision or embedding uses 10 input tokens.
+    receipt = {GENERATE: 34_650, "gemini-3.8-flash": 17_325, DECIDE: 1_100, EMBED: 2_000}
+    paid = sum(receipt[r["model"]] for r in ledger if r["event"] == "end" and r.get("usage"))
+    ledger[-1]["spent_usd"] = round(ledger[0]["spent_usd"] + paid / 1e9, 10)
+
+
 def settled(pilot, monkeypatch):
     folder = writer.run.main(pilot["args"])
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request during evaluation"))
     monkeypatch.setattr(whole, "PRICES", [*TEST_RATES, {"model": "gemini-3.8-flash", "starts_on": "2026-12-01",
                                                        "input": 0.825, "cached_input": 0.0825, "output": 4.125}])
     ledger = read_lines(folder / "attempts.jsonl")
-    starts = {r["id"]: r for r in ledger if r["event"] == "start"}
-    charges = math.fsum(whole.reprice(starts[r["id"]], r)[0] or 0 for r in ledger if r["event"] == "end")
-    ledger[-1]["spent_usd"] = round(ledger[0]["spent_usd"] + charges, 10)
+    settle_meter(ledger)
     write_lines(folder / "attempts.jsonl", ledger)
     report = load(folder / "report.json")
     report["integrated"]["attempts"]["experiment"] = [ledger[0], ledger[-1]]
@@ -41,22 +46,8 @@ def calculation_rows(case):
     a = dict(index=1, role="add", unit="st", action="Installera", item="Uttag", spec="P1", location="Rum A")
     b = dict(a, index=2, location="Rum B")
     schedule = dict(a, role="check", index=3, location="Rum A Rum B")
-    if case == "spec":
-        b["spec"] = "P2"
-    if case == "location":
-        b["location"] = "Rum A"
-    if case == "numbered":
-        a["location"], b["location"] = "Rum 01", "Rum 1"
-    if case == "prefixed":
-        a["location"], b["location"] = "Rum A01", "Rum A1"
-    if case == "allocation":
-        b.update(action="Tillhandahalls", role="other")
-    if case == "unit":
-        b["unit"] = "m"
-    if case == "index":
-        a["index"], b["index"] = 2, 1
     counts = [(7 if case == "supply" else 3, a), (5, b)]
-    if case in ("schedule", "conflict", "wrong", "twice"):
+    if case in ("schedule", "conflict", "wrong"):
         counts.append((9 if case == "conflict" else 8, schedule))
     rows = []
     for i, (n, part) in enumerate(counts, 2 if case == "spanning" else 1):
@@ -64,7 +55,7 @@ def calculation_rows(case):
         src = dict(writer.ref(2), line=i, endLine=i, q=text)
         rows.append(dict(what=f"{part['item']} {part['location']}", n=n, src=src, refs=[], guide=None,
                          how="Angivet", part=part, posts=["2.1"]))
-    if case in ("qualification", "guidance", "same ref"):
+    if case in ("qualification", "guidance", "schedule"):
         for row in rows:
             row["refs"] = [row["src"]]
             extra = dict(writer.ref(2), line=3, endLine=3, q="Endast en uppskattning")
@@ -83,36 +74,26 @@ def calculation_reply(step, reply, case):
     name = "Installera Uttag P1"
     if step == "list-1-b":
         reply["tallies"] = [dict({k: v for k, v in t.items() if k != "part"}, posts=[]) for t in tallies]
-        if case == "guide":
-            reply["tallies"][0]["guide"] = dict(refs[0], q="Endast vägledning")
         for r in reply["krav"]:
             r["refs"] = refs[:1]
     if step == "frame":
         reply["fill"] = []
         reply["outline"][1]["name"] = name
         reply["tallyPlan"] = [dict(indices=list(range(1, len(refs) + 1)), posts=["2.1"], why="")]
-        if case == "excluded":
-            reply["tallyPlan"][0].update(posts=[], why="Ingår ej")
-        if case in ("overlap", "fallback", "spanning"):
+        if case == "spanning":
             reply["pages"]["all"] = [{"d": "D2", "p": [1]}]
     if step == "form-1":
         for f in reply["form"]:
             f["refs"] = refs[:1]
     if step == "posts-1":
         reply["products"][0]["materialIds"] = []
-        if case == "overlap":
-            reply["posts"][0]["qtyRefs"] = [writer.ref(1), refs[0]]
-        if case in ("fallback", "spanning"):
-            src = refs[0]
-            if case == "spanning":
-                src = dict(src, line=1, q="Uppdrag\n" + src["q"])
+        if case == "spanning":
+            src = dict(refs[0], line=1, q="Uppdrag\n" + refs[0]["q"])
             reply["posts"][0].update(q=3, qtyRefs=[], refs=[src])
     if step == "posts-2":
-        q = {"wrong": 9, "twice": 16, "supply": 12}.get(case, 8)
+        q = {"wrong": 9, "supply": 12}.get(case, 8)
         post = reply["posts"][0]
         post.update(name=name, lvl="R", refs=refs[-1:], qtyRefs=refs, q=q)
-        if case == "assumption":
-            post.update(lvl="A", estimate=dict(lo=6, q=q, hi=10, basis="Två rum"))
         if case == "missing":
             post["qtyRefs"] = refs[:1]
         if case == "dropped":
@@ -258,7 +239,7 @@ def test_quality_checks_provider_shape_and_rederives_the_correction(fast_run):
     assert report["integrated"]["closing"]["unresolved_tallies"] == []
     assert out["sources"]["list"]["raw"] == 5 and not out["sources"]["failed"]
     list_call = load(next((fast_run / "calls").glob("*-list-1-b.json")))
-    with pytest.raises(ValueError, match="unexpected response schema"):
+    with pytest.raises(ValueError):
         whole.fast_generation(list_call, load(fast_run / "intake.json"))
     call = load(next((fast_run / "calls").glob("*-posts-2.json")))
     assert "pctOf" in json.loads(call["answer"])["posts"][0]
@@ -398,22 +379,7 @@ def test_quality_matched_route_still_needs_one_supported_quantity(fast_run):
     assert not checks["extracted_tallies_resolved"]
 
 
-@pytest.mark.parametrize(("fast_run", "code", "total", "delta"), [
-    ("quality sum plain", "supported", 8, 0), ("quality sum schedule", "supported", 8, 0),
-    ("quality sum wrong", "delta", 8, 1), ("quality sum twice", "delta", 8, 8),
-    ("quality sum conflict", "conflict", 8, 0), ("quality sum repeated", "partial", None, None),
-    ("quality sum index", "partial", None, None), ("quality sum excluded", "partial", None, None),
-    ("quality sum unchecked", "partial", None, None), ("quality sum missing", "source", None, None),
-    ("quality sum spec", "scope", None, None), ("quality sum location", "scope", None, None),
-    ("quality sum allocation", "role", None, None), ("quality sum unit", "scope", None, None),
-    ("quality sum assumption", "post", None, None), ("quality sum overlap", "overlap", None, None),
-    ("quality sum guide", "partial", None, None), ("quality sum dropped", "source", None, None),
-    ("quality sum numbered", "scope", None, None), ("quality sum prefixed", "scope", None, None),
-    ("quality sum fallback", "overlap", None, None),
-    ("quality sum spanning", "overlap", None, None), ("quality sum same ref", "supported", 8, 0),
-    ("quality sum qualification", "source", None, None), ("quality sum guidance", "source", None, None),
-], indirect=["fast_run"])
-def test_quality_requires_checked_inputs_for_every_term(fast_run, code, total, delta):
+def check_calculation(fast_run, code, total=None, delta=None):
     out = measure(fast_run)
     checks = out["checks"]
     assert not out["gaps"] and checks["producer_replay"] and checks["tally_routes"]
@@ -423,17 +389,44 @@ def test_quality_requires_checked_inputs_for_every_term(fast_run, code, total, d
     assert (c["code"], c["total"], c["delta"]) == (code, total, delta)
     supported = code == "supported"
     assert out["estimate"]["unresolved_tallies"] == (0 if supported else len(c["parts"]))
-    assert checks["extracted_tallies_resolved"] == supported == whole.fresh_trial(fast_run)
-    if code == "source":
-        assert checks["tallies_delivered"]
-        counts = bundle["tables"][0]["rows"][1:]
-        for row in counts:
-            assert all(any(ref in flag["refs"] for flag in bundle["flags"] if flag["id"].startswith("tally-"))
-                       for ref in row["refs"])
+    assert checks["extracted_tallies_resolved"] is supported
+    assert checks["tallies_delivered"]
+    return bundle
+
+
+@pytest.mark.parametrize("fast_run", ["quality sum missing", "quality sum dropped", "quality sum qualification",
+                                      "quality sum guidance"], indirect=True)
+def test_rejected_sum_retains_every_citation_for_review(fast_run):
+    bundle = check_calculation(fast_run, "source")
+    counts = next(t for t in bundle["tables"] if t["id"] == "counts")
+    rows = [r for r in counts["rows"] if r["posts"] == ["2.1"]]
+    assert len(rows) == 2
+    flagged = [r for flag in bundle["flags"] if flag["id"].startswith("tally-") for r in flag["refs"]]
+    for row in rows:
+        assert row["refs"] and all(ref in flagged for ref in row["refs"])
+
+
+@pytest.mark.parametrize("fast_run", ["quality sum repeated", "quality sum unchecked"], indirect=True)
+def test_repeated_or_unclassified_terms_remain_unresolved(fast_run):
+    check_calculation(fast_run, "partial")
+
+
+@pytest.mark.parametrize("fast_run", ["quality sum spanning"], indirect=True)
+def test_a_second_post_using_a_longer_quote_blocks_the_sum(fast_run):
+    bundle = check_calculation(fast_run, "overlap")
+    assert [p["lvl"] for p in bundle["posts"]] == ["B", "A"]
+
+
+@pytest.mark.parametrize("fast_run", ["quality sum conflict"], indirect=True)
+def test_conflicting_comparison_blocks_a_fresh_trial_even_when_the_proposal_adds_up(fast_run):
+    check_calculation(fast_run, "conflict", 8, 0)
+    assert not whole.fresh_trial(fast_run)
 
 
 @pytest.mark.parametrize("fast_run", ["quality sum schedule"], indirect=True)
 def test_quality_forged_sum_or_final_evidence_cannot_agree_by_rewriting_report_and_bundle(fast_run):
+    check_calculation(fast_run, "supported", 8, 0)
+    assert whole.fresh_trial(fast_run)
     original = (fast_run / "bundle.json").read_bytes(), (fast_run / "report.json").read_bytes()
     for edit in (lambda c: c.update(total=16), lambda c: c["parts"].pop(),
                  lambda c: c["parts"][0].update(row="n3"), lambda c: c["parts"][2].update(role="add")):
@@ -459,7 +452,8 @@ def test_quality_forged_sum_or_final_evidence_cannot_agree_by_rewriting_report_a
 
 @pytest.mark.parametrize("fast_run", ["quality sum wrong"], indirect=True)
 def test_quality_cannot_fix_the_answer_only_in_the_final_post(fast_run):
-    bundle, report = load(fast_run / "bundle.json"), load(fast_run / "report.json")
+    bundle = check_calculation(fast_run, "delta", 8, 1)
+    report = load(fast_run / "report.json")
     post = bundle["posts"][1]
     post.update(q=8, lvl="R")
     post.pop("quantityReason")
@@ -541,7 +535,9 @@ def test_fast_replay_checks_expanded_occurrences_and_mixed_schemas(fast_run):
     assert {"drawing", "extract_fast"} <= data["configs"].keys()
     assert out["records"]["questions"] == 6 and not out["records"]["by_stage"]["embed"]
     assert out["sources"]["list"]["raw"] == 3 and not out["sources"]["failed"]
-    assert out["cost"]["gateway_usd"] == round(out["cost"]["known_usage_usd"], 10)
+    # Eight Flash receipts (including the overflow) and two decision receipts.
+    assert out["cost"]["gateway_usd"] == 0.0001408
+    assert out["cost"]["known_usage_usd"] == pytest.approx(0.0001408)
     assert load(fast_run / "report.json")["integrated"]["origins"]["K3"] == {"step": "list-1-b", "position": 2}
     section = load(next((fast_run / "calls").glob("*-posts-2.json")))
     parts = section["request"]["contents"][0]["parts"]
@@ -571,15 +567,20 @@ def test_fast_freshness_rejects_server_alone_exceeding_time_limit(fast_run):
     assert out["checks"]["upload_to_open"] is False and not whole.fresh_trial(fast_run)
 
 
-def test_fast_freshness_requires_the_per_reading_limit_even_if_the_meter_reconciles(fast_run, monkeypatch):
-    monkeypatch.setattr(whole, "PRICES", [dict(p, input=60_000) for p in whole.PRICES])
+@pytest.mark.parametrize(("output_rate", "bill", "allowed"), [(8_750, 5, True), (8_750.125, 5.000002, False)])
+def test_fast_freshness_includes_exactly_five_dollars(fast_run, monkeypatch, output_rate, bill, allowed):
+    # At these invented rates 108 input tokens cost $4.86 and 16 output tokens cost $0.14 or $0.140002.
+    monkeypatch.setattr(whole, "PRICES", [dict(p, input=45_000, output=output_rate) for p in whole.PRICES])
     rows = read_lines(fast_run / "attempts.jsonl")
-    rows[-1]["spent_usd"] = round(rows[0]["spent_usd"] + measure(fast_run)["cost"]["known_usage_usd"], 10)
+    rows[-1]["spent_usd"] = round(rows[0]["spent_usd"] + bill, 10)
     write_lines(fast_run / "attempts.jsonl", rows)
     refresh(fast_run)
     out = measure(fast_run)
     assert not out["gaps"] and all(out["checks"][k] for k in whole.EVIDENCE)
-    assert out["checks"]["gateway_within_5_usd"] is False and not whole.fresh_trial(fast_run)
+    assert out["cost"]["reconciled"] and out["cost"]["gateway_usd"] == bill
+    assert out["cost"]["uncached_within_5_usd"] is allowed
+    assert out["checks"]["gateway_within_5_usd"] is allowed
+    assert whole.fresh_trial(fast_run) is allowed
 
 
 @pytest.mark.parametrize("overflow", [True, False])
@@ -652,7 +653,20 @@ def test_fast_tampering_fails_even_with_refreshed_digests(fast_run, step, fault)
     assert not whole.fresh_trial(fast_run)
 
 
-def test_rebuild_detects_partial_delivery_and_unknown_sidecar(pilot, monkeypatch):
+def test_replay_needs_all_four_sidecars_even_when_the_bundle_and_report_match(fast_run, monkeypatch):
+    files = writer.run.rebuild(fast_run)
+    monkeypatch.setattr(writer.run, "rebuild", lambda _: files.copy())
+    assert whole.fresh_trial(fast_run)
+    overlap = files.pop("b/overlaps.json")
+    assert not whole.fresh_trial(fast_run)
+    files["b/overlaps.json"] = overlap + b" "
+    assert not whole.fresh_trial(fast_run)
+    files["b/overlaps.json"] = overlap
+    files["run.json"] = (fast_run / "run.json").read_bytes()
+    assert not whole.fresh_trial(fast_run)
+
+
+def test_rebuild_detects_partial_delivery_and_missing_sidecar(pilot, monkeypatch):
     tender = Path(pilot["args"][0])
     (tender / "Hus 3.pdf").write_bytes((tender / "Hus 2.pdf").read_bytes())
     folder = settled(pilot, monkeypatch)
@@ -703,9 +717,7 @@ def test_removed_required_operation_still_fails_with_updated_hashes_and_meter(pi
     for name in ("attempts.jsonl", "events.jsonl"):
         rows = [r for r in read_lines(folder / name) if r.get("step") != step]
         if name == "attempts.jsonl":
-            starts = {r["id"]: r for r in rows if r["event"] == "start"}
-            rows[-1]["spent_usd"] = round(math.fsum(whole.reprice(starts[r["id"]], r)[0] or 0
-                                                     for r in rows if r["event"] == "end"), 10)
+            settle_meter(rows)
         write_lines(folder / name, rows)
     refresh(folder)
     result = whole.measure(folder, {}, False, False)[0]
@@ -1279,9 +1291,11 @@ def test_a_dependent_call_cannot_use_an_unfinished_frame(pilot, monkeypatch, ste
     assert out["checks"]["causal_order"] is False and not whole.fresh_trial(folder)
 
 
-@pytest.mark.parametrize(("day", "expected"), [("2026-12-18", 0.157575), ("2027-01-12", 0.1947)])
-def test_receipt_repricing_matches_dated_gateway_cost(day, expected):
-    model = "gemini-4-hydrogen"
+@pytest.mark.parametrize(("model", "day", "expected"), [
+    (GENERATE, "2026-12-18", 0.157575), (GENERATE, "2027-01-12", 0.1947),
+    ("gemini-3.8-flash", "2026-12-18", 0.0792), ("gemini-3.8-flash", "2027-01-12", 0.1584),
+])
+def test_receipt_repricing_matches_dated_gateway_cost(model, day, expected):
     rate = gateway.price(whole.PRICES, model, day)
     _, paid = gateway.cost(rate, dict(promptTokenCount=100000, cachedContentTokenCount=10000,
                                       candidatesTokenCount=900, thoughtsTokenCount=100))

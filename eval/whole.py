@@ -1930,8 +1930,9 @@ def producer_matches(run, bundle, report, intake, boxes, calls, incomplete, proo
     if "failed_dropped" not in old and audit.get("failed_dropped") == []:
         old["failed_dropped"] = []
     replay_inputs(run, intake, boxes, calls, incomplete, proof)
+    sidecars = ("b/labels.json", "b/overlaps.json", "b/guides.json", "b/files.json")
     return (proof["scope"] and encoded(checked) == encoded(bundle) and encoded(expected) == encoded(report)
-            and all((run / key).read_bytes() == content for key, content in files.items()))
+            and files == {name: (run / name).read_bytes() for name in sidecars})
 
 
 def fast_inputs(calls, answers, advice, boxes, workbooks, pairs, *, quality=False, extras=None, intake=None, final=()):

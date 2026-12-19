@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from test_rerun import assert_rebuilt, http_error, pdf, rebuilt_report  # noqa: E402
 
-from pipeline import integrated, load, preview, read, run  # noqa: E402
+from pipeline import intake, integrated, load, preview, read, run  # noqa: E402
 from pipeline.integrated import groups  # noqa: E402
 
 USAGE = {"prompt": 10, "cached": 0, "output": 0, "thoughts": 0}
@@ -70,6 +70,7 @@ def reply(step, request) -> dict:
 
 @pytest.fixture
 def pilot(tmp_path, monkeypatch):
+    monkeypatch.setattr(intake, "PAGE_PX", 350)  # test_workers checks full-size rendering
     folder, home = tmp_path / "tender", tmp_path / "data"
     folder.mkdir()
     for i in (1, 2):

@@ -65,7 +65,7 @@ class Api:
     def __init__(self, data: Path, email: str = "testa@example.com", google: Google | None = None):
         self.data = data
         self.srv = serve.server(Store(data / "runs", data / "state"), data / "projects", google=google)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True).start()
         self.client = logged_in(self.srv, email)[0]
 
     def raw(self, method: str, path: str, body: bytes | None = None, ctype: str = "") -> tuple[int, bytes]:

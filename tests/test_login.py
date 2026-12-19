@@ -76,7 +76,7 @@ def invent(root: Path) -> None:
 
 def started(root: Path, google: identity.Google | None = None) -> serve.Server:
     srv = serve.server(Store(root / "runs", root / "state"), root / "projects", app=root / "app", google=google)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
     return srv
 
 

@@ -89,7 +89,7 @@ class Gateway:
                 pass
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True).start()
 
     def set(self, what: dict) -> None:
         """Let held requests go, or say what to hold, keep busy, fail, refuse, refuse as Google and answer from now

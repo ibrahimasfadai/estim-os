@@ -10,7 +10,7 @@ from test_integrated import assert_rebuilt, load, pdf, rebuilt_after_replacement
 from test_integrated import pilot as pilot
 
 from api.store import Store
-from pipeline import integrated
+from pipeline import integrated, operations
 
 
 def open_store(folder, state="state"):
@@ -38,6 +38,7 @@ def test_refresh_does_not_unpublish_a_pinned_estimate_or_change_any_project(pilo
     run.main([args[0], "annat", *args[2:], "--from", str(folder)])
     snapshot, edits, projects = committed(folder), store.changes(), store.projects()
     assert len(projects) == 2 and store.finished("hus") == ["r1", "r2"]
+    store.db.parent.rename(store.db.parent.with_name("relocated"))
     pilot["sent"].clear()
     change_extraction(monkeypatch)
     if mode == "ordinary":
@@ -46,10 +47,39 @@ def test_refresh_does_not_unpublish_a_pinned_estimate_or_change_any_project(pilo
     with pytest.raises(SystemExit, match=r"pinned.*--from"):
         run.main([*args, *extra])
     assert not pilot["sent"]
+    store = open_store(folder, "relocated")
     assert store.projects() == projects and store.changes() == edits
     assert store.pinned("hus") == "r1" and store.finished("hus") == ["r1", "r2"]
     assert committed(folder) == snapshot and not (folder / run.REFRESH).exists()
     assert_rebuilt(folder)
+
+
+def test_older_finished_run_without_permission_stays_protected_before_the_app_starts(pilot):
+    folder = run.main(pilot["args"])
+    (folder / ".replaceable").unlink(missing_ok=True)
+    original = committed(folder)
+    pilot["sent"].clear()
+    with pytest.raises(SystemExit, match="--from"):
+        run.main([*pilot["args"], "--fresh"])
+    assert not pilot["sent"] and committed(folder) == original
+
+
+def test_first_pin_cannot_choose_a_copy_retired_during_listing(pilot, monkeypatch):
+    args = pilot["args"]
+    source = run.main(args)
+    store = open_store(source)
+    assert store.finished("hus") == ["r1"]
+    copy = run.main([*args[:-1], "r2", "--from", str(source)])
+    unlink = Path.unlink
+
+    def retire(path, *a, **kw):
+        if path == copy / ".replaceable":
+            operations.replacement(copy, unpublish=True)
+        return unlink(path, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", retire)
+    assert store.pinned("hus") == "r1"
+    assert not (copy / "bundle.json").exists()
 
 
 def test_pinned_unchanged_run_and_copy_are_free_and_leave_original_in_place(pilot):

@@ -148,13 +148,6 @@ def _row(t) -> dict:
 class Store:
     def __init__(self, runs: Path, state: Path):
         self.runs, self.db = runs, state / "estim.db"
-        # A standalone reader cannot discover a custom --state. Register the runs tree before we
-        # can observe or pin a bundle. Keep the marker after shutdown, as pins and edits persist.
-        if state.resolve() != runs.resolve().parent / "state":
-            runs.mkdir(parents=True, exist_ok=True)
-            marker = runs / ".estim-store"
-            if not marker.exists():
-                marker.touch(mode=0o600)
         state.mkdir(parents=True, exist_ok=True)
         with self.tx() as db:
             db.executescript(SCHEMA)
@@ -174,7 +167,19 @@ class Store:
         d = self.runs / slug
         if not SLUG.fullmatch(slug) or slug not in [r.name for r in self.runs.iterdir()] or not d.is_dir():
             return []
-        return sorted(r.name for r in d.iterdir() if (r / "bundle.json").is_file() and (r / "report.json").is_file())
+        found = []
+        for run in d.iterdir():
+            bundle = run / "bundle.json"
+            if not bundle.is_file() or not (run / "report.json").is_file():
+                continue
+            # Withdraw permission before offering this ID for pinning. A reader retiring the bundle
+            # must either put it back or have already taken it out of the listing.
+            marker = run / ".replaceable"
+            if marker.is_file():
+                marker.unlink(missing_ok=True)
+            if bundle.is_file():
+                found.append(run.name)
+        return sorted(found)
 
     def pinned(self, slug: str) -> str | None:
         """The run shown for slug, or None. The first time slug is seen, its latest finished run is pinned."""

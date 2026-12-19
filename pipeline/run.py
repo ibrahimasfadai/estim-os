@@ -49,7 +49,7 @@ from pipeline.read import (  # noqa: E402
     tender_lines,
 )
 
-INVOCATION_FILES = ("lock", "events.jsonl", "log.txt", "preview.json", "attempts.jsonl")
+INVOCATION_FILES = ("lock", "events.jsonl", "log.txt", "preview.json", "attempts.jsonl", ".replaceable")
 REFRESH = ".fresh"
 COPY = ".copy.json"
 
@@ -188,6 +188,9 @@ def reading(run: Path, integrated: bool = False) -> Iterator[None]:
         if integrated:
             from pipeline.operations import restore_publication
             restore_publication(run)
+            # Only a new ID gets permission. The app can withdraw it permanently, even before a pin.
+            if not (run / "run.json").exists() and not (run / "bundle.json").exists():
+                (run / ".replaceable").touch(mode=0o600)
 
         def clear():
             if integrated:

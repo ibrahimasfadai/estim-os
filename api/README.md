@@ -16,7 +16,9 @@ code.
 
 `serve.py` gives the app one pinned run per project and keeps the estimator's changes. The first time it sees a
 project, it pins the latest finished run, the one with `bundle.json` and `report.json`. `pin` shows another finished
-run from then on. The server sends the stored files as they are and computes nothing; the label index of a result
+run from then on. Before offering a finished run for pinning, the API removes its `.replaceable` file if present
+so the integrated reader keeps that estimate intact even if the state directory moves.
+The server sends the stored files as they are and computes nothing; the label index of a result
 built before `b/labels.json` is the one answer it picks out of a stored file.
 
 | Request | Answer |

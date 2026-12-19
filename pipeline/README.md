@@ -178,10 +178,12 @@ without a quantified in-scope post or an explicit reason for setting them aside.
 The gateway holds the bill. A rejected answer with a known bill can be tried once more. A rejected answer
 with an unreadable receipt stops the reading. Inspect the ledger and the outstanding holds before resuming.
 
-Use a new run ID to change a published estimate in the app. `--from` copies the prior work and its request
-history, so an estimator can keep the earlier estimate and edits. Start the updated API once with any custom
-`--state` directory to register its published estimates. For an interrupted, unpublished run, continue
-with `--run-id` and the same settings. An interrupted integrated copy needs its unchanged source. For copies
+Each new integrated run starts with a `.replaceable` file. The API removes it before listing a finished run.
+The reader protects finished runs without this file, including older results. Older API versions leave
+the file in place. Use `--from` with a new run ID to change an estimate the app has served. This copies
+the prior work and request history and keeps the original estimate and edits.
+For an interrupted, unpublished run, continue with `--run-id` and the same settings.
+An interrupted integrated copy needs its unchanged source. For copies
 interrupted before this protection existed, start a new copy from the original run.
 `--stored` checks a finished reading offline. Keep the saved requests,
 PDF cuts, indexed lines and page images together for verification.

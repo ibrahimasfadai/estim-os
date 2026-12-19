@@ -245,30 +245,23 @@ def restore_publication(run: Path) -> None:
 def replacement(run: Path, *, unpublish: bool = False) -> None:
     """Check before a live request and again immediately before changing a finished generation.
 
-    The store chooses its first pin from the directory listing *before* opening a transaction. A SELECT of
-    pins would race that choice, and calling Store.pinned would itself change estimator state. Keep published
-    IDs immutable in the app's runs tree. Independent working copies can still be continued under a new ID.
+    The app removes .replaceable before listing the run as finished. Older runs without this permission
+    are protected too.
     """
     with _publication:
         bundle = run / "bundle.json"
         if not bundle.is_file():
             return
-        # Also check the logical parent if runs/ itself is a symlink.
-        roots = {p.parent.parent for p in (run, run.resolve())}
-
-        def managed():
-            return any((root / ".estim-store").exists() or (root.parent / "state" / "estim.db").exists()
-                       for root in roots)
-
-        if not managed():
+        marker = run / ".replaceable"
+        if marker.is_file():
             if not unpublish:
                 return
-            # The first store can start between the check and the rename. Let no sibling worker start
-            # replacing records until we have ruled out that race, or put the same generation back.
+            # The app can claim the run between the check and the rename. Check again while the
+            # bundle is out of the listing and put it back if the app won.
             retired = run / _RETIRING
             try:
                 bundle.replace(retired)
-                if not managed():
+                if marker.is_file():
                     retired.unlink()
                     return
             finally:

@@ -24,14 +24,15 @@ test('a calculation opens the chosen quantity row and the drawing it cites', asy
     await route.fulfill({ response, json: b })
   })
 
-  await page.goto('/p/kv-lyktan/moment?sel=p:1.1')
   const panel = page.getByRole('complementary', { name: 'Källa i underlaget' })
-  await expect(panel.getByText('Summa 4 + 3 = 7 st')).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'E-10 s. 1 →' })).toBeVisible()
-  await panel.getByRole('button', { name: 'E-10 s. 2 →' }).click()
-  await expect(panel.getByRole('heading', { name: 'A1 på plan 2' })).toBeVisible()
-  await expect(panel.getByText('Sida 2 av 3')).toBeVisible()
-  await expect(panel.getByText('”A1 A1”', { exact: true })).toBeVisible()
+  for (const [plan, quote] of [[1, 'A1'], [2, 'A1 A1']] as const) {
+    await page.goto('/p/kv-lyktan/moment?sel=p:1.1')
+    await expect(panel.getByText('Summa 4 + 3 = 7 st')).toBeVisible()
+    await panel.getByRole('button', { name: `E-10 s. ${plan} →` }).click()
+    await expect(panel.getByRole('heading', { name: `A1 på plan ${plan}` })).toBeVisible()
+    await expect(panel.getByText(`Sida ${plan} av 3`)).toBeVisible()
+    await expect(panel.getByText(`”${quote}”`, { exact: true })).toBeVisible()
+  }
 })
 
 test('links between a material requirement and its purchase work both ways when two products share a post', async ({ page }) => {

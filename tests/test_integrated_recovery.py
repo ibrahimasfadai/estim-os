@@ -14,7 +14,6 @@ import openpyxl
 import pytest
 import test_integrated as fixtures
 from test_integrated import USAGE, assert_rebuilt, http_error, load, pdf, read, ref, reply, run
-from test_rerun import rebuilt_report
 
 from pipeline import check, evidence, integrated, operations, save
 
@@ -336,7 +335,7 @@ def test_failed_only_never_replaces_the_committed_split(pilot, monkeypatch):
         run.main(only)
     assert pilot["sent"] == ["list-1"] * 3 and original == read.records(folder)
     assert load(folder / "splits/list-1.json") == marker
-    report = json.loads(rebuilt_report(folder))
+    report = fixtures.rebuilt_after_replacements(folder, billed=3)
     assert report["integrated"]["attempts"]["started"] == 15
     assert len(report["asked_again"]) == 4  # Original overflow plus three unsuccessful replacements.
     (folder / "calls" / marker["file"]).write_bytes(b"{}")

@@ -13,7 +13,7 @@ from openpyxl.styles import Protection
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from test_rerun import assert_rebuilt, http_error, pdf  # noqa: E402
+from test_rerun import assert_rebuilt, http_error, pdf, rebuilt_report  # noqa: E402
 
 from pipeline import integrated, load, preview, read, run  # noqa: E402
 from pipeline.integrated import groups  # noqa: E402
@@ -105,6 +105,16 @@ def pilot(tmp_path, monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", fetch)
     return settings
+
+
+def rebuilt_after_replacements(folder, *, billed):
+    """Each generation receipt adds 11 input and 2 output tokens even when the estimate stays pinned."""
+    expected = load(folder / "report.json")["integrated"]["attempts"]["known_tokens"]
+    expected["prompt"] += billed * 11
+    expected["output"] += billed * 2
+    report = json.loads(rebuilt_report(folder))
+    assert report["integrated"]["attempts"]["known_tokens"] == expected
+    return report
 
 
 def test_packed_groups_keep_every_page_exactly_once():

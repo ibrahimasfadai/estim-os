@@ -43,8 +43,8 @@ def is_background(*, title=TITLE, plan=None, review=None, **pricing):
 
 
 @pytest.mark.parametrize("change", [
-    dict(indices=[1, 1]), dict(indices=[1, 7]), dict(use="price"), dict(use="option"), dict(use="other"),
-    dict(why="!!!!!!!!!!!!!!"), dict(why=PLAN.upper() + "!"), dict(referenceOnly="Ytor (m2)"),
+    dict(indices=[1, 7]), dict(use="price"), dict(use="option"), dict(use="other"),
+    dict(why="!!!!!!!!!!!!!!"), dict(why=PLAN.upper() + "!"),
 ])
 def test_one_independent_review_must_agree_on_the_exact_field_and_use(change):
     assert not is_background(review=[dict(classification(REVIEW), **change)])
@@ -54,7 +54,6 @@ def test_an_area_needs_two_explicit_reasoned_votes():
     assert is_background()
     assert not is_background(review=[])
     assert not is_background(plan=dict(indices=[1], referenceOnly=TITLE, why=PLAN))
-    assert not is_background(plan=classification("Övrigt"))
 
 
 @pytest.mark.parametrize("title", ["Yta (kontrakt)", "Uppgift (CO2)", "Uppgift (L2)"])
@@ -62,14 +61,13 @@ def test_agreement_cannot_turn_other_fields_into_areas(title):
     assert not is_background(title=title)
 
 
-@pytest.mark.parametrize("unit", ["m²", "(m²)", "m²/rum", "100 m2", "cm²", "km^2"])
+@pytest.mark.parametrize("unit", ["(m²)", "m²/rum", "100 m2", "cm²", "km^2"])
 def test_area_can_be_priced_in_another_scale_or_compound_unit(unit):
     assert not is_background(posts=[dict(unit=unit, q=2, krav=[])])
 
 
 @pytest.mark.parametrize("pricing", [
     dict(products=[dict(unit="m^2", q=2)]),
-    dict(krav=[dict(id="K3", cat="arbete", refs=[dict(ref(3), q=TITLE)])]),
     dict(checklist=[dict(posts=["2.1"], refs=[area()["src"]])]),
 ])
 def test_purchase_or_linked_work_keeps_the_measurement_open(pricing):
@@ -78,6 +76,7 @@ def test_purchase_or_linked_work_keeps_the_measurement_open(pricing):
 
 @pytest.mark.parametrize("case", [
     "background", "price", "no plan", "source overlap", "wrong amount", "guide", "flag", "same amount",
+    "priced area", "short reason", "duplicate vote", "priced work", "wrong title",
 ])
 def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch, case):
     Path(fast["args"][0], "Hus 3.pdf").write_bytes(pdf(A4, [
@@ -93,18 +92,26 @@ def test_only_separately_reviewed_nonpricing_fields_reconcile(fast, monkeypatch,
     def answer(step, body):
         result = original(step, body)
         if step == "list-1":
-            result["krav"][-1].update(cat="ritningsnot", refs=[heading])
+            category = "arbete" if case == "priced work" else "ritningsnot"
+            result["krav"][-1].update(cat=category, refs=[heading])
             result["tallies"] = [observation]
             if case == "source overlap":
                 result["tallies"].append(dict(observation, what="Kontroll", src=None, refs=[heading]))
         if step == "frame" and case != "no plan":
-            result["tallyPlan"] = [dict(classification(PLAN), posts=[])]
+            why = "Övrigt" if case == "short reason" else PLAN
+            result["tallyPlan"] = [dict(classification(why), posts=[])]
+        if step == "posts-2" and case == "priced area":
+            result["posts"][0]["unit"] = "m²"
         if step == "posts-2" and case == "same amount":
             result["products"][0]["q"] = 23
         if step == "review":
             second = classification(REVIEW)
             if case == "price":
                 second["use"] = "price"
+            if case == "duplicate vote":
+                second["indices"] = [1, 1]
+            if case == "wrong title":
+                second["referenceOnly"] = "Ytor (m2)"
             result["tallyReview"] = [second]
             if case == "flag":
                 result["flags"] = [dict(id="f", kind="notering", title="Yta", desc="Underlag till golvvärme",

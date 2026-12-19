@@ -6,9 +6,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from test_integrated import assert_rebuilt, load, pdf, reply, run
+from test_integrated import assert_rebuilt, load, pdf, rebuilt_after_replacements, reply, run
 from test_integrated import pilot as pilot
-from test_rerun import rebuilt_report
 
 from api.store import Store
 from pipeline import integrated
@@ -205,7 +204,7 @@ def test_first_pin_while_answer_is_in_flight_wins_before_replacement(pilot, monk
     assert pilot["sent"] == ["list-1"]
     assert store.projects()[0]["run_id"] == "r1" and not store.changes()
     assert committed(folder) == original
-    attempts = json.loads(rebuilt_report(folder))["integrated"]["attempts"]
+    attempts = rebuilt_after_replacements(folder, billed=1)["integrated"]["attempts"]
     assert attempts["started"] == attempts["finished"] == 11
 
 
@@ -234,7 +233,8 @@ def test_unpaid_preflight_or_failed_step_keeps_previous_generation(pilot, monkey
         assert not pilot["sent"]
     assert committed(folder) == before
     assert open_store(folder).projects()[0]["run_id"] == "r1"
-    attempts = json.loads(rebuilt_report(folder))["integrated"]["attempts"]
+    report = rebuilt_after_replacements(folder, billed=2 if mode == "failed-only" else 0)
+    attempts = report["integrated"]["attempts"]
     assert attempts["started"] == 10 + len(pilot["sent"])
     assert attempts["without_usage"] == int(mode == "cancel")
 

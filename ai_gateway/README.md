@@ -230,8 +230,9 @@ again. Daily warnings include billable failures and lapsed requests. The counts 
 
 The pilot document must have both integer counts from its first reservation. Each pilot reservation and settlement
 also writes both counts to `gateway/control` in the same commit, conditional on both documents' versions.
-An existing pilot with two valid counts acquires this check on its first write. A missing pilot after it started,
-an invalid count or a mismatch stops pilot spending. A failed settlement keeps its hold.
+The development pilot requires both copies to exist and agree before the first request after the upgrade.
+Elsewhere, an existing pilot with two valid counts acquires the second copy on its first write. A missing pilot
+after it started, an invalid count or a mismatch stops pilot spending. A failed settlement keeps its hold.
 
 ### Rolling upgrades and rollback
 

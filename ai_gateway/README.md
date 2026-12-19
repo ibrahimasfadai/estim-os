@@ -122,19 +122,21 @@ or stop if the other three used their full reservations.
 | Gemini 4 Carbon | 1,015,808 | 32,768 | $5.1904512 | $5.1904512 |
 
 Send `X-Experiment: reading-200-v1` on every pilot request, including capability checks, retries and continuations.
-All runs and all three operations share a cumulative limit in addition to the day and month. The limit is $15.50
+All runs and all three operations share a cumulative limit in addition to the day and month. The pilot uses `DEV_PILOT_LIMIT`
 when both `K_SERVICE` and `FIRESTORE_DATABASE` are `ai-gateway-dev`. It stays at $10 everywhere else, including
 production. Requests without the header use only the ordinary limits. Any other experiment ID is rejected.
 There is no reset or raise for the pilot.
 If only pending holds prevent a reservation the caller receives 429 with `Retry-After`. If it cannot fit beside
 settled spend the caller gets 429 with `X-AI-Gateway: refused` and must stop.
 
-Before the one additional development reading, verify `/version`, `/name` and authenticated
-`GET /experiment/reading-200-v1`. Expect `limit_usd` 15.50, `spent_usd` 5.5001464975 and `held_usd` 0 before checks.
-That leaves $9.9998535025 including checks. Keep other pilot callers stopped. Development requires the existing
-counter, its matching copy in `gateway/control` and at least that prior spend. Never recreate or lower either copy.
-After the reading, stop pilot calls and verify zero held. A $10 revision rejects totals above $10.
-Once spend plus holds exceeds $10, use only revisions that accept the full balance, including for rollback.
+Stop pilot callers before the development upgrade. Verify `/version`, `/name` and authenticated
+`GET /experiment/reading-200-v1` before and after deployment. Only `limit_usd` should change, from 15.50 to 30.
+Require `spent_usd` 9.2642555825 and `held_usd` 0 both times. The existing counter and its copy in
+`gateway/control` must agree. Never recreate or lower either copy.
+
+The limit includes all checks, retries and outstanding holds. Keep other pilot callers
+stopped. After the reading, stop pilot calls and verify zero held. Roll back only to a revision that accepts
+the full balance. The previous revision rejects spend plus holds above its original ceiling.
 
 Each known bill counts even if the answer is unusable. The prompt, answer and thinking must sum to the total.
 Gemini 4 receipts must also fit the model's segment limit and the shared input and output window.

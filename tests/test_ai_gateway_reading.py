@@ -30,6 +30,7 @@ ASK = {EMBED: ROW, DECIDE: ROW | {"questions": {"a": "Is it an order?", "b": "Do
 WORST = {EMBED: 0.0016384, DECIDE: 0.02883584, GENERATE: 1.9464192}
 ENV = settings() | {"DAY_LIMIT_USD": "45", "MONTH_LIMIT_USD": "450"}
 DEV = {"K_SERVICE": "ai-gateway-dev", "FIRESTORE_DATABASE": "ai-gateway-dev"}
+DEV_SPENT = 92_642_555_825
 
 
 @pytest.fixture
@@ -457,54 +458,55 @@ def test_only_the_development_service_with_its_own_database_can_exceed_ten(cloud
 @pytest.mark.parametrize("period", ["day", "month"])
 def test_development_still_checks_the_ordinary_limits_first(cloud, period):
     g = gateway(NOW, **DEV, **{f"{period.upper()}_LIMIT_USD": "0"})
-    existing_pilot(g, 55_001_464_975)
+    existing_pilot(g, DEV_SPENT)
     assert ask(g, EMBED)[1]["X-AI-Gateway"] == "refused" and not cloud.asked
-    assert lines(g)[0]["refused"] == period and counts(g)["spent_usd"] == 5.5001464975
+    assert lines(g)[0]["refused"] == period and counts(g)["spent_usd"] == 9.2642555825
 
 
 def test_development_keeps_prior_spend_and_counts_a_check_and_concurrent_holds_across_restarts(cloud):
     g = gateway(NOW, **DEV)
-    existing_pilot(g, 55_001_464_975)
-    assert counts(g) == {"limit_usd": 15.5, "spent_usd": 5.5001464975, "held_usd": 0}
+    existing_pilot(g, DEV_SPENT)
+    assert counts(g) == {"limit_usd": 30, "spent_usd": 9.2642555825, "held_usd": 0}
     assert ask(g, EMBED, {"text": "x"}, PILOT | {"X-Run": "check"})[0] == 200
-    paid = 55_001_464_975 + 2_000  # one embedding token
-    together = threading.Barrier(2)
+    paid = DEV_SPENT + 2_000  # one embedding token
+    neon = "/generate/gemini-4-neon"
+    together = threading.Barrier(4)
 
     def crash(body):
         together.wait(timeout=5)
         raise Stopped
 
     cloud.model = crash
-    with ThreadPoolExecutor(2) as pool:
-        calls = [pool.submit(ask, gateway(NOW, **DEV), "/generate/gemini-4-neon", long_request()) for _ in range(2)]
+    with ThreadPoolExecutor(4) as pool:
+        calls = [pool.submit(ask, gateway(NOW, **DEV), neon, long_request()) for _ in range(4)]
         for call in calls:
             with pytest.raises(Stopped):
                 call.result()
     before = gateway(NOW + timedelta(seconds=serve.LAPSE - 1), **DEV)
-    assert counts(before) == {"limit_usd": 15.5, "spent_usd": paid / serve.UNITS, "held_usd": 8.650752}
-    status, headers, _ = ask(before, GENERATE)
+    assert counts(before) == {"limit_usd": 30, "spent_usd": paid / serve.UNITS, "held_usd": 17.301504}
+    status, headers, _ = ask(before, neon, long_request())
     assert status == 429 and "Retry-After" in headers and "X-AI-Gateway" not in headers
     for delay in (timedelta(seconds=serve.LAPSE), timedelta(days=31)):
         later = gateway(NOW + delay, **DEV)
-        assert counts(later) == {"limit_usd": 15.5, "spent_usd": (paid + 86_507_520_000) / serve.UNITS, "held_usd": 0}
-        assert ask(later, GENERATE)[1]["X-AI-Gateway"] == "refused"
-    assert len(cloud.asked) == 3 and sum(bool(x.get("lapsed")) for x in lines(g)) == 2
+        assert counts(later) == {"limit_usd": 30, "spent_usd": (paid + 173_015_040_000) / serve.UNITS, "held_usd": 0}
+        assert ask(later, neon, long_request())[1]["X-AI-Gateway"] == "refused"
+    assert len(cloud.asked) == 5 and sum(bool(x.get("lapsed")) for x in lines(g)) == 4
 
 
 @pytest.mark.parametrize("extra", [0, 1])
 def test_development_reservation_to_the_last_unit(cloud, extra):
     g = gateway(NOW, **DEV)
-    paid = 155_000_000_000 - 16_384_000 + extra  # one full embedding hold, or one unit short
+    paid = 30 * serve.UNITS - 16_384_000 + extra  # one full embedding hold, or one unit short
     existing_pilot(g, paid)
     if not extra:
         cloud.embed = lambda body: (200, {})  # missing receipt spends the entire hold
         assert ask(g, EMBED)[0] == 502
-        paid = 155_000_000_000
+        paid = 30 * serve.UNITS
     again = gateway(NOW + timedelta(days=31), **DEV)
     status, headers, _ = ask(again, EMBED)
     assert status == 429 and headers["X-AI-Gateway"] == "refused" and "Retry-After" not in headers
     assert len(cloud.asked) == 1 - extra
-    assert counts(again) == {"limit_usd": 15.5, "spent_usd": paid / serve.UNITS, "held_usd": 0}
+    assert counts(again) == {"limit_usd": 30, "spent_usd": paid / serve.UNITS, "held_usd": 0}
     assert again.store.read(serve.PILOT) == {"spent": paid, "held": 0}
     assert again.store.read(serve.CONTROL).items() >= serve.pilot_guard(paid, 0).items()
 
@@ -513,8 +515,8 @@ def test_development_reservation_to_the_last_unit(cloud, extra):
 def test_development_never_starts_a_fresh_allowance_or_ignores_damage(cloud, damage):
     g = gateway(NOW, **DEV)
     if damage != "missing":
-        invalid = {"below prior spend": 55_001_464_974, "above limit": 155_000_000_001}
-        existing_pilot(g, invalid.get(damage, 6 * serve.UNITS))
+        invalid = {"below prior spend": DEV_SPENT - 1, "above limit": 30 * serve.UNITS + 1}
+        existing_pilot(g, invalid.get(damage, DEV_SPENT))
     if damage == "no mirror":
         g.store.drop(serve.CONTROL)
     if damage == "mismatch":

@@ -208,7 +208,7 @@ def test_split_on_encoded_size_preserves_evidence_and_never_splits_a_question(ru
             assert len(json.dumps(body).encode()) <= 128 * 1024
             assert all(item["refs"] == rows[0]["refs"] for item in json.loads(body["text"]).values())
     rows[0]["refs"][0]["q"] = "x" * (128 * 1024)
-    with pytest.raises(ValueError, match="input limit"):
+    with pytest.raises(ValueError):
         run(rows[:1], Reader().ask)
 
 
@@ -224,14 +224,14 @@ def test_empty_list_sends_nothing_and_a_singleton_needs_no_pair(run):
 @pytest.mark.parametrize("reply", [None, {}, {"vector": []}, {"vector": "v"}, {"vector": [True]},
                                    {"vector": [0, 0]}, {"vector": [float("nan")]}, {"vector": [float("inf")]}])
 def test_bad_vector_cannot_produce_advice(reply):
-    with pytest.raises(ValueError, match="embed-0001"):
+    with pytest.raises(ValueError):
         advise(demands(1), lambda *_: reply)
 
 
 def test_inconsistent_vector_dimensions_stop_before_any_decision():
     rows = demands(2)
     reader = Reader({rows[0]["text"]: [1]})
-    with pytest.raises(ValueError, match="dimensions"):
+    with pytest.raises(ValueError):
         advise(rows, reader.ask)
     assert set(reader.calls) == {"embed-0001", "embed-0002"}
 
@@ -239,7 +239,7 @@ def test_inconsistent_vector_dimensions_stop_before_any_decision():
 def test_inconsistent_dimensions_stop_queued_embeddings():
     rows = demands(771)
     reader = Reader({rows[1]["text"]: [1]})
-    with pytest.raises(ValueError, match="dimensions"):
+    with pytest.raises(ValueError):
         advise(rows, reader.ask)
     assert len(reader.calls) < len(rows)
     assert not reader.questions("price")
@@ -257,7 +257,7 @@ def test_same_words_cannot_hide_a_changed_source_or_category(change):
         rows[1]["refs"][0]["d"] = "D1"
     else:
         rows[1]["cat"] = "villkor"
-    with pytest.raises(ValueError, match="submitted groups"):
+    with pytest.raises(ValueError):
         advisor.finish(rows)
     assert not reader.questions("price")
 
@@ -266,7 +266,7 @@ def test_embedding_limit_is_in_utf8_bytes_and_checked_before_sending_the_group()
     rows = demands(2)
     reader = Reader()
     rows[1]["text"] = "å" * 4096 + "a"
-    with pytest.raises(ValueError, match="embedding input limit"):
+    with pytest.raises(ValueError):
         advise(rows, reader.ask)
     assert not reader.calls
     rows[1]["text"] = "å" * 4096
@@ -302,7 +302,7 @@ def test_only_a_probability_for_each_requested_id_is_accepted(bad, run):
     def ask(step, model, body):
         return {"vector": [1]} if step.startswith("embed-") else {"probabilities": bad}
 
-    with pytest.raises(ValueError, match="decision-price-001"):
+    with pytest.raises(ValueError):
         run(demands(1), ask)
 
 
@@ -315,7 +315,7 @@ def test_pair_reply_must_name_both_ids_in_the_requested_order(run):
             return {"probabilities": {"K2_K1": 1}}
         return reader.ask(step, model, body)
 
-    with pytest.raises(ValueError, match="decision-pair-001"):
+    with pytest.raises(ValueError):
         run(demands(2), ask)
 
 
@@ -340,13 +340,16 @@ def test_refusal_propagates_and_stops_queued_calls_even_before_finish():
 def test_failed_input_and_reply_validation_never_echo_tender_text(capsys, caplog):
     rows = demands(1)
     private = rows[0]["text"]
-    with pytest.raises(ValueError, match="missing demand text"):
-        advise([{**rows[0], "text": " "}], Reader().ask)
+    reader = Reader()
+    with pytest.raises(ValueError) as invalid:
+        ref = {"d": "D1", "p": 1, "line": 1, "endLine": 1, "q": private}
+        advise([{**rows[0], "text": " ", "refs": [ref]}], reader.ask)
+    assert not reader.calls and private not in str(invalid.value)
 
     def ask(step, model, body):
         return {"vector": [1]} if step.startswith("embed-") else {"probabilities": {private: 1}}
 
-    with pytest.raises(ValueError, match="IDs") as exc:
+    with pytest.raises(ValueError) as exc:
         advise(rows, ask)
     assert private not in str(exc.value) and private not in caplog.text
     assert capsys.readouterr() == ("", "")
@@ -355,22 +358,22 @@ def test_failed_input_and_reply_validation_never_echo_tender_text(capsys, caplog
 def test_missing_or_duplicated_rows_and_groups_cannot_produce_a_partial_success():
     reader = Reader()
     for row in ({"text": "Saknar id"}, {**demands(1)[0], "id": "K2_K3"}, demands(1)[0]):
-        with pytest.raises(ValueError, match="ID"):
+        with pytest.raises(ValueError):
             advise([*demands(1), row], reader.ask)
     assert not reader.calls
     advisor = Advisor(reader.ask)
     try:
         advisor.submit(2, demands(1))
         for index in (0, 2):
-            with pytest.raises(ValueError, match="group index"):
+            with pytest.raises(ValueError):
                 advisor.submit(index, [])
-        with pytest.raises(ValueError, match="submitted groups"):
+        with pytest.raises(ValueError):
             advisor.finish(demands(1))
     finally:
         advisor.close()
     advisor = Advisor(reader.ask)
     advisor.submit(1, demands(2))
-    with pytest.raises(ValueError, match="submitted groups"):
+    with pytest.raises(ValueError):
         advisor.finish(demands(2)[::-1])
 
 

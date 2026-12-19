@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.check import WORKBOOK_AMOUNT, build, checked_enr, place, quote_span, resolve_quote, workbook_boxes
-from pipeline.evidence import SOURCE_RULES, numbered, resolve, schema
+from pipeline.evidence import SOURCE_RULES, ChangedCitation, numbered, resolve, schema
 
 
 def page(*texts):
@@ -281,8 +281,9 @@ def test_a_forwarded_quote_is_an_exact_copy_or_the_reader_retries():
     data = {"checklist": [{"refs": [REF]}]}
     assert resolve(data, LINES, frozenset(), "review", reused=reused) == (data, [])
     for change in ({"line": 1, "endLine": 1}, {"q": "l1"}, {"q": "L 1"}, {"line": 3.0}, {"q": []}):
-        with pytest.raises(ValueError, match="citation differs"):
+        with pytest.raises(ChangedCitation) as rejected:
             resolve({"flags": [{"refs": [REF | change]}]}, LINES, frozenset(), "review", reused=reused)
+        assert [d["ref"] for d in rejected.value.dropped] == [REF | change]
     # A section seeing the page can choose another actual occurrence. An entirely unavailable page stays dropped.
     refs = [REF | {"line": 1, "endLine": 1}, REF | {"d": "D2"}]
     checked, dropped = resolve({"posts": [{"qtyRefs": refs}]}, LINES, ALLOWED, "posts-1", reused=reused)

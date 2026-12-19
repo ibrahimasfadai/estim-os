@@ -5,11 +5,11 @@
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { create } from 'zustand'
-import { runStatus, type Unfinished } from '../projects'
+import type { Unfinished } from '../projects'
 import { useStore } from '../state/store'
 import { where } from './nav'
 import { PHASE, phaseOf, runState, type Phase } from './reading'
-import { refreshProjects, setRunState, useReadings } from './readings'
+import { pollReading, refreshProjects, useReadings } from './readings'
 
 /** The wait screen asks each second; this asks for the readings no screen shows, lightly. */
 const POLL = 10_000
@@ -92,10 +92,9 @@ function watch(open: (id: string) => void): () => void {
   const poll = async () => {
     for (const w of watched) {
       try {
-        const s = runState(await runStatus(w.id, w.run))
+        const s = await pollReading(w.id, w.run, () => live)
         if (!live) return
-        setRunState(w.id, s)
-        if (phaseOf(s) === 'done') await refreshProjects()
+        if (s && phaseOf(runState(s)) === 'done') await refreshProjects()
       } catch { /* the API is away for a moment: ask again at the next poll */ }
     }
     timer = undefined

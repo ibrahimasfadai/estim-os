@@ -213,7 +213,7 @@ def test_no_model_request_is_made_before_the_check_is_stored(read_through_a_rest
 
 def test_the_events_are_the_ones_the_pipeline_wrote_in_order_after_the_api_was_restarted(read_through_a_restart):
     """The API that saw the start stopped during the frame; the one started after tells every event the pipeline wrote,
-    in the order of its file: each step's start and end, the five last steps side by side, and the run's end. The
+    in the order of its file: each step's start and end, the four closing steps side by side, and the run's end. The
     finished reading is the project's result."""
     api, _, data, run_id, before = read_through_a_restart
     after = api.ended("brf-test", run_id)
@@ -222,11 +222,10 @@ def test_the_events_are_the_ones_the_pipeline_wrote_in_order_after_the_api_was_r
                                for line in (run / "events.jsonl").read_text().splitlines()]
     assert after["events"][:len(before["events"])] == before["events"] and before["running"]
     told = [(e["step"], e["event"]) for e in after["events"]]
-    assert told[:11] == [("run", "start"), ("guard", "start"), ("guard", "end"), ("intake", "start"),
-                         ("intake", "end"), ("krav", "start"), ("krav", "end"), ("villkor", "start"),
-                         ("villkor", "end"), ("frame", "start"), ("frame", "end")]
-    last = ("review-a", "review-b", "form", "docs-1", "antal")
-    assert sorted(told[11:-3]) == sorted((s, e) for s in last for e in ("start", "end"))
+    assert told[:9] == [("run", "start"), ("guard", "start"), ("guard", "end"), ("intake", "start"),
+                        ("intake", "end"), ("list-1", "start"), ("list-1", "end"), ("frame", "start"), ("frame", "end")]
+    last = ("review-a", "review-b", "antal", "docs-1")
+    assert sorted(told[9:-3]) == sorted((s, e) for s in last for e in ("start", "end"))
     assert told[-3:] == [("check", "start"), ("check", "end"), ("run", "end")]
     assert after["events"][-1]["outcome"] == "done"
     status, bundle = api.call("GET", "/api/projects/brf-test")
@@ -569,7 +568,7 @@ def test_cancel_stops_the_process_and_leaves_the_run_folder_as_it_was_and_retry_
     asked = len(gw.asked)
     assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")[0] == 202
     assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
-    assert "frame" in gw.steps(asked) and not {"krav", "villkor"} & set(gw.steps(asked))
+    assert "frame" in gw.steps(asked) and "list-1" not in gw.steps(asked)
 
 
 def test_the_list_shows_a_project_being_read_then_stopped_then_finished_by_the_name_it_was_uploaded_with(world):
@@ -720,7 +719,7 @@ def test_a_reading_the_ai_gateway_refuses_ends_with_an_event_that_says_so_and_re
     asked = len(gw.asked)
     assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/retry")[0] == 202
     assert api.ended("brf-test", made["run_id"])["events"][-1]["outcome"] == "done"
-    assert gw.steps(asked)[0] == "frame" and not {"krav", "villkor"} & set(gw.steps(asked))
+    assert gw.steps(asked)[0] == "frame" and "list-1" not in gw.steps(asked)
 
 
 def test_a_reading_google_refuses_is_stopped_as_the_providers_and_no_text_of_googles_answer_leaves_the_api(world):
@@ -729,13 +728,13 @@ def test_a_reading_google_refuses_is_stopped_as_the_providers_and_no_text_of_goo
     nor the project list sends any text of Google's answer, not three of its words in a row, its status or its project
     number. The run folder's log keeps the answer for the owner."""
     api, gw, data = world
-    gw.provider.add("krav")
+    gw.provider.add("list-1")
     _, made = api.upload("brf-test", TENDER)
     run_id = made["run_id"]
     events = api.ended("brf-test", run_id)["events"]
     assert [(e["step"], e["event"], e.get("outcome"), e.get("reason")) for e in events[-2:]] == [
-        ("krav", "fail", None, "provider"), ("run", "end", "stopped", "provider")]
-    assert gw.steps() == ["krav"]
+        ("list-1", "fail", None, "provider"), ("run", "end", "stopped", "provider")]
+    assert gw.steps() == ["list-1"]
     sent = (api.raw("GET", f"/api/projects/brf-test/runs/{run_id}")[1] + api.raw("GET", "/api/projects")[1]).decode()
     google = PROVIDER["error"]
     words = google["message"].split()
@@ -778,14 +777,14 @@ def test_a_step_the_ai_gateway_keeps_waiting_says_once_that_it_waits_and_why_and
 
 def test_a_step_the_ai_gateway_fails_says_that_it_asks_again_and_why_and_then_ends(world):
     api, gw, data = world
-    gw.fail["krav"] = 1
+    gw.fail["list-1"] = 1
     _, made = api.upload("brf-test", TENDER)
     api.ended("brf-test", made["run_id"])
     events = written(data, "brf-test", made["run_id"])
-    assert [(e["event"], e.get("why"), e.get("reason")) for e in events if e["step"] == "krav"] == [
+    assert [(e["event"], e.get("why"), e.get("reason")) for e in events if e["step"] == "list-1"] == [
         ("start", None, None), ("wait", "the AI gateway answered HTTP 503; the request is tried again", "retry"),
         ("end", None, None)]
-    assert gw.steps().count("krav") == 2 and events[-1]["outcome"] == "done"
+    assert gw.steps().count("list-1") == 2 and events[-1]["outcome"] == "done"
 
 
 def test_an_upload_that_holds_an_answer_key_is_refused_before_anything_is_read(world):

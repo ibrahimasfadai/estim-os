@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -18,6 +18,9 @@ import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
 import { COUNTS, drawingCount, noCountWhy, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
+import { Calculation, postEvidence } from './Calculation'
+import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
+import { TableContext } from './TableContext'
 
 export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Utan post', fraga: 'Fråga till beställaren', info: INFO_LABEL, ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
@@ -26,7 +29,7 @@ const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur 
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
 
 export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
-  const { id, b, openRef, doc: docOf } = useProject()
+  const { id, b, openRef, select, doc: docOf } = useProject()
   const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
@@ -59,8 +62,11 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
         const kk = kravKey(k)
-        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
+        const reason = reviewReason(b.qualityReview, k)
+        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={reason ? 'half' : kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} text={reason ?? undefined} chips={chips(k.refs)}>
           <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
+          {b.qualityReview && <TableContext rows={[k]} open={openRef} short={short} />}
+          <MaterialLinks b={b} item={k} select={select} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
       }
@@ -72,7 +78,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const t = b.tables.find((x) => x.id === a); const r = t?.rows.find((x) => x.id === c); if (!t || !r) return null
         const first = t.cols[0]
         const why = t.id === COUNTS ? guides?.counts[r.id] : undefined
-        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? r.id)} lvl={r.lvl} chips={chips(r.refs ?? [])}>
+        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? r.id)} lvl={r.lvl} text={r.quantityReason} chips={chips(r.refs ?? [])}>
           <Facts rows={[...t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{why && cl.k === 'n' ? 'ca ' : ''}{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])]),
             ...(why ? [['Vägledande ritning', <Why key="why" refs={[why]} chips={chips} />] as [string, ReactNode]] : [])]} wide />
           <PostLinks nrs={r.posts ?? []} />
@@ -82,13 +88,13 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'anbf': {
         const f = anbudField(b, a); if (!f) return null
         const who = fieldFill(f)
-        return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips([f.src, f.valueSrc].filter((r): r is Ref => !!r))}>
-          <Facts rows={[['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
+        return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips(refsOf(b, sel))}>
+          <Facts rows={[['Svarscell', f.cell], ['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
         </Card>
       }
       case 'prod': {
         const p = b.products.find((x) => x.id === a); if (!p) return null
-        return <Card kind="Produkt" glyph="ring" title={p.name} chips={chips(p.refs)}>
+        return <Card kind="Produkt" glyph="ring" title={p.name} lvl={p.lvl} text={p.quantityReason} chips={chips(p.refs)}>
           <div style={{ display: 'flex', gap: 14, marginTop: 12 }}>
             <span style={{ position: 'relative', width: 84, height: 84, borderRadius: 10, background: 'var(--chip)', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--arrow)', overflow: 'hidden' }}>
               <Package size={26} strokeWidth={1.6} />
@@ -100,6 +106,8 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
               {p.data && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3, lineHeight: 1.45 }}>{p.data}</span>}
             </span>
           </div>
+          <PurchaseFacts p={p} b={b} select={select} />
+          <MaterialLinks b={b} item={p} select={select} />
           <PostLinks nrs={p.posts} />
         </Card>
       }
@@ -119,7 +127,8 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, openRef } = useProject()
+  const { id, calc, b, select, openRef, doc } = useProject()
+  const { check, refs, qtyRefs } = postEvidence(p, b)
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
@@ -143,9 +152,10 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Kind glyph="ring-dark" label={`Post ${p.nr}`} />
-        <LevelChip lvl={lvl} q={pc?.q} />
+        <LevelChip lvl={lvl} q={pc?.q} title={calculationHint(lvl, b.qualityReview, p.nr)} />
       </div>
       <h2 style={h2}>{p.name}</h2>
+      {p.quantityReason && p.quantityReason !== check?.reason && <p style={note}>{p.quantityReason}</p>}
       {p.note && <p style={note}>{p.note}</p>}
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
       {formula && (
@@ -155,6 +165,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
         </div>
       )}
       {!formula && (lvl === 'SM' || unknown) && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>{origin(lvl, pc?.q)?.label ?? 'Saknar mängd'}</div>}
+      <Calculation check={check} current={pc} select={select} short={(d) => doc(d)?.short ?? d} />
       {!pct && !(t > 0) && (
         <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
@@ -162,10 +173,12 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
         </div>
       )}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
-        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
-        <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-          {p.refs.length ? chips(p.refs, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
-        </span>
+        {(!check || refs.length > 0) && <>
+          <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
+          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+            {refs.length ? chips(refs, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
+          </span>
+        </>}
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ display: 'flex', gap: 8, alignItems: 'flex-start', lineHeight: 1.45, paddingTop: 3 }}>
@@ -175,12 +188,12 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
               {basis && <span style={{ display: 'block', color: 'var(--ink-2)', fontSize: 12.5, marginTop: 2 }}>{basis}</span>}
             </span>
           </span>
-          {(p.qtyRefs?.length || p.qFrom) ? (
+          {(qtyRefs.length || p.qFrom) ? (
             <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {p.qFrom && !p.qtyRefs?.some((r) => r.sym) && (
                 <button className="b" onClick={() => openRef({ d: p.qFrom!.doc, p: 1, sym: { codes: p.qFrom!.codes } })} style={{ ...chipS(false, true) }}>Visa på ritningen</button>
               )}
-              {chips(p.qtyRefs ?? [], true)}
+              {chips(qtyRefs, true)}
             </span>
           ) : null}
         </span>
@@ -199,6 +212,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
         {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}
         {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}utanför totalen</span></>}
       </div>
+      {b.qualityReview && <TableContext rows={b.krav.filter((k) => k.posts?.includes(p.nr))} open={openRef} short={(d) => doc(d)?.short ?? d} />}
       {rel.length > 0 && <Related items={rel} title="Noteringar" />}
     </div>
   )

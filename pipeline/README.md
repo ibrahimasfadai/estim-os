@@ -24,10 +24,12 @@ intake and ask every step again.
 The old records move to `calls-<time>/`. `deploy/rebuild.py` builds a finished run's result again with this code from
 its intake and records, and asks nothing, also when a step's request differs from its record (README, Deploy).
 
-Three flags work on a stored run:
+Four flags work on a stored run:
 
 - `--from <run folder>` starts the run as a copy of the stored one, in `--runs`, and continues it. The source is not
   changed.
+- `--stored` with `--from` or `--run-id` checks the records and rebuilds a finished result in memory using the run's
+  saved settings. It makes no request and writes nothing.
 - `--plan` prints each step that a continued run would ask, the first part of its request that differs from the
   stored one, and each later step that takes its answer. It asks nothing and writes nothing. With `--from`, it reads the
   source.
@@ -35,13 +37,21 @@ Three flags work on a stored run:
   aside, and stops. The other records, `bundle.json` and `report.json` stay as they were, so `eval/scorecard.py` does
   not judge the run until it is continued.
 
+For an older estimate, use `--stored` to check the saved result without spending. Before continuing it live,
+use `--plan`. Earlier readings asked separately for requirements, terms and the form. A live continuation
+uses the current requests and can ask for the entire reading again even when the tender is unchanged.
+Use `--from` with a new run ID to keep the original estimate and its edits.
+
 `--mask-amounts` is for evaluation on a tender whose input document carries the firm's own prices. It writes
 `[belopp maskerat]` for each amount in kronor in the text the model reads. The model also gets each PDF, whole or as
 its chosen pages, so the flag hides only the amounts of a DOCX or a spreadsheet.
 
 Gemini is reached through the AI gateway (`ai_gateway/README.md`) at `AI_GATEWAY_URL` with the token `AI_GATEWAY_TOKEN`,
-each from the environment or from `$ESTIM_DATA/.env` (never in git). The AI gateway calls Vertex AI in the location
-`eu`, which keeps the tender in the EU. Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
+each from the environment or from `$ESTIM_DATA/.env` (never in git). The gateway uses the `eu` location by default.
+In an integrated reading only, a text embedding can retry in `global` after an EU 404. Treat the
+[Decisions preview](https://docs.cloud.google.com/gemini/platform/models/capabilities/decisions/developer-guide)
+as having no EU data residency guarantee.
+Each request names its run and step in the headers `X-Run` and `X-Step`. The AI
 gateway's own refusal, a 429 with the header `X-AI-Gateway`, stops the run at once with its words, and `--run-id`
 continues it later. So does Google's refusal of the AI gateway's account or its permission, which the AI gateway passes
 on: a 401 or 403 that carries Google's error object, JSON with `error`; the AI gateway's own 401 is plain text. The
@@ -53,12 +63,144 @@ a network error waits before the next try, the delay Google's answer names or a 
 18 minutes in all; a 401 after which the token changed tries again at once. When the tries are used up, the run stops on
 the last failure.
 
-The AI gateway counts what each request costs. A run keeps only the token counts of each request.
+The AI gateway counts what each request costs. An ordinary run keeps the token counts of each request.
 
 While it reads a run, the process holds the run's `lock` with its pid in it, and a second process on the same run waits
 until the first ends. It writes an event to `events.jsonl` when a step starts, ends, waits or fails, and when the
 invocation ends; `--plan` writes none. SIGTERM, the API's cancel, ends the process at once with the event that it was
 cancelled: requests under way are dropped, the folder is left as it is, and `--run-id` continues it.
+
+## Development reading
+
+The normal reading uses the steps below. To try the whole reading in development, add `--integrated` or set
+`ESTIM_INTEGRATED=1` for the process starting the reader, including the development API. Keep the same flags on
+resume and for `--plan`. The integrated reader refuses `--mask-amounts` because numbered sources can reveal
+printed text when rechecked. The reader records its model, thinking levels, experiment and form limit with the run.
+`--form-limit` sets the reply form's output limit in tokens, 65,536 by default.
+
+Before any live request the reader checks that the authenticated `GET /name` identifies `ai-gateway-dev` and that
+`GET /experiment/reading-200-v1` reports the expected shared limit ($10 for the original integrated reader,
+$15.50 for the fast development reader). Every generation, embedding and decision request
+carries `X-Experiment: reading-200-v1`. The gateway counts reservations and settled charges across runs. Four
+generations can run at once, alongside up to eight advice requests. A temporary hold can wait up to 180 seconds
+per try. A gateway refusal stops pending requests. Neither a missing budget check nor a refusal changes the model
+or switches to a normal reading.
+
+`integrated.py` groups up to seven pages, packing single-page files together. Each group gets numbered text,
+images where available and a response schema. Hydrogen reads the groups at low thinking and calculates at medium.
+The reader checks page coverage and quotations before publishing a read-only preview or requesting advice.
+After each group, the preview lists requirements and suggested counts from all completed groups in group order.
+A count needs a located quote from `src` or `refs` outside the lines of a drawing's `guide`. Each occurrence
+appears once per count. If the reader supplies a specific count source and it fails verification, the preview
+withholds the number. If none was supplied, it labels the other passages as material for the estimator to check.
+The check locates the passage and leaves the number for later verification.
+The preview uses the existing replies and leaves them unchanged for calculation and replay.
+Embeddings and grouped questions suggest related rows and work to price. Every row keeps its own ID.
+The frame sees the originals, the checked source locations and the suggestions. Each section gets its selected
+pages and shared figures, and returns posts, products and counts together. Contract review runs beside the sections.
+An identified reply form gets its own request for the entire document. Conflicting counts or article units can
+trigger a separate review. A possible double purchase keeps both products and asks the estimator to review them.
+Internal questions about delivery, quantities and pricing stay out of proposed bid reservations and questions to
+the customer. Only the final check writes the bundle.
+
+### Fast development reader and quality checks
+
+`--integrated --fast` selects Flash at low thinking with up to eight concurrent generation requests. The
+development API can opt in with `ESTIM_INTEGRATED=1` and `ESTIM_FAST_READING=1`. Available reservations can
+reduce concurrency. This path uses local similarity search and grouped advisory decisions. The planner
+receives checked requirements, counts and page summaries. Sections still see the selected original pages.
+
+Add `--quality` or set `ESTIM_QUALITY_READING=1` with fast mode to try the following changes. The saved
+settings select the same checks during replay. Earlier results keep their original response schemas.
+
+- Each extracted requirement carries its own references. A located quote still needs a check that it
+  supports the requirement in context. At a break between ordinary text groups the next group can see
+  a short, checked excerpt from the preceding page. A continuation must cite the first page of the new
+  group too. The excerpt cannot supply a count.
+- A checked table row can accompany a requirement and its linked estimate lines as `rowContext`. The app
+  shows the original quotation separately. Adjacent specifications alone cannot establish supply scope.
+  On drawings, the reader sees pairs of nearby labels with their positions. The quantity index counts
+  coincident copies of the same printed mark once and keeps recognized legend entries separate.
+- The reader can isolate one conflicting assignment or remove one unused percentage label from a regular
+  post. It checks the complete result again and records the change in `integrated.corrections`. The original
+  answer stays bound to its receipt. A disputed assignment stays open.
+- `integrated.tally_plan` traces observations by their one-based position in the planner input. Routing a
+  count to a section or proposing a reason to set it aside gives no credit for delivery by itself.
+- The quantity register also shows observations without a post. The parallel review receives the sourced
+  counts without the planner's reasons. Treating a printed area or volume as background requires agreement
+  on the exact heading and use, separate explanations and checks for overlapping pricing evidence. Review
+  those decisions against the sources. A disputed or incomplete observation stays open.
+- `qualityReview.calculations` links the proposed quantity to its contributing count rows. For example,
+  three in one room and five in another give eight. A matching schedule covering both rooms checks that
+  total without increasing it. The check requires complete stated quantities, compatible work and units,
+  distinct locations and exact sources. A proposed nine stays open with a difference of one. Incomplete
+  evidence leaves the sum blank. The estimator can review the linked counts in either case.
+- A purchase names the material requirements it covers in `materialIds`. Check `integrated.closing.missing_materials`
+  for gaps. These links alone cannot verify the article, amount or responsibility for supply. For a purchase
+  on a grouped post, open the supply question beside the quantity to compare the purchase and installation
+  sources. A stated amount can still refer to material supplied by someone else.
+- `qualityReview` in the bundle identifies work needing a decision and counts unresolved observations and
+  undocumented assumptions at reading time. Editing the estimate leaves this original record intact.
+
+For an Excel form, `workbook.py` verifies the intake hash and supplies the worksheet layout only to that form's
+request. The numbered text keeps the label sources. Integrated workbook intake masks numeric formula results,
+numeric percentages, currency-formatted numbers and amounts marked kr or SEK in the same cell. Ordinary bare
+numbers can still be visible, including when a different cell holds the currency. A numeric formula can also
+represent a quantity, so review calculated cells against the original. Matching quotes stay masked through
+follow-up requests and quantity checks. The final check restores the printed amounts for the local bundle.
+Text fields stay editable because a printed option alone cannot establish the bidder's choice. A numeric
+answer can be locked only with a supporting quotation.
+
+Use fresh intake for any new integrated model request on a workbook indexed before version 4. Earlier
+versions can miss prices whose currency is printed by the row or column format. Stored replay can still
+read the old records.
+The answer cell has a separate address such as `2!C7`, counting hidden sheets. Repeated labels can have distinct
+answer cells. Invalid destinations get one retry. The saved request and `integrated.forms` preserve the layout
+for replay and for reviewing hidden inputs and controls. A valid address alone cannot establish that the bid
+requires an answer there. PDF and CSV forms use the existing label and occurrence instructions.
+
+An Excel checkbox without a linked cell can appear as an internal question for the estimator. Its label must
+match one complete, fixed cell and identify the control uniquely. The reader rejects fragments of wrapped
+labels, even when a line starts with a cell address. Intake records complete cell addresses locally in
+`whole_cells`. To verify a checkbox in an older reading without that index, replay needs the original
+workbook and checks its hash and printed lines. Ordinary addressed fields still replay without the workbook.
+Quality mode also compares the form with its worksheet layout. It brings overlooked unlinked checkboxes
+and hidden input candidates to the estimator's attention as internal questions. A source must identify a
+whole fixed label unambiguously. These checks do not select an option or add an answer cell.
+
+`operations.py` records answers in `calls/`. Each saved answer, including an incomplete one, lists its HTTP
+`attempt_ids` in order. The run's `attempts.jsonl` links starts, ends and waits by `id`, with the invocation,
+step, answer retry, continuation segment and HTTP try. Each live invocation has its own budget snapshots.
+A refused continuation preserves the earlier segments and stops the run. `report.json` includes the page,
+field and row inventories, advice, open work and attempt totals under `integrated`. A row assigned to a post
+can still lack a quantity. Check `missing_quantities` for post numbers and `unresolved` for work or materials
+without a quantified in-scope post or an explicit reason for setting them aside. Token totals cover known usage.
+The gateway holds the bill. A rejected answer with a known bill can be tried once more. A rejected answer
+with an unreadable receipt stops the reading. Inspect the ledger and the outstanding holds before resuming.
+
+Use a new run ID to change a published estimate in the app. `--from` copies the prior work and its request
+history, so an estimator can keep the earlier estimate and edits. Start the updated API once with any custom
+`--state` directory to register its published estimates. For an interrupted, unpublished run, continue
+with `--run-id` and the same settings. An interrupted integrated copy needs its unchanged source. For copies
+interrupted before this protection existed, start a new copy from the original run.
+`--stored` checks a finished reading offline. Keep the saved requests,
+PDF cuts, indexed lines and page images together for verification.
+
+### Measure a whole reading offline
+
+Use the candidate revision that wrote the run. Freeze the input manifest and commit before reading. Record
+the upload start and end and the times the browser opens a highlighted preview source and a final source.
+`eval/whole.py` describes the manifest and observation fields.
+
+```sh
+.venv/bin/python -I eval/whole.py <run> --manifest <manifest> --commit <sha> --observations <times> --per-request
+```
+
+One reading can show a miss. Provide three independent run directories to check repeatability. Measure the
+scan separately with `--scan`. Missing proof leaves a check unknown. Compare the settled gateway charge with
+the same usage at uncached rates. Inspect each retry and failed quote, including those from rejected answers.
+Check the result against the original obligations and form destinations separately. The five evaluation jobs
+use `eval/scorecard.py --require-fresh` for new readings and `--check` for historical comparisons.
 
 ## Measure a change
 
@@ -135,45 +277,64 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    runs of the
    largest test tender, 576 files, were killed with the session that started them after 39 minutes and had kept
    nothing.
-3. Read (`read.py`). Every request but the posts' carries the instructions, the result format `app/src/types/bundle.ts`
-   and the whole tender, in that order and byte for byte the same. The reader can also give a step chosen pages instead
-   of the whole tender: the text of some pages and the PDFs of some pages, or no part of the tender. A document is then
-   shown with its chosen pages, and its header names them when they are not all. A PDF whose every page is chosen goes
-   whole; one of which only some are goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name
-   its own model, thinking level and answer limit: the frame and the posts ask `gemini-4-hydrogen` at high thinking for
-   at most 65,536 tokens. The first request writes the list of what the tender asks (`krav`) alone, before any
-   calculation exists: one obligation per entry, each with a quote and a kind from a fixed list (`arbete`, `material`,
-   `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`, `produktdata`,
-   `ritningsnot`). A second request, given the list, adds each contract term that is not yet a row of its own, also one
-   addressed to the main contractor, as `villkor`; a term the tender itself leaves open is a row that says so and quotes
-   the sentence that leaves it open, and so is a term that needs an amount, percentage or date the tender gives nowhere.
+3. Read (`read.py`). The frame carries the instructions, the result format
+   `app/src/types/bundle.ts` and the whole tender in that order. The reader can also give a
+   step its own instructions in place of the shared ones, and chosen pages instead of the whole tender: the text of
+   some pages and the PDFs of some pages, or no part of the tender. A document is then shown with its chosen pages, and
+   its header names them when they are not all. A PDF whose every page is chosen goes whole; one of which only some are
+   goes as a PDF of those pages, cut once and kept in `cuts/`. A step can also name its own model, thinking level and
+   answer limit: the frame, the posts and the closing requests ask `gemini-4-hydrogen` at high thinking for at most
+   65,536 tokens, the counts at medium.
+   The list of what the tender asks comes first, before any calculation exists. Code cuts each document, in intake's
+   order, into near-equal runs of at most 7 pages (`LIST_PAGES`), as few as that allows: a document of 26 pages is
+   1–7, 8–14, 15–21 and 22–26, and the tender of 402 pages makes 142 requests. They are asked side by side, at most 32
+   at once (`LIST_AT_ONCE`), `list-1`, `list-2` ..., on `gemini-4-hydrogen` at thinking `low` for at most 24,576
+   tokens (`LIST`), each with the text of its pages, no file, and instructions that name its pages and say that
+   others read the rest. The reader keeps an older `minimal` list answer if its request and model are otherwise
+   unchanged. A new or changed list request always uses `low`. Each answers one obligation per entry, each with a
+   quote and a kind from a fixed list
+   (`arbete`, `material`, `villkor`, `huvudentreprenör` for the main contractor when that is another party, `annans`,
+   `produktdata`, `ritningsnot`), the contract terms among them as `villkor`: a term its page leaves open is a row
+   that says so and quotes the sentence that leaves it open. It also says of each of its pages whether the page must
+   be seen as a picture to be read right; a page it leaves out must be. As each answer arrives, code removes each
+   quote that check finds on no page of its document and keeps the others as written; the record keeps the answer as
+   given, and `report.json` counts and lists each quote removed so. No request merges the rows: the list is every
+   request's rows in the requests' order, so one demand can be several rows, each with its own quotes. `listing`
+   gives the list and the pages to be seen as a picture, which no later step uses yet.
    Code numbers the entries K1, K2 ... The frame request, given the list, writes the outline, the list of every post as
    `{nr, sec, name, krav}` where `krav` names the entries the post takes, so the parallel section requests cannot both
-   write the same work. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
+   write the same work, and rows that state the same demand go in the same post. It also writes `aside`, `{id, why}` for each entry of work or material that no post takes, a
    table `shared` in `tables` of the figures more than one section uses or a post would otherwise guess, each with its
    level, sources and posts, and `pages`, the pages of each section and the pages every section gets. Then the posts of
-   each section in parallel, each post as the outline names it, with a quantity and a time per unit. A section's request
+   each section in parallel, at most 16 at once, each post as the outline names it, with a quantity and a time per unit. A section's request
    carries the frame, the entries its posts take, the text and the PDFs of its pages. Its pages are the frame's for it
    and for every section, those its entries and the frame's tables quote, and the page each copy among them repeats. A
-   page the tender does not have is left out, and check drops `pages` from the result. Then two review requests in
-   parallel (flags; checklist and products),
-   and beside them a request given the tender alone for the fields of the tender form: each with its heading, its label
-   and a quote of the label, its kind (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender
-   itself states what goes in the field. A tender without a form gets `[]`. Beside them too, requests given the tender
-   alone for the documents (`docs`) and a summary of each page, each request for at most 100 pages, so that no answer
-   grows with the tender's pages: in the frame, the summaries of a 400-page tender were 62 % of an answer that reached
-   the output limit. Check takes each page's summary by its page number. And beside them, a request given the
-   calculation lists the counts it rests on (`tallies`): flats, premises, rooms of each kind, risers, stages, fixtures,
-   sets of documents, each with its number or `null`, how it was had, `src` for the line that states that number in
-   digits or in words (`null` for a count made on a drawing, worked out, assumed, or given two numbers), the posts that
-   rest on it, and `guide` for the line where the tender says the drawing the count was taken from is only a guide
-   (`null` when it says no such thing).
+   page the tender does not have is left out, and check drops `pages` from the result. Then the closing requests side
+   by side (`closing()`). Two review requests (flags; checklist and products) and a request for the counts the
+   calculation rests on (`tallies`) each carry the calculation and no page or file of the tender. Their instructions
+   say so, and that a quote in a ref must be one the calculation already holds, copied exactly. The counts are flats,
+   premises, rooms of each kind, risers, stages, fixtures, sets of documents, each with its number or `null`, how it
+   was had, `src` for the line that states that number in digits or in words (`null` for a count made on a drawing,
+   worked out, assumed, or given two numbers), the posts that rest on it, and `guide` for the line where the tender
+   says the drawing the count was taken from is only a guide (`null` when it says no such thing). Beside them, the
+   pages go in piles of whole documents of at most 50 pages, a longer document cut every 50 pages, and a request
+   `docs-<n>` per pile carries the text and the PDFs of its pages alone. It writes the documents (`docs`) with a
+   summary of each page, so that no answer grows with the tender's pages: in the frame, the summaries of a 400-page
+   tender were 62 % of an answer that reached the output limit. It also writes the fields of the tender form on its
+   pages (`form`), `[]` when they hold none: each field with its heading, its label and a quote of the label, its kind
+   (`price`, `pct`, `number`, `text`) and an answer with a quote when the tender itself states what goes in the field.
+   On a table each cell to fill in is a field. On a row of several such cells, a cell's label is its row's and its
+   column's, and it quotes both, the row first.
+   The form's fields of every pile are joined in the tender's order, and check takes each page's summary by its page
+   number.
    An answer may be 131,072 tokens long, its thinking included, unless its step names a lower limit. The model gives it
    in segments of at most 65,536: one that ends with the finish reason `CONTINUATION` carries a token, and the reader
    asks the same request again with it until the answer ends, then keeps the segments as one answer, their text joined
-   and their tokens summed. It asks no more once the segments reach the limit. An answer that ends with a finish reason
-   other than `STOP`, or is not JSON, is kept in `calls/<nn>-<step>.incomplete.json` and stops the run; one that reached
-   the limit stops it as `cut`.
+   and their tokens summed. It asks no more once the segments reach the limit. An answer that is not whole is kept in
+   `calls/<nnn>-<step>.incomplete.json`, and one kept there before is moved aside. One that ends with `STOP` but is not
+   JSON is asked once more, the same request, and the step's events say so with a `wait`: on the tender of 402 pages
+   one request of 14 wrote an invalid escape in a quote, and asked again it answered whole (18 Dec 2026). A second such
+   answer, or one that ends with another finish reason, stops the run; one that reached the limit stops it as `cut`.
 4. Check (`check.py`). First code builds its own label index, `b/labels.json` (`intake.labels`): on each page of A3
    or larger, every short text run with a letter and a digit and where it stands, but the rows of a legend. A legend
    row is a label written along its line whose next run on the line is explaining text, no label and at least 9
@@ -202,8 +363,10 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    moves there. A quote of masked text matches with each `[belopp maskerat]` read as the amount printed in its place,
    and is kept as printed. A quote of a word broken over two lines of a PDF, which the page text writes with U+FFFE for
    the hyphen, is kept with the word joined. A ref that resolves nowhere is removed and listed in `report.json`. Its
-   item stays. A kept ref loses the `label` the model wrote on it, so the app names it by its document and page: on
-   the test tenders 391 of 1,665 such labels named the document by the reading's code, as "D4 s. 3". The project's
+   item stays. A quote of the list that resolves nowhere is already gone (Read), and `report.json` counts and lists it
+   too, its item the list request's step. A kept ref loses the `label` the model wrote on it, so the app names it by its
+   document and page: on the test tenders 391 of 1,665 such labels named the document by the reading's code, as
+   "D4 s. 3". The project's
    status is code's, "Under kalkyl": the tender holds no status, and every stored frame answer took one of the two the
    result format offered. Hours are
    `q * t`, and a `%` post takes its rate of the hours before it. Then each page of `docs` gets its coverage: its
@@ -244,7 +407,7 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | --- | --- |
 | `run.json` | slug, settings, creation time (the bundle's `meta.addedAt`), one entry per invocation |
 | `lock` | held by the process that reads the run, with its pid in it |
-| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`krav`, `villkor`, `frame`, `posts-<k>`, `review-a`, `review-b`, `form`, `docs-<n>`, `antal`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in its answer by the answer's key, as `{"krav": 112}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
+| `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`list-<n>`, `frame`, `posts-<k>`, `review-a`, `review-b`, `antal`, `docs-<n>`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in the answer it passes on by the answer's key, as `{"krav": 112, "sidor": 26}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `found` of `list-<n>` has `dropped`, how many quotes code removed from its answer; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
 | `log.txt` | what the process printed, when the API started it |
 | `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |
@@ -257,10 +420,11 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `cuts/<doc>-<key>.pdf` | a PDF of the chosen pages of a tender PDF, `key` from the PDF's sha256 and the pages; made once, so a continued run names the same file |
-| `calls/<nn>-<step>.json` | one answer of the model: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
+| `calls/<nnn>-<step>.incomplete.json` | an answer that was not whole, as a record holds one: paid for, and not used |
+| `calls/<nnn>-<step>.json` | one answer of the model, `<nnn>` the step's number in three digits so the names sort in the order of the steps, also past 99: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |
 | `replaced-<time>/` | the files of a result that a rebuild replaced (`deploy/rebuild.py`), each at its path in the run |
-| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped) and `counts` (stated, counted, worked out, unknown) |
+| `report.json` | quotes verified, moved and dropped, items without a source, hours by level and section, wall seconds, requests, `calls` (the sha256 of each record the result was built from), `tokens` (input, cached input, output and the thinking within it, summed over those records), `coverage` (pages, lines, lines used), `requirements` (entries, taken, set aside, open, ids the outline named that no entry has, entries by kind), `enr` (E-nummer kept, and those dropped), `form` (fields, filled, dropped), `counts` (stated, counted, worked out, unknown) and, when a step was asked again after an answer that was not whole, `asked_again`: each such answer in `calls/`, its step, finish reason, seconds and tokens, which `tokens` does not count |
 
 ## Reasons
 
@@ -269,8 +433,8 @@ An app tells the estimator why in its own words from `reason`, never from the En
 | Where | `reason` |
 | --- | --- |
 | an unread file in `files.json`, `b/files.json` and `intake.json` | `zip` (it cannot be unpacked), `zip-empty` (it holds no file), `zip-large` (the tender's zips would unpack to more than an upload may hold, 4 GiB), `xls` (the old binary Excel format), `dwg` (a DWG drawing), `type` (another kind intake does not read, or no extension), `broken` (it does not open, or as a file of a zip it does not unpack) |
-| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error), `no-answer` (it did not answer) |
-| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason or is no JSON), `setting` (no address or token), `only` (`--only` met a step with no record) |
+| a `wait` | `held` (requests under way hold what is left of the AI gateway's limit), `retry` (it answered with an error, or the model's answer ended with `STOP` and is not JSON), `no-answer` (it did not answer) |
+| a `fail`, and the run's `end` when `stopped` | `gateway` (the AI gateway refused), `provider` (Google refused the AI gateway's account or its permission), `held` (it kept a request waiting four hours), `request` (an error that is not tried again), `tries` (every try failed), `handover` (a file could not be handed over), `cut` (an answer reached the model's answer limit), `incomplete` (an answer ended for another reason, or was no JSON when asked twice), `setting` (no address or token), `only` (`--only` met a step with no record) |
 | the run's `end` when `refused` | `answer-key` (the folder holds an answer key), `settings` (the run was made with other flags), `missing` (a PDF is no longer at the path `intake.json` holds) |
 
 A run that `failed` stopped on an error in the code and has no `reason`.
@@ -278,5 +442,5 @@ A run that `failed` stopped on an error in the code and has no `reason`.
 ## Context caching
 
 Gemini 4 models do not support explicit context caches. The API answers
-`Explicit caching is not supported for models/gemini-4-neon.` The shared part of every request comes first and is
-identical, so implicit caching can serve it. Each call record shows `usage.cached`.
+`Explicit caching is not supported for models/gemini-4-neon.` Requests that share an identical prefix can use
+implicit caching. Each call record shows `usage.cached`.

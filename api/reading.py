@@ -4,6 +4,7 @@ import email.message
 import email.parser
 import fcntl
 import json
+import math
 import os
 import shutil
 import signal
@@ -43,7 +44,7 @@ def folder(runs: Path, slug: str, run_id: str) -> Path | None:
     d = runs / slug
     if not SLUG.fullmatch(slug) or d not in runs.iterdir() or not d.is_dir():
         return None
-    if d / run_id in d.iterdir() and (d / run_id).is_dir():
+    if (d / run_id).name == run_id and d / run_id in d.iterdir() and (d / run_id).is_dir():
         return d / run_id
     return None
 
@@ -74,16 +75,29 @@ def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None
             raise Refused(400, "the upload holds no file")
         made = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds"), "name": name.strip() or None}
         (staging / "upload.json").write_text(json.dumps(made, ensure_ascii=False))
-        with locked(runs):
-            if taken(projects, runs, slug):
-                raise Refused(409, f"project {slug} exists; an upload makes a new project")
-            staging.rename(projects / slug)
-            run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        # Reserve the name together with removal and other uploads. Waiting for the reader to start
+        # (up to BEGIN seconds) only needs to exclude actions on this project.
+        with ExitStack() as held:
+            with locked(runs):
+                if taken(projects, runs, slug):
+                    raise Refused(409, f"project {slug} exists; an upload makes a new project")
+                run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+                try:
+                    (runs / slug).mkdir()
+                except OSError as e:
+                    why = f"reading {slug}/{run_id} could not start: {type(e).__name__}: {e}"
+                    raise Refused(503, NOT_STARTED, why) from None
+                try:
+                    held.enter_context(locked(runs / slug))
+                    staging.rename(projects / slug)
+                except BaseException:
+                    (runs / slug).rmdir()
+                    raise
             try:
                 start(projects, runs, slug, run_id)
             except Refused:
-                shutil.rmtree(runs / slug, ignore_errors=True)
                 (projects / slug).rename(staging)
+                shutil.rmtree(runs / slug, ignore_errors=True)
                 raise
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -96,13 +110,21 @@ def taken(projects: Path, runs: Path, slug: str) -> bool:
 
 
 @contextmanager
-def locked(runs: Path) -> Iterator[None]:
-    fd = os.open(runs, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+def locked(directory: Path, *, wait: bool = True) -> Iterator[None]:
+    """Lock the directory itself, so no extra file outlives removal. It may have moved while we waited."""
+    with ExitStack() as held:
+        try:
+            fd = os.open(directory, os.O_RDONLY)
+            held.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = os.path.samestat(directory.stat(), os.fstat(fd))
+        except FileNotFoundError:
+            current = False
+        except BlockingIOError:
+            raise Refused(409, "the project is being read; cancel the reading first") from None
+        if not current:
+            raise Refused(404, "no such project")
         yield
-    finally:
-        os.close(fd)
 
 
 def receive(body, length: int, boundary: bytes, tender: Path) -> list[str]:
@@ -231,6 +253,75 @@ def status(run: Path) -> dict:
             "now": datetime.now(UTC).isoformat(timespec="milliseconds")}
 
 
+def latest(project: Path) -> Path | None:
+    return max((r for r in project.iterdir() if r.is_dir()), key=lambda r: r.name, default=None)
+
+
+def attempt(run: Path) -> str:
+    """A missing first lock also has an identity, so retry can be conditional after an interrupted launch."""
+    try:
+        return str((run / "lock").stat().st_mtime_ns)
+    except FileNotFoundError:
+        return "unstarted"
+
+
+def _number(n) -> bool:
+    return type(n) in (float, int) and math.isfinite(n)
+
+
+def _text(s) -> bool:
+    return isinstance(s, str) and bool(s.strip())
+
+
+def _citation(ref: dict, docs: set[str]) -> bool:
+    return (set(ref) == {"d", "name", "p", "line", "endLine", "q", "ar", "ocr", "boxes"}
+            and ref["d"] in docs and _text(ref["name"]) and _text(ref["q"])
+            and all(type(ref[k]) is int and ref[k] > 0 for k in ("p", "line", "endLine"))
+            and ref["line"] <= ref["endLine"] and isinstance(ref["ocr"], bool)
+            and _number(ref["ar"]) and ref["ar"] > 0 and isinstance(ref["boxes"], list) and bool(ref["boxes"])
+            and all(isinstance(b, list) and len(b) == 4 and all(map(_number, b)) for b in ref["boxes"]))
+
+
+def _valid(data: dict) -> bool:
+    """An unreadable optional snapshot must never break progress or expose extra fields."""
+    fields = {"slug", "run_id", "attempt", "version", "processed", "total", "rows", "docs"}
+    tallies = data.get("tallies", [])  # Older snapshots held only requirements.
+    if not (fields <= data.keys() <= fields | {"tallies"} and isinstance(tallies, list)
+            and _text(data["version"]) and type(data["processed"]) is int and type(data["total"]) is int
+            and 0 <= data["processed"] <= data["total"] and isinstance(data["docs"], list)
+            and isinstance(data["rows"], list)):
+        return False
+    ids = set()
+    for doc in data["docs"]:
+        if not (set(doc) == {"id", "name", "printed"} and _text(doc["id"]) and doc["id"].isalnum()
+                and _text(doc["name"]) and isinstance(doc["printed"], bool)):
+            return False
+        ids.add(doc["id"])
+
+    def cited(refs) -> bool:
+        return isinstance(refs, list) and bool(refs) and all(_citation(r, ids) for r in refs)
+
+    return (all(set(row) == {"text", "refs"} and _text(row["text"]) and cited(row["refs"]) for row in data["rows"])
+            and all(set(t) == {"what", "n", "how", "countSource", "refs"} and isinstance(t["countSource"], bool)
+                    and _text(t["what"]) and _text(t["how"])
+                    and (t["n"] is None or (_number(t["n"]) and t["n"] >= 0)) and cited(t["refs"]) for t in tallies))
+
+
+def preview(store: Store, run: Path, told: list[dict]) -> dict | None:
+    """Only the current invocation of the reading the project list shows. A killed reader can leave a snapshot,
+    and a retry takes the same folder and rewrites its lock. Looking here must never pin a result."""
+    last = next((e for e in reversed(told) if e["step"] == "run"), None)
+    if not last or last["event"] != "start":
+        return None
+    with suppress(OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        data = json.loads((run / "preview.json").read_bytes())
+        if (data["slug"] == run.parent.name and data["run_id"] == run.name and _valid(data)
+                and run == latest(run.parent) and not store.finished(run.parent.name) and holder(run)
+                and data["attempt"] == attempt(run) and not (run / f".preview-cancelled-{data['attempt']}").exists()):
+            return data
+    return None
+
+
 def uploaded(projects: Path, slug: str) -> bool:
     """Whether the app's upload made the project. Only such a project is removed: the others are the test tenders,
     whose folders hold the firm's offer and the readings the scorecard rests on."""
@@ -249,10 +340,8 @@ def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
     out = []
     for d in runs.iterdir():
         project = SLUG.fullmatch(d.name) and d.is_dir() and d.name not in finished
-        ids = sorted(r.name for r in d.iterdir() if r.is_dir()) if project else []
-        if not ids:
+        if not project or not (run := latest(d)):
             continue
-        run = d / ids[-1]
         meta = run / "run.json"
         told = [e for e in events(run) if e.get("step") == "run"]
         out.append({"id": d.name, "name": name(projects, d.name), "run_id": run.name,
@@ -263,27 +352,52 @@ def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
     return sorted(out, key=lambda p: p["addedAt"], reverse=True)
 
 
-def cancel(run: Path) -> None:
-    """Ask the process that reads run to stop: it writes that it was cancelled and ends, and the folder stays as it
-    is."""
-    pid = holder(run)
-    if pid is None:
-        raise Refused(409, "no process reads this run")
-    if not pid:
-        raise Refused(409, "the reading is starting; ask again")
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        raise Refused(409, "no process reads this run") from None
+def _publishes(run: Path) -> bool:
+    """Include the interval before the first checked group. Ordinary readings have no preview files to revoke."""
+    if (run / "preview.json").exists() or any(run.glob(".preview.json.*.tmp")):
+        return True
+    with suppress(OSError, ValueError, TypeError, KeyError):
+        return "integrated" in json.loads((run / "run.json").read_bytes())["settings"]
+    # A missing or unreadable settings file cannot vouch for a reader that already has indexed pages.
+    return (run / "intake.json").exists() or os.environ.get("ESTIM_INTEGRATED") == "1"
 
 
-def retry(projects: Path, runs: Path, run: Path) -> None:
+def cancel(run: Path, expected: str | None = None) -> None:
+    """Revoke this attempt before SIGTERM. A worker about to replace preview.json can finish after the 202."""
+    with locked(run.parent):
+        stamp = attempt(run)
+        pid = holder(run)
+        if pid is None:
+            raise Refused(409, "no process reads this run")
+        if not pid or stamp == "unstarted":
+            raise Refused(409, "the reading is starting; ask again")
+        if expected and expected != stamp:
+            raise Refused(409, "another attempt reads this run")
+        try:
+            if _publishes(run):
+                (run / f".preview-cancelled-{stamp}").touch()
+            if attempt(run) != stamp or holder(run) != pid:
+                raise Refused(409, "no process reads this run")
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            raise Refused(409, "no process reads this run") from None
+        except OSError:
+            raise Refused(503, "the cancellation could not be recorded") from None
+        with suppress(OSError):
+            (run / "preview.json").unlink(missing_ok=True)
+            for tmp in run.glob(".preview.json.*.tmp"):
+                tmp.unlink(missing_ok=True)
+
+
+def retry(projects: Path, runs: Path, run: Path, expected: str | None = None) -> None:
     """Continue a stopped run where it stopped: run.py --run-id asks no step that was answered."""
-    with locked(runs):
+    with locked(run.parent):
         if not run.is_dir():
             raise Refused(404, f"no run {run.parent.name}/{run.name}")
         if holder(run) is not None:
             raise Refused(409, "a process reads this run now")
+        if expected and expected != attempt(run):
+            raise Refused(409, "this attempt was already retried")
         if (run / "bundle.json").is_file() and (run / "report.json").is_file():
             raise Refused(409, "this run is finished")
         if not (projects / run.parent.name / "tender").is_dir():
@@ -311,10 +425,15 @@ def remove(projects: Path, store: Store, slug: str, who: str) -> bool:
         if not os.path.lexists(note) and not uploaded(projects, slug):
             raise Refused(403, f"{slug} was not uploaded in the app, so it is not removed")
         with ExitStack() as held:
+            if (runs / slug).is_dir() and not (runs / slug).is_symlink():
+                # Never wait for a reader startup while holding the lock for all project names.
+                held.enter_context(locked(runs / slug, wait=False))
             for lock in sorted((runs / slug).glob("*/lock")) if (runs / slug).is_dir() else []:
                 f = held.enter_context(lock.open("rb"))
                 try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    # Exclude an exclusive reader, but let holder() take a shared lock. A dead reader's
+                    # leftover pid must not appear to be running while removal holds this file.
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise Refused(409, "the project is being read; cancel the reading first") from None
             if not note.exists():

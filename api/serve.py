@@ -254,15 +254,36 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self, slug: str, run_id: str):
         if run := self.run(slug, run_id):
-            self.reply(200, reading.status(run))
+            stamp = reading.attempt(run)
+            status = reading.status(run)
+            if (status["running"] and "preview" in self.query
+                    and (snapshot := reading.preview(self.server.store, run, status["events"]))
+                    and snapshot["attempt"] == stamp):
+                version = snapshot["version"]
+                status["preview"] = version if self.query["preview"] == [version] else snapshot
+            self.reply(200, status, [("X-Reading-Attempt", stamp)])
+
+    def preview_page(self, slug: str, run_id: str):
+        """Only pages cited by this reading, never an arbitrary path into an unfinished run."""
+        if not (run := self.run(slug, run_id)):
+            return
+        snapshot = reading.preview(self.server.store, run, reading.events(run))
+        if snapshot and self.query.get("attempt") == [snapshot["attempt"]]:
+            for row in snapshot["rows"] + snapshot.get("tallies", []):
+                for ref in row["refs"]:
+                    doc, page = ref["d"], ref["p"]
+                    if self.query.get("d") == [doc] and self.query.get("p") == [str(page)]:
+                        return self.file(run.resolve() / "b/pages", [f"{doc}-{page}.webp"], None, kept=False)
+        self.reply(404, {"error": "no such page"})
 
     def cancel(self, slug: str, run_id: str):
         if run := self.run(slug, run_id):
-            self.answer(202, lambda: reading.cancel(run) or {"run_id": run_id})
+            self.answer(202, lambda: reading.cancel(run, self.headers.get("X-Reading-Attempt")) or {"run_id": run_id})
 
     def retry(self, slug: str, run_id: str):
         if run := self.run(slug, run_id):
-            self.answer(202, lambda: reading.retry(self.server.projects, self.server.store.runs, run)
+            self.answer(202, lambda: reading.retry(self.server.projects, self.server.store.runs, run,
+                                                   self.headers.get("X-Reading-Attempt"))
                         or {"run_id": run_id})
 
     def labels(self, slug: str):
@@ -342,6 +363,7 @@ ROUTES = [
     ("POST", "/api/projects/<slug>", Handler.upload),
     ("DELETE", "/api/projects/<slug>", Handler.remove),
     ("GET", "/api/projects/<slug>/runs/<run_id>", Handler.status),
+    ("GET", "/api/projects/<slug>/runs/<run_id>/preview/page", Handler.preview_page),
     ("POST", "/api/projects/<slug>/runs/<run_id>/cancel", Handler.cancel),
     ("POST", "/api/projects/<slug>/runs/<run_id>/retry", Handler.retry),
     ("GET", "/api/projects/<slug>/labels", Handler.labels),

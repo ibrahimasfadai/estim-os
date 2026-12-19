@@ -57,6 +57,7 @@ export function drawingCount(post: Post, index: LabelIndex, docs: Doc[], overlap
     if (!page) continue
     let s = sheets.find((x) => x.d === d && x.p === p)
     if (!s) sheets.push((s = { d, p, labels: [], bare: Object.keys(page).length === 0 }))
+    if (r.partialLabel) continue
     const words = [...new Set((r.q ?? '').split(/\s+/).filter(Boolean))]
     if (!words.length || !words.every((w) => Object.hasOwn(page, w))) continue
     named.set(s, page)

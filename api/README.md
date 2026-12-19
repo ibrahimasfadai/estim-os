@@ -34,7 +34,8 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
 | `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 403 for a project the app did not upload, 409 while a process reads one of its runs, 400 for a name that is no slug |
-| `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events, now}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it), the events (`events.jsonl`), oldest first, each without its `why`, and the server's time as it answers, to the millisecond. An event's `at` is the server's time too, so the app counts how long a step has run against `now`, not against the estimator's clock |
+| `GET /api/projects/<slug>/runs/<run_id>[?preview=]` | `{run_id, running, files, events, now}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it), the events (`events.jsonl`), oldest first, each without its `why`, and the server's time as it answers, to the millisecond. An event's `at` is the server's time too, so the app counts how long a step has run against `now`, not against the estimator's clock. The reading screen also asks for `preview` (see Reading) |
+| `GET /api/projects/<slug>/runs/<run_id>/preview/page?attempt=&d=&p=` | WebP image of a cited page in the current preview. 404 if the citation or attempt is no longer current or the image has yet to be drawn |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender, 503 when the reading could not start (see Reading); the run stays as it was |
 | `GET /<path>` | a file of the built app (`--app`), or its `index.html` for any other path outside `/api/` and `/b/`, which the app's router reads |
@@ -224,9 +225,30 @@ could not be made, as on a full disk, the process ended before it began, as when
 begun after a minute, when the API stops it. The server's log says why, and the browser gets only that it could not
 start. Everything the API tells of a reading it reads from the run folder, so the API can stop and start again without
 losing one: the lock, which the process that reads the run holds with its pid in it, the file check `files.json` and the
-events `events.jsonl` (see `pipeline/README.md`). Cancel sends SIGTERM to that pid: the process writes the event that it
-was cancelled and ends at once, and the folder stays as it is. Retry starts the same command again, and `--run-id`
+events `events.jsonl` (see `pipeline/README.md`). Before sending SIGTERM, cancel revokes the current preview with
+`.preview-cancelled-<attempt>`. A group that finishes while the signal is in flight cannot restore it. The process
+records cancellation and exits. The API removes the preview and keeps the rest of the folder in place.
+Retry starts the same command again, and `--run-id`
 continues the run: a step whose answer is stored is not asked again.
+
+The open reading screen asks for `?preview=latest` with its first status request. While the latest run is being read
+and no run of the project has finished, it can receive a read-only `preview` from the run's atomic `preview.json`.
+This holds the slug, run id, attempt, version, processed and total page counts, requirement `rows` and provisional
+`tallies`. Older snapshots omit `tallies`. Each tally has only `what`, `n` (a nonnegative number or `null` for
+unknown), `how`, `countSource` and `refs`. A true `countSource` means the first quote was supplied specifically
+for the count. Both lists cite checked quotes with document names, pages, line ranges and highlight
+boxes. Only pages cited in these lists can open for this attempt. Unexpected fields invalidate the preview.
+The `docs` list gives each document's id, filename without extension
+and whether the id occurs as a word in the tender, so the app can name documents without changing printed codes.
+The screen sends the version as `?preview=<version>` on its next poll.
+If the snapshot is unchanged the server returns just that version in `preview`. An absent preview clears the list.
+The preview preserves masked workbook quotes. The checker uses the printed amounts only to locate the highlights.
+Status gives the lock modification time in `X-Reading-Attempt`, or `unstarted` if startup stopped before the first
+lock. A retry sent with `unstarted` only works while that first lock is absent. The app waits for the header before enabling cancel
+or retry and sends it back with the action. The server rejects a changed lock with 409. Retrying the same run
+invalidates its old snapshot and page URLs. Startup, cancellation and retry lock the project's directory so an
+unrelated upload cannot delay a cancellation. A project being started cannot be removed.
+The preview writes no bundle, pin or estimator changes.
 
 No event the API sends carries its `why`, in the run's status and in the list alike. `why` is English for the owner
 and can hold Google's whole answer, its project number among it; the app says why from `reason`. The run folder's

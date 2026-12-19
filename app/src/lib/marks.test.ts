@@ -25,6 +25,13 @@ const count = (...refs: Ref[]) => {
 }
 const shared = (...refs: Ref[]) => drawingCount(post(...refs), INDEX, DOCS, OVERLAPS)?.sheets.map((s) => s.shared ?? null)
 
+test('a checked crop of a longer label never identifies other copies of the shorter label', () => {
+  const ref = { d: 'D2', p: 1, line: 2, endLine: 2, q: 'A1' }
+  const crop = { ...ref, partialLabel: true }
+  expect(drawingCount(post(crop), INDEX, DOCS, OVERLAPS)?.code).toBe(null)
+  expect(drawingCount(post(crop, { ...ref, line: 3, endLine: 3 }), INDEX, DOCS, OVERLAPS)?.code).toBe(4)
+})
+
 test('a line that quotes no drawing page has no drawing count', () => {
   expect(count({ d: 'D1', p: 1, q: 'A1' })).toBe(null)
 })

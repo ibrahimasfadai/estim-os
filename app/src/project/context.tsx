@@ -58,7 +58,7 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
     case 'k': return b.krav.find((x) => x.id === a)?.refs ?? []
     case 'c': return b.checklist.find((x) => x.id === a)?.refs ?? []
     case 'prod': return b.products.find((x) => x.id === a)?.refs ?? []
-    case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.valueSrc].filter((r): r is Ref => !!r) : [] }
+    case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.columnSrc, f.valueSrc].filter((r): r is Ref => !!r) : [] }
     case 'row': return b.tables.find((t) => t.id === a)?.rows.find((r) => r.id === c)?.refs ?? []
     case 'sym': return [{ d: a, p: 1, sym: { codes: [c] } }]
     default: return []

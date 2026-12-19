@@ -2,14 +2,16 @@
 // from the rows judged by themselves, each with its sources, the posts that take it and the estimator's sign-off. The
 // open row shows its posts in full (parts/kr-row.tsx) and the Källpanel shows its quote, so the list stays in view.
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { useProject } from '../context'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
 import { KravDetail } from './parts/kr-row'
+import { ONLY_REVIEW } from './parts/ov-shared'
 import { refLabel } from '../../lib/refs'
 import { plural } from '../../lib/format'
-import { INFO_LABEL, KRAV_LIST_NOTE, type KravKey, SET_ASIDE, kindLabel, kravKey, needsLine, signCount, signText } from '../../lib/truth'
+import { INFO_LABEL, KRAV_LIST_NOTE, type KravKey, SET_ASIDE, kindLabel, kravKey, needsLine, reviewReason, signCount, signText } from '../../lib/truth'
 import type { Krav as KravRow } from '../../types/bundle'
 import type { Signoff } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
@@ -28,10 +30,22 @@ export default function Krav() {
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
   const signoff = st.signoff ?? {}
-  const [flt, setFlt] = useState<Filter>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
+  const [flt, setFilter] = useState<Filter>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
+  const [params, setParams] = useSearchParams()
+  const review = b.qualityReview
+  const reviewing = !!review && params.get(ONLY_REVIEW[0]) === ONLY_REVIEW[1]
+  const setFlt = (f: Filter | 'review') => {
+    if (f !== 'review') setFilter(f)
+    if (reviewing || f === 'review') {
+      const next = new URLSearchParams(params)
+      if (f === 'review') next.set(...ONLY_REVIEW)
+      else next.delete(ONLY_REVIEW[0])
+      setParams(next, { replace: true })
+    }
+  }
   const counts = Object.fromEntries(CHIPS.map(([f]) => [f, all.filter((k) => matches(f, k, signoff[k.id])).length])) as Record<Filter, number>
   const sign = signCount(all, signoff)
-  const list = all.filter((k) => matches(flt, k, signoff[k.id]))
+  const list = all.filter((k) => reviewing ? !!reviewReason(review, k) : matches(flt, k, signoff[k.id]))
 
   const docs = new Set(all.flatMap((k) => k.refs.map((r) => r.d)))
   const oneDoc = docs.size === 1 ? b.docs.find((d) => d.id === [...docs][0]) : undefined
@@ -81,6 +95,7 @@ export default function Krav() {
           <span className="num" data-testid="krav-signed" style={{ fontSize: 14, color: 'var(--ink)' }}>{signText(sign)}</span>
         </div>
         <p data-testid="krav-note" style={{ margin: '8px 0 0', maxWidth: 720, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{KRAV_LIST_NOTE}</p>
+        {reviewing && <p style={{ margin: '8px 0 0', fontSize: 13.5 }}>Kontrollbehov vid läsningen. Även kopplade krav kan sakna mängd eller inköp. Signering och egna ändringar påverkar inte urvalet.</p>}
         {b.kravNotRead && b.kravNotRead.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13.5, color: 'var(--ink)' }}>
             <span aria-hidden style={{ display: 'inline-block', width: 9, height: 9, flex: 'none', background: 'linear-gradient(45deg,transparent 41%,#B9705F 41%,#B9705F 59%,transparent 59%),linear-gradient(-45deg,transparent 41%,#B9705F 41%,#B9705F 59%,transparent 59%)' }} />
@@ -90,8 +105,9 @@ export default function Krav() {
       </div>
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
+        {review && <FilterChip on={reviewing} label="Att granska" n={Object.keys(review.unresolved).length} onClick={() => setFlt('review')} testId="krav-flt-review" />}
         {CHIPS.filter(([k]) => k === 'all' || k === 'osign' || k === flt || counts[k] > 0).map(([k, label]) => (
-          <FilterChip key={k} on={flt === k} label={label} n={counts[k]} onClick={() => setFlt(k)} testId={`krav-flt-${k}`} />
+          <FilterChip key={k} on={!reviewing && flt === k} label={label} n={counts[k]} onClick={() => setFlt(k)} testId={`krav-flt-${k}`} />
         ))}
       </div>
 
@@ -110,6 +126,7 @@ export default function Krav() {
             {rows.map((k, i) => {
               const on = sel === 'k:' + k.id
               const kk = kravKey(k)
+              const reason = reviewReason(review, k)
               const status = k.why ? SET_ASIDE : KR_ST[kk]
               const v = signoff[k.id]
               return (
@@ -119,11 +136,12 @@ export default function Krav() {
                       <span style={{ color: 'var(--ink-2)' }}>{kindLabel(k)}</span>
                       {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
                       <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={kk} />{status}</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={reason ? 'utan' : kk} />{status}</span>
                         {v && <span data-testid={`krav-sign-${k.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink)' }}><StatusGlyph kind={v.ok ? 'check' : 'x'} />{v.ok ? 'Stämmer' : 'Stämmer inte'}</span>}
                       </span>
                     </div>
                     <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
+                    {reason && <div data-testid={`krav-review-${k.id}`} style={{ marginTop: 5, fontSize: 13, lineHeight: 1.5, color: '#874736' }}>{k.id} · {reason}</div>}
                     {k.why && <div data-testid={`krav-why-${k.id}`} style={{ marginTop: 4, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{k.why}</div>}
                     {!on && k.posts && k.posts.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 9, alignItems: 'center' }}>

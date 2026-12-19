@@ -3,7 +3,7 @@ import { assumedNote, kravKey, leftOutNote, tSource, tabShown, unknownPosts, unk
 import { useProject } from '../../context'
 import { setSetting } from '../../../state/store'
 import { fmtH, plural } from '../../../lib/format'
-import { Arrow, Big, crewSpan, Dot, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
+import { Arrow, Big, crewSpan, Dot, ONLY_ASSUMED, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
@@ -31,7 +31,7 @@ export function HoursCard() {
           {total}
           <span data-testid="ov-total-notes" className="num" style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 14, fontSize: 14, color: 'var(--ink-2)' }}>
             {assumed && (
-              <button className="b" data-testid="ov-assumed" onClick={() => go('moment', null, true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink)', textAlign: 'left', minHeight: 28 }}>
+              <button className="b" data-testid="ov-assumed" onClick={() => go('moment', null, ONLY_ASSUMED)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink)', textAlign: 'left', minHeight: 28 }}>
                 <StatusGlyph kind="half" /><span>{assumed}</span><Arrow />
               </button>
             )}

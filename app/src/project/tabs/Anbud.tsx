@@ -5,7 +5,7 @@ import type { AnbudField, AnbudSection, Ref } from '../../types/bundle'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH } from '../../lib/format'
 import { refLabel } from '../../lib/refs'
-import { FIELD_FILL, SHOW, anbudLists, fieldFill } from '../../lib/truth'
+import { FIELD_FILL, SHOW, anbudLists, fieldFill, formQuestions } from '../../lib/truth'
 import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
@@ -15,12 +15,12 @@ import { AnList } from './parts/an-lists'
 
 const GRID = (hours: boolean) => `minmax(0,1fr) ${hours ? '86px ' : ''}228px`
 
-function SrcChip({ r, onClick }: { r: Ref; onClick: () => void }) {
+function SrcChip({ r, label, onClick }: { r: Ref; label?: string; onClick: () => void }) {
   const { doc } = useProject()
   return (
     <button type="button" className="b num" onClick={onClick} title="Visa i underlaget"
       style={{ display: 'inline-flex', alignItems: 'center', height: 24, fontSize: 12.5, color: 'var(--ink-2)', background: 'var(--chip)', border: '1px solid rgba(79,75,71,.22)', borderRadius: 999, padding: '0 10px', whiteSpace: 'nowrap' }}>
-      {refLabel(r, (d) => doc(d)?.short ?? d)}
+      {label && (label + ' · ')}{refLabel(r, (d) => doc(d)?.short ?? d)}
     </button>
   )
 }
@@ -41,9 +41,10 @@ function FieldRow({ f, showHours }: { f: AnbudField; showHours: boolean }) {
       <div style={{ minWidth: 0 }}>
         <label htmlFor={f.kind === 'readonly' ? undefined : `anb-${f.id}`} style={{ display: 'block', fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.4 }}>{f.label}</label>
         {f.help && isLabel(f.help) && <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.help}</span>}
-        {(f.src || who) && (
+        {(f.src || f.columnSrc || who) && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
-            {f.src && <SrcChip r={f.src} onClick={() => select('anbf:' + f.id, f.src)} />}
+            {f.src && <SrcChip r={f.src} label={f.columnSrc ? 'Rad' : undefined} onClick={() => select('anbf:' + f.id, f.src)} />}
+            {f.columnSrc && <SrcChip r={f.columnSrc} label="Kolumn" onClick={() => select('anbf:' + f.id, f.columnSrc)} />}
             {who && <span data-testid={`anbud-who-${f.id}`} style={{ fontSize: 13, color: 'var(--ink-2)' }}>{FIELD_FILL[who]}</span>}
           </span>
         )}
@@ -105,6 +106,8 @@ export default function Anbud() {
           sub="Det som saknas eller går isär i underlaget, och leveranskrav som är frågor." empty="Läsningen gav inga frågor till beställaren." />
         <AnList id="forbehall" title="Förbehåll i anbudet" items={lists.forbehall}
           sub="Noteringar ur läsningen, att skriva in i anbudet." empty="Läsningen gav inga noteringar att skriva in som förbehåll." />
+        <AnList id="internal" title="Kryssrutor att granska" items={formQuestions(b.flags)}
+          sub="För dig som kalkylerar. Kontrollera kryssrutorna i originalfilen innan du lämnar anbudet." />
       </div>
       {b.anbud.sections.length > 0 && <Form />}
     </div>

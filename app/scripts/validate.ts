@@ -366,7 +366,7 @@ async function checkProject(pid: ProjectId) {
     if (r.q != null) {
       const l = lines(r.d)
       if (!l) err('refs', where, `${r.d} s.${r.p}: quote given but no lines file ("${clip(r.q, 50)}")`)
-      else if (!resolveQuote(l, r.p, r.q)) err('refs', where, `${r.d} s.${r.p}: quote does not resolve: "${clip(r.q, 60)}"`)
+      else if (!resolveQuote(l, r.p, r.q, r.line, r.endLine)) err('refs', where, `${r.d} s.${r.p}: quote does not resolve: "${clip(r.q, 60)}"`)
     }
     if (r.r) for (const rc of r.r) if (rc.length !== 4 || rc.some((x) => !(x >= 0 && x <= 100))) err('refs', where, `${r.d} s.${r.p}: rect out of 0–100: [${rc.join(', ')}]`)
     if (r.sym) {

@@ -56,8 +56,8 @@ EXPERIMENT = "reading-200-v1"
 PILOT = f"experiments/{EXPERIMENT}"
 UNITS = 10**10                         # exact integer increments, down to $0.0001 per million tokens
 PILOT_LIMIT = 10 * UNITS               # across all runs and dates
-DEV_PILOT_LIMIT = 155 * UNITS // 10    # $15.50 cumulative, including the first reading
-DEV_PILOT_FLOOR = 55_001_464_975       # already spent, never seed or replace the stored counts
+DEV_PILOT_LIMIT = 30 * UNITS           # cumulative, including prior readings
+DEV_PILOT_FLOOR = 92_642_555_825       # already spent, never seed or replace the stored counts
 ASKED = 4 * 2 ** 20                     # bytes a model request may carry: over ten times the largest of the 485
                                         # requests the reader had sent by 15 Dec 2026 (377 kB)
 PIECE = 16 * 2 ** 20                    # bytes a file request may carry: the reader's pieces (pipeline/read.py)

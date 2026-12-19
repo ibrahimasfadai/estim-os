@@ -37,6 +37,11 @@ run's events and file check into the Swedish the screen says. A result reads the
 wait screen; Underlag also names each file whose drawing pages were read from the picture, with what to ask the client
 for, and each file read from the picture with no text found on any page. Without `VITE_ESTIM_API` nothing is uploaded.
 
+During an integrated reading, the wait screen shows Preliminära mängder and Preliminär kravlista as soon as each
+has a cited entry. The estimator can inspect the suggested counts, how they were obtained and the highlighted
+passages. The counts still need checking. An unknown count reads “Okänt antal”. Both lists are read-only and
+disappear when the reading stops.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

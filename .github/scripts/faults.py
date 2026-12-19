@@ -78,7 +78,7 @@ def plant(lines: dict[str, set[int]], seconds: int) -> list[dict]:
             status = ("no tests" if code is None and not reach else
                       f"not run in {seconds} seconds" if code is None and late else status_by_exit_code[code])
             change = [d for d in get_diff_for_mutant(name, path=path).splitlines()
-                      if d.startswith(("-", "+")) and not d.startswith(("---", "+++"))]
+                      if d.startswith(("-", "+")) and not d.startswith(("---", "+++"))] if status == "survived" else []
             faults.append({"name": name, "path": path, "line": record["source_span_by_key"][name][0],
                            "function": f"{cls}.{function}" if cls else function, "status": status, "change": change,
                            "tests": reach})

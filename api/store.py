@@ -148,6 +148,13 @@ def _row(t) -> dict:
 class Store:
     def __init__(self, runs: Path, state: Path):
         self.runs, self.db = runs, state / "estim.db"
+        # A standalone reader cannot discover a custom --state. Register the runs tree before we
+        # can observe or pin a bundle. Keep the marker after shutdown, as pins and edits persist.
+        if state.resolve() != runs.resolve().parent / "state":
+            runs.mkdir(parents=True, exist_ok=True)
+            marker = runs / ".estim-store"
+            if not marker.exists():
+                marker.touch(mode=0o600)
         state.mkdir(parents=True, exist_ok=True)
         with self.tx() as db:
             db.executescript(SCHEMA)

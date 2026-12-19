@@ -5,12 +5,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { Ban, Check, ChevronDown, ChevronUp, Copy, FileText, FileX, Image, Pause, Sheet, X } from 'lucide-react'
-import { runAction, runStatus } from '../projects'
+import { runAction } from '../projects'
 import { PHASE, elapsed, fileRows, filesLine, phaseOf, runState, uploadPhase, view, type FileRow, type Phase, type RunStatus, type View } from '../app/reading'
-import { refreshProjects, send, setRunState, useReadings } from '../app/readings'
+import { pollReading, refreshProjects, send, starts, useReadings } from '../app/readings'
+import { currentPreview, type Preview } from '../app/preview'
+import { ReadingPreview } from './ReadingPreview'
 import { fmtNum } from '../lib/format'
 
 const POLL = 1000
+const RETRIES = 'estim-reading-retries'
 const SHOW = 8
 const PAD = 'clamp(16px, 4vw, 28px)'
 
@@ -18,39 +21,60 @@ export default function Reading({ slug }: { slug: string }) {
   const nav = useNavigate()
   const sending = useReadings((s) => s.sending[slug])
   const entry = useReadings((s) => s.list.find((r) => r.id === slug))
-  const [status, setStatus] = useState<RunStatus | null>(null)
+  const status = entry?.status
+  const [shown, setShown] = useState<{ data: Preview; start: number }>()
+  const preview = shown && shown.data.slug === slug && status && (!status.attempt || status.attempt === shown.data.attempt)
+    && shown.start === starts(status) ? shown.data : undefined
   // how far the server's clock is ahead of this browser's, which a step's start is on: the most any status told, as an
   // answer's time on its way only makes it seem less, so the clock never goes back
   const [skew, setSkew] = useState(-Infinity)
-  const [poke, setPoke] = useState(0)
   const [busy, setBusy] = useState(false)
   // the API answered the last retry from this screen with 503: the reading could not start, and the run is as it was
   const [unstarted, setUnstarted] = useState(false)
   const run = entry?.run_id
+  const running = entry?.reading.running
+  const follow = !status || running
 
-  // Ask how the reading stands while it is read, and while no process reads it and it has no end, as when the server is
-  // back from a deploy before the reading it started holds its lock; once it ends, ask again only after a retry.
+  // A retry can happen under the same run id. Restart when the list invalidates a stopped status,
+  // even if the next attempt has itself ended before we return to this tab.
   useEffect(() => {
     if (!run) return
     let live = true
+    let previous: Preview | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     const tick = async () => {
       let again = true
       try {
-        const s = await runStatus(slug, run)
+        const s = await pollReading(slug, run, () => live, busy ? undefined : previous?.version ?? 'latest')
         if (!live) return
-        setStatus(s)
-        const told = Date.parse(s.now) - Date.now()
-        setSkew((was) => Math.max(was, told))
-        setRunState(slug, runState(s))
-        const phase = phaseOf(runState(s))
-        if (phase === 'done') { await refreshProjects(); again = false } else again = phase === 'reading' || phase === 'gone'
-      } catch { /* the API is away for a moment: ask again */ }
+        if (s) {
+          previous = busy ? undefined : currentPreview(slug, run, s, previous)
+          setShown(previous && { data: previous, start: starts(s) })
+          const told = Date.parse(s.now) - Date.now()
+          setSkew((was) => Math.max(was, told))
+          const phase = phaseOf(runState(s))
+          if (phase === 'done') { await refreshProjects(); again = false } else again = busy || phase === 'reading' || phase === 'gone'
+        }
+      } catch {
+        // Keep the step and clock while the API is away. Only a fresh reply can vouch for a preview.
+        previous = undefined
+        if (live) setShown(undefined)
+      }
       if (live && again) timer = setTimeout(tick, POLL)
     }
     void tick()
     return () => { live = false; clearTimeout(timer) }
-  }, [slug, run, poke])
+  }, [slug, run, busy, follow])
+
+  // Focus can arrive while a different tab is still starting its retry. Check again when the API accepts it.
+  useEffect(() => {
+    if (!run || running || busy) return
+    const refresh = () => { void refreshProjects().catch(() => {}) }
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(RETRIES) : undefined
+    channel?.addEventListener('message', refresh)
+    window.addEventListener('focus', refresh)
+    return () => { channel?.close(); window.removeEventListener('focus', refresh) }
+  }, [run, running, busy])
 
   // An upload in progress lives only in this tab: the browser asks before the tab is closed.
   const uploading = !!sending && sending.failed === null
@@ -73,12 +97,17 @@ export default function Reading({ slug }: { slug: string }) {
 
   const onAct = async () => {
     if (act === 'upload') return void send(slug, (s) => nav(`/p/${s}/oversikt`, { replace: true }))
-    if (!run || !act) return
+    if (!run || !act || !status?.attempt) return
+    setShown(undefined)
     setBusy(true)
-    const answer = await runAction(slug, run, act)
+    const answer = await runAction(slug, run, act, status.attempt)
     setUnstarted(act === 'retry' && answer === 503)
     setBusy(false)
-    setPoke((n) => n + 1)
+    if (act === 'retry' && answer === 202 && typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(RETRIES)
+      channel.postMessage(null)
+      channel.close()
+    }
   }
 
   return (
@@ -97,7 +126,7 @@ export default function Reading({ slug }: { slug: string }) {
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
             <PhaseMark phase={v.phase} />
             <h2 data-testid="reading-now" style={{ margin: 0, fontSize: 19, lineHeight: '28px', fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--ink)' }}>{v.title}</h2>
-            {v.since && <Elapsed start={Date.parse(v.since) - skew} />}
+            {v.since && Number.isFinite(skew) && <Elapsed start={Date.parse(v.since) - skew} />}
           </div>
           {v.side.length > 0 && (
             <ul data-testid="reading-side" style={{ listStyle: 'none', margin: '10px 0 0 34px', padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -116,11 +145,14 @@ export default function Reading({ slug }: { slug: string }) {
         </div>
         {act && (
           <div style={{ margin: '18px 0 0 34px' }}>
-            <button data-testid={`reading-${act}`} className={act === 'cancel' ? 'btn' : 'btnp'} disabled={busy} onClick={() => void onAct()}>{p.actText}</button>
+            <button data-testid={`reading-${act}`} className={act === 'cancel' ? 'btn' : 'btnp'}
+              disabled={busy || (act !== 'upload' && !status?.attempt)} onClick={() => void onAct()}>{p.actText}</button>
           </div>
         )}
       </section>
-      {status?.files && status.run_id === run && <FileCheck files={status.files} />}
+      {!busy && v.phase === 'reading' && entry?.reading.running && !entry.reading.end && preview && preview.run_id === run &&
+        <ReadingPreview key={preview.attempt} preview={preview} />}
+      {entry?.files && <FileCheck files={entry.files} />}
     </div>
   )
 }

@@ -27,6 +27,9 @@ export interface Ref {
   d: string            // doc id (pipeline/projects/<id>.json)
   p: number            // page, 1-based
   q?: string           // verbatim quote on that page (after anonymisation)
+  line?: number        // first LinesFile entry of q, 1-based. Older results omit both bounds
+  endLine?: number     // last entry of q, inclusive
+  partialLabel?: boolean // a checked excerpt cuts through a longer drawing label and cannot identify a count
   r?: Rect[]           // explicit boxes, only when the page has no text layer
   sym?: { codes: string[]; preset?: string }  // drawing symbols to highlight
   rows?: string[]      // table row ids (xlsx docs)
@@ -51,6 +54,7 @@ export interface Post {
   norm?: Norm          // Sektionsdata basis
   add?: { h: number; label: string }   // added on top of the norm, e.g. {h:0.14,label:'infälld, DALI'}
   basis?: string       // required when lvl is 'A' and there is no norm: why this time/quantity
+  quantityReason?: string // why the checker lowered a stated or counted quantity to an assumption
   ingar?: string       // what the post includes
   note?: string
   refs: Ref[]          // where the scope is stated
@@ -106,6 +110,7 @@ export interface Flag {
   id: string; kind: FlagKind; title: string; desc: string
   refs: Ref[]              // for 'motstrid' give both sides
   posts: string[]
+  internal?: boolean      // set only by the checker for work the estimator needs to verify
 }
 
 export interface Krav {
@@ -125,7 +130,7 @@ export interface CheckItem {
 export interface Table {
   id: string; title: string; note?: string
   cols: { k: string; label: string; num?: boolean; w?: number }[]
-  rows: { id: string; cells: Record<string, string | number>; lvl?: Lvl; refs?: Ref[]; posts?: string[] }[]
+  rows: { id: string; cells: Record<string, string | number>; lvl?: Lvl; quantityReason?: string; refs?: Ref[]; posts?: string[] }[]
 }
 
 /** One article the electrician buys: a row of the purchase list (Inköpslista). Work is never a product. */
@@ -138,6 +143,7 @@ export interface Product {
   q: number | null         // how many to buy, in unit; null = unknown
   unit: string             // st, m ...
   lvl: 'B' | 'R' | 'A' | 'SM'  // where the count comes from, as a post's lvl
+  quantityReason?: string
   img?: string; refs: Ref[]; posts: string[]
 }
 
@@ -162,7 +168,9 @@ export interface AnbudField {
   value?: string           // prefilled readonly value (hours, weeks), never a price
   hours?: number           // hours shown beside a price field
   unit?: string; help?: string
-  src?: Ref                // where the form prints the field
+  cell?: string            // answer destination, including original sheet index for a workbook
+  src?: Ref                // printed label or row heading, independent of the destination
+  columnSrc?: Ref          // printed column heading when several cells share the row
   valueSrc?: Ref           // where the tender states value; a pipeline result fills a field only with one
 }
 export interface AnbudSection {

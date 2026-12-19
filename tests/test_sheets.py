@@ -6,6 +6,7 @@ percentage times 100 with %, an amount with its thousands apart and its kr. A hi
 is hidden. An empty cell, such as one the bidder is to fill in, draws nothing. A CSV is one sheet without a name. A
 workbook saved under the old .xls name is read; a file in the old binary format is not."""
 import datetime as dt
+import hashlib
 import io
 import json
 import sys
@@ -20,7 +21,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import MASK, intake, workers  # noqa: E402
+from pipeline.intake import MASK, Unreadable, _fit, intake, workers  # noqa: E402
 from pipeline.read import tender_parts  # noqa: E402
 from pipeline.run import main as run  # noqa: E402
 
@@ -28,6 +29,10 @@ KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the 
 WIDE = [f"Område {n}: belysning och kraft" for n in range(1, 9)]
 NUMBERS = [(0.125, "0%", "13%"), (2.5, "0", "3"), (1234.5, "#,##0", "1 235"), (2.675, "0.00", "2,68"),   # half up
            (-1500, KR, "-1 500 kr"), (2.5, "General", "2,5"), (7318690123456, "General", "7318690123456"),
+           (72431, "0 [$kr-41D]", "72431 kr"), (72432, "#,##0.00 [$SEK-41D]", "72 432,00 SEK"),
+           (72433, "[$SEK-41D] #,##0", "SEK 72 433"), (72434, '"SEK "0', "SEK 72434"),
+           (72435, "[$kr]0", "kr72435"), (17, "[Red][$-409]0", "17"),
+           (72436.5, "General [$kr-41D]", "72436,5 kr"), (72437, "[$SEK-41D] General", "SEK 72437"),
            (0.00001, "General", "0,00001"), (True, "General", "SANT"), (False, "General", "FALSKT")]
 
 
@@ -197,6 +202,81 @@ def test_a_number_shows_as_swedish_excel_shows_it(tmp_path):
     assert rows(data["files"][0]["pages"][0])[1:] == [f"A{i}: {shown}" for i, (_, _, shown) in enumerate(NUMBERS, 1)]
 
 
+def test_hidden_amounts_and_saved_formula_values_keep_their_units_on_resuming_an_old_intake(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.row_dimensions[6].hidden = True
+    ws["C6"], ws["C6"].number_format = "=2*36216", "#,##0.00 [$SEK-41D]"
+    ws.column_dimensions["H"].hidden = True
+    ws["H8"], ws["H8"].number_format = 72431, "[$kr-41D] 0"
+    hidden = wb.create_sheet("Bilaga")
+    hidden.sheet_state = "hidden"
+    hidden["A1"], hidden["A1"].number_format = 58311, "0 [$kr-41D]"
+    path = tmp_path / "source.xlsx"
+    wb.save(path)
+    saved(path, {"2*36216": 72432})
+    raw = path.read_bytes()
+    record = tmp_path / "run" / "intake" / "D1.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"sha256": hashlib.sha256(raw).hexdigest(), "approx": False,
+                                  "pages": [{"p": 1, "w": 595, "h": 842, "text": "H8: 72431"}]}))
+    data, lines, _ = read(tmp_path, {"Form.xls": raw})
+    first, second = data["files"][0]["pages"]
+    assert rows(first)[1:] == ["(dold rad)\tC6: 72 432,00 SEK", "H8: kr 72431"]
+    assert rows(second) == ["Blad: Bilaga (dolt)", "A1: 58311 kr"]
+    assert [b[4] for b in lines["D1"][0][1:]] == ["(dold rad)", "C6: 72 432,00 SEK", "H8: kr 72431"]
+
+
+class FixedWidth:
+    getlength = staticmethod(len)
+
+
+@pytest.mark.parametrize("price", ["56789 kr", "48 501,50 SEK", "SEK 48 501,50", "kr - 48 501", "SEK48 501,25",
+                                   "48 501,50 \u00a0kr", "12 345kr", "876 544 (kr)", "SEK (876 545)",
+                                   "(SEK): 876 546", "SEK –876548", "(876549) kr"])
+def test_a_cell_wraps_outside_the_price_at_every_possible_word_break(price):
+    before = "A8: Kabel med skärm"
+    for left in range(1, len(price) + 1):
+        pieces = _fit(f"{before} {price} per meter.", FixedWidth(), len(before) + left)
+        assert price in pieces[1]
+        assert " ".join(pieces) == f"{before} {price} per meter."
+
+
+@pytest.mark.parametrize("form", ["{} kr", "SEK {}", "SEK{}", "{}kr"])
+def test_repeated_prices_in_one_cell_can_wrap_between_complete_prices(form):
+    prices = [form.format(f"{n} 456,50") for n in range(1, 8)]
+    assert _fit("A1: " + " ".join(prices), FixedWidth(), 13) == ["A1:", *prices]
+
+
+def test_an_impossibly_wide_price_cannot_be_cut_into_bare_digits():
+    for price in ("SEK 123 456 789", "123456789012kr", "1234567890 kr"):
+        with pytest.raises(Unreadable, match="wider"):
+            _fit(f"A1: {price}", FixedWidth(), 12)
+    assert _fit("A1: abcdefghijklmnop", FixedWidth(), 12) == ["A1:", "abcdefghijkl", "mnop"]
+
+
+def test_a_price_stays_in_one_quotable_original_box_even_across_a_page_break(tmp_path, monkeypatch):
+    monkeypatch.setattr("pipeline.intake.PLAIN_LINES", 2)
+    before = ("Vid arbete utanför ordinarie arbetstid betalas ett särskilt tillägg. "
+              "Detta tillägg beräknas per påbörjad dag")
+    after = "83726 kr per lag."
+
+    def wrapped(path: Path):
+        wb = openpyxl.Workbook()
+        assert wb.active is not None
+        wb.active["A14"] = f"{before} {after}"
+        wb.save(path)
+
+    data, lines, _ = read(tmp_path, {"Form.xlsx": wrapped})
+    first, second = data["files"][0]["pages"]
+    assert rows(first)[1:] == [f"A14: {before}"]
+    assert rows(second)[1:] == [after]
+    [_, box] = lines["D1"][1]
+    assert box[4] == after and box[0] + box[2] <= 92
+    assert resolve_quote(lines["D1"], 2, after) == [box[:4]]
+
+
 def test_a_sheet_longer_than_a_page_goes_on_over_pages_that_each_start_with_its_name(tmp_path):
     tall = " ".join(f"Kabelstege {n} monteras ovan undertak i korridoren." for n in range(1, 121))  # 50 drawn lines
     cells = [[f"1.{n}", f"Vägguttag {n} infällt"] for n in range(1, 121)]
@@ -226,10 +306,10 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path,
     tender.mkdir()
     workbook(tender / "Mängdförteckning el.xlsx")
     true, false = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt"
-    answers = {"krav": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
-                                                                        {"d": "D1", "p": 1, "q": false}]}]},
-               "villkor": {"villkor": []}, "frame": {"sections": []}, "review-a": {"flags": []},
-               "review-b": {"checklist": [], "products": []}, "form": {"form": []}, "docs-1": {"docs": []},
+    answers = {"list-1": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
+                                                                          {"d": "D1", "p": 1, "q": false}]}]},
+               "frame": {"sections": []}, "review-a": {"flags": []},
+               "review-b": {"checklist": [], "products": []}, "docs-1": {"docs": [], "form": []},
                "antal": {"tallies": []}}
     monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
     monkeypatch.setenv("AI_GATEWAY_TOKEN", "token")
@@ -238,6 +318,6 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path,
     ).encode()))
     run([str(tender), "test", "--runs", str(runs), "--run-id", "r1", "--keys", str(tmp_path / "no-keys.json")])
     bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
-    report = json.loads((runs / "test" / "r1" / "report.json").read_text())
+    events = [json.loads(line) for line in (runs / "test" / "r1" / "events.jsonl").read_text().splitlines()]
     assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
-    assert [d["ref"]["q"] for d in report["dropped"]] == [false]
+    assert [e["found"]["dropped"] for e in events if (e["step"], e["event"]) == ("list-1", "end")] == [1]

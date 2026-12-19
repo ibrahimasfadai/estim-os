@@ -52,3 +52,45 @@ test('a word broken over two lines, quoted joined as the check step keeps it, is
   expect(resolveQuote(lines, 1, 'bjälklaget')?.map((r) => r[1])).toEqual([34, 37])
   expect(resolveQuote(lines, 1, 'monteras under bjälksaget i hela')).toBe(null)
 })
+
+test('identical text on different lines has separate chips and opens at the chosen occurrence', () => {
+  const lines: LinesFile = [[[2, 5, 6, 2, 'L1'], [2, 7, 6, 2, 'L2'], [2, 9, 6, 2, 'L1']]]
+  const refs = [1, 3].map((line) => ({ d: 'D1', p: 1, line, endLine: line, q: 'L1' }))
+  expect(names([...refs, { ...refs[1] }])).toEqual(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2', 'Beskr. s. 1 · 2'])
+  expect(refs.map((r) => resolveQuote(lines, r.p, r.q, r.line, r.endLine))).toEqual([[[2, 5, 6, 2]], [[2, 9, 6, 2]]])
+  expect(resolveQuote(lines, 1, 'L1')).toEqual([[2, 5, 6, 2]])
+  expect(resolveQuote(lines, 1, 'L1', 2, 2)).toBe(null)
+  expect(resolveQuote(lines, 1, 'L1', 1, 3)).toBe(null)
+})
+
+test('a range must match both ends of a unique quote, without guessing at digits or bounds', () => {
+  const lines: LinesFile = [[[1, 1, 6, 1, 'L2 L2'], [1, 2, 7, 1, '12-'], [1, 3, 7, 1, '14 st'], [1, 4, 7, 1, '5,6 m']]]
+  expect(resolveQuote(lines, 1, '12–14 st', 2, 3)?.map((r) => r[1])).toEqual([2, 3])
+  expect(resolveQuote(lines, 1, '1214 st', 2, 3)).toBe(null)
+  expect(resolveQuote(lines, 1, '12–15 st', 2, 3)).toBe(null)
+  expect(resolveQuote(lines, 1, '4 st', 3, 3)).toBe(null)
+  expect(resolveQuote(lines, 1, '6 m', 4, 4)).toBe(null)
+  expect(resolveQuote(lines, 1, 'L2', 1, 1)).toBe(null)
+  expect(resolveQuote(lines, 1, 'L2 L2', 1, 1)).toEqual([[1, 1, 6, 1]])
+  for (const [a, b] of [[0, 3], [3, 5], [3, 2], [3], [undefined, 3], [3, 3.1], [1, 3]]) {
+    expect(resolveQuote(lines, 1, '14 st', a, b)).toBe(null)
+  }
+})
+
+test('numbered quotes keep all numeric punctuation and legacy excerpts still resolve', () => {
+  for (const [value, tail] of [['12.345,67', '67'], ['12,345.67', '67'], ['1.234.567', '567']]) {
+    const boxes: LinesFile = [[[0, 0, 99, 2, value + ' m']]]
+    expect(resolveQuote(boxes, 1, tail + ' m', 1, 1)).toBe(null)
+    expect(resolveQuote(boxes, 1, tail + ' m')?.length).toBe(1)
+    expect(resolveQuote(boxes, 1, value + ' m', 1, 1)).toEqual([[0, 0, 99, 2]])
+  }
+  const split: LinesFile = [[[0, 0, 5, 2, '14'], [5, 0, 2, 2, ','], [7, 0, 7, 2, '50 m']]]
+  for (const quote of ['14,50 m', '14\n,\n50 m']) {
+    expect(resolveQuote(split, 1, quote, 1, 3)).toEqual([[0, 0, 5, 2], [5, 0, 2, 2], [7, 0, 7, 2]])
+  }
+  expect(resolveQuote(split, 1, '50 m', 3, 3)).toEqual([[7, 0, 7, 2]])
+  for (const [a, b] of [['14,', '50 m'], ['14', ',50 m'], ['𝟙4,', '5𝟘 m']]) {
+    const pair: LinesFile = [[[0, 0, 7, 2, a], [7, 0, 7, 2, b]]]
+    expect(resolveQuote(pair, 1, a + b, 1, 2)).toEqual([[0, 0, 7, 2], [7, 0, 7, 2]])
+  }
+})

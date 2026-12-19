@@ -28,7 +28,7 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
     const pagesOnly = refs.filter((r) => docOf(r.d)?.view === 'page')
     const distinct = pagesOnly.filter((r, i) => pagesOnly.findIndex((x) => x.d === r.d && x.p === r.p) === i)
     if (distinct.length >= 2 && docOf(shown.d)?.view === 'page') {
-      const a = distinct.find((r) => r.d === shown.d && r.p === shown.p) ?? distinct[0]
+      const a = pagesOnly.find((r) => sameRef(r, shown)) ?? distinct.find((r) => r.d === shown.d && r.p === shown.p) ?? distinct[0]
       const z = distinct.find((r) => r !== a && !(r.d === a.d && r.p === a.p))!
       return (
         <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0 }}>
@@ -48,7 +48,7 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
   }
 
   // prev/next: between the selection's refs when there are several and the shown one is among them, else between pages
-  const ri = refs.findIndex((r) => r.d === shown.d && r.p === shown.p && (r.q ?? '') === (shown.q ?? ''))
+  const ri = refs.findIndex((r) => sameRef(r, shown))
   const ri2 = ri >= 0 ? ri : refs.findIndex((r) => r.d === shown.d && r.p === shown.p)
   const byRef = ri2 >= 0 && refs.length > 1
   const pageLabel = doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : doc.view === 'deepzoom' || doc.type.toLowerCase().includes('ritning') ? 'Ritning, 1 blad' : 'Sida 1 av 1'
@@ -102,7 +102,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
   const fk = `${sel ?? ''}#${refKey(shown)}`
   const boxes = useMemo<ViewBox[]>(() => {
     const out: ViewBox[] = []
-    const rectsOf = (r: Ref): Rect[] => r.r ?? (r.q && lines ? resolveQuote(lines, p, r.q) ?? [] : [])
+    const rectsOf = (r: Ref): Rect[] => r.r ?? (r.q && lines ? resolveQuote(lines, p, r.q, r.line, r.endLine) ?? [] : [])
     const [sk, sa] = (sel ?? '').split(':')
     let covered = false
     for (const it of itemsOn(b, doc.id, p)) {

@@ -30,7 +30,7 @@ def quotes(record: Path, lines: dict, dup: dict) -> tuple[dict, int]:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", type=Path, help="the run folder")
-    ap.add_argument("step", help="the step, as its record's file name gives it: krav, frame, posts-1 ...")
+    ap.add_argument("step", help="the step, as its record's file name gives it: list-1, frame, posts-1 ...")
     a = ap.parse_args(argv)
     run = a.run.expanduser().resolve()
     new = next((run / "calls" / name for name in records(run) if step_of(name) == a.step), None)

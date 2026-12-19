@@ -233,30 +233,46 @@ def test_a_run_a_reading_holds_is_not_touched_and_the_api_sees_a_rebuild_hold_it
 
 
 def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
-    """A run made before its records were kept, one whose record a step has none of, and one whose records are not the
-    ones its result was built from: each result stays as it is, and the rebuild says why. A run with a bundle.json and
-    no report.json, as one stopped between the two, is no finished result: it is not counted."""
+    """Keep the original results when there are no records, a batch was renamed to krav and villkor without a
+    separate form, or the records disagree with the report. A bundle without a report is unfinished and uncounted."""
     runs, r = made["runs"], made["run"]
     half = shutil.copytree(r, runs / "brf-test" / "20990101-000003")
     (half / "report.json").unlink()
     half_before = files(half)
     shutil.copytree(ROOT / "app" / "e2e-live" / "runs" / "kv-asken", runs / "kv-asken")
-    missing, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
-    (missing / "calls" / "09-antal.json").rename(tmp_path / "antal.json")
-    told = json.loads((missing / "report.json").read_bytes())
-    save(missing / "report.json", {**told, "calls": {k: v for k, v in told["calls"].items() if k != "09-antal.json"}})
-    (moved / "calls" / "09-antal.json").rename(tmp_path / "antal-2.json")
-    folders = (runs / "kv-asken" / "20260101-120000", missing, moved)
+    older, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
+    (older / "calls" / "001-list-1.json").rename(older / "calls" / "01-krav.json")
+    shutil.copy(older / "calls" / "01-krav.json", older / "calls" / "02-villkor.json")
+    save(older / "report.json", {**json.loads((older / "report.json").read_bytes()), "calls": read.records(older)})
+    (moved / "calls" / "007-antal.json").rename(tmp_path / "antal-2.json")
+    folders = (runs / "kv-asken" / "20260101-120000", older, moved)
     before = [files(p) for p in folders]
     assert rebuilt(made) == ["same", "unbuilt", "unbuilt", "unbuilt"]
     assert [files(p) for p in folders] == [{**f, "lock": b""} for f in before]     # the lock it held, empty
     assert files(half) == half_before
     said = capsys.readouterr()
     assert said.out == COUNTS.format(0, 1, 3, 0, 0, 0)
-    assert "brf-test/20990101-000001: cannot be built: Stop: step antal has no record to give its answer" in said.err
+    assert "brf-test/20990101-000001: cannot be built: Stop: step list-1 has no record to give its answer" in said.err
     assert "brf-test/20990101-000002: cannot be built: Stop: the records in calls/ are not the ones its result was " \
         "built from" in said.err
     assert "kv-asken/20260101-120000: cannot be built: FileNotFoundError" in said.err
+
+
+def test_a_result_with_the_record_of_a_step_this_code_does_not_ask_stays_as_it_is(made, capsys):
+    """A separate form record added to a batched reading is a mix of two layouts. A rebuild must refuse it
+    instead of losing the form."""
+    r = made["run"]
+    record = json.loads(next((r / "calls").glob("*-docs-1.json")).read_bytes())
+    field = {"section": "Anbud", "label": "Anbudssumma", "kind": "price", "unit": "kr", "answer": None,
+             "refs": [{"d": "D1", "p": 1, "q": "Laddplatserna skyltas."}]}
+    save(r / "calls" / "09-form.json", {**record, "step": "form", "answer": json.dumps({"form": [field]})})
+    save(r / "report.json", {**json.loads((r / "report.json").read_bytes()), "calls": read.records(r)})
+    before = files(r)
+    assert rebuilt(made) == ["unbuilt"]
+    assert files(r) == {**before, "lock": b""}
+    said = capsys.readouterr()
+    assert said.out == COUNTS.format(0, 0, 1, 0, 0, 0)
+    assert f"brf-test/{r.name}: cannot be built: Stop: the records of form answer no step this code asks" in said.err
 
 
 @pytest.mark.parametrize("at", ["bundle.json", "b/overlaps.json"], ids=["a-replaced-file", "a-new-file"])
@@ -305,3 +321,108 @@ def test_a_full_disk_as_a_replaced_file_is_kept_leaves_that_file_in_the_run(made
     assert rebuilt(made) == ["failed"]
     assert files(r) == before and not list(r.glob("replaced-*"))
     assert capsys.readouterr().err == f"brf-test/{r.name}: failed: OSError: [Errno 28] No space left on device\n"
+
+
+@pytest.fixture
+def legacy(tmp_path, monkeypatch):
+    """The ordinary records before batching, including a cut answer kept beside the complete one."""
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: pytest.fail("unexpected network request"))
+    monkeypatch.setenv("ESTIM_DATA", str(tmp_path))
+    r = tmp_path / "runs" / "hus" / "first"
+    settings = {"model": "gemini-4-neon", "thinking": "high", "tender": str(tmp_path), "mask_amounts": False}
+    save(r / "run.json", {"settings": settings, "created": "2026-12-17T12:00:00+00:00", "invocations": []})
+    docs = []
+    for doc, pages in (("D1", 1), ("D2", 100)):
+        docs.append({"id": doc, "sha256": doc, "kind": "docx", "name": f"{doc}.docx", "bytes": 100,
+                     "pages": [{"p": i, "text": "Anbudssumma", "w": 612, "h": 792} for i in range(1, pages + 1)]})
+        save(r / f"b/lines/{doc}.json", [[[0, 0, 10, 4, "Anbudssumma"]]] * pages)
+    save(r / "intake.json", {"files": docs})
+    ref = {"d": "D1", "p": 1, "q": "Anbudssumma"}
+    answers = [
+        ("krav", [{"text": "Montera", "cat": "arbete", "refs": []}]),
+        ("villkor", {"villkor": [{"text": "Garanti", "cat": "villkor", "refs": []}]}),
+        ("frame", {"meta": {"name": "Hus"}, "sections": [{"k": "Z / 2"}, {"k": "A"}],
+                   "outline": [{"nr": "2.1", "krav": ["K1"]}]}),
+        ("posts-Z_2", {"posts": [{"nr": "2.1", "sec": "Z / 2", "q": 2, "t": 3}]}),
+        ("posts-A", [{"nr": "1.1", "sec": "A", "q": 1, "t": 2}]),
+        ("review-a", {"flags": [{"id": "F1"}]}),
+        ("review-b", {"checklist": [{"id": "C1"}], "products": [{"id": "P1"}]}),
+        ("form", {"form": [{"label": "Anbudssumma", "kind": "price", "refs": [ref]}]}),
+        ("docs-1", {"docs": [{"id": "D1", "pages": [{"p": 1, "summary": "Formulär"}]},
+                             {"id": "D2", "pages": [{"p": 99, "summary": "Slut på första delen"}]}]}),
+        ("docs-2", [{"id": "D2", "pages": [{"p": 100, "summary": "Sista sidan"}]}]),
+        ("antal", {"tallies": [{"what": "Uttag", "n": 2}]}),
+    ]
+    for n, (step, answer) in enumerate(answers, 1):
+        save(r / "calls" / f"{n:02d}-{step}.json", {"step": step, "answer": json.dumps(answer), "finish": "STOP",
+                                                    "usage": {"prompt": 4, "cached": 0, "output": 2, "thoughts": 1}})
+    save(r / "calls/01-krav.incomplete.json", {"step": "krav", "finish": "MAX_TOKENS"})
+    save(r / "report.json", {"calls": read.records(r)})
+    save(r / "bundle.json", {"meta": {"name": "Must be rebuilt from answers"}})
+    return r
+
+
+def test_stored_before_batches_replays_sections_terms_form_and_cross_document_chunks(legacy):
+    before = files(legacy)
+    result = run.rebuild(legacy)
+    assert list(result) == ["b/labels.json", "b/overlaps.json", "b/guides.json", "b/files.json",
+                            "report.json", "bundle.json"]
+    bundle, report = json.loads(result["bundle.json"]), json.loads(result["report.json"])
+    assert list(bundle)[:8] == ["krav", "meta", "sections", "posts", "docs", "flags", "checklist", "products"]
+    assert bundle["meta"]["name"] == "Hus" and report["hours"] == 8
+    assert [(k["id"], k["text"]) for k in bundle["krav"]] == [("K1", "Montera"), ("K2", "Garanti")]
+    assert bundle["krav"][0]["posts"] == ["2.1"] and [p["nr"] for p in bundle["posts"]] == ["2.1", "1.1"]
+    assert [bundle[k][0]["id"] for k in ("flags", "checklist", "products", "tables")] == ["F1", "C1", "P1", "counts"]
+    assert bundle["anbud"]["sections"][0]["fields"][0]["id"] == "A1"
+    assert [p["summary"] for p in bundle["docs"][1]["pages"][-2:]] == ["Slut på första delen", "Sista sidan"]
+    assert report["calls"] == read.records(legacy) and report["requests"] == 11 and "asked_again" not in report
+    assert run.main([".", "hus", "--run-id", "first", "--stored"]) == legacy
+    assert run.main([".", "hus", "--from", str(legacy), "--stored"]) == legacy
+    assert files(legacy) == before
+
+
+@pytest.mark.parametrize("prefix", ["06", "09", "14"])
+def test_reused_form_keeps_its_number_when_a_later_frame_changes_section_count(legacy, prefix):
+    original = run.rebuild(legacy)
+    calls = legacy / "calls"
+    (calls / "08-form.json").rename(calls / f"{prefix}-form.json")
+    save(legacy / "report.json", {"calls": read.records(legacy)})
+    before = files(legacy)
+    result = run.rebuild(legacy)
+    assert result["bundle.json"] == original["bundle.json"]
+    assert json.loads(result["report.json"])["calls"] == read.records(legacy)
+    assert files(legacy) == before
+
+
+@pytest.mark.parametrize("damage", ["hash", "missing", "extra", "mixed", "incomplete", "wrong-step", "wrong-number",
+                                    "zero", "same-step", "unreadable", "wrong-answer"])
+def test_stored_before_batches_rejects_a_broken_set_of_records(legacy, damage):
+    calls = legacy / "calls"
+    path = calls / "10-docs-2.json"
+    if damage == "hash":
+        path.write_bytes(path.read_bytes() + b" ")
+    elif damage == "missing":
+        path.unlink()
+    elif damage in ("extra", "mixed"):
+        shutil.copy(path, calls / ("12-docs-3.json" if damage == "extra" else "001-list-1.json"))
+    elif damage == "incomplete":
+        edit(path, lambda record: record.update(finish="MAX_TOKENS"))
+    elif damage == "wrong-step":
+        edit(path, lambda record: record.update(step="form"))
+    elif damage in ("unreadable", "wrong-answer"):
+        edit(path, lambda record: record.update(answer="[" if damage == "unreadable" else '{"form": []}'))
+    elif damage == "zero":
+        path.rename(calls / "00-docs-2.json")
+    elif damage == "same-step":
+        shutil.copy(path, calls / "12-docs-2.json")
+    else:
+        path.rename(calls / "010-docs-2.json")
+    if damage != "hash":
+        save(legacy / "report.json", {"calls": read.records(legacy)})
+    before = files(legacy)
+    with pytest.raises(read.Stop) as exc:
+        run.rebuild(legacy)
+    assert exc.value.reason == "record"
+    with pytest.raises(SystemExit, match="cannot rebuild"):
+        run.main([".", "hus", "--run-id", "first", "--stored"])
+    assert files(legacy) == before

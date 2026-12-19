@@ -1,5 +1,6 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import type { RunState, RunStatus } from '../app/reading'
+import type { Preview } from '../app/preview'
 
 /**
  * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
@@ -71,10 +72,18 @@ export function uploadTender(slug: string, name: string, files: { path: string; 
     }
   })
 }
-export const runStatus = (slug: string, run: string): Promise<RunStatus> => getJson(runPath(slug, run))
+/** Only the open reading asks for tender text. Other screens poll for progress alone. */
+export async function runStatus(slug: string, run: string, version?: string) {
+  let attempt: string | undefined
+  const url = runPath(slug, run) + (version ? `?preview=${encodeURIComponent(version)}` : '')
+  const s = await getJson<RunStatus & { preview?: Preview | string }>(url, (r) => { attempt = r.headers.get('X-Reading-Attempt') ?? undefined })
+  return { ...s, attempt }
+}
+export const previewPage = (preview: Preview, d: string, p: number) =>
+  `${runPath(preview.slug, preview.run_id)}/preview/page?${new URLSearchParams({ attempt: preview.attempt, d, p: String(p) })}`
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */
-export const runAction = (slug: string, run: string, act: 'cancel' | 'retry'): Promise<number> =>
-  api(`${runPath(slug, run)}/${act}`, { method: 'POST' }).then((r) => r.status, () => 0)
+export const runAction = (slug: string, run: string, act: 'cancel' | 'retry', attempt: string): Promise<number> =>
+  api(`${runPath(slug, run)}/${act}`, { method: 'POST', headers: { 'X-Reading-Attempt': attempt } }).then((r) => r.status, () => 0)
 
 /** Remove a project and all the server keeps of it (DELETE /api/projects/<slug>): 204 when removed, 404 when there was
  * nothing, 409 while it is read; 0 when nothing answered. */

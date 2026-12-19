@@ -1,9 +1,8 @@
-/** Anbud's two lists: the questions to ask the client and the reservations to write into the offer. Every item opens
- * its source in the Källpanel, and each list copies as plain text. */
+/** Every item opens its source in the Källpanel. Only the two client-facing lists offer a copy button. */
 import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import type { Ref } from '../../../types/bundle'
-import type { AnbudItem } from '../../../lib/truth'
+import type { AnbudItem, AnbudList } from '../../../lib/truth'
 import { chipNames, distinct, refKey, refLabel } from '../../../lib/refs'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { useProject } from '../../context'
@@ -48,12 +47,13 @@ function Row({ it, n }: { it: AnbudItem; n: number }) {
   )
 }
 
-export function AnList({ id, title, sub, empty, items }: { id: string; title: string; sub: string; empty: string; items: AnbudItem[] }) {
+export function AnList({ id, title, sub, empty, items }: { id: AnbudList | 'internal'; title: string; sub: string; empty?: string; items: AnbudItem[] }) {
   const { doc } = useProject()
+  if (!items.length && !empty) return null
   return (
     <section className="card" data-testid={`anbud-${id}`} aria-label={title} style={{ overflow: 'hidden' }}>
       <CardHead title={title} count={items.length}
-        right={items.length > 0 && <CopyButton testId={`anbud-copy-${id}`} text={listText(title, items, (d) => doc(d)?.name ?? d)} />} />
+        right={id !== 'internal' && items.length > 0 && <CopyButton testId={`anbud-copy-${id}`} text={listText(title, items, (d) => doc(d)?.name ?? d)} />} />
       <div style={{ padding: '0 20px 12px', marginTop: -4, fontSize: 13.5, color: 'var(--ink-2)' }}>{items.length ? sub : empty}</div>
       {items.map((it, i) => <Row key={it.sel} it={it} n={i + 1} />)}
     </section>

@@ -22,7 +22,7 @@ def test_complete_cell_proof_survives_page_breaks_and_requires_verified_legacy_i
     monkeypatch.setattr("pipeline.intake.PLAIN_LINES", 2)
     book = openpyxl.Workbook()
     sheet = book.worksheets[0]
-    sheet["A17"] = "x" * 89 + " A18: Ändrad garanti"
+    sheet["A17"] = fixtures.line_filler("A17") + " A18: Ändrad garanti"
     sheet["A18"] = "Elektronisk faktura"
     path = tmp_path / "input.xlsx"
     book.save(path)

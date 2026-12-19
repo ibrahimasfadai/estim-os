@@ -527,6 +527,19 @@ def test_missing_primary_form_ref_never_promotes_a_checked_column(pilot):
     assert not (folder / "bundle.json").exists()
 
 
+def line_filler(address):
+    """One word that fills a printed cell line after its address, leaving no room for another word."""
+    from PIL import ImageFont
+
+    from pipeline.intake import FONT, PLAIN
+
+    font = ImageFont.truetype(str(FONT), 18)
+    word = ""
+    while font.getlength(f"{address}: {word}x") <= 0.84 * PLAIN[0]:
+        word += "x"
+    return word
+
+
 @pytest.fixture
 def checkbox_form(pilot, tmp_path, request):
     from test_workbook import SHEET, UNLOCKED, saved
@@ -556,14 +569,12 @@ def checkbox_form(pilot, tmp_path, request):
                             "refs": [source(line, f"Val {row}")]})
 
     if variant := getattr(request, "param", None):
-        # A long word forces a break immediately after the short first box.
-        word = "x" * 89
         if variant == "continuation":
-            sheet["A25"] = word + " A26: Ändrad garanti"
+            sheet["A25"] = line_filler("A25") + " A26: Ändrad garanti"
             sheet["A25"].protection = UNLOCKED
             fields[26].update(label="Ändrad garanti", refs=[source(28, "Ändrad garanti")])
         else:
-            sheet["A26"] = "Val 26 " + word
+            sheet["A26"] = "Val 26 " + line_filler("A26")
         for line, row in enumerate((48, 49), 30 if variant == "continuation" else 29):
             fields[row]["refs"] = [source(line, f"Val {row}")]
 

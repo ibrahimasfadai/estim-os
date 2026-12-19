@@ -28,9 +28,10 @@ OUT = Path("nightly")
 PARTS = {
     "pipeline/check.py": ["pipeline/check.py"],
     "pipeline/intake.py": ["pipeline/intake.py"],
-    "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/closing.py", "pipeline/decisions.py",
-                            "pipeline/evidence.py", "pipeline/fast_extract.py", "pipeline/integrated.py",
-                            "pipeline/operations.py", "pipeline/preview.py", "pipeline/read.py", "pipeline/run.py",
+    "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/calculations.py", "pipeline/closing.py",
+                            "pipeline/decisions.py", "pipeline/evidence.py", "pipeline/fast_extract.py",
+                            "pipeline/integrated.py", "pipeline/measurements.py", "pipeline/operations.py",
+                            "pipeline/preview.py", "pipeline/read.py", "pipeline/routing.py", "pipeline/run.py",
                             "pipeline/workbook.py"],
     "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py",
               "eval/whole.py"],

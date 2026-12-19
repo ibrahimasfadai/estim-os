@@ -236,7 +236,7 @@ def test_same_line_different_tallies_needs_a_keyed_disposition_for_every_reason(
         closing.validate_resolutions(issues, answer)
 
 
-@pytest.mark.parametrize("change", [{"q": 30}, {"unit": "m"}, {"lvl": "B"},
+@pytest.mark.parametrize("change", [{"q": 30}, {"unit": "m"}, {"lvl": "B"}, {"lvl": "R"},
                                     {"estimate": {"q": 10, "lo": 0, "hi": 20, "basis": "S1"}}])
 def test_shared_assumption_disagreement_is_reviewed_without_replacing_either_quantity(change):
     d = delivery()

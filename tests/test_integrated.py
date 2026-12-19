@@ -311,12 +311,17 @@ def test_refusal_precedes_retry_after_and_does_not_publish(pilot, monkeypatch):
 
 def test_temporary_holds_are_finite_and_recorded_separately(pilot, monkeypatch):
     waits = []
+    pause = read.Vertex.pause
+
+    def record_wait(gateway, seconds):
+        monkeypatch.setattr(gateway.stopped, "wait", waits.append)
+        pause(gateway, seconds)
 
     def held(step, request):
         raise http_error(429, "busy", **{"Retry-After": "60"})
 
     pilot["reply"] = held
-    monkeypatch.setattr(read.Vertex, "pause", lambda self, after: waits.append(after))
+    monkeypatch.setattr(read.Vertex, "pause", record_wait)
     with pytest.raises(SystemExit, match="kept this request waiting"):
         run.main(pilot["args"])
     assert waits == [60] * 3 and pilot["sent"] == ["list-1"] * 4

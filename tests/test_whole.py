@@ -732,6 +732,12 @@ def test_scan_verdict_requires_the_frozen_scan_hash_and_candidate_commit(tmp_pat
     proof = json.loads(capsys.readouterr().out)
     assert proof["quality_verified"] is proof["release_verified"] is None
     assert any("form_acceptance.py" in claim for claim in proof["unverified"])
+    report = load(run / "report.json")
+    report["quotes"]["dropped"] += 1
+    save(run / "report.json", report)
+    assert whole.main([*args, "--commit", COMMIT]) == 1
+    result = json.loads(capsys.readouterr().out)["runs"][0]
+    assert result["gaps"] and all(result["checks"].values())
 
 
 def test_a_recorded_generation_must_have_finished_before_its_step_end(tmp_path):

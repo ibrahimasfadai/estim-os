@@ -303,10 +303,10 @@ def test_parallel_transfers_are_bounded_and_each_piece_is_sent_once(fast, tmp_pa
     assert peak == read.FAST_TRANSFERS
     assert gets == joins == Counter(files.keys())
     assert len(puts) == len(files) + 1 and set(puts.values()) == {1}
-    missing = "a" * 64
-    files[missing] = next(iter(files.values()))
+    uploaded, missing = next(iter(files)), "a" * 64
+    files[missing] = files[uploaded]
     with pytest.raises(read.Stop) as exc:
-        gateway.hand_over("token", [missing])
+        gateway.hand_over("token", [uploaded, missing])
     assert exc.value.reason == "handover"
     gateway.stopped.set()
     with pytest.raises(read.SiblingStopped):

@@ -40,7 +40,7 @@ def source(run):
     save(run / "intake.json", {"files": [
         {"id": "D1", "name": "El/Beskrivning.pdf", "path": "/private/secret", "pages": [
             {"p": 1, "w": 10, "h": 15}, {"p": 2, "w": 10, "h": 15, "ocr": True}]},
-        {"id": "D2", "name": "Bilaga.pdf", "pages": [{"p": 1, "w": 10, "h": 12}]},
+        {"id": "D2", "name": "Bilaga.pdf", "pages": [{"p": 1, "w": 10, "h": 7}]},
         {"name": "kopia.pdf", "pages": []},
     ]})
     save(run / "b/lines/D1.json", [[[1, 2, 3, 4, "private"]], [[1, 2, 3, 4, QUOTE], [1, 20, 3, 4, QUOTE]]])
@@ -81,7 +81,7 @@ def test_only_cited_rows_and_their_checked_occurrences_reach_the_snapshot(live):
     snapshot = load(run / "preview.json")
     assert snapshot["rows"] == [{"text": ROW["text"], "refs": [
         REF | {"name": "El/Beskrivning.pdf", "ar": 1.5, "ocr": True, "boxes": [[1, 20, 3, 4]]},
-        OTHER | {"name": "Bilaga.pdf", "ar": 1.2, "ocr": False, "boxes": [[5, 6, 7, 8], [5, 9, 7, 8]]}]}]
+        OTHER | {"name": "Bilaga.pdf", "ar": 0.7, "ocr": False, "boxes": [[5, 6, 7, 8], [5, 9, 7, 8]]}]}]
     assert (snapshot["slug"], snapshot["run_id"], snapshot["processed"], snapshot["total"]) == ("test", "r1", 2, 3)
     assert "private" not in json.dumps(snapshot)
     assert client("GET", page(snapshot).replace("D1&p=2", "D2&p=1"))[2] == b"also cited"
@@ -107,7 +107,7 @@ def test_tallies_keep_checked_occurrences_once_without_changing_the_reader_input
     assert six == {"what": "Laddboxar", "n": 6, "how": TALLY["how"], "countSource": True,
                    "refs": [ref, ref | first | {"boxes": [[1, 2, 3, 4]]}]}
     assert unknown == {"what": "Laddboxar", "n": None, "how": "Antal saknas", "countSource": False, "refs": [
-        OTHER | {"name": "Bilaga.pdf", "ar": 1.2, "ocr": False, "boxes": [[5, 6, 7, 8], [5, 9, 7, 8]]}]}
+        OTHER | {"name": "Bilaga.pdf", "ar": 0.7, "ocr": False, "boxes": [[5, 6, 7, 8], [5, 9, 7, 8]]}]}
     assert zero == six | {"n": 0, "refs": [ref]}
 
 

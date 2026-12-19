@@ -61,6 +61,14 @@ def test_only_exclude_a_column_of_distinct_labels_with_adjacent_explanations(cas
     assert intake.quality_labels(page, lines, raw) == ({k: [[30, 30]] for k in raw} if case == "offset" else raw)
 
 
+def test_a_plan_label_repeated_above_and_below_another_is_not_a_legend():
+    lines = list(legend())
+    for line, label in zip(lines[::2], ("A1", "A2", "A1"), strict=True):
+        line[0], line[1], line[4] = 85.12, line[1] + 0.13, label
+    raw = {"A1": [[85.1, 10.1], [85.1, 20.1]], "A2": [[85.1, 15.1]]}
+    assert intake.quality_labels(PAGE, lines, raw) == raw
+
+
 def test_native_overprints_survive_request_and_post_check_once(tmp_path):
     duplicate = [(500, 300, 11, "G9"), (750, 300, 11, "G9")]
     sheet = pdf(A1, LEGEND + PLAN + duplicate + [(500, 800, 11, "G9")] + duplicate, WALLS)

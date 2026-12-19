@@ -420,8 +420,9 @@ def test_stored_before_batches_rejects_a_broken_set_of_records(legacy, damage):
     if damage != "hash":
         save(legacy / "report.json", {"calls": read.records(legacy)})
     before = files(legacy)
-    with pytest.raises(read.Stop, match="record"):
+    with pytest.raises(read.Stop) as exc:
         run.rebuild(legacy)
+    assert exc.value.reason == "record"
     with pytest.raises(SystemExit, match="cannot rebuild"):
         run.main([".", "hus", "--run-id", "first", "--stored"])
     assert files(legacy) == before

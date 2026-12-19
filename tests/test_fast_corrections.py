@@ -4,7 +4,7 @@ import json
 
 import pytest
 import test_fast_scheduler as scheduler
-from test_integrated import check_dispatches, load, read, ref, reply, run
+from test_integrated import assert_rebuilt, check_dispatches, load, read, ref, reply, run
 from test_integrated_recovery import calls
 
 from pipeline import integrated, save
@@ -63,11 +63,12 @@ def test_one_conflict_and_one_unused_label_keep_other_work_and_rebuild_from_unto
     monkeypatch.setenv("ESTIM_QUALITY_READING", "1")
     run.main(fast["args"][:-1])
     assert not fast["sent"]
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    assert_rebuilt(folder)
     audit["corrections"].clear()
     save(folder / "report.json", report)
-    with pytest.raises(read.Stop, match="local corrections"):
+    with pytest.raises(read.Stop) as exc:
         run.rebuild(folder)
+    assert exc.value.reason == "record"
 
 
 @pytest.mark.parametrize("defect", ["repeated", "bad_source", "other_error", "missing", "operand", "bad_post_source"])
@@ -118,8 +119,9 @@ def test_receipt_must_still_match_ignored_label(fast):
     report = load(folder / "report.json")
     report["calls"] = read.records(folder)
     save(folder / "report.json", report)
-    with pytest.raises(read.Stop, match="answer differs"):
+    with pytest.raises(read.Stop) as exc:
         run.rebuild(folder)
+    assert exc.value.reason == "record"
 
 
 def test_no_isolation_for_orphan_nonpriced_or_missing_source():
@@ -161,8 +163,9 @@ def test_historical_fast_does_not_normalize_or_change_settings(fast):
 
 
 def test_quality_requires_fast(pilot, monkeypatch):
-    with pytest.raises(SystemExit, match="2"):
+    with pytest.raises(SystemExit) as exc:
         run.main([*pilot["args"], "--quality"])
+    assert exc.value.code == 2
     monkeypatch.setenv("ESTIM_QUALITY_READING", "1")
     folder = run.main(pilot["args"])
     assert "quality" not in load(folder / "run.json")["settings"]["integrated"]

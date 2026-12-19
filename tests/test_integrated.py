@@ -13,7 +13,7 @@ from openpyxl.styles import Protection
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from test_rerun import http_error, pdf  # noqa: E402
+from test_rerun import assert_rebuilt, http_error, pdf  # noqa: E402
 
 from pipeline import integrated, load, preview, read, run  # noqa: E402
 from pipeline.integrated import groups  # noqa: E402
@@ -194,7 +194,7 @@ def test_full_reading_sources_scope_cost_and_free_replay(pilot, monkeypatch, cap
     run.main([*args, "--plan"])
     assert "nothing is asked" in capsys.readouterr().out
     run.main([*args, "--stored"])
-    assert run.rebuild(folder)["bundle.json"] == before[folder / "bundle.json"]
+    assert_rebuilt(folder)
     assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
     run.main(args)
     assert (folder / "bundle.json").read_bytes() == before[folder / "bundle.json"]
@@ -224,7 +224,7 @@ def test_preview_shows_completed_groups_in_group_order_before_the_frame(pilot, m
     folder = run.main(pilot["args"])
     assert [[t["n"] for t in s["tallies"]] for s in snapshots] == [[2], [1, 2]]
     assert [[r["refs"][0]["d"] for r in s["rows"]] for s in snapshots] == [["D2"], ["D1", "D2"]]
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("change", [{"service": b"ai-gateway"}, {"balance": {}},
@@ -278,7 +278,7 @@ def test_overflow_splits_once_and_replays_both_children(pilot, monkeypatch):
     assert len(load(folder / "report.json")["asked_again"]) == 1
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
     run.main(pilot["args"])
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_refusal_precedes_retry_after_and_does_not_publish(pilot, monkeypatch):
@@ -469,7 +469,7 @@ def test_stored_rebuild_uses_the_recorded_schema(pilot, monkeypatch):
     folder = run.main(pilot["args"])
     monkeypatch.setattr(evidence, "schema", lambda task: pytest.fail("used a new schema"))
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_masked_pilot_fails_before_any_request(pilot):
@@ -639,7 +639,7 @@ def test_unlinked_checkboxes_keep_the_whole_draft_and_replay_without_the_workboo
     assert not report["dropped"] and not report["without_source"]
     path.unlink()
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("change", [{"cell": ""}, {"cell": "1!C26"}, {"cell": "1!B3"}, {"kind": "number"},
@@ -733,9 +733,7 @@ def test_workbook_addresses_can_differ_from_quotes_and_replay_without_the_origin
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
     monkeypatch.setattr(workbook, "form_layout", lambda *a: pytest.fail("reopened the workbook"))
     run.main([*pilot["args"], "--plan"])
-    rebuilt = run.rebuild(folder)
-    for name in ("bundle.json", "report.json"):
-        assert rebuilt[name] == (folder / name).read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_workbook_amounts_stay_masked_through_advice_and_exact_source_reuse(pilot, workbook_form):
@@ -767,7 +765,7 @@ def test_workbook_amounts_stay_masked_through_advice_and_exact_source_reuse(pilo
         assert [(r["line"], r["q"]) for r in row["refs"]] == list(enumerate(printed, 6))
     assert bundle["anbud"]["sections"][0]["fields"][1]["src"]["q"] == printed[-1]
     assert load(folder / "report.json")["quotes"]["dropped"] == 0
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_guessed_unshown_workbook_amount_cannot_be_a_source(pilot, workbook_form):
@@ -848,7 +846,7 @@ def test_mismatched_quantity_on_one_cited_line_triggers_a_focused_review(pilot):
     assert pilot["sent"][-1] == "reconcile"
     assert load(folder / "report.json")["integrated"]["conflicts"] == 1
     assert load(folder / "bundle.json")["flags"][0]["posts"] == ["1.1", "2.1"]
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_retry_bill_includes_invalid_answer_and_missing_link_never_publishes(pilot):

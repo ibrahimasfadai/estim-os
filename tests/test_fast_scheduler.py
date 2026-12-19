@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 import test_integrated as fixtures
-from test_integrated import check_dispatches, http_error, load, pdf, read, ref, reply, run
+from test_integrated import assert_rebuilt, check_dispatches, http_error, load, pdf, read, ref, reply, run
 from test_integrated_recovery import calls
 
 from pipeline import evidence, integrated
@@ -103,7 +103,7 @@ def test_checked_frame_scoped_images_full_sources_and_free_replay(fast, monkeypa
     run.main(args)
     for path in Path(args[0]).glob("*.pdf"):
         path.unlink()
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    assert_rebuilt(folder)
 
 
 def test_split_keeps_raw_shapes_and_replays_both_children_with_workbook(fast, workbook_form, monkeypatch):
@@ -130,7 +130,7 @@ def test_split_keeps_raw_shapes_and_replays_both_children_with_workbook(fast, wo
     run.main([*fast["args"], "--only", "list-1-a"])
     assert not fast["sent"]
     workbook_form.unlink()
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_planner_cannot_quote_a_valid_substring_that_was_not_forwarded(fast):
@@ -146,7 +146,7 @@ def test_planner_cannot_quote_a_valid_substring_that_was_not_forwarded(fast):
     assert fast["sent"].count("frame") == 2
     [bad] = (folder / "calls").glob("*-frame.incomplete.json")
     assert load(bad)["dropped"][0]["ref"]["q"] == "Installera"
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_forms_start_in_stable_doc_order_while_unrelated_list_is_still_running(fast, monkeypatch):
@@ -179,7 +179,7 @@ def test_forms_start_in_stable_doc_order_while_unrelated_list_is_still_running(f
     rows = check_dispatches(folder)
     assert next(i for i, r in enumerate(rows) if r.get("step") == "form-1") < next(
         i for i, r in enumerate(rows) if r.get("step") == "list-3" and r["event"] == "end")
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("limit", [10, 15.49, 15.51])
@@ -196,8 +196,9 @@ def test_incompatible_flags_stop_before_intake(fast, option):
     args = fast["args"].copy()
     if not option:
         args.remove("--integrated")
-    with pytest.raises(SystemExit, match="2"):
+    with pytest.raises(SystemExit) as exc:
         run.main([*args, *option])
+    assert exc.value.code == 2
     assert not fast["folder"].exists()
 
 
@@ -304,8 +305,9 @@ def test_parallel_transfers_are_bounded_and_each_piece_is_sent_once(fast, tmp_pa
     assert len(puts) == len(files) + 1 and set(puts.values()) == {1}
     missing = "a" * 64
     files[missing] = next(iter(files.values()))
-    with pytest.raises(read.Stop, match="changed"):
+    with pytest.raises(read.Stop) as exc:
         gateway.hand_over("token", [missing])
+    assert exc.value.reason == "handover"
     gateway.stopped.set()
     with pytest.raises(read.SiblingStopped):
         gateway.hand_over("token", [missing])
@@ -354,4 +356,4 @@ def test_larger_sections_start_first_without_changing_step_numbers_or_delivery_o
     assert fast["sent"][-3:] == ["review", "posts-2", "posts-1"]
     assert (folder / "calls/6000001-posts-1.json").is_file() and (folder / "calls/6000002-posts-2.json").is_file()
     assert [p["nr"] for p in load(folder / "bundle.json")["posts"]] == ["1.1", "2.1", "2.2"]
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)

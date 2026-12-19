@@ -102,6 +102,4 @@ def test_prices_and_wide_sheet_addresses_survive_forwarding_and_offline_replay(p
         assert [r["q"] for r in row["refs"]] == [
             "C6: 89 733 (kr)", "KR6: SEK –89735", "H8: SEK (89 734)", "KR15: Fast pris 89.731,00 kr", "KR6"]
     path.unlink()
-    rebuilt = run.rebuild(folder)
-    for name in ("bundle.json", "report.json"):
-        assert rebuilt[name] == (folder / name).read_bytes()
+    fixtures.assert_rebuilt(folder)

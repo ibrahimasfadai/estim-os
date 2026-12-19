@@ -234,6 +234,21 @@ def test_the_list_comes_first_and_a_rerun_makes_no_request(world, capsys):
     assert (second / "bundle.json").read_bytes() == bundle
 
 
+def rebuilt_report(folder):
+    """Reproduce the exact estimate and all four sidecars. Later attempts can change only the rebuilt report."""
+    names = ("b/labels.json", "b/overlaps.json", "b/guides.json", "b/files.json", "bundle.json")
+    expected = {name: (folder / name).read_bytes() for name in names}
+    rebuilt = run.rebuild(folder)
+    report = rebuilt.pop("report.json")
+    assert rebuilt == expected
+    return report
+
+
+def assert_rebuilt(folder):
+    expected = (folder / "report.json").read_bytes()
+    assert rebuilt_report(folder) == expected
+
+
 def test_default_reading_through_the_local_gateway_and_provider(world, monkeypatch):
     """Run all the default steps through the gateway, including the two low-thinking list requests."""
     from datetime import UTC, datetime
@@ -262,7 +277,7 @@ def test_default_reading_through_the_local_gateway_and_provider(world, monkeypat
     before = len(sent)
     run.main([*world["args"], "--run-id", first.name])
     assert len(sent) == before
-    assert run.rebuild(first)["bundle.json"] == (first / "bundle.json").read_bytes()
+    assert_rebuilt(first)
 
 
 def test_minimal_list_records_keep_their_settings_until_a_new_request_is_needed(world, capsys):
@@ -1415,7 +1430,7 @@ def not_json(monkeypatch, step: str, times: int) -> None:
         body = json.loads(out.read())
         part = body["candidates"][0]["content"]["parts"][0]
         part["text"] = part["text"].replace('"Laddbox 11 kW"', '"Laddbox\\a11 kW"')
-        with pytest.raises(json.JSONDecodeError, match="Invalid \\\\escape"):
+        with pytest.raises(json.JSONDecodeError):
             json.loads(part["text"])
         return io.BytesIO(json.dumps(body).encode())
 

@@ -6,8 +6,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from test_integrated import load, pdf, reply, run
+from test_integrated import assert_rebuilt, load, pdf, reply, run
 from test_integrated import pilot as pilot
+from test_rerun import rebuilt_report
 
 from api.store import Store
 from pipeline import integrated
@@ -49,7 +50,7 @@ def test_refresh_does_not_unpublish_a_pinned_estimate_or_change_any_project(pilo
     assert store.projects() == projects and store.changes() == edits
     assert store.pinned("hus") == "r1" and store.finished("hus") == ["r1", "r2"]
     assert committed(folder) == snapshot and not (folder / run.REFRESH).exists()
-    assert run.rebuild(folder)["bundle.json"] == snapshot["bundle.json"]
+    assert_rebuilt(folder)
 
 
 def test_pinned_unchanged_run_and_copy_are_free_and_leave_original_in_place(pilot):
@@ -118,7 +119,8 @@ def test_new_id_can_start_fresh_from_a_pinned_estimate(pilot, monkeypatch):
     assert len(pilot["sent"]) == 11 and not (copy / "inherited").exists()
     assert len(load(copy / "report.json")["integrated"]["pages"]) == 3
     assert store.pinned("hus") == "r1" and store.finished("hus") == ["r1", "r2"]
-    assert committed(folder) == original and run.rebuild(copy)["report.json"] == (copy / "report.json").read_bytes()
+    assert committed(folder) == original
+    assert_rebuilt(copy)
 
 
 def test_cancel_new_copy_at_publication_can_resume_without_rebilling_or_disturbing_pin(pilot, monkeypatch):
@@ -142,7 +144,7 @@ def test_cancel_new_copy_at_publication_can_resume_without_rebilling_or_disturbi
     assert store.finished("hus") == ["r1"] and store.projects() == previous
     run.main([*args[:-1], dest.name])
     assert not pilot["sent"] and store.finished("hus") == ["r1", "r2"] and store.projects() == previous
-    assert all((dest / name).read_bytes() == value for name, value in run.rebuild(dest).items())
+    assert_rebuilt(dest)
 
 
 @pytest.mark.parametrize("at", ["intent", "rename", "custom", "interrupt"])
@@ -203,7 +205,8 @@ def test_first_pin_while_answer_is_in_flight_wins_before_replacement(pilot, monk
     assert pilot["sent"] == ["list-1"]
     assert store.projects()[0]["run_id"] == "r1" and not store.changes()
     assert committed(folder) == original
-    assert run.rebuild(folder)["bundle.json"] == original["bundle.json"]
+    attempts = json.loads(rebuilt_report(folder))["integrated"]["attempts"]
+    assert attempts["started"] == attempts["finished"] == 11
 
 
 @pytest.mark.parametrize("mode", ["exhausted", "missing", "cancel", "failed-only"])
@@ -231,7 +234,9 @@ def test_unpaid_preflight_or_failed_step_keeps_previous_generation(pilot, monkey
         assert not pilot["sent"]
     assert committed(folder) == before
     assert open_store(folder).projects()[0]["run_id"] == "r1"
-    assert run.rebuild(folder)["bundle.json"] == before["bundle.json"]
+    attempts = json.loads(rebuilt_report(folder))["integrated"]["attempts"]
+    assert attempts["started"] == 10 + len(pilot["sent"])
+    assert attempts["without_usage"] == int(mode == "cancel")
 
 
 @pytest.mark.parametrize("boundary", ["calls", "attempts.jsonl", "intake.json", "b", "archive"])
@@ -275,7 +280,7 @@ def test_fresh_archiving_survives_interruption_without_old_pages_or_charges(pilo
     [archive] = folder.glob("calls-*")
     assert (archive / "attempts.jsonl").read_bytes() == previous
     assert len(load(archive / "previous/intake.json")["files"]) == 2
-    assert all((folder / name).read_bytes() == value for name, value in run.rebuild(folder).items())
+    assert_rebuilt(folder)
 
 
 def interrupt_copy(monkeypatch, source, where):
@@ -329,7 +334,7 @@ def test_cut_copy_resumes_with_every_paid_record_and_one_complete_ledger(pilot, 
     assert run.records(dest) == run.records(source) and len(run.records(dest)) == 10
     [ledger] = (dest / "inherited").glob("*.jsonl")
     assert ledger.read_bytes() == (source / "attempts.jsonl").read_bytes()
-    assert all((dest / name).read_bytes() == value for name, value in run.rebuild(dest).items())
+    assert_rebuilt(dest)
     assert committed(source) == original and store.projects() == previous
 
 
@@ -388,7 +393,7 @@ def test_custom_state_survives_same_id_refusals_and_changed_only_copy_with_two_l
     dest = run.main(again)
     assert pilot["sent"] == ["list-1"] and not (dest / "bundle.json").exists()
     run.main(again)
-    assert all((dest / name).read_bytes() == value for name, value in run.rebuild(dest).items())
+    assert_rebuilt(dest)
 
     # A copy of the revised result needs both its ancestor's ledger and its own changed step.
     with monkeypatch.context() as m:
@@ -398,7 +403,7 @@ def test_custom_state_survives_same_id_refusals_and_changed_only_copy_with_two_l
     third = run.main([*args[:-1], "r3"])
     assert {p.read_bytes() for p in (third / "inherited").glob("*.jsonl")} == {
         (folder / "attempts.jsonl").read_bytes() for folder in (source, dest)}
-    assert all((third / name).read_bytes() == value for name, value in run.rebuild(third).items())
+    assert_rebuilt(third)
     assert pilot["sent"] == ["list-1"] and committed(source) == original
     assert store.projects() == previous and store.changes() == edits
 
@@ -423,7 +428,7 @@ def test_copy_of_a_stopped_source_continues_only_its_unanswered_work(pilot, monk
     dest = run.main([*args[:-1], "r2", "--from", str(source)])
     assert saved.isdisjoint(pilot["sent"]) and "frame" in pilot["sent"]
     assert not (source / "bundle.json").exists()
-    assert all((dest / name).read_bytes() == value for name, value in run.rebuild(dest).items())
+    assert_rebuilt(dest)
 
 
 @pytest.mark.parametrize("missing", ["answer", "ledger"])

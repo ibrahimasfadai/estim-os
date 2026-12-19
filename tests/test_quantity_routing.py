@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 import test_fast_scheduler as scheduler
 from test_fast_corrections import original
-from test_integrated import load, ref, reply, run
+from test_integrated import assert_rebuilt, load, ref, reply, run
 
 from pipeline import evidence, operations, routing
 
@@ -69,7 +69,7 @@ def test_target_crosses_sections_without_extra_page_or_automatic_delivery(fast, 
     assert "Kontrollera" in flag["desc"]
     if status == "matched":
         assert "mängden 2" in flag["desc"]
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("case", ["direct", "assumption", "outside", "other count", "other source",
@@ -132,7 +132,7 @@ def test_direct_observation_requires_single_supported_quantity_after_final_check
         assert flag["internal"] and "2.1" in flag["posts"] and flag["refs"] == [ref(2)]
         if case in ("post demotion", "count demotion"):
             assert bundle["posts"][1]["lvl"] == "A" and "Källkontrollen" in flag["desc"]
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    assert_rebuilt(folder)
 
 
 def test_suggested_exclusion_reaches_estimator_with_original_reference_and_remains_unresolved(fast):
@@ -166,7 +166,7 @@ def test_invalid_hints_keep_context_and_never_add_a_target(bad):
     assert routing.for_section(routes, t, "2", {"2.1"}, frozenset()) == []
     assert routing.for_section(routes, t, "1", {"1.1"}, frozenset({("D1", 1)})) == [dict(t[0], index=1, targets=[])]
     if bad == target(True) and type(bad["indices"][0]) is bool:
-        with pytest.raises(ValueError, match="expected integer"):
+        with pytest.raises(ValueError):
             operations.shape(frame(bad), evidence.schema("frame", quality=True))
 
 

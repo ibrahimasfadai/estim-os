@@ -242,28 +242,21 @@ def test_mask_ending_a_quote_selects_the_right_amount_without_disclosing_it_over
          "countSource": True, "refs": [quote]}]
 
 
-def test_masked_workbook_is_indexed_once_per_attempt(live, monkeypatch):
-    from pipeline import check
-
-    _, run = live
-    clear(run)
-    original, visits = check._workbook_view, []
-
-    def observe(pages):
-        visits.append(len(pages))
-        return original(pages)
-
-    monkeypatch.setattr(check, "_workbook_view", observe)
-    save(run / "b/lines/D1.json", [[], [[0, i, 100, 4, f"Tillägg {1000+i} kr"] for i in range(10)]])
-    rows = [{"text": "Tillägg", "refs": [REF | {"line": i, "endLine": i, "q": "Tillägg [belopp maskerat] kr"}]}
-            for i in range(1, 11)]
-    publish(run, rows[:3], 1, 3)
-    publish(run, rows, 2, 3)
-    assert len(load(run / "preview.json")["rows"]) == 10
-    assert visits == [2]
-    clear(run)
-    publish(run, rows, 2, 3)
-    assert visits == [2, 2]
+def test_masked_quotes_follow_the_current_sheet_when_the_preview_is_cleared(tmp_path):
+    run = tmp_path / "runs/test/r1"
+    source(run)
+    masked = REF | {"line": 1, "endLine": 1, "q": "Tillägg [belopp maskerat] kr"}
+    with reading(run):
+        for top, price in [(12, 17295), (32, 49012)]:
+            clear(run)
+            box = [5, top, 80, 4]
+            save(run / "b/lines/D1.json", [[], [[*box, f"Tillägg {price} kr"]]])
+            publish(run, [{"text": "Tillägg", "refs": [masked]}], 1, 3)
+            snapshot = load(run / "preview.json")
+            [row] = snapshot["rows"]
+            [ref] = row["refs"]
+            assert ref["boxes"] == [box] and ref["q"] == masked["q"]
+            assert str(price) not in json.dumps(row)
 
 
 def test_retry_before_first_lock_is_conditional_on_the_reader_still_not_having_started(tmp_path, monkeypatch):
@@ -594,12 +587,12 @@ def test_a_retry_with_the_same_run_id_rejects_the_previous_attempt_and_its_page_
 def test_identical_stored_answers_rebuild_byte_for_byte_with_or_without_the_preview(world):
     run = pipeline_run.main(world["args"])
     sent = len(world["sent"])
-    before = pipeline_run.rebuild(run)
+    test_integrated.assert_rebuilt(run)
     with reading(run):
         ref = REF | {"d": "D2", "p": 1, "q": "Laddbox 11 kW"}
         publish(run, [{"text": ref["q"], "refs": [ref]}], 2, 2)
         assert load(run / "preview.json")["rows"]
-        assert pipeline_run.rebuild(run) == before
+        test_integrated.assert_rebuilt(run)
         clear(run)
-        assert pipeline_run.rebuild(run) == before
+        test_integrated.assert_rebuilt(run)
     assert len(world["sent"]) == sent

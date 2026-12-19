@@ -13,7 +13,8 @@ from pathlib import Path
 import openpyxl
 import pytest
 import test_integrated as fixtures
-from test_integrated import USAGE, http_error, load, pdf, read, ref, reply, run
+from test_integrated import USAGE, assert_rebuilt, http_error, load, pdf, read, ref, reply, run
+from test_rerun import rebuilt_report
 
 from pipeline import check, evidence, integrated, operations, save
 
@@ -67,7 +68,7 @@ def test_incomplete_response_body_is_not_a_completed_segment(pilot, monkeypatch,
     assert [(r["status"], r["segment"], r["post_try"]) for r in ends] == [(0, 1, 1), (200, 1, 2)]
     assert "usage" not in ends[0] and ends[0]["response_status"] == 200
     assert load(folder / "report.json")["integrated"]["attempts"]["without_usage"] == 1
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
     pilot["sent"].clear()
     run.main(pilot["args"])
     assert not pilot["sent"]
@@ -134,7 +135,7 @@ def test_invalid_gateway_success_is_one_billed_structured_retry(pilot, monkeypat
     run.main(pilot["args"])
     report = load(folder / "report.json")
     assert report["integrated"]["attempts"]["known_tokens"]["prompt"] == report["tokens"]["prompt"] + 20
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("usage", [None, USAGE, {**USAGE, "cached": 11}, {**USAGE, "prompt": True}])
@@ -176,7 +177,7 @@ def test_invalid_continuation_keeps_known_segments_without_raw_text(pilot, monke
     else:
         assert "usage" not in failed and "usage" not in report["asked_again"][0]
         assert report["integrated"]["attempts"]["without_usage"] == 1
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_truncated_invalid_receipt_stops_once_then_resumes(pilot, monkeypatch):
@@ -204,7 +205,7 @@ def test_truncated_invalid_receipt_stops_once_then_resumes(pilot, monkeypatch):
     assert pilot["sent"].count(target) == 1 and not (folder / "bundle.json").exists()
     run.main(pilot["args"])
     assert pilot["sent"].count(target) == 2 and pilot["sent"].count("list-1") == 1
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("refusal", [True, False])
@@ -308,11 +309,12 @@ def test_new_split_reuses_identical_requests_and_tracks_current_inputs(pilot, mo
     assert graph.keys() == saved.keys() and all(set(takes) <= saved.keys() for takes in graph.values())
     assert graph["frame"][:2] == ["list-1-a", "list-1-b"]
     assert graph["embed-0002"] == ["list-1-b"]
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
     graph["frame"] = ["list-1"]
     save(folder / "report.json", report)
-    with pytest.raises(read.Stop, match="dependency"):
+    with pytest.raises(read.Stop) as exc:
         run.rebuild(folder)
+    assert exc.value.reason == "record"
 
 
 def test_failed_only_never_replaces_the_committed_split(pilot, monkeypatch):
@@ -334,7 +336,9 @@ def test_failed_only_never_replaces_the_committed_split(pilot, monkeypatch):
         run.main(only)
     assert pilot["sent"] == ["list-1"] * 3 and original == read.records(folder)
     assert load(folder / "splits/list-1.json") == marker
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    report = json.loads(rebuilt_report(folder))
+    assert report["integrated"]["attempts"]["started"] == 15
+    assert len(report["asked_again"]) == 4  # Original overflow plus three unsuccessful replacements.
     (folder / "calls" / marker["file"]).write_bytes(b"{}")
     with pytest.raises(read.Stop):
         run.rebuild(folder)
@@ -355,7 +359,7 @@ def test_only_can_finish_one_missing_leaf_before_its_sibling(pilot):
     assert pilot["sent"] == ["list-1", "list-1-a", "list-1-b"]
     folder = run.main(pilot["args"])
     assert pilot["sent"][3] == "list-1-a" and pilot["sent"].count("list-1-b") == 1
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_nested_overflows_resume_in_page_order(pilot):
@@ -381,7 +385,7 @@ def test_nested_overflows_resume_in_page_order(pilot):
     report = load(folder / "report.json")["integrated"]
     assert set(report["splits"]) == branches
     assert [s["d"] for s in report["pages"]] == [f"D{i}" for i in range(1, 10)]
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_cancel_before_fresh_publication_revokes_old_completion(pilot, monkeypatch):
@@ -410,7 +414,8 @@ def test_cancel_before_fresh_publication_revokes_old_completion(pilot, monkeypat
         run.main([*pilot["args"], "--stored"])
     pilot["sent"].clear()
     run.main(pilot["args"])
-    assert not pilot["sent"] and run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert not pilot["sent"]
+    assert_rebuilt(folder)
 
 
 def test_refused_first_request_does_not_count_again_on_fresh(pilot):
@@ -434,12 +439,13 @@ def test_from_keeps_inherited_ledgers_separate_and_checkable(pilot):
     folder = run.main([*pilot["args"][:-1], "r2", "--from", str(original)])
     assert not pilot["sent"] and calls(folder) == calls(original)
     assert not load(folder / "report.json")["integrated"]["attempts"]["started"]
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
     [inherited] = (folder / "inherited").glob("*.jsonl")
     assert inherited.read_bytes() == (original / "attempts.jsonl").read_bytes()
     inherited.unlink()
-    with pytest.raises(read.Stop, match="dispatch history"):
+    with pytest.raises(read.Stop) as exc:
         run.rebuild(folder)
+    assert exc.value.reason == "record"
 
 
 @pytest.mark.parametrize("defect", ["crosswire", "segment", "usage", "invocation", "duplicate", "takes", "request"])
@@ -569,7 +575,7 @@ def test_reserved_section_key_is_retried_in_frame(pilot):
     pilot["reply"] = reserved
     folder = run.main(pilot["args"])
     assert pilot["sent"].count("frame") == 2 and "posts-2.incomplete" not in pilot["sent"]
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_every_conflict_needs_its_own_disposition(pilot):
@@ -647,7 +653,7 @@ def test_retried_review_retains_all_altered_sources_without_tainting_the_correct
     assert report["quotes"]["dropped"] == 0
     assert report["integrated"]["failed_dropped"] == [
         {k: failed[k] for k in ("step", "attempt_ids", "dropped")}]
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("mode", ["missing", "empty", "wrong", "answer", "multiple"])
@@ -675,7 +681,7 @@ def test_retried_form_keeps_missing_evidence_separate_from_success(pilot, mode):
     assert len(failed["dropped"]) == (2 if mode == "multiple" else 1)
     assert report["integrated"]["failed_dropped"] == [
         {k: failed[k] for k in ("step", "attempt_ids", "dropped")}]
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_identified_form_needs_an_explicit_false_positive_disposition(pilot):
@@ -692,7 +698,7 @@ def test_identified_form_needs_an_explicit_false_positive_disposition(pilot):
     assert pilot["sent"].count("form-1") == 2
     [form] = load(folder / "report.json")["integrated"]["forms"]
     assert form["fields"] == 0 and form["noForm"] == "Sidan visar bara ett exempel."
-    assert run.rebuild(folder)["report.json"] == (folder / "report.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 def test_wrapped_prices_headings_and_metadata_are_masked_before_forwarding(pilot, workbook_form):
@@ -738,7 +744,7 @@ def test_wrapped_prices_headings_and_metadata_are_masked_before_forwarding(pilot
     restored = load(folder / "bundle.json")["krav"][1]["refs"]
     assert [r["line"] for r in restored] == [r["line"] for r in quotes]
     assert all(str(n) in str(restored) for n in (29384, 72434, 92573))
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
 
 
 @pytest.mark.parametrize("old", ["unversioned", "v2", "v3", "missing_positions"])
@@ -754,7 +760,7 @@ def test_obsolete_workbook_intake_needs_fresh_for_live_use(pilot, workbook_form,
         data["files"][1]["pages"][0].pop("private_numbers")
     save(folder / "intake.json", data)
     pilot["sent"].clear()
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)
     with pytest.raises(SystemExit, match="older workbook intake needs --fresh"):
         run.main(pilot["args"])
     assert not pilot["sent"]
@@ -836,8 +842,9 @@ def test_successful_only_revokes_completion_until_remaining_steps_replay(pilot, 
     pilot["sent"].clear()
     run.main([*pilot["args"], "--only", "list-1"])
     assert pilot["sent"] == ["list-1"] and not (folder / "bundle.json").exists()
-    with pytest.raises(read.Stop, match="completed bundle"):
+    with pytest.raises(read.Stop) as exc:
         run.rebuild(folder)
+    assert exc.value.reason == "record"
     run.main(pilot["args"])
     assert pilot["sent"] == ["list-1"]
-    assert run.rebuild(folder)["bundle.json"] == (folder / "bundle.json").read_bytes()
+    assert_rebuilt(folder)

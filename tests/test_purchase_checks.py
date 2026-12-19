@@ -2,7 +2,7 @@
 import pytest
 import test_fast_scheduler as scheduler
 from test_fast_corrections import original
-from test_integrated import load, ref, run
+from test_integrated import assert_rebuilt, load, ref, run
 
 pilot = scheduler.pilot
 fast = scheduler.fast
@@ -21,7 +21,7 @@ def purchase(fast, change):
     fast["args"].append("--quality")
     fast["reply"] = answer
     folder = run.main(fast["args"])
-    assert all((folder / k).read_bytes() == v for k, v in run.rebuild(folder).items())
+    assert_rebuilt(folder)
     return load(folder / "bundle.json"), load(folder / "report.json")["integrated"]
 
 

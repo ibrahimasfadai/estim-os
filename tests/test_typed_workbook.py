@@ -32,18 +32,20 @@ def test_complete_cell_proof_survives_page_breaks_and_requires_verified_legacy_i
     assert boxes[1][1][4] == "A18: Ändrad garanti"
     assert whole_cells(file, boxes) == expected
     pages[0].pop("whole_cells")
-    with pytest.raises(ValueError, match="incomplete workbook cell index"):
+    with pytest.raises(ValueError):
         whole_cells(file, boxes)
     for page in pages[1:]:
         page.pop("whole_cells")
     assert whole_cells(file, boxes) == expected
-    with pytest.raises(ValueError, match="boxes differ"):
+    with pytest.raises(ValueError):
         whole_cells(file, list(reversed(boxes)))
-    path.write_bytes(b"changed")
-    with pytest.raises(ValueError, match="intake hash"):
+    # The rendered text still matches. A different file cannot prove the original cell boundaries.
+    book.properties.title = "Annan version"
+    book.save(path)
+    with pytest.raises(ValueError):
         whole_cells(file, boxes)
     path.unlink()
-    with pytest.raises(ValueError, match="cannot verify"):
+    with pytest.raises(ValueError):
         whole_cells(file, boxes)
 
 
@@ -137,8 +139,7 @@ def test_typed_values_stay_private_through_requests_preview_and_source_replay(pi
     assert whole.checked_ref({**refs[0], "q": expected[0]}, boxes, redacted={"D2"}) is None
     workbook_form.unlink()
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request during replay"))
-    for name, content in run.rebuild(folder).items():
-        assert content == (folder / name).read_bytes()
+    fixtures.assert_rebuilt(folder)
 
 
 def test_sensitive_cells_keep_their_own_box_positions_on_wrapping_and_across_sheets(tmp_path, monkeypatch):

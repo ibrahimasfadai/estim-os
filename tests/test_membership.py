@@ -411,7 +411,7 @@ def test_private_browser_invitation_and_switch_with_a_waiting_change(site, owner
 @contextmanager
 def replica(cluster, root):
     env = {**os.environ, "DATABASE_URL": cluster + " user=estim_app", "ESTIM_DATA": str(root)}
-    with subprocess.Popen([sys.executable, "-I", str(ROOT / "api/serve.py"), "--port", "0"],
+    with subprocess.Popen([sys.executable, "-I", str(ROOT / "tests/replica.py"), "--port", "0"],
                           stdout=subprocess.PIPE, text=True, env=env) as process:
         try:
             assert process.stdout

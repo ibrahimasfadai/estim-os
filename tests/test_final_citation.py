@@ -1,6 +1,9 @@
 """The finalized post adds a checked quote absent from both preview lists."""
+import io
 import json
 
+import pytest
+from PIL import Image
 from test_jobs import status, submit
 from test_managed_reader import answer, documents, model_step
 from test_membership import firm, member
@@ -53,10 +56,14 @@ def test_final_only_citation_survives_scratch_cleanup(owner, site, google, bucke
     result = status(user, url + "/review")
     source, = [r for r in result["sources"] if r["d"] == "D1" and r["p"] == 2]
     assert source["q"] == NOTE and source["line"] == source["endLine"] == 1
-    assert source["boxes"] == [[12.108, 9.278, 18.271, 0.95]]
     page = url + "/review/page?attempt=" + result["attempt"] + "&d=D1&p=2"
     code, headers, image = user("GET", page)
     assert code == 200 and image[8:12] == b"WEBP" and headers["Cache-Control"] == "no-store"
+    picture = Image.open(io.BytesIO(image)).convert("L")
+    ink = picture.point([255 * (v < 128) for v in range(256)]).getbbox()
+    [(x, y, w, h)] = source["boxes"]
+    sx, sy = picture.width / 100, picture.height / 100
+    assert (x * sx, y * sy, (x + w) * sx, (y + h) * sy) == pytest.approx(ink, abs=1)
     assert user("GET", page[:-1] + "3")[0] == 403
     _, other = member(owner, google, site[0], firm(owner), "other")
     assert other("GET", page)[0] == 403

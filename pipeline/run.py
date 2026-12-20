@@ -125,7 +125,8 @@ def main(argv=None, *, direct: Direct | None = None) -> Path:
     a.thinking = a.thinking or ("medium" if a.integrated else "high")
     settings = {"tender": str(tender), "model": a.model, "thinking": a.thinking, "mask_amounts": a.mask_amounts}
     if a.integrated:
-        settings["integrated"] = {"experiment": EXPERIMENT, "form_limit": a.form_limit or 65536,
+        settings["integrated"] = {"experiment": direct.experiment if direct else EXPERIMENT,
+                                  "form_limit": a.form_limit or 65536,
                                   "extract_thinking": "low", "mask_amounts": a.mask_amounts}
         if a.fast:
             settings["integrated"]["fast"] = True

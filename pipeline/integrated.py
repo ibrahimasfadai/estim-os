@@ -826,7 +826,13 @@ def dispositions(bundle: dict, *, quality: bool = False) -> dict:
 def whole(reader: Reader, settings: dict) -> dict:
     if settings.get("mask_amounts") or reader.intake.get("masked"):
         raise Stop("setting", "the integrated reader cannot use --mask-amounts")
-    if settings["experiment"] != EXPERIMENT:
+    expected = reader.direct.experiment if reader.direct else EXPERIMENT
+    if reader.stored:
+        from ai_gateway.serve import MANAGED
+
+        if settings["experiment"] == MANAGED:
+            expected = MANAGED
+    if settings["experiment"] != expected:
         raise Stop("setting", "unknown reading experiment")
     if "quality" in settings and (settings["quality"] is not True or not reader.fast):
         raise Stop("setting", "quality changes require the fast reader")

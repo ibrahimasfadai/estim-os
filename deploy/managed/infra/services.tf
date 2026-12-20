@@ -43,6 +43,7 @@ locals {
         DAY_LIMIT_USD      = "0"
         MONTH_LIMIT_USD    = "0"
         DAY_STEP_USD       = "0"
+        MANAGED_LIMIT_USD  = "0"
       }
     }
   }

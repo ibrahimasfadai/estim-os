@@ -71,7 +71,7 @@ def expire(owner):
 
 
 def managed():
-    return gateway(FILES_BUCKET="p-staging")
+    return gateway(FILES_BUCKET="p-staging", MANAGED_LIMIT_USD="10")
 
 
 def model(ask, body=None):

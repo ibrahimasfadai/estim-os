@@ -16,6 +16,8 @@ The existing Python test step also runs [membership tests](../../tests/test_memb
 and Chromium. It checks `initdb` and `pg_ctl` in the directory reported by `pg_config --bindir` and sets
 `ESTIM_TEST_BROWSER=1`. No shared database or Google credentials are needed.
 
+See [private reading services](reader.md) for the offline consumer, parts broker and gateway proof.
+
 ## What must survive an instance restart
 
 Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run's writable filesystem is

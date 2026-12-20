@@ -615,6 +615,8 @@ class Direct(NamedTuple):
     prepare: Callable[[str, int, int, str, str, dict, dict[str, Path]], bytes | Callable[[], bytes]]
     save_cut: Callable[[Path, Path, bytes], None]
     checkpoint: Callable[[], None]
+    limit_usd: float = 10
+    experiment: str = EXPERIMENT
 
 
 class Vertex:
@@ -678,6 +680,8 @@ class Vertex:
 
     def budget(self, phase: str) -> None:
         """Validate the experiment cap before admitting requests. A direct worker supplies its own balance."""
+        experiment = self.direct.experiment if self.direct else EXPERIMENT
+
         def get(route: str) -> bytes:
             req = urllib.request.Request(f"{self.root}/{route}", headers={"Authorization": f"Bearer {self.token()}"})
             with urllib.request.urlopen(req, timeout=15) as response:
@@ -688,17 +692,17 @@ class Vertex:
                 raise Stop("gateway", "the integrated reader needs the development AI gateway")
             raw = self.direct.balance() if self.direct else get(f"experiment/{EXPERIMENT}")
             state = json.loads(raw, object_pairs_hook=distinct_keys)
-            limit = FAST_LIMIT if self.fast and not self.direct else 10
+            limit = self.direct.limit_usd if self.direct else (FAST_LIMIT if self.fast else 10)
             if not isinstance(state, dict) or state.get("limit_usd") != limit or any(
                     not isinstance(n, int | float) or isinstance(n, bool) or not math.isfinite(n) or n < 0
-                    for n in (state.get("spent_usd"), state.get("held_usd"))):
+                    for n in (state.get("limit_usd"), state.get("spent_usd"), state.get("held_usd"))):
                 raise ValueError
             if self.fast and round(state["spent_usd"] + state["held_usd"], 10) > limit:
                 raise ValueError
         except (OSError, HTTPException, ValueError, OverflowError):
             self.ledger("experiment", phase=phase, unavailable=True)
-            raise Stop("gateway", f"could not verify the {EXPERIMENT} budget") from None
-        self.ledger("experiment", phase=phase, experiment=EXPERIMENT, spent_usd=state["spent_usd"],
+            raise Stop("gateway", f"could not verify the {experiment} budget") from None
+        self.ledger("experiment", phase=phase, experiment=experiment, spent_usd=state["spent_usd"],
                     held_usd=state["held_usd"], limit_usd=state["limit_usd"])
         if phase == "before" and state["spent_usd"] >= state["limit_usd"]:
             raise Stop("gateway", "the reading experiment budget is exhausted")

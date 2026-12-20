@@ -1,21 +1,28 @@
-"""Local managed worker adapter. Use worker.work(..., read, SyntheticGateway(cloud)) with synthetic inputs only."""
+"""Run-folder adapters for synthetic tests and the private worker."""
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ai_gateway import fake, serve
+from ai_gateway import serve
+from api.private import Connection
 from api.reading import Refused
 from api.worker import Calls
 from pipeline import run
 from pipeline.read import Direct, Stop
 
+if TYPE_CHECKING:
+    from ai_gateway import fake
+
 
 class SyntheticGateway(serve.Gateway):
     """Run the gateway, including admission and settlement, entirely against one in-memory cloud."""
 
-    def __init__(self, cloud: fake.Cloud):
+    def __init__(self, cloud: "fake.Cloud"):
+        from ai_gateway import fake
+
         if type(cloud) is not fake.Cloud:
             raise ValueError("expected an in-memory provider")
         local = "http://127.0.0.1:0"
-        super().__init__({"GOOGLE_CLOUD_PROJECT": "synthetic", "FILES_BUCKET": "private",
+        super().__init__({"GOOGLE_CLOUD_PROJECT": "synthetic", "FILES_BUCKET": "private", "MANAGED_LIMIT_USD": "10",
                           "AI_GATEWAY_TOKEN": "fixture", "PAGE_KEY": "unused", "GITHUB_TOKEN": "unused",
                           "GITHUB_REPO": "fixture/fixture", "DAY_LIMIT_USD": "10", "MONTH_LIMIT_USD": "10",
                           "DAY_STEP_USD": "0", "TOKEN_URL": local + "/computeMetadata/token",
@@ -25,8 +32,18 @@ class SyntheticGateway(serve.Gateway):
 
 def read(tender: Path, folder: Path, calls: Calls) -> None:
     gateway = calls.gateway
-    if type(gateway) is not SyntheticGateway or gateway.pilot:
+    if type(gateway) is not SyntheticGateway or gateway.pilot or calls.attempt.remote:
         raise ValueError("direct reading requires the in-memory gateway")
+    _read(tender, folder, calls, 10)
+
+
+def run_reader(tender: Path, folder: Path, calls: Calls, limit: float) -> None:
+    if type(calls.gateway) is not Connection or not calls.attempt.remote:
+        raise ValueError("private reading requires the attempt's connection")
+    _read(tender, folder, calls, limit)
+
+
+def _read(tender: Path, folder: Path, calls: Calls, limit: float) -> None:
     calls.restore_cuts()
 
     def prepare(step, retry, segment, route, model, body, files):
@@ -42,7 +59,8 @@ def read(tender: Path, folder: Path, calls: Calls) -> None:
 
         return send
 
-    transport = Direct(lambda: gateway.experiment()[2], prepare, calls.save_cut, calls.checkpoint)
+    transport = Direct(lambda: calls.gateway.experiment()[2], prepare, calls.save_cut, calls.checkpoint, limit,
+                       serve.MANAGED)
     args = [str(tender), folder.parent.name, "--runs", str(folder.parent.parent), "--run-id", folder.name,
             "--keys", str(folder / "MANIFEST.json"), "--integrated", "--fast", "--quality", "--form-limit", "65536"]
     try:

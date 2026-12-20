@@ -1,0 +1,27 @@
+[Unit]
+Description=Estim private reading consumer
+After=network-online.target cloud-sql-proxy.service
+Requires=cloud-sql-proxy.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/estim
+EnvironmentFile=/run/estim/consumer.env
+ExecStart=/opt/estim/.venv/bin/python -I /opt/estim/tools/managed_service.py consumer
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+KillMode=control-group
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+MemoryMax=2G
+TasksMax=64
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

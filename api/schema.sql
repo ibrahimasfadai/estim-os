@@ -493,13 +493,17 @@ END $$;
 
 -- No transaction spans object or model I/O. Lock current rights for the duration
 -- of each decision. Never let a worker select its own input, lease length or owner.
-CREATE VIEW authorized_jobs AS
-    SELECT j.*, u.expires, u.state AS upload_state
+CREATE VIEW job_rights AS
+    SELECT m.firm, m.person, a.tender, w.login
     FROM memberships m JOIN tender_creators c USING (firm, person)
     JOIN assignments a USING (firm, person) JOIN worker_firms w USING (firm)
-    JOIN uploads u USING (firm, tender, person) JOIN jobs j USING (firm, tender, person, suffix)
-    WHERE a.role = 'owner' AND w.login = session_user
+    WHERE a.role = 'owner'
     FOR SHARE OF m,c,a,w;
+
+CREATE VIEW authorized_jobs AS
+    SELECT j.*, u.expires, u.state AS upload_state
+    FROM job_rights JOIN uploads u USING (firm, tender, person) JOIN jobs j USING (firm, tender, person, suffix)
+    WHERE login = session_user;
 
 -- A replacement grant cannot revive a previous worker's ticket.
 CREATE FUNCTION withdraw_worker() RETURNS trigger
@@ -566,24 +570,30 @@ BEGIN
     END LOOP;
 END $$;
 
-CREATE FUNCTION live_job(company uuid, run uuid, ticket uuid, phase text, check_input boolean DEFAULT true)
+CREATE FUNCTION claimed_job(claimant name, company uuid, run uuid, ticket uuid, phase text, check_input boolean)
 RETURNS authorized_jobs LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE item authorized_jobs; target uuid;
 BEGIN
     -- Wait for any withdrawal without holding the job. Read the ticket again
     -- after locking the upload, since cancellation can finish while we wait.
-    SELECT tender INTO target FROM authorized_jobs
-        WHERE firm = company AND id = run AND attempt = ticket AND worker = session_user AND state = phase;
+    SELECT tender INTO target FROM job_rights JOIN jobs USING (firm, tender, person)
+        WHERE login = claimant AND firm = company AND id = run AND attempt = ticket
+        AND worker = claimant AND state = phase;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     PERFORM FROM uploads WHERE tender = target FOR UPDATE;
     SELECT j.*, u.expires, u.state INTO item FROM jobs j JOIN uploads u USING (firm, tender)
-        WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = session_user AND j.state = phase
+        WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = claimant AND j.state = phase
         FOR UPDATE OF j;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     IF check_input AND valid_input(item) IS NOT TRUE THEN RAISE EXCEPTION 'changed input'; END IF;
     IF NOT coalesce(item.lease_until > clock_timestamp(), false) THEN RAISE insufficient_privilege; END IF;
     RETURN item;
 END $$;
+
+CREATE FUNCTION live_job(company uuid, run uuid, ticket uuid, phase text, check_input boolean DEFAULT true)
+RETURNS authorized_jobs LANGUAGE sql SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT claimed_job(session_user, company, run, ticket, phase, check_input)
+$$;
 
 CREATE FUNCTION renew_job(company uuid, run uuid, ticket uuid, phase text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
@@ -680,13 +690,13 @@ END $$;
 
 -- A committed dispatch without a receipt is a barrier, including after process death.
 -- Only this attempt can settle it. A new attempt can replay an identical, settled step.
-CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
-                          reserve boolean, part text DEFAULT NULL)
+CREATE FUNCTION dispatch_for(claimant name, company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
+                             reserve boolean, part text)
 RETURNS TABLE (request_key uuid, answer bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE prior provider_steps;
 BEGIN
-    PERFORM live_job(company, run, ticket, 'reading');
+    PERFORM claimed_job(claimant, company, run, ticket, 'reading', true);
     -- Other steps may still be in flight on this ticket. A failed response,
     -- a duplicate in flight or an unresolved older ticket bars another dispatch.
     IF EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL
@@ -707,7 +717,7 @@ BEGIN
     END IF;
 END $$;
 
-CREATE FUNCTION receive_step(company uuid, run uuid, ticket uuid, key uuid, bill text,
+CREATE FUNCTION settle_for(claimant name, company uuid, run uuid, ticket uuid, key uuid, bill text,
                              code integer, cost numeric, result bytea)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE current_attempt boolean := true; item authorized_jobs; pending boolean; why text;
@@ -716,18 +726,18 @@ BEGIN
     -- Cancellation during a provider request cannot undo its cost. Accept only the
     -- dispatching login's bill after loss of authority. Discard its late answer.
     BEGIN
-        item := live_job(company, run, ticket, 'reading');
+        item := claimed_job(claimant, company, run, ticket, 'reading', true);
     EXCEPTION WHEN insufficient_privilege OR raise_exception THEN
         current_attempt := false;
         -- Serialize late bills with claim and reconciliation, job before step.
-        PERFORM FROM jobs WHERE firm = company AND id = run AND attempt = ticket AND worker = session_user
+        PERFORM FROM jobs WHERE firm = company AND id = run AND attempt = ticket AND worker = claimant
             FOR UPDATE;
     END;
     UPDATE provider_steps p SET receipt = bill, status = code, usd = cost,
         answer = CASE WHEN current_attempt AND usable THEN result END,
         answer_sha256 = CASE WHEN current_attempt AND usable THEN sha256(result) END
         FROM job_attempts a WHERE (p.firm,p.job,p.attempt) = (a.firm,a.job,a.id)
-        AND a.worker = session_user AND p.firm = company AND p.job = run AND p.attempt = ticket
+        AND a.worker = claimant AND p.firm = company AND p.job = run AND p.attempt = ticket
         AND p.request_key = key AND p.receipt IS NULL;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     IF NOT current_attempt THEN
@@ -745,6 +755,20 @@ BEGIN
     END IF;
     RETURN usable;
 END $$;
+
+-- Keep the in-process worker interface. Private service logins never receive these privileges.
+CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
+                          reserve boolean, part text DEFAULT NULL)
+RETURNS TABLE (request_key uuid, answer bytea)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT * FROM dispatch_for(session_user, company, run, ticket, label, key, hash, reserve, part)
+$$;
+
+CREATE FUNCTION receive_step(company uuid, run uuid, ticket uuid, key uuid, bill text,
+                             code integer, cost numeric, result bytea)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT settle_for(session_user, company, run, ticket, key, bill, code, cost, result)
+$$;
 
 -- Migration owner only. Supply the actual recovered answer and bill. Never erase a
 -- dispatch or turn a missing reply into permission to pay again.

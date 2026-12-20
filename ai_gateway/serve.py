@@ -55,6 +55,7 @@ INPUT_LIMIT = {DECISION: 262_144, EMBEDDING: 8192}
 VECTOR_SIZE = 3072                      # default dimensionality of Gemini Embedding 2
 EXPERIMENT = "reading-200-v1"
 PILOT = f"experiments/{EXPERIMENT}"
+MANAGED = "managed-reading-v1"
 UNITS = 10**10                         # exact integer increments, down to $0.0001 per million tokens
 PILOT_LIMIT = 10 * UNITS               # across all runs and dates
 DEV_PILOT_LIMIT = 30 * UNITS           # cumulative, including prior readings
@@ -90,8 +91,16 @@ Attachments = tuple[tuple[str, bytes], ...]
 
 
 def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
-         timeout: float = 30, *, opener=None, attachments: Attachments = ()) -> tuple[int, str, bytes]:
+         timeout: float = 30, *, opener=None, attachments: Attachments = (), bounded=False) -> tuple[int, str, bytes]:
     """One request; an HTTP error is an answer like any other. Status, content type and body."""
+    def read(response):
+        if not bounded:
+            return response.read()
+        raw = response.read(PIECE + 1)
+        if len(raw) > PIECE:
+            raise OSError("oversize service reply")
+        return raw
+
     req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
     try:
         if attachments:
@@ -101,9 +110,10 @@ def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str,
         else:
             response = (urllib.request.urlopen if opener is None else opener)(req, timeout=timeout)
         with response as r:
-            return r.status, r.headers.get("Content-Type", ""), r.read()
+            return r.status, r.headers.get("Content-Type", ""), read(r)
     except urllib.error.HTTPError as e:
-        return e.code, e.headers.get("Content-Type", ""), e.read()
+        with e:
+            return e.code, e.headers.get("Content-Type", ""), read(e)
 
 
 def price(rows: list[dict], model: str, today: str, location: str = "eu") -> dict | None:
@@ -148,8 +158,8 @@ def balance(fields: dict, held: float, spent: float) -> dict:
             "spent_floor_units": paid, "booked_units": paid + remaining}
 
 
-def pilot_guard(spent: int, held: int) -> dict:
-    return {"pilot_started": True, "pilot_spent": spent, "pilot_held": held}
+def pilot_guard(spent: int, held: int, prefix: str = "pilot") -> dict:
+    return {f"{prefix}_started": True, f"{prefix}_spent": spent, f"{prefix}_held": held}
 
 
 def encode(v) -> dict:
@@ -175,12 +185,15 @@ class Store:
     """Firestore over its REST API, as the service's identity."""
 
     def __init__(self, host: str, project: str, database: str, token: Callable[[], str], *,
-                 development: bool, request=http):
+                 development: bool, request=http, managed_limit: int | None = None):
         self.request = request
         self.root = f"projects/{project}/databases/{database}/documents"
         self.url, self.token = f"{host}/v1/{self.root}", token
         self.pilot_limit = DEV_PILOT_LIMIT if development else PILOT_LIMIT
-        self.pilot_floor = DEV_PILOT_FLOOR if development else 0
+        self.account = "pilot" if managed_limit is None else "managed"
+        self.counter = PILOT if managed_limit is None else f"experiments/{MANAGED}"
+        self.limit = self.pilot_limit if managed_limit is None else managed_limit
+        self.floor = DEV_PILOT_FLOOR if development and managed_limit is None else 0
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, Any]:
         status, _, data = self.request(method, self.url + path, None if body is None else json.dumps(body).encode(),
@@ -209,30 +222,35 @@ class Store:
     def write(self, doc: str, fields: dict) -> dict:
         return {"update": {"name": f"{self.root}/{doc}", "fields": {k: encode(v) for k, v in fields.items()}}}
 
-    def pilot(self, gate: Snapshot | None = None) -> tuple[int, int, dict, dict]:
+    def budget(self, gate: Snapshot | None = None) -> tuple[int, int, dict, dict]:
         """Validate both balances against the independent copy in control. A commit between the two
         reads can look like damage. Each write requires both versions to still hold."""
         control, version = gate or self.snapshot(CONTROL)
+        account = self.account
         for _ in range(RACES):
-            doc, unchanged = self.snapshot(PILOT)
-            mirrored = "pilot_spent" in control or "pilot_held" in control
-            if self.pilot_floor and not mirrored:
+            if account == "managed" and (any(k.startswith("pilot_") for k in control)
+                                         or self.snapshot(PILOT)[1] != {"exists": False}):
+                raise StoreError("A managed account needs its own database")
+            doc, unchanged = self.snapshot(self.counter)
+            mirrored = f"{account}_spent" in control or f"{account}_held" in control
+            if self.floor and not mirrored:
                 raise StoreError("Missing development pilot mirror")
-            if unchanged == {"exists": False} and not mirrored and "pilot_started" not in control:
+            if unchanged == {"exists": False} and not mirrored and f"{account}_started" not in control:
                 return 0, 0, unchanged, version
             if (doc.keys() != {"spent", "held"} or not all(type(n) is int and n >= 0 for n in doc.values())
-                    or doc["spent"] < self.pilot_floor or doc["spent"] + doc["held"] > self.pilot_limit):
-                raise StoreError("Invalid pilot counts")
+                    or doc["spent"] < self.floor or (account == "pilot" and doc["spent"] + doc["held"] > self.limit)):
+                raise StoreError("Invalid budget counts")
             spent, held = doc["spent"], doc["held"]
-            if not mirrored or (control.get("pilot_started") is True
-                                and type(control.get("pilot_spent")) is int and control["pilot_spent"] == spent
-                                and type(control.get("pilot_held")) is int and control["pilot_held"] == held):
+            if ((not mirrored and account == "pilot") or
+                    (control.get(f"{account}_started") is True
+                     and type(control.get(f"{account}_spent")) is int and control[f"{account}_spent"] == spent
+                     and type(control.get(f"{account}_held")) is int and control[f"{account}_held"] == held)):
                 return spent, held, unchanged, version
             control, current = self.snapshot(CONTROL)
             if current == version:
-                raise StoreError("Inconsistent pilot counts")
+                raise StoreError("Inconsistent budget counts")
             version = current
-        raise StoreError("Pilot counts changed repeatedly")
+        raise StoreError("Budget counts changed repeatedly")
 
     def outstanding(self, doc: str) -> int:
         """Check the live USD holds only when an older writer changed the reserved balance."""
@@ -328,9 +346,10 @@ class Bucket:
         self.name, self.token = name, token
         self.objects, self.upload = f"{host}/storage/v1/b/{name}/o", f"{host}/upload/storage/v1/b/{name}/o"
 
-    def call(self, method: str, url: str, body: bytes | None = None, ok: tuple = (200,)) -> tuple[int, bytes]:
-        status, _, data = self.request(method, url, body, {"Authorization": f"Bearer {self.token()}",
-                                                    "Content-Type": "application/octet-stream"}, 600)
+    def call(self, method: str, url: str, body: bytes | None = None, ok: tuple = (200,),
+             *, content_type="application/octet-stream", timeout=600) -> tuple[int, bytes]:
+        headers = {"Authorization": f"Bearer {self.token()}", "Content-Type": content_type}
+        status, _, data = self.request(method, url, body, headers, timeout)
         if status not in ok:
             raise StoreError(f"Cloud Storage answered {status}: {data[:300]!r}")
         return status, data
@@ -617,8 +636,14 @@ def dollars(x: float) -> str:
     return f"${x:,.2f}"
 
 
+class Staged:
+    """Gateway-produced MIME types and private object URIs, never decoded from reader JSON."""
+
+    files: tuple[tuple[str, str], ...] = ()
+
+
 class Dispatch(Protocol):
-    """In-process managed worker only. No HTTP header can supply this authority."""
+    """Only a verified attempt may provide these callbacks. Never derive them from headers."""
 
     attachments: Attachments
 
@@ -628,8 +653,9 @@ class Dispatch(Protocol):
 
 class Gateway:
     def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-                 *, opener=None):
-        self.request = partial(http, opener=opener)
+                 *, opener=None, staged_media: bool = False):
+        self.staged_media = staged_media
+        self.request = partial(http, opener=opener, bounded=staged_media)
         self.in_process = opener is not None
         if missing := [k for k in NEEDS if not env.get(k)]:
             raise SystemExit(f"the AI gateway needs {', '.join(missing)}")
@@ -657,12 +683,20 @@ class Gateway:
         self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         database = env.get("FIRESTORE_DATABASE") or "ai-gateway"
+        # Only the original pilot bucket supports the unscoped reader protocol.
+        self.pilot = env["FILES_BUCKET"] == f"{project}-ai-gateway-files"
+        if staged_media and (self.pilot or self.in_process):
+            raise ValueError("private media requires an isolated gateway")
+        self.experiment_name = EXPERIMENT if self.pilot else MANAGED
+        cap = None
+        if not self.pilot:
+            limit = float(env.get("MANAGED_LIMIT_USD", "0"))
+            if not all(math.isfinite(v) and 0 <= v <= 1_000_000 for v in (limit, self.day, self.month, self.step)):
+                raise ValueError("invalid managed limits")
+            cap = round(limit * UNITS)
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project, database,
                            self.google, request=self.request,
-                           development=self.name == database == "ai-gateway-dev")
-        # Only the original pilot bucket supports the unscoped reader protocol. Managed
-        # staging needs a verified worker attempt. Caller-supplied headers cannot grant one.
-        self.pilot = env["FILES_BUCKET"] == f"{project}-ai-gateway-files"
+                           development=self.name == database == "ai-gateway-dev", managed_limit=cap)
         self.bucket = Bucket(env.get("STORAGE_HOST") or "https://storage.googleapis.com", env["FILES_BUCKET"],
                              self.google, request=self.request)
 
@@ -686,8 +720,8 @@ class Gateway:
 
     def experiment(self) -> Reply:
         self.lapse(self.clock())
-        spent, held, _, _ = self.store.pilot()
-        limit = self.store.pilot_limit / UNITS
+        spent, held, _, _ = self.store.budget()
+        limit = self.store.limit / UNITS
         return json_reply({"spent_usd": spent / UNITS, "held_usd": held / UNITS,
                            "limit_usd": int(limit) if limit.is_integer() else limit})
 
@@ -709,16 +743,17 @@ class Gateway:
         try:
             req = json.loads(body, object_pairs_hook=unique)
             attachments = scope.attachments if scope is not None else ()
-            if attachments and (not self.in_process or route != "generate"):
-                return text(403, "Attachments require the in-process generation provider.")
+            staged = scope.files if self.staged_media and isinstance(scope, Staged) else ()
+            if (attachments and not self.in_process) or ((attachments or staged) and route != "generate"):
+                return text(403, "Attachments require a scoped generation provider.")
             if route != "generate":
                 req = text_request(model, req)
-            elif why := unlike_reader(req, scoped=self.in_process and scope is not None):
+            elif why := unlike_reader(req, scoped=(self.in_process or self.staged_media) and scope is not None):
                 return text(400, why)
             else:
                 # A position is meaningful only within this paid call. There is no file lookup API.
                 slots = [p["attachment"] for p in req["contents"][0]["parts"] if "attachment" in p]
-                if slots != list(range(len(attachments))) or any(
+                if slots != list(range(len(attachments) + len(staged))) or any(
                         mime not in ("application/pdf", "image/webp") or not isinstance(data, bytes) or not data
                         for mime, data in attachments):
                     return text(403, "Wrong attachment scope.")
@@ -735,8 +770,8 @@ class Gateway:
                 "price_date": p["starts_on"],
                 "run": headers.get("x-run", "")[:200], "step": headers.get("x-step", "")[:200],
                 "input": 0, "cached": 0, "answer": 0, "thinking": 0, "usd": 0.0}
-        if "x-experiment" in headers:
-            line["experiment"] = EXPERIMENT
+        if scope is not None or "x-experiment" in headers:
+            line["experiment"] = self.experiment_name
         if self.store.read(CONTROL).get("paused", False) is not False:
             return self.refuse("paused", line)
         base = f"{self.vertex}/publishers/google/models/{model}"
@@ -785,7 +820,15 @@ class Gateway:
 
     def dispatch(self, line: dict, prompt: int, url: str, req: dict, scope: Dispatch | None = None) -> Reply:
         self.lapse(self.clock())
-        payload = json.dumps(req).encode()
+        attachments = scope.attachments if scope else ()
+        if self.staged_media and isinstance(scope, Staged) and scope.files:
+            for part in req["contents"][0]["parts"]:
+                if "attachment" in part:
+                    mime, uri = scope.files[part.pop("attachment")]
+                    part["fileData"] = {"mimeType": mime, "fileUri": uri}
+        payload = json.dumps(req, separators=(",", ":")).encode() if self.staged_media else json.dumps(req).encode()
+        if self.staged_media and len(payload) > ASKED:
+            return text(413, "Request too large.")
         gen = req.get("generationConfig", {})
         name = uuid.uuid4().hex
         for _ in range(RACES):
@@ -802,7 +845,7 @@ class Gateway:
             d, d_at = self.store.period(day, 0 if control.get("day") == day else None)
             m, m_at = self.store.period(month, 0 if control.get("month") == month else None)
             raised, before = bool(d.get("raised")), self.before(now, m)
-            pilot = self.store.pilot((control, version)) if "experiment" in line else None
+            pilot = self.store.budget((control, version)) if "experiment" in line else None
             if self.periods(self.clock()) != (day, month) or (pilot and pilot[3] != version):
                 continue
             limit, counts = self.limits(raised), {"day": d, "month": m}
@@ -824,11 +867,11 @@ class Gateway:
             if pilot is not None:
                 paid, held, unchanged, _ = pilot
                 needed = paid + units
-                if needed > self.store.pilot_limit:
+                if needed > self.store.limit:
                     return self.refuse("experiment", line)
-                busy |= needed + held > self.store.pilot_limit
-                writes.append(self.store.bump(PILOT, {"spent": 0, "held": units}, unchanged))
-                gate.update(pilot_guard(paid, held + units))
+                busy |= needed + held > self.store.limit
+                writes.append(self.store.bump(self.store.counter, {"spent": 0, "held": units}, unchanged))
+                gate.update(pilot_guard(paid, held + units, self.store.account))
             # Firestore rejects the whole reservation if the owner paused first.
             writes.append(self.store.replace(CONTROL, gate, version))
             if busy:
@@ -853,7 +896,7 @@ class Gateway:
                 self.finish(name, hold, 0.0, snapshots)
                 raise
         reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line,
-                                         scope.attachments if scope else ())
+                                         attachments)
         status = reply[0]
         self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
         if scope is not None:
@@ -971,14 +1014,15 @@ class Gateway:
                 writes.append(self.store.replace(doc, amounts, snapshots[doc][1]))
             if line is not None:
                 writes.append(self.store.write(f"lines/{name}", line))
-            if hold.get("experiment") == EXPERIMENT:
-                paid, held, version, gate = self.store.pilot()
+            if hold.get("experiment") == self.experiment_name:
+                paid, held, version, gate = self.store.budget()
                 units = round(worst * UNITS)
                 debit = round(usd * UNITS)
                 if held < units or debit > units:
                     return None
-                writes.append(self.store.bump(PILOT, {"held": -units, "spent": debit}, version))
-                writes.append(self.store.replace(CONTROL, pilot_guard(paid + debit, held - units), gate))
+                writes.append(self.store.bump(self.store.counter, {"held": -units, "spent": debit}, version))
+                mirror = pilot_guard(paid + debit, held - units, self.store.account)
+                writes.append(self.store.replace(CONTROL, mirror, gate))
             if self.store.commit(writes):
                 return balances[day]["spent_usd"]
             if not self.store.read(f"holds/{name}"):
@@ -1023,6 +1067,8 @@ class Gateway:
         worst case in dollars, and its line then counts as before() counts it."""
         start = (now - timedelta(seconds=LAPSE)).astimezone(UTC).isoformat(timespec="seconds")
         for name, hold in self.store.query("holds", "LESS_THAN_OR_EQUAL", start):
+            if (hold.get("experiment") == MANAGED) != (self.experiment_name == MANAGED):
+                raise StoreError("Foreign budget hold")
             line = {k: v for k, v in hold.items() if k not in ("day", "month", "day_floor", "month_floor")}
             self.settle(name, hold, line | {"status": 0, "lapsed": True})
 

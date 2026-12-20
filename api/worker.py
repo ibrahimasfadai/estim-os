@@ -8,18 +8,64 @@ from collections.abc import Callable
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 from uuid import UUID, uuid5
 
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ai_gateway.serve import BUSY, EXPERIMENT, WAIT, Attachments, Gateway, StoreError
+from ai_gateway.serve import BUSY, MANAGED, WAIT, Attachments, Gateway, Reply, StoreError
 from api import reading
 from api.objects import Part
 from api.uploads import CHUNK
 
 ReadPart = Callable[[Part, int], bytes]
 Reader = Callable[[Path, Path, "Calls"], None]
+
+
+# One generation-pinned compose can join 32 original-size chunks.
+MAX_ATTACHMENT = 32 * CHUNK
+
+
+@dataclass(frozen=True)
+class Source:
+    path: Path
+    mime: str
+    size: int
+    digest: bytes
+
+    def chunks(self):
+        with self.path.open("rb") as source:
+            for offset in range(0, self.size, CHUNK):
+                size = min(self.size - offset, CHUNK)
+                piece = source.read(size)
+                if len(piece) != size:
+                    raise ValueError("short attachment")
+                yield piece
+            if source.read(1):
+                raise ValueError("long attachment")
+
+
+class Channel(Protocol):
+    def experiment(self) -> Reply: ...
+    def ask(self, route: str, model: str, body: bytes, headers: dict, *, scope: "PaidCall") -> Reply: ...
+
+
+def file_hash(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def fingerprint(route: str, model: str, raw: bytes, attachments: Attachments) -> bytes:
+    """Stable across tickets, including the bytes, order and type of every attachment."""
+    return request_hash(route, model, raw, [(mime, hashlib.sha256(data).digest()) for mime, data in attachments])
+
+
+def request_hash(route: str, model: str, raw: bytes, digests: list[tuple[str, bytes]]) -> bytes:
+    digest = hashlib.sha256(json.dumps([route, model]).encode() + raw)
+    for mime, sha in digests:
+        digest.update(mime.encode() + sha)
+    return digest.digest()
 
 
 @dataclass(frozen=True)
@@ -33,6 +79,11 @@ class Attempt:
     suffix: str
     files: list[dict]
     verified: dict
+    on_lease_loss: Callable[[], None] | None = None
+
+    @property
+    def remote(self):
+        return self.on_lease_loss is not None
 
     @property
     def key(self):
@@ -50,6 +101,8 @@ class Attempt:
                 try:
                     self.renew()
                 except psycopg.Error:
+                    if self.on_lease_loss:
+                        self.on_lease_loss()
                     return  # Access and lease are checked again at every dispatch and commit.
 
         thread = threading.Thread(target=maintain, daemon=True)
@@ -87,7 +140,7 @@ class Attempt:
             elif digest.hexdigest() != self.verified.get(version):
                 raise reading.Refused(409, "changed input")
 
-    def read(self, read_part: ReadPart, root: Path, reader: Reader, gateway: Gateway):
+    def read(self, read_part: ReadPart, root: Path, reader: Reader, gateway: Channel):
         with tempfile.TemporaryDirectory(dir=root, prefix=f"{self.ticket}-") as scratch:
             tender = Path(scratch).resolve() / "tender"
             run = Path(scratch).resolve() / "runs" / str(self.tender) / str(self.run)
@@ -100,7 +153,11 @@ class Attempt:
                     reader(tender, run, calls)
                     bundle, report = reading.result(run)
                     sources, pages = reading.final_sources(run, bundle, report, calls.saved)
-                except (ValueError, reading.Refused, StoreError):
+                except reading.Refused as error:
+                    reason = {413: "too-large", 415: "unsupported"}.get(error.status)
+                    self.fail({"reason": reason, "step": "intake"} if reason else reading.failure(run))
+                    return
+                except (ValueError, StoreError):
                     self.fail(reading.failure(run))
                     return
             ledger = run / "attempts.jsonl"
@@ -117,7 +174,7 @@ class Attempt:
 @dataclass
 class Calls:
     attempt: Attempt
-    gateway: Gateway
+    gateway: Channel
     run: Path
     tender: Path
     allowed: dict[Path, tuple[str, str]] = field(default_factory=dict)
@@ -133,6 +190,8 @@ class Calls:
             Jsonb(snapshot) if snapshot else None, list(pages), list(pages.values())))
         self.saved.update(pages)
         if inventory is not None:
+            if self.attempt.remote and (not inventory or any(f["kind"] == "unread" for f in inventory)):
+                raise reading.Refused(415, "unreadable submission")
             self.index_inputs()
 
     def index_inputs(self):
@@ -145,16 +204,20 @@ class Calls:
             if path != path.resolve(strict=True) or not (
                     originals.get(path) == doc["sha256"] or path.is_relative_to(self.run / "unzipped")):
                 raise ValueError("unverified input")
+            if (self.attempt.remote and doc["kind"] == "pdf" and len(doc["pages"]) == 1
+                    and path.stat().st_size > MAX_ATTACHMENT):
+                raise reading.Refused(413, "single page exceeds the staging limit")
             if doc["kind"] == "image":
                 path = self.run / "b/pages" / f"{doc['id']}-1.webp"
                 if not doc["id"].isalnum() or path != path.resolve(strict=True):
                     raise ValueError("unverified image")
-                self.allowed[path] = ("image/webp", hashlib.sha256(path.read_bytes()).hexdigest())
+                self.allowed[path] = ("image/webp", file_hash(path))
             else:
                 self.allowed[path] = ("application/pdf", doc["sha256"])
 
     def restore_cuts(self):
-        for name, pdf in self.attempt.db.execute("SELECT path, pdf FROM job_cuts(%s,%s,%s)", self.attempt.key):
+        for name, pdf in self.attempt.db.cursor().stream(
+                "SELECT path, pdf FROM job_cuts(%s,%s,%s)", self.attempt.key):
             if Path(name).name != name or not name.endswith(".pdf"):
                 raise ValueError("invalid cut")
             path = self.run / "cuts" / name
@@ -163,14 +226,17 @@ class Calls:
             self.allowed[path] = ("application/pdf", hashlib.sha256(pdf).hexdigest())
 
     def save_cut(self, original: Path, path: Path, data: bytes):
+        if self.attempt.remote and len(data) > MAX_ATTACHMENT:
+            raise reading.Refused(413, "cut too large")
         if original not in self.allowed or path.parent != self.run / "cuts" or path.suffix != ".pdf":
             raise ValueError("unverified cut")
         self.attempt.db.execute("SELECT save_cut(%s,%s,%s,%s,%s)", (*self.attempt.key, path.name, data))
         self.allowed[path] = ("application/pdf", hashlib.sha256(data).hexdigest())
 
-    def attach(self, body: dict, files: dict[str, Path]) -> tuple[dict, Attachments]:
+    def attach(self, body: dict, files: dict[str, Path]) -> tuple[dict, tuple[Source, ...]]:
         [turn] = body["contents"]
         attachments = []
+        remaining = reading.MAX_UPLOAD
         parts = []
         for part in turn["parts"]:
             if "inline_data" not in part:
@@ -182,11 +248,14 @@ class Calls:
             if (not path or self.allowed.get(path) != (mime, sha) or path != path.resolve(strict=True)
                     or path.stat().st_nlink != 1):
                 raise ValueError("unscoped attachment")
-            data = path.read_bytes()
-            if hashlib.sha256(data).hexdigest() != sha:
+            size = path.stat().st_size
+            remaining -= size
+            if self.attempt.remote and (size > MAX_ATTACHMENT or remaining < 0):
+                raise reading.Refused(413, "attachment exceeds the staging limit")
+            if file_hash(path) != sha:
                 raise ValueError("changed attachment")
             parts.append({"attachment": len(attachments)})
-            attachments.append((mime, data))
+            attachments.append(Source(path, mime, size, bytes.fromhex(sha)))
         return body | {"contents": [turn | {"parts": parts}]}, tuple(attachments)
 
     def __call__(self, step: str, route: str, model: str, body: dict) -> bytes:
@@ -195,19 +264,19 @@ class Calls:
 
     def prepare(self, step: str, route: str, model: str, body: dict,
                 files: dict[str, Path] | None = None) -> bytes | Callable[[], bytes]:
-        attachments: Attachments = ()
+        sources: tuple[Source, ...] = ()
         if files is not None and route == "generate":
-            body, attachments = self.attach(body, files)
+            body, sources = self.attach(body, files)
         raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-        # Stable across tickets, including the bytes, order and type of every attachment.
-        digest = hashlib.sha256(json.dumps([route, model]).encode() + raw)
-        for mime, data in attachments:
-            digest.update(mime.encode() + hashlib.sha256(data).digest())
+        digest = request_hash(route, model, raw, [(s.mime, s.digest) for s in sources])
+        attachments = () if self.attempt.remote else tuple((s.mime, s.path.read_bytes()) for s in sources)
+        if attachments and fingerprint(route, model, raw, attachments) != digest:
+            raise ValueError("changed attachment")
         section = None
         if step.startswith("posts-"):
             section = next((e.get("section") for e in reading.events(self.run)
                             if e["event"] == "start" and e["step"] == step.partition(":")[0]), None)
-        call = PaidCall(self.attempt, step, digest.digest(), attachments, section)
+        call = PaidCall(self.attempt, step, digest, attachments, section, sources)
         lock = self.locks.setdefault(step, threading.Lock())
         with lock:
             if prior := call.lookup(False):
@@ -215,7 +284,7 @@ class Calls:
 
         def send() -> bytes:
             with lock:
-                headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": EXPERIMENT}
+                headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": MANAGED}
                 for retry in (False, True):
                     # An earlier delivery may have settled while waiting for budget or the step lock.
                     if prior := call.lookup(False):
@@ -240,6 +309,7 @@ class PaidCall:
     fingerprint: bytes
     attachments: Attachments
     section: str | None
+    sources: tuple[Source, ...] = ()
     reserved: bool = False
     settled: bytes | None = None
 
@@ -248,6 +318,11 @@ class PaidCall:
         return uuid5(self.attempt.run, self.step)
 
     def lookup(self, reserve: bool):
+        if self.attempt.remote:
+            if reserve:
+                raise ValueError("only the private gateway can dispatch")
+            return self.attempt.db.execute("SELECT * FROM replay_step(%s,%s,%s,%s,%s,%s)",
+                                           (*self.attempt.key, self.step, self.key, self.fingerprint)).fetchone()
         return self.attempt.db.execute("SELECT * FROM paid_step(%s,%s,%s,%s,%s,%s,%s,%s)",
                                        (*self.attempt.key, self.step, self.key, self.fingerprint, reserve,
                                         self.section)).fetchone()
@@ -282,21 +357,26 @@ def work(url: str, read_part: ReadPart, scratch: Path, reader: Reader | None = N
         if not row:
             return False
         attempt = Attempt(db, *row)
-        try:
-            if attempt.phase == "pending_verification":
-                attempt.inputs(read_part, None)
-                db.execute("SELECT seal_job(%s,%s,%s)", attempt.key)
-            else:
-                assert reader and gateway
-                attempt.read(read_part, scratch, reader, gateway)
-        except psycopg.errors.InsufficientPrivilege:
-            pass  # Lost the lease or access. A stale delivery may not even stop a newer attempt.
-        except psycopg.errors.CheckViolation:
-            with suppress(psycopg.errors.InsufficientPrivilege):
-                attempt.fail({"reason": "record"})
-        except (reading.Refused, ValueError, FileExistsError, psycopg.errors.RaiseException) as error:
-            if isinstance(error, reading.Refused) and error.status == 503:
-                raise  # Transient storage error. Expiry makes this delivery eligible again.
-            with suppress(psycopg.errors.InsufficientPrivilege):
-                attempt.fail()
+        deliver(attempt, read_part, scratch, reader, gateway)
         return True
+
+
+def deliver(attempt: Attempt, read_part: ReadPart, scratch: Path, reader: Reader | None, gateway: Channel | None):
+    db = attempt.db
+    try:
+        if attempt.phase == "pending_verification":
+            attempt.inputs(read_part, None)
+            db.execute("SELECT seal_job(%s,%s,%s)", attempt.key)
+        else:
+            assert reader and gateway
+            attempt.read(read_part, scratch, reader, gateway)
+    except psycopg.errors.InsufficientPrivilege:
+        pass  # Lost the lease or access. A stale delivery may not even stop a newer attempt.
+    except psycopg.errors.CheckViolation:
+        with suppress(psycopg.errors.InsufficientPrivilege):
+            attempt.fail({"reason": "record"})
+    except (reading.Refused, ValueError, FileExistsError, psycopg.errors.RaiseException) as error:
+        if isinstance(error, reading.Refused) and error.status == 503:
+            raise  # Transient storage error. Expiry makes this delivery eligible again.
+        with suppress(psycopg.errors.InsufficientPrivilege):
+            attempt.fail()

@@ -344,7 +344,7 @@ def server(cloud: Cloud, port: int) -> ThreadingHTTPServer:
             self.end_headers()
             self.wfile.write(raw)
 
-        do_GET = do_POST = do_PUT = answer
+        do_GET = do_POST = do_PUT = do_DELETE = answer
 
         def log_message(self, format, *args):
             print(f"{time.strftime('%H:%M:%S')} fake cloud: {self.requestline}", flush=True)

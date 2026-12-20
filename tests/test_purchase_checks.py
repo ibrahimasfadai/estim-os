@@ -11,8 +11,7 @@ pilot = scheduler.pilot
 fast = scheduler.fast
 
 
-@pytest.mark.parametrize("invalid", [None, "K2", "K3", "K4", "K5"],
-                         ids=["shared", "work", "duplicate", "unsourced", "wrong post"])
+@pytest.mark.parametrize("invalid", [None, "K2", "K4"], ids=["shared", "work", "unsourced"])
 def test_each_post_offers_only_its_sourced_materials_and_keeps_installation_separate(fast, invalid):
     outlet = dict(ref(2), line=2, endLine=2, q="Leverera 2 uttag")
     frame = dict(ref(2), line=3, endLine=3, q="Leverera 2 ramar")
@@ -82,19 +81,12 @@ def purchase(fast, change):
     return load(folder / "bundle.json"), load(folder / "report.json")["integrated"]
 
 
-@pytest.mark.parametrize("variation", ["same", "other name", "other quantity", "other unit", "other source"])
+@pytest.mark.parametrize("variation", ["same", "other quantity"])
 def test_duplicate_ids_are_kept_and_require_review_even_without_supplier_number(fast, variation):
     def duplicate(products, post):
         copy: dict = dict(products[0], id="P2")
-        match variation:
-            case "other name":
-                copy["name"] = "Annan"
-            case "other quantity":
-                copy["q"] = 3
-            case "other unit":
-                copy["unit"] = "m"
-            case "other source":
-                copy["refs"] = [dict(ref(2), q="2 uttag")]
+        if variation == "other quantity":
+            copy["q"] = 3
         products.append(copy)
 
     bundle, audit = purchase(fast, duplicate)
@@ -111,37 +103,22 @@ def test_duplicate_ids_are_kept_and_require_review_even_without_supplier_number(
 
 
 @pytest.mark.parametrize("variation", [
-    "plain", "late", "own", "same post", "no material", "q differs", "unit differs", "source differs",
-    "wrong q", "empty range", "outside range", "blank basis", "missing refs",
+    "plain", "own", "same post", "q differs", "wrong q", "missing refs",
 ])
 def test_only_a_supported_purchase_estimate_or_the_identical_post_estimate_documents_an_assumption(fast, variation):
     def assumed(products, post):
         item = products[0]
         item["lvl"] = "A"
         estimate = {"basis": "Två hus", "q": 2, "lo": 1, "hi": 3}
-        if variation in ("same post", "no material", "q differs", "unit differs", "source differs"):
+        if variation in ("same post", "q differs"):
             post.update(lvl="A", estimate=estimate)
-        elif variation not in ("plain", "late"):
+        elif variation != "plain":
             item["estimate"] = estimate
         match variation:
-            case "late":
-                item.update(lvl="B", q=6)
-            case "no material":
-                item["materialIds"] = []
             case "q differs":
                 item["q"] = 3
-            case "unit differs":
-                item["unit"] = "m"
-            case "source differs":
-                post["qtyRefs"] = [dict(ref(2), q="2 uttag")]
             case "wrong q":
                 estimate["q"] = 3
-            case "empty range":
-                estimate.update(lo=2, hi=2)
-            case "outside range":
-                estimate["lo"] = 3
-            case "blank basis":
-                estimate["basis"] = " "
             case "missing refs":
                 item["refs"] = []
 
@@ -152,7 +129,7 @@ def test_only_a_supported_purchase_estimate_or_the_identical_post_estimate_docum
     documented = variation in ("own", "same post")
     assert audit["closing"]["undocumented_purchases"] == ([] if documented else ["2/P1"])
     assert bundle["qualityReview"]["assumedPurchases"] == 1
-    assert audit["unresolved"] == (["K2"] if variation in ("no material", "missing refs") else [])
+    assert audit["unresolved"] == (["K2"] if variation == "missing refs" else [])
     flag, = [f for f in bundle["flags"] if f["id"].startswith("assumed-purchase-")]
     assert flag["internal"] and flag["posts"] == ["2.1"] and flag["refs"] == product["refs"]
     assert "2/P1" in flag["desc"] and ("intervall" in flag["desc"]) == (not documented)

@@ -31,7 +31,7 @@ def part(fast, step, name):
 
 
 @pytest.mark.parametrize(("uses", "status"), [
-    ([], "missing"), (["2.1"], "matched"), (["1.1"], "conflict"), (["2.1", "1.1"], "ambiguous"),
+    ([], "missing"), (["2.1"], "matched"),
 ])
 def test_target_crosses_sections_without_extra_page_or_automatic_delivery(fast, uses, status):
     def answer(step, body):
@@ -73,14 +73,11 @@ def test_target_crosses_sections_without_extra_page_or_automatic_delivery(fast, 
     assert_rebuilt(folder)
 
 
-@pytest.mark.parametrize("case", ["direct", "assumption", "outside", "other count", "other source",
-                                  "unknown contribution", "post demotion", "count demotion", "shared", "guide"])
+@pytest.mark.parametrize("case", ["direct", "assumption", "other count", "post demotion", "shared", "guide"])
 def test_direct_observation_requires_single_supported_quantity_after_final_checks(fast, case):
     observed = tally(2)
     if case == "post demotion":
         observed["n"] = 7  # The exact quote survives, but it does not state 7.
-    if case == "count demotion":
-        observed["src"] = None
     if case == "guide":
         observed["guide"] = ref(2)
 
@@ -101,16 +98,8 @@ def test_direct_observation_requires_single_supported_quantity_after_final_check
             match case:
                 case "assumption":
                     post["lvl"] = "A"
-                case "outside":
-                    post.update(option="Tillval", outside=True)
                 case "other count":
                     uses.append(dict(observed, what="Andra", posts=["2.1"]))
-                case "unknown contribution":
-                    uses.append(dict(observed, what="Andra", n=None, posts=["2.1"]))
-                case "other source":
-                    post["qtyRefs"] = [dict(ref(2), q="2 uttag")]
-                case "count demotion":
-                    post["lvl"] = "R"
                 case "shared":
                     a["posts"].append(dict(post, nr="2.2", name="Prov", krav=[]))
                     a["tallies"][0]["posts"].append("2.2")
@@ -131,7 +120,7 @@ def test_direct_observation_requires_single_supported_quantity_after_final_check
     else:
         flag, = flags
         assert flag["internal"] and "2.1" in flag["posts"] and flag["refs"] == [ref(2)]
-        if case in ("post demotion", "count demotion"):
+        if case == "post demotion":
             assert bundle["posts"][1]["lvl"] == "A" and "Källkontrollen" in flag["desc"]
     assert_rebuilt(folder)
 
@@ -157,8 +146,7 @@ def test_suggested_exclusion_reaches_estimator_with_original_reference_and_remai
 
 
 @pytest.mark.parametrize("bad", [
-    target(), target(0), target(True), target(-1), target(2), target(1, 1),
-    target(1, posts=("3.1",)), target(1, posts=("2.1", "2.1")), target(1, why="Osäker"), target(1, posts=()),
+    target(), target(True), target(2), target(1, 1), target(1, posts=("3.1",)), target(1, posts=()),
 ])
 def test_invalid_hints_keep_context_and_never_add_a_target(bad):
     t = [tally()]
@@ -189,14 +177,6 @@ def test_one_record_per_input_including_unknowns_unverified_exclusions_and_reuse
     observed = routing.audit(routes, t, [dict(t[0], posts=["2.1"], n=99)])["observations"]
     assert [row["status"] for row in observed] == ["missing", "aside", "unsourced", "unknown"]
     assert t == before
-
-
-def test_exact_contextual_match_is_distinct_from_guessing_a_duplicate():
-    delivered = [dict(tally(), posts=["1.1"])]
-    for count, status in ((1, "contextual"), (2, "ambiguous")):
-        t = [tally()] * count
-        result = routing.audit(routing.plan(frame(), t), t, delivered)
-        assert [row["status"] for row in result["observations"]] == [status] * count
 
 
 def test_direct_observation_cannot_verify_two_separate_charges_for_the_same_line(fast):

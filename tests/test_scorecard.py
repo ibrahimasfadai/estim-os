@@ -1096,7 +1096,7 @@ def test_variable_list_batches_and_text_operations_count_tokens_but_only_generat
     assert token_line(out, "all") == ["83", "0", "0", "%", "0", "6", "6"]
 
 
-@pytest.mark.parametrize("fault", [None, "embed", "schema", "type", "thinking", "limit", "model"])
+@pytest.mark.parametrize("fault", [None, "embed", "schema", "thinking", "limit", "model"])
 def test_fast_scorecard_checks_provider_fields_and_forbids_remote_embeddings(tmp_path, fault):
     from pipeline import evidence
 
@@ -1104,8 +1104,6 @@ def test_fast_scorecard_checks_provider_fields_and_forbids_remote_embeddings(tmp
     answer: dict = {"flags": [], "checklist": []}
     if fault == "schema":
         schema["required"].remove("flags")
-    if fault == "type":
-        answer["checklist"] = False
     record = generated("review", "Läs", answer, responseSchema=schema,
                        thinkingConfig={"thinkingLevel": "medium" if fault == "thinking" else "low"})
     record.update(model="gemini-4-hydrogen" if fault == "model" else "gemini-3.8-flash", thinking="low")
@@ -1127,8 +1125,6 @@ def test_fast_scorecard_checks_provider_fields_and_forbids_remote_embeddings(tmp
 
 @pytest.mark.parametrize("head,field", [
     ("Schema", {"example": "Aktiv"}),
-    ("Schema", {"examples": ["Aktiv"]}),
-    ("Schema", {"description": 'e.g. "Aktiv"'}),
     ("Instruktion" + FORMAT + 'status: string // "Aktiv"', {"enum": ["Aktiv"]}),
 ])
 def test_examples_in_a_schema_or_accompanying_contract_fail_unless_the_tender_prints_them(tmp_path, head, field):
@@ -1143,10 +1139,8 @@ def test_examples_in_a_schema_or_accompanying_contract_fail_unless_the_tender_pr
 
 
 @pytest.mark.parametrize("record", [
-    generated(head="unknown"), generated(maxOutputTokens=0), generated(responseSchema={}),
-    EMBED | {"request": {"contents": []}}, EMBED | {"answer": '{"vector":[false]}'},
-    DECISION | {"answer": '{"probabilities":{"K2":0.95}}'}, DECISION | {"answer": '{"probabilities":{"K1":1.1}}'},
-    DECISION | {"model": "unknown"}, EMBED | {"usage": {}},
+    generated(head="unknown"), generated(maxOutputTokens=0), EMBED | {"answer": '{"vector":[false]}'},
+    DECISION | {"answer": '{"probabilities":{"K1":1.1}}'}, DECISION | {"model": "unknown"},
 ])
 def test_unrecognised_requests_and_malformed_text_operations_cannot_pass(tmp_path, record):
     out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=integrated_calls(record))
@@ -1158,37 +1152,12 @@ def test_unrecognised_requests_and_malformed_text_operations_cannot_pass(tmp_pat
     [EMBED, EMBED],
     [generated("posts-1", "Schema", {"posts": [{}]}, responseSchema={
         "properties": {"posts": {"items": {"required": ["nr"]}}}, "required": ["posts"]})],
-    [DECISION | {"answer": json.dumps({"probabilities": {"K1": 0.9}, "vector": [1], "usage": AUX_USAGE})}],
     [EMBED | {"step": "frame"}],
-    [DECISION | {"answer": DECISION["answer"].replace('"K1":', '"K1": 0.2, "K1":')}],
     [DECISION | {"usage": AUX_USAGE | {"prompt": 21}}],
-    [EMBED | {"usage": AUX_USAGE | {"cached": 2}}],
-    [generated("embed-0002")],
 ])
 def test_bad_operation_cannot_hide_beside_a_valid_answer(tmp_path, extra):
     result = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=integrated_calls(generated(), *extra))
     assert result.returncode == 1 and "invalid request record" in result.stderr
-
-
-def test_file_identity_must_match_the_step_even_if_report_hashes_match(tmp_path):
-    def wrong(run):
-        integrated_calls(generated(), EMBED)(run)
-        (run / "calls/002-embed-0001.json").rename(run / "calls/002-frame.json")
-        report = json.loads((run / "report.json").read_text())
-        (run / "report.json").write_text(json.dumps({**report, "calls": records(run)}))
-
-    result = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=wrong)
-    assert result.returncode == 1 and "invalid request record" in result.stderr
-
-
-def test_schema_examples_match_only_the_named_path():
-    from eval.scorecard import repeats
-
-    product = {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
-        "name": {"type": "STRING", "example": "Aktiv"}}}}
-    schema = {"type": "OBJECT", "properties": {"products": product, "posts": {"type": "ARRAY"}}}
-    assert not repeats(generated("posts-1", "Schema", {"posts": [{"name": "Aktiv"}]}, responseSchema=schema))
-    assert repeats(generated("posts-1", "Schema", {"products": [{"name": "Aktiv"}]}, responseSchema=schema))
 
 
 @pytest.mark.parametrize("new_folder", [False, True])

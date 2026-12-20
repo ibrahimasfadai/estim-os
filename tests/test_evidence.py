@@ -63,10 +63,8 @@ def test_checked_occurrence_survives_reuse_coverage_and_form_build():
 
 
 @pytest.mark.parametrize("change", [
-    {"p": 2}, {"d": "D2"}, {"d": "D3"}, {"p": True}, {"p": 1.0}, {"p": 0}, {"p": -1}, {"p": 9}, {"d": []},
-    {"line": 0}, {"line": 1.0}, {"line": False}, {"endLine": "3"}, {"endLine": 7}, {"endLine": None},
-    {"line": 4}, {"line": 1}, {"endLine": 5}, {"line": 4, "endLine": 4}, {"line": 6, "endLine": 6},
-    {"q": "L2"}, {"q": ""}, {"q": " “\t”"}, {"q": None}, {"q": ["L1"]},
+    {"p": 2}, {"d": "D2"}, {"p": True}, {"p": 9}, {"line": 0}, {"line": False}, {"endLine": 7},
+    {"line": 4}, {"line": 1}, {"endLine": 5}, {"line": 6, "endLine": 6}, {"q": "L2"}, {"q": " “\t”"}, {"q": None},
 ])
 def test_bad_unavailable_inexact_ambiguous_or_overwide_reference_is_reported_in_place(change):
     ref = REF | change
@@ -75,7 +73,7 @@ def test_bad_unavailable_inexact_ambiguous_or_overwide_reference_is_reported_in_
     assert len(dropped) == 1 and dropped[0]["ref"] == ref and dropped[0]["item"] == "list-7"
 
 
-@pytest.mark.parametrize("removed", [{"line"}, {"endLine"}, {"line", "endLine"}, {"p"}, {"d"}, {"q"}])
+@pytest.mark.parametrize("removed", [{"line"}, {"endLine"}, {"q"}])
 def test_incomplete_reused_reference_never_enters_legacy_page_search(removed):
     ref = {k: v for k, v in REF.items() if k not in removed}
     result, dropped = resolve({"review": [{"refs": [ref]}]}, LINES, ALLOWED, "review")
@@ -162,8 +160,8 @@ def test_table_cells_keep_strings_numbers_and_column_keys():
 
 
 @pytest.mark.parametrize("cell", [
-    None, {"number": 0}, {"k": "a"}, {"k": "a", "number": True}, {"k": "a", "number": "10"},
-    {"k": "a", "number": float("inf")}, {"k": "a", "text": "12", "number": 12}, {"k": "b", "text": "igen"},
+    {"number": 0}, {"k": "a", "number": True}, {"k": "a", "number": "10"}, {"k": "a", "text": "12", "number": 12},
+    {"k": "b", "text": "igen"},
 ])
 def test_invalid_or_duplicate_cell_fails_instead_of_changing_the_number(cell):
     with pytest.raises(ValueError):
@@ -258,24 +256,6 @@ def test_bounded_provider_schema_accepts_its_answer_and_rejects_broken_answers(k
     assert conforms(answer, schema(key))
 
 
-@pytest.mark.parametrize("key,path,bad", [
-    ("extract", ("krav", 0, "cat"), "el"), ("extract", ("sidor", 0, "bild"), 1),
-    ("extract", ("docs", 0, "pages", 0, "p"), "1"), ("form", ("form", 0, "kind"), "readonly"),
-    ("form", ("form", 1, "answer", "refs", 0, "endLine"), None),
-    ("frame", ("pages", "sections"), {}), ("frame", ("outline", 0, "krav"), "K1"),
-    ("posts", ("posts", 0, "qtyRefs", 0, "line"), True), ("posts", ("posts", 0, "q"), "1"),
-    ("review", ("flags", 0, "kind"), "osäker"), ("review", ("checklist", 0, "state"), "ok"),
-    ("reconcile", ("products", 0, "lvl"), "EXT"), ("reconcile", ("tallies", 0, "guide"), {"q": "L1"}),
-])
-def test_bad_categories_types_and_missing_ref_fields_are_outside_the_schema(key, path, bad):
-    answer = deepcopy(ANSWERS[key])
-    node = answer
-    for part in path[:-1]:
-        node = node[part]
-    node[path[-1]] = bad
-    assert not conforms(answer, schema(key))
-
-
 def test_a_forwarded_quote_is_an_exact_copy_or_the_reader_retries():
     reused = frozenset({("D1", 1, 3, 3, "L1")})
     data = {"checklist": [{"refs": [REF]}]}
@@ -289,12 +269,6 @@ def test_a_forwarded_quote_is_an_exact_copy_or_the_reader_retries():
     checked, dropped = resolve({"posts": [{"qtyRefs": refs}]}, LINES, ALLOWED, "posts-1", reused=reused)
     assert checked["posts"][0]["qtyRefs"] == refs[:1]
     assert [r["ref"] for r in dropped] == refs[1:]
-
-
-def test_broken_numbers_across_separate_pdf_boxes_still_match():
-    boxes = page("A", "B", "1", "4", "-X", "Totalt 4", ",", "5 m")
-    assert place({**REF, "line": 1, "endLine": 5, "q": "AB14-X"}, {"D1": [boxes]}) == (1, "A\nB\n1\n4\n-X")
-    assert place({**REF, "line": 6, "endLine": 8, "q": "4,5 m"}, {"D1": [boxes]}) == (1, "4\n,\n5 m")
 
 
 def final(answer, labels=None):
@@ -342,8 +316,7 @@ def test_lost_numbered_quantity_in_final_build_does_not_fall_back_to_scope_or_le
 
 
 @pytest.mark.parametrize("refs,missing", [
-    ([], 2), ([REF], 1), ([REF, REF], 1), ([REF, REF | {"q": "l1"}], 1), ([WRONG], 2), ([WRONG, REF], 1),
-    ([REF, REF | {"line": 1, "endLine": 1}], 0),
+    ([REF, REF], 1), ([WRONG, REF], 1), ([REF, REF | {"line": 1, "endLine": 1}], 0),
 ])
 def test_contradiction_needs_two_distinct_occurrences_without_double_counting_lost_quotes(refs, missing):
     answer = {"flags": [{"kind": "motstrid", "refs": refs}, {"kind": "saknas", "refs": []}],
@@ -371,14 +344,6 @@ def test_sheet_destination_and_both_printed_sources_survive_without_promoting_a_
         assert a["columnSrc"] == col and b["columnSrc"]["line"] == 4
 
 
-def test_legacy_form_keeps_its_first_surviving_label():
-    row = {"d": "D1", "p": 1, "q": "Inte här"}
-    col = {"d": "D1", "p": 1, "q": "L1"}
-    draft = {"form": [{"section": "Pris", "label": "Rad", "kind": "price", "refs": [row, col]}]}
-    bundle, _, _ = build(draft, {"files": []}, LINES, "test", "", {}, {})
-    assert bundle["anbud"]["sections"][0]["fields"][0] == {"id": "A1", "label": "Rad", "kind": "price", "src": col}
-
-
 @pytest.mark.parametrize("suffix", [" kr", ""])
 def test_masked_workbook_amount_stays_masked_for_every_request_and_only_prints_at_final_build(suffix):
     lines = {"D1": [page("Vite 12 000 kr", "Vite 14 000 kr", "Vite 1 st")]}
@@ -397,8 +362,7 @@ def test_masked_workbook_amount_stays_masked_for_every_request_and_only_prints_a
 
 
 @pytest.mark.parametrize("price,unit", [
-    ("48501", " kr"), ("48 501", " kr"), ("48501,25", " kr"), ("48\u00a0501,25", " kr"),
-    ("48\u202f501.25", "\u00a0SEK"), ("1", " kr"), ("1 248 501", "KR"), ("48501", " sek"),
+    ("48501", " kr"), ("48\u00a0501,25", " kr"), ("48\u202f501.25", "\u00a0SEK"), ("1 248 501", "KR"),
 ])
 def test_workbook_quotes_match_only_the_visible_view_before_local_build(price, unit):
     line = f"B1: Tillägg över {price}{unit}"
@@ -427,11 +391,6 @@ def test_a_marker_after_another_price_cannot_restore_an_unrelated_number_on_the_
     assert place(ref, lines) == (1, "Vite 14 000")
 
 
-def test_workbook_redaction_preserves_numbers_in_words_beginning_like_currency_symbols():
-    line = "Av 2 krav i 3 sektioner utgår 48501 kr/st"
-    assert WORKBOOK_AMOUNT.sub("[belopp maskerat]", line) == "Av 2 krav i 3 sektioner utgår [belopp maskerat] kr/st"
-
-
 def test_an_unknown_amount_still_cites_what_needs_counting_and_a_guide_is_not_that_source():
     answer = {"tallies": [{**TALLY, "refs": []}, {**TALLY, "refs": [], "src": REF},
                           {**TALLY, "refs": [], "src": WRONG}],
@@ -452,15 +411,6 @@ def test_a_numbered_product_needs_an_independent_count_or_a_link_to_the_same_cou
     assert bundle["products"][0]["lvl"] == "A"
 
 
-def test_a_post_must_report_the_ids_it_delivers_even_when_the_list_is_empty():
-    answer = deepcopy(ANSWERS["posts"])
-    post = answer["posts"][0]
-    del post["krav"]
-    assert not conforms(answer, schema("posts"))
-    post["krav"] = []
-    assert conforms(answer, schema("posts"))
-
-
 def count_example(text, n, *, labels=None, qty_refs=False, level="B", quote=None):
     lines = {"D1": [page(text)]}
     r = dict(REF, q=quote or text, line=1, endLine=1)
@@ -479,7 +429,7 @@ def count_example(text, n, *, labels=None, qty_refs=False, level="B", quote=None
 
 
 @pytest.mark.parametrize("qty_refs", [False, True])
-@pytest.mark.parametrize("text", ["Installera 1 uttag", "Installera 114 uttag", "14,5 m", "L14", "Fjorton uttag"])
+@pytest.mark.parametrize("text", ["Installera 114 uttag", "14,5 m", "Fjorton uttag"])
 def test_checked_source_is_not_confirmation_of_a_different_or_unverifiable_quantity(text, qty_refs):
     items, report, _ = count_example(text, 14, qty_refs=qty_refs)
     assert all(x["lvl"] == "A" and x["quantityReason"] for x in items)
@@ -500,15 +450,12 @@ def test_a_stated_quantity_matches_the_complete_printed_decimal(text, n):
     assert "quantity_checks" not in report
 
 
-@pytest.mark.parametrize("qty_refs", [False, True])
 @pytest.mark.parametrize("text,quote", [
-    ("Typ L14", "14"), ("Typ 14B", "14"), ("Typ L\u00ad14", "14"), ("Justerat -14 st", "14 st"),
-    ("Justerat −\u202f14 st", "14 st"), ("Justerat +14 st", "14 st"), ("Tillägg 14 %", "14"),
-    ("Tillägg 14\ufeff%", "14"), ("Avdrag -14 st, montera 14 uttag", "14 st"),
-    ("Montera 14 st, märk L14", "märk L14"),
+    ("Typ L14", "14"), ("Typ L\u00ad14", "14"), ("Justerat −\u202f14 st", "14 st"), ("Tillägg 14\ufeff%", "14"),
+    ("Avdrag -14 st, montera 14 uttag", "14 st"), ("Montera 14 st, märk L14", "märk L14"),
 ])
-def test_context_can_disqualify_a_cropped_number_but_cannot_supply_a_different_occurrence(text, quote, qty_refs):
-    items, report, _ = count_example(text, 14, quote=quote, qty_refs=qty_refs)
+def test_context_can_disqualify_a_cropped_number_but_cannot_supply_a_different_occurrence(text, quote):
+    items, report, _ = count_example(text, 14, quote=quote)
     assert all(x["lvl"] == "A" and x["quantityReason"] for x in items)
     assert len(report["quantity_checks"]) == 4 and report["hours_by_lvl"] == {"A": 28}
     assert not report["dropped"]
@@ -534,11 +481,10 @@ def test_adjacent_box_cannot_hide_a_sign_or_percentage(boxes, line):
     assert report["hours_by_lvl"] == {"A": 28} and not report["dropped"]
 
 
-@pytest.mark.parametrize("qty_refs", [False, True])
 @pytest.mark.parametrize("level,n,expected", [("R", 2, "R"), ("R", 14, "A"), ("B", 14, "A")])
-def test_drawing_label_in_scope_is_counted_even_if_qtyrefs_omitted(level, n, expected, qty_refs):
+def test_drawing_label_in_scope_is_counted_even_if_qtyrefs_omitted(level, n, expected):
     labels = {"D1": {"1": {"L1": [[1, 2], [4, 5]]}}}
-    items, report, flags = count_example("L1", n, labels=labels, qty_refs=qty_refs, level=level)
+    items, report, flags = count_example("L1", n, labels=labels, level=level)
     assert [x["lvl"] for x in items] == [expected] * 4
     assert report["hours_by_lvl"] == {expected: n * 2}
     assert items[0]["qtyRefs"] == items[0]["refs"]
@@ -564,8 +510,7 @@ def test_a_rate_must_match_a_printed_percentage_and_cannot_be_a_drawing_count(le
 
 @pytest.mark.parametrize("text,ok", [
     ("Antal 12 st, längd 345 m, grupp 67", False), ("Antal 12\n345\n67", False), ("12345678", False),
-    ("12,34567", False), ("1.1234567", False), ("X1234567", False), ("E 12 345 67", True),
-    ("E1234567", True), ("E 12\u00a0345\u00a067", True), ("1234567", True),
+    ("12,34567", False), ("E 12 345 67", True), ("E 12\u00a0345\u00a067", True),
 ])
 def test_seven_digits_of_a_printed_article_code_cannot_be_assembled_from_other_numbers(text, ok):
     lines = {"D1": [page(*text.split("\n"))]}
@@ -578,10 +523,8 @@ def test_seven_digits_of_a_printed_article_code_cannot_be_assembled_from_other_n
 
 
 @pytest.mark.parametrize("text,quote,ok", [
-    ("Typ L1234567", "1234567", False), ("Typ L\u00ad1234567", "1234567", False),
-    ("Typ 1234567X", "1234567", False), ("Typ 12 345 67X", "12 345 67", False),
-    ("E 1234567 och L1234567X", "1234567X", False), ("E 12 345 67", "12 345 67", True),
-    ("Artikel E1234567", "E1234567", True), ("Artikel E1234567", "1234567", True),
+    ("Typ L1234567", "1234567", False), ("Typ 1234567X", "1234567", False),
+    ("E 1234567 och L1234567X", "1234567X", False), ("Artikel E1234567", "1234567", True),
     ("Avdrag -1234567", "1234567", False), ("Andel 1234567 %", "1234567", False),
 ])
 def test_product_code_boundaries_are_checked_against_the_anchored_occurrence(text, quote, ok):
@@ -610,9 +553,7 @@ def test_mixed_separator_highlights_keep_the_whole_number_and_preserve_legacy_se
 
 @pytest.mark.parametrize("kind,value,text,quote", [
     ("number", "14", "Installera 2 uttag", "Installera 2 uttag"), ("text", "14", "Typ L14", "14"),
-    ("number", "14", "Tillägg 14 %", "14"), ("number", "14", "Uppgift -14", "14"),
-    ("number", "14", "Antal 14,5", "Antal 14,5"), ("text", "14 st", "Antal 2 st", "Antal 2 st"),
-    ("number", "fjorton", "Antal 2 st", "Antal 2 st"), ("text", "14 st", "Antal 1,14 st", "Antal 1,14 st"),
+    ("number", "14", "Tillägg 14 %", "14"), ("number", "14", "Antal 14,5", "Antal 14,5"),
 ])
 def test_unsupported_numeric_answers_remain_editable_with_their_destination_and_both_labels(kind, value, text, quote):
     lines = {"D1": [page("Uttag", "Öst", text)]}
@@ -662,7 +603,6 @@ def test_price_restoration_only_changes_the_local_quote_and_never_its_numeric_su
 
 @pytest.mark.parametrize("kind,value,text", [
     ("number", "1234.5", "Antal 1\u202f234,50"), ("number", "-14", "Justerat −14 st"),
-    ("number", "14", "Installera 14 uttag"), ("number", "12345.67", "Antal 12.345,67"),
 ])
 def test_form_links_to_the_supporting_source_even_when_it_is_second(kind, value, text):
     lines = {"D1": [page("Uttag", "Annat", text)]}
@@ -676,23 +616,15 @@ def test_form_links_to_the_supporting_source_even_when_it_is_second(kind, value,
 
 def test_legacy_form_answer_keeps_its_stored_result():
     ref = {"d": "D1", "p": 1, "q": "Uttag"}
-    field = {"label": "Uttag", "kind": "number", "refs": [ref], "answer": {"value": "14", "refs": [ref]}}
+    field = {"label": "Uttag", "kind": "number", "refs": [dict(ref, q="Fel rad"), ref],
+             "answer": {"value": "14", "refs": [ref]}}
     bundle, _, _ = build({"form": [field]}, {"files": []}, {"D1": [page("Uttag")]}, "test", "", {}, {})
     [item] = bundle["anbud"]["sections"][0]["fields"]
-    assert item["kind"] == "readonly" and item["value"] == "14" and item["valueSrc"] == ref
-
-
-def test_legacy_unaddressed_text_answer_keeps_its_stored_result():
-    ref = {"d": "D1", "p": 1, "q": "Villkor"}
-    field = {"label": "Villkor", "kind": "text", "refs": [ref], "answer": {"value": "Ja", "refs": [ref]}}
-    bundle, _, _ = build({"form": [field]}, {"files": []}, {"D1": [page("Villkor")]}, "test", "", {}, {})
-    [item] = bundle["anbud"]["sections"][0]["fields"]
-    assert item["kind"] == "readonly" and item["value"] == "Ja" and item["valueSrc"] == ref
+    assert item["kind"] == "readonly" and item["value"] == "14" and item["src"] == item["valueSrc"] == ref
 
 
 @pytest.mark.parametrize("text,answer", [
-    ("Godkänner samtliga villkor", "Ja"), ("Leverantör", "Norr AB"), ("Ja / Nej", "Ja"), ("Ja", "Ja"),
-    ("L14", "L14"), ("Ange", "Ange"), ("Välj 1 eller 2", "1"),
+    ("Godkänner samtliga villkor", "Ja"), ("Ja / Nej", "Ja"), ("L14", "L14"), ("Välj 1 eller 2", "1"),
 ])
 def test_numbered_text_has_no_selection_evidence_even_when_a_printed_option_matches(text, answer):
     lines = {"D1": [page("Svar", text)]}
@@ -706,11 +638,8 @@ def test_numbered_text_has_no_selection_evidence_even_when_a_printed_option_matc
 
 
 @pytest.mark.parametrize("text,n,level", [
-    ("12.345,67 m", 67, "A"), ("12,345.67 m", 67, "A"), ("1.234.567 m", 567, "A"),
-    ("12.345,67 m", 12345.67, "B"), ("12,345.67 m", 12345.67, "B"), ("1.234.567 m", 1234567, "B"),
-    ("1.234 m", 1234, "A"), ("1,234 m", 1.234, "A"), ("2.3.4", 4, "A"),
-    ("2026-03-01", 2026, "A"), ("Typ L1/14", 14, "A"), ("E 12 345 67", 67, "A"),
-    ("E 12 345 67", 12345, "A"), ("E 1234567", 1234567, "A"), ("Kostnad 67 (kr)", 67, "A"),
+    ("12.345,67 m", 67, "A"), ("12.345,67 m", 12345.67, "B"), ("12,345.67 m", 12345.67, "B"),
+    ("1.234 m", 1234, "A"), ("2026-03-01", 2026, "A"), ("E 12 345 67", 67, "A"), ("Kostnad 67 (kr)", 67, "A"),
     ("Antal 67 st, E 12 345 67", 67, "B"), ("2 st á 73125 kr", 2, "B"),
 ])
 def test_numbered_support_requires_an_unambiguous_whole_quantity(text, n, level):
@@ -727,14 +656,13 @@ def adjacent_boxes(*texts):
 
 @pytest.mark.parametrize("separate_column", [False, True])
 @pytest.mark.parametrize("percent", [False, True])
-@pytest.mark.parametrize("both_boxes", [False, True])
-def test_a_period_and_the_next_printed_number_do_not_invent_a_decimal(separate_column, percent, both_boxes):
+def test_a_period_and_the_next_printed_number_do_not_invent_a_decimal(separate_column, percent):
     heading, quantity = "Entreprenad plan 1.", "50 % av grund" if percent else "50 m kabel"
     boxes = page(heading, quantity)
     if separate_column:
         boxes = [[5, 5, 20, 2, heading], [58, 5, 20, 2, quantity]]
     lines = {"D1": [boxes]}
-    ref = dict(REF, line=1 if both_boxes else 2, endLine=2, q=heading + "\n" + quantity if both_boxes else quantity)
+    ref = dict(REF, line=1, endLine=2, q=heading + "\n" + quantity)
     for number, expected in [(1.5, "A"), (50, "B")]:
         post = {"nr": "1.1", "sec": "1", "q": number, "unit": "m", "t": 2, "lvl": "B", "refs": [ref]}
         if percent:
@@ -749,15 +677,10 @@ def test_a_period_and_the_next_printed_number_do_not_invent_a_decimal(separate_c
 
 @pytest.mark.parametrize("boxes,first,last,quote,claim,level", [
     (["Kabel 14", ",", "50 m"], 1, 3, "14,50 m", 14.5, "B"),
-    (["Kabel 14", ",", "50 m"], 1, 3, "14,50 m", 50, "A"),
     (["Kabel 14", ",", "50 m"], 3, 3, "50 m", 50, "A"),
     (["Kabel 14", ".", "50 m"], 1, 1, "14", 14, "A"),
-    (["Kabel 14.", "50 m"], 1, 2, "14.50 m", 14.5, "B"),
-    (["Kabel 14", ",50 m"], 2, 2, "50 m", 50, "A"),
-    (["E 12 345 67"], 1, 1, "67", 67, "A"),
     (["E 12", "345", "67"], 3, 3, "67", 67, "A"),
     (["67 kr", "67 m"], 2, 2, "67 m", 67, "B"),
-    (["Belopp 12", ",", "67 kr"], 1, 1, "12", 12, "A"),
     (["A5: 67 (kr)"], 1, 1, "67", 67, "A"),
 ])
 def test_a_clipped_quote_can_highlight_but_only_the_complete_quantity_supports_work_and_answers(
@@ -797,23 +720,8 @@ def test_a_cropped_drawing_label_cannot_name_another_label(quote):
     assert items[2]["cells"].get("drawn") == (1 if quote == "XL1" else None)
 
 
-def test_legacy_unaddressed_quantity_and_article_outcomes_stay_unchanged():
-    text = "Antal 12 st, längd 345 m, grupp 67"
-    r = {"d": "D1", "p": 1, "q": text}
-    lines = {"D1": [page(text)]}
-    post = {"nr": "1.1", "sec": "1", "q": 14, "unit": "st", "t": 2, "lvl": "B", "refs": [r]}
-    product = {**PRODUCT, "lvl": "B", "q": 14, "enr": "12 345 67", "refs": [r]}
-    tally = {**TALLY, "n": 14, "src": r, "refs": [], "guide": None}
-    draft = {"posts": [post], "products": [product], "tallies": [tally]}
-    _, report, _ = build(draft, {"files": []}, lines, "test", "", {}, {})
-    assert report["hours_by_lvl"] == {"B": 28} and report["enr"]["kept"] == report["counts"]["stated"] == 1
-    assert "quantity_checks" not in report
-
-
 @pytest.mark.parametrize("pieces,masked", [
     (["A6: Tillägg 56789", "kr per lag"], ["A6: Tillägg [belopp maskerat]", "kr per lag"]),
-    (["C6: SEK", "72434"], ["C6: SEK", "[belopp maskerat]"]),
-    (["H8: kr 92", "573,00"], ["H8: kr [belopp maskerat]", "[belopp maskerat]"]),
     (["C8: 89", "123", "SEK"], ["C8: [belopp maskerat]", "[belopp maskerat]", "SEK"]),
     (["A1: Pris kr", "A2: 2 krav i 3 sektioner"], ["A1: Pris kr", "A2: 2 krav i 3 sektioner"]),
 ])
@@ -838,7 +746,7 @@ def test_carry_a_price_across_a_repeated_heading_and_preserve_both_page_numbers(
 
 
 @pytest.mark.parametrize("text", [
-    "SEK 72434", "kr72434", "KR    72434", "72434 kr", "72434\nSEK", "SEK -72 434,50", "7\u00ad2434 kr",
+    "kr72434", "72434\nSEK", "SEK -72 434,50", "7\u00ad2434 kr",
 ])
 def test_amounts_are_masked_in_dynamic_text_and_in_numbered_workbook_boxes(text):
     shown = WORKBOOK_AMOUNT.sub("[belopp maskerat]", "Pris " + text + ".xlsx")

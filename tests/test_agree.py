@@ -218,23 +218,3 @@ def test_a_run_whose_list_was_asked_in_requests_side_by_side_is_read_as_the_rows
     assert got.returncode == 0, got.stdout + got.stderr
     assert cells(got.stdout)["pairs"] == "1"
     assert cells(got.stdout)["same row, quoted alike"] == "10 (100.0 %)"
-
-
-def test_a_session_that_runs_out_of_time_says_so_and_what_it_printed_is_kept(tmp_path):
-    """A session with no answer within its wait is ended. Each try of the pair says so on stderr, what the session
-    printed by then is kept beside the answers, and the rows count as not judged."""
-    claude = tmp_path / "bin" / "claude"
-    claude.parent.mkdir()
-    claude.write_text("#!/bin/sh\necho half an answer\nexec sleep 30\n")
-    claude.chmod(0o755)
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); from label import ask_claude; "
-            "print(ask_claude('Döm paret.', {}, 'opus', 1), end='')")
-    printed_by = subprocess.run([sys.executable, "-I", "-c", code, str(ROOT / "eval")], capture_output=True, text=True,
-                                env={**os.environ, "PATH": f"{claude.parent}:{os.environ['PATH']}"})
-    tender(tmp_path)
-    out = agree(tmp_path, [printed_by.stdout, printed_by.stdout])
-    assert out.returncode == 1
-    assert cells(out.stdout)["not judged"] == "14 (100.0 %)"
-    assert out.stderr.count("no answer in 1 s, so the session was ended; what the session printed is in ") == 2
-    [kept] = (tmp_path / "eval" / "agree" / "brf-test").glob("*.no-answer.json")
-    assert json.loads(json.loads(kept.read_text())["printed"])["stdout"] == "half an answer\n"

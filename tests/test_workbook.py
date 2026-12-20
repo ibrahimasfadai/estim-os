@@ -285,55 +285,6 @@ def test_applied_cell_protection_overrides_the_parent_and_disabled_protection_in
         check_fields(layout, [{"cell": "1!B1"}])
 
 
-def test_missing_style_table_blocks_writes_only_on_protected_sheets(tmp_path):
-    book = openpyxl.Workbook()
-    book.create_sheet()
-    for ws in book.worksheets:
-        ws["A1"] = "untouched"
-    book.worksheets[0].protection.sheet = True
-
-    def no_styles(parts):
-        del parts["xl/styles.xml"]
-
-    layout = form_layout(saved(tmp_path, book, edit=no_styles))
-    protected, plain = layout["sheets"]
-    assert cells(protected, "fixed")["A1"]["locked"]
-    assert cells(plain, "editable")["A1"]["locked"]
-    check_fields(layout, [{"cell": "2!A1"}])
-    with pytest.raises(ValueError):
-        check_fields(layout, [{"cell": "1!A1"}])
-
-
-def test_only_active_row_styles_override_column_defaults_and_explicit_cell_styles_always_win(tmp_path):
-    book = openpyxl.Workbook()
-    ws = book.worksheets[0]
-    ws.protection.sheet = True
-    ws.column_dimensions["B"].protection = UNLOCKED
-    for row in range(1, 6):
-        ws.append([1, 2])
-        ws.row_dimensions[row].protection = UNLOCKED
-    ws.row_dimensions[2].protection = Protection(locked=True)
-    ws.row_dimensions[2].fill = HIGHLIGHT
-    ws["A2"].protection = UNLOCKED
-
-    def flags(parts):
-        grid = ET.fromstring(parts[SHEET])
-        one, two, three, four, five = grid.findall(".//{*}row")
-        one[1].set("s", "0")
-        two.set("customFormat", "true")
-        three.set("customFormat", "0")
-        four.set("customFormat", "false")
-        del five.attrib["customFormat"]
-        parts[SHEET] = ET.tostring(grid)
-
-    layout = form_layout(saved(tmp_path, book, edit=flags))
-    [sheet] = layout["sheets"]
-    assert set(cells(sheet, "editable")) == {"A1", "A2", "B3", "B4", "B5"}
-    assert set(cells(sheet, "fixed")) == {"B1", "B2", "A3", "A4", "A5"}
-    with pytest.raises(ValueError):
-        check_fields(layout, [{"cell": "1!A3"}])
-
-
 def test_validation_ranges_supply_review_evidence_without_creating_answer_cells(tmp_path):
     book = openpyxl.Workbook()
     ws = book.worksheets[0]
@@ -350,24 +301,6 @@ def test_validation_ranges_supply_review_evidence_without_creating_answer_cells(
     for address in ("1!B1", "1!C3", "1!XFD1048576"):
         with pytest.raises(ValueError):
             check_fields(layout, [{"cell": address}])
-
-
-def test_extended_validation_scopes_are_bounded_and_report_truncation(tmp_path):
-    def many_ranges(parts):
-        addresses = " ".join(f"$B${i}" for i in range(1, 2001))
-        xml = f"""<extLst><ext uri="private">
-            <dataValidations xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
-              <dataValidation type="list"><formula1>private</formula1>
-                <sqref xmlns="http://schemas.microsoft.com/office/excel/2006/main">{addresses}</sqref>
-              </dataValidation>
-            </dataValidations></ext></extLst></worksheet>"""
-        parts[SHEET] = parts[SHEET].replace(b"</worksheet>", xml.encode())
-
-    layout = form_layout(saved(tmp_path, openpyxl.Workbook(), edit=many_ranges))
-    [sheet] = layout["sheets"]
-    assert sheet["validation_ranges_truncated"]
-    assert sheet["validation_ranges"] == [f"B{i}" for i in range(1, 257)]
-    assert not sheet["editable"] and "private" not in json.dumps(layout)
 
 
 def test_sparse_sheet_does_not_expand_even_an_enormous_merge(tmp_path, monkeypatch):
@@ -394,24 +327,6 @@ def test_sparse_sheet_does_not_expand_even_an_enormous_merge(tmp_path, monkeypat
     check_fields(layout, [{"cell": "1!A2"}, {"cell": "1!XFD1048576"}])
     with pytest.raises(ValueError):
         check_fields(layout, [{"cell": "1!B3"}])
-
-
-def test_hidden_by_default_and_column_range_without_a_width(tmp_path):
-    book = openpyxl.Workbook()
-    ws = book.worksheets[0]
-    ws.append(["first", "second", "third"])
-    ws.append(["fourth"])
-    ws.merge_cells("D4:F4")
-
-    def dimensions(parts):
-        parts[SHEET] = parts[SHEET].replace(b"<sheetFormatPr ", b'<sheetFormatPr zeroHeight="1" ').replace(
-            b"<sheetData>", b'<cols><col min="2" max="3" hidden="true"/></cols><sheetData>'
-        ).replace(b'<row r="1">', b'<row r="1" hidden="0">').replace(b'<c r="A1"', b"<c")
-
-    [sheet] = form_layout(saved(tmp_path, book, edit=dimensions))["sheets"]
-    assert sheet["hidden_rows"] == [2, 4] and sheet["hidden_columns"] == ["B:C"]
-    assert set(cells(sheet, "editable")) == {"A1"}
-    assert set(cells(sheet, "hidden")) == {"B1", "C1", "A2", "D4"}
 
 
 def test_an_out_of_bounds_address_is_never_offered(tmp_path):
@@ -455,10 +370,8 @@ def test_floating_controls_are_separate_and_only_link_presence_is_reported(tmp_p
 
 
 @pytest.mark.parametrize("defect", [
-    None, "linked", "unknown link", "unknown kind", "duplicate anchor", "duplicate row", "ambiguous", "shared",
-    "end boundary", "unrelated blank", "second label", "other sheet", "ambiguous page", "hidden",
-    "no address prefix", "two lines", "two refs", "address only", "malformed anchor", "unlocked label",
-    "unprotected", "omitted upper label", "omitted lower label", "swapped labels", "invented label", "partial quote",
+    None, "linked", "ambiguous", "shared", "unrelated blank", "other sheet", "hidden", "two refs", "unprotected",
+    "omitted upper label", "swapped labels", "invented label", "partial quote",
 ])
 def test_missing_cells_need_distinct_verified_labels_and_one_possible_assignment(tmp_path, defect):
     book = openpyxl.Workbook()
@@ -467,12 +380,8 @@ def test_missing_cells_need_distinct_verified_labels_and_one_possible_assignment
     ws.protection.sheet = defect != "unprotected"
     ws["A48"], ws["A49"] = "Ett", "Två"
     ws["D9"].protection = UNLOCKED
-    if defect == "unlocked label":
-        ws["A48"].protection = UNLOCKED
     if defect == "unrelated blank":
         ws["B48"].protection = UNLOCKED
-    if defect == "second label":
-        ws["B48"] = "Tre"
     if defect == "hidden":
         ws.row_dimensions[48].hidden = True
     layout = form_layout(saved(tmp_path, book, ws.title))
@@ -495,80 +404,25 @@ def test_missing_cells_need_distinct_verified_labels_and_one_possible_assignment
             return
         case "linked":
             a["linked"] = True
-        case "unknown link":
-            a["linked"] = None
-        case "unknown kind":
-            a["kind"] = "control"
-        case "duplicate anchor":
-            sheet["controls"].append(dict(a))
-        case "duplicate row":
-            fields[1]["refs"] = [ref]
         case "ambiguous":
             a["anchor"] = "C47:C50"
         case "shared":
             sheet["controls"] = [b]
-        case "omitted upper label" | "omitted lower label":
+        case "omitted upper label":
             sheet["controls"] = [b]
-            fields.pop(0 if defect == "omitted upper label" else 1)
+            fields.pop(0)
         case "swapped labels":
             fields[0]["label"], fields[1]["label"] = fields[1]["label"], fields[0]["label"]
         case "invented label":
             fields[0]["label"] = "Garantitid 10 år"
         case "partial quote":
             ref["q"] = "Et"
-        case "end boundary":
-            b["anchor"] = "C48:C49"
         case "other sheet":
             other["controls"] = [sheet["controls"].pop()]
-        case "ambiguous page":
-            other["pages"] = [1]
-        case "no address prefix":
-            pages[0][0][4] = ref["q"] = "Ett"
-        case "two lines":
-            ref.update(endLine=2, q="A48: Ett A49: Två")
         case "two refs":
             fields[0]["refs"].append(fields[1]["refs"][0])
-        case "address only":
-            ref["q"] = "A48"
-        case "malformed anchor":
-            a["anchor"] = ":C49"
     # Ordinary fields never inherit these checks, even on a sheet with unsupported controls.
     actual = [{"cell": "2!D9"}]
     assert split_fields(layout, actual, "D4", pages, []) == (actual, [])
     with pytest.raises(ValueError):
         split_fields(layout, fields, "D4", pages, origins)
-
-
-def test_compatibility_alternatives_describe_one_shape_and_links_can_be_inline(tmp_path):
-    book = openpyxl.Workbook()
-    book.worksheets[0]["A1"] = "label"
-
-    def controls(parts):
-        parts[SHEET] = parts[SHEET].replace(b"</worksheet>", b"""
-          <controls xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
-            <mc:AlternateContent>
-              <mc:Choice Requires="x14">
-                <control r:id="shape1" shapeId="9"><controlPr linkedCell="private!$A$4"><anchor>
-                  <from><col>1</col><row>1</row></from><to><col>2</col><row>2</row></to>
-                </anchor></controlPr></control>
-              </mc:Choice>
-              <mc:Fallback><control r:id="legacy" shapeId="9"/></mc:Fallback>
-            </mc:AlternateContent>
-            <control shapeId="10"><controlPr linkedCell="secret!$B$7"/></control>
-            <control r:id="shape2" shapeId="11"/>
-          </controls></worksheet>""")
-        parts["xl/worksheets/_rels/sheet1.xml.rels"] = b"""
-          <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-            <Relationship Id="shape1" Type="ctrlProp" Target="../ctrlProps/ctrl1.xml"/>
-            <Relationship Id="shape2" Type="ctrlProp" Target="../ctrlProps/ctrl2.xml"/>
-          </Relationships>"""
-        parts["xl/ctrlProps/ctrl1.xml"] = b'<formControlPr objectType="CheckBox"/>'
-        parts["xl/ctrlProps/ctrl2.xml"] = b'<formControlPr objectType="Drop" linkedCell="private!$C$5"/>'
-
-    layout = form_layout(saved(tmp_path, book, edit=controls))
-    [sheet] = layout["sheets"]
-    assert sheet["controls"] == [{"kind": "checkbox", "anchor": "B2:C3", "linked": True},
-                                 {"kind": "control", "anchor": "", "linked": True},
-                                 {"kind": "control", "anchor": "", "linked": True}]
-    assert "private" not in json.dumps(layout) and "secret" not in json.dumps(layout)

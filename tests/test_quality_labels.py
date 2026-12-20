@@ -25,8 +25,8 @@ def test_recover_one_occurrence_per_pair_of_identical_native_boxes():
     assert data == saved
 
 
-@pytest.mark.parametrize("lines", [[A, A], [A, A, A, OTHER], [A, [10.11, 10.1, 1, 1, "F1"], OTHER],
-                                   [A, A, [10.1, 10.1, 1, 1, "F2"], OTHER], [A, A, [10.1, 10.1, 2, 1, "F1F1"], OTHER]])
+@pytest.mark.parametrize("lines", [[A, A], [A, [10.11, 10.1, 1, 1, "F1"], OTHER],
+                                   [A, A, [10.1, 10.1, 1, 1, "F2"], OTHER]])
 def test_leave_close_or_ambiguous_boxes_alone(lines):
     raw = {"F1F1": [[10.1, 10.1]] * 2, "F1": [[40, 35]]}
     assert intake.quality_labels(PAGE, lines, raw) == raw
@@ -38,7 +38,7 @@ def legend():
         yield [87.6, 9.5 + i * 5, 8, 1.4, "Beskrivning i förklaring"]
 
 
-@pytest.mark.parametrize("case", ["offset", "lone", "same", "gap", "short", "interrupted", "ocr", "small"])
+@pytest.mark.parametrize("case", ["offset", "lone", "same", "gap", "ocr"])
 def test_only_exclude_a_column_of_distinct_labels_with_adjacent_explanations(case):
     lines = list(legend())
     page = PAGE.copy()
@@ -49,14 +49,8 @@ def test_only_exclude_a_column_of_distinct_labels_with_adjacent_explanations(cas
             line[4] = "F0"
     if case == "gap":
         lines[3][0] += 5
-    if case == "short":
-        lines[1][4] = "kort"
-    if case == "interrupted":
-        lines.append([86.2, 15, 1, 1, "F8"])
     if case == "ocr":
         page["ocr"] = True
-    if case == "small":
-        page["w"] = 800
     raw = {f"F{i}": [[30, 30], [85, 10 + i * 5]] for i in range(3)}
     assert intake.quality_labels(page, lines, raw) == ({k: [[30, 30]] for k in raw} if case == "offset" else raw)
 

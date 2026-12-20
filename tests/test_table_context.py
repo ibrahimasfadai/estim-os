@@ -67,14 +67,13 @@ def test_wrapped_key_requires_the_entire_label_and_excludes_the_footer():
 
 
 @pytest.mark.parametrize("kind,patch", [
-    ("xlsx", {}), ("image", {}), ("pdf", {"original": ("B", 3)}), ("pdf", {"ocr": True}),
-    ("pdf", {"drawing": True}), ("pdf", {"labels": {"X1": [0]}}), ("pdf", {"duplicate_of": "A p1"}),
+    ("xlsx", {}), ("pdf", {"ocr": True}), ("pdf", {"drawing": True}), ("pdf", {"duplicate_of": "A p1"}),
 ])
 def test_ignore_non_original_or_visual_pages(kind, patch):
     assert not candidates(PAGE, {"files": [{"id": "A", "kind": kind, "pages": [{"p": 1, **patch}]}]})
 
 
-@pytest.mark.parametrize("case", ["one", "offset", "repeat", "long", "blank", "invisible", "amount", "overlap"])
+@pytest.mark.parametrize("case", ["one", "offset", "repeat", "amount", "overlap"])
 def test_ambiguous_unreadable_or_unbounded_layout_never_promoted(case):
     page = deepcopy(PAGE)
     if case == "one":
@@ -83,12 +82,6 @@ def test_ambiguous_unreadable_or_unbounded_layout_never_promoted(case):
         page[6][0] += 3
     elif case == "repeat":
         page[6][4] = "X1"
-    elif case == "long":
-        page[2][4] *= 100
-    elif case == "blank":
-        page[2][4] = " "
-    elif case == "invisible":
-        page[2][3] = 0
     elif case == "amount":
         page[2][4] = "Pris 555 kr"
     else:

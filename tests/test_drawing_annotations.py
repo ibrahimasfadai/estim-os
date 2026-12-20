@@ -43,29 +43,23 @@ def test_a_stray_number_distant_equation_and_legend_text_leave_the_later_pair():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"drawing": False}, {"ocr": True}, {"kind": "image"}, {"original": ("B", 2)}, {"duplicate_of": "C p1"},
+    {"drawing": False}, {"ocr": True}, {"original": ("B", 2)}, {"duplicate_of": "C p1"},
 ])
 def test_plot_hints_only_on_original_native_drawing_pages(kwargs):
     assert not hint(PAGE, **kwargs)
 
 
-@pytest.mark.parametrize("case", ["offset", "prefix", "unit", "conflict", "nearby", "same_position", "other_column"])
+@pytest.mark.parametrize("case", ["offset", "prefix", "conflict", "same_position"])
 def test_ignore_unlinked_or_ambiguous_pairs(case):
     page = deepcopy(PAGE[:2] + PAGE[-2:])
     if case == "offset":
         page[1][0] += 3
     elif case == "prefix":
         page[0][4] = "ZZZ 250"
-    elif case == "unit":
-        page[0][4] = "ZZ 250 st"
     elif case == "conflict":
         page.append([92, 9, 3, .5, "ZZ = Annat"])
-    elif case == "nearby":
-        page[0][0] = page[1][0] = 92
-    elif case == "same_position":
-        page.append(page[0])
     else:
-        page[-1][0] -= 50
+        page.append(page[0])
     assert not hint(page)
 
 

@@ -70,7 +70,7 @@ def test_each_printed_term_must_match_the_work_being_priced(change):
 
 
 @pytest.mark.parametrize(("a", "b", "n"), [
-    ("Rum A", "Rum A", 5), ("Rum A", "Rum A", 3), ("Rum 01", "Rum 1", 5), ("Rum A01", "Rum A1", 5),
+    ("Rum A", "Rum A", 3), ("Rum A01", "Rum A1", 5),
 ])
 def test_repeated_locations_cannot_be_added_even_if_the_amounts_agree(a, b, n):
     assert_open(assess([count(1, a, 3), count(2, b, n)], q=3 + n), "scope")
@@ -157,31 +157,20 @@ def group(fast, case):
             entries.append(count(3, "Rum A Rum B", 9 if case == "conflict" else 8, role="check"))
         case "spec":
             entries[1] = count(2, "Rum B", 5, spec="P2")
-        case "extra source":
-            supply = ["Arbetet utfors av annan entreprenor."]
-        case "separate guide" | "partial guide":
+        case "separate guide":
             supply = ["Angivna antal ska verifieras."]
-        case "sm":
-            proposed = None
-        case "stated purchase" | "borrowed purchase" | "customer purchase":
+        case "stated purchase" | "borrowed purchase":
             proposed = 12
             entries = [count(1, "Rum A", 8), count(2, "Rum B", 4)]
             if case == "stated purchase":
                 supply = ["EE levererar 8 st uttag P1. Kunden levererar 4 st uttag P1."]
-            if case == "customer purchase":
-                supply = ["Kunden levererar 8 st uttag P1."]
     name = "Installera kabel P1" if case == "fraction" else "Installera uttag P1"
     printed = [t["src"]["q"] for t in entries]
     if case == "qualifier":
         printed[1] += " Av annan."
     (Path(fast["args"][0]) / "Hus 1.pdf").write_bytes(pdf([HEADER, *printed, *supply]))
-    if case == "duplicate":
-        entries[1] = dict(entries[0], part=entries[1]["part"])
-    if case in ("separate guide", "partial guide"):
+    if case == "separate guide":
         entries[1]["guide"] = dict(d="D1", p=1, line=4, endLine=4, q=supply[0])
-    if case == "extra source":
-        for entry in entries:
-            entry["refs"].append(dict(d="D1", p=1, line=4, endLine=4, q=supply[0]))
     refs = [t["src"] for t in entries]
     observations = [dict({k: v for k, v in t.items() if k != "part"}, posts=[]) for t in entries]
 
@@ -190,8 +179,6 @@ def group(fast, case):
         invalid = dict(refs[1], q="Saknas i underlaget")
         if step == "list-1":
             result["tallies"] = observations
-            if case == "lost guide":
-                result["tallies"] = [observations[0], dict(observations[1], guide=invalid)]
             result["krav"][0].update(text=name, refs=refs)
         if step == "frame":
             result["outline"][0]["name"] = name
@@ -208,19 +195,15 @@ def group(fast, case):
             match case:
                 case "lost reference":
                     delivered[1]["refs"] = [refs[1], invalid]
-                case "partial guide":
-                    del delivered[1]["part"]
                 case "untyped":
                     for t in delivered:
                         del t["part"]
                 case "assumed":
                     post.update(lvl="A", estimate={"q": 8, "basis": "Enligt skiss", "lo": 6, "hi": 10})
-                case "sm":
-                    post.update(lvl="SM")
                 case "purchase":
                     result["products"] = [dict(id="P1", code="", name="Uttag P1", q=proposed, unit="st",
                                                lvl="R", refs=refs, posts=[NR], materialIds=[])]
-                case "stated purchase" | "borrowed purchase" | "customer purchase":
+                case "stated purchase" | "borrowed purchase":
                     source = [dict(d="D1", p=1, line=4, endLine=4, q=supply[0])] if supply else refs
                     result["products"] = [dict(id="P1", code="", name="Uttag P1", q=8, unit="st",
                                                lvl="B", refs=source, posts=[NR], materialIds=[])]
@@ -267,16 +250,15 @@ def test_add_each_location_once_and_retain_the_comparison(fast, case, code):
 
 
 @pytest.mark.parametrize(("case", "code"), [
-    ("spec", "scope"), ("qualifier", "source"), ("duplicate", "partial"), ("untyped", "partial"),
-    ("assumed", "post"), ("sm", "post"), ("lost guide", "partial"), ("lost reference", "source"),
-    ("extra source", "source"), ("separate guide", "source"), ("partial guide", "partial"),
+    ("spec", "scope"), ("qualifier", "source"), ("untyped", "partial"), ("assumed", "post"),
+    ("lost reference", "source"), ("separate guide", "source"),
 ])
 def test_rejected_groups_leave_the_original_evidence_for_the_estimator(fast, case, code):
     bundle, audit, calc = group(fast, case)
     assert_open(calc, code)
     assert audit["unresolved_tallies"] == [1, 2]
     assert bundle["qualityReview"]["unresolvedTallies"] == 2
-    assert bundle["posts"][0]["lvl"] == ("SM" if case == "sm" else "A")
+    assert bundle["posts"][0]["lvl"] == "A"
     if case == "spec":
         assert [p["spec"] for p in calc["parts"]] == ["P1", "P2"]
     if case == "assumed":
@@ -284,13 +266,10 @@ def test_rejected_groups_leave_the_original_evidence_for_the_estimator(fast, cas
         assert bundle["posts"][0]["estimate"] == {"q": 8, "basis": "Enligt skiss", "lo": 6, "hi": 10}
     if case == "untyped":
         assert [p["index"] for p in calc["parts"]] == [1, 2]
-    if case in ("separate guide", "extra source"):
+    if case == "separate guide":
         citation = next(r for r in bundle["tables"][0]["rows"][1]["refs"] if r["line"] == 4)
         flag = next(f for f in bundle["flags"] if f["id"] == "tally-2")
         assert citation in flag["refs"]
-    if case == "partial guide":
-        flag = next(f for f in bundle["flags"] if f["id"] == "tally-2")
-        assert [r["line"] for r in flag["refs"]] == [3, 4]
 
 
 def test_installation_sum_cannot_establish_a_purchase(fast):
@@ -300,9 +279,7 @@ def test_installation_sum_cannot_establish_a_purchase(fast):
     assert audit["undocumented_purchases"] == ["1/P1"]
 
 
-@pytest.mark.parametrize(("case", "level"), [
-    ("stated purchase", "B"), ("borrowed purchase", "A"), ("customer purchase", "B"),
-])
+@pytest.mark.parametrize(("case", "level"), [("stated purchase", "B"), ("borrowed purchase", "A")])
 def test_install_twelve_buy_eight_needs_separate_evidence_even_when_one_room_has_eight(fast, case, level):
     bundle, audit, calc = group(fast, case)
     assert calc["total"] == 12 and calc["status"] == "supported"

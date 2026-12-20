@@ -10,6 +10,7 @@ variable "release" {
       proxy    = string
     })
     versions       = map(number)
+    public_app     = optional(bool, false)
     pause_wake     = optional(bool, false)
     uptime_channel = optional(string)
   })
@@ -34,8 +35,9 @@ variable "release" {
 }
 
 locals {
-  enabled  = var.release != null && !local.production
-  registry = "${local.region}-docker.pkg.dev"
+  enabled    = var.release != null && !local.production
+  public_app = local.enabled ? var.release.public_app : false
+  registry   = "${local.region}-docker.pkg.dev"
   images = local.enabled ? {
     for name, digest in var.release.digests :
     name => "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/${name}@${digest}"
@@ -79,8 +81,9 @@ resource "google_cloud_run_v2_service" "service" {
   name     = each.value.name
   location = local.region
 
-  ingress              = "INGRESS_TRAFFIC_INTERNAL_ONLY"
-  invoker_iam_disabled = false
+  # A browser reaches Estim's own login without a Cloud Run identity token.
+  ingress              = each.key == "app" && local.public_app ? "INGRESS_TRAFFIC_ALL" : "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  invoker_iam_disabled = each.key == "app" && local.public_app
   custom_audiences     = each.key == "app" ? [] : ["https://${each.value.name}-${data.google_project.current.number}.${local.region}.run.app"]
   deletion_protection  = true
   template {
@@ -173,6 +176,17 @@ resource "google_cloud_run_v2_service" "service" {
     google_secret_manager_secret_iam_member.runtime, google_project_iam_member.app,
     google_project_iam_member.sql, google_sql_database.app
   ]
+}
+
+output "development_login_url" {
+  value = local.public_app ? "${local.services.app.env.PUBLIC_ORIGIN}/logga-in" : null
+  # The primary URI can be an alias. Estim accepts only the configured Host and Origin.
+  precondition {
+    condition = local.public_app ? contains(
+      google_cloud_run_v2_service.service["app"].urls, local.services.app.env.PUBLIC_ORIGIN
+    ) : true
+    error_message = "Cloud Run must serve the configured HTTPS origin before sharing the development login URL."
+  }
 }
 
 resource "google_cloud_run_v2_service_iam_member" "invoke" {

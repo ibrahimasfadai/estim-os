@@ -65,6 +65,31 @@ An outage that keeps the reader running all month can add about $108 in compute 
 Exclude model usage, transfer, taxes, extra backups, telemetry, pilot overlap and public ingress
 from this estimate. Verify actual usage and pricing before enabling a release.
 
+## Browser login in development
+
+The [development release](reader.md#development-release) is private by default. It still needs pinned
+images and secret versions, a prepared database and the password policy below. Complete the private
+access checks first. To allow desktop login, set `public_app = true` inside the development `release`.
+Review the plan for external ingress and a disabled Cloud Run invoker IAM check on `estim-dev`
+alone. Anyone can then reach that service over HTTPS. Parts, gateway and wake keep internal ingress
+and IAM checks. Bucket grants and model limits stay unchanged. Production rejects the release.
+
+Use the `development_login_url` output, `https://estim-dev-<project-number>.europe-north1.run.app/logga-in`.
+Cloud Run must allow its native URL and the project policy must permit this ingress and invoker setting.
+Terraform checks `PUBLIC_ORIGIN` against Cloud Run's reported URLs. Estim checks the exact `Host`
+on every request and the HTTPS `Origin` on writes, so avoid aliases. No custom DNS or proxy is required.
+
+The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
+Provision the account manually in the development Identity Platform project, verify the email and
+[arrange firm membership and tender assignment](../../api/README.md#invite-a-colleague). Before inviting
+estimators, test the exact URL from a desktop with a test account. Check secure cookies, logout, denial
+of anonymous file requests and login throttling from separate networks. The app trusts forwarded
+addresses only from loopback, so check that users do not share one proxy limit.
+
+**To roll back**, set `public_app = false` on the same release. The URL check can fail after the service
+changes, so roll back on a mismatch. Verify internal ingress, restored invoker checks and denial from
+an external browser. Closing ingress leaves existing sessions intact.
+
 ## Before live use
 
 1. Use [one state](infra/main.tf) and one deployment identity per new project. Give neither principal access to the

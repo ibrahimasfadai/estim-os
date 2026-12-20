@@ -80,6 +80,7 @@ run "no_early_release" {
   variables { release = null }
   assert {
     condition = (
+      output.development_login_url == null &&
       length(google_cloud_run_v2_service.service) == 0 &&
       length(google_compute_instance.reader) == 0 &&
       length(google_cloud_run_v2_service_iam_member.invoke) == 0 &&
@@ -105,6 +106,18 @@ run "no_early_release" {
 run "reject_production_release" {
   command = plan
   variables { environment = "production" }
+  expect_failures = [var.release]
+}
+
+run "reject_production_browser_entry" {
+  command = plan
+  variables {
+    environment = "production"
+    release = merge(var.release, {
+      public_app = true
+      versions   = { for k, v in var.release.versions : k => v if k != "wake-database-url" }
+    })
+  }
   expect_failures = [var.release]
 }
 
@@ -144,7 +157,7 @@ run "development" {
   }
   assert {
     condition = (
-      length(google_cloud_run_v2_service.service) == 4 &&
+      output.development_login_url == null && length(google_cloud_run_v2_service.service) == 4 &&
       alltrue([for k, s in google_cloud_run_v2_service.service :
         s.project == "example-develop" && !s.invoker_iam_disabled && s.ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY" &&
         s.template[0].service_account == "${k}@example.invalid" &&
@@ -241,6 +254,67 @@ run "development" {
     )
     error_message = "The VM needs pinned inputs, a private socket, no public IP and invocation access only to its two peers."
   }
+}
+
+run "development_browser_entry" {
+  command = plan
+  variables { release = merge(var.release, { public_app = true }) }
+  override_resource {
+    target          = google_cloud_run_v2_service.service["app"]
+    override_during = plan
+    values = {
+      uri  = "https://estim-dev-alias.run.app"
+      urls = ["https://estim-dev-alias.run.app", "https://estim-dev-123456789012.europe-north1.run.app"]
+    }
+  }
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.service) == 4 &&
+      google_cloud_run_v2_service.service["app"].ingress == "INGRESS_TRAFFIC_ALL" &&
+      google_cloud_run_v2_service.service["app"].invoker_iam_disabled &&
+      alltrue([for k, s in google_cloud_run_v2_service.service :
+        s.ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY" && !s.invoker_iam_disabled if k != "app"
+      ])
+    )
+    error_message = "Only the opted-in development app may accept browser requests without a Cloud Run identity token."
+  }
+  assert {
+    condition = (
+      output.development_login_url == "https://estim-dev-123456789012.europe-north1.run.app/logga-in" &&
+      { for e in google_cloud_run_v2_service.service["app"].template[0].containers[0].env :
+        e.name => e.value if length(e.value_source) == 0
+        } == {
+        GOOGLE_CLOUD_PROJECT = "example-develop"
+        PUBLIC_ORIGIN        = "https://estim-dev-123456789012.europe-north1.run.app"
+      } &&
+      google_identity_platform_config.login.project == "example-develop" &&
+      one(google_identity_platform_config.login.authorized_domains) == "estim-dev-123456789012.europe-north1.run.app" &&
+      google_identity_platform_config.login.sign_in[0].email[0].enabled &&
+      google_identity_platform_config.login.sign_in[0].email[0].password_required &&
+      google_identity_platform_config.login.client[0].permissions[0].disabled_user_signup
+    )
+    error_message = "Use one HTTPS origin for Estim and manually provisioned development accounts."
+  }
+  assert {
+    condition = (
+      alltrue([for bucket in google_storage_bucket.files :
+        bucket.public_access_prevention == "enforced" && bucket.uniform_bucket_level_access
+      ]) &&
+      !contains(keys(google_project_service.api), "aiplatform")
+    )
+    error_message = "Browser access must leave all buckets private and model access closed."
+  }
+}
+
+run "reject_unserved_browser_origin" {
+  command = plan
+  variables { release = merge(var.release, { public_app = true }) }
+  override_resource {
+    target          = google_cloud_run_v2_service.service["app"]
+    override_during = plan
+    values          = { urls = ["https://estim-dev-alias.run.app"] }
+  }
+  expect_failures = [output.development_login_url]
 }
 
 run "on_demand" {
@@ -418,6 +492,7 @@ run "production" {
   }
   assert {
     condition = (
+      output.development_login_url == null &&
       google_sql_database_instance.postgres.project == "example-production" &&
       google_sql_database_instance.postgres.settings[0].availability_type == "REGIONAL" &&
       google_sql_database_instance.postgres.settings[0].backup_configuration[0].point_in_time_recovery_enabled &&

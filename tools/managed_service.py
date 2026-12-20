@@ -26,6 +26,7 @@ from api.reading import Refused
 
 METADATA = "http://metadata.google.internal"
 IDLE = 3
+IDLE_EXIT = 42  # Reserved for the host wrapper, never a delivery status.
 
 
 def local_only(event, args):
@@ -135,12 +136,27 @@ def consume(url, local):
         return 0
 
 
+def needed(url):
+    # A skipped lock or a lease held by a previous process can also produce an empty claim.
+    with private.database(url, "estim_consumer") as db:
+        row = db.execute("SELECT session_user, estim.reader_needed()").fetchone()
+        if not row or row[0] != "reader":
+            raise SystemExit("on-demand reader login required")
+        return row[1] is not False
+
+
 def supervise(url, local, once):
     # One fresh address space per phase. The supervisor owns cleanup even after a timeout or crash.
     if endpoint("PARTS", local).token == endpoint("AI_GATEWAY", local).token:
         raise SystemExit("private services require distinct tokens")
-    with private.database(url, "estim_consumer"):
-        pass
+    on_demand = (not once and not local and os.getenv("ESTIM_ON_DEMAND") == "1"
+                 and os.getenv("ENVIRONMENT") == "development")
+    if on_demand:
+        needed(url)  # Check the login and observer before claiming work.
+    else:
+        with private.database(url, "estim_consumer"):
+            pass
+    idle_since = None
     keys = ("ESTIM_SERVICES", "DATABASE_URL", "GOOGLE_CLOUD_PROJECT", "PROJECT_NUMBER", "ENVIRONMENT",
             "PARTS_TOKEN", "AI_GATEWAY_TOKEN", "MANAGED_LIMIT_USD", "PARTS_URL", "AI_GATEWAY_URL", "LOCAL_CLOUD")
     env = {k: os.environ[k] for k in keys if k in os.environ}
@@ -164,6 +180,14 @@ def supervise(url, local, once):
             time.sleep(5)
         if once:
             return
+        if on_demand:
+            if code != IDLE or needed(url):
+                idle_since = None
+            elif idle_since is None:
+                idle_since = time.monotonic()
+            elif time.monotonic() - idle_since >= 120:
+                print("estim-consumer-idle", flush=True)
+                raise SystemExit(IDLE_EXIT)
         if code == IDLE:
             time.sleep(2)
 

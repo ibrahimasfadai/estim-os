@@ -57,10 +57,10 @@ data "google_project" "current" {
 }
 
 resource "google_project_service" "api" {
-  for_each = toset([
+  for_each = toset(concat([
     "artifactregistry", "compute", "dns", "firestore", "iam", "identitytoolkit", "run",
     "secretmanager", "servicenetworking", "sqladmin", "storage"
-  ])
+  ], local.enabled ? ["cloudscheduler", "monitoring"] : []))
   project            = local.project
   service            = "${each.key}.googleapis.com"
   disable_on_destroy = false
@@ -92,7 +92,7 @@ resource "google_identity_platform_config" "login" {
 }
 
 locals {
-  settings = {
+  settings = merge({
     app   = { DATABASE_URL = "database-url", IDENTITY_API_KEY = "identity-api-key" }
     parts = { DATABASE_URL = "parts-database-url", PARTS_TOKEN = "parts-token" }
     gateway = {
@@ -106,7 +106,7 @@ locals {
       PARTS_TOKEN      = "parts-token"
       AI_GATEWAY_TOKEN = "gateway-token"
     }
-  }
+  }, local.production ? {} : { wake = { DATABASE_URL = "wake-database-url" } })
   secret_ids = toset(flatten([for settings in local.settings : values(settings)]))
 }
 

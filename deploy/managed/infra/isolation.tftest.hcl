@@ -28,6 +28,21 @@ mock_provider "google" {
     override_during = plan
     values          = { email = "reader@example.invalid", member = "serviceAccount:reader@example.invalid" }
   }
+  override_resource {
+    target          = google_service_account.runtime["wake"]
+    override_during = plan
+    values          = { email = "wake@example.invalid", member = "serviceAccount:wake@example.invalid" }
+  }
+  override_resource {
+    target          = google_service_account.scheduler[0]
+    override_during = plan
+    values          = { email = "scheduler@example.invalid", member = "serviceAccount:scheduler@example.invalid" }
+  }
+  override_resource {
+    target          = google_project_iam_custom_role.wake[0]
+    override_during = plan
+    values          = { name = "projects/example-develop/roles/estimWakeReader" }
+  }
 }
 
 variables {
@@ -47,6 +62,7 @@ variables {
       parts-database-url    = 7
       gateway-database-url  = 8
       consumer-database-url = 9
+      wake-database-url     = 10
     }
   }
 }
@@ -67,6 +83,14 @@ run "no_early_release" {
       length(google_cloud_run_v2_service.service) == 0 &&
       length(google_compute_instance.reader) == 0 &&
       length(google_cloud_run_v2_service_iam_member.invoke) == 0 &&
+      length(google_cloud_run_v2_service_iam_member.wake) == 0 &&
+      length(google_cloud_scheduler_job.wake) == 0 &&
+      length(google_service_account.scheduler) == 0 &&
+      length(google_compute_instance_iam_member.wake) == 0 &&
+      length(google_project_iam_custom_role.wake) == 0 &&
+      !contains(keys(google_project_service.api), "cloudscheduler") &&
+      !contains(keys(google_project_service.api), "monitoring") &&
+      length(google_monitoring_alert_policy.reader_uptime) == 0 &&
       length(google_project_iam_member.sql) == 0 &&
       length(google_secret_manager_secret_iam_member.runtime) == 0 &&
       length(google_storage_bucket_iam_member.originals) == 0 &&
@@ -108,7 +132,7 @@ run "development" {
       google_sql_database_instance.postgres.settings[0].connector_enforcement == "REQUIRED" &&
       google_compute_subnetwork.services.private_ip_google_access &&
       google_dns_managed_zone.run[0].visibility == "private" &&
-      length(google_project_iam_member.sql) == 4 &&
+      length(google_project_iam_member.sql) == 5 &&
       alltrue([for k, g in google_project_iam_member.sql :
         g.role == "roles/cloudsql.client" && g.member == "serviceAccount:${k}@example.invalid" &&
         g.condition[0].expression == "resource.name == 'projects/example-develop/instances/estim-dev'"
@@ -118,12 +142,14 @@ run "development" {
   }
   assert {
     condition = (
-      length(google_cloud_run_v2_service.service) == 3 &&
+      length(google_cloud_run_v2_service.service) == 4 &&
       alltrue([for k, s in google_cloud_run_v2_service.service :
         s.project == "example-develop" && !s.invoker_iam_disabled && s.ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY" &&
         s.template[0].service_account == "${k}@example.invalid" &&
         one(s.template[0].vpc_access[0].network_interfaces).subnetwork == "estim-dev-services" &&
-        s.template[0].containers[0].image == "europe-north1-docker.pkg.dev/example-develop/estim/${k}@${var.release.digests[k]}" &&
+        s.template[0].containers[0].image == (k == "wake"
+          ? "europe-north1-docker.pkg.dev/example-develop/estim/parts@${var.release.digests.parts}"
+        : "europe-north1-docker.pkg.dev/example-develop/estim/${k}@${var.release.digests[k]}") &&
         s.template[0].containers[1].image == "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.digests.proxy}" &&
         contains(s.template[0].containers[1].args, "--private-ip") &&
         contains(s.template[0].containers[1].args, "example-develop:europe-north1:estim-dev") &&
@@ -141,6 +167,7 @@ run "development" {
         } == {
         app   = { DATABASE_URL = "database-url/1", IDENTITY_API_KEY = "identity-api-key/2" }
         parts = { DATABASE_URL = "parts-database-url/7", PARTS_TOKEN = "parts-token/6" }
+        wake  = { DATABASE_URL = "wake-database-url/10" }
         gateway = {
           DATABASE_URL     = "gateway-database-url/8"
           AI_GATEWAY_TOKEN = "gateway-token/3"
@@ -151,16 +178,17 @@ run "development" {
       alltrue([for grant in google_secret_manager_secret_iam_member.runtime :
         grant.project == "example-develop" && grant.role == "roles/secretmanager.secretAccessor"
       ]) &&
-      { for k in ["app", "parts", "gateway", "reader"] :
+      { for k in ["app", "parts", "gateway", "reader", "wake"] :
         k => toset([for g in google_secret_manager_secret_iam_member.runtime :
           g.secret_id if g.member == "serviceAccount:${k}@example.invalid"
         ])
         } == {
         app     = toset(["database-url", "identity-api-key"])
+        wake    = toset(["wake-database-url"])
         parts   = toset(["parts-database-url", "parts-token"])
         gateway = toset(["gateway-database-url", "gateway-token", "page-key", "notification-token"])
         reader  = toset(["consumer-database-url", "parts-token", "gateway-token"])
-      } && length(google_secret_manager_secret_iam_member.runtime) == 11
+      } && length(google_secret_manager_secret_iam_member.runtime) == 12
     )
     error_message = "Separate SQL logins, separate bearer pairs and no browser or gateway secrets on the reader."
   }
@@ -191,12 +219,13 @@ run "development" {
   assert {
     condition = (
       google_compute_instance.reader[0].project == "example-develop" &&
+      google_compute_instance.reader[0].desired_status == null &&
       google_compute_instance.reader[0].service_account[0].email == "reader@example.invalid" &&
       length(google_compute_instance.reader[0].network_interface[0].access_config) == 0 &&
       google_artifact_registry_repository_iam_member.pull[0].member == "serviceAccount:reader@example.invalid" &&
       alltrue([for part in [
         "PROJECT_NUMBER=123456789012", "ENVIRONMENT=development", "GOOGLE_CLOUD_PROJECT=example-develop",
-        "ESTIM_SERVICES=cloud-run", "MANAGED_LIMIT_USD=0", "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
+        "ESTIM_SERVICES=cloud-run", "ESTIM_ON_DEMAND=1", "MANAGED_LIMIT_USD=0", "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
         "europe-north1-docker.pkg.dev/example-develop/estim/consumer@${var.release.digests.consumer}",
         "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.digests.proxy}",
         "versions access 9 --secret=consumer-database-url", "versions access 6 --secret=parts-token",
@@ -209,6 +238,110 @@ run "development" {
       ])
     )
     error_message = "The VM needs pinned inputs, a private socket, no public IP and invocation access only to its two peers."
+  }
+}
+
+run "on_demand" {
+  command = plan
+  override_resource {
+    target          = google_compute_instance.reader[0]
+    override_during = plan
+    values          = { instance_id = "1230001" }
+  }
+  assert {
+    condition = (
+      google_monitoring_alert_policy.reader_uptime[0].enabled &&
+      google_monitoring_alert_policy.reader_uptime[0].project == "example-develop" &&
+      length(google_monitoring_alert_policy.reader_uptime[0].notification_channels) == 0 &&
+      one([for t in one(google_monitoring_alert_policy.reader_uptime[0].conditions).condition_threshold :
+        t.comparison == "COMPARISON_GT" && t.threshold_value == 3600 && t.duration == "0s" &&
+        t.filter == join(" AND ", [
+          "resource.type = \"gce_instance\"", "resource.labels.project_id = \"example-develop\"",
+          "resource.labels.zone = \"europe-north1-a\"", "resource.labels.instance_id = \"1230001\"",
+          "metric.type = \"compute.googleapis.com/instance/uptime_total\""
+        ])
+      ])
+    )
+    error_message = "Warn on an hour of continuous development VM uptime without notifying anyone by default."
+  }
+  assert {
+    condition = (
+      contains(keys(google_project_service.api), "cloudscheduler") &&
+      contains(keys(google_project_service.api), "monitoring") &&
+      google_cloud_scheduler_job.wake[0].project == "example-develop" &&
+      google_cloud_scheduler_job.wake[0].region == "europe-west1" &&
+      google_cloud_scheduler_job.wake[0].schedule == "* * * * *" &&
+      !google_cloud_scheduler_job.wake[0].paused &&
+      google_cloud_scheduler_job.wake[0].http_target[0].http_method == "POST" &&
+      google_cloud_scheduler_job.wake[0].http_target[0].body == null &&
+      google_cloud_scheduler_job.wake[0].http_target[0].uri == "https://estim-wake-dev-123456789012.europe-north1.run.app/wake" &&
+      google_cloud_scheduler_job.wake[0].http_target[0].oidc_token[0].audience == "https://estim-wake-dev-123456789012.europe-north1.run.app" &&
+      google_cloud_scheduler_job.wake[0].http_target[0].oidc_token[0].service_account_email == "scheduler@example.invalid" &&
+      google_cloud_run_v2_service_iam_member.wake[0].member == "serviceAccount:scheduler@example.invalid" &&
+      google_cloud_run_v2_service_iam_member.wake[0].name == "estim-wake-dev" &&
+      google_cloud_run_v2_service_iam_member.wake[0].role == "roles/run.invoker"
+    )
+    error_message = "Only the scheduler may post an empty, authenticated wake request every minute."
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_service.service["wake"].template[0].scaling[0].min_instance_count == 0 &&
+      google_cloud_run_v2_service.service["wake"].template[0].scaling[0].max_instance_count == 1 &&
+      google_cloud_run_v2_service.service["wake"].template[0].containers[0].resources[0].limits.memory == "512Mi" &&
+      google_cloud_run_v2_service.service["wake"].template[0].containers[0].command == tolist(["python"]) &&
+      google_cloud_run_v2_service.service["wake"].template[0].containers[0].args == tolist(["-I", "/estim/api/wake.py"]) &&
+      { for e in google_cloud_run_v2_service.service["wake"].template[0].containers[0].env :
+        e.name => e.value if length(e.value_source) == 0
+      } == { ENVIRONMENT = "development", GOOGLE_CLOUD_PROJECT = "example-develop" }
+    )
+    error_message = "The wake service must scale to zero and start only the private queue check."
+  }
+  assert {
+    condition = (
+      google_project_iam_custom_role.wake[0].permissions == toset(["compute.instances.get", "compute.instances.start"]) &&
+      google_compute_instance_iam_member.wake[0].role == "projects/example-develop/roles/estimWakeReader" &&
+      google_compute_instance_iam_member.wake[0].member == "serviceAccount:wake@example.invalid" &&
+      google_compute_instance_iam_member.wake[0].project == "example-develop" &&
+      google_compute_instance_iam_member.wake[0].instance_name == "estim-dev-consumer" &&
+      google_compute_instance_iam_member.wake[0].zone == "europe-north1-a"
+    )
+    error_message = "The wake service may inspect and start only the development reader."
+  }
+}
+
+run "reader_replaced" {
+  command = plan
+  variables { release = merge(var.release, { uptime_channel = "projects/example-develop/notificationChannels/789" }) }
+  override_resource {
+    target          = google_compute_instance.reader[0]
+    override_during = plan
+    values          = { instance_id = "1230002" }
+  }
+  assert {
+    condition = (
+      one(google_monitoring_alert_policy.reader_uptime[0].notification_channels) == var.release.uptime_channel &&
+      strcontains(google_monitoring_alert_policy.reader_uptime[0].conditions[0].condition_threshold[0].filter,
+      "resource.labels.instance_id = \"1230002\"")
+    )
+    error_message = "The alert must track the replacement VM and use only the selected development channel."
+  }
+}
+
+run "reject_foreign_uptime_channel" {
+  command = plan
+  variables { release = merge(var.release, { uptime_channel = "projects/example-production/notificationChannels/789" }) }
+  expect_failures = [var.release]
+}
+
+run "pause_wake" {
+  command = plan
+  variables { release = merge(var.release, { pause_wake = true }) }
+  assert {
+    condition = (
+      google_cloud_scheduler_job.wake[0].paused &&
+      google_compute_instance.reader[0].desired_status == null
+    )
+    error_message = "Pausing wake checks for maintenance must leave an active worker alone."
   }
 }
 
@@ -245,7 +378,12 @@ run "production" {
       google_identity_platform_config.login.client[0].permissions[0].disabled_user_signup &&
       google_identity_platform_config.login.project == "example-production" &&
       alltrue([for secret in google_secret_manager_secret.setting : secret.project == "example-production"]) &&
-      length(google_compute_instance.reader) == 0 && length(google_cloud_run_v2_service.service) == 0
+      length(google_compute_instance.reader) == 0 && length(google_cloud_run_v2_service.service) == 0 &&
+      length(google_cloud_scheduler_job.wake) == 0 && length(google_service_account.scheduler) == 0 &&
+      !contains(keys(google_project_service.api), "cloudscheduler") &&
+      !contains(keys(google_project_service.api), "monitoring") &&
+      length(google_monitoring_alert_policy.reader_uptime) == 0 &&
+      !contains(keys(google_service_account.runtime), "wake")
     )
     error_message = "Keep regional PostgreSQL, recovery logs, private access, login and secrets isolated in production."
   }

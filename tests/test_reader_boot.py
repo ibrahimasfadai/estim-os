@@ -96,3 +96,48 @@ def test_boot_waits_for_every_secret_and_recovers_without_a_reboot(tmp_path, fai
         assert "bootstrap failed" in result.stderr
         assert "partial" not in result.stderr
     assert outage != "temporary"
+
+
+def test_only_deliberate_idle_exit_on_live_development_vm_requests_shutdown(tmp_path):
+    units = tmp_path / "run/systemd/system"
+    units.mkdir(parents=True)
+    env = tmp_path / "standins"
+    env.write_text(STANDINS)
+    # No real power controls or docker on PATH. Use only a temporary command journal.
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("grep", "mkdir", "cat"):
+        (tools / name).symlink_to("/usr/bin/" + name if name == "grep" else "/bin/" + name)
+    settings = {"PATH": str(tools), "BASH_ENV": str(env)}
+    subprocess.run(["/bin/bash"], input=render().replace("demo-environment", "development"), env=settings,
+                   cwd=tmp_path, check=True, text=True, timeout=5)
+    unit = configparser.ConfigParser(interpolation=None)
+    unit.read(units / "estim-consumer.service")
+    service = unit["Service"]
+    command = shlex.split(service["ExecStart"].replace("\\\n", " "))[:2]
+    assert command == ["/bin/bash", "./run/estim/launch"]
+    assert service["Restart"] == "always" and service["RestartPreventExitStatus"] == "42"
+    env.write_text(r'''
+docker() { echo "$MARK"; return "$EXIT"; }
+systemctl() { echo "$*"; [[ "$*" != "$FAIL" ]]; }
+''')
+
+    def attempt(code="42", marker="estim-consumer-idle", fail=""):
+        return subprocess.run([*command, "docker"], cwd=tmp_path,
+                              env={**settings, "MARK": marker, "EXIT": code, "FAIL": fail},
+                              capture_output=True, text=True, timeout=5)
+
+    request = "--no-block poweroff"
+    stopped = attempt()
+    assert stopped.returncode == 42 and stopped.stdout.splitlines().count(request) == 1
+    assert attempt(fail=request).returncode != 42
+    for result in (attempt("137"), attempt("0"), attempt("1"), attempt(marker=""),
+                   attempt(fail="is-active --quiet docker.service"),
+                   attempt(fail="is-active --quiet estim-consumer.service"),
+                   attempt(fail="is-enabled --quiet estim-consumer.service")):
+        assert result.returncode != 42 and request not in result.stdout
+    runtime = tmp_path / "run/estim/runtime"
+    for value in ("ENVIRONMENT=development", "ENVIRONMENT=production\nESTIM_ON_DEMAND=1"):
+        runtime.write_text(value + "\n")
+        result = attempt()
+        assert result.returncode != 42 and request not in result.stdout

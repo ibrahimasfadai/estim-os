@@ -7,7 +7,9 @@ resource "google_artifact_registry_repository_iam_member" "pull" {
   member     = google_service_account.runtime["reader"].member
 }
 
-# One dedicated host. Changing the boot script, including a version pin, replaces this VM.
+# A new reader boots once, then shuts down on confirmed idle. Leave desired_status unset.
+# Provider 8.12.0 would first start a "TERMINATED" instance and then stop it, risking an active claim.
+# https://github.com/hashicorp/terraform-provider-google/blob/v8.12.0/google/services/compute/resource_compute_instance.go#L1916-L1928
 resource "google_compute_instance" "reader" {
   count        = local.enabled ? 1 : 0
   project      = local.project

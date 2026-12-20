@@ -35,8 +35,9 @@ def database(url: str, role: str):
             SELECT 1 FROM pg_roles WHERE rolname = current_user AND current_user = session_user
               AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR has_schema_privilege('estim','CREATE'))
               AND row_security_active('estim.jobs') AND row_security_active('estim.call_grants')
-              AND ARRAY(SELECT r FROM unnest(ARRAY['estim_app','estim_worker','estim_consumer',
-                      'estim_parts','estim_gateway']) r WHERE pg_has_role(r,'MEMBER')) = ARRAY[%s::text]
+              AND ARRAY(SELECT rolname::text FROM pg_roles WHERE rolname IN
+                      ('estim_app','estim_worker','estim_consumer','estim_parts','estim_gateway','estim_wake')
+                      AND pg_has_role(oid,'MEMBER')) = ARRAY[%s::text]
               AND pg_has_role(%s::name,'USAGE')
         """, (role, role)).fetchone():
             raise ValueError("isolated service login required")

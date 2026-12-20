@@ -42,25 +42,28 @@ Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run'
 | [Machine setup](../machine.sh) writes `.env`, release folders, build caches, symlinks, Caddy and systemd configuration, journals and `/run/estim-*`. | Secret Manager, pinned images in Artifact Registry, Cloud Run revisions, managed TLS and redacted logs. Drop deployment scratch files. |
 | [Browser state](../../app/src/state/sync.ts) and [exports](../../app/src/export/) write local changes and downloaded files. | Keep the outbox scoped to the current identity and firm. PostgreSQL owns accepted changes. Downloads stay on the user's device. Record the approved revision and export event. |
 
-## Monthly planning estimate
+## Development cost
 
-The original **$154 per month** estimate covers the baseline below. It excludes the new consumer VM, broker,
-proxy sidecars, DNS, additional secrets, model calls, transfer, taxes and overlap with the pilot.
-Reprice the full topology before approval. The table uses an illustrative workload. Prices are USD for Finland
-(`europe-north1`) on 20 December 2026, except Firestore in `eur3`. Use 730 hours and list prices before shared credits.
+Budget **about $39–41 per month** for a private development release with eight total hours of
+reader uptime. This assumes 730 hours per month in Finland and the example traffic below, at
+USD list prices checked 20 December 2026. Production is separate. Runtime has no monthly cutoff.
+Count provisioning, startups, retries and the idle window in measured uptime.
 
-| Store or service and monthly assumption | Development | Production |
-| --- | ---: | ---: |
-| [Cloud SQL Enterprise](https://cloud.google.com/sql/pricing) compute. Zonal `db-g1-small` at $0.0385/hour. Regional HA with 1 vCPU at $0.0909/hour and 3.75 GiB at $0.0154/GiB-hour. | $28.11 | $108.51 |
-| [SQL storage](https://cloud.google.com/sql/pricing) with 10 GiB SSD at $0.187 or 20 GiB HA SSD at $0.374. Add 5 or 10 GiB of used backups at $0.088. | $2.31 | $8.36 |
-| [Standard Cloud Storage](https://cloud.google.com/storage/pricing) at $0.02/GiB. Firm files, staging and retained copies average 10 + 2 + 5 GiB or 100 + 10 + 50 GiB, including soft deletes. | $0.34 | $3.20 |
-| [Object operations](https://cloud.google.com/storage/pricing#operations-pricing) with 10,000 class A and 100,000 class B requests at $0.005 and $0.0004 per thousand. | $0.09 | $0.09 |
-| [Firestore](https://cloud.google.com/firestore/pricing) with 0.1 GiB at $0.18/GiB and 100,000 reads and writes each at $0.06 and $0.18 per 100,000. | $0.26 | $0.26 |
-| [Secret Manager](https://cloud.google.com/secret-manager/pricing) with five active versions at $0.06 and 10,000 accesses at $0.03. | $0.33 | $0.33 |
-| [Artifact Registry](https://cloud.google.com/artifact-registry/pricing) with 2 GiB at $0.10/GiB. | $0.20 | $0.20 |
-| [Cloud Run](https://cloud.google.com/run/pricing) with 100,000 total requests, 10,000 active seconds each for app and gateway. 20,000 vCPU-seconds at $0.000024, 25,000 GiB-seconds at $0.0000025 and $0.40/million requests. | $0.58 | $0.58 |
-| [Email login](https://cloud.google.com/identity-platform/pricing) for 100 active users and [logging](https://cloud.google.com/stackdriver/pricing) below 50 GiB/project. | $0 | $0 |
-| **Total** | **$32.22** | **$121.53** |
+| Expense | Monthly assumption | Estimate |
+| --- | --- | ---: |
+| [PostgreSQL](https://cloud.google.com/sql/pricing) | One zonal db-g1-small, 10 GiB SSD and 5 GiB of backups | $30.42 |
+| [Boot disk](https://cloud.google.com/compute/disks-image-pricing) | 30 GiB balanced disk retained while stopped | $3.30 |
+| [Reader](https://cloud.google.com/products/compute/pricing/general-purpose) | E2 standard, 4 vCPUs and 16 GiB at $0.14755512/hour for 8 hours | $1.18 |
+| [Queue check](reader.md#on-demand-reader) | 43,800 checks, 0.1–1 billed second each, plus one schedule and one secret version | $0.40–2.39 |
+| [App, parts and gateway](https://cloud.google.com/run/pricing) | 100,000 requests across all three, 10,000 active seconds per service including SQL proxies | $1.63 |
+| [Files](https://cloud.google.com/storage/pricing), [images](https://cloud.google.com/artifact-registry/pricing), [counters](https://cloud.google.com/firestore/pricing), [DNS](https://cloud.google.com/dns/pricing) and [secrets](https://cloud.google.com/secret-manager/pricing) | 17 GiB standard, 5 GiB images, 100,000 reads and writes in eur3, 100,000 DNS queries, nine other versions | $2.00 |
+
+[Cloud Scheduler](https://cloud.google.com/scheduler/pricing) bills per schedule. The wake service
+and SQL proxy share a request, using 2 vCPUs and 1 GiB in total. Measure actual billed time,
+including cold starts. One full day of continuous reader uptime adds about $3.54 in compute.
+An outage that keeps the reader running all month can add about $108 in compute alone.
+Exclude model usage, transfer, taxes, extra backups, telemetry, pilot overlap and public ingress
+from this estimate. Verify actual usage and pricing before enabling a release.
 
 ## Before live use
 

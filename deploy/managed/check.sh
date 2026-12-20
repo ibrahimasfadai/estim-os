@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Two app instances and all three private roles share one disposable database and isolated loopback.
+# Two app instances and the private services share one disposable database and isolated loopback.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for file in api/schema.sql deploy/managed/services.sql api/postgres.py tests/{client,standin_identity,test_membership}.py; do
+for file in api/{schema.sql,postgres.py,wake.py} deploy/managed/{services,wake}.sql tests/{client,standin_identity,test_membership}.py; do
   [ -s "$file" ] || { echo "Managed checks require $file" >&2; exit 1; }
 done
 # A green simulator rehearsal does not authorize replacing the SQLite pilot.
@@ -61,6 +61,7 @@ docker exec "$db" sh -ec '
 parts_password=$(openssl rand -hex 24)
 gateway_password=$(openssl rand -hex 24)
 consumer_password=$(openssl rand -hex 24)
+wake_password=$(openssl rand -hex 24)
 {
   cat <<SQL
 CREATE ROLE estim_worker NOLOGIN;
@@ -68,18 +69,46 @@ CREATE ROLE estim_app NOLOGIN;
 CREATE ROLE estim_parts NOLOGIN;
 CREATE ROLE estim_gateway NOLOGIN;
 CREATE ROLE estim_consumer NOLOGIN;
+CREATE ROLE estim_wake NOLOGIN;
 CREATE ROLE estim_api LOGIN PASSWORD '$runtime' IN ROLE estim_app;
 CREATE ROLE broker LOGIN PASSWORD '$parts_password' IN ROLE estim_parts;
 CREATE ROLE gateway LOGIN PASSWORD '$gateway_password' IN ROLE estim_gateway;
 CREATE ROLE reader LOGIN PASSWORD '$consumer_password' IN ROLE estim_consumer;
+CREATE ROLE observer LOGIN PASSWORD '$wake_password' IN ROLE estim_wake;
 SQL
-  cat api/schema.sql deploy/managed/services.sql
+  cat api/schema.sql deploy/managed/services.sql deploy/managed/wake.sql
 } | docker exec -i -e PGPASSWORD="$owner" "$db" psql -X -q -U postgres -v ON_ERROR_STOP=1
 
 # Share the socket and isolated network namespace. Each service has its own scratch.
-local_run=(--platform linux/amd64 --pull=never --network "container:$db" --read-only
-  -v "$socket:/cloudsql:ro" -e PUBLIC_ORIGIN=https://estim.example -e GOOGLE_CLOUD_PROJECT=standin-project)
+isolated=(--platform linux/amd64 --pull=never --network "container:$db" --read-only -e GOOGLE_CLOUD_PROJECT=standin-project)
+local_run=("${isolated[@]}" -v "$socket:/cloudsql:ro" -e PUBLIC_ORIGIN=https://estim.example)
 dsn="host=/cloudsql dbname=postgres"
+# The wake service sees only an empty queue. Check its actual entrypoint before admitting any job.
+wake_socket=/cloudsql/standin-project:europe-north1:estim-dev
+id=$(docker run --detach "${isolated[@]}" --tmpfs /tmp --entrypoint python -e PORT=9197 \
+  --mount "type=volume,source=$socket,target=$wake_socket,readonly" -e K_SERVICE=estim-wake-dev \
+  -e ENVIRONMENT=development -e DATABASE_URL="host=$wake_socket dbname=postgres user=observer password=$wake_password" \
+  "$parts" -I /estim/api/wake.py)
+containers=("$id" "${containers[@]}")
+docker exec -i "$id" python -I - <<'PY'
+import time
+from http.client import HTTPConnection
+
+for _ in range(30):
+    client = HTTPConnection("127.0.0.1", 9197, timeout=10)
+    try:
+        client.request("POST", "/wake", body=b"")
+        with client.getresponse() as response:
+            assert response.status == 204 and not response.read()
+            print("Empty queue accepted by the development wake service.")
+            break
+    except ConnectionRefusedError:
+        time.sleep(1)
+    finally:
+        client.close()
+else:
+    raise SystemExit("Wake service did not start")
+PY
 for port in 9191 9193; do
   id=$(docker run --detach "${local_run[@]}" --tmpfs /tmp -e PORT="$port" -e K_SERVICE=estim-test \
     -e DATABASE_URL="$dsn user=estim_api password=$runtime" -e IDENTITY_API_KEY=standin-key \

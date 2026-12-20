@@ -9,9 +9,17 @@ variable "release" {
       consumer = string
       proxy    = string
     })
-    versions = map(number)
+    versions       = map(number)
+    pause_wake     = optional(bool, false)
+    uptime_channel = optional(string)
   })
   default = null
+  validation {
+    condition = try(var.release.uptime_channel, null) == null || can(regex(
+      "^projects/${var.projects.development}/notificationChannels/[1-9][0-9]*$", var.release.uptime_channel
+    ))
+    error_message = "Use an existing development notification channel name or omit uptime_channel."
+  }
   validation {
     condition = var.release == null ? true : try(
       var.environment == "development" &&
@@ -41,8 +49,14 @@ locals {
       name = "estim-parts-dev"
       env  = { ESTIM_SERVICES = "cloud-run" }
     }
+    wake = {
+      name    = "estim-wake-dev"
+      timeout = "120s"
+      env     = { ENVIRONMENT = var.environment }
+    }
     gateway = {
-      name = local.gateway
+      name    = local.gateway
+      timeout = "1800s"
       env = {
         ESTIM_SERVICES     = "cloud-run"
         ESTIM_PROVIDER     = "vertex-eu"
@@ -72,10 +86,11 @@ resource "google_cloud_run_v2_service" "service" {
   template {
     service_account                  = google_service_account.runtime[each.key].email
     execution_environment            = "EXECUTION_ENVIRONMENT_GEN2"
-    timeout                          = each.key == "gateway" ? "1800s" : "60s"
-    max_instance_request_concurrency = 8
+    timeout                          = lookup(each.value, "timeout", "60s")
+    max_instance_request_concurrency = each.key == "wake" ? 1 : 8
     scaling {
-      max_instance_count = 3
+      min_instance_count = 0
+      max_instance_count = each.key == "wake" ? 1 : 3
     }
     vpc_access {
       egress = "PRIVATE_RANGES_ONLY"
@@ -86,13 +101,15 @@ resource "google_cloud_run_v2_service" "service" {
     }
     containers {
       name       = each.key
-      image      = local.images[each.key]
+      image      = local.images[each.key == "wake" ? "parts" : each.key]
+      command    = each.key == "wake" ? ["python"] : null
+      args       = each.key == "wake" ? ["-I", "/estim/api/wake.py"] : null
       depends_on = ["proxy"]
       ports {
         container_port = 8080
       }
       resources {
-        limits   = { cpu = "1", memory = each.key == "app" ? "512Mi" : "2Gi" }
+        limits   = { cpu = "1", memory = contains(["app", "wake"], each.key) ? "512Mi" : "2Gi" }
         cpu_idle = true
       }
       dynamic "env" {

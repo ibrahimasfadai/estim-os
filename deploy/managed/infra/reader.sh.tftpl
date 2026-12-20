@@ -9,6 +9,7 @@ GOOGLE_CLOUD_PROJECT=${project}
 PROJECT_NUMBER=${number}
 ENVIRONMENT=${environment}
 ESTIM_SERVICES=cloud-run
+ESTIM_ON_DEMAND=1
 MANAGED_LIMIT_USD=0
 ENV
 cat > /run/systemd/system/estim-sql.service <<'UNIT'
@@ -25,6 +26,23 @@ ExecStart=/usr/bin/docker run --rm --name estim-sql --pull=never --read-only --u
   ${proxy} --private-ip --unix-socket=/cloudsql ${connection}
 ExecStop=/usr/bin/docker stop estim-sql
 UNIT
+# The unprivileged container can request idle shutdown only after exiting. All
+# other outcomes, including a failed power request, retain normal restart policy.
+cat > /run/estim/launch <<'LAUNCH'
+#!/bin/bash
+set -eu
+status=0
+marker=$("$@") || status=$?
+if (( status != 42 )); then exit "$status"; fi
+[[ "$marker" == estim-consumer-idle ]] || exit 1
+grep -qx 'ESTIM_ON_DEMAND=1' /run/estim/runtime
+grep -qx 'ENVIRONMENT=development' /run/estim/runtime
+systemctl is-enabled --quiet estim-consumer.service || exit 1
+systemctl is-active --quiet docker.service || exit 1
+systemctl is-active --quiet estim-consumer.service || exit 1
+systemctl --no-block poweroff || exit 1
+exit 42
+LAUNCH
 cat > /run/systemd/system/estim-consumer.service <<'UNIT'
 ${unit}
 UNIT

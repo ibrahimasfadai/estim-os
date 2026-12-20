@@ -92,12 +92,11 @@ After separate approval, a development bundle would need the following inputs.
   The amd64 guest must support Secure Boot, the Compute Engine startup agent, systemd, Docker at
   `/usr/bin/docker`, gcloud with its Docker credential helper, tmpfs at `/run` and no swap or saved credentials.
   Building and attesting that guest is a separate prerequisite.
-- Create five NOLOGIN roles on a fresh PostgreSQL 17 database. The four below each need one distinct,
-  non-owner, inheriting login. Keep `estim_worker` unassigned. As migration owner, load
-  [schema.sql](../../api/schema.sql) then [services.sql](services.sql). Assign only approved firms to
-  the consumer's **login name** in `estim.worker_firms`. The [PR check](check.sh) assigns the disposable
-  `reader` login one synthetic firm.
-- Populate the nine [secrets](infra/main.tf) outside Terraform. Supply `versions` keyed by secret ID
+- Create the five NOLOGIN roles below plus an unassigned `estim_worker` on a fresh PostgreSQL 17
+  database. Use a distinct inheriting non-owner login per service. Name the consumer login `reader`.
+  Load [schema.sql](../../api/schema.sql), [services.sql](services.sql) and [wake.sql](wake.sql) as
+  the migration owner, in that order. Assign only approved firms to `reader` in `estim.worker_firms`.
+- Populate the ten [secrets](infra/main.tf) outside Terraform. Supply `versions` keyed by secret ID
   with positive integer versions. Each database value is single-line libpq conninfo including its login,
   password and `dbname=estim host=/cloudsql/PROJECT:europe-north1:estim-dev`. Use separate high-entropy
   bearer values for the two peers. Only the matching peer shares each pinned version with the consumer.
@@ -110,6 +109,33 @@ After separate approval, a development bundle would need the following inputs.
 | `estim-parts` | `estim_parts` | `parts-database-url` | `parts-token` |
 | `estim-gateway` | `estim_gateway` | `gateway-database-url` | `gateway-token`, `page-key`, `notification-token` |
 | `estim-reader` | `estim_consumer` | `consumer-database-url` | `parts-token`, `gateway-token` |
+| `estim-wake` | `estim_wake` | `wake-database-url` | None |
+
+### On-demand reader
+
+The first development release boots one dedicated VM. With no work, it stops after two minutes of
+confirmed idle time. Let the guest manage shutdown. Forcing a stopped state in Terraform can cut
+off a new job during provisioning. Count every boot in the [cost estimate](README.md#development-cost).
+
+Once per minute, [Cloud Scheduler](https://docs.cloud.google.com/scheduler/docs/locations) sends an empty
+authenticated POST from Belgium to the private wake service in Finland. The scheduler identity can invoke
+only that service. It sends no tender data. The [wake handler](../../api/wake.py) in the parts image runs
+with its own identity and database login. It can check demand and inspect or start only this VM.
+The database returns one boolean. Only the consumer may claim, retry or finish a job.
+
+A submission during shutdown stays in PostgreSQL for the next check. Allow for the polling interval and
+cold starts before the first source appears. Confirm queue age, VM uptime and first-source time in
+development. If the machine stays up with no work, inspect bootstrap failures and SQL connectivity.
+Persistent failures can consume the full monthly VM cost.
+
+A [Cloud Monitoring warning](infra/wake.tf) opens an incident when the reader has run continuously
+for over an hour. It leaves active work alone. [Uptime](https://docs.cloud.google.com/monitoring/api/metrics_gcp_c#compute/instance/uptime_total)
+resets at boot and may take a few minutes to appear. By default, check the Monitoring console.
+For delivery, set `release.uptime_channel` to an existing
+`projects/<development-project-id>/notificationChannels/<numeric-id>` and verify receipt in development.
+
+For maintenance, pause the schedule with `release.pause_wake`, verify the queue has drained, and confirm
+the VM has stopped. Pausing checks alone leaves running jobs intact. Resume the schedule after maintenance.
 
 ### Connections and authority
 
@@ -137,7 +163,7 @@ pull from this project's repository, access its own secrets, connect to this SQL
 `estim-parts-dev` and `ai-gateway-dev`. It has no bucket, Firestore, identity administration or model grants.
 
 Private DNS routes the consumer's project-number-based `run.app` audiences through Private Google Access.
-All three services require internal ingress and IAM authentication. No end-user or public invocation is
+All four services require internal ingress and IAM authentication. No end-user or public invocation is
 granted. The [bucket policies](infra/stores.tf) confine the broker to reading `originals/` in configured
 firm buckets. The gateway gets staging and its own Firestore counters. It uses the managed EU configuration
 with every limit zero. No Vertex API enablement or model grant is included.

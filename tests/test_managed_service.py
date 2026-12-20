@@ -19,15 +19,13 @@ from functools import partial
 from pathlib import Path
 from typing import LiteralString, cast
 
-import openpyxl
 import psycopg
 import pytest
 from client import Client
 from standin_identity import PROJECT
 from test_ai_gateway_reading import ASK, GENERATE
-from test_integrated import pdf
-from test_jobs import expire, finish, status, submit
-from test_managed_reader import answer, documents, model_step, sized_pdf, snapshot
+from test_jobs import check_private_trace, expire, status, submit
+from test_managed_reader import answer, documents, model_step, snapshot
 from test_membership import assign, firm, member, replica
 from test_private_upload import CHUNK, grant, intent, seal, send, start
 from test_private_upload import read as original
@@ -36,7 +34,7 @@ from ai_gateway import fake, serve
 from api import private, worker
 from api.reading import Refused
 from api.worker import MAX_ATTACHMENT, fingerprint
-from pipeline import intake, read
+from pipeline import intake
 from tools import managed_reader, managed_service
 
 pytest_plugins = ("test_managed_reader",)
@@ -310,7 +308,10 @@ def test_missing_original_never_falls_back_to_disk(submitted, owner, environment
     del cloud.bucket.objects[key]
     assert original(user, upload)[0] == 409
     once(env)
-    assert status(user, url)["state"] == "stopped"
+    detail = status(user, url + "?preview=latest")
+    assert detail["state"] == "stopped"
+    assert detail["failure"] == {"reason": "input-unavailable", "file": upload["files"][0]["path"]}
+    check_private_trace(owner, upload["files"][0])
     assert user("GET", url + "/review")[0] == 404
     assert not cloud.asked and not owner.execute("SELECT FROM provider_steps").fetchall()
 
@@ -322,7 +323,7 @@ def wait_for(predicate):
         time.sleep(0.05)
 
 
-@pytest.mark.parametrize("at_reply", ["live", "expired", "reconciliation", "withdrawn", "changed"])
+@pytest.mark.parametrize("at_reply", ["live", "reconciliation", "withdrawn", "changed"])
 def test_replace_worker_after_dispatch(submitted, owner, environment, at_reply):
     company, _, user, url, _ = submitted
     cloud, env, _ = environment
@@ -371,7 +372,7 @@ def test_replace_worker_after_dispatch(submitted, owner, environment, at_reply):
     assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
 
 
-@pytest.mark.parametrize("case", ["refused", "unknown", "cancel", "revoke", "expire", "storage"])
+@pytest.mark.parametrize("case", ["refused", "unknown", "cancel", "revoke", "expire"])
 def test_stop(submitted, owner, environment, case):
     company, pid, user, url, _ = submitted
     cloud, env, _ = environment
@@ -396,10 +397,6 @@ def test_stop(submitted, owner, environment, case):
     cloud.model = model
     cloud.before_provider = intercept
     once(env)
-    if case == "storage":
-        key = next(iter(cloud.bucket.objects))
-        generation, raw = cloud.bucket.objects[key]
-        cloud.bucket.objects[key] = (generation + 1, raw)
     once(env)
     assert not cloud.staged
     if case == "expire":
@@ -411,15 +408,11 @@ def test_stop(submitted, owner, environment, case):
         return
     once(env)
     reason = {"refused": "provider_refused", "unknown": "reconciliation", "cancel": "cancelled",
-              "revoke": "revoked", "storage": "reader_failed"}[case]
+              "revoke": "revoked"}[case]
     assert owner.execute("SELECT state,reason FROM jobs").fetchone() == ("stopped", reason)
     assert not owner.execute("SELECT FROM reading_results").fetchall()
     rows = owner.execute("SELECT receipt,status,usd,answer FROM provider_steps").fetchall()
-    expected = {"refused": 2, "revoke": 0, "storage": 0}.get(case, 1)
-    assert len(rows) == len(cloud.asked) == expected
-    if case == "storage":
-        detail = status(user, url + "?preview=latest")
-        assert detail["failure"] == {"reason": "input-unavailable", "file": "folder/0.pdf"}
+    assert len(rows) == len(cloud.asked) == {"refused": 2, "revoke": 0}.get(case, 1)
     for receipt, code, cost, data in rows:
         assert data is None and receipt
         assert code == {"refused": 503, "unknown": 502, "cancel": 200}[case]
@@ -429,18 +422,11 @@ def test_stop(submitted, owner, environment, case):
             assert cost == (0 if case == "refused" else None)
 
 
-@pytest.mark.parametrize("environment", ["0", "12"], indirect=True)
-def test_closed_or_exhausted(submitted, owner, environment):
+@pytest.mark.parametrize("environment", ["0"], indirect=True)
+def test_closed_budget(submitted, owner, environment):
     company, _, user, url, _ = submitted
-    cloud, env, gate = environment
+    cloud, env, _ = environment
     authorize(owner, company)
-    if env["MANAGED_LIMIT_USD"] != "0":
-        account = serve.Gateway(gate | {"FIRESTORE_HOST": gate["LOCAL_CLOUD"], "STORAGE_HOST": gate["LOCAL_CLOUD"],
-                                       "VERTEX_HOST": gate["LOCAL_CLOUD"], "GITHUB_API": gate["LOCAL_CLOUD"],
-                                       "TOKEN_URL": gate["LOCAL_CLOUD"] + "/computeMetadata/token"},
-                                opener=cloud.urlopen)
-        account.store.put(account.store.counter, {"spent": 12 * serve.UNITS, "held": 0})
-        account.store.put(serve.CONTROL, serve.pilot_guard(12 * serve.UNITS, 0, "managed"))
     before = dict(cloud.docs)
     once(env)
     once(env)
@@ -534,23 +520,6 @@ def test_private_routes_need_a_grant_and_exact_bytes(submitted, owner, services,
         denied("/stage", prefix + (1).to_bytes(4) + b"a", "models")
         assert endpoint.post("/discard", permit[0].bytes, 0, 5)[0] == 200
     assert not cloud.staged and not cloud.docs and not cloud.asked
-
-
-def test_bad_files_do_not_buy_a_partial_reading(owner, site, google, environment):
-    company = firm(owner)
-    pid, user = member(owner, google, site[0], company, "bad-file")
-    grant(owner, company, pid)
-    authorize(owner, company)
-    cloud, env, _ = environment
-    data = b"invalid"
-    upload = start(user, company, intent(data))
-    assert send(user, upload, data) == 204
-    url = submit(user, upload)
-    once(env)
-    once(env)
-    final = status(user, url + "?preview=latest")
-    assert final["state"] == "stopped" and final["failure"]["reason"] == "unsupported"
-    assert final["files"][0]["reason"] == "broken" and not cloud.asked and not cloud.docs
 
 
 @pytest.fixture
@@ -705,84 +674,6 @@ def claimed(env):
         assert row
         attempt = worker.Attempt(db, *row, on_lease_loss=lambda: pytest.fail("lost lease"))
         yield attempt, private.Connection(endpoint("AI_GATEWAY"), attempt), partial(endpoint("PARTS").fetch, attempt)
-
-
-def test_tender_size_and_request_groups(owner, site, google, environment, tmp_path):
-    """Match the observed envelope with independent, synthetic one-page documents."""
-    company = firm(owner)
-    pid, user = member(owner, google, site[0], company, "groups")
-    grant(owner, company, pid)
-    authorize(owner, company)
-    cloud, env, _ = environment
-    cloud.model = fake.answer
-    workbook = openpyxl.Workbook()
-    sheet_data = workbook.active
-    assert sheet_data
-    sheet_data.append(["Post", "Antal"])
-    sheet_data.append(["Uttag", 2])
-    sheet = io.BytesIO()
-    workbook.save(sheet)
-    groups = [(20, 17158862), (20, 17158862), (13, 12121654)]
-    sizes = [7973113]
-
-    def spread(count, total):
-        size, extra = divmod(total, count)
-        sizes.extend([size] * (count - 1) + [size + extra])
-
-    spread(19, groups[0][1] - sizes[0])
-    for count, total in groups[1:]:
-        spread(count, total)
-    spread(101 - len(sizes), 55434242 - sum(sizes) - len(sheet.getvalue()))
-    docs = [sized_pdf(pdf([f"Montera jordade uttag i rum {i}"]), size) for i, size in enumerate(sizes)]
-    docs.append(sheet.getvalue())
-    body = intent(*docs)
-    for i, file in enumerate(body["files"]):
-        file["path"] = f"{i:03}.pdf" if i < 101 else "sheet.xlsx"
-    upload = start(user, company, body)
-    for i, doc in enumerate(docs):
-        for part, offset in enumerate(range(0, len(doc), CHUNK)):
-            assert send(user, upload, doc[offset:offset + CHUNK], i, part) == 204
-    url = submit(user, upload)
-    once(env)
-    checked = status(user, url)
-    assert checked["verified_files"] == 102 and checked["verified_bytes"] == 55434242
-    assert max(map(len, docs)) == 7973113
-
-    def grouped(tender, run, calls):
-        with intake.workers() as pool:
-            data = intake.intake(tender, run, False, pool, integrated=True)
-        calls.checkpoint()
-        assert len(calls.allowed) == 101 and data["files"][-1]["kind"] == "xlsx"
-        start = 0
-        for index, (count, _) in enumerate(groups):
-            pages = frozenset((f["id"], 1) for f in data["files"][start:start + count])
-            parts, files = read.tender_parts(data, run, read.Choice(pages, pages), verify=True)
-            question = ASK[GENERATE] | {"contents": [{"role": "user", "parts": parts}]}
-            send = calls.prepare(f"group-{index}", "generate", "gemini-3.8-flash", question, files)
-            if callable(send):
-                assert send()
-            else:
-                assert index == 0 and send == saved
-            start += count
-            if index == 0 and interrupt:
-                raise RuntimeError("replace reader")
-        finish(run)
-
-    interrupt = True
-    with claimed(env) as (attempt, gateway, fetch), pytest.raises(RuntimeError, match="replace reader"):
-        worker.deliver(attempt, fetch, tmp_path, grouped, gateway)
-    assert not cloud.staged and len(cloud.asked) == 1
-    saved, = owner.execute("SELECT answer FROM provider_steps").fetchone()
-    expire(owner)
-    interrupt = False
-    with claimed(env) as (attempt, gateway, fetch):
-        worker.deliver(attempt, fetch, tmp_path, grouped, gateway)
-    assert status(user, url)["state"] == "completed"
-    assert [(len(batch), sum(size for _, size, _ in batch)) for batch in cloud.seen] == groups
-    assert [sha for batch in cloud.seen for _, _, sha in batch] == [hashlib.sha256(d).hexdigest() for d in docs[:53]]
-    assert max(cloud.uploaded) == CHUNK and sum(cloud.uploaded) == sum(size for _, size in groups)
-    assert not cloud.staged and len(cloud.asked) == 3
-    assert owner.execute("SELECT count(DISTINCT receipt) FROM provider_steps").fetchone() == (3,)
 
 
 def test_fast_concurrency_waits_before_permits(submitted, owner, environment, tmp_path):

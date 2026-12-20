@@ -238,9 +238,13 @@ run "development" {
       google_compute_instance.reader[0].service_account[0].email == "reader@example.invalid" &&
       length(google_compute_instance.reader[0].network_interface[0].access_config) == 0 &&
       google_artifact_registry_repository_iam_member.pull[0].member == "serviceAccount:reader@example.invalid" &&
-      alltrue([for part in [
+      # The launcher also quotes the expected values in grep commands.
+      alltrue([for setting in [
         "PROJECT_NUMBER=123456789012", "ENVIRONMENT=development", "GOOGLE_CLOUD_PROJECT=example-develop",
-        "ESTIM_SERVICES=cloud-run", "ESTIM_ON_DEMAND=1", "MANAGED_LIMIT_USD=0", "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
+        "ESTIM_SERVICES=cloud-run", "ESTIM_ON_DEMAND=1", "MANAGED_LIMIT_USD=0"
+      ] : contains(split("\n", google_compute_instance.reader[0].metadata_startup_script), setting)]) &&
+      alltrue([for part in [
+        "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
         "europe-north1-docker.pkg.dev/example-develop/estim/consumer@${var.release.digests.consumer}",
         "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.digests.proxy}",
         "versions access 9 --secret=consumer-database-url", "versions access 6 --secret=parts-token",
@@ -253,6 +257,19 @@ run "development" {
       ])
     )
     error_message = "The VM needs pinned inputs, a private socket, no public IP and invocation access only to its two peers."
+  }
+  assert {
+    condition = (
+      length(google_storage_bucket_iam_member.originals) == 6 &&
+      alltrue([for grant in google_storage_bucket_iam_member.originals :
+        contains(["serviceAccount:app@example.invalid", "serviceAccount:parts@example.invalid"], grant.member) &&
+        (grant.role == "roles/storage.objectViewer" ||
+        (grant.member == "serviceAccount:app@example.invalid" && grant.role == "roles/storage.objectCreator")) &&
+        contains([for suffix in var.firms : "example-develop-firm-${suffix}"], grant.bucket) &&
+        grant.condition[0].expression == "resource.name.startsWith('projects/_/buckets/${grant.bucket}/objects/originals/')"
+      ])
+    )
+    error_message = "Only app and broker may read originals. Only app may create them. No listing or deletion."
   }
 }
 
@@ -331,7 +348,7 @@ run "on_demand" {
       length(google_monitoring_alert_policy.reader_uptime[0].notification_channels) == 0 &&
       one([for t in one(google_monitoring_alert_policy.reader_uptime[0].conditions).condition_threshold :
         t.comparison == "COMPARISON_GT" && t.threshold_value == 3600 && t.duration == "0s" &&
-        t.filter == join(" AND ", [
+        toset(split(" AND ", t.filter)) == toset([
           "resource.type = \"gce_instance\"", "resource.labels.project_id = \"example-develop\"",
           "resource.labels.zone = \"europe-north1-a\"", "resource.labels.instance_id = \"1230001\"",
           "metric.type = \"compute.googleapis.com/instance/uptime_total\""
@@ -360,16 +377,13 @@ run "on_demand" {
     error_message = "Only the scheduler may post an empty, authenticated wake request every minute."
   }
   assert {
-    condition = (
-      google_cloud_run_v2_service.service["wake"].template[0].scaling[0].min_instance_count == 0 &&
-      google_cloud_run_v2_service.service["wake"].template[0].scaling[0].max_instance_count == 1 &&
-      google_cloud_run_v2_service.service["wake"].template[0].containers[0].resources[0].limits.memory == "512Mi" &&
-      google_cloud_run_v2_service.service["wake"].template[0].containers[0].command == tolist(["python"]) &&
-      google_cloud_run_v2_service.service["wake"].template[0].containers[0].args == tolist(["-I", "/estim/api/wake.py"]) &&
-      { for e in google_cloud_run_v2_service.service["wake"].template[0].containers[0].env :
-        e.name => e.value if length(e.value_source) == 0
+    condition = one([for t in google_cloud_run_v2_service.service["wake"].template :
+      one(t.scaling).min_instance_count == 0 && one(t.scaling).max_instance_count == 1 &&
+      t.containers[0].resources[0].limits.memory == "512Mi" &&
+      concat(t.containers[0].command, t.containers[0].args) == tolist(["python", "-I", "/estim/api/wake.py"]) &&
+      { for e in t.containers[0].env : e.name => e.value if length(e.value_source) == 0
       } == { ENVIRONMENT = "development", GOOGLE_CLOUD_PROJECT = "example-develop" }
-    )
+    ])
     error_message = "The wake service must scale to zero and start only the private queue check."
   }
   assert {
@@ -383,17 +397,13 @@ run "on_demand" {
     )
     error_message = "The wake service may inspect and start only the development reader."
   }
-}
-
-run "service_alerts" {
-  command = plan
   assert {
     condition = (
-      length(google_monitoring_alert_policy.service_health) == 2 &&
+      toset(keys(google_monitoring_alert_policy.service_health)) == toset(["app", "wake"]) &&
       alltrue([for alert in concat(values(google_monitoring_alert_policy.service_health), google_monitoring_alert_policy.wake_failure) :
         alert.project == "example-develop" && alert.enabled && length(alert.notification_channels) == 0
       ]) &&
-      one(one(google_monitoring_alert_policy.wake_failure).conditions).condition_matched_log[0].filter == join(" AND ", [
+      toset(split(" AND ", one(one(google_monitoring_alert_policy.wake_failure).conditions).condition_matched_log[0].filter)) == toset([
         "resource.type = \"cloud_scheduler_job\"", "resource.labels.project_id = \"example-develop\"",
         "resource.labels.location = \"europe-west1\"", "resource.labels.job_id = \"estim-wake-dev\"", "severity >= ERROR"
       ]) &&
@@ -405,7 +415,7 @@ run "service_alerts" {
     condition = alltrue([for k, alert in google_monitoring_alert_policy.service_health :
       toset(one(alert.alert_strategy).notification_prompts) == toset(["OPENED", "CLOSED"]) &&
       one([for t in one(alert.conditions).condition_threshold :
-        t.filter == join(" AND ", [
+        toset(split(" AND ", t.filter)) == toset([
           "resource.type = \"cloud_run_revision\"", "resource.labels.project_id = \"example-develop\"",
           "resource.labels.location = \"europe-north1\"",
           "resource.labels.service_name = \"${k == "wake" ? "estim-wake-dev" : "estim-dev"}\"",
@@ -464,23 +474,6 @@ run "pause_wake" {
       google_compute_instance.reader[0].desired_status == null
     )
     error_message = "Pausing wake checks for maintenance must leave an active worker alone."
-  }
-}
-
-run "private_originals" {
-  command = plan
-  assert {
-    condition = (
-      length(google_storage_bucket_iam_member.originals) == 6 &&
-      alltrue([for grant in google_storage_bucket_iam_member.originals :
-        contains(["serviceAccount:app@example.invalid", "serviceAccount:parts@example.invalid"], grant.member) &&
-        (grant.role == "roles/storage.objectViewer" ||
-        (grant.member == "serviceAccount:app@example.invalid" && grant.role == "roles/storage.objectCreator")) &&
-        contains([for suffix in var.firms : "example-develop-firm-${suffix}"], grant.bucket) &&
-        grant.condition[0].expression == "resource.name.startsWith('projects/_/buckets/${grant.bucket}/objects/originals/')"
-      ])
-    )
-    error_message = "Only app and broker may read originals. Only app may create them. No listing or deletion."
   }
 }
 

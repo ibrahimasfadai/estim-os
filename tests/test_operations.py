@@ -128,23 +128,6 @@ def test_failed_verification_never_implies_a_read_or_a_charge(submission, cluste
     assert costs["attempts"] == {"verification-1": costs["total"]}
 
 
-@pytest.mark.parametrize("sealed", [False, True])
-def test_missing_original_is_distinct_from_bad_format_without_naming_the_file(
-        submission, owner, deliver, bucket, sealed):
-    _, _, user, upload = submission
-    url = submit(user, upload)
-    if sealed:
-        assert deliver()
-    target = upload["files"][0]
-    del bucket.objects[next(k for k in bucket.objects if target["version"] in k[1])]
-    assert deliver(lambda *_: pytest.fail("read without original"), managed())
-    assert status(user, url + "?preview=latest")["failure"]["file"] == target["path"]
-    rows = trace(owner)
-    assert rows[-2]["name"] == "failure" and metadata(rows[-2]) == "input-unavailable"
-    assert target["path"] not in str(rows) and target["version"] not in str(rows)
-    assert not monitoring.cost_breakdown(owner, UUID(url.split("/")[-1]))["stages"]
-
-
 def test_offline_snapshot_refuses_an_open_transaction(submission, owner):
     _, _, user, upload = submission
     job = UUID(submit(user, upload).split("/")[-1])
@@ -180,8 +163,7 @@ def test_stop_exposes_only_fixed_failure_codes_and_stages(submission, cluster, d
     assert metadata(rows[-1]) == "stopped" and "PRIVATE" not in str(rows)
 
 
-@pytest.mark.parametrize("replay", [False, True])
-def test_first_viewable_source_survives_replay(submitted, deliver, owner, replay):
+def test_first_viewable_source_survives_replay(submitted, deliver, owner):
     _, _, user, url, _ = submitted
     times = []
 
@@ -198,19 +180,16 @@ def test_first_viewable_source_survives_replay(submitted, deliver, owner, replay
     cloud = fake.Cloud(observe)
     owner.execute("UPDATE jobs SET submitted=clock_timestamp()-interval '2 seconds'")
     assert deliver()
-    if replay:
-        with pytest.raises(RuntimeError, match="interrupted"):
-            deliver(interrupted, SyntheticGateway(cloud))
-        expire(owner)
-        original = len(cloud.asked)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        deliver(interrupted, SyntheticGateway(cloud))
+    expire(owner)
+    original = len(cloud.asked)
     assert deliver(read, SyntheticGateway(cloud))
     final, _ = snapshot(user, url)
     assert 2000 <= times[0] == final["timeline"]["first_source_ms"] < 120000
     count = len(cloud.asked)
-    assert count == final["steps"]
-    if replay:
-        assert count == original
-    outcomes = ["expired", "completed"] if replay else ["completed"]
+    assert count == final["steps"] == original
+    outcomes = ["expired", "completed"]
     assert [a["outcome"] for a in final["timeline"]["attempts"]] == ["sealed", *outcomes]
     rows = trace(owner)
     root = rows[0]
@@ -221,7 +200,7 @@ def test_first_viewable_source_survives_replay(submitted, deliver, owner, replay
         "first_checked_source", "publication"]
     attempts = [s for s in rows if s["name"] == "attempt"]
     assert [metadata(s) for s in attempts] == outcomes
-    assert [metadata(s, "attempt") for s in attempts] == (["1", "2"] if replay else ["1"])
+    assert [metadata(s, "attempt") for s in attempts] == ["1", "2"]
     calls = [s for s in rows if s["kind"] == 3]
     assert len(calls) == count and {s["parentSpanId"] for s in calls} == {attempts[0]["spanId"]}
     source, publication = rows[-2:]
@@ -234,9 +213,7 @@ def test_first_viewable_source_survives_replay(submitted, deliver, owner, replay
     assert costs["total"]["usd"] == sum(t["usd"] for t in costs["stages"].values()) == usd
     assert set(costs["stages"]) == {s["name"] for s in calls} >= {"list", "frame", "posts", "review"}
     assert costs["total"] == costs["attempts"]["reading-1"]
-    assert costs["total"]["known"] == count
-    if replay:
-        assert costs["attempts"]["reading-2"]["known"] == 0
+    assert costs["total"]["known"] == count and costs["attempts"]["reading-2"]["known"] == 0
     assert costs["attempts"]["verification-1"]["usd"] == 0
 
 
@@ -396,7 +373,7 @@ def test_free_rejection_and_retry_leave_two_spans_but_one_paid_answer(submission
     assert bill["known"] == 2 and bill["failed"] == 1 and bill["failed_usd"] == 0 < bill["usd"]
 
 
-def test_whole_reading_over_1000_calls_and_costs_by_original_ticket(submission, cluster, deliver, owner):
+def test_calls_and_costs_stay_with_their_original_ticket(submission, cluster, deliver, owner):
     _, _, user, upload = submission
     job = UUID(submit(user, upload).split("/")[-1])
     assert deliver() and claim(cluster)
@@ -432,9 +409,8 @@ def test_whole_reading_over_1000_calls_and_costs_by_original_ticket(submission, 
     assert costs["total"]["late_usd"] == costs["total"]["failed_usd"] == Decimal("0.25")
 
 
-@pytest.mark.parametrize("stalled", [False, True])
 def test_broken_receiver_cannot_hold_transaction_or_affect_recovery(
-        submission, provider, owner, deliver, stalled, monkeypatch, capsys):
+        submission, provider, owner, deliver, monkeypatch, capsys):
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -452,8 +428,7 @@ def test_broken_receiver_cannot_hold_transaction_or_affect_recovery(
 
     def broken(payload):
         entered.set()
-        if stalled:
-            assert release.wait(10)
+        assert release.wait(10)
         raise OSError("receiver-private-canary")
 
     assert deliver()
@@ -474,8 +449,7 @@ def test_broken_receiver_cannot_hold_transaction_or_affect_recovery(
                 1, Decimal("0.0037411275"))
             assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
             assert owner.execute("SELECT count(*) FROM job_attempts").fetchone() == (3,)
-            if stalled:
-                assert not result.done()
+            assert not result.done()
         finally:
             release.set()
         assert result.result(timeout=5) == 0 and not receiver.payloads

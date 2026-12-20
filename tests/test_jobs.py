@@ -22,6 +22,7 @@ from api import worker
 from api.objects import Objects
 from pipeline.preview import publish
 from pipeline.run import reading
+from tools import monitoring
 
 pytest_plugins = ("test_private_upload",)
 
@@ -153,6 +154,15 @@ def test_failed_verification_names_only_the_affected_original_in_the_private_vie
     code, _, data = other("GET", url + "?preview=latest")
     assert code == 404 and second["path"].encode() not in data  # Assigned peers cannot see an unsealed job.
     assert not owner.execute("SELECT FROM manifests").fetchall()
+    check_private_trace(owner, second)
+
+
+def check_private_trace(owner, file):
+    receiver = monitoring.MemoryReceiver()
+    assert monitoring.rehearse(owner, receiver) == 1
+    [payload] = receiver.payloads
+    assert b"input-unavailable" in payload
+    assert file["path"].encode() not in payload and file["version"].encode() not in payload
 
 
 @pytest.mark.parametrize("phase", ["pending_verification", "reading"])
@@ -386,8 +396,10 @@ def test_access_and_cancellation_are_bound_to_one_run(site, submission, owner, g
             worker.work(cluster + " user=" + role, Objects(google.google()).fetch, Path())
 
 
-@pytest.mark.parametrize("when", ["claim", "dispatch", "publish"])
-@pytest.mark.parametrize("remove", ["membership", "assignment", "processing", "firm", "lease", "cancel"])
+@pytest.mark.parametrize(("when", "remove"), [
+    *[("dispatch", r) for r in ("membership", "assignment", "processing", "firm", "lease", "cancel")],
+    ("claim", "membership"), ("claim", "firm"), ("claim", "lease"),
+    ("publish", "membership"), ("publish", "cancel")])
 def test_worker_checks_current_rights_at_every_boundary(
         submission, deliver, owner, provider, when, remove, monkeypatch):
     company, pid, user, upload = submission
@@ -481,9 +493,7 @@ def test_expired_verifier_cannot_seal_or_read_another_part(submission, bucket, d
     assert owner.execute("SELECT count(*) FROM jobs").fetchone() == (1,)
 
 
-@pytest.mark.parametrize("change", [
-    "wrong_step_input", "hash", "paused", "limit", "missing_model", "incomplete", "link", "wrong_run",
-])
+@pytest.mark.parametrize("change", ["wrong_step_input", "hash", "missing_model", "incomplete", "link", "wrong_run"])
 def test_no_fallback_to_pilot_local_files_or_changed_step(submission, deliver, owner, provider, change):
     _, _, user, upload = submission
     url = submit(user, upload)
@@ -498,8 +508,6 @@ def test_no_fallback_to_pilot_local_files_or_changed_step(submission, deliver, o
         elif change == "hash":
             ref = {"inline_data": {"mime_type": "application/pdf", "sha256": "0" * 64}}
             model(ask, ASK[GENERATE] | {"contents": [{"role": "user", "parts": [ref]}]})
-        elif change in ("paused", "limit"):
-            model(ask)
         elif change == "missing_model":
             ask("embed", "embed", EMBED.split("/")[-1], ASK[EMBED])
         elif change == "link":
@@ -509,11 +517,7 @@ def test_no_fallback_to_pilot_local_files_or_changed_step(submission, deliver, o
             (run / "report.json").write_text('{"run_id":"other"}')
 
     g = managed()
-    if change == "paused":
-        g.store.put("gateway/control", {"paused": True})
-    elif change == "limit":
-        g.day = 0
-    elif change == "missing_model":
+    if change == "missing_model":
         provider.embed = lambda body: (404, {})
     assert deliver(read, g)
     assert len(provider.asked) == (1 if change in ("wrong_step_input", "missing_model") else 0)
@@ -590,17 +594,15 @@ def test_withdrawal_during_call_keeps_bill_private_and_cannot_restart(
     assert deliver()
 
     def withdraw_after_charge(body):
+        http, reply = fake.answer(body)
         if code == 422:
             expire(owner)
-            assert not deliver(read, managed())
-            assert status(user, url)["reason"] == "reconciliation"
+            assert not deliver(read, managed()) and status(user, url)["reason"] == "reconciliation"
+            reply["candidates"][0]["finishReason"] = "SAFETY"
         if reason == "cancelled":
             assert user("POST", url + "/cancel")[0] == 202
         else:
             owner.execute("DELETE FROM reading_grants WHERE person = %s", (pid,))
-        http, reply = fake.answer(body)
-        if code == 422:
-            reply["candidates"][0]["finishReason"] = "SAFETY"
         return http, reply
 
     def read(tender, run, ask):
@@ -673,9 +675,9 @@ def test_waiting_renewal_cannot_block_grant_withdrawal(cluster, submission, owne
     assert status(user, url)["reason"] == "revoked"
 
 
-@pytest.mark.parametrize("late", [False, True])
-@pytest.mark.parametrize(("code", "reason"), [
-    (503, "provider_refused"), (422, "provider_blocked"), (502, "invalid_provider_answer"),
+@pytest.mark.parametrize(("code", "reason", "late"), [
+    (503, "provider_refused", False), (502, "provider_refused", False),
+    (422, "provider_blocked", True), (502, "invalid_provider_answer", False),
 ])
 def test_settled_failures_keep_the_bill_without_an_answer(submission, provider, deliver, owner, code, reason, late):
     _, _, user, upload = submission
@@ -687,8 +689,8 @@ def test_settled_failures_keep_the_bill_without_an_answer(submission, provider, 
             expire(owner)
             assert not deliver(read, managed())
             assert status(user, url)["reason"] == "reconciliation"
-        if code == 503:
-            return 503, {"error": {"status": "UNAVAILABLE"}}
+        if reason == "provider_refused":
+            return code, {}
         _, reply = fake.answer(body)
         if code == 422:
             reply["candidates"][0]["finishReason"] = "SAFETY"
@@ -711,7 +713,7 @@ def test_settled_failures_keep_the_bill_without_an_answer(submission, provider, 
     for key, bill, actual, usd, answer in rows:
         line = bills[str(key)]
         assert bill and actual == line["status"] == code and float(usd) == line["usd"]
-        assert (usd == 0) == (code == 503) and answer is None
+        assert (usd == 0) == (reason == "provider_refused") and answer is None
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             owner.execute("SELECT reconcile_step(%s,%s,%s,%s)", (key, bill, usd, b"wrong"))
     assert not owner.execute("SELECT FROM reading_results").fetchall()

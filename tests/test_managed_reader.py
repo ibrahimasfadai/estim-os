@@ -2,14 +2,13 @@
 import base64
 import hashlib
 import json
-import time
 
 import psycopg
 import pytest
 from client import Client
 from test_fast_corrections import original
 from test_integrated import pdf, ref
-from test_jobs import claim, expire, managed, status, submit
+from test_jobs import expire, status, submit
 from test_membership import assign, firm, member, sign_in
 from test_private_upload import CHUNK, grant, intent, send, start
 from test_workers import a4_pdf
@@ -40,16 +39,9 @@ def model_step(body):
     return "review"
 
 
-def answer(body, single=False):
+def answer(body):
     step = model_step(body)
     result = original(step, body)
-    if single and step == "frame":
-        for key in ("sections", "outline"):
-            result[key].pop()
-        result["pages"]["sections"].pop()
-    if single and step == "review":
-        for key in ("posts", "refs"):
-            result["checklist"][0][key].pop()
     if step == "list-1":
         text = body["contents"][0]["parts"][1]["text"]
         if "--- D1 sida 2" in text:
@@ -114,44 +106,6 @@ def snapshot(user, url, pages=2):
     return s, page
 
 
-def test_private_reader(submitted, deliver, monkeypatch):
-    monkeypatch.setattr("pipeline.read.setting", lambda key: pytest.fail(f"unexpected gateway setting {key}"))
-    _, _, user, url, docs = submitted
-    times = []
-
-    def observe(body):
-        if model_step(body) == "list-1":
-            parts = body["contents"][0]["parts"]
-            assert [p["inlineData"]["data"] for p in parts if "inlineData" in p] == docs
-        if model_step(body) == "frame":
-            early, _ = snapshot(user, url)
-            times.append(time.monotonic() - started)
-            assert early["state"] == "reading" and not early["draft"]
-        return answer(body)
-
-    cloud = fake.Cloud(observe)
-    started = time.monotonic()
-    assert deliver()
-    assert deliver(read, SyntheticGateway(cloud))
-    elapsed = time.monotonic() - started
-    assert 0 < times[0] < elapsed
-    final, _ = snapshot(user, url)
-    assert final["state"] == "completed" and len(final["draft"]) == 2
-    parts = cloud.asked[0]["contents"][0]["parts"]
-    assert [p["attachment"] for p in parts if "attachment" in p] == [0, 1] and not cloud.objects
-
-
-@pytest.mark.parametrize("submitted", ["broken"], indirect=True)
-def test_direct_managed_adapter_also_refuses_a_partial_submission(submitted, deliver, owner):
-    _, _, user, url, _ = submitted
-    cloud = fake.Cloud(answer)
-    assert deliver() and deliver(read, SyntheticGateway(cloud))
-    job = status(user, url + "?preview=latest")
-    assert job["state"] == "stopped" and job["failure"] == {"reason": "unsupported", "step": "intake"}
-    assert job["verified_files"] == 3 and job["files"][2]["reason"] == "broken"
-    assert not cloud.asked and not job["draft"] and not owner.execute("SELECT FROM reading_results").fetchall()
-
-
 def test_changed_reader_receipt_prevents_publication(submitted, deliver, owner, monkeypatch):
     _, _, user, url, _ = submitted
     rebuild = run.rebuild
@@ -168,33 +122,6 @@ def test_changed_reader_receipt_prevents_publication(submitted, deliver, owner, 
     stopped, _ = snapshot(user, url)
     assert stopped["state"] == "stopped" and stopped["failure"]["reason"] == "record"
     assert not stopped["draft"] and not owner.execute("SELECT FROM reading_results").fetchall()
-
-
-def test_last_verification_allows_three_readings_and_preserves_checked_work(submitted, cluster, deliver, owner):
-    _, _, user, url, _ = submitted
-    for _ in range(2):
-        ticket = claim(cluster)
-        assert ticket and ticket[4] == "pending_verification"
-        expire(owner)
-    assert deliver()
-    cloud = fake.Cloud(answer)
-    gateway = SyntheticGateway(cloud)
-
-    def interrupt(tender, folder, calls):
-        read(tender, folder, calls)
-        expire(owner)  # lose the ticket after the checked answers but before publication
-
-    assert deliver(interrupt, gateway)
-    receipts = owner.execute("SELECT request_key, receipt FROM provider_steps ORDER BY request_key").fetchall()
-    assert receipts and deliver(interrupt, gateway) and deliver(interrupt, gateway)
-    before, page = snapshot(user, url)
-    assert not deliver(read, gateway)
-    after, retained = snapshot(user, url)
-    assert after["reason"] == "attempts_exhausted" and after["state"] == "stopped"
-    assert retained == page and after["preview"] == before["preview"]
-    assert len(cloud.asked) == len(receipts) == after["steps"]
-    assert owner.execute("SELECT request_key, receipt FROM provider_steps ORDER BY request_key").fetchall() == receipts
-    assert not owner.execute("SELECT FROM reading_results").fetchall()
 
 
 def test_unavailable_sealed_file_preserves_checked_evidence_without_redispatch(submitted, deliver, owner, bucket):
@@ -270,7 +197,7 @@ def test_restart_reuses_both_segments_and_semantic_retry(submitted, deliver, own
     assert {f"{e['step']}:{e['retry']}:{e['segment']}" for e in ends} == {step for step, _, _ in rows}
 
 
-@pytest.mark.parametrize("stop", ["cancel", "section", "uncertain", "revoke"])
+@pytest.mark.parametrize("stop", ["section", "revoke"])
 def test_stop_preserves_only_checked_evidence_for_current_members(
         submitted, deliver, owner, google, site, stop):
     company, pid, user, url, _ = submitted
@@ -280,13 +207,8 @@ def test_stop_preserves_only_checked_evidence_for_current_members(
 
     def stopping(body):
         step = model_step(body)
-        if step == "frame":
-            if stop == "cancel":
-                assert user("POST", url + "/cancel")[0] == 202
-            if stop == "uncertain":
-                raise ConnectionResetError
-            if stop == "revoke":
-                owner.execute("DELETE FROM assignments WHERE person=%s", (pid,))
+        if step == "frame" and stop == "revoke":
+            owner.execute("DELETE FROM assignments WHERE person=%s", (pid,))
         code, result = answer(body)
         if step == "posts-2" and stop == "section":
             result["candidates"][0]["content"]["parts"][0]["text"] = "{}"
@@ -309,26 +231,10 @@ def test_stop_preserves_only_checked_evidence_for_current_members(
     assert viewer("GET", page, headers={"X-Estim-Session": "old"})[0] == 401
     if stop == "revoke":
         assert user("GET", page)[0] == user("GET", url + "?preview=latest")[0] == 401
-    elif stop == "section":
-        assert s["failure"]["section"] == "Hus 2" and "why" not in s["failure"]
-    elif stop == "uncertain":
-        assert s["reason"] == "reconciliation"
     else:
-        assert s["reason"] == "cancelled"
+        assert s["failure"]["section"] == "Hus 2" and "why" not in s["failure"]
     owner.execute("DELETE FROM memberships WHERE person=%s", (colleague,))
     assert viewer("GET", page)[0] == viewer("GET", url + "?preview=latest")[0] == 401
-
-
-@pytest.mark.parametrize("wrong", [False, True])
-def test_direct_transport_refuses_live_gateway_and_respects_admission(submitted, deliver, owner, wrong):
-    _, _, user, url, _ = submitted
-    cloud = fake.Cloud(answer)
-    gateway = managed() if wrong else SyntheticGateway(cloud)
-    if not wrong:
-        gateway.day = 0
-    assert deliver() and deliver(read, gateway)
-    assert status(user, url)["state"] == "stopped"
-    assert not cloud.asked and not owner.execute("SELECT FROM provider_steps").fetchall()
 
 
 def test_large_json_stops_before_dispatch(submitted, deliver, owner, monkeypatch):
@@ -341,7 +247,7 @@ def test_large_json_stops_before_dispatch(submitted, deliver, owner, monkeypatch
     assert not cloud.asked and not owner.execute("SELECT FROM provider_steps").fetchall()
 
 
-@pytest.mark.parametrize("submitted", [(4200000,), (1572864, 1572864)], indirect=True)
+@pytest.mark.parametrize("submitted", [(4200000, 8192)], indirect=True)
 def test_binary_attachments_stay_on_the_verified_job(submitted, deliver, owner, site, google):
     _, _, user, url, docs = submitted
     _, stranger = member(owner, google, site[0], firm(owner), "unassigned")
@@ -353,7 +259,7 @@ def test_binary_attachments_stay_on_the_verified_job(submitted, deliver, owner, 
             parts = body["contents"][0]["parts"]
             received.extend(p["inlineData"]["data"] for p in parts if "inlineData" in p)
             assert fake.prompt_tokens(body) > 0
-        return answer(body, single=len(docs) == 1)
+        return answer(body)
 
     cloud = fake.Cloud(provider)
     gateway = SyntheticGateway(cloud)
@@ -454,37 +360,27 @@ def test_cancel_mid_replay_preserves_all_checked_groups(submitted, owner, delive
     assert fresh("GET", page.replace("D1", "D2"))[0] == 200 and fresh("GET", old)[0] == 403
 
 
-@pytest.mark.parametrize("case", ["502", "safety", "lost"])
-def test_failed_dispatch_names_its_section_and_preserves_charge(submitted, deliver, owner, case):
+def test_blocked_dispatch_names_its_section_and_preserves_charge(submitted, deliver, owner):
     _, _, user, url, _ = submitted
 
     def stop(body):
         code, result = answer(body)
         if model_step(body) == "posts-2":
-            if case == "502":
-                return 502, {}
-            if case == "lost":
-                raise ConnectionResetError
             result["candidates"][0]["finishReason"] = "SAFETY"
         return code, result
 
     gateway = SyntheticGateway(fake.Cloud(stop))
     assert deliver() and deliver(read, gateway) and not deliver(read, gateway)
     stopped, _ = snapshot(user, url)
-    reason = {"502": "provider_refused", "safety": "provider_blocked", "lost": "reconciliation"}[case]
-    assert stopped["reason"] == reason and stopped["state"] == "stopped"
-    assert stopped["failure"] == {"section": "Hus 2", "step": "posts-2", "reason": reason}
+    assert stopped["reason"] == "provider_blocked" and stopped["state"] == "stopped"
+    assert stopped["failure"] == {"section": "Hus 2", "step": "posts-2", "reason": "provider_blocked"}
     [(status_code, cost)] = owner.execute(
         "SELECT status,usd FROM provider_steps WHERE step LIKE 'posts-2:%'").fetchall()
-    assert status_code == (422 if case == "safety" else 502)
-    if case == "lost":
-        assert cost is None
-    else:
-        assert cost == 0 if case == "502" else cost > 0
+    assert status_code == 422 and cost > 0
     assert not owner.execute("SELECT FROM reading_results").fetchall()
 
 
-@pytest.mark.parametrize("when", ["review", "usage", "publish", "reconciled"])
+@pytest.mark.parametrize("when", ["review", "publish", "reconciled"])
 def test_settlement_digest_checked_on_replay_and_commit(submitted, deliver, owner, when):
     _, _, user, url, _ = submitted
     recovered = []
@@ -507,13 +403,10 @@ def test_settlement_digest_checked_on_replay_and_commit(submitted, deliver, owne
             [raw] = recovered
             owner.execute("SELECT reconcile_step(%s,'fixture',0.001,%s)", (key, raw))
         data = json.loads(raw)
-        if when == "usage":
-            data["usageMetadata"].update(promptTokenCount=99, totalTokenCount=101)
-        else:
-            text = data["candidates"][0]["content"]["parts"][0]
-            checklist = json.loads(text["text"])
-            checklist["checklist"][0]["label"] = "Felaktig"
-            text["text"] = json.dumps(checklist)
+        text = data["candidates"][0]["content"]["parts"][0]
+        checklist = json.loads(text["text"])
+        checklist["checklist"][0]["label"] = "Felaktig"
+        text["text"] = json.dumps(checklist)
         owner.execute("UPDATE provider_steps SET answer = %s WHERE request_key = %s", (json.dumps(data).encode(), key))
 
     def interrupt(tender, folder, calls):

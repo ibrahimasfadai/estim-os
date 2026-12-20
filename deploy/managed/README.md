@@ -25,18 +25,27 @@ See [private reading services](reader.md) for the offline consumer, parts broker
 
 ## What must survive an instance restart
 
+The estimator can close the browser once Estim has received the submission. A replacement
+worker reads the recorded object generations from the firm's private bucket through the parts
+broker. A fresh API instance serves the estimate and cited pages from PostgreSQL. Neither
+needs the original computer. Uploading a file leaves the user's own source copy untouched.
+
+Test this with [two firms and an empty API disk](../../tests/test_managed_service.py).
+For backup, [reconstruct the originals](../recovery.md#fetch-new-managed-originals) on an
+isolated recovery host. The model staging bucket expires and cannot serve as a backup.
+
 Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run's writable filesystem is
 [temporary](https://docs.cloud.google.com/run/docs/container-contract). The managed check has no SQLite fallback.
 
-| Current writer and files | Destination |
+| Original disk writes | Managed storage and recovery |
 | --- | --- |
 | [Store](../../api/store.py) and [identity](../../api/identity.py) write `state/estim.db`, its journal and WAL. | Cloud SQL for PostgreSQL holds sessions, pins, edits, authors and removals. Identity Platform holds accounts. Discard old sessions and legacy credentials during migration. |
 | [Upload](../../api/reading.py) writes `projects/.upload-*`, `projects/<project>/tender/**` and `upload.json`. | Private firm bucket for immutable originals. PostgreSQL for upload intent, manifest, owner, digest, size and accepted generation. Expire unfinished transfers. |
 | [Removal](../../api/reading.py) renames projects and runs to `.removing-*` and writes a marker and `.part`. | PostgreSQL records revocation and pending deletion first. Retry object deletion by generation and retain the deletion record through restores. |
 | [Runner](../../pipeline/run.py) writes `run.json`, `events.jsonl`, `lock` and `log.txt`. The API locks the runs directory. | PostgreSQL stores attempts, leases, cancellation and ordered progress. Keep process IDs and locks on one worker. Protect raw logs as tender content. Send only redacted events to Cloud Logging. |
-| [Intake](../../pipeline/intake.py) writes `intake/*.json`, `intake.json`, `files.json` and `b/` including pages, thumbnails, lines and manifest. | Firm bucket by version and attempt. Replace local paths with authorized references when materializing a run. |
-| [Reader](../../pipeline/read.py) writes `calls/`, incomplete answers, `calls-*/` and `cuts/`. [Gateway](../../ai_gateway/serve.py) stores model copies and counts. | Protect answers in the firm bucket. Keep provider receipts and retry decisions in PostgreSQL. Rebuild cuts locally. Give model copies a separate seven-day staging bucket. Keep gateway limits in Firestore. |
-| [Result and rebuild](../../pipeline/run.py) write `bundle.json`, `report.json`, `b/{labels,overlaps,guides,files}.json` and `replaced-*/`. | Store immutable revisions in the firm bucket. Publish one revision pointer in PostgreSQL after checking the active lease. |
+| [Intake](../../pipeline/intake.py) writes `intake/*.json`, `intake.json`, `files.json` and `b/` including pages, thumbnails, lines and manifest. | Each attempt uses private scratch space. PostgreSQL retains the file inventory, checked previews and cited page images. |
+| [Reader](../../pipeline/read.py) writes `calls/`, incomplete answers, `calls-*/` and `cuts/`. [Gateway](../../ai_gateway/serve.py) stores model copies and counts. | PostgreSQL holds saved answers, receipts, cuts and retry decisions. The gateway uses a separate seven-day staging bucket and Firestore counters. |
+| [Result and rebuild](../../pipeline/run.py) write `bundle.json`, `report.json`, `b/{labels,overlaps,guides,files}.json` and `replaced-*/`. | PostgreSQL publishes the result and verified sources under the current lease. Corrections and approvals remain tied to the reviewed revision. |
 | [Temporary files](../../pipeline/__init__.py), `unzipped/`, archive parts, guard directories and `tmp/`. | Private scratch disk per worker attempt. Recreate from the manifest and checkpoints. Never mount a bucket over the run folder. |
 | [Backup and restore](../../api/backup.py) write `state/server.lock`, `backups/estim-*.db`, parts and `state/*-replaced.db`. [The VM](../golive.sh) also takes disk snapshots. | Cloud SQL backups and point-in-time recovery. Copy protected objects and manifests to a separate backup bucket. Reconcile revocations and deletions before reopening an isolated restore. |
 | [Machine setup](../machine.sh) writes `.env`, release folders, build caches, symlinks, Caddy and systemd configuration, journals and `/run/estim-*`. | Secret Manager, pinned images in Artifact Registry, Cloud Run revisions, managed TLS and redacted logs. Drop deployment scratch files. |

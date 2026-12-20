@@ -179,8 +179,9 @@ pull from this project's repository, access its own secrets, connect to this SQL
 `estim-parts-dev` and `ai-gateway-dev`. It has no bucket, Firestore, identity administration or model grants.
 
 Private DNS routes the consumer's project-number-based `run.app` audiences through Private Google Access.
-All four services require internal ingress and IAM authentication. No end-user or public invocation is
-granted. The [bucket policies](infra/stores.tf) confine the broker to reading `originals/` in configured
+All four services default to internal ingress and IAM authentication. The optional
+[development login](README.md#browser-login-in-development) changes only the app. The
+[bucket policies](infra/stores.tf) confine the broker to reading `originals/` in configured
 firm buckets. The gateway gets staging and its own Firestore counters. It uses the managed EU configuration
 with every limit zero. No Vertex API enablement or model grant is included.
 

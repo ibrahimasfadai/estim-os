@@ -1,7 +1,7 @@
 // The log-in screen: the email and password of a person the owner added in Google's console, then back to the page the
 // person came from. Without a password, or with one forgotten, the person asks here for Google's email, whose link opens
 // Google's page that sets one.
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
 import { API } from '../projects'
 import { backTo, sessionChanged } from '../app/me'
@@ -56,16 +56,31 @@ const link = { ...quiet, padding: 0, border: 0, background: 'none', textAlign: '
 export default function LogIn() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [invitation, setInvitation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invitation') ?? '')
+  const [invitation, setInvitation] = useState('')
+  const [fromLink, setFromLink] = useState('')
   const [forgot, setForgot] = useState(false)
   const [error, setError] = useState('')
   const [sent, setSent] = useState('')
   const [busy, setBusy] = useState(false)
+  // Keep the link's code out of browser history and password manager fields.
+  useEffect(() => {
+    const takeLink = () => {
+      const code = new URLSearchParams(location.hash.slice(1)).get('invitation')
+      if (code === null) return
+      history.replaceState(history.state, '', location.pathname + location.search)
+      setFromLink(code)
+      setInvitation('')
+      setError('')
+    }
+    takeLink()
+    addEventListener('hashchange', takeLink)
+    return () => removeEventListener('hashchange', takeLink)
+  }, [])
   const show = (form: boolean) => { setForgot(form); setError(''); setSent('') }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const response = await send('/api/login', { email, password, invitation: invitation.trim() || undefined })
+    const response = await send('/api/login', { email, password, invitation: fromLink || invitation.trim() || undefined })
     if (response?.ok) {
       if ((await response.json()).session) sessionChanged()
       return location.replace(backTo(location.search))
@@ -99,10 +114,13 @@ export default function LogIn() {
       {mail}
       <Field id="password" label="Lösenord" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       <Problem text={error} />
-      <details open={!!invitation}>
+      {fromLink ? <>
+        <p style={quiet}>Du har öppnat en inbjudan. Logga in med den e-postadress som du blev inbjuden med.</p>
+        <button type="button" style={link} onClick={() => { setFromLink(''); setError('') }}>Fortsätt utan inbjudan</button>
+      </> : <details open={!!invitation}>
         <summary style={{ ...quiet, cursor: 'pointer' }}>Jag har en inbjudan</summary>
         <Field id="invitation" label="Inbjudningskod" type="password" autoComplete="off" required={false} value={invitation} onChange={(e) => setInvitation(e.target.value)} />
-      </details>
+      </details>}
       <button className="btnp" type="submit" disabled={busy} style={{ marginTop: 4 }}>{busy ? 'Loggar in …' : 'Logga in'}</button>
       <button type="button" data-testid="forgot" onClick={() => show(true)} style={link}>Första gången, eller glömt lösenordet?</button>
     </Frame>

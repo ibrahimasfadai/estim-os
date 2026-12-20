@@ -190,7 +190,7 @@ class Identity:
                 case "POST", ["v1", "projects", project, "accounts:lookup"]:
                     self.admin(headers, project)
                     users = [{k: v for k, v in u.items() if k != "password"} for u in self.users[project].values()
-                             if u["localId"] in body.get("localId", [])]
+                             if u["localId"] in body.get("localId", []) or u["email"] in body.get("email", [])]
                     return {"kind": "identitytoolkit#GetAccountInfoResponse"} | ({"users": users} if users else {})
                 case "GET", ["admin", "v2", "projects", project, "config"]:
                     self.admin(headers, project)

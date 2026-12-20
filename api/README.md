@@ -13,9 +13,25 @@ A person is identified by the Google project and UID. Connect each tender UUID t
 `runs/<uuid>/<run_id>` and `projects/<uuid>` directories. Set `tenders.run_id` to the finished run to publish.
 A null pin lists the latest unfinished reading. Files in other directories grant no access.
 
+### Invite a colleague
+
+The project owner still creates the account in Identity Platform and keeps the initial password private.
+The user can choose a password through **Första gången, eller glömt lösenordet?** on the login screen.
+The account must be active and Google must report the email as verified before invitation and again at login.
+The app cannot create or verify an account.
+
+On **Aktiva projekt**, a firm admin chooses **Bjud in kollega**, selects the firm, enters the email and chooses
+**Skapa länk**. Copy the link before closing the dialog. Share it privately with the intended person.
+Only that account can use it, once within 24 hours. Creating a replacement invalidates the previous link for
+that account and firm. Membership alone gives no access to a tender.
+
+The API checks the firm role before using the existing project account lookup and checks it again at issuance.
+It binds the invitation to the Google project and UID, stores only a digest and sends no email. The browser
+removes the link fragment on opening the login page. Reopen the original link after a reload.
+
 | Caller | Request | Result |
 | --- | --- | --- |
-| Firm admin | `POST /api/firms/<uuid>/members` with `{uid}` | Returns a code once. A replacement cancels the previous code. No email is sent. |
+| Firm admin | `POST /api/firms/<uuid>/members` with `{email}` or `{uid}` | Returns the code once. An existing member gets 409. An unavailable or unverified account gets 422. |
 | Invitee | `POST /api/login` with `{email, password, invitation}` | A verified Google account matching the UID can redeem the code once within 24 hours. An existing member signs in without a code. |
 | Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles and a public session ID in `session`. |
 | Tender owner | `POST /api/projects/<uuid>/members` with `{uid, role}` | Assigns a current firm member as a `viewer` or `editor`. |

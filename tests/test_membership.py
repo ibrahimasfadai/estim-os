@@ -118,6 +118,71 @@ def edit(pid, value):
     return {"by": str(pid), "id": str(uuid.uuid4()), "kind": "note", "key": "1.1", "run_id": RUN, "value": value}
 
 
+def test_only_firm_admins_can_look_up_an_existing_invitee(site, owner, google, capfd):
+    port, _ = site
+    a, b = firm(owner), firm(owner)
+    _, admin = member(owner, google, port, a, "admin", "admin")
+    _, other = member(owner, google, port, b, "other", "admin")
+    _, colleague = member(owner, google, port, a, "colleague")
+    uid, invited = account(google, "invited")
+    url = f"/api/firms/{a}/members"
+    address = {"email": "  INVITED@Example.test "}
+    missing = {"email": "missing@example.test"}
+    calls = len(google.calls)
+    for client, expected in [(Client(port), 401), (other, 403), (colleague, 403)]:
+        known = client("POST", url, address)
+        assert known[0] == expected
+        assert client("POST", url, missing)[::2] == known[::2]
+    assert len(google.calls) == calls
+    assert admin("POST", url, {**missing, "uid": uid})[0] == 400
+    assert admin("POST", url, missing)[0] == 422
+    assert not google.find(PROJECT, missing["email"])
+    google.set({"block": invited["email"]})
+    assert admin("POST", url, address)[0] == 422
+    google.set({"unblock": invited["email"]})
+    google.account(invited["email"])["emailVerified"] = False
+    assert admin("POST", url, address)[0] == 422
+    google.account(invited["email"])["emailVerified"] = True
+    assert admin("POST", url, {"email": "colleague@example.test"})[0] == 409
+    assert not owner.execute("SELECT FROM invitations").fetchall()
+    status, headers, body = admin("POST", url, address)
+    assert status == 201 and headers["Cache-Control"] == "no-store"
+    result = json.loads(body)
+    assert list(result) == ["invitation"]
+    code = result["invitation"]
+    row = owner.execute("""
+        SELECT uid, firm, expires BETWEEN now() + interval '23 hours' AND now() + interval '24 hours', digest
+        FROM invitations JOIN people ON person = id
+    """).fetchone()
+    assert row[:3] == (uid, a, True) and row[3] != code
+    assert sign_in(port, {**invited, "invitation": code})[0] == 200
+    assert not google.sent and not any("signUp" in call for call in google.calls)
+    assert code not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_invitation_checks_authority_again_after_the_provider_lookup(site, owner, google, monkeypatch, known):
+    port, _ = site
+    company = firm(owner)
+    manager, admin = member(owner, google, port, company, "admin", "admin")
+    if known:
+        account(google, "invited")
+    path = f"/api/firms/{company}/members"
+    address = {"email": "invited@example.test"}
+    google.set({"outage": True})
+    assert admin("POST", path, address)[0] == 503
+    google.set({"outage": False})
+    lookup = serve.Google.by_email
+
+    def demote_while_waiting(provider, email):
+        owner.execute("UPDATE memberships SET role = 'member' WHERE person = %s", (manager,))
+        return lookup(provider, email)
+
+    monkeypatch.setattr(serve.Google, "by_email", demote_while_waiting)
+    assert admin("POST", path, address)[0] == 403
+    assert not owner.execute("SELECT FROM invitations").fetchall()
+
+
 @pytest.mark.parametrize("site", [2], indirect=True)
 def test_only_the_invited_verified_account_can_redeem_once_even_in_a_race(site, google, owner):
     port, _ = site
@@ -291,14 +356,17 @@ def test_revoke_before_status_is_returned(site, owner, google, tmp_path, monkeyp
     assert status == 403 and b"private.pdf" not in body
 
 
-def test_private_browser_switch_with_a_waiting_change(site, owner, google, tmp_path):
+def test_private_browser_invitation_and_switch_with_a_waiting_change(site, owner, google, tmp_path):
     if not os.getenv("ESTIM_TEST_BROWSER"):
         pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
     port, _ = site
     subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"], cwd=ROOT / "app",
                    env={**os.environ, "VITE_ESTIM_API": "/"}, check=True)
     a, b = firm(owner), firm(owner)
-    _, admin = member(owner, google, port, b, "admin", "admin")
+    manager, admin = member(owner, google, port, b, "admin", "admin")
+    owner.execute("UPDATE firms SET name = 'Norr' WHERE id = %s", (b,))
+    owner.execute("INSERT INTO memberships VALUES (%s,%s,'member'), (%s,%s,'admin')",
+                  (a, manager, firm(owner), manager))
     uid, first = account(google, "first")
     other, second = account(google, "second")
     reader, viewer = account(google, "viewer")
@@ -325,12 +393,17 @@ def test_private_browser_switch_with_a_waiting_change(site, owner, google, tmp_p
             assert prior("POST", f"/api/projects/{slug}/changes", override)[0] == 201
             assert prior("POST", "/api/logout")[0] == 204
     path = f"/api/firms/{b}/members"
-    invite = json.loads(admin("POST", path, {"uid": uid})[2])["invitation"]
-    data = {"baseURL": f"http://127.0.0.1:{port}", "first": first, "second": second, "invitation": invite, "slug": slug,
-            "viewer": viewer, "revoke": {"uid": other, "path": path, "cookie": f"estim_session={admin.cookie}",
+    expired = json.loads(admin("POST", path, {"email": first["email"]})[2])["invitation"]
+    owner.execute("UPDATE invitations SET expires = now()")
+    data = {"baseURL": f"http://127.0.0.1:{port}", "first": first, "second": second, "expired": expired, "slug": slug,
+            "viewer": viewer, "standin": google.url,
+            "revoke": {"uid": other, "path": path, "cookie": f"estim_session={admin.cookie}",
                        "session": admin.headers["X-Estim-Session"]}}
     subprocess.run(["node", "e2e-live/membership.mjs"], input=json.dumps(data), text=True, cwd=ROOT / "app",
                    check=True, timeout=60)
+    assert not google.sent
+    assert owner.execute("SELECT firm FROM memberships JOIN people ON id = person WHERE uid = %s AND firm <> %s",
+                         (uid, a)).fetchall() == [(b,)]
     assert owner.execute("SELECT key, who FROM changes ORDER BY seq").fetchall() == [
         ("1.1", first["email"]), ("K2", first["email"])]
 

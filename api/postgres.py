@@ -100,11 +100,18 @@ class Tenders:
     def active(self) -> bool:
         return bool(self.db.execute("SELECT 1 WHERE actor() IS NOT NULL").fetchone())
 
+    def require_admin(self, firm: str) -> None:
+        # Row security limits this query to the caller's own memberships.
+        query = "SELECT 1 FROM memberships WHERE firm::text = %s AND role = 'admin'"
+        if not self.db.execute(query, (firm,)).fetchone():
+            raise NoAccess
+
     def invite(self, firm: UUID, project: str, uid: str) -> str:
         code = secrets.token_urlsafe(32)
         row = self.db.execute("SELECT invite(%s,%s,%s,%s)", (firm, project, uid, digest(code))).fetchone()
         if not row or not row[0]:
-            raise NoAccess
+            self.require_admin(str(firm))
+            raise reading.Refused(409, "already a member")
         return code
 
     def revoke(self, firm: UUID, project: str, uid: str):

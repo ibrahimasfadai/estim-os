@@ -110,6 +110,12 @@ class Google:
         users = self.admin(f"/v1/projects/{self.project}/accounts:lookup", {"localId": [uid]}).get("users") or []
         return next((u for u in users if u.get("localId") == uid), None)
 
+    def by_email(self, email: str) -> dict | None:
+        users = self.admin(f"/v1/projects/{self.project}/accounts:lookup", {"email": [email]}).get("users") or []
+        if len(users) == 1 and users[0].get("email", "").lower() == email:
+            return users[0]
+        return None
+
     def unready(self) -> str | None:
         """What the project's config lacks of what deploy/golive.sh sets in it, or None."""
         config = self.admin(f"/admin/v2/projects/{self.project}/config")

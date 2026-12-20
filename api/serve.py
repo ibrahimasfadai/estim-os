@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 
 from api import backup, reading, uploads  # noqa: E402
 from api.identity import (  # noqa: E402
+    MAX_EMAIL,
     SESSION_TTL,
     Blocked,
     Google,
@@ -195,6 +196,12 @@ class Handler(BaseHTTPRequestHandler):
         if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal):
             self._body = self.body()
         assert token is not None
+        if handle == Handler.membership and self.command == "POST":
+            # Authorize before looking up an account. Don't hold a connection while
+            # waiting for Google. The invitation write rechecks the role under lock.
+            with database.request(token) as access:
+                access.require_admin(params["firm"])
+            params["uid"] = self.invitee()
         with database.request(token) as self.store:
             if slug := params.get("slug"):
                 self.store.require(slug, self.command)
@@ -327,20 +334,43 @@ class Handler(BaseHTTPRequestHandler):
             self.who["firms"] = self.store.member_of()
         self.reply(200, self.who)
 
-    def membership(self, firm: str):
+    def invitee(self) -> str | None:
+        google = self.server.sessions.google
+        body = self.body()
+        try:
+            if isinstance(body, dict) and "email" in body:
+                address, = self.fields("email")
+                address = address.strip().lower()
+                if "uid" in body or "@" not in address or len(address) > MAX_EMAIL:
+                    raise reading.Refused(400, "expected one email address")
+                account = google.by_email(address)
+            else:
+                uid, = self.fields("uid")
+                account = google.account(uid)
+        except (Said, Unreachable) as e:
+            raise reading.Refused(503 if isinstance(e, Unreachable) else 502, "account lookup failed") from None
+        if account and account.get("emailVerified") is True and not account.get("disabled"):
+            return account.get("localId")
+        return None
+
+    def membership(self, firm: str, uid: str | None = None):
         if not isinstance(self.store, Tenders):
             raise NoAccess
-        uid, = self.fields("uid")
         try:
             target = UUID(firm)
         except ValueError:
             raise NoAccess from None
-        if not uid:
-            raise NoAccess
         project = self.server.sessions.google.project
         if self.command == "POST":
+            if not uid:
+                # A demoted admin must not learn even a negative lookup result.
+                self.store.require_admin(firm)
+                raise reading.Refused(422, "an active account with a verified email is required")
             self.reply(201, {"invitation": self.store.invite(target, project, uid)})
         else:
+            uid, = self.fields("uid")
+            if not uid:
+                raise NoAccess
             self.store.revoke(target, project, uid)
             self.send(204, b"")
 

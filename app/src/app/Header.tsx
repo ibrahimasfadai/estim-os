@@ -11,6 +11,7 @@ import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
+import Invite from './Invite'
 
 const SW = 1.6
 
@@ -54,7 +55,7 @@ export default function Header() {
 
   return (
     <header style={{ padding: '24px 28px 0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: w.kind === 'list' ? 'wrap' : undefined }}>
         <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 6, minHeight: 40 }}>
           {title ? (
             <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
@@ -81,6 +82,7 @@ export default function Header() {
               <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
             </button>
           )}
+          {w.kind === 'list' && <Invite />}
           {w.kind === 'list' && screenShown('upload') && (
             <button className="btnp" onClick={() => nav('/nytt')}>
               <Plus size={15} strokeWidth={2} />Nytt projekt

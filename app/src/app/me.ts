@@ -3,7 +3,8 @@ import { create } from 'zustand'
 import { API, api, bindSession, leave, privateSession } from '../projects'
 import { flush, useSync } from '../state/sync'
 
-export interface Me { email: string; id?: string; session?: string; firms?: { id: string; name: string }[] }
+export interface Firm { id: string; name: string; role: 'admin' | 'member' }
+export interface Me { email: string; id?: string; session?: string; firms?: Firm[] }
 export const useMe = create<{ me: Me | null }>(() => ({ me: null }))
 
 export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email

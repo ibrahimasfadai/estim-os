@@ -9,10 +9,18 @@ interface Progress extends Submission {
   files: (Description & { version: string; accepted: number })[]
 }
 
+export class Rejected extends Error {}
+export const closed = 'Uppladdningen har gått ut eller så saknar du behörighet.'
+
 async function request(path: string, init?: RequestInit) {
-  const response = await api(`${API}/api/${path}`, init)
-  if (!response.ok) throw new Error('transfer failed')
-  return response
+  const response = await api(`${API}/api/${path}`, init, path === 'uploads' ? '/projekt' : '/nytt?avslutad')
+  if (response.ok) return response
+  const { status } = response
+  if (status >= 500 || status === 408 || status === 429) throw new Error('transfer interrupted')
+  if ([401, 403, 404, 410].includes(status)) throw new Rejected(closed)
+  if (status === 413) throw new Rejected('Underlaget är för stort. Välj färre eller mindre filer.')
+  if (status === 400) throw new Rejected('Kontrollera filnamn och innehåll och välj filerna igen.')
+  throw new Rejected('Uppladdningen kunde inte slutföras. Ladda om sidan för att se aktuell status.')
 }
 
 export const transfers = async (): Promise<Transfers> => (await request('uploads')).json()
@@ -20,13 +28,19 @@ const path = (tender: string) => `projects/${tender}/upload`
 export const cancel = (tender: string) => request(path(tender) + '/cancel', { method: 'POST' })
 
 async function describe(drop: Drop, signal: AbortSignal) {
+  const paths = new Set(drop.files.map(f => f.path))
+  if (!paths.size || paths.size !== drop.files.length || drop.files.some(f => !f.file.size))
+    throw new Rejected('Ta bort tomma filer och dubbletter.')
+  if (drop.files.reduce((sum, f) => sum + f.file.size, 0) > 4 * 2 ** 30)
+    throw new Rejected('Underlaget är för stort. Välj högst 4 GiB.')
   const files = new Map<string, Description>()
   for (const { path, file } of drop.files) {
-    if (!file.size || files.has(path)) throw new Error('invalid files')
     const digests = []
     for (let i = 0; i < file.size; i += CHUNK) {
       signal.throwIfAborted()
-      const bytes = await file.slice(i, i + CHUNK).arrayBuffer()
+      const bytes = await file.slice(i, i + CHUNK).arrayBuffer().catch(() => {
+        throw new Rejected('Filen kunde inte läsas. Välj filerna igen.')
+      })
       const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
       digests.push(Array.from(hash, b => b.toString(16).padStart(2, '0')).join(''))
     }
@@ -40,12 +54,19 @@ export interface Selection { drop: Drop; firm: string; ticket: string; tender?: 
 export async function submit(selection: Selection, signal: AbortSignal,
   onOpen: (s: Submission) => void, progress: (message: string) => void) {
   const { drop, firm, ticket, tender } = selection
+  const href = globalThis.location?.href
+  function write(endpoint: string, init: RequestInit) {
+    // A hash or request can resolve after navigation, before React aborts the transfer.
+    if (globalThis.location?.href !== href) throw new Rejected('Uppladdningen har pausats.')
+    return request(endpoint, { ...init, signal })
+  }
   progress('Kontrollerar filerna …')
   const files = await describe(drop, signal)
+  const name = drop.name === 'Nytt projekt' ? drop.files[0].file.name : drop.name
   const response = tender
-    ? await request(path(tender) + '/resume', { signal, method: 'POST' })
-    : await request(`firms/${firm}/uploads`, {
-      signal, method: 'POST', body: JSON.stringify({ request: ticket, name: drop.name, files: [...files.values()] }),
+    ? await write(path(tender) + '/resume', { method: 'POST' })
+    : await write(`firms/${firm}/uploads`, {
+      method: 'POST', body: JSON.stringify({ request: ticket, name, files: [...files.values()] }),
     })
   const upload: Progress = await response.json()
   // Verify the whole selection before sending any bytes, even when resuming the last file.
@@ -53,9 +74,9 @@ export async function submit(selection: Selection, signal: AbortSignal,
     upload.files.some(f => {
       const picked = files.get(f.path)
       return !picked || picked.size !== f.size || picked.digests.join() !== f.digests.join()
-    })) throw new Error('different files')
-  const { tender: id, name, state } = upload
-  const summary = { tender: id, name, firm, state }
+    })) throw new Rejected('Välj samma filer som när du började.')
+  const { tender: id, state } = upload
+  const summary = { tender: id, name: upload.name, firm, state }
   if (state === 'sealed') return summary
   onOpen(summary)
   const endpoint = path(upload.tender)
@@ -67,15 +88,15 @@ export async function submit(selection: Selection, signal: AbortSignal,
     for (let i = f.accepted; i < f.digests.length; i++) {
       progress(`${saved.toLocaleString('sv-SE')} av ${total.toLocaleString('sv-SE')} byte sparade`)
       const body = file.slice(i * CHUNK, (i + 1) * CHUNK)
-      await request(endpoint, { signal, method: 'PUT', body, headers: {
+      await write(endpoint, { method: 'PUT', body, headers: {
         'X-Estim-Version': f.version, 'X-Estim-Part': String(i),
       } })
       saved += body.size
     }
   }
   progress('Verifierar de sparade filerna …')
-  await request(endpoint + '/seal', {
-    signal, method: 'POST', body: JSON.stringify({ versions: upload.files.map(f => f.version) }),
+  await write(endpoint + '/seal', {
+    method: 'POST', body: JSON.stringify({ versions: upload.files.map(f => f.version) }),
   })
   return { ...summary, state: 'sealed' as const }
 }

@@ -34,11 +34,11 @@ function signIn(status: number) {
   }
 }
 /** fetch for the backend. */
-export async function api(url: string, init?: RequestInit): Promise<Response> {
+export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' = '/projekt'): Promise<Response> {
   const headers = new Headers(init?.headers)
   if (session) headers.set('X-Estim-Session', session)
   const r = await fetch(url, { ...init, headers })
-  if (session && r.status === 403) leave('/projekt')
+  if (session && r.status === 403) leave(denied)
   signIn(r.status)
   return r
 }

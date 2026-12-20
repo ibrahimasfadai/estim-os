@@ -1,6 +1,6 @@
 // Owner: U1. Drop zone: a dropped folder (recursive), files or a zip. One browser picker takes a folder or files, not
 // both, so each has its own button.
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Upload } from 'lucide-react'
 import { filesFromDrop, filesFromInput, type Drop } from '../app/upload'
 
@@ -11,16 +11,25 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
   const files = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [unreadable, setUnreadable] = useState(false)
+  const [problem, setProblem] = useState('')
   const depth = useRef(0)
+  const scan = useRef(0)
+  useLayoutEffect(() => () => { scan.current++ }, [])
 
   const take = async (get: () => Promise<Drop>) => {
+    const id = ++scan.current
+    const href = location.href
     setBusy(true)
-    setUnreadable(false)
+    setProblem('')
     try {
       const d = await get()
+      // Browser history changes before React unmounts the old screen.
+      if (scan.current !== id || location.href !== href) return
       if (d.files.length) onAccepted(d)
-    } catch { setUnreadable(true) } finally { setBusy(false) }
+      else setProblem('Inga filer hittades. Välj en annan mapp eller fil.')
+    } catch {
+      if (scan.current === id) setProblem('Alla filer gick inte att öppna. Välj underlaget igen.')
+    } finally { if (scan.current === id) setBusy(false) }
   }
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
@@ -50,7 +59,7 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
     >
       <input ref={folder} data-testid="drop-input" type="file" multiple {...{ webkitdirectory: '', directory: '' }} onChange={onPick} tabIndex={-1} aria-hidden style={HIDDEN} />
       <input ref={files} data-testid="drop-files" type="file" multiple onChange={onPick} tabIndex={-1} aria-hidden style={HIDDEN} />
-      {unreadable && <span role="alert" style={{ color: 'var(--danger)' }}>Alla filer gick inte att öppna. Välj underlaget igen.</span>}
+      {problem && <span role="alert" style={{ color: 'var(--danger)' }}>{problem}</span>}
       {busy
         ? <span className="spin" aria-hidden style={{ width: 22, height: 22, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.8px rgba(23,22,43,.12)', borderTop: '1.8px solid var(--ink)' }} />
         : <Upload size={24} strokeWidth={1.6} color="var(--ink)" style={{ transform: over ? 'translateY(-2px)' : undefined, transition: 'transform .15s' }} />}

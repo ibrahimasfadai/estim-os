@@ -291,11 +291,15 @@ def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, buc
     a = firm(owner)
     pid, user = member(owner, google, port, a, "browser")
     grant(owner, a, pid)
+    b = firm(owner)
+    owner.execute("INSERT INTO memberships VALUES (%s,%s,'member')", (b, pid))
+    grant(owner, b, pid)
     app = Path(__file__).resolve().parents[1] / "app"
     subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
                    env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["node", "e2e-live/private-upload.mjs"], cwd=app, check=True, timeout=60, text=True,
-                   input=json.dumps({"baseURL": user.origin, "cookie": user.cookie}))
+                   input=json.dumps({"baseURL": user.origin, "cookie": user.cookie, "a": str(a), "b": str(b)}))
+    assert owner.execute("SELECT firm FROM uploads").fetchall() == [(b,)]
     assert bucket.written == [len(PDF), CHUNK, 3]
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
 
@@ -369,3 +373,35 @@ def test_pending_list_does_not_follow_another_tenders_events(site, owner, google
     here.symlink_to(other)
     assert user("GET", "/api/projects")[::2] == (200, b"[]")
     assert user("GET", f"/api/projects/{one}/runs/{RUN}")[0] == 403
+
+
+@pytest.mark.parametrize("site", [2], indirect=True)
+@pytest.mark.parametrize("during", ["cancel", "revoke", "expire", "seal"])
+def test_seal_rechecks_access_before_the_next_part(site, owner, google, bucket, during):
+    port, _ = site
+    a = firm(owner)
+    pid, user = member(owner, google, port, a, "owner")
+    grant(owner, a, pid)
+    first = b"x" * CHUNK
+    upload = start(user, a, intent(first + PDF))
+    assert send(user, upload, first) == send(user, upload, PDF, part=1) == 204
+    reads = 0
+
+    def during_read():
+        nonlocal reads
+        reads += 1
+        if reads != 1:
+            return
+        if during == "cancel":
+            assert user("POST", base(upload) + "/upload/cancel")[0] == 204
+        elif during == "revoke":
+            owner.execute("DELETE FROM assignments WHERE person=%s", (pid,))
+        elif during == "expire":
+            owner.execute("UPDATE uploads SET expires = now()")
+        else:
+            assert seal(user, upload) == 200
+
+    bucket.after = during_read
+    assert seal(user, upload) == {"cancel": 409, "revoke": 403, "expire": 403, "seal": 200}[during]
+    assert reads == (3 if during == "seal" else 1)
+    assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (int(during == "seal"),)

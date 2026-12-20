@@ -158,6 +158,19 @@ def seal(db: Connection, objects: Objects, slug: str, body):
     """, (slug,)):
         digest = hashlib.sha256()
         for i, generation in enumerate(generations):
+            # A fresh snapshot between reads lets cancellation and revocation commit
+            # during storage I/O. Only record_upload locks the final transition.
+            row = db.execute("""
+                SELECT u.state FROM uploads u JOIN assignments a USING (firm, tender, person)
+                WHERE u.tender = %s AND u.person = actor() AND a.role = 'owner'
+                    AND (u.state = 'sealed' OR u.expires > clock_timestamp())
+            """, (tender,)).fetchone()
+            if not row:
+                raise NoAccess
+            if row[0] == "sealed":
+                return
+            if row[0] != "open":
+                raise Refused(409, "upload state changed")
             part = Part(suffix, tender, vid, i, min(CHUNK, size - i * CHUNK), digests[i])
             digest.update(objects.read(part, generation))
         verified[str(vid)] = digest.hexdigest()

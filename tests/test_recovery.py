@@ -357,3 +357,32 @@ def test_damaged_source_late_edits_and_deleted_version(ready, owner, roles, clus
         assert not db.execute("SELECT FROM file_versions").fetchall()
         assert not db.execute("SELECT FROM reading_pages").fetchall()
         assert not db.execute("SELECT FROM reading_results").fetchall()
+
+
+def test_deletion_must_match_live_and_archived_version(ready, owner, roles, cluster, tmp_path, bucket):
+    firm, user, url = ready
+    tender = url.split("/")[3]
+    other = start(user, firm, intent(b"other"))["tender"]
+    version, = owner.execute("SELECT id FROM file_versions WHERE tender=%s LIMIT 1", (tender,)).fetchone()
+    mirror(bucket, tmp_path)
+    archive, out = tmp_path / "before", tmp_path / "out"
+    result = recovery.capture(owner, tmp_path, archive)
+    insert = "INSERT INTO recovery_exclusions(firm,tender,version) VALUES (%s,%s,%s)"
+    with fresh(cluster) as db:
+        for record in [(uid(), tender, version), (firm, other, version), (firm, uid(), version)]:
+            with owner.transaction(force_rollback=True):
+                owner.execute(insert, record)
+                with pytest.raises(backup.Refused, match="deletion"):
+                    recovery.capture(owner, tmp_path, out)
+                owner.execute("DELETE FROM file_versions WHERE id=%s", (version,))
+                with pytest.raises(backup.Refused, match="deletion"):
+                    recovery.restore(owner, db, archive, result["digest"], out)
+                assert not out.exists() and not db.execute("SELECT FROM firms").fetchall()
+        owner.execute(insert, (firm, tender, version))
+        owner.execute("DELETE FROM file_versions WHERE id=%s", (version,))
+        restored = recovery.restore(owner, db, archive, result["digest"], out)
+        assert restored["excluded"] == 1 and not any(tender in k for k in backup.files(out))
+        assert not db.execute("SELECT FROM tenders WHERE id=%s", (tender,)).fetchone()
+        assert db.execute("SELECT version FROM recovery_exclusions").fetchone() == (version,)
+        # The next snapshot sees neither the purged tender nor its file rows.
+        assert recovery.capture(db, out, tmp_path / "after")["projects"] == 1

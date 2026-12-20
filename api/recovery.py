@@ -75,6 +75,21 @@ def exclusions(db: Connection):
     return [row for row, in db.execute("SELECT to_jsonb(e) FROM recovery_exclusions e ORDER BY tender")]
 
 
+def bindings(db: Connection, sealed: dict | None = None) -> dict:
+    """A purge may remove either parent. Reconcile all surviving claims before filtering by tender."""
+    known = sealed or {"firms": {}, "versions": {}}
+    for firm, tender, version in db.execute("""
+        SELECT firm,id,NULL::uuid FROM tenders
+        UNION ALL SELECT firm,tender,id FROM file_versions
+        UNION ALL SELECT j.firm,j.tender,(v->>'id')::uuid FROM jobs j, jsonb_array_elements(j.inputs) v
+        UNION ALL SELECT firm,tender,version FROM recovery_exclusions
+    """):
+        require(known["firms"].setdefault(str(tender), str(firm)) == str(firm)
+                and (version is None or known["versions"].setdefault(str(version), str(tender)) == str(tender)),
+                "reconcile deletion firm, tender and version")
+    return known
+
+
 def retained(db: Connection) -> dict:
     return dict(db.execute("""SELECT id::text,firm::text FROM tenders t
         WHERE NOT EXISTS (SELECT FROM recovery_exclusions e WHERE e.tender=t.id) ORDER BY id""").fetchall())
@@ -180,6 +195,7 @@ def verify(db: Connection, tender: str, root: Path):
 def capture(db: Connection, data: Path, archive: Path) -> dict:
     with db.transaction(), backup.isolated(archive) as stage:
         freeze(db)
+        known = bindings(db)
         projects = retained(db)
         rows = {"global": dump(db, stage / "global")}
         versions, reviews = 0, {}
@@ -190,7 +206,8 @@ def capture(db: Connection, data: Path, archive: Path) -> dict:
         states = dict(db.execute("""SELECT j.tender::text,jsonb_build_object('state',j.state,'reason',j.reason,
             'dispatching',j.dispatching,'upload',u.state) FROM jobs j JOIN uploads u USING (firm,tender)
             WHERE NOT EXISTS (SELECT FROM recovery_exclusions e WHERE e.tender=j.tender)""").fetchall())
-        info = dict(format=1, created=time(), projects=projects, access=access(db), rows=rows, reviews=reviews,
+        info = dict(format=2, bindings=known, created=time(), projects=projects, access=access(db), rows=rows,
+                    reviews=reviews,
                     states=states, exclusions=exclusions(db), timezone=db.info.parameter_status("TimeZone"))
         (stage / "index.json").write_text(json.dumps(info, sort_keys=True))
         inventory = backup.files(stage)
@@ -202,7 +219,7 @@ def capture(db: Connection, data: Path, archive: Path) -> dict:
 def checked(archive: Path, digest: str) -> dict:
     require(backup.digest(backup.files(archive)) == digest, "replace damaged backup")
     info = json.loads((archive / "index.json").read_text())
-    require(info["format"] == 1, "review recovery format")
+    require(info["format"] == 2, "repeat backup with version bindings")
     return info
 
 
@@ -217,6 +234,7 @@ def restore(current: Connection, db: Connection, archive: Path, digest: str, out
                 "match the review database time zone")
         exclusions_now = exclusions(current)
         require(all(e in exclusions_now for e in info["exclusions"]), "recover missing deletion records")
+        bindings(current, info["bindings"])
         projects = retained(current)
         excluded = current.execute("SELECT * FROM recovery_exclusions").fetchall()
         denied = {str(t) for _, t, _, _ in excluded}

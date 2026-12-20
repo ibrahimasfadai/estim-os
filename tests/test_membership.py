@@ -359,12 +359,8 @@ def test_revoke_before_status_is_returned(site, owner, google, tmp_path, monkeyp
     assert status == 403 and b"private.pdf" not in body
 
 
-def test_private_browser_invitation_and_switch_with_a_waiting_change(site, owner, google, tmp_path):
-    if not os.getenv("ESTIM_TEST_BROWSER"):
-        pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
+def test_private_browser_invitation_and_switch_with_a_waiting_change(site, owner, google, tmp_path, desktop_app):
     port, _ = site
-    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"], cwd=ROOT / "app",
-                   env={**os.environ, "VITE_ESTIM_API": "/"}, check=True)
     a, b = firm(owner), firm(owner)
     manager, admin = member(owner, google, port, b, "admin", "admin")
     owner.execute("UPDATE firms SET name = 'Norr' WHERE id = %s", (b,))
@@ -377,7 +373,7 @@ def test_private_browser_invitation_and_switch_with_a_waiting_change(site, owner
     slug = str(owner.execute("INSERT INTO tenders (firm, name, run_id) VALUES (%s,'Demo',%s) RETURNING id",
                              (a, run)).fetchone()[0])
     folder = tmp_path / "runs" / slug
-    shutil.copytree(ROOT / "app/e2e-live/runs/brf-lonnen", folder)
+    shutil.copytree(desktop_app / "e2e-live/runs/brf-lonnen", folder)
     bundle = folder / run / "bundle.json"
     result = json.loads(bundle.read_text())
     result["meta"]["id"] = slug
@@ -402,7 +398,7 @@ def test_private_browser_invitation_and_switch_with_a_waiting_change(site, owner
             "viewer": viewer, "standin": google.url,
             "revoke": {"uid": other, "path": path, "cookie": f"estim_session={admin.cookie}",
                        "session": admin.headers["X-Estim-Session"]}}
-    subprocess.run(["node", "e2e-live/membership.mjs"], input=json.dumps(data), text=True, cwd=ROOT / "app",
+    subprocess.run(["node", "e2e-live/membership.mjs"], input=json.dumps(data), text=True, cwd=desktop_app,
                    check=True, timeout=60)
     assert not google.sent
     assert owner.execute("SELECT firm FROM memberships JOIN people ON id = person WHERE uid = %s AND firm <> %s",

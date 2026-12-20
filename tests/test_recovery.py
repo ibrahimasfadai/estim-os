@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 import zipfile
 from typing import LiteralString, cast
 from uuid import uuid4
@@ -177,9 +176,7 @@ def test_restore_legacy_and_rollback_after_deletion(pilot, owner, cluster, roles
 @pytest.fixture
 def imported(pilot, owner, tmp_path):
     root, plan, credentials = pilot
-    began = time.perf_counter()
     migration.migrate(owner, root, plan, tmp_path / "imported")
-    print(f"migration {time.perf_counter()-began:.3f}s")
     return plan["tenders"]["demo"]["id"], credentials
 
 
@@ -217,9 +214,7 @@ def test_restore_completed_review_and_hold_inflight(imported, ready, services, o
     data = tmp_path / "imported"
     mirror(bucket, data)
     archive = tmp_path / "archive"
-    start_time = time.perf_counter()
     result = recovery.capture(owner, data, archive)
-    print(f"capture {time.perf_counter()-start_time:.3f}s")
     assert result["versions"] == 7
     owner.execute("DELETE FROM memberships WHERE person=%s", (colleague,))
     bills = "SELECT request_key,receipt,usd,answer FROM provider_steps ORDER BY request_key"
@@ -232,9 +227,7 @@ def test_restore_completed_review_and_hold_inflight(imported, ready, services, o
     for i in range(3):
         with fresh(cluster) as db:
             out = tmp_path / f"recovered{i}"
-            start_time = time.perf_counter()
             report = recovery.restore(owner, db, archive, result["digest"], out)
-            print(f"isolated restore {time.perf_counter()-start_time:.3f}s {report}")
             assert report["reconcile"] == 1 and report["held"] == 3
             assert not db.execute("SELECT FROM memberships WHERE person=%s", (colleague,)).fetchall()
             assert not db.execute("SELECT FROM assignments WHERE person=%s", (colleague,)).fetchall()
@@ -304,8 +297,7 @@ def test_cli_alerts_and_rollback(pilot, owner, roles, cluster, tmp_path):
         assert alert == {"alert": "replace damaged backup", "error": "RecoveryError"}
     assert not (tmp_path / "x").exists()
     (archive / "global/people").write_bytes(original)
-    report = cli("rollback", *check, *target, "--output", tmp_path / "rollback")
-    print(f"rollback {report['seconds']}s")
+    cli("rollback", *check, *target, "--output", tmp_path / "rollback")
     assert backup.files(data) == backup.files(tmp_path / "rollback")
     with psycopg.connect(cluster, user="postgres", dbname=name) as restored:
         assert restored.execute("SELECT run_id FROM estim.tenders").fetchone() == ("first",)

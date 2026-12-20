@@ -241,11 +241,9 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
         if model_step(body) == "frame":
             current, _ = snapshot(user, url)
             checked.append(current["state"])
-            print("first source seconds", time.monotonic() - started)
         return answer(body)
 
     cloud.model = observe
-    started = time.monotonic()
     once(env)
     assert status(user, url)["state"] == "queued"
     once(env)
@@ -260,7 +258,6 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     assert not cloud.staged and max(cloud.uploaded) == CHUNK
     ledger, = owner.execute("SELECT ledger FROM reading_results").fetchone()
     assert {e["experiment"] for e in ledger if e["event"] == "experiment"} == {serve.MANAGED}
-    print("loopback seconds", time.monotonic() - started)
     second = firm(owner)
     pid, other = member(owner, google, site[0], second, "second")
     grant(owner, second, pid)
@@ -628,8 +625,7 @@ def test_mixed_submission_stops_only_this_tender_and_limits_file_details_to_assi
     assert status(user, private)["files"] == job["files"]
 
 
-@pytest.mark.skipif(not os.getenv("ESTIM_TEST_BROWSER"), reason="set ESTIM_TEST_BROWSER=1 to run Chromium")
-def test_file_diagnosis_browser(mixed_submission, owner, site, google, environment, tmp_path):
+def test_file_diagnosis_browser(mixed_submission, owner, site, google, environment, tmp_path, desktop_app):
     company, user, upload, _ = mixed_submission
     cloud, env, _ = environment
     stored, url = submit_pair(user, company, "Kontor")
@@ -652,13 +648,10 @@ def test_file_diagnosis_browser(mixed_submission, owner, site, google, environme
     peer, viewer = member(owner, google, site[0], company, "viewer")
     assign(owner, company, upload["tender"], peer, "viewer")
     _, other = member(owner, google, site[0], firm(owner), "stranger")
-    app = ROOT / "app"
-    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
-                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
     config = {"baseURL": user.origin, "slug": upload["tender"], "storage": stored, "finished": finished,
               "owner": user.cookie, "viewer": viewer.cookie,
               "other": other.cookie, "proof": os.getenv("ESTIM_READING_PROOF")}
-    subprocess.run(["node", "e2e-live/managed-files.mjs"], cwd=app, input=json.dumps(config), text=True,
+    subprocess.run(["node", "e2e-live/managed-files.mjs"], cwd=desktop_app, input=json.dumps(config), text=True,
                    check=True, timeout=60)
     assert owner.execute("SELECT state, steps FROM jobs ORDER BY submitted").fetchall() == [
         ("stopped", 0), ("stopped", 8), ("completed", 8)]
@@ -790,8 +783,6 @@ def test_tender_size_and_request_groups(owner, site, google, environment, tmp_pa
     assert max(cloud.uploaded) == CHUNK and sum(cloud.uploaded) == sum(size for _, size in groups)
     assert not cloud.staged and len(cloud.asked) == 3
     assert owner.execute("SELECT count(DISTINCT receipt) FROM provider_steps").fetchone() == (3,)
-    print("verified", checked["verified_files"], checked["verified_bytes"], "largest", max(sizes),
-          "groups", groups, "max transfer", max(cloud.uploaded), "receipts", len(cloud.asked))
 
 
 def test_fast_concurrency_waits_before_permits(submitted, owner, environment, tmp_path):

@@ -135,7 +135,6 @@ def test_private_reader(submitted, deliver, monkeypatch):
     assert deliver(read, SyntheticGateway(cloud))
     elapsed = time.monotonic() - started
     assert 0 < times[0] < elapsed
-    print(f"SYNTHETIC after submission, first checked source {times[0]:.3f}s, completed {elapsed:.3f}s")
     final, _ = snapshot(user, url)
     assert final["state"] == "completed" and len(final["draft"]) == 2
     parts = cloud.asked[0]["contents"][0]["parts"]
@@ -386,7 +385,6 @@ def test_binary_attachments_stay_on_the_verified_job(submitted, deliver, owner, 
     page = url + "/preview/page?attempt=" + final["preview"]["attempt"] + "&d=D1&p=1"
     assert user("GET", page)[0] == 200 and stranger("GET", page)[0] == 403
     assert stranger("GET", url + "?preview=latest")[0] == 403
-    print("BINARY", list(map(len, docs)), "largest JSON", largest, "dispatches before and after replay", before)
 
 
 def test_another_firms_identical_file_is_not_an_attachment(submitted, deliver, site, google, owner):
@@ -595,14 +593,11 @@ def test_busy_can_retry_once_only_before_dispatch(submitted, deliver, owner, cas
         assert len(attempts) == 1 + len(cloud.asked) == 1 + result["steps"]
 
 
-def test_reading_browser(owner, site, google, bucket, deliver, tmp_path):
+def test_reading_browser(owner, site, google, bucket, deliver, desktop_app):
     import os
     import select
     import subprocess
-    from pathlib import Path
 
-    if not os.getenv("ESTIM_TEST_BROWSER"):
-        pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
     accounts = []
     for name in ("norr", "soder"):
         company = firm(owner)
@@ -610,9 +605,6 @@ def test_reading_browser(owner, site, google, bucket, deliver, tmp_path):
         grant(owner, company, pid)
         email = name + "@example.test"
         accounts.append({"email": email, "password": google.account(email)["password"]})
-    app = Path(__file__).resolve().parents[1] / "app"
-    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
-                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
     config = {"baseURL": user.origin, "accounts": accounts, "proof": os.getenv("ESTIM_READING_PROOF"),
               "documents": [base64.b64encode(doc).decode() for doc in documents()]}
 
@@ -625,7 +617,7 @@ def test_reading_browser(owner, site, google, bucket, deliver, tmp_path):
             signal("inspected")
         return answer(body)
 
-    with subprocess.Popen(["node", "e2e-live/managed-reading.mjs"], cwd=app, text=True,
+    with subprocess.Popen(["node", "e2e-live/managed-reading.mjs"], cwd=desktop_app, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
         try:
             assert process.stdin

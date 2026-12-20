@@ -666,14 +666,11 @@ def test_backup_probe_requires_check_after_capture_and_hourly():
         assert any(row["severity"] != "INFO" for row in rows) == error
 
 
-def test_operations_browser(submission, provider, owner, deliver, site, google, tmp_path):
+def test_operations_browser(submission, provider, owner, deliver, site, google, desktop_app):
     import os
     import select
     import subprocess
-    from pathlib import Path
 
-    if not os.getenv("ESTIM_TEST_BROWSER"):
-        pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
     company, _, user, upload = submission
     url = submit(user, upload)
     assert deliver()
@@ -685,9 +682,6 @@ def test_operations_browser(submission, provider, owner, deliver, site, google, 
     peer, operator = member(owner, google, site[0], company, "support")
     assign(owner, company, upload["tender"], peer, "viewer")
     approval(owner, company, operator, upload["tender"], admin)
-    app = Path(__file__).resolve().parents[1] / "app"
-    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
-                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
     config = {"baseURL": user.origin, "slug": upload["tender"], "cookie": operator.cookie,
               "proof": os.getenv("ESTIM_READING_PROOF")}
 
@@ -699,7 +693,7 @@ def test_operations_browser(submission, provider, owner, deliver, site, google, 
         signal("held")
         raise ConnectionResetError
 
-    with subprocess.Popen(["node", "e2e-live/operations.mjs"], cwd=app, text=True,
+    with subprocess.Popen(["node", "e2e-live/operations.mjs"], cwd=desktop_app, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
         try:
             assert process.stdin

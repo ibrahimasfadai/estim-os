@@ -125,25 +125,20 @@ def colleagues(owner, site, google, company, url):
     return clients
 
 
-def test_review_browser(ready, site, owner, google, tmp_path):
+def test_review_browser(ready, site, owner, google, tmp_path, desktop_app):
     import os
     import subprocess
     from pathlib import Path
 
-    if not os.getenv("ESTIM_TEST_BROWSER"):
-        pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
     company, user, url = ready
     colleagues(owner, site, google, company, url)
     member(owner, google, site[0], firm(owner), "stranger")
-    app = Path(__file__).resolve().parents[1] / "app"
-    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
-                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
     output = Path(os.getenv("ESTIM_REVIEW_PROOF") or tmp_path)
     config = {"baseURL": user.origin, "slug": url.split("/")[3], "note": NOTE,
               "accounts": {name: google.account(name + "@example.test")["password"]
                            for name in ("owner", "editor", "viewer", "stranger")},
               "output": str(output), "proof": os.getenv("ESTIM_REVIEW_PROOF")}
-    subprocess.run(["node", "e2e-live/managed-review.mjs"], cwd=app, input=json.dumps(config), text=True,
+    subprocess.run(["node", "e2e-live/managed-review.mjs"], cwd=desktop_app, input=json.dumps(config), text=True,
                    check=True, timeout=90)
     for count in (4, 7):
         book = openpyxl.load_workbook(output / f"{count}.xlsx")

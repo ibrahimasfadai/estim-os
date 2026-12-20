@@ -118,8 +118,12 @@ private-IP proxy sidecar. The VM runs the same proxy locally. Each program recei
 and a Unix socket. The proxy uses its runtime identity for the instance connection. PostgreSQL then
 checks the login and role.
 
-The [dedicated VM](infra/reader.tf) has no public IP. Its [startup script](infra/reader.sh.tftpl) pulls
-the pinned images, stages three secret files in memory and starts the [consumer](estim-consumer.service).
+The [dedicated VM](infra/reader.tf) has no public IP. Its [startup script](infra/reader.sh.tftpl) installs
+`estim-bootstrap.service` before contacting Docker, the registry or Secret Manager. The unit checks the
+pinned images, publishes the three nonempty secret files together in memory and starts the
+[consumer](estim-consumer.service). A failed start retries after one minute. Each attempt has ten minutes.
+Check `journalctl -u estim-bootstrap.service` for repeated failures. A successful startup script only
+queues the unit. Check the bootstrap, SQL proxy and consumer separately before admitting work.
 Only references appear in metadata. Docker mounts the secrets and socket read-only. Scratch is limited to
 8 GiB of tmpfs within a 12 GiB container limit. A new boot script replaces the VM. The reader identity can
 pull from this project's repository, access its own secrets, connect to this SQL instance and invoke

@@ -4,27 +4,6 @@ umask 077
 # The reviewed host image supplies Docker, gcloud and the guest agent. /run is tmpfs.
 install -d -m 700 /run/estim
 install -d -m 700 -o 65534 /run/estim/sql
-install -d -m 750 -g 65534 /run/estim/secrets
-export CLOUDSDK_CONFIG=/run/estim/gcloud DOCKER_CONFIG=/run/estim/docker
-install -d -m 700 "$CLOUDSDK_CONFIG" "$DOCKER_CONFIG"
-systemctl start docker.service
-# Registry and Secret Manager bindings may still be propagating at first boot.
-retry() {
-  for delay in 1 2 4 8 16 32; do
-    "$@" && return 0
-    sleep "$delay"
-  done
-  "$@"
-}
-gcloud auth configure-docker ${registry} --quiet
-retry docker pull ${consumer}
-retry docker pull ${proxy}
-%{ for name, id in secrets ~}
-retry gcloud secrets versions access ${versions[id]} --secret=${id} --project=${project} --out-file=/run/estim/secrets/${name}
-%{ endfor ~}
-chgrp 65534 /run/estim/secrets/*
-chmod 440 /run/estim/secrets/*
-
 cat > /run/estim/runtime <<'ENV'
 GOOGLE_CLOUD_PROJECT=${project}
 PROJECT_NUMBER=${number}
@@ -50,5 +29,48 @@ cat > /run/systemd/system/estim-consumer.service <<'UNIT'
 ${unit}
 UNIT
 printf 'IMAGE=%s\n' '${consumer}' > /run/estim/image
-systemctl daemon-reload
+# Install supervision before any dependency on Docker, the registry or Secret Manager.
+cat > /run/estim/bootstrap <<'BOOT'
+#!/bin/bash
+set -euo pipefail
+umask 077
+trap 'echo "Estim reader bootstrap failed. systemd will retry." >&2' ERR
+systemctl start docker.service
+export CLOUDSDK_CONFIG=/run/estim/gcloud DOCKER_CONFIG=/run/estim/docker
+install -d -m 700 "$CLOUDSDK_CONFIG" "$DOCKER_CONFIG"
+gcloud auth configure-docker ${registry} --quiet
+for image in ${consumer} ${proxy}; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+done
+
+# Pins are immutable for this VM. Publish a complete set once per boot, even if
+# starting the consumer fails and systemd has to run this script again.
+if [[ ! -d /run/estim/secrets ]]; then
+  stage=/run/estim/pending
+  install -d -m 750 -g 65534 "$stage"
+%{ for name, id in secrets ~}
+  rm -f "$stage/${name}"
+  gcloud secrets versions access ${versions[id]} --secret=${id} --project=${project} --out-file="$stage/${name}"
+  test -s "$stage/${name}"
+%{ endfor ~}
+  chgrp 65534 "$stage"/*
+  chmod 440 "$stage"/*
+  mv "$stage" /run/estim/secrets
+fi
 systemctl start estim-consumer.service
+BOOT
+cat > /run/systemd/system/estim-bootstrap.service <<'UNIT'
+[Unit]
+Description=Prepare the Estim reader and start its services
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /run/estim/bootstrap
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=60
+RemainAfterExit=yes
+UNIT
+systemctl daemon-reload
+systemctl start --no-block estim-bootstrap.service

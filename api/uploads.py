@@ -1,9 +1,8 @@
 """One private submission per new tender. The API never accepts an object name or bucket from a caller."""
-import hashlib
 import re
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, errors
 from psycopg.types.json import Jsonb
 
 from api.identity import NoAccess
@@ -53,10 +52,12 @@ def validate(body) -> tuple[UUID, str, list[dict]]:
 
 def available(db: Connection) -> dict:
     firms = [str(r[0]) for r in db.execute("SELECT firm FROM firm_buckets ORDER BY firm")]
-    uploads = [{"tender": str(t), "firm": str(f), "name": n, "state": state}
-               for t, f, n, state in db.execute("""
-        SELECT u.tender, u.firm, t.name, u.state FROM uploads u JOIN tenders t ON t.id = u.tender
-        WHERE u.person = actor() AND (u.state = 'sealed' OR (u.state = 'open' AND u.expires > now()))
+    uploads = [{"tender": str(t), "firm": str(f), "name": n, "state": state, "run_id": run}
+               for t, f, n, state, run in db.execute("""
+        SELECT u.tender, u.firm, t.name, coalesce(j.state,u.state), j.id::text
+        FROM uploads u JOIN tenders t ON t.id = u.tender LEFT JOIN job_status j ON j.tender = u.tender
+        WHERE u.person = actor()
+        AND (j.id IS NOT NULL OR u.state = 'sealed' OR (u.state = 'open' AND u.expires > now()))
         ORDER BY u.expires DESC
     """)]
     return {"firms": firms, "uploads": uploads}
@@ -64,12 +65,14 @@ def available(db: Connection) -> dict:
 
 def status(db: Connection, slug: str, objects: Objects | None = None) -> dict:
     row = db.execute("""
-        SELECT u.firm, t.name, u.state, u.suffix FROM uploads u JOIN tenders t ON t.id = u.tender
-        WHERE u.tender = %s AND u.person = actor() AND (u.state = 'sealed' OR (u.state = 'open' AND u.expires > now()))
+        SELECT u.firm, t.name, coalesce(j.state,u.state), u.suffix, j.id::text
+        FROM uploads u JOIN tenders t ON t.id = u.tender LEFT JOIN job_status j ON j.tender = u.tender
+        WHERE u.tender = %s AND u.person = actor()
+        AND (j.id IS NOT NULL OR u.state = 'sealed' OR (u.state = 'open' AND u.expires > now()))
     """, (slug,)).fetchone()
     if not row:
         raise NoAccess
-    firm, name, state, suffix = row
+    firm, name, state, suffix, run = row
     files = [{"version": str(v), "path": path, "size": size, "digests": digests, "accepted": count}
              for v, path, size, digests, count in db.execute("""
         SELECT id, path, size, digests, cardinality(generations) FROM file_versions WHERE tender = %s
@@ -84,10 +87,16 @@ def status(db: Connection, slug: str, objects: Objects | None = None) -> dict:
                 part = Part(suffix, UUID(slug), UUID(f["version"]), index,
                             min(CHUNK, f["size"] - index * CHUNK), f["digests"][index])
                 if generation := objects.recover(part):
+                    if not db.execute("""
+                        SELECT 1 FROM uploads WHERE tender = %s AND person = actor() AND state = 'open'
+                            AND expires > clock_timestamp()
+                    """, (slug,)).fetchone():
+                        raise NoAccess
+                    objects.read(part, generation)
                     record(db, slug, "accept", part.version, index, generation)
                     f["accepted"] += 1
                 break
-    return {"tender": slug, "firm": str(firm), "name": name, "state": state, "files": files}
+    return {"tender": slug, "firm": str(firm), "name": name, "state": state, "run_id": run, "files": files}
 
 
 def create(db: Connection, firm: str, body) -> dict:
@@ -106,9 +115,9 @@ def create(db: Connection, firm: str, body) -> dict:
     return result
 
 
-def record(db: Connection, slug: str, operation: str, version=None, number=None, generation=None, verified=None):
-    row = db.execute("SELECT record_upload(%s,%s,%s,%s,%s,%s)",
-                     (slug, operation, version, number, generation, Jsonb(verified))).fetchone()
+def record(db: Connection, slug: str, operation: str, version=None, number=None, generation=None):
+    row = db.execute("SELECT record_upload(%s,%s,%s,%s,%s)",
+                     (slug, operation, version, number, generation)).fetchone()
     if not row or row[0] is None:
         raise NoAccess
     if not row[0]:
@@ -122,7 +131,8 @@ def transfer(db: Connection, objects: Objects, slug: str, version: str, number: 
     row = db.execute("""
         SELECT u.suffix, u.tender, v.id, v.size, v.digests, v.generations, u.state, u.person = actor()
         FROM uploads u JOIN file_versions v USING (firm, tender)
-        WHERE u.tender = %s AND v.id::text = %s AND (u.state = 'sealed' OR (u.state = 'open' AND u.expires > now()))
+        WHERE u.tender = %s AND v.id::text = %s
+        AND (u.state = 'sealed' OR (u.state IN ('open','pending_verification') AND u.expires > now()))
     """, (slug, version)).fetchone()
     if not row:
         raise NoAccess
@@ -143,35 +153,33 @@ def transfer(db: Connection, objects: Objects, slug: str, version: str, number: 
     record(db, slug, "accept", vid, index, generation)
 
 
-def seal(db: Connection, objects: Objects, slug: str, body):
-    upload = status(db, slug)
-    if not isinstance(body, dict) or body.get("versions") != [f["version"] for f in upload["files"]]:
+def submit(db: Connection, slug: str, body) -> dict:
+    versions = body.get("versions") if isinstance(body, dict) and set(body) == {"versions"} else None
+    if not isinstance(versions, list) or not versions or any(not isinstance(v, str) for v in versions):
         raise Refused(409, "file versions changed")
-    if upload["state"] == "sealed":
-        return
-    if any(f["accepted"] != len(f["digests"]) for f in upload["files"]):
-        raise Refused(409, "upload incomplete")
-    verified = {}
-    for suffix, tender, vid, size, digests, generations in db.execute("""
-        SELECT u.suffix, u.tender, v.id, v.size, v.digests, v.generations
-        FROM uploads u JOIN file_versions v USING (firm, tender) WHERE u.tender = %s
-    """, (slug,)):
-        digest = hashlib.sha256()
-        for i, generation in enumerate(generations):
-            # A fresh snapshot between reads lets cancellation and revocation commit
-            # during storage I/O. Only record_upload locks the final transition.
-            row = db.execute("""
-                SELECT u.state FROM uploads u JOIN assignments a USING (firm, tender, person)
-                WHERE u.tender = %s AND u.person = actor() AND a.role = 'owner'
-                    AND (u.state = 'sealed' OR u.expires > clock_timestamp())
-            """, (tender,)).fetchone()
-            if not row:
-                raise NoAccess
-            if row[0] == "sealed":
-                return
-            if row[0] != "open":
-                raise Refused(409, "upload state changed")
-            part = Part(suffix, tender, vid, i, min(CHUNK, size - i * CHUNK), digests[i])
-            digest.update(objects.read(part, generation))
-        verified[str(vid)] = digest.hexdigest()
-    record(db, slug, "sealed", verified=verified)
+    try:
+        ids = [UUID(v) for v in versions]
+        if versions != list(map(str, ids)):
+            raise ValueError
+        row = db.execute("SELECT submit_job(%s,%s)", (slug, ids)).fetchone()
+    except (ValueError, errors.RaiseException):
+        raise Refused(409, "incomplete or changed upload") from None
+    if not row or not row[0]:
+        raise NoAccess
+    return job(db, slug, str(row[0]))
+
+
+def job(db: Connection, slug: str, run_id: str) -> dict:
+    row = db.execute("""
+        SELECT state, reason, running, verified_bytes, steps FROM job_status WHERE tender = %s AND id::text = %s
+    """, (slug, run_id)).fetchone()
+    if not row:
+        raise Refused(404, "no such reading")
+    return {"tender": slug, "run_id": run_id, "state": row[0], "reason": row[1], "running": row[2],
+            "verified_bytes": row[3], "steps": row[4]}
+
+
+def cancel(db: Connection, slug: str, run_id: str):
+    row = db.execute("SELECT cancel_job(%s,%s)", (slug, run_id)).fetchone()
+    if not row or not row[0]:
+        raise Refused(409, "no active reading")

@@ -29,6 +29,7 @@ class Database:
                     SELECT 1 FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT rolbypassrls
                     AND pg_has_role('estim_app', 'USAGE') AND NOT has_schema_privilege('estim', 'CREATE')
                     AND row_security_active('estim.tenders') AND row_security_active('estim.changes')
+                    AND row_security_active('estim.jobs') AND NOT pg_has_role('estim_worker', 'USAGE')
                     AND row_security_active('estim.uploads') AND row_security_active('estim.file_versions')
                     AND row_security_active('estim.assignments') AND row_security_active('estim.memberships')
                 """).fetchone():
@@ -128,14 +129,19 @@ class Tenders:
         return [{"id": str(firm), "name": name, "role": role} for firm, name, role in self.db.execute(
             "SELECT firm, name, role FROM memberships JOIN firms ON id = firm ORDER BY firm")]
 
-    def require(self, slug: str, method: str) -> None:
-        row = self.db.execute("SELECT role FROM assignments WHERE tender::text = %s", (slug,)).fetchone()
+    def require(self, slug: str, method: str) -> bool:
+        """Authorize and select the source of truth in one snapshot, even before a job becomes visible."""
+        row = self.db.execute("""
+            SELECT a.role, t.managed FROM assignments a JOIN tenders t ON t.id = a.tender
+            WHERE a.tender::text = %s
+        """, (slug,)).fetchone()
         allowed = {"viewer": {"GET"}, "editor": {"GET", "POST"}, "owner": {"GET", "POST", "PUT", "DELETE"}}
-        if not row or method not in allowed[row[0]] or (self.runs / slug).is_symlink():
+        if not row or method not in allowed[row[0]] or (not row[1] and (self.runs / slug).is_symlink()):
             raise NoAccess
+        return row[1]
 
     def pinned(self, slug: str) -> str | None:
-        row = self.db.execute("SELECT run_id FROM tenders WHERE id::text = %s", (slug,)).fetchone()
+        row = self.db.execute("SELECT run_id FROM tenders WHERE id::text = %s AND NOT managed", (slug,)).fetchone()
         if row and row[0] and reading.linked_run(self.runs / slug / row[0]):
             raise NoAccess
         return row[0] if row else None
@@ -145,7 +151,8 @@ class Tenders:
         rows = self.db.execute("""
             SELECT t.id::text, t.firm::text, t.name, t.run_id, a.role,
                    (SELECT count(*) FROM changes c WHERE c.tender = t.id AND c.run_id = t.run_id)
-            FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id ORDER BY t.id
+            FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
+            WHERE NOT t.managed ORDER BY t.id
         """)
         for slug, firm, name, run, role, count in rows:
             folder = self.runs / slug

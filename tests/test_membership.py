@@ -28,6 +28,8 @@ from api.postgres import Database  # noqa: E402
 @pytest.fixture(scope="module")
 def cluster(tmp_path_factory):
     if not shutil.which("initdb") or not shutil.which("pg_ctl"):
+        if os.getenv("ESTIM_REQUIRE_POSTGRES"):
+            pytest.fail("the managed job and isolation tests require PostgreSQL")
         pytest.skip("put PostgreSQL initdb and pg_ctl on PATH")
     root = tmp_path_factory.mktemp("postgres")
     # Keep the socket name below the macOS 103-byte limit even in a long worktree.
@@ -42,6 +44,7 @@ def cluster(tmp_path_factory):
             url = f"host='{sock}' dbname=postgres"
             with psycopg.connect(url, user="postgres") as owner:
                 owner.execute("CREATE ROLE estim_app LOGIN")
+                owner.execute("CREATE ROLE estim_worker LOGIN")
             yield url
         finally:
             subprocess.run(["pg_ctl", "-D", root, "-w", "stop"], check=True)

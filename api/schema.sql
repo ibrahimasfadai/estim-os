@@ -1,4 +1,4 @@
--- Apply once as the migration owner. Provision estim_app separately, without ownership or BYPASSRLS.
+-- Apply once as the migration owner. Provision estim_app and estim_worker separately, without ownership or BYPASSRLS.
 BEGIN;
 CREATE SCHEMA estim;
 SET LOCAL search_path = estim, pg_catalog;
@@ -25,7 +25,7 @@ CREATE TABLE logins (
 CREATE INDEX ON logins (person);
 CREATE TABLE tenders (
     firm uuid NOT NULL REFERENCES firms, id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    name text NOT NULL, run_id text CHECK (run_id ~ '^[A-Za-z0-9_-]+$'), UNIQUE (firm, id)
+    name text NOT NULL, managed boolean NOT NULL DEFAULT false, run_id text CHECK (run_id ~ '^[A-Za-z0-9_-]+$'), UNIQUE (firm, id)
 );
 CREATE TABLE assignments (
     firm uuid, tender uuid, person uuid, role text NOT NULL CHECK (role IN ('viewer', 'editor', 'owner')),
@@ -223,8 +223,8 @@ CREATE TABLE uploads (
     firm uuid NOT NULL, tender uuid PRIMARY KEY, person uuid NOT NULL REFERENCES people,
     request uuid NOT NULL, suffix text NOT NULL,
     expires timestamptz NOT NULL DEFAULT (clock_timestamp() + interval '24 hours'),
-    state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','sealed','cancelled')),
-    UNIQUE (firm, person, request), UNIQUE (firm, tender),
+    state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','pending_verification','sealed','cancelled')),
+    UNIQUE (firm, person, request), UNIQUE (firm, tender), UNIQUE (firm, tender, person, suffix),
     FOREIGN KEY (firm, suffix) REFERENCES firm_buckets (firm, suffix),
     FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id)
 );
@@ -264,7 +264,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(ticket::text, 1));
     SELECT tender INTO target FROM uploads WHERE firm = company AND person = account AND request = ticket;
     IF FOUND THEN RETURN target; END IF;
-    INSERT INTO tenders (firm, name) VALUES (company, title) RETURNING id INTO target;
+    INSERT INTO tenders (firm, name, managed) VALUES (company, title, true) RETURNING id INTO target;
     INSERT INTO assignments VALUES (company, target, account, 'owner');
     INSERT INTO uploads (firm, tender, person, request, suffix) VALUES (company, target, account, ticket, bucket);
     INSERT INTO file_versions (firm, tender, path, size, digests)
@@ -273,18 +273,130 @@ BEGIN
     RETURN target;
 END $$;
 
--- Reassignment must never resurrect an old owner's unfinished transfer.
+-- A submission owns exactly one logical run. Only the scheduler login may claim work,
+-- and only in firms explicitly provisioned for that login. Readers get no SQL access.
+CREATE TABLE worker_firms (
+    login name, firm uuid REFERENCES firms, PRIMARY KEY (login, firm)
+);
+CREATE TABLE jobs (
+    firm uuid NOT NULL, tender uuid NOT NULL, id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    submitted timestamptz NOT NULL DEFAULT clock_timestamp(),
+    person uuid NOT NULL, suffix text NOT NULL,
+    inputs jsonb NOT NULL, verified jsonb NOT NULL DEFAULT '{}',
+    verified_bytes bigint NOT NULL DEFAULT 0, steps integer NOT NULL DEFAULT 0, dispatching boolean NOT NULL DEFAULT false,
+    state text NOT NULL DEFAULT 'pending_verification'
+        CHECK (state IN ('pending_verification','queued','reading','stopped','completed')),
+    reason text, attempt uuid, worker name, lease_until timestamptz,
+    UNIQUE (firm, id), UNIQUE (firm, tender),
+    FOREIGN KEY (firm, tender, person, suffix) REFERENCES uploads (firm, tender, person, suffix)
+);
+CREATE INDEX ON jobs (firm, submitted) WHERE state NOT IN ('completed','stopped');
+CREATE TABLE job_attempts (
+    firm uuid, job uuid, id uuid, worker name NOT NULL, phase text NOT NULL,
+    started timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (firm, job, id),
+    FOREIGN KEY (firm, job) REFERENCES jobs (firm, id)
+);
+CREATE TABLE provider_steps (
+    firm uuid, job uuid, step text, request_key uuid UNIQUE NOT NULL,
+    fingerprint bytea NOT NULL, attempt uuid NOT NULL, dispatched timestamptz NOT NULL DEFAULT clock_timestamp(),
+    receipt text, usd numeric, answer bytea, PRIMARY KEY (firm, job, step),
+    CHECK ((receipt IS NULL AND answer IS NULL AND usd IS NULL) OR
+           (receipt IS NOT NULL AND usd IS NOT NULL AND usd >= 0 AND usd < 'Infinity')),
+    FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
+);
+CREATE TABLE reading_results (
+    firm uuid, job uuid, attempt uuid NOT NULL, bundle jsonb NOT NULL, report jsonb NOT NULL,
+    PRIMARY KEY (firm, job), FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
+);
+ALTER TABLE worker_firms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE provider_steps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reading_results ENABLE ROW LEVEL SECURITY;
+CREATE POLICY visible_job ON jobs FOR SELECT USING ((firm, tender) IN (SELECT firm, tender FROM uploads));
+
+CREATE VIEW job_status WITH (security_invoker = true) AS
+    SELECT j.id, j.tender, j.verified_bytes, j.steps,
+        CASE WHEN j.state = 'reading' AND j.dispatching AND j.lease_until <= statement_timestamp() THEN 'stopped'
+             WHEN j.state = 'pending_verification' AND u.expires <= statement_timestamp() THEN 'stopped'
+             WHEN j.state = 'reading' AND j.lease_until <= statement_timestamp() THEN 'queued'
+             ELSE j.state END AS state,
+        CASE WHEN j.state = 'pending_verification' AND u.expires <= statement_timestamp() THEN 'expired'
+             WHEN j.state = 'reading' AND j.dispatching AND j.lease_until <= statement_timestamp()
+             THEN 'reconciliation' ELSE j.reason END AS reason,
+        coalesce(j.lease_until > statement_timestamp() AND
+            (j.state = 'reading' OR (j.state = 'pending_verification' AND u.expires > statement_timestamp())),
+            false) AS running
+    FROM jobs j JOIN uploads u USING (firm, tender);
+
+-- Freeze every input, including storage generations. The hashes of whole files are
+-- worker checkpoints, never supplied by the app.
+CREATE FUNCTION upload_inputs(target uuid) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT jsonb_agg(to_jsonb(v) - 'sha256' ORDER BY path COLLATE "C")
+    FROM file_versions v WHERE tender = target
+$$;
+
+CREATE FUNCTION submit_job(target uuid, versions uuid[]) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item uploads; run uuid;
+BEGIN
+    SELECT u.* INTO item FROM uploads u JOIN memberships m USING (firm, person)
+        JOIN tender_creators c USING (firm, person) JOIN assignments a USING (firm, tender, person)
+        JOIN logins l USING (person)
+        WHERE u.tender = target AND a.role = 'owner' AND l.digest = current_setting('estim.session', true)
+        AND l.expires > clock_timestamp() FOR SHARE OF m,c,a,l FOR UPDATE OF u;
+    IF NOT FOUND OR item.state = 'cancelled' OR
+        (item.state <> 'sealed' AND item.expires <= clock_timestamp()) THEN RETURN NULL; END IF;
+    IF versions IS NULL OR cardinality(versions) = 0 OR versions IS DISTINCT FROM (
+        SELECT array_agg(id ORDER BY path COLLATE "C") FROM file_versions WHERE tender = target
+    ) OR EXISTS (SELECT FROM file_versions WHERE tender = target AND cardinality(digests) <> cardinality(generations))
+        THEN RAISE EXCEPTION 'incomplete upload' USING ERRCODE = 'P0001'; END IF;
+    IF item.state = 'open' THEN
+        UPDATE uploads SET state = 'pending_verification' WHERE tender = target;
+        INSERT INTO jobs (firm, tender, person, suffix, inputs)
+            VALUES (item.firm, target, item.person, item.suffix, upload_inputs(target)) RETURNING id INTO run;
+    ELSE
+        SELECT id INTO run FROM jobs WHERE tender = target AND inputs = upload_inputs(target);
+        IF NOT FOUND THEN RAISE EXCEPTION 'changed upload'; END IF;
+    END IF;
+    RETURN run;
+END $$;
+
+CREATE FUNCTION stop_job(target uuid, why text) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    UPDATE uploads SET state = 'cancelled' WHERE tender = target AND state = 'pending_verification';
+    UPDATE jobs SET state = 'stopped', reason = why, lease_until = NULL
+        WHERE tender = target AND (state NOT IN ('completed','stopped') OR reason = 'reconciliation');
+END $$;
+
+CREATE FUNCTION cancel_job(target uuid, run text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE current_state text;
+BEGIN
+    PERFORM FROM uploads u JOIN assignments a USING (firm, tender, person)
+        WHERE u.tender = target AND u.person = actor() AND a.role = 'owner'
+        FOR SHARE OF a FOR UPDATE OF u;
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    SELECT state INTO current_state FROM jobs WHERE tender = target AND id::text = run FOR UPDATE;
+    IF NOT FOUND OR current_state = 'completed' THEN RETURN false; END IF;
+    PERFORM stop_job(target, 'cancelled');
+    RETURN true;
+END $$;
+
+-- Reassignment must never resurrect the old owner's submission, even after sealing.
 CREATE FUNCTION cancel_open_uploads() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE target uuid;
 BEGIN
     IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN OLD; END IF;
-    IF TG_TABLE_NAME = 'assignments' THEN
-        UPDATE uploads SET state = 'cancelled'
-        WHERE tender = OLD.tender AND person = OLD.person AND state = 'open';
-    ELSE
-        UPDATE uploads SET state = 'cancelled'
-        WHERE firm = OLD.firm AND person = OLD.person AND state = 'open';
-    END IF;
+    IF TG_TABLE_NAME = 'assignments' THEN target := OLD.tender; END IF;
+    FOR target IN SELECT tender FROM uploads WHERE firm = OLD.firm AND person = OLD.person
+        AND (target IS NULL OR tender = target) FOR UPDATE LOOP
+        UPDATE uploads SET state = 'cancelled' WHERE tender = target AND state = 'open';
+        PERFORM stop_job(target, 'revoked');
+    END LOOP;
     RETURN OLD;
 END $$;
 CREATE TRIGGER cancel_on_unassign AFTER DELETE OR UPDATE ON assignments
@@ -292,44 +404,230 @@ CREATE TRIGGER cancel_on_unassign AFTER DELETE OR UPDATE ON assignments
 CREATE TRIGGER cancel_on_creator_removal AFTER DELETE OR UPDATE ON tender_creators
     FOR EACH ROW EXECUTE FUNCTION cancel_open_uploads();
 
--- No lock spans a storage request. Check the login and owner assignment again at the
--- commit point, then serialize each receipt, cancellation and seal on the upload.
-CREATE FUNCTION record_upload(target uuid, operation text, version uuid, part integer, generation bigint,
-                              verified jsonb)
+CREATE FUNCTION record_upload(target uuid, operation text, version uuid, part integer, generation bigint)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE current_state text;
 BEGIN
-    SELECT u.state INTO current_state FROM uploads u
+    SELECT u.state INTO current_state FROM uploads u JOIN tender_creators c USING (firm, person)
         JOIN assignments a USING (firm, tender, person) JOIN logins l USING (person)
         WHERE u.tender = target AND a.role = 'owner' AND l.digest = current_setting('estim.session', true)
         AND l.expires > clock_timestamp() AND (u.state = 'sealed' OR u.expires > clock_timestamp())
-        FOR SHARE OF a, l FOR UPDATE OF u;
+        FOR SHARE OF a,c,l FOR UPDATE OF u;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    IF current_state = 'sealed' THEN RETURN operation = 'sealed'; END IF;
-    IF current_state <> 'open' THEN RETURN false; END IF;
-    IF operation = 'accept' AND generation > 0 THEN
+    IF operation = 'cancelled' AND current_state IN ('open','pending_verification') THEN
+        UPDATE uploads SET state = 'cancelled' WHERE tender = target;
+        PERFORM stop_job(target, 'cancelled');
+        RETURN true;
+    END IF;
+    IF current_state = 'open' AND operation = 'accept' AND generation > 0 THEN
         UPDATE file_versions SET generations = array_append(generations, generation)
             WHERE tender = target AND id = version AND cardinality(generations) = part
               AND part < cardinality(digests);
         RETURN FOUND;
     END IF;
-    IF operation = 'sealed' THEN
-        IF NOT EXISTS (SELECT FROM file_versions WHERE tender = target) OR EXISTS (
-            SELECT FROM file_versions WHERE tender = target AND (
-                cardinality(digests) <> cardinality(generations) OR verified->>id::text IS NULL
-            )
-        ) THEN RETURN false; END IF;
-        UPDATE file_versions SET sha256 = verified->>id::text WHERE tender = target;
+    RETURN false;
+END $$;
+
+-- No transaction spans object or model I/O. Lock current rights for the duration
+-- of each decision. Never let a worker select its own input, lease length or owner.
+CREATE VIEW authorized_jobs AS
+    SELECT j.*, u.expires, u.state AS upload_state
+    FROM jobs j JOIN uploads u USING (firm, tender, person, suffix)
+    JOIN memberships m USING (firm, person) JOIN tender_creators c USING (firm, person)
+    JOIN assignments a USING (firm, tender, person) JOIN worker_firms w USING (firm)
+    WHERE a.role = 'owner' AND w.login = session_user;
+
+-- A replacement grant cannot revive a previous worker's ticket.
+CREATE FUNCTION withdraw_worker() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    UPDATE jobs SET lease_until = clock_timestamp() WHERE firm = OLD.firm AND worker = OLD.login
+        AND lease_until IS NOT NULL;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER worker_removed AFTER DELETE OR UPDATE ON worker_firms
+    FOR EACH ROW EXECUTE FUNCTION withdraw_worker();
+
+CREATE FUNCTION valid_input(item authorized_jobs) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT item.inputs = upload_inputs(item.tender) AND
+        CASE WHEN item.state = 'pending_verification'
+            THEN item.upload_state = 'pending_verification' AND item.expires > clock_timestamp()
+            ELSE item.upload_state = 'sealed' AND NOT EXISTS (
+                SELECT FROM file_versions WHERE tender = item.tender AND
+                    (sha256 IS NULL OR sha256 IS DISTINCT FROM item.verified->>id::text))
+        END
+$$;
+
+CREATE FUNCTION claim_job(can_read boolean)
+RETURNS TABLE (company uuid, run uuid, ticket uuid, target uuid, phase text, bucket text, files jsonb, hashes jsonb)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    FOR item IN SELECT * FROM authorized_jobs
+        WHERE (state = 'pending_verification' OR (can_read AND state IN ('queued','reading')))
+        AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+        ORDER BY submitted FOR UPDATE SKIP LOCKED LOOP
+        IF valid_input(item) IS NOT TRUE THEN
+            PERFORM stop_job(item.tender, 'invalid_input');
+        ELSIF EXISTS (SELECT FROM provider_steps WHERE job = item.id AND answer IS NULL) THEN
+            PERFORM stop_job(item.tender, 'reconciliation');
+        ELSE
+            ticket := gen_random_uuid();
+            phase := CASE WHEN item.state = 'pending_verification' THEN item.state ELSE 'reading' END;
+            INSERT INTO job_attempts (firm, job, id, worker, phase)
+                VALUES (item.firm, item.id, ticket, session_user, phase);
+            UPDATE jobs SET attempt = ticket, worker = session_user, state = phase,
+                lease_until = clock_timestamp() + interval '60 seconds' WHERE id = item.id;
+            RETURN QUERY SELECT item.firm, item.id, ticket, item.tender, phase, item.suffix, item.inputs, item.verified;
+            RETURN;
+        END IF;
+    END LOOP;
+END $$;
+
+CREATE FUNCTION live_job(company uuid, run uuid, ticket uuid, phase text) RETURNS authorized_jobs
+LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    SELECT * INTO item FROM authorized_jobs
+        WHERE firm = company AND id = run AND attempt = ticket AND worker = session_user AND state = phase
+        FOR UPDATE;
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    IF valid_input(item) IS NOT TRUE THEN RAISE EXCEPTION 'changed input'; END IF;
+    IF NOT coalesce(item.lease_until > clock_timestamp(), false) THEN RAISE insufficient_privilege; END IF;
+    RETURN item;
+END $$;
+
+CREATE FUNCTION renew_job(company uuid, run uuid, ticket uuid, phase text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    PERFORM live_job(company, run, ticket, phase);
+    UPDATE jobs SET lease_until = clock_timestamp() + interval '60 seconds'
+        WHERE id = run AND lease_until > clock_timestamp();
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+END $$;
+
+CREATE FUNCTION fail_job(company uuid, run uuid, ticket uuid, phase text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    SELECT * INTO item FROM authorized_jobs
+        WHERE firm = company AND id = run AND attempt = ticket AND worker = session_user AND state = phase
+        FOR UPDATE;
+    IF NOT FOUND OR NOT coalesce(item.lease_until > clock_timestamp(), false) THEN RAISE insufficient_privilege; END IF;
+    PERFORM stop_job(item.tender, CASE
+        WHEN EXISTS (SELECT FROM provider_steps WHERE job = run AND answer IS NULL) THEN 'reconciliation'
+        WHEN phase = 'pending_verification' THEN 'invalid_input' ELSE 'reader_failed' END);
+END $$;
+
+CREATE FUNCTION verify_file(company uuid, run uuid, ticket uuid, version uuid, digest text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    item := live_job(company, run, ticket, 'pending_verification');
+    IF digest IS NULL OR digest !~ '^[0-9a-f]{64}$' OR item.verified ? version::text OR
+        NOT EXISTS (SELECT FROM file_versions WHERE tender = item.tender AND id = version)
+        THEN RAISE insufficient_privilege; END IF;
+    UPDATE jobs SET verified = verified || jsonb_build_object(version::text, digest),
+        verified_bytes = verified_bytes + (SELECT size FROM file_versions WHERE id = version) WHERE id = run;
+END $$;
+
+CREATE FUNCTION seal_job(company uuid, run uuid, ticket uuid) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    item := live_job(company, run, ticket, 'pending_verification');
+    IF EXISTS (SELECT FROM file_versions WHERE tender = item.tender AND item.verified->>id::text IS NULL)
+        THEN RAISE insufficient_privilege; END IF;
+    UPDATE file_versions SET sha256 = item.verified->>id::text WHERE tender = item.tender;
+    UPDATE uploads SET state = 'sealed' WHERE tender = item.tender AND expires > clock_timestamp();
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    UPDATE jobs SET state = 'queued', lease_until = NULL WHERE id = run AND lease_until > clock_timestamp();
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+END $$;
+
+-- A committed dispatch without a receipt is a barrier, including after process death.
+-- Only this attempt can settle it. A new attempt can replay an identical, settled step.
+CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea, reserve boolean)
+RETURNS TABLE (request_key uuid, answer bytea)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE prior provider_steps;
+BEGIN
+    PERFORM live_job(company, run, ticket, 'reading');
+    IF EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL)
+        THEN RAISE insufficient_privilege; END IF;
+    SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label;
+    IF FOUND THEN
+        IF prior.fingerprint IS DISTINCT FROM hash OR prior.request_key <> key OR reserve
+            THEN RAISE EXCEPTION 'changed step'; END IF;
+        RETURN QUERY SELECT prior.request_key, prior.answer;
+    ELSIF reserve THEN
+        UPDATE jobs SET dispatching = true WHERE id = run AND lease_until > clock_timestamp();
+        IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+        RETURN QUERY INSERT INTO provider_steps (firm, job, step, request_key, fingerprint, attempt)
+            VALUES (company, run, label, key, hash, ticket) RETURNING provider_steps.request_key, provider_steps.answer;
     END IF;
-    IF operation NOT IN ('sealed','cancelled') THEN RETURN false; END IF;
-    UPDATE uploads SET state = operation WHERE tender = target;
-    RETURN true;
+END $$;
+
+CREATE FUNCTION receive_step(company uuid, run uuid, ticket uuid, key uuid, bill text, cost numeric, result bytea)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE current_attempt boolean := true;
+BEGIN
+    -- Cancellation during a provider request cannot undo its cost. Accept only the
+    -- dispatching login's bill after loss of authority. Discard its late answer.
+    BEGIN
+        PERFORM live_job(company, run, ticket, 'reading');
+    EXCEPTION WHEN insufficient_privilege OR raise_exception THEN
+        current_attempt := false;
+    END;
+    UPDATE provider_steps p SET receipt = bill, usd = cost, answer = CASE WHEN current_attempt THEN result END
+        FROM job_attempts a WHERE (p.firm,p.job,p.attempt) = (a.firm,a.job,a.id)
+        AND a.worker = session_user AND p.firm = company AND p.job = run AND p.attempt = ticket
+        AND p.request_key = key AND p.receipt IS NULL;
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    IF current_attempt THEN
+        UPDATE jobs SET steps = steps + 1, dispatching = false WHERE id = run;
+    END IF;
+    RETURN current_attempt;
+END $$;
+
+-- Migration owner only. Supply the actual recovered answer and bill. Never erase a
+-- dispatch or turn a missing reply into permission to pay again.
+CREATE FUNCTION reconcile_step(key uuid, bill text, cost numeric, result bytea) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE run uuid;
+BEGIN
+    SELECT id INTO run FROM jobs JOIN provider_steps ON job = id
+        WHERE request_key = key AND state = 'stopped' AND reason = 'reconciliation' FOR UPDATE;
+    IF NOT FOUND OR result IS NULL THEN RAISE insufficient_privilege; END IF;
+    UPDATE provider_steps SET receipt = bill, usd = cost, answer = result WHERE request_key = key AND answer IS NULL
+        AND (receipt IS NULL OR (receipt = bill AND usd = cost));
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    UPDATE jobs SET state = 'queued', reason = NULL, steps = steps + 1, dispatching = false WHERE id = run;
+END $$;
+
+CREATE FUNCTION publish_job(company uuid, run uuid, ticket uuid, bundle jsonb, report jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    item := live_job(company, run, ticket, 'reading');
+    IF report->>'slug' IS DISTINCT FROM item.tender::text OR report->>'run_id' IS DISTINCT FROM run::text
+        OR bundle->'meta'->>'id' IS DISTINCT FROM item.tender::text
+        OR EXISTS (SELECT FROM provider_steps WHERE job = run AND answer IS NULL)
+        THEN RAISE insufficient_privilege; END IF;
+    INSERT INTO reading_results VALUES (company, run, ticket, bundle, report);
+    UPDATE jobs SET state = 'completed', lease_until = NULL WHERE id = run AND lease_until > clock_timestamp();
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
-GRANT EXECUTE ON FUNCTION open_upload, record_upload TO estim_app;
-GRANT SELECT ON firm_buckets, tender_creators, uploads, file_versions, manifests TO estim_app;
+GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job TO estim_app;
+GRANT SELECT (firm, tender, id, state, lease_until, reason, verified_bytes, steps, dispatching) ON jobs TO estim_app;
+GRANT USAGE ON SCHEMA estim TO estim_worker;
+GRANT EXECUTE ON FUNCTION claim_job, renew_job, fail_job, verify_file, seal_job,
+    paid_step, receive_step, publish_job TO estim_worker;
+GRANT SELECT ON job_status, firm_buckets, tender_creators, uploads, file_versions, manifests TO estim_app;
 GRANT EXECUTE ON FUNCTION reserve_attempt, release_attempt TO estim_app;
 GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, actor, invite, revoke_member, assign
     TO estim_app;

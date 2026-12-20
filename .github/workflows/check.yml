@@ -32,8 +32,11 @@ jobs:
       - run: .venv/bin/ruff check .
       - run: .venv/bin/pyright
       - run: .venv/bin/vulture
-      - name: Python tests with PostgreSQL and Chromium
+      - name: Python tests with managed jobs, PostgreSQL and Chromium
+        env:
+          ESTIM_REQUIRE_POSTGRES: "1"
         run: |
+          test -s tests/test_jobs.py
           pg_bin=$(pg_config --bindir)
           "$pg_bin/initdb" --version
           "$pg_bin/pg_ctl" --version

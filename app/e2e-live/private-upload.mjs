@@ -103,7 +103,7 @@ try {
   await pick.setInputFiles([files[0], { ...files[1], buffer: Buffer.alloc(files[1].buffer.length, 6) }])
   await expect(page.getByRole('alert')).toContainText('samma filer')
   await pick.setInputFiles(files)
-  await expect(page.getByText('Filerna är kontrollerade och sparade.')).toBeVisible()
+  await expect(page.getByText('Filerna är mottagna och väntar på kontroll.')).toBeVisible()
   expect(sent).toEqual([files[0].buffer.length, 4 << 20, 3])
   await page.getByRole('button', { name: 'Nytt underlag' }).click()
   await firm.selectOption(b)

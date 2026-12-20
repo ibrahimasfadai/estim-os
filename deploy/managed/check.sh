@@ -25,7 +25,7 @@ docker exec "$db" sh -ec '
   echo "Disposable PostgreSQL did not start" >&2
   exit 1'
 docker exec -i "$db" psql -X -q -U postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE estim_app NOLOGIN; CREATE ROLE estim_api LOGIN PASSWORD '$runtime' IN ROLE estim_app" \
+  -c "CREATE ROLE estim_worker NOLOGIN; CREATE ROLE estim_app NOLOGIN; CREATE ROLE estim_api LOGIN PASSWORD '$runtime' IN ROLE estim_app" \
   -f - < api/schema.sql
 
 # Share only the network namespace. The two app containers have independent scratch storage.

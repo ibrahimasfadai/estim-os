@@ -300,7 +300,7 @@ class Sessions:
             raise
         return None
 
-    def session(self, token: str | None) -> dict | None:
+    def session(self, token: str | None, *, fresh: bool = False) -> dict | None:
         """The person whose session the token is, or None when it is none, past its end, or Google says its account is
         gone, blocked, under another email or given a new password since. Google is asked when it last confirmed the
         session RECHECK seconds ago or more, once in RECHECK: a request while one asks, or after one Google gave no
@@ -315,17 +315,19 @@ class Sessions:
         if row is None:
             return None
         uid, email, since, checked, person = row
-        if now - checked < RECHECK:
+        if not fresh and now - checked < RECHECK:
             return person
         with self.lock:
             self.asked = {k: t for k, t in self.asked.items() if now - t < RECHECK}
             ask = key not in self.asked
             self.asked[key] = self.asked.get(key, now)
-        if not ask:
+        if not ask and not fresh:
             return person
         try:
             account = self.google.account(uid)
         except (Said, Unreachable):
+            if fresh:
+                raise
             if now - checked < GRACE:
                 return person
             account = None

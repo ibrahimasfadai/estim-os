@@ -11,7 +11,7 @@ wait or refused writes nothing. A hold as old as the longest a request can take 
 counts it as spent at its worst case. The AI gateway keeps counts and one line per request, never a request body or an
 answer.
 
-Only the legacy pilot accepts file or model requests. Its reader hands each file over once at
+Only the legacy pilot accepts HTTP file or model requests. Its reader hands each file over once at
 /files/<sha256>; the AI gateway keeps it in the bucket FILES_BUCKET only under the sha256 of its bytes, and puts it in
 each request as a Cloud Storage reference. The bucket deletes each file 7 days after it was put there.
 
@@ -40,7 +40,7 @@ from http.client import HTTPException
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
@@ -604,6 +604,13 @@ def dollars(x: float) -> str:
     return f"${x:,.2f}"
 
 
+class Dispatch(Protocol):
+    """In-process managed worker only. No HTTP header can supply this authority."""
+
+    def reserve(self) -> None: ...
+    def receive(self, receipt: str, usd: float, answer: bytes) -> None: ...
+
+
 class Gateway:
     def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
         if missing := [k for k in NEEDS if not env.get(k)]:
@@ -668,8 +675,12 @@ class Gateway:
     def vertex_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.google()}", "Content-Type": "application/json"}
 
-    def ask(self, route: str, model: str, body: bytes, headers: dict) -> Reply:
+    def ask(self, route: str, model: str, body: bytes, headers: dict, *, scope: Dispatch | None = None) -> Reply:
         """Check the model and body before any cloud requests, then use the same holds for all three operations."""
+        if self.pilot != (scope is None):
+            return text(403, "Wrong reading scope.")
+        if len(body) > ASKED:
+            return text(413, "Request too large.")
         now = self.clock()
         p = price(self.prices, model, now.astimezone(ZONE).date().isoformat(), self.location)
         if p is None:
@@ -706,6 +717,8 @@ class Gateway:
             prompt = INPUT_LIMIT[model]
         else:
             files = [part for part in req["contents"][0]["parts"] if "inline_data" in part]
+            if files and scope is not None:
+                return text(403, "Managed readings cannot reference files by hash.")
             named = list(dict.fromkeys(part["inline_data"]["sha256"] for part in files))
             if lacking := [sha for sha in named if not self.bucket.has(sha)]:
                 return missing(lacking)
@@ -735,14 +748,14 @@ class Gateway:
                                      or gen["maxOutputTokens"] > SEGMENT[model] or "continuationToken" in req):
                 base = f"{self.long_decode}/publishers/google/models/{model}"
             url = f"{base}:generateContent"
-        reply = self.dispatch(line, prompt, url, req)
-        if model == EMBEDDING and self.location == "eu" and reply[0] == 404:
+        reply = self.dispatch(line, prompt, url, req, scope)
+        if scope is None and model == EMBEDDING and self.location == "eu" and reply[0] == 404:
             # Only a definite EU rejection of this model allows a fresh admission against the global price.
             url = f"{self.global_vertex}/publishers/google/models/{model}:embedContent"
             return self.dispatch(line | {"location": "global"}, prompt, url, req)
         return reply
 
-    def dispatch(self, line: dict, prompt: int, url: str, req: dict) -> Reply:
+    def dispatch(self, line: dict, prompt: int, url: str, req: dict, scope: Dispatch | None = None) -> Reply:
         self.lapse(self.clock())
         payload = json.dumps(req).encode()
         gen = req.get("generationConfig", {})
@@ -805,9 +818,17 @@ class Gateway:
                 raise StoreError("Cannot release a reservation at midnight")
         else:
             return text(429, BUSY, **{"Retry-After": str(WAIT)})
+        if scope is not None:
+            try:
+                scope.reserve()
+            except Exception:
+                self.finish(name, hold, 0.0, snapshots)
+                raise
         reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line)
         status = reply[0]
         self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
+        if scope is not None and status == 200 and not tokens.get("unknown"):
+            scope.receive(name, usd, reply[2])
         self.refused_by_google(day, line["at"], status)
         return reply
 

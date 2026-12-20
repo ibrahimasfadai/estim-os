@@ -3,15 +3,16 @@
 ## Private tenders
 
 Set `DATABASE_URL` in the API environment to a PostgreSQL connection URI or libpq connection string.
-A Unix socket uses the socket directory as `host`. Provision the `estim_app` role first. Apply
+A Unix socket uses the socket directory as `host`. Provision separate `estim_app` and `estim_worker` roles first. Apply
 [`schema.sql`](schema.sql) once as a separate migration owner. The API login inherits `estim_app` and must have
 no ownership, superuser or row security bypass rights. The API checks the role at startup. It never runs migrations
 or falls back to SQLite after a connection error.
 
 The migration owner seeds firms, the initial admin membership and the initial tender owner assignment.
-A person is identified by the Google project and UID. Connect each tender UUID to its own
+A person is identified by the Google project and UID. For imported tenders, connect each UUID to its own
 `runs/<uuid>/<run_id>` and `projects/<uuid>` directories. Set `tenders.run_id` to the finished run to publish.
-A null pin lists the latest unfinished reading. Files in other directories grant no access.
+A null pin lists the latest unfinished imported reading. New private submissions use the job records below.
+Local folders and process IDs have no authority over them.
 
 ### Invite a colleague
 
@@ -55,7 +56,7 @@ Private transfers never launch the local reader. Managed retry and deletion rema
 
 The migration owner maps each firm to one [bucket suffix](../deploy/managed/infra/main.tf) in
 `firm_buckets(firm, suffix)` and grants creation through `tender_creators(firm, person)`.
-Firm admins also need this grant. Only the creator can resume or seal an open upload.
+Firm admins also need this grant. Only the creator can resume or submit an open upload.
 Removing their grant, assignment or membership cancels open transfers. A later grant cannot reopen them.
 
 The browser sends the session cookie and `X-Estim-Session` on every request.
@@ -64,19 +65,45 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 
 | Request | Result |
 | --- | --- |
-| `GET /api/uploads` | Lists permitted firm IDs and the caller's open and sealed submissions. |
+| `GET /api/uploads` | Lists permitted firms and the caller's transfers, run IDs and job states. |
 | `POST /api/firms/<firm>/uploads` | Takes `{request, name, files: [{path, size, digests}]}`. Reuse the request UUID and identical files to recover the new tender and owner assignment. |
 | `GET /api/projects/<tender>/upload` | Lists file versions and the number of accepted parts per file. |
 | `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. Reselect the same files within 24 hours. |
 | `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
 | `POST /api/projects/<tender>/upload/cancel` | Closes the transfer. Keeps the stored parts. |
-| `POST /api/projects/<tender>/upload/seal` | Takes `{versions}` in the order returned. Checks every generation, size and digest against storage. Repeating a successful seal returns the same tender. |
+| `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
+| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes and completed provider steps. |
+| `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
 | `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
 
 The read-only `estim.manifests` view has one row per sealed file. It records the firm, tender, creator,
 bucket suffix, version, path, size, file SHA-256, part digests and generations. Each object key is
 `originals/<tender>/<version>/<part>`. The API reads only the recorded generation.
-A future worker must check current permission and its job lease before using the manifest.
+The worker seals the upload and queues its one reading in the same transaction.
+
+### Managed jobs
+
+The migration owner authorizes a worker login per firm through `worker_firms(login, firm)`. The login inherits
+only `estim_worker`. Its functions check current membership, owner assignment, creation grant, firm, frozen
+versions and attempt. The app cannot claim work, supply file hashes, read model replies or publish results.
+
+[`worker.work`](worker.py) claims one phase per call with a 60-second lease. Pass the worker connection string,
+a generation-bound part fetcher and a private scratch root. Verification checkpoints whole files. An interrupted
+file starts again from its first part to compute its SHA-256. A changed part stops the job. The 24-hour upload
+deadline applies through sealing. After sealing, closing the browser has no effect on a reading.
+
+Without a reader and managed gateway the worker leaves readings queued. The local proof supplies a synthetic
+reader with a tender directory, `runs/<tender>/<run_id>` and a scoped call for each logical model step.
+It produces `events.jsonl`, `report.json` and `bundle.json`. A successful end event and matching IDs are required.
+Only the current attempt can commit `reading_results`. The real reader, protected result assets and progress
+screen still need integration. The managed HTTP gateway stays closed to unscoped calls and file hashes.
+
+A step name identifies one logical request within a run. Reuse it across attempts with the same model, route
+and body to recover the stored answer. The gateway checks budgets and commits the dispatch before sending.
+An unanswered dispatch stops automatic redelivery. The migration owner can call
+`reconcile_step(request_key, receipt, usd, answer)` with a recovered bill and answer. This requeues the same job
+without clearing the original dispatch. Cancellation and revocation prevent resumption. A late reply can
+record its bill without releasing its contents to a cancelled reader.
 
 ### Local proof
 
@@ -84,7 +111,8 @@ Put `initdb` and `pg_ctl` on PATH. The test starts its own PostgreSQL cluster on
 The browser check uses the app dependencies and Chromium. It uses synthetic accounts and a fixture run.
 
 ```
-ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q tests/test_membership.py tests/test_private_upload.py
+ESTIM_REQUIRE_POSTGRES=1 ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q \
+  tests/test_membership.py tests/test_private_upload.py tests/test_jobs.py
 ```
 
 ## Local simulator and pilot file format

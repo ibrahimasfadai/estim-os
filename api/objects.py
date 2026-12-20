@@ -60,10 +60,14 @@ class Objects:
     def url(self, part: Part) -> str:
         return f"https://storage.googleapis.com/storage/v1/b/{self.bucket(part)}/o/{quote(part.name, safe='')}"
 
-    def read(self, part: Part, generation: int) -> bytes:
+    def fetch(self, part: Part, generation: int) -> bytes:
         raw = self.request(f"{self.url(part)}?alt=media&ifGenerationMatch={generation}", part.size)
         if raw is None:
             raise Refused(409, "object unavailable")
+        return raw
+
+    def read(self, part: Part, generation: int) -> bytes:
+        raw = self.fetch(part, generation)
         part.check(raw, 409)
         return raw
 
@@ -76,9 +80,7 @@ class Objects:
         metadata = self.request(self.url(part), 65536)
         if metadata is None:
             return None
-        generation = self.generation(part, metadata)
-        self.read(part, generation)
-        return generation
+        return self.generation(part, metadata)
 
     def generation(self, part: Part, metadata: bytes) -> int:
         try:

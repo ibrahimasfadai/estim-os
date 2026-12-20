@@ -2,7 +2,13 @@ import { API, api } from '../projects'
 import type { Drop } from './upload'
 
 const CHUNK = 4 << 20
-export interface Submission { tender: string; firm: string; name: string; state: 'open' | 'sealed' }
+export interface Submission {
+  tender: string
+  firm: string
+  name: string
+  run_id: string | null
+  state: 'open' | 'pending_verification' | 'queued' | 'reading' | 'stopped' | 'completed' | 'sealed'
+}
 export interface Transfers { firms: string[]; uploads: Submission[] }
 interface Description { path: string; size: number; digests: string[] }
 interface Progress extends Submission {
@@ -76,8 +82,8 @@ export async function submit(selection: Selection, signal: AbortSignal,
       return !picked || picked.size !== f.size || picked.digests.join() !== f.digests.join()
     })) throw new Rejected('Välj samma filer som när du började.')
   const { tender: id, state } = upload
-  const summary = { tender: id, name: upload.name, firm, state }
-  if (state === 'sealed') return summary
+  const summary = { tender: id, name: upload.name, firm, state, run_id: upload.run_id }
+  if (state !== 'open') return summary
   onOpen(summary)
   const endpoint = path(upload.tender)
   const total = upload.files.reduce((n, f) => n + f.size, 0)
@@ -94,9 +100,11 @@ export async function submit(selection: Selection, signal: AbortSignal,
       saved += body.size
     }
   }
-  progress('Verifierar de sparade filerna …')
-  await write(endpoint + '/seal', {
+  progress('Skickar filerna för kontroll …')
+  const receipt = await write(endpoint + '/seal', {
     method: 'POST', body: JSON.stringify({ versions: upload.files.map(f => f.version) }),
   })
-  return { ...summary, state: 'sealed' as const }
+  const job: Pick<Submission, 'state' | 'tender' | 'run_id'> = await receipt.json()
+  if (job.tender !== id || !job.state || !job.run_id) throw new Error('missing receipt')
+  return { ...summary, state: job.state, run_id: job.run_id }
 }

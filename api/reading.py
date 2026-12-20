@@ -364,3 +364,21 @@ def finish_removals(projects: Path, store: Store) -> list[str]:
         except Refused:
             left.append(slug)
     return left
+
+
+def result(run: Path) -> tuple[dict, dict]:
+    """Accept only a finished managed invocation. Partial files and earlier end events are not results."""
+    if linked_run(run) or run.parent.is_symlink() or run.parent.parent.is_symlink():
+        raise Refused(409, "linked run")
+    told = [e for e in events(run) if isinstance(e, dict) and e.get("step") == "run"]
+    if [e.get("event") for e in told] != ["start", "end"] or told[-1].get("outcome") != "done":
+        raise Refused(409, "unfinished run")
+    try:
+        bundle, report = (json.loads((run / name).read_bytes()) for name in ("bundle.json", "report.json"))
+    except FileNotFoundError:
+        raise Refused(409, "missing result") from None
+    if not (isinstance(bundle, dict) and isinstance(bundle.get("meta"), dict)
+            and bundle["meta"].get("id") == run.parent.name and isinstance(report, dict)
+            and report.get("slug") == run.parent.name and report.get("run_id") == run.name):
+        raise Refused(409, "invalid result")
+    return bundle, report

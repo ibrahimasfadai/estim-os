@@ -3,6 +3,15 @@ import { useMe } from '../app/me'
 import { cancel, closed, Rejected, submit, transfers, type Selection, type Submission, type Transfers } from '../app/privateUpload'
 import DropZone from './DropZone'
 
+const status = {
+  pending_verification: 'Filerna är mottagna och väntar på kontroll.',
+  sealed: 'Filerna är kontrollerade och sparade.',
+  queued: 'Läsningen står i kö.',
+  reading: 'Läsningen pågår.',
+  stopped: 'Arbetet har stoppats.',
+  completed: 'Läsningen är klar.',
+}
+
 export default function PrivateUpload() {
   const firms = useMe(s => s.me?.firms) ?? []
   const [list, setList] = useState<Transfers>()
@@ -96,23 +105,22 @@ export default function PrivateUpload() {
         ) : <span>Du har inte behörighet att skapa projekt.</span>)}
       {error && <div role="alert" style={{ color: 'var(--danger)' }}>{error}</div>}
       {message && <div role="status">{message}</div>}
-      {current?.state === 'sealed' ? <>
-        <div role="status">Filerna är kontrollerade och sparade.</div>
-        <span>Ingen läsning har startat.</span>
+      {current && current.state !== 'open' ? <>
+        <div role="status">{status[current.state]}</div>
         <button className="btnp" onClick={back}>Nytt underlag</button>
       </> : <>
         {!message && (current || firm) && <>
           {current && <span>Välj samma mapp eller filer igen. Redan sparade delar skickas inte på nytt.</span>}
           {retry && <button className="btnp" onClick={() => void send(retry)}>Försök igen</button>}
           <DropZone key={current?.tender ?? firm} onAccepted={drop => void send({ drop, firm: current?.firm ?? firm, tender: current?.tender, ticket: crypto.randomUUID() })} />
-          <span style={{ color: 'var(--ink-2)' }}>Du kan fortsätta i 24 timmar. Uppladdningen startar ingen läsning.</span>
+          <span style={{ color: 'var(--ink-2)' }}>Du kan fortsätta i 24 timmar. När filerna har kontrollerats ställs läsningen i kö.</span>
         </>}
         {current && !message && <button className="btn" onClick={back}>Tillbaka till uppladdningar</button>}
         {current && <button className="btn" disabled={message === 'Avbryter …'} onClick={() => void stop()}>Avbryt uppladdningen</button>}
         {!current && !message && list?.uploads.map(item => (
           <div className="glass" key={item.tender} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 18 }}>
             <span style={{ overflowWrap: 'anywhere' }}>{title(item)}</span>
-            {item.state === 'sealed' ? <span>Sparat</span>
+            {item.state !== 'open' ? <span>{status[item.state]}</span>
               : <button className="btn" onClick={() => { setCurrent(item); setError(''); setRetry(undefined) }}>Fortsätt</button>}
           </div>
         ))}

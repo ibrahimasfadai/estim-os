@@ -196,6 +196,14 @@ class Handler(BaseHTTPRequestHandler):
         if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal):
             self._body = self.body()
         assert token is not None
+        if handle == Handler.seal:
+            # Submission authorizes work after this browser session ends. Require
+            # fresh verification even during the ordinary login cache's grace period.
+            try:
+                if not self.server.sessions.session(token, fresh=True):
+                    raise NoAccess
+            except (Said, Unreachable):
+                raise reading.Refused(503, "identity unavailable") from None
         if handle == Handler.membership and self.command == "POST":
             # Authorize before looking up an account. Don't hold a connection while
             # waiting for Google. The invitation write rechecks the role under lock.
@@ -204,7 +212,9 @@ class Handler(BaseHTTPRequestHandler):
             params["uid"] = self.invitee()
         with database.request(token) as self.store:
             if slug := params.get("slug"):
-                self.store.require(slug, self.command)
+                self.submission = self.store.require(slug, self.command)
+                if self.submission and handle == Handler.status and not tab:
+                    raise NoAccess
             handle(self, **params)
             # Do not publish a result if access ended during a file read, or before a write commits.
             if not self.store.active():
@@ -430,8 +440,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(204, b"")
 
     def seal(self, slug: str):
-        uploads.seal(self.private().db, Objects(self.server.sessions.google), slug, self.body())
-        self.reply(200, {"tender": slug, "state": "sealed"})
+        receipt = uploads.submit(self.private().db, slug, self.body())
+        self.reply(202 if receipt["state"] == "pending_verification" else 200, receipt)
 
     def cancel_upload(self, slug: str):
         uploads.record(self.private().db, slug, "cancelled")
@@ -444,10 +454,17 @@ class Handler(BaseHTTPRequestHandler):
             self.query.get("name", [""])[0], self.who["email"])})
 
     def status(self, slug: str, run_id: str):
+        if isinstance(self.store, Tenders) and self.submission:
+            return self.reply(200, uploads.job(self.store.db, slug, run_id))
         if run := self.run(slug, run_id):
             self.reply(200, reading.status(run))
 
     def cancel(self, slug: str, run_id: str):
+        if isinstance(self.store, Tenders):
+            if not self.submission:
+                raise reading.Refused(409, "no active reading")
+            uploads.cancel(self.store.db, slug, run_id)
+            return self.reply(202, uploads.job(self.store.db, slug, run_id))
         if run := self.run(slug, run_id):
             self.answer(202, lambda: reading.cancel(run) or {"run_id": run_id})
 

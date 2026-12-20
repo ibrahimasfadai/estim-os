@@ -68,15 +68,16 @@ month adds $5.50 at $0.11/GiB. Size the worker separately after measuring a repr
 2. Configure the [password policy](../golive.sh#L197) separately in each Identity Platform project. The provider
    does not expose that policy. Verify forced upgrades and at least eight characters at sign-in. Populate secret
    versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
-3. Have the migration owner apply the schema separately. Set `DATABASE_URL` to libpq conninfo for a non-owner
-   login inheriting `estim_app`, with `dbname=estim host=/cloudsql/PROJECT:europe-north1:INSTANCE`. The
+3. Provision separate `estim_app` and `estim_worker` roles before applying the schema as the migration owner.
+   Set `DATABASE_URL` to libpq conninfo for a non-owner login inheriting `estim_app`, with `dbname=estim host=/cloudsql/PROJECT:europe-north1:INSTANCE`. The
    [Cloud Run socket](https://docs.cloud.google.com/sql/docs/postgres/connect-run) uses the built-in proxy.
    [Connector enforcement](https://docs.cloud.google.com/sql/docs/postgres/connect-connectors) rejects direct
    clients. Test failover, pool recovery and the production denial of every development identity.
 4. With `K_SERVICE`, [startup](start.sh) requires
    `DATABASE_URL` and requests `0.0.0.0:$PORT` with the exact HTTPS origin.
    Verify login across live revisions, throttling, revocation and two firms with the same project name.
-5. Test the largest planned submission against the app's 60-second timeout. Sealing rereads every part.
+5. Test the largest planned submission against the app's 60-second timeout. Confirm the job receipt
+   returns before the worker rereads the parts.
    Open transfers expire after 24 hours. Cleanup of expired or cancelled objects still needs a retention decision.
    Keep [both services](infra/services.tf) private until the access checks pass. The gateway has zero limits
    and no model grants. Before enabling it, require scoped object access, separate gateway tokens, reviewed

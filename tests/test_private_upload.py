@@ -17,7 +17,8 @@ from client import Client
 from standin_identity import PROJECT, TOKEN
 from test_membership import RUN, assign, firm, member, replica, sign_in, tender
 
-from api import serve
+from api import serve, worker
+from api.objects import Objects
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
 
@@ -40,6 +41,7 @@ def grant(db, company, person):
     suffix = uuid.uuid4().hex[:20]
     db.execute("INSERT INTO firm_buckets VALUES (%s,%s)", (company, suffix))
     db.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, person))
+    db.execute("INSERT INTO worker_firms VALUES ('estim_worker',%s)", (company,))
     return suffix
 
 
@@ -156,7 +158,14 @@ def bucket(monkeypatch):
     return objects
 
 
-def test_resume_at_next_part_and_seal_once(cluster, site, owner, google, bucket, tmp_path):
+@pytest.fixture
+def deliver(cluster, google, tmp_path):
+    def once(reader=None, gateway=None):
+        return worker.work(cluster + " user=estim_worker", Objects(google.google()).fetch, tmp_path, reader, gateway)
+    return once
+
+
+def test_resume_at_next_part_and_seal_once(cluster, site, owner, google, bucket, tmp_path, deliver):
     port, db = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "owner")
@@ -184,7 +193,10 @@ def test_resume_at_next_part_and_seal_once(cluster, site, owner, google, bucket,
     assert bucket.written == [len(PDF), CHUNK, len(PDF)]
     assert {key[0] for key in bucket.objects} == {f"{PROJECT}-firm-{suffix}"}
     assert user("POST", url + "/seal", {"versions": [str(uuid.uuid4())]})[0] == 409
-    assert seal(user, resumed) == seal(user, resumed) == 200
+    assert seal(user, resumed) == seal(user, resumed) == 202
+    assert read(user, resumed)[0] == 403
+    assert deliver()
+    assert seal(user, resumed) == 200 and not deliver()
     assert read(user, resumed)[::2] == (200, PDF)
     assert read(user, resumed, 1, 0)[2] + read(user, resumed, 1, 1)[2] == large
     assert send(user, resumed) == 409
@@ -197,7 +209,7 @@ def test_resume_at_next_part_and_seal_once(cluster, site, owner, google, bucket,
     assert not (tmp_path / "projects").exists() and list((tmp_path / "runs").iterdir()) == []
 
 
-def test_same_names_and_bytes_are_private_even_with_a_hash_or_stale_link(site, owner, google, bucket):
+def test_same_names_and_bytes_are_private_even_with_a_hash_or_stale_link(site, owner, google, bucket, deliver):
     port, db = site
     a, b = firm(owner), firm(owner)
     alice, first = member(owner, google, port, a, "alice")
@@ -212,7 +224,7 @@ def test_same_names_and_bytes_are_private_even_with_a_hash_or_stale_link(site, o
         assert send(client, other) == seal(client, other) == 403
         assert client.raw("PUT", base(own) + "/upload", PDF, headers(other))[0] == 403
         assert send(client, own) == 204
-        assert seal(client, own) == 200
+        assert seal(client, own) == 202 and deliver()
         assert read(client, own)[::2] == (200, PDF)
         assert json.loads(client("GET", "/api/uploads")[2])["uploads"][0]["tender"] == own["tender"]
     assert len({k[0] for k in bucket.objects}) == len({k[1] for k in bucket.objects}) == 2
@@ -238,7 +250,7 @@ def test_same_names_and_bytes_are_private_even_with_a_hash_or_stale_link(site, o
 
 
 @pytest.mark.parametrize("when", ["put", "seal"])
-def test_revoked_during_storage_cannot_finish_even_after_readmission(site, owner, google, bucket, when):
+def test_revoked_during_storage_cannot_finish_even_after_readmission(site, owner, google, bucket, when, deliver):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "revoked")
@@ -251,7 +263,10 @@ def test_revoked_during_storage_cannot_finish_even_after_readmission(site, owner
         owner.execute("DELETE FROM memberships WHERE person = %s", (pid,))
 
     bucket.after = revoke
-    assert (send if when == "put" else seal)(user, upload) == 403
+    if when == "put":
+        assert send(user, upload) == 403
+    else:
+        assert seal(user, upload) == 202 and deliver()
     assert seal(user, upload) == 401
     owner.execute("INSERT INTO memberships VALUES (%s, %s, 'member')", (a, pid))
     assign(owner, a, upload["tender"], pid, "owner")
@@ -263,18 +278,13 @@ def test_revoked_during_storage_cannot_finish_even_after_readmission(site, owner
     assert owner.execute("SELECT * FROM manifests").fetchall() == []
 
 
-def test_cancel_expiry_and_changed_object_leave_no_manifest(site, owner, google, bucket):
+def test_cancel_and_expiry_leave_no_manifest(site, owner, google, bucket):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "cancel")
     grant(owner, a, pid)
     upload = start(user, a, intent(PDF))
     assert send(user, upload) == 204
-    key = next(iter(bucket.objects))
-    for value in ((101, PDF), (100, PDF[:-1]), (100, b"y" * len(PDF))):
-        bucket.objects[key] = value
-        assert seal(user, upload) == 409
-    bucket.objects[key] = (100, PDF)
     assert user("POST", base(upload) + "/upload/cancel")[0] == 204
     assert seal(user, upload) == send(user, upload) == 403
     expired = start(user, a, intent(PDF))
@@ -284,7 +294,23 @@ def test_cancel_expiry_and_changed_object_leave_no_manifest(site, owner, google,
     assert owner.execute("SELECT * FROM manifests").fetchall() == []
 
 
-def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, bucket, tmp_path):
+@pytest.mark.parametrize("change", ["generation", "size", "digest"])
+def test_changed_object_is_never_sealed(site, owner, google, bucket, deliver, change):
+    port, _ = site
+    company = firm(owner)
+    pid, user = member(owner, google, port, company, "changed")
+    grant(owner, company, pid)
+    upload = start(user, company, intent(PDF))
+    assert send(user, upload) == 204 and seal(user, upload) == 202
+    bucket.objects[next(iter(bucket.objects))] = {
+        "generation": (101, PDF), "size": (100, PDF[:-1]), "digest": (100, b"y" * len(PDF))
+    }[change]
+    assert deliver() and not deliver()
+    assert owner.execute("SELECT state, reason FROM jobs").fetchone() == ("stopped", "invalid_input")
+    assert not owner.execute("SELECT FROM manifests").fetchall()
+
+
+def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, bucket, tmp_path, deliver):
     if not os.getenv("ESTIM_TEST_BROWSER"):
         pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
     port, _ = site
@@ -301,12 +327,14 @@ def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, buc
                    input=json.dumps({"baseURL": user.origin, "cookie": user.cookie, "a": str(a), "b": str(b)}))
     assert owner.execute("SELECT firm FROM uploads").fetchall() == [(b,)]
     assert bucket.written == [len(PDF), CHUNK, 3]
+    assert owner.execute("SELECT state FROM jobs").fetchone() == ("pending_verification",)
+    assert deliver()
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
 
 
 @pytest.mark.parametrize("when", ["put", "seal"])
 @pytest.mark.parametrize("site", [2], indirect=True)
-def test_cancel_while_storage_is_busy_blocks_the_inflight_request(site, owner, google, bucket, when):
+def test_cancel_while_storage_is_busy_blocks_the_inflight_request(site, owner, google, bucket, when, deliver):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "cancel")
@@ -319,7 +347,10 @@ def test_cancel_while_storage_is_busy_blocks_the_inflight_request(site, owner, g
         assert user("POST", base(upload) + "/upload/cancel")[0] == 204
 
     bucket.after = cancel
-    assert (send if when == "put" else seal)(user, upload) == 409
+    if when == "put":
+        assert send(user, upload) == 409
+    else:
+        assert seal(user, upload) == 202 and deliver()
     assert owner.execute("SELECT state FROM uploads").fetchone() == ("cancelled",)
     assert owner.execute("SELECT * FROM manifests").fetchall() == []
 
@@ -340,7 +371,7 @@ def test_managed_files_cannot_follow_a_link_to_another_tender(site, owner, googl
 
 
 def test_storage_response_lost_before_database_receipt_recovers_without_overwrite(
-        site, owner, google, bucket, capfd):
+        site, owner, google, bucket, capfd, deliver):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "interrupted")
@@ -356,7 +387,7 @@ def test_storage_response_lost_before_database_receipt_recovers_without_overwrit
     bucket.after = lambda: None
     code, _, data = user("POST", base(upload) + "/upload/resume")
     assert code == 200 and json.loads(data)["files"][0]["accepted"] == 1
-    assert seal(user, upload) == 200
+    assert seal(user, upload) == 202 and deliver()
     assert bucket.written == [len(PDF)]
     log = capfd.readouterr().err
     assert all(value not in log for value in ("test-secret", "sensitive", NAME, TOKEN, "https://", "originals/"))
@@ -377,7 +408,7 @@ def test_pending_list_does_not_follow_another_tenders_events(site, owner, google
 
 @pytest.mark.parametrize("site", [2], indirect=True)
 @pytest.mark.parametrize("during", ["cancel", "revoke", "expire", "seal"])
-def test_seal_rechecks_access_before_the_next_part(site, owner, google, bucket, during):
+def test_seal_rechecks_access_before_the_next_part(site, owner, google, bucket, during, deliver):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "owner")
@@ -399,9 +430,56 @@ def test_seal_rechecks_access_before_the_next_part(site, owner, google, bucket, 
         elif during == "expire":
             owner.execute("UPDATE uploads SET expires = now()")
         else:
-            assert seal(user, upload) == 200
+            assert seal(user, upload) == 202
 
     bucket.after = during_read
-    assert seal(user, upload) == {"cancel": 409, "revoke": 403, "expire": 403, "seal": 200}[during]
-    assert reads == (3 if during == "seal" else 1)
+    assert seal(user, upload) == 202 and deliver()
+    assert reads == (2 if during == "seal" else 1)
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (int(during == "seal"),)
+
+
+def test_max_upload_submission_never_reads_objects_in_the_request(site, owner, google, bucket, deliver):
+    port, _ = site
+    company = firm(owner)
+    pid, user = member(owner, google, port, company, "large")
+    suffix = grant(owner, company, pid)
+    part = bytes(CHUNK)
+    body = intent(part)
+    body["files"][0]["size"] *= 1024
+    body["files"][0]["digests"] *= 1024
+    upload = start(user, company, body)
+    version = upload["files"][0]["version"]
+    owner.execute("UPDATE file_versions SET generations = array_fill(1::bigint, ARRAY[1024])")
+    for i in range(1024):
+        bucket.objects[f"{PROJECT}-firm-{suffix}", f"originals/{upload['tender']}/{version}/{i}"] = (1, part)
+    reads = 0
+
+    def count():
+        nonlocal reads
+        reads += 1
+
+    bucket.after = count
+    code = seal(user, upload)
+    assert reads == 0
+    assert code == 202
+    assert not owner.execute("SELECT FROM manifests").fetchall()
+    assert deliver() and reads == 1024
+    assert owner.execute("SELECT state, verified_bytes FROM jobs").fetchone() == ("queued", 4 << 30)
+
+
+def test_lost_upload_receipt_rechecks_access_between_metadata_and_media(site, owner, google, bucket):
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "resume")
+    grant(owner, company, pid)
+    upload = start(user, company, intent(PDF))
+    assert send(user, upload) == 204
+    owner.execute("UPDATE file_versions SET generations = '{}'")
+    calls = []
+
+    def revoke():
+        calls.append(1)
+        owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
+
+    bucket.after = revoke
+    assert user("POST", base(upload) + "/upload/resume")[0] == 403
+    assert len(calls) == 1

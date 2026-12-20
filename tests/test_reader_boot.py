@@ -28,7 +28,7 @@ chgrp() { :; }
 docker() {
   [[ $1 == pull ]] || return 1
   echo "pull $2"
-  [[ $OUTAGE != registry ]]
+  if [[ $OUTAGE == registry ]]; then return 1; fi
 }
 systemctl() {
   echo "systemctl $*"

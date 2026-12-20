@@ -169,7 +169,7 @@ def submit(db: Connection, slug: str, body) -> dict:
     return job(db, slug, str(row[0]))
 
 
-def job(db: Connection, slug: str, run_id: str, version: str | None = None) -> dict:
+def job(db: Connection, slug: str, run_id: str, version: str | None = None, inspect=False) -> dict:
     # Counts and snapshot are from a single statement, even as the next group lands.
     row = db.execute("""
         SELECT jsonb_build_object(
@@ -180,15 +180,30 @@ def job(db: Connection, slug: str, run_id: str, version: str | None = None) -> d
             'total', coalesce((preview->>'total')::int, (SELECT sum((f->>'pages')::int)
                 FROM jsonb_array_elements(files) f)),
             'requirements', coalesce(jsonb_array_length(preview->'rows'), 0),
-            'tallies', coalesce(jsonb_array_length(preview->'tallies'), 0)
+            'tallies', coalesce(jsonb_array_length(preview->'tallies'), 0),
+            'timeline', jsonb_build_object(
+                'now', statement_timestamp(), 'submitted', submitted, 'sealed', sealed, 'progress', progress,
+                'finished', finished, 'refusal', refusal, 'expired', expired,
+                'queue_seconds', floor(extract(epoch FROM statement_timestamp()-waiting_since)),
+                'first_source_ms', round(1000 * extract(epoch FROM first_source-submitted)),
+                'attempts', coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'phase', a.phase, 'started', a.started, 'heartbeat', a.heartbeat,
+                    'ended', a.ended, 'outcome', coalesce(a.outcome, CASE WHEN expired THEN 'expired' END),
+                    'wait_seconds', floor(extract(epoch FROM a.started-a.queued))
+                ) ORDER BY a.started) FROM job_attempts a WHERE a.job=job_status.id), '[]')
+            )
         ), CASE WHEN %s::text IS NOT NULL THEN files END, failure, draft,
         CASE WHEN %s::text IS NULL THEN NULL WHEN preview->>'version' = %s THEN preview->'version'
-            ELSE preview END
+            ELSE preview END, operator_report(id, %s)
         FROM job_status WHERE tender = %s AND id::text = %s
-    """, (version, version, version, slug, run_id)).fetchone()
+    """, (version, version, version, inspect, slug, run_id)).fetchone()
     if not row:
         raise Refused(404, "no such reading")
     result = {"tender": slug, "run_id": run_id, **row[0]}
+    if inspect and row[5]:
+        result["operations"] = row[5]
+    elif row[5]:
+        result["operator"] = row[5]["enabled"]
     if version is not None:
         result.update(files=row[1], failure=row[2], draft=row[3])
         if row[4]:

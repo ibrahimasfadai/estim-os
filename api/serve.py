@@ -462,7 +462,8 @@ class Handler(BaseHTTPRequestHandler):
     def status(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders) and self.submission:
             version = self.query.get("preview", [None])[0]
-            return self.reply(200, uploads.job(self.store.db, slug, run_id, version))
+            inspect = self.query.get("operations") == ["1"]
+            return self.reply(200, uploads.job(self.store.db, slug, run_id, version, inspect))
         if isinstance(self.store, Tenders) and self.store.imported:
             if run_id != self.store.pinned(slug):
                 raise reading.Refused(404, "no such run")

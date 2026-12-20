@@ -14,7 +14,7 @@ from uuid import UUID, uuid5
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ai_gateway.serve import BUSY, MANAGED, WAIT, Attachments, Gateway, Reply, StoreError
+from ai_gateway.serve import BUSY, MANAGED, WAIT, WHY, Attachments, Gateway, Reply, StoreError
 from api import reading
 from api.objects import Part
 from api.uploads import CHUNK
@@ -155,10 +155,10 @@ class Attempt:
                     sources, pages = reading.final_sources(run, bundle, report, calls.saved)
                 except reading.Refused as error:
                     reason = {413: "too-large", 415: "unsupported"}.get(error.status)
-                    self.fail({"reason": reason, "step": "intake"} if reason else reading.failure(run))
+                    self.fail({"reason": reason, "step": "intake"} if reason else calls.failure())
                     return
                 except (ValueError, StoreError):
-                    self.fail(reading.failure(run))
+                    self.fail(calls.failure())
                     return
             ledger = run / "attempts.jsonl"
             history = [json.loads(row) for row in ledger.read_bytes().splitlines()] if ledger.exists() else None
@@ -180,6 +180,19 @@ class Calls:
     allowed: dict[Path, tuple[str, str]] = field(default_factory=dict)
     locks: dict[str, threading.Lock] = field(default_factory=dict)
     saved: set[str] = field(default_factory=set)
+
+    refusal: str | None = None
+
+    def balance(self) -> bytes:
+        raw = self.gateway.experiment()[2]
+        state = json.loads(raw)
+        if (isinstance(state, dict) and type(state.get("spent_usd")) in (float, int)
+                and type(state.get("limit_usd")) in (float, int) and state["spent_usd"] >= state["limit_usd"]):
+            self.refusal = "experiment"
+        return raw
+
+    def failure(self):
+        return reading.failure(self.run) | {"refusal": self.refusal}
 
     def checkpoint(self):
         inventory, snapshot, pages = reading.checkpoint(self.run, self.saved)
@@ -295,6 +308,12 @@ class Calls:
                     delay = reply.get("Retry-After", "")
                     if (retry or call.reserved or status != 429 or answer != BUSY.encode()
                             or "X-AI-Gateway" in reply or not delay.isdigit() or int(delay) > WAIT):
+                        if not call.reserved and status == 429:
+                            admission = reply.get("X-Estim-Admission")
+                            if admission in WHY:
+                                self.refusal = admission
+                            elif answer == BUSY.encode():
+                                self.refusal = "busy"
                         break
                     time.sleep(int(delay))
                 raise reading.Refused(status if status != 200 else 409, "model step stopped")
@@ -317,27 +336,29 @@ class PaidCall:
     def key(self):
         return uuid5(self.attempt.run, self.step)
 
-    def lookup(self, reserve: bool):
+    def lookup(self, reserve: bool, model=None, hold=None):
         if self.attempt.remote:
             if reserve:
                 raise ValueError("only the private gateway can dispatch")
             return self.attempt.db.execute("SELECT * FROM replay_step(%s,%s,%s,%s,%s,%s)",
                                            (*self.attempt.key, self.step, self.key, self.fingerprint)).fetchone()
-        return self.attempt.db.execute("SELECT * FROM paid_step(%s,%s,%s,%s,%s,%s,%s,%s)",
+        return self.attempt.db.execute("SELECT * FROM paid_step(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                                        (*self.attempt.key, self.step, self.key, self.fingerprint, reserve,
-                                        self.section)).fetchone()
+                                        self.section, model, hold)).fetchone()
 
-    def reserve(self):
+    def reserve(self, model: str | None = None, hold: float | None = None):
         # Called after gateway admission, immediately before the provider request.
         # Autocommit makes this barrier durable even if the process never comes back.
-        if not self.lookup(True):
+        if not self.lookup(True, model, str(hold) if hold is not None else None):
             raise reading.Refused(409, "dispatch refused")
         self.reserved = True
 
-    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None):
+    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None,
+                prompt: int | None, output: int | None):
         cost = None if usd is None else str(usd)
-        row = self.attempt.db.execute("SELECT receive_step(%s,%s,%s,%s,%s,%s,%s,%s)",
-                                      (*self.attempt.key, self.key, receipt, status, cost, answer)).fetchone()
+        row = self.attempt.db.execute("SELECT receive_step(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                                      (*self.attempt.key, self.key, receipt, status, cost, answer,
+                                       prompt, output)).fetchone()
         self.settled = answer if row and row[0] else None
 
 

@@ -151,6 +151,9 @@ CREATE FUNCTION revoke_sessions() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 BEGIN
     IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN OLD; END IF;
+    IF TG_TABLE_NAME = 'memberships' THEN
+        DELETE FROM operator_grants WHERE approved_by = OLD.person AND firm = OLD.firm;
+    END IF;
     DELETE FROM logins WHERE person = OLD.person;
     DELETE FROM invitations WHERE person = OLD.person AND firm = OLD.firm;
     RETURN OLD;
@@ -317,6 +320,8 @@ CREATE TABLE worker_firms (
 CREATE TABLE jobs (
     firm uuid NOT NULL, tender uuid NOT NULL, id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     submitted timestamptz NOT NULL DEFAULT clock_timestamp(),
+    sealed timestamptz, requeued timestamptz, progress timestamptz, first_source timestamptz, finished timestamptz,
+    refusal text CHECK (refusal IN ('paused','day','month','experiment','busy')),
     person uuid NOT NULL, suffix text NOT NULL,
     inputs jsonb NOT NULL, verified jsonb NOT NULL DEFAULT '{}',
     verified_bytes bigint NOT NULL DEFAULT 0, steps integer NOT NULL DEFAULT 0, dispatching boolean NOT NULL DEFAULT false,
@@ -334,7 +339,9 @@ CREATE TABLE jobs (
 CREATE INDEX ON jobs (firm, submitted) WHERE state NOT IN ('completed','stopped');
 CREATE TABLE job_attempts (
     firm uuid, job uuid, id uuid, worker name NOT NULL, phase text NOT NULL,
-    started timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (firm, job, id),
+    queued timestamptz NOT NULL, started timestamptz NOT NULL DEFAULT clock_timestamp(),
+    heartbeat timestamptz, ended timestamptz, outcome text,
+    PRIMARY KEY (firm, job, id),
     FOREIGN KEY (firm, job) REFERENCES jobs (firm, id)
 );
 -- Page images belong to one checked snapshot's attempt. PDF cuts are worker-only
@@ -352,9 +359,12 @@ CREATE TABLE reading_cuts (
 CREATE TABLE provider_steps (
     firm uuid, job uuid, step text, request_key uuid UNIQUE NOT NULL,
     fingerprint bytea NOT NULL, attempt uuid NOT NULL, dispatched timestamptz NOT NULL DEFAULT clock_timestamp(),
+    model text, reserved_usd numeric, settled timestamptz, late boolean NOT NULL DEFAULT false,
+    input_tokens integer, output_tokens integer, trace_id uuid NOT NULL DEFAULT gen_random_uuid(),
     section text, receipt text, status integer, usd numeric, answer bytea, answer_sha256 bytea,
     PRIMARY KEY (firm, job, step),
     CHECK ((receipt IS NULL) = (status IS NULL)),
+    CHECK (reserved_usd IS NULL OR (reserved_usd >= 0 AND reserved_usd < 'Infinity')),
     CHECK (usd IS NULL OR (receipt IS NOT NULL AND usd >= 0 AND usd < 'Infinity')),
     CHECK (answer IS NULL OR (status = 200 AND usd IS NOT NULL)),
     FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
@@ -391,6 +401,9 @@ CREATE POLICY cited ON reading_pages FOR SELECT USING (EXISTS (
 ));
 CREATE POLICY visible_job ON jobs FOR SELECT USING ((firm, tender) IN (SELECT firm, tender FROM uploads));
 
+CREATE POLICY visible_attempt ON job_attempts FOR SELECT USING (
+    (firm, job) IN (SELECT firm, id FROM jobs)
+);
 CREATE POLICY completed ON reading_results FOR SELECT USING (
     (firm, job, attempt) IN (SELECT firm, id, attempt FROM jobs WHERE state = 'completed')
 );
@@ -406,7 +419,13 @@ CREATE POLICY record_review ON review_events FOR INSERT WITH CHECK (
 
 CREATE VIEW job_status WITH (security_invoker = true) AS
     SELECT j.id, j.tender, j.submitted, j.verified_bytes, j.verified_files, j.steps,
-        j.files, j.preview, j.failure, j.draft, u.person = actor() AS own,
+        j.files, j.preview, j.failure, j.draft,
+        j.sealed, j.progress, j.first_source, j.finished, j.refusal,
+        coalesce(j.lease_until <= statement_timestamp(), false) AS expired,
+        CASE WHEN j.lease_until IS NULL AND (j.state = 'queued' OR
+            (j.state = 'pending_verification' AND u.expires > statement_timestamp()))
+            THEN coalesce(j.requeued,j.sealed,j.submitted) END AS waiting_since,
+        u.person = actor() AS own,
         (SELECT sum(size) FROM file_versions WHERE tender = j.tender) AS total_bytes,
         (SELECT count(*) FROM file_versions WHERE tender = j.tender) AS total_files,
         CASE WHEN j.state = 'reading' AND j.dispatching AND j.lease_until <= statement_timestamp() THEN 'stopped'
@@ -420,6 +439,20 @@ CREATE VIEW job_status WITH (security_invoker = true) AS
             (j.state = 'reading' OR (j.state = 'pending_verification' AND u.expires > statement_timestamp())),
             false) AS running
     FROM jobs j JOIN uploads u USING (firm, tender);
+
+-- Close a ticket once. A later receipt, stop or replacement must not rewrite its history.
+CREATE FUNCTION close_attempt() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    UPDATE job_attempts SET ended = least(OLD.lease_until, clock_timestamp()),
+        outcome = CASE WHEN OLD.lease_until <= clock_timestamp() THEN 'expired'
+                       WHEN NEW.state = 'queued' THEN 'sealed' ELSE NEW.state END
+        WHERE firm = OLD.firm AND job = OLD.id AND id = OLD.attempt AND ended IS NULL;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER close_ticket AFTER UPDATE ON jobs FOR EACH ROW
+    WHEN (OLD.lease_until IS NOT NULL AND (NEW.lease_until IS NULL OR NEW.attempt <> OLD.attempt))
+    EXECUTE FUNCTION close_attempt();
 
 -- Freeze every input, including storage generations. The hashes of whole files are
 -- worker checkpoints, never supplied by the app.
@@ -471,6 +504,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
 BEGIN
     UPDATE uploads SET state = 'cancelled' WHERE tender = target AND state = 'pending_verification';
     UPDATE jobs SET state = 'stopped', reason = why, lease_until = NULL,
+        finished = coalesce(finished,clock_timestamp()),
         failure = CASE WHEN why IN ('cancelled','revoked') THEN NULL
             WHEN why IN ('provider_refused','provider_blocked','invalid_provider_answer','reconciliation')
             THEN (SELECT jsonb_build_object('step', split_part(p.step, ':', 1), 'section', p.section, 'reason', why)
@@ -600,8 +634,9 @@ BEGIN
             PERFORM stop_job(item.tender, 'attempts_exhausted');
         ELSE
             ticket := gen_random_uuid();
-            INSERT INTO job_attempts (firm, job, id, worker, phase)
-                VALUES (item.firm, item.id, ticket, session_user, phase);
+            INSERT INTO job_attempts (firm, job, id, worker, phase, queued)
+                VALUES (item.firm, item.id, ticket, session_user, phase,
+                        coalesce(item.lease_until,item.requeued,item.sealed,item.submitted));
             -- Retire previous page URLs immediately. Retain the checked groups and the exact images
             -- under the replacement ticket, even if it is cancelled before replay finishes.
             IF item.preview IS NOT NULL THEN
@@ -645,6 +680,7 @@ CREATE FUNCTION renew_job(company uuid, run uuid, ticket uuid, phase text) RETUR
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 BEGIN
     PERFORM live_job(company, run, ticket, phase);
+    UPDATE job_attempts SET heartbeat = clock_timestamp() WHERE firm = company AND job = run AND id = ticket;
     UPDATE jobs SET lease_until = clock_timestamp() + interval '60 seconds'
         WHERE id = run AND lease_until > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
@@ -681,6 +717,14 @@ BEGIN
             ON CONFLICT DO NOTHING;
     END IF;
     UPDATE jobs SET files = coalesce(inventory, files), preview = coalesce(snapshot, preview),
+        progress = CASE WHEN (inventory IS NOT NULL AND files IS NULL) OR
+            processed > coalesce((preview->>'processed')::int,0) THEN clock_timestamp() ELSE progress END,
+        first_source = CASE WHEN first_source IS NULL AND EXISTS (
+            SELECT FROM jsonb_array_elements(snapshot->'rows' || coalesce(snapshot->'tallies','[]')) r,
+                jsonb_array_elements(r->'refs') ref JOIN reading_pages p
+                ON p.path = (ref->>'d') || '-' || (ref->>'p') || '.webp'
+            WHERE (p.firm,p.job,p.attempt) = (company,run,ticket) AND octet_length(p.image)>0
+        ) THEN clock_timestamp() ELSE first_source END,
         checked_groups = item.checked_groups WHERE id = run AND lease_until > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
@@ -703,7 +747,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp A
 DECLARE item authorized_jobs;
 BEGIN
     item := live_job(company, run, ticket, phase, false);
-    UPDATE jobs SET failure = detail WHERE id = run;
+    UPDATE jobs SET failure = detail - 'refusal', refusal = detail->>'refusal' WHERE id = run;
     PERFORM stop_job(item.tender, coalesce(provider_failure(run),
         CASE WHEN phase = 'pending_verification' THEN 'invalid_input' ELSE 'reader_failed' END));
 END $$;
@@ -716,7 +760,8 @@ BEGIN
     IF digest IS NULL OR digest !~ '^[0-9a-f]{64}$' OR item.verified ? version::text OR
         NOT EXISTS (SELECT FROM file_versions WHERE tender = item.tender AND id = version)
         THEN RAISE insufficient_privilege; END IF;
-    UPDATE jobs SET verified_files = verified_files + 1, verified = verified || jsonb_build_object(version::text, digest),
+    UPDATE jobs SET progress = clock_timestamp(), verified_files = verified_files + 1,
+        verified = verified || jsonb_build_object(version::text, digest),
         verified_bytes = verified_bytes + (SELECT size FROM file_versions WHERE id = version) WHERE id = run;
 END $$;
 
@@ -730,14 +775,15 @@ BEGIN
     UPDATE file_versions SET sha256 = item.verified->>id::text WHERE tender = item.tender;
     UPDATE uploads SET state = 'sealed' WHERE tender = item.tender AND expires > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-    UPDATE jobs SET state = 'queued', lease_until = NULL WHERE id = run AND lease_until > clock_timestamp();
+    UPDATE jobs SET state = 'queued', sealed = clock_timestamp(), progress = clock_timestamp(), lease_until = NULL
+        WHERE id = run AND lease_until > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
 -- A committed dispatch without a receipt is a barrier, including after process death.
 -- Only this attempt can settle it. A new attempt can replay an identical, settled step.
 CREATE FUNCTION dispatch_for(claimant name, company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
-                             reserve boolean, part text)
+                             reserve boolean, part text, engine text DEFAULT NULL, hold numeric DEFAULT NULL)
 RETURNS TABLE (request_key uuid, answer bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE prior provider_steps;
@@ -758,13 +804,16 @@ BEGIN
     ELSIF reserve THEN
         UPDATE jobs SET dispatching = true WHERE id = run AND lease_until > clock_timestamp();
         IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-        RETURN QUERY INSERT INTO provider_steps (firm, job, step, request_key, fingerprint, attempt, section)
-            VALUES (company, run, label, key, hash, ticket, part) RETURNING provider_steps.request_key, provider_steps.answer;
+        RETURN QUERY INSERT INTO provider_steps (firm, job, step, request_key, fingerprint, attempt, section,
+                                           model, reserved_usd)
+            VALUES (company, run, label, key, hash, ticket, part, engine, hold)
+            RETURNING provider_steps.request_key, provider_steps.answer;
     END IF;
 END $$;
 
 CREATE FUNCTION settle_for(claimant name, company uuid, run uuid, ticket uuid, key uuid, bill text,
-                             code integer, cost numeric, result bytea)
+                             code integer, cost numeric, result bytea, prompt integer DEFAULT NULL,
+                             output_count integer DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE current_attempt boolean := true; item authorized_jobs; pending boolean; why text;
         usable boolean := code = 200 AND cost IS NOT NULL AND result IS NOT NULL;
@@ -780,6 +829,7 @@ BEGIN
             FOR UPDATE;
     END;
     UPDATE provider_steps p SET receipt = bill, status = code, usd = cost,
+        settled = clock_timestamp(), late = NOT current_attempt, input_tokens = prompt, output_tokens = output_count,
         answer = CASE WHEN current_attempt AND usable THEN result END,
         answer_sha256 = CASE WHEN current_attempt AND usable THEN sha256(result) END
         FROM job_attempts a WHERE (p.firm,p.job,p.attempt) = (a.firm,a.job,a.id)
@@ -794,7 +844,8 @@ BEGIN
         RETURN false;
     END IF;
     SELECT EXISTS (SELECT FROM provider_steps WHERE job = run AND status IS NULL) INTO pending;
-    UPDATE jobs SET steps = steps + usable::int, dispatching = pending WHERE id = run;
+    UPDATE jobs SET steps = steps + usable::int, dispatching = pending,
+        progress = CASE WHEN usable THEN clock_timestamp() ELSE progress END WHERE id = run;
     IF NOT pending THEN
         why := provider_failure(run);
         IF why IS NOT NULL THEN PERFORM stop_job(item.tender, why); END IF;
@@ -804,16 +855,17 @@ END $$;
 
 -- Keep the in-process worker interface. Private service logins never receive these privileges.
 CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
-                          reserve boolean, part text DEFAULT NULL)
+                          reserve boolean, part text DEFAULT NULL, engine text DEFAULT NULL, hold numeric DEFAULT NULL)
 RETURNS TABLE (request_key uuid, answer bytea)
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-    SELECT * FROM dispatch_for(session_user, company, run, ticket, label, key, hash, reserve, part)
+    SELECT * FROM dispatch_for(session_user, company, run, ticket, label, key, hash, reserve, part, engine, hold)
 $$;
 
 CREATE FUNCTION receive_step(company uuid, run uuid, ticket uuid, key uuid, bill text,
-                             code integer, cost numeric, result bytea)
+                             code integer, cost numeric, result bytea, prompt integer DEFAULT NULL,
+                             output_count integer DEFAULT NULL)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-    SELECT settle_for(session_user, company, run, ticket, key, bill, code, cost, result)
+    SELECT settle_for(session_user, company, run, ticket, key, bill, code, cost, result, prompt, output_count)
 $$;
 
 -- Migration owner only. Supply the actual recovered answer and bill. Never erase a
@@ -831,7 +883,8 @@ BEGIN
     why := provider_failure(run);
     UPDATE jobs SET steps = steps + 1, dispatching = false WHERE id = run;
     IF why IS NULL THEN
-        UPDATE jobs SET state = 'queued', reason = NULL, failure = NULL WHERE id = run;
+        UPDATE jobs SET state = 'queued', reason = NULL, failure = NULL, finished = NULL,
+            requeued = clock_timestamp(), progress = clock_timestamp() WHERE id = run;
     ELSE
         PERFORM stop_job((SELECT tender FROM jobs WHERE id = run), why);
     END IF;
@@ -865,18 +918,107 @@ BEGIN
         THEN RAISE check_violation USING MESSAGE = 'changed source'; END IF;
     INSERT INTO reading_results VALUES (company, run, ticket, bundle, report, ledger, sources,
         review_fingerprint(item.tender, bundle, sources, item.files));
-    UPDATE jobs SET state = 'completed', lease_until = NULL, draft = (
+    UPDATE jobs SET state = 'completed', lease_until = NULL, finished = clock_timestamp(),
+        progress = clock_timestamp(),
+        first_source = CASE WHEN first_source IS NULL AND jsonb_array_length(sources->'refs') > 0
+            AND sources->'pages' <> '{}' THEN clock_timestamp() ELSE first_source END, draft = (
         SELECT jsonb_agg(jsonb_build_object('nr', p->>'nr', 'name', p->>'name', 'q', p->'q', 'unit', p->>'unit'))
         FROM jsonb_array_elements(bundle->'posts') p
     ) WHERE id = run AND lease_until > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
+-- Only the schema owner can provision a support window. It conveys no tender rights.
+-- Session deletion (including reassignment) removes the window. Never restore grants.
+CREATE TABLE operator_grants (
+    firm uuid, tender uuid, session uuid REFERENCES logins(id) ON DELETE CASCADE,
+    approved_by uuid NOT NULL, reason text NOT NULL CHECK (reason IN ('billing','recovery','progress')),
+    expires timestamptz NOT NULL CHECK (isfinite(expires)),
+    PRIMARY KEY (firm,tender,session),
+    FOREIGN KEY (firm,tender) REFERENCES tenders(firm,id) ON DELETE CASCADE,
+    FOREIGN KEY (firm,approved_by) REFERENCES memberships(firm,person) ON DELETE CASCADE
+);
+CREATE TABLE operator_audit (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    firm uuid NOT NULL, tender uuid NOT NULL, person uuid NOT NULL REFERENCES people,
+    approved_by uuid, reason text, action text NOT NULL, allowed boolean NOT NULL,
+    FOREIGN KEY (firm,tender) REFERENCES tenders(firm,id)
+);
+ALTER TABLE operator_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE operator_audit ENABLE ROW LEVEL SECURITY;
+
+-- Repeat the upload policy inside the definer boundary. No aggregate includes a job
+-- outside this session's active approvals, even for an administrator of the same firm.
+CREATE VIEW operator_scope AS
+    SELECT j.firm, j.tender, j.id, g.reason, g.approved_by, least(g.expires,l.expires) AS expires
+    FROM logins l JOIN assignments a ON a.person=l.person
+    JOIN jobs j ON (j.firm,j.tender)=(a.firm,a.tender)
+    JOIN uploads u ON (u.firm,u.tender)=(j.firm,j.tender)
+    JOIN operator_grants g ON (g.firm,g.tender,g.session)=(j.firm,j.tender,l.id)
+    JOIN memberships m ON (m.firm,m.person)=(g.firm,g.approved_by)
+    WHERE l.digest=current_setting('estim.session',true) AND l.person=actor()
+      AND m.role='admin' AND g.approved_by<>l.person
+      AND (u.state='sealed' OR (u.person=l.person AND a.role='owner'));
+
+-- A live dispatch has a reservation. Without a bill after lease loss the amount is unknown.
+-- A billed late success with no stored reply still bars replay. This view has no runtime grants.
+CREATE VIEW step_billing AS
+    SELECT p.firm,p.job,p.usd,p.status,p.late,p.settled,p.reserved_usd,
+           held, p.usd IS NULL AND NOT held AS unknown,
+           p.answer IS NULL AND NOT held AND (p.status=200 OR p.usd IS NULL) AS missing
+    FROM provider_steps p JOIN jobs j ON (j.firm,j.id)=(p.firm,p.job)
+    CROSS JOIN LATERAL (SELECT p.receipt IS NULL AND
+        coalesce(j.lease_until>statement_timestamp(),false) AS held) current_hold;
+
+CREATE FUNCTION operator_report(run uuid, inspect boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE target operator_scope; permitted boolean; report jsonb;
+BEGIN
+    SELECT * INTO target FROM operator_scope WHERE id=run;
+    permitted := FOUND AND target.expires > clock_timestamp();
+    IF NOT inspect THEN RETURN jsonb_build_object('enabled',permitted); END IF;
+    IF permitted THEN
+        WITH scope AS MATERIALIZED (
+            SELECT id FROM operator_scope WHERE firm=target.firm AND expires>clock_timestamp()
+        ), totals AS (
+            SELECT s.id, jsonb_build_object(
+                'jobs',count(DISTINCT s.id),
+                'usd',coalesce(sum(p.usd),0)::text,
+                'known',count(p.usd),
+                'late',count(*) FILTER (WHERE p.late AND p.usd IS NOT NULL),
+                'failed',count(*) FILTER (WHERE p.status<>200 AND p.usd IS NOT NULL),
+                'held',count(*) FILTER (WHERE p.held),
+                'reserved_usd',CASE WHEN count(*) FILTER (WHERE p.held AND p.reserved_usd IS NULL)=0
+                    THEN coalesce(sum(p.reserved_usd) FILTER (WHERE p.held),0)::text END,
+                'unknown',count(*) FILTER (WHERE p.unknown),
+                'missing',count(*) FILTER (WHERE p.missing),
+                'denied',count(*) FILTER (WHERE p.status IN (401,403))
+            ) AS summary
+            FROM scope s LEFT JOIN step_billing p ON (p.firm,p.job)=(target.firm,s.id)
+            GROUP BY GROUPING SETS ((s.id),())
+        )
+        SELECT jsonb_build_object('job',(SELECT summary FROM totals WHERE id=run),
+                                  'firm',(SELECT summary FROM totals WHERE id IS NULL),
+                                  'expires',(SELECT min(expires) FROM operator_scope
+                                      WHERE id IN (SELECT id FROM scope)))
+        INTO report;
+        permitted := report->'job' <> 'null' AND (report->>'expires')::timestamptz > clock_timestamp();
+    END IF;
+    INSERT INTO operator_audit (firm,tender,person,approved_by,reason,action,allowed)
+        SELECT j.firm,j.tender,a.person,target.approved_by,target.reason,'inspect',permitted
+        FROM jobs j JOIN assignments a USING(firm,tender) JOIN uploads u USING(firm,tender)
+        WHERE j.id=run AND a.person=actor() AND (u.state='sealed' OR (u.person=a.person AND a.role='owner'));
+    IF permitted AND FOUND THEN RETURN report; END IF;
+    RETURN NULL;
+END $$;
+
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
-GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job TO estim_app;
+GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job, operator_report TO estim_app;
 GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps,
-              attempt, dispatching, files, preview, failure, draft) ON jobs TO estim_app;
+              attempt, dispatching, files, preview, failure, draft,
+              sealed, requeued, progress, first_source, finished, refusal) ON jobs TO estim_app;
+GRANT SELECT (firm, job, phase, queued, started, heartbeat, ended, outcome) ON job_attempts TO estim_app;
 GRANT EXECUTE ON FUNCTION review_fingerprint TO estim_app;
 GRANT SELECT ON reading_pages, review_events TO estim_app;
 GRANT SELECT (firm, job, attempt, bundle, sources, fingerprint) ON reading_results TO estim_app;

@@ -65,7 +65,8 @@ BEGIN
 END $$;
 
 -- Check before admission and again after holding the budget. The second commit is the dispatch barrier.
-CREATE FUNCTION resolve_call(permit uuid, hash bytea, reserve boolean)
+CREATE FUNCTION resolve_call(permit uuid, hash bytea, reserve boolean,
+                             engine text DEFAULT NULL, hold numeric DEFAULT NULL)
 RETURNS TABLE (run uuid, key uuid) LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE g call_grants; a job_attempts;
 BEGIN
@@ -82,7 +83,7 @@ BEGIN
         RETURN;
     END IF;
     IF reserve AND NOT g.sealed THEN RAISE insufficient_privilege; END IF;
-    PERFORM dispatch_for(a.worker, a.firm, a.job, a.id, g.step, g.request_key, hash, reserve, g.section);
+    PERFORM dispatch_for(a.worker, a.firm, a.job, a.id, g.step, g.request_key, hash, reserve, g.section, engine, hold);
     IF reserve THEN
         UPDATE call_grants SET used = true, media = '[]' WHERE token = permit AND NOT used AND expires > clock_timestamp();
         IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
@@ -122,14 +123,15 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
         RETURNING media
 $$;
 
-CREATE FUNCTION settle_call(permit uuid, bill text, code integer, cost numeric, result bytea)
+CREATE FUNCTION settle_call(permit uuid, bill text, code integer, cost numeric, result bytea,
+                            prompt integer DEFAULT NULL, output_count integer DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE g call_grants; a job_attempts;
 BEGIN
     -- A late bill is still owed. settle_for discards the answer if authority has expired.
     DELETE FROM call_grants WHERE token = permit AND used RETURNING * INTO STRICT g;
     SELECT * INTO STRICT a FROM job_attempts WHERE (firm,job,id) = (g.firm,g.job,g.attempt);
-    RETURN settle_for(a.worker, a.firm, a.job, a.id, g.request_key, bill, code, cost, result);
+    RETURN settle_for(a.worker, a.firm, a.job, a.id, g.request_key, bill, code, cost, result, prompt, output_count);
 END $$;
 
 REVOKE ALL ON FUNCTION stage_piece, seal_media, discard_media FROM PUBLIC;

@@ -647,8 +647,9 @@ class Dispatch(Protocol):
 
     attachments: Attachments
 
-    def reserve(self) -> None: ...
-    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None) -> None: ...
+    def reserve(self, model: str, hold: float) -> None: ...
+    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None,
+                prompt: int | None, output: int | None) -> None: ...
 
 
 class Gateway:
@@ -891,7 +892,7 @@ class Gateway:
             return text(429, BUSY, **{"Retry-After": str(WAIT)})
         if scope is not None:
             try:
-                scope.reserve()
+                scope.reserve(line["model"], worst)
             except Exception:
                 self.finish(name, hold, 0.0, snapshots)
                 raise
@@ -902,7 +903,10 @@ class Gateway:
         if scope is not None:
             # Unknown usage keeps a worst-case budget hold, never report it as an actual charge.
             actual = None if tokens.get("unknown") else usd
-            scope.receive(name, status, actual, reply[2] if status == 200 and actual is not None else None)
+            input_count = tokens["input"] + tokens["cached"] if "input" in tokens else None
+            output = tokens["answer"] + tokens["thinking"] if "answer" in tokens else None
+            scope.receive(name, status, actual, reply[2] if status == 200 and actual is not None else None,
+                          input_count, output)
         self.refused_by_google(day, line["at"], status)
         return reply
 
@@ -1107,7 +1111,10 @@ class Gateway:
                                                                           line | {"status": 429, "refused": why})]})
         except Exception as e:
             print(f"a refusal's line was not confirmed: {type(e).__name__}", file=sys.stderr, flush=True)
-        return text(429, f"{WHY[why]} {STOP}", **{"X-AI-Gateway": "refused"})
+        headers = {"X-AI-Gateway": "refused"}
+        if not self.pilot:
+            headers["X-Estim-Admission"] = why
+        return text(429, f"{WHY[why]} {STOP}", **headers)
 
     def tell(self, key: str, level: str, at: str) -> None:
         """Claim a notice before dispatch. Release the claim on a send error so a later request can retry.

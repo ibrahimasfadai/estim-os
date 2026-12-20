@@ -73,8 +73,9 @@ class Endpoint:
                 return response.status, {}, data
         except urllib.error.HTTPError as error:
             with error:
-                if error.code == 429 and error.headers.get("X-Estim-Admission") == "full":
-                    return 429, {"X-Estim-Admission": "full"}, b""
+                admission = error.headers.get("X-Estim-Admission")
+                if error.code == 429 and (admission == "full" or admission in serve.WHY):
+                    return 429, {"X-Estim-Admission": admission}, b""
                 if (error.code == 429 and error.headers.get("Retry-After") == str(serve.WAIT)
                         and error.headers.get("X-Estim-Admission") == "busy"):
                     return serve.text(429, serve.BUSY, **{"Retry-After": str(serve.WAIT)})
@@ -167,21 +168,24 @@ class Dispatch(serve.Staged):
     attachments: serve.Attachments = ()
     reserved: bool = False
 
-    def authorize(self, reserve: bool):
-        row = self.db.execute("SELECT * FROM resolve_call(%s,%s,%s)", (self.token, self.digest, reserve)).fetchone()
+    def authorize(self, reserve: bool, model=None, hold=None):
+        row = self.db.execute("SELECT * FROM resolve_call(%s,%s,%s,%s,%s)",
+                              (self.token, self.digest, reserve, model, hold)).fetchone()
         if not row:
             raise Refused(403, "invalid permit")
         return row
 
-    def reserve(self):
+    def reserve(self, model: str, hold: float):
         for obj in self.objects:
             obj.check(self.bucket)
-        self.authorize(True)
+        self.authorize(True, model, str(hold))
         self.reserved = True
 
-    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None):
+    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None,
+                prompt: int | None, output: int | None):
         cost = None if usd is None else str(usd)
-        self.db.execute("SELECT settle_call(%s,%s,%s,%s,%s)", (self.token, receipt, status, cost, answer))
+        self.db.execute("SELECT settle_call(%s,%s,%s,%s,%s,%s,%s)",
+                        (self.token, receipt, status, cost, answer, prompt, output))
 
 
 def dispatch(db, gateway: serve.Gateway, wire: bytes) -> serve.Reply:
@@ -222,6 +226,8 @@ def dispatch(db, gateway: serve.Gateway, wire: bytes) -> serve.Reply:
         call.files = tuple(files)
         run, key = call.authorize(False)
         status, headers, data = gateway.ask(route, model, body, {"x-run": str(run), "x-step": str(key)}, scope=call)
+        if not call.reserved and status == 429 and headers.get("X-Estim-Admission") in serve.WHY:
+            return status, {"X-Estim-Admission": headers["X-Estim-Admission"]}, b""
         if not call.reserved and status == 429 and data == serve.BUSY.encode():
             return status, headers, b""
         return status, {}, b""

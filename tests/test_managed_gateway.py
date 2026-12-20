@@ -50,10 +50,10 @@ def test_scoped_requests_keep_every_guard_without_experiment_headers(closed):
     class Denied:
         attachments: serve.Attachments = ()
 
-        def reserve(self):
+        def reserve(self, model, hold):
             pytest.fail("closed budget admitted a dispatch")
 
-        def receive(self, receipt, status, usd, answer):
+        def receive(self, receipt, status, usd, answer, prompt, output):
             pytest.fail("closed budget settled a dispatch")
 
     def ask():

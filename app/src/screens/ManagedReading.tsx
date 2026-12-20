@@ -5,6 +5,7 @@ import { checkedPreview, type Preview } from '../app/preview'
 import { refreshProjects } from '../app/readings'
 import { fmtNum, plural } from '../lib/format'
 import { jobStatus, runAction, type Unfinished } from '../projects'
+import { JobTimeline, guidance } from './JobTimeline'
 import { FileCheck } from './Reading'
 import { ReadingPreview } from './ReadingPreview'
 
@@ -21,7 +22,8 @@ const title = {
 
 const stops: Record<string, string> = {
   cancelled: 'Läsningen avbröts. Du kan fortfarande granska de källor som hann kontrolleras.',
-  expired: 'Tiden för filkontrollen gick ut. Ladda upp underlaget igen.',
+  expired: 'Tiden för filkontrollen gick ut. Kontakta Estim innan du skickar in filerna igen.',
+  recovery_hold: 'Läsningen är spärrad efter återställning. Kontakta Estim.',
   invalid_input: 'En fil gick inte att verifiera. Kontrollera filerna och ladda upp underlaget igen.',
   revoked: 'Behörigheten att läsa underlaget har ändrats. Kontakta projektägaren.',
   attempts_exhausted: 'Lästjänsten avbröts flera gånger. Kontakta Estim för hjälp med den här läsningen.',
@@ -61,22 +63,39 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
   const [shown, show] = useState<Progress>()
   const [offline, setOffline] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [inspect, setInspect] = useState(false)
   const [check, setCheck] = useState(0)
+
+  const closeInspection = () => {
+    setInspect(false)
+    show(current => current && { ...current, operations: undefined })
+  }
 
   useEffect(() => {
     let live = true
     let prior: Preview | undefined
     let timer: ReturnType<typeof setTimeout>
+    let expiry: ReturnType<typeof setTimeout>
     const poll = async () => {
+      const start = performance.now()
       let delay = 1000
       try {
-        const s = await jobStatus(id, run, prior?.version)
+        const s = await jobStatus(id, run, prior?.version, inspect)
         if (!live) return
         if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
         const preview = checkedPreview(id, run, s, prior)
         if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
             s.tallies !== (preview?.tallies?.length ?? 0) ||
             (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
+        if (inspect) {
+          const ttl = Date.parse(s.operations?.expires ?? '') - Date.parse(s.timeline.now) - (performance.now() - start)
+          clearTimeout(expiry)
+          if (ttl > 0) expiry = setTimeout(closeInspection, Math.min(ttl, 2_000_000_000))
+          else {
+            delete s.operations
+            setInspect(false)
+          }
+        }
         prior = preview
         show({ ...s, preview })
         setOffline(false)
@@ -84,6 +103,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
         if (s.state === 'completed' || s.state === 'stopped') delay = 10_000
       } catch {
         if (!live) return
+        setInspect(false)
         prior = undefined
         show(undefined)
         setOffline(true)
@@ -91,8 +111,8 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
       timer = setTimeout(poll, delay)
     }
     void poll()
-    return () => { live = false; clearTimeout(timer) }
-  }, [id, run, job, check])
+    return () => { live = false; clearTimeout(timer); clearTimeout(expiry) }
+  }, [id, run, job, check, inspect])
 
   const stop = async () => {
     setStopping(true)
@@ -104,6 +124,9 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
   }
 
   const s = shown
+  const note = s && guidance(s)
+  const heading = s?.state === 'pending_verification' && s.timeline.queue_seconds !== null
+    ? 'Filkontrollen står i kö' : s?.reason === 'cancelled' ? 'Läsningen är avbruten' : s && title[s.state]
   const done = s?.state === 'completed'
   const stopped = s?.state === 'stopped'
   return (
@@ -114,9 +137,9 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
             <h2 style={{ margin: 0, display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500, fontSize: 19 }}>
               {done && <CheckCircle2 size={20} color="var(--B-fg)" />}
               {stopped && <CirclePause size={20} color="var(--A-fg)" />}
-              {s.reason === 'cancelled' ? 'Läsningen är avbruten' : title[s.state]}
+              {heading}
             </h2>
-            <p style={{ margin: '6px 0 16px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5 }}>{managedNote(s)}</p>
+            <p style={{ margin: '6px 0 16px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5 }}>{note ?? managedNote(s)}</p>
             <div className="num" style={{ display: 'grid', gap: 6, fontSize: 14, whiteSpace: 'normal' }}>
               <span>{fmtNum(s.verified_bytes)} av {fmtNum(s.total_bytes)} byte verifierade</span>
               <span>{fmtNum(s.verified_files)} av {plural(s.total_files, 'fil', 'filer')} {s.total_files === 1 ? 'kontrollerad' : 'kontrollerade'}</span>
@@ -124,6 +147,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
               {s.preview && <span>{fmtNum(s.requirements)} krav med kontrollerade citat · {plural(s.tallies, 'preliminär mängd', 'preliminära mängder')}</span>}
             </div>
           </div>
+          <JobTimeline job={s} inspect={inspect} onInspect={open => open ? setInspect(true) : closeInspection()} />
           {done && <Link className="btnp" style={{ marginTop: 16 }} to={`/p/${id}/moment`}>Granska kalkylen</Link>}
           {s.own && !done && !stopped && <>
             {check > 0 && !stopping && <p role="alert">Läsningen har inte avbrutits. Försök igen om du vill stoppa den.</p>}

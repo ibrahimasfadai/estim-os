@@ -1,4 +1,5 @@
 """Private service roles, authenticated loopback requests and disposable PostgreSQL."""
+import errno
 import hashlib
 import io
 import json
@@ -33,6 +34,7 @@ from api import private, worker
 from api.reading import Refused
 from api.worker import MAX_ATTACHMENT, fingerprint
 from pipeline import intake, read
+from tools import managed_service
 
 pytest_plugins = ("test_managed_reader",)
 ROOT = Path(__file__).resolve().parents[1]
@@ -389,6 +391,37 @@ def test_closed_or_exhausted(submitted, owner, environment):
     stopped = status(user, url + "?preview=latest")
     assert stopped["state"] == "stopped" and stopped["failure"]["reason"] == "gateway"
     assert not cloud.asked and cloud.docs == before and not owner.execute("SELECT FROM provider_steps").fetchall()
+
+
+@pytest.mark.parametrize("environment", ["0"], indirect=True)
+@pytest.mark.parametrize("pending", [False, True])
+def test_scratch_failure_never_requeues_or_hides_a_dispatch(submitted, owner, environment, monkeypatch, pending):
+    company, _, user, url, _ = submitted
+    cloud, env, _ = environment
+    authorize(owner, company)
+    once(env)
+
+    def full(calls):
+        if pending:
+            # Simulate the durable barrier only. No provider request or receipt.
+            owner.execute("""
+                SELECT * FROM dispatch_for('estim_consumer',%s,%s,%s,'frame:0:0',gen_random_uuid(),%s,true,NULL)
+            """, (*calls.attempt.key, bytes(32)))
+        raise OSError(errno.ENOSPC if pending else errno.EDQUOT, "private scratch path")
+
+    with monkeypatch.context() as patch:
+        for key, value in env.items():
+            patch.setenv(key, value)
+        patch.setattr(worker.Calls, "restore_cuts", full)
+        assert managed_service.consume(env["DATABASE_URL"], True) == 0
+    once(env)  # a fresh supervisor cannot pick it up again
+    job = status(user, url + "?preview=latest")
+    assert job["state"] == "stopped" and not job["running"] and "private scratch path" not in str(job)
+    assert job["failure"]["reason"] == ("reconciliation" if pending else "worker-capacity")
+    assert owner.execute("SELECT receipt FROM provider_steps").fetchall() == ([(None,)] if pending else [])
+    assert owner.execute("SELECT state, lease_until FROM jobs").fetchall() == [("stopped", None)]
+    assert owner.execute("SELECT count(*) FROM job_attempts").fetchone() == (2,)
+    assert not cloud.asked and not cloud.docs
 
 
 def test_private_routes_need_a_grant_and_exact_bytes(submitted, owner, services, environment):

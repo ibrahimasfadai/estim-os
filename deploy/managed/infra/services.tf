@@ -1,41 +1,51 @@
-# The first plan has no services. Supply digests and numbered secret versions only after
-# the images, login policy, schema and non-owner database login have been checked.
+# Only a reviewed development bundle can start runtimes. No tags, secret values or live provider grants.
 variable "release" {
   type = object({
-    app_digest     = string
-    gateway_digest = string
-    versions = object({
-      DATABASE_URL     = number
-      IDENTITY_API_KEY = number
-      AI_GATEWAY_TOKEN = number
-      PAGE_KEY         = number
-      GITHUB_TOKEN     = number
+    vm_image = string
+    digests = object({
+      app      = string
+      parts    = string
+      gateway  = string
+      consumer = string
+      proxy    = string
     })
+    versions = map(number)
   })
   default = null
   validation {
-    condition = var.release == null ? true : (
-      alltrue([for d in [var.release.app_digest, var.release.gateway_digest] : can(regex("^sha256:[0-9a-f]{64}$", d))]) &&
-      alltrue([for v in values(var.release.versions) : v >= 1 && floor(v) == v])
+    condition = var.release == null ? true : try(
+      var.environment == "development" &&
+      can(regex("^estim-reader-[0-9a-f]{40}$", var.release.vm_image)) &&
+      alltrue([for d in values(var.release.digests) : can(regex("^sha256:[0-9a-f]{64}$", d))]) &&
+      toset(keys(var.release.versions)) == local.secret_ids &&
+      alltrue([for v in values(var.release.versions) : v >= 1 && floor(v) == v]),
+      false
     )
-    error_message = "Pin both images by digest and every secret by version."
+    error_message = "Development only. Pin the VM image by build, all five containers by digest and every secret by positive integer version."
   }
 }
 
 locals {
-  images = "${local.region}-docker.pkg.dev/${local.project}/${google_artifact_registry_repository.images.repository_id}"
+  enabled  = var.release != null && !local.production
+  registry = "${local.region}-docker.pkg.dev"
+  images = local.enabled ? {
+    for name, digest in var.release.digests :
+    name => "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/${name}@${digest}"
+  } : {}
   services = {
     app = {
-      digest  = var.release == null ? null : var.release.app_digest
-      name    = local.app
-      secrets = local.app_secrets
-      env     = { PUBLIC_ORIGIN = "https://${local.host}" }
+      name = local.app
+      env  = { PUBLIC_ORIGIN = "https://${local.host}" }
+    }
+    parts = {
+      name = "estim-parts-dev"
+      env  = { ESTIM_SERVICES = "cloud-run" }
     }
     gateway = {
-      digest  = var.release == null ? null : var.release.gateway_digest
-      name    = local.gateway
-      secrets = local.gateway_secrets
+      name = local.gateway
       env = {
+        ESTIM_SERVICES     = "cloud-run"
+        ESTIM_PROVIDER     = "vertex-eu"
         FILES_BUCKET       = google_storage_bucket.files["staging"].name
         FIRESTORE_DATABASE = google_firestore_database.limits.name
         VERTEX_LOCATION    = "eu"
@@ -49,25 +59,38 @@ locals {
   }
 }
 
-# Keep the invoker check on. No public grants, caller credentials or model permissions.
 resource "google_cloud_run_v2_service" "service" {
-  for_each = var.release == null ? {} : local.services
+  for_each = { for k, s in local.services : k => s if local.enabled }
   project  = local.project
   name     = each.value.name
   location = local.region
 
+  ingress              = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   invoker_iam_disabled = false
+  custom_audiences     = each.key == "app" ? [] : ["https://${each.value.name}-${data.google_project.current.number}.${local.region}.run.app"]
   deletion_protection  = true
   template {
     service_account                  = google_service_account.runtime[each.key].email
     execution_environment            = "EXECUTION_ENVIRONMENT_GEN2"
-    timeout                          = each.key == "app" ? "60s" : "1800s"
-    max_instance_request_concurrency = each.key == "app" ? 8 : 40
+    timeout                          = each.key == "gateway" ? "1800s" : "60s"
+    max_instance_request_concurrency = 8
     scaling {
       max_instance_count = 3
     }
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = google_compute_network.private.name
+        subnetwork = google_compute_subnetwork.services.name
+      }
+    }
     containers {
-      image = "${local.images}/${each.key}@${each.value.digest}"
+      name       = each.key
+      image      = local.images[each.key]
+      depends_on = ["proxy"]
+      ports {
+        container_port = 8080
+      }
       resources {
         limits   = { cpu = "1", memory = each.key == "app" ? "512Mi" : "2Gi" }
         cpu_idle = true
@@ -80,34 +103,66 @@ resource "google_cloud_run_v2_service" "service" {
         }
       }
       dynamic "env" {
-        for_each = each.value.secrets
+        for_each = local.settings[each.key]
         content {
           name = env.key
           value_source {
             secret_key_ref {
               secret  = google_secret_manager_secret.setting[env.value].secret_id
-              version = tostring(var.release.versions[env.key])
+              version = tostring(var.release.versions[env.value])
             }
           }
         }
       }
-      dynamic "volume_mounts" {
-        for_each = each.key == "app" ? ["/cloudsql"] : []
-        content {
-          name       = "postgres"
-          mount_path = volume_mounts.value
-        }
+      volume_mounts {
+        name       = "postgres"
+        mount_path = "/cloudsql"
       }
     }
-    dynamic "volumes" {
-      for_each = each.key == "app" ? [google_sql_database_instance.postgres.connection_name] : []
-      content {
-        name = "postgres"
-        cloud_sql_instance {
-          instances = [volumes.value]
+    # The built-in socket uses public IPv4. Start a private-IP Auth Proxy v2 before Python opens its pool.
+    containers {
+      name  = "proxy"
+      image = local.images.proxy
+      args = [
+        "--private-ip", "--unix-socket=/cloudsql", "--health-check", "--http-address=0.0.0.0",
+        "--http-port=9801", google_sql_database_instance.postgres.connection_name
+      ]
+      resources {
+        limits   = { cpu = "1", memory = "512Mi" }
+        cpu_idle = true
+      }
+      startup_probe {
+        http_get {
+          path = "/startup"
+          port = 9801
         }
+        period_seconds    = 2
+        failure_threshold = 30
+      }
+      volume_mounts {
+        name       = "postgres"
+        mount_path = "/cloudsql"
+      }
+    }
+    volumes {
+      name = "postgres"
+      empty_dir {
+        medium     = "MEMORY"
+        size_limit = "1Mi"
       }
     }
   }
-  depends_on = [google_secret_manager_secret_iam_member.consumer, google_project_iam_member.app, google_sql_database.app]
+  depends_on = [
+    google_secret_manager_secret_iam_member.runtime, google_project_iam_member.app,
+    google_project_iam_member.sql, google_sql_database.app
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "invoke" {
+  for_each = local.enabled ? toset(["parts", "gateway"]) : toset([])
+  project  = local.project
+  location = local.region
+  name     = google_cloud_run_v2_service.service[each.key].name
+  role     = "roles/run.invoker"
+  member   = google_service_account.runtime["reader"].member
 }

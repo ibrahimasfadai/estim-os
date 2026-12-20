@@ -9,7 +9,7 @@ import pytest
 from client import Client
 from test_fast_corrections import original
 from test_integrated import pdf, ref
-from test_jobs import expire, managed, status, submit
+from test_jobs import claim, expire, managed, status, submit
 from test_membership import assign, firm, member, sign_in
 from test_private_upload import CHUNK, grant, intent, send, start
 from test_workers import a4_pdf
@@ -156,6 +156,33 @@ def test_changed_reader_receipt_prevents_publication(submitted, deliver, owner, 
     stopped, _ = snapshot(user, url)
     assert stopped["state"] == "stopped" and stopped["failure"]["reason"] == "record"
     assert not stopped["draft"] and not owner.execute("SELECT FROM reading_results").fetchall()
+
+
+def test_last_verification_allows_three_readings_and_preserves_checked_work(submitted, cluster, deliver, owner):
+    _, _, user, url, _ = submitted
+    for _ in range(2):
+        ticket = claim(cluster)
+        assert ticket and ticket[4] == "pending_verification"
+        expire(owner)
+    assert deliver()
+    cloud = fake.Cloud(answer)
+    gateway = SyntheticGateway(cloud)
+
+    def interrupt(tender, folder, calls):
+        read(tender, folder, calls)
+        expire(owner)  # lose the ticket after the checked answers but before publication
+
+    assert deliver(interrupt, gateway)
+    receipts = owner.execute("SELECT request_key, receipt FROM provider_steps ORDER BY request_key").fetchall()
+    assert receipts and deliver(interrupt, gateway) and deliver(interrupt, gateway)
+    before, page = snapshot(user, url)
+    assert not deliver(read, gateway)
+    after, retained = snapshot(user, url)
+    assert after["reason"] == "attempts_exhausted" and after["state"] == "stopped"
+    assert retained == page and after["preview"] == before["preview"]
+    assert len(cloud.asked) == len(receipts) == after["steps"]
+    assert owner.execute("SELECT request_key, receipt FROM provider_steps ORDER BY request_key").fetchall() == receipts
+    assert not owner.execute("SELECT FROM reading_results").fetchall()
 
 
 @pytest.mark.parametrize("submitted", ["cut"], indirect=True)

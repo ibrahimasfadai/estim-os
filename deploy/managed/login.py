@@ -1,18 +1,23 @@
 """Log in on one managed instance and end the same PostgreSQL session on another."""
+import io
 import json
 import os
 import secrets
 import socket
 import statistics
+import subprocess
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import openpyxl
 import psycopg
 
 sys.path.insert(0, str(Path.cwd()))
+from api import review
+from deploy.managed.job_check import check_jobs
 from tests.client import Client
 from tests.standin_identity import PROJECT, Identity
 
@@ -35,18 +40,26 @@ def browser(port: int) -> Client:
 
 def assign(uid: str):
     firm, person, tender = uuid4(), uuid4(), uuid4()
-    with psycopg.connect(host="127.0.0.1", dbname="postgres", user="postgres") as db:
+    with psycopg.connect(host="/cloudsql", dbname="postgres", user="postgres") as db:
         db.execute("INSERT INTO estim.firms (id, name) VALUES (%s, 'Demo')", (firm,))
         db.execute("INSERT INTO estim.people (id, issuer, uid) VALUES (%s, %s, %s)", (person, PROJECT, uid))
         db.execute("INSERT INTO estim.memberships VALUES (%s, %s, 'member')", (firm, person))
         db.execute("INSERT INTO estim.tenders (firm, id, name, run_id) VALUES (%s, %s, 'Demo', 'run1')", (firm, tender))
         db.execute("INSERT INTO estim.assignments VALUES (%s, %s, %s, 'viewer')", (firm, tender, person))
-    return str(person), str(tender)
+    return firm, str(person), str(tender)
 
+
+# The legacy VM sets --public without a simulator or DATABASE_URL. It must fail before serving.
+Path(os.environ["ESTIM_DATA"], "runs").mkdir(parents=True, exist_ok=True)
+legacy = subprocess.run([sys.executable, "-I", "api/serve.py", "--public", origin],
+                        env={"ESTIM_DATA": os.environ["ESTIM_DATA"]}, capture_output=True, timeout=10)
+assert legacy.returncode == 2 and b"DATABASE_URL is required" in legacy.stderr
+workbook = review.excel(dict(name="Demo", posts=[], hours=0, number=1, products=[], sources=[], history=[]))
+assert openpyxl.load_workbook(io.BytesIO(workbook))["Kalkyl"]["B2"].value == "Demo"
 
 identity = Identity(port=9192)
 try:
-    person, tender = assign(identity.add(email, password))
+    firm, person, tender = assign(identity.add(email, password))
     first, second = browser(9191), browser(9193)
     status, _, page = first("GET", "/logga-in")
     assert status == 200 and b"/assets/" in page
@@ -58,7 +71,7 @@ try:
     assert first.login(email, password) == 403  # assigned, still unverified
     identity.add(email, password, verified=True)
     times = []
-    for _ in range(3):
+    for login in range(3):
         start = time.perf_counter()
         status, headers, body = first("POST", "/api/login", credentials)
         times.append((time.perf_counter() - start) * 1000)
@@ -74,6 +87,9 @@ try:
         assert status == 200 and json.loads(body)["run_id"] == "run1"
         assert second("POST", "/api/logout")[0] == 401  # missing the tab's session ID
         tab = {"X-Estim-Session": session}
+        if login == 2:
+            with psycopg.connect(host="/cloudsql", dbname="postgres", user="postgres", autocommit=True) as db:
+                check_jobs(db, firm, person, first, tab)
         assert second("POST", "/api/logout", headers=tab)[0] == 204
         for client in (first, second):
             assert client("GET", "/api/me")[0] == 401  # replay the original cookie

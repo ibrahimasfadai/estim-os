@@ -1,4 +1,5 @@
 """Run-folder adapters for synthetic tests and the private worker."""
+import errno
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,8 @@ from pipeline.read import Direct, Stop
 
 if TYPE_CHECKING:
     from ai_gateway import fake
+
+SCRATCH_LIMITS = (errno.ENOSPC, errno.EDQUOT, errno.EFBIG)
 
 
 class SyntheticGateway(serve.Gateway):
@@ -69,4 +72,6 @@ def _read(tender: Path, folder: Path, calls: Calls, limit: float) -> None:
         if any((folder / name).read_bytes() != data for name, data in run.rebuild(folder).items()):
             raise ValueError("non-replayable reading")
     except (Stop, SystemExit, OSError) as exc:
+        if isinstance(exc, OSError) and exc.errno in SCRATCH_LIMITS and calls.attempt.remote:
+            raise  # Let the delivery handle this even if the run could not write its failure log.
         raise ValueError("reading stopped") from exc

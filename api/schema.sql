@@ -586,13 +586,20 @@ BEGIN
         WHERE (state = 'pending_verification' OR (can_read AND state IN ('queued','reading')))
         AND (lease_until IS NULL OR lease_until <= clock_timestamp())
         ORDER BY submitted FOR UPDATE SKIP LOCKED LOOP
-        IF valid_input(item) IS NOT TRUE THEN
+        phase := CASE WHEN item.state = 'pending_verification' THEN item.state ELSE 'reading' END;
+        IF item.state = 'pending_verification' AND item.expires <= clock_timestamp() THEN
+            PERFORM stop_job(item.tender, 'expired');
+        ELSIF valid_input(item) IS NOT TRUE THEN
             PERFORM stop_job(item.tender, 'invalid_input');
         ELSIF EXISTS (SELECT FROM provider_steps WHERE job = item.id AND answer IS NULL) THEN
             PERFORM stop_job(item.tender, provider_failure(item.id));
+        -- Count committed tickets under the job lock, even if a worker died before reporting.
+        -- Each phase gets its initial attempt and at most two replacements across all workers.
+        ELSIF (SELECT count(*) FROM job_attempts a WHERE a.firm = item.firm AND a.job = item.id
+                   AND a.phase = claim_job.phase) >= 3 THEN
+            PERFORM stop_job(item.tender, 'attempts_exhausted');
         ELSE
             ticket := gen_random_uuid();
-            phase := CASE WHEN item.state = 'pending_verification' THEN item.state ELSE 'reading' END;
             INSERT INTO job_attempts (firm, job, id, worker, phase)
                 VALUES (item.firm, item.id, ticket, session_user, phase);
             -- Retire previous page URLs immediately. Retain the checked groups and the exact images

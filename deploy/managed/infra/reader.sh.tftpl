@@ -1,0 +1,54 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+# The reviewed host image supplies Docker, gcloud and the guest agent. /run is tmpfs.
+install -d -m 700 /run/estim
+install -d -m 700 -o 65534 /run/estim/sql
+install -d -m 750 -g 65534 /run/estim/secrets
+export CLOUDSDK_CONFIG=/run/estim/gcloud DOCKER_CONFIG=/run/estim/docker
+install -d -m 700 "$CLOUDSDK_CONFIG" "$DOCKER_CONFIG"
+systemctl start docker.service
+# Registry and Secret Manager bindings may still be propagating at first boot.
+retry() {
+  for delay in 1 2 4 8 16 32; do
+    "$@" && return 0
+    sleep "$delay"
+  done
+  "$@"
+}
+gcloud auth configure-docker ${registry} --quiet
+retry docker pull ${consumer}
+retry docker pull ${proxy}
+%{ for name, id in secrets ~}
+retry gcloud secrets versions access ${versions[id]} --secret=${id} --project=${project} --out-file=/run/estim/secrets/${name}
+%{ endfor ~}
+chgrp 65534 /run/estim/secrets/*
+chmod 440 /run/estim/secrets/*
+
+cat > /run/estim/runtime <<'ENV'
+GOOGLE_CLOUD_PROJECT=${project}
+PROJECT_NUMBER=${number}
+ENVIRONMENT=${environment}
+ESTIM_SERVICES=cloud-run
+MANAGED_LIMIT_USD=0
+ENV
+cat > /run/systemd/system/estim-sql.service <<'UNIT'
+[Unit]
+Description=Private PostgreSQL socket for Estim
+Requires=docker.service
+After=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStart=/usr/bin/docker run --rm --name estim-sql --pull=never --read-only --user 65534:65534 \
+  --cap-drop=ALL --security-opt=no-new-privileges -v /run/estim/sql:/cloudsql \
+  ${proxy} --private-ip --unix-socket=/cloudsql ${connection}
+ExecStop=/usr/bin/docker stop estim-sql
+UNIT
+cat > /run/systemd/system/estim-consumer.service <<'UNIT'
+${unit}
+UNIT
+printf 'IMAGE=%s\n' '${consumer}' > /run/estim/image
+systemctl daemon-reload
+systemctl start estim-consumer.service

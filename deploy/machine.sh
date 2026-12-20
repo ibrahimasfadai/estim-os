@@ -65,6 +65,8 @@ else
 fi
 [[ $HOST =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "not a host name: $HOST"
 [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || die "not a commit: $COMMIT"
+# This installer supplies only the pilot's SQLite store. Stop before changing the running installation.
+[ "${REHEARSE:-}" = 1 ] || die "this revision requires DATABASE_URL and the private services in deploy/managed"
 [ "$(id -u)" = 0 ] || die "run it as root"
 install -d -m 755 /etc/estim
 (umask 077 && printf 'REHEARSE=%q\nHOST=%q\nSOURCE=%q\nBUCKET=%q\nGATEWAY=%q\nTOKEN=%q\n' "$REHEARSE" "$HOST" \

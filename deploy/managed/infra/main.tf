@@ -58,8 +58,8 @@ data "google_project" "current" {
 
 resource "google_project_service" "api" {
   for_each = toset([
-    "aiplatform", "artifactregistry", "firestore", "iam", "identitytoolkit", "run",
-    "secretmanager", "sqladmin", "storage"
+    "artifactregistry", "compute", "dns", "firestore", "iam", "identitytoolkit", "run",
+    "secretmanager", "servicenetworking", "sqladmin", "storage"
   ])
   project            = local.project
   service            = "${each.key}.googleapis.com"
@@ -67,7 +67,7 @@ resource "google_project_service" "api" {
 }
 
 resource "google_service_account" "runtime" {
-  for_each   = toset(["app", "gateway", "reader"])
+  for_each   = toset(keys(local.settings))
   project    = local.project
   account_id = "estim-${each.key}"
   depends_on = [google_project_service.api]
@@ -91,21 +91,46 @@ resource "google_identity_platform_config" "login" {
   depends_on = [google_project_service.api]
 }
 
-resource "google_project_iam_member" "app" {
-  for_each = toset(["roles/firebaseauth.viewer", "roles/cloudsql.client"])
-  project  = local.project
-  role     = each.key
-  member   = google_service_account.runtime["app"].member
+locals {
+  settings = {
+    app   = { DATABASE_URL = "database-url", IDENTITY_API_KEY = "identity-api-key" }
+    parts = { DATABASE_URL = "parts-database-url", PARTS_TOKEN = "parts-token" }
+    gateway = {
+      DATABASE_URL     = "gateway-database-url"
+      AI_GATEWAY_TOKEN = "gateway-token"
+      PAGE_KEY         = "page-key"
+      GITHUB_TOKEN     = "notification-token"
+    }
+    reader = {
+      DATABASE_URL     = "consumer-database-url"
+      PARTS_TOKEN      = "parts-token"
+      AI_GATEWAY_TOKEN = "gateway-token"
+    }
+  }
+  secret_ids = toset(flatten([for settings in local.settings : values(settings)]))
 }
 
-locals {
-  app_secrets     = { DATABASE_URL = "database-url", IDENTITY_API_KEY = "identity-api-key" }
-  gateway_secrets = { AI_GATEWAY_TOKEN = "gateway-token", PAGE_KEY = "page-key", GITHUB_TOKEN = "notification-token" }
+resource "google_project_iam_member" "app" {
+  count   = local.enabled ? 1 : 0
+  project = local.project
+  role    = "roles/firebaseauth.viewer"
+  member  = google_service_account.runtime["app"].member
+}
+
+resource "google_project_iam_member" "sql" {
+  for_each = local.enabled ? toset(keys(local.settings)) : toset([])
+  project  = local.project
+  role     = "roles/cloudsql.client"
+  member   = google_service_account.runtime[each.key].member
+  condition {
+    title      = "estim_database"
+    expression = "resource.name == 'projects/${local.project}/instances/${google_sql_database_instance.postgres.name}'"
+  }
 }
 
 # Populate versions separately. Terraform never reads a password, token or key.
 resource "google_secret_manager_secret" "setting" {
-  for_each  = toset(values(merge(local.app_secrets, local.gateway_secrets)))
+  for_each  = local.secret_ids
   project   = local.project
   secret_id = each.key
   replication {
@@ -118,15 +143,16 @@ resource "google_secret_manager_secret" "setting" {
   depends_on = [google_project_service.api]
 }
 
-resource "google_secret_manager_secret_iam_member" "consumer" {
-  for_each = merge(
-    { for id in values(local.app_secrets) : id => "app" },
-    { for id in values(local.gateway_secrets) : id => "gateway" }
-  )
+resource "google_secret_manager_secret_iam_member" "runtime" {
+  for_each = local.enabled ? merge([
+    for runtime, settings in local.settings : {
+      for id in values(settings) : "${runtime}/${id}" => { runtime = runtime, id = id }
+    }
+  ]...) : {}
   project   = local.project
-  secret_id = google_secret_manager_secret.setting[each.key].secret_id
+  secret_id = google_secret_manager_secret.setting[each.value.id].secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = google_service_account.runtime[each.value].member
+  member    = google_service_account.runtime[each.value.runtime].member
 }
 
 resource "google_project_iam_audit_config" "access" {

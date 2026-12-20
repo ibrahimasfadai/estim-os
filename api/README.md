@@ -99,6 +99,12 @@ a generation-bound part fetcher and a private scratch root. Verification checkpo
 file starts again from its first part to compute its SHA-256. A changed part stops the job. The 24-hour upload
 deadline applies through sealing. After sealing, closing the browser has no effect on a reading.
 
+`claim_job` counts committed tickets in `job_attempts` while holding the job lock. Verification and
+reading each have a provisional limit of three claims across all workers. After the last lease expires,
+the next eligible claim stops the job as `attempts_exhausted`, clears the lease and continues to the
+next tender. Checked progress and receipts remain available. Resubmission and reconciliation do not
+reset the count. Input, access and provider failures take precedence.
+
 Without a reader and managed gateway the worker leaves readings queued. For the local managed proof, pass
 [`read` and `SyntheticGateway(cloud)`](../tools/managed_reader.py) together. The adapter runs the integrated
 fast quality reader on a private tender and `runs/<tender>/<run_id>`, with the gateway and a synthetic cloud
@@ -129,8 +135,9 @@ actual cost, including zero. The job identifies the failing step and its section
 reconciliation record the digest of the entire answer including usage. Replay and publication verify it.
 Unknown usage leaves the cost empty. An unresolved dispatch stops automatic
 redelivery until the migration owner supplies the recovered bill and answer through
-`reconcile_step(request_key, receipt, usd, answer)`. The job resumes only when every dispatch has a usable
-answer. Cancellation and revocation prevent resumption. Late replies can record bills without releasing content.
+`reconcile_step(request_key, receipt, usd, answer)`. Resumption requires a usable answer for every
+dispatch and a remaining reading attempt. Cancellation and revocation prevent resumption. Late replies
+can record bills without releasing content.
 
 ### Review a completed reading
 

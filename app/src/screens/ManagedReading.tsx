@@ -24,15 +24,20 @@ const stops: Record<string, string> = {
   expired: 'Tiden för filkontrollen gick ut. Ladda upp underlaget igen.',
   invalid_input: 'En fil gick inte att verifiera. Kontrollera filerna och ladda upp underlaget igen.',
   revoked: 'Behörigheten att läsa underlaget har ändrats. Kontakta projektägaren.',
+  attempts_exhausted: 'Lästjänsten avbröts flera gånger. Kontakta Estim för hjälp med den här läsningen.',
   reconciliation: 'Kostnaden för ett svar är oklar. Estim måste kontrollera debiteringen innan läsningen kan fortsätta.',
   provider_refused: 'Lästjänsten nekade begäran. Kontakta Estim.',
   provider_blocked: 'Lästjänsten blockerade en del av underlaget. Kontakta Estim.',
   invalid_provider_answer: 'Lästjänstens svar gick inte att kontrollera. Kontakta Estim.',
 }
 
-function note(s: Progress) {
+export function managedNote(s: Pick<Progress, 'state' | 'reason' | 'failure' | 'total'>) {
   if (s.state === 'completed') return 'Öppna kalkylen för att se aktuella mängder, källor och godkännande.'
   if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Aktiva projekt.'
+  // fail_job uses different generic reasons for verification and reading. A billing stop still wins.
+  if (s.failure?.reason === 'worker-capacity' && (s.reason === 'invalid_input' || s.reason === 'reader_failed')) {
+    return 'Lästjänstens tillfälliga lagringsutrymme tog slut. Kontakta Estim för hjälp med den här läsningen.'
+  }
   if (s.reason && stops[s.reason]) {
     const section = s.failure?.section
     return section ? `Avsnittet ”${section}” kunde inte färdigställas. ${stops[s.reason]}` : stops[s.reason]
@@ -111,7 +116,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
               {stopped && <CirclePause size={20} color="var(--A-fg)" />}
               {s.reason === 'cancelled' ? 'Läsningen är avbruten' : title[s.state]}
             </h2>
-            <p style={{ margin: '6px 0 16px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5 }}>{note(s)}</p>
+            <p style={{ margin: '6px 0 16px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5 }}>{managedNote(s)}</p>
             <div className="num" style={{ display: 'grid', gap: 6, fontSize: 14, whiteSpace: 'normal' }}>
               <span>{fmtNum(s.verified_bytes)} av {fmtNum(s.total_bytes)} byte verifierade</span>
               <span>{fmtNum(s.verified_files)} av {plural(s.total_files, 'fil', 'filer')} {s.total_files === 1 ? 'kontrollerad' : 'kontrollerade'}</span>

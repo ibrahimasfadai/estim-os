@@ -1,27 +1,16 @@
 [Unit]
 Description=Estim private reading consumer
-After=network-online.target cloud-sql-proxy.service
-Requires=cloud-sql-proxy.service
+Requires=docker.service
+Wants=estim-sql.service
+After=docker.service estim-sql.service
 
 [Service]
-Type=simple
-DynamicUser=yes
-WorkingDirectory=/opt/estim
-EnvironmentFile=/run/estim/consumer.env
-ExecStart=/opt/estim/.venv/bin/python -I /opt/estim/tools/managed_service.py consumer
-Restart=on-failure
+EnvironmentFile=/run/estim/image
+ExecStart=/usr/bin/docker run --rm --name estim-consumer --pull=never --read-only --user 65534:65534 \
+  --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --ulimit core=0 --memory=12g \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8g,mode=1777 --env-file=/run/estim/runtime \
+  -v /run/estim/sql:/cloudsql:ro -v /run/estim/secrets:/estim/secrets:ro ${IMAGE}
+ExecStop=/usr/bin/docker stop estim-consumer
+Restart=always
 RestartSec=10
 TimeoutStopSec=15
-KillMode=control-group
-PrivateTmp=yes
-PrivateDevices=yes
-NoNewPrivileges=yes
-ProtectHome=yes
-ProtectSystem=strict
-UMask=0077
-MemoryMax=2G
-TasksMax=64
-LimitCORE=0
-
-[Install]
-WantedBy=multi-user.target

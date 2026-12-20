@@ -19,5 +19,6 @@ FROM services AS consumer
 COPY pipeline/ pipeline/
 COPY app/src/types/bundle.ts app/src/types/
 COPY tools/managed_reader.py tools/
-RUN python -I -c "import sys; sys.path.insert(0, '/estim'); import tools.managed_reader"
+COPY deploy/managed/consumer.sh .
+ENTRYPOINT ["/bin/sh", "consumer.sh"]
 CMD ["consumer"]

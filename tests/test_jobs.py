@@ -70,6 +70,14 @@ def expire(owner):
     owner.execute("UPDATE jobs SET lease_until = clock_timestamp() - interval '1 second'")
 
 
+def claim(cluster, barrier=None):
+    # Commit the ticket, then disconnect without reporting a result.
+    with psycopg.connect(cluster, user="estim_worker", autocommit=True) as db:
+        if barrier:
+            barrier.wait(timeout=5)
+        return db.execute("SELECT * FROM estim.claim_job(true)").fetchone()
+
+
 def managed():
     return gateway(FILES_BUCKET="p-staging", MANAGED_LIMIT_USD="10")
 
@@ -124,6 +132,85 @@ def test_interrupted_verifier_resumes_after_expiry_without_rechecking_finished_f
     assert status(user, url)["state"] == "queued"
     assert not deliver()
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
+
+
+@pytest.mark.parametrize("phase", ["pending_verification", "reading"])
+def test_last_claim_is_exclusive_and_exhaustion_advances_the_queue(submission, cluster, deliver, owner, phase):
+    company, _, user, upload = submission
+    url = submit(user, upload)
+    if phase == "reading":
+        assert deliver()
+    for _ in range(2):
+        ticket = claim(cluster)
+        assert ticket and ticket[4] == phase
+        expire(owner)
+    barrier = threading.Barrier(4)
+    with ThreadPoolExecutor(4) as pool:
+        [last] = [row for row in pool.map(lambda _: claim(cluster, barrier), range(4)) if row]
+    assert last[4] == phase and not claim(cluster)
+    if phase == "pending_verification":
+        first = last[6][0]  # the first file has a single part
+        with psycopg.connect(cluster, user="estim_worker", autocommit=True) as db:
+            db.execute("SELECT estim.verify_file(%s,%s,%s,%s,%s)", (*last[:3], first["id"], first["digests"][0]))
+    expire(owner)
+    assert seal(user, upload) == (202 if phase == "pending_verification" else 200)
+    waiting = start(user, company, intent(PDF))
+    assert send(user, waiting) == 204
+    newer = submit(user, waiting)
+    next_job = claim(cluster)  # same claim stops the first job
+    assert next_job and str(next_job[1]) == newer.split("/")[-1]
+    stopped = status(user, url)
+    assert (stopped["state"], stopped["reason"], stopped["running"]) == ("stopped", "attempts_exhausted", False)
+    assert stopped["verified_files"] == (1 if phase == "pending_verification" else 2)
+    assert seal(user, upload) == (403 if phase == "pending_verification" else 200)
+    assert not claim(cluster)
+    assert owner.execute("SELECT lease_until FROM jobs WHERE id = %s", (last[1],)).fetchone() == (None,)
+    assert owner.execute("SELECT count(*) FROM job_attempts WHERE job = %s AND phase = %s",
+                         (last[1], phase)).fetchone() == (3,)
+
+
+@pytest.mark.parametrize("reason", ["expired", "cancelled", "revoked"])
+def test_exhaustion_does_not_replace_an_input_or_access_stop(submission, cluster, owner, reason):
+    _, person, user, upload = submission
+    url = submit(user, upload)
+    for _ in range(3):
+        assert claim(cluster)
+        expire(owner)
+    if reason == "expired":
+        owner.execute("UPDATE uploads SET expires = now()")
+    elif reason == "cancelled":
+        assert user("POST", url + "/cancel")[0] == 202
+    else:
+        owner.execute("DELETE FROM tender_creators WHERE person = %s", (person,))
+    assert not claim(cluster)
+    assert owner.execute("SELECT state, reason, lease_until FROM jobs").fetchone() == ("stopped", reason, None)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_final_claim_keeps_billing_priority_and_reconciliation_cannot_reset_it(
+        submission, cluster, owner, deliver, refused):
+    _, _, user, upload = submission
+    url = submit(user, upload)
+    assert deliver()
+    for _ in range(2):
+        assert claim(cluster)
+        expire(owner)
+    with psycopg.connect(cluster, user="estim_worker", autocommit=True) as db:
+        last = db.execute("SELECT * FROM estim.claim_job(true)").fetchone()
+        assert last
+        key = uuid5(last[1], "extract")
+        db.execute("SELECT * FROM estim.paid_step(%s,%s,%s,'extract',%s,%s,true)", (*last[:3], key, bytes(32)))
+        expire(owner)
+        if refused:
+            db.execute("SELECT estim.receive_step(%s,%s,%s,%s,'fixture',503,0,NULL)", (*last[:3], key))
+    assert not claim(cluster)
+    assert status(user, url)["reason"] == ("provider_refused" if refused else "reconciliation")
+    if not refused:
+        owner.execute("SELECT reconcile_step(%s,'fixture',0,%s)", (key, b"saved"))
+        assert not claim(cluster)
+        assert status(user, url)["reason"] == "attempts_exhausted"
+    assert owner.execute("SELECT receipt, answer FROM provider_steps").fetchall() == [
+        ("fixture", None if refused else b"saved")]
 
 
 @pytest.mark.parametrize("site", [2], indirect=True)

@@ -13,9 +13,9 @@ resource "google_sql_database_instance" "postgres" {
     deletion_protection_enabled = true
     connector_enforcement       = "REQUIRED"
     ip_configuration {
-      # Cloud Run's built-in proxy uses IPv4. No direct clients or authorized networks.
-      ipv4_enabled = true
-      ssl_mode     = "ENCRYPTED_ONLY"
+      ipv4_enabled    = false
+      private_network = google_compute_network.private.id
+      ssl_mode        = "ENCRYPTED_ONLY"
     }
     backup_configuration {
       enabled                        = true
@@ -27,7 +27,7 @@ resource "google_sql_database_instance" "postgres" {
       }
     }
   }
-  depends_on = [google_project_service.api]
+  depends_on = [google_service_networking_connection.sql]
   lifecycle {
     ignore_changes = [settings[0].disk_size] # preserve automatic growth
   }
@@ -65,6 +65,7 @@ resource "google_storage_bucket" "files" {
 }
 
 resource "google_storage_bucket_iam_member" "staging" {
+  count  = local.enabled ? 1 : 0
   bucket = google_storage_bucket.files["staging"].name
   role   = "roles/storage.objectUser"
   member = google_service_account.runtime["gateway"].member
@@ -80,6 +81,7 @@ resource "google_firestore_database" "limits" {
 }
 
 resource "google_project_iam_member" "limits" {
+  count   = local.enabled ? 1 : 0
   project = local.project
   member  = google_service_account.runtime["gateway"].member
   role    = "roles/datastore.user"
@@ -97,16 +99,26 @@ resource "google_artifact_registry_repository" "images" {
   depends_on    = [google_project_service.api]
 }
 
-# The API resolves each object through PostgreSQL. Bucket-level list operations do
-# not match the prefix. Neither worker nor gateway gets direct access to originals.
+# The API creates and reads parts. The broker reads them by generation. No listing or deletion.
+locals {
+  original_access = [
+    { runtime = "app", role = "objectCreator" },
+    { runtime = "app", role = "objectViewer" },
+    { runtime = "parts", role = "objectViewer" }
+  ]
+}
+
 resource "google_storage_bucket_iam_member" "originals" {
   for_each = {
-    for pair in setproduct(var.firms, ["objectCreator", "objectViewer"]) :
-    "${pair[0]}-${pair[1]}" => { bucket = google_storage_bucket.files["firm-${pair[0]}"].name, role = pair[1] }
+    for pair in setproduct(var.firms, local.original_access) :
+    "${pair[0]}-${pair[1].runtime}-${pair[1].role}" => {
+      bucket = google_storage_bucket.files["firm-${pair[0]}"].name
+      access = pair[1]
+    } if local.enabled
   }
   bucket = each.value.bucket
-  role   = "roles/storage.${each.value.role}"
-  member = google_service_account.runtime["app"].member
+  role   = "roles/storage.${each.value.access.role}"
+  member = google_service_account.runtime[each.value.access.runtime].member
   condition {
     title      = "original_parts"
     expression = "resource.name.startsWith('projects/_/buckets/${each.value.bucket}/objects/originals/')"

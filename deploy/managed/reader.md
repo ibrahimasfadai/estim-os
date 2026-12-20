@@ -54,30 +54,86 @@ caller is accepted. Normal completion and refusal remove the exact generations. 
 transfer also collects expired transfers. The bucket lifecycle covers a crashed gateway or failed
 deletion. Replaying a settled step needs no staging or new reservation.
 
-## Held for separate operational approval
+### Scratch pressure
 
-- Apply [the schema](../../api/schema.sql) to a fresh database as migration owner. Provision three
-  disjoint non-owner roles as above, then apply [service grants](services.sql). Assign each service
-  login only its matching role. Provision `worker_firms(login,firm)` for the consumer login.
-  The old in-process `estim_worker` role must be absent from these logins. Existing databases
-  need a reviewed migration, restore rehearsal and rollback test.
-- The [image definition](Reader.Dockerfile) has targets `parts`, `gateway` and `consumer`.
-  Use a private broker with the app's original-part access, a separate gateway with its own
-  counters, and a reader with neither bucket nor model access. The [VM unit](estim-consumer.service)
-  expects an isolated installation, a local Cloud SQL proxy and a protected runtime environment file.
-  Review the scratch disk quota, process isolation, restart and failover before using it.
-- Hosted configuration requires `ESTIM_SERVICES=cloud-run`, `GOOGLE_CLOUD_PROJECT` and a separate
-  `DATABASE_URL` using the matching `/cloudsql/PROJECT:europe-north1:INSTANCE` socket on each service.
-  The consumer uses `PROJECT_NUMBER`, `ENVIRONMENT` (development or production), `PARTS_TOKEN` and
-  `AI_GATEWAY_TOKEN`. Its targets are `estim-parts` and `ai-gateway` with the development suffix
-  `-dev` only in development. Each target receives only its own caller token.
-- The gateway also needs its existing settings, an isolated Firestore database named for the service,
-  the project staging bucket name, `VERTEX_LOCATION=eu` and explicit `ESTIM_PROVIDER=vertex-eu`.
-  Verify exclusive gateway write access to staging, provider read access to that bucket only,
-  lifecycle deletion and provider file-size support. Keep the consumer out of both buckets.
-  The consumer and gateway must agree on `MANAGED_LIMIT_USD`, the shared cumulative ceiling.
-  Day, month, pause, outstanding holds and receipt checks still apply. Keep all limits zero.
-  The private service refuses a historical pilot database and never retries a request globally.
-- The current Terraform release does not provision this topology. Pin the images and secret versions,
-  wire private invokers and separate SQL connections, review provider permissions, processing locations
-  and budget, then prove two-firm denial and recovery on the approved infrastructure before invitations.
+The [image check](check.sh) starts the default consumer with a 2 MiB tmpfs. The [fixture](job_check.py)
+opens and submits jobs through the app, supplying only synthetic object bytes and their generation
+receipts for storage. A 3 MiB original and a small ZIP that expands to 3 MiB must each stop after one
+read attempt. The same supervisor then reads a small CSV and reaches the gateway's zero balance.
+The fixture checks the broker's pinned reads, the managed balance lookup and the absence of provider
+requests, ledger rows, published results and outstanding leases.
+
+The [consumer](../../tools/managed_service.py) reports `ENOSPC`, `EDQUOT` and `EFBIG` as `worker-capacity`.
+The estimator is directed to Estim for help. Only a genuine size limit warrants splitting files.
+An unresolved dispatch still takes precedence and requires reconciliation. If a hard kill or database
+outage prevents reporting, the [claim limit](../../api/README.md#managed-jobs) allows at most two
+replacement attempts per phase before stopping with `attempts_exhausted`.
+
+**Release blocker.** The 8 GiB tmpfs can fill with 4 GiB of originals plus 4 GiB of expanded archives
+before accounting for rendered pages, cuts and logs. A full tmpfs leaves at most 4 GiB of the 12 GiB
+container limit for processes and other memory. Before release, validate the combined scratch and memory
+budget for supported inputs under the actual container limits.
+
+## Development release
+
+Leave [`release`](infra/services.tf) unset. The initial plan describes project foundations, including empty
+secret containers, with no runtime grants, services or VM. Production rejects any release. The
+[mock inputs](infra/isolation.tftest.hcl) illustrate the development contract. They contain no usable pins.
+Use a new project, state and provisioning identity per environment. Never point them at the pilot.
+
+After separate approval, a development bundle would need the following inputs.
+
+- Stage reviewed Linux amd64 images in `europe-north1-docker.pkg.dev/PROJECT/estim`. Supply five SHA-256
+  digests keyed by image name. Use [Dockerfile](Dockerfile) for `app`, [Reader.Dockerfile](Reader.Dockerfile)
+  targets for `parts`, `gateway` and `consumer`, and an approved Cloud SQL Auth Proxy v2 mirror for `proxy`.
+  The pilot gateway image implements a different protocol.
+- Supply `vm_image` as a project-local, immutable build name `estim-reader-<40 lowercase hex digits>`.
+  The amd64 guest must support Secure Boot, the Compute Engine startup agent, systemd, Docker at
+  `/usr/bin/docker`, gcloud with its Docker credential helper, tmpfs at `/run` and no swap or saved credentials.
+  Building and attesting that guest is a separate prerequisite.
+- Create five NOLOGIN roles on a fresh PostgreSQL 17 database. The four below each need one distinct,
+  non-owner, inheriting login. Keep `estim_worker` unassigned. As migration owner, load
+  [schema.sql](../../api/schema.sql) then [services.sql](services.sql). Assign only approved firms to
+  the consumer's **login name** in `estim.worker_firms`. The [PR check](check.sh) assigns the disposable
+  `reader` login one synthetic firm.
+- Populate the nine [secrets](infra/main.tf) outside Terraform. Supply `versions` keyed by secret ID
+  with positive integer versions. Each database value is single-line libpq conninfo including its login,
+  password and `dbname=estim host=/cloudsql/PROJECT:europe-north1:estim-dev`. Use separate high-entropy
+  bearer values for the two peers. Only the matching peer shares each pinned version with the consumer.
+  The gateway requires a distinct page key and a nonempty notification setting. Keep notification credentials
+  inert. Release pins select versions. IAM secret access covers all enabled versions of the corresponding secret.
+
+| Runtime identity | Inherited SQL role | Database secret | Other secret IDs |
+| --- | --- | --- | --- |
+| `estim-app` | `estim_app` | `database-url` | `identity-api-key` |
+| `estim-parts` | `estim_parts` | `parts-database-url` | `parts-token` |
+| `estim-gateway` | `estim_gateway` | `gateway-database-url` | `gateway-token`, `page-key`, `notification-token` |
+| `estim-reader` | `estim_consumer` | `consumer-database-url` | `parts-token`, `gateway-token` |
+
+### Connections and authority
+
+The [private VPC](infra/network.tf) has no NAT, inbound firewall grants or peering with another environment.
+Private services access connects PostgreSQL. Each Cloud Run revision uses direct VPC egress and its own
+private-IP proxy sidecar. The VM runs the same proxy locally. Each program receives its own `DATABASE_URL`
+and a Unix socket. The proxy uses its runtime identity for the instance connection. PostgreSQL then
+checks the login and role.
+
+The [dedicated VM](infra/reader.tf) has no public IP. Its [startup script](infra/reader.sh.tftpl) pulls
+the pinned images, stages three secret files in memory and starts the [consumer](estim-consumer.service).
+Only references appear in metadata. Docker mounts the secrets and socket read-only. Scratch is limited to
+8 GiB of tmpfs within a 12 GiB container limit. A new boot script replaces the VM. The reader identity can
+pull from this project's repository, access its own secrets, connect to this SQL instance and invoke
+`estim-parts-dev` and `ai-gateway-dev`. It has no bucket, Firestore, identity administration or model grants.
+
+Private DNS routes the consumer's project-number-based `run.app` audiences through Private Google Access.
+All three services require internal ingress and IAM authentication. No end-user or public invocation is
+granted. The [bucket policies](infra/stores.tf) confine the broker to reading `originals/` in configured
+firm buckets. The gateway gets staging and its own Firestore counters. It uses the managed EU configuration
+with every limit zero. No Vertex API enablement or model grant is included.
+
+### Still held for approval
+
+Verify image provenance, VM boot and restart, private DNS and proxy readiness, IAM denials in both directions,
+two-firm isolation, cancellation, scratch limits and failover on approved infrastructure. Check provider
+permissions, staging expiry, processing locations and budgets before any model use. Existing databases require
+separate migration, restore and rollback rehearsals. Keep the pilot unchanged and invitations closed.

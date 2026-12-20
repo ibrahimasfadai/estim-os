@@ -1,16 +1,21 @@
 # Managed services for Estim
 
-**Keep the pilot running.** The [pull request check](../../.github/workflows/check.yml) builds the app image and
-tests login offline. No workflow applies this plan or changes a service. Moving a tender still needs the access,
-upload, worker and restore work in [#181](https://github.com/ibrahimasfadai/estim-os/issues/181).
+**Keep the pilot on its existing release.** This revision requires PostgreSQL. The [legacy installer](../machine.sh)
+stops before changing the machine outside its simulator rehearsal. Do not use the legacy deploy or setup workflows
+for this revision. The [pull request check](../../.github/workflows/check.yml) builds and tests the managed app,
+parts broker, gateway and consumer. It has no deployment step.
 
 Run `deploy/managed/check.sh` from the repository root with Docker and OpenSSL. It downloads pinned images
-and dependencies. The test applies the [schema](../../api/schema.sql) to disposable PostgreSQL 17 and starts two
-Linux amd64 app containers. They use the managed listener and a non-owner login inheriting `estim_app`.
-The database, apps and [identity simulator](../../tests/standin_identity.py) share only an isolated loopback network.
+and dependencies. The test loads the [schema](../../api/schema.sql) and [service grants](services.sql) into
+disposable PostgreSQL 17. The Linux amd64 images share a password-protected Unix socket and an isolated network
+with only loopback. Each role has a separate non-owner login. The apps use the managed listener.
 
 An assigned, verified account signs in on one instance and opens its tender state on the other. Logout there
-requires `X-Estim-Session`. Both instances then reject the old cookie. Terraform runs five mock plans.
+requires `X-Estim-Session`. Both instances then reject the old cookie. The check reopens an Excel export,
+loads the reader's OCR data, fonts and type contract, and probes both private listeners. The installed
+consumer handles [three synthetic jobs](job_check.py) on bounded scratch. Two exceed the limit and the
+third reaches the closed gateway. The check rejects any provider request, charge record or lingering lease.
+Terraform checks formatting, validates the configuration and runs [mock plans](infra/isolation.tftest.hcl).
 
 The existing Python test step also runs [membership tests](../../tests/test_membership.py) with local PostgreSQL
 and Chromium. It checks `initdb` and `pg_ctl` in the directory reported by `pg_config --bindir` and sets
@@ -39,8 +44,9 @@ Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run'
 
 ## Monthly planning estimate
 
-Allow **about $154 per month for both environments** before reader compute, scratch, model calls, internet transfer,
-taxes and overlap with the pilot. The table uses an illustrative workload. Prices are USD for Finland
+The original **$154 per month** estimate covers the baseline below. It excludes the new consumer VM, broker,
+proxy sidecars, DNS, additional secrets, model calls, transfer, taxes and overlap with the pilot.
+Reprice the full topology before approval. The table uses an illustrative workload. Prices are USD for Finland
 (`europe-north1`) on 20 December 2026, except Firestore in `eur3`. Use 730 hours and list prices before shared credits.
 
 | Store or service and monthly assumption | Development | Production |
@@ -56,9 +62,6 @@ taxes and overlap with the pilot. The table uses an illustrative workload. Price
 | [Email login](https://cloud.google.com/identity-platform/pricing) for 100 active users and [logging](https://cloud.google.com/stackdriver/pricing) below 50 GiB/project. | $0 | $0 |
 | **Total** | **$32.22** | **$121.53** |
 
-A future reader with 50 GiB of [balanced disk](https://cloud.google.com/compute/disks-image-pricing) for the full
-month adds $5.50 at $0.11/GiB. Size the worker separately after measuring a representative reading.
-
 ## Before live use
 
 1. Use [one state](infra/main.tf) and one deployment identity per new project. Give neither principal access to the
@@ -66,24 +69,23 @@ month adds $5.50 at $0.11/GiB. Size the worker separately after measuring a repr
    The app may read its login key and database URL. The gateway gets its own secrets, staging bucket and counters.
    The app can create and read objects under `originals/` in each provisioned firm bucket.
    Map [each firm](../../api/README.md#private-uploads) to its unique suffix. Verify that the app cannot
-   list, replace or delete objects. The reader and gateway get no originals. Backup buckets get no runtime grants.
+   list, replace or delete objects. Only the broker gets additional read access under that prefix.
+   The reader and gateway get no originals. Backup buckets get no runtime grants.
 2. Configure the [password policy](../golive.sh#L197) separately in each Identity Platform project. The provider
    does not expose that policy. Verify forced upgrades and at least eight characters at sign-in. Populate secret
    versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
-3. Provision separate `estim_app` and `estim_worker` roles before applying the schema as the migration owner.
-   Set `DATABASE_URL` to libpq conninfo for a non-owner login inheriting `estim_app`, with `dbname=estim host=/cloudsql/PROJECT:europe-north1:INSTANCE`. The
-   [Cloud Run socket](https://docs.cloud.google.com/sql/docs/postgres/connect-run) uses the built-in proxy.
-   [Connector enforcement](https://docs.cloud.google.com/sql/docs/postgres/connect-connectors) rejects direct
-   clients. Test failover, pool recovery and the production denial of every development identity.
+3. Use the [service roles and connection settings](reader.md#development-release) for a fresh database.
+   Only private IP and connector access are enabled. Test failover, pool recovery and production denial of
+   every development identity.
 4. With `K_SERVICE`, [startup](start.sh) requires
    `DATABASE_URL` and requests `0.0.0.0:$PORT` with the exact HTTPS origin.
    Verify login across live revisions, throttling, revocation and two firms with the same project name.
 5. Test the largest planned submission against the app's 60-second timeout. Confirm the job receipt
    returns before the worker rereads the parts.
    Open transfers expire after 24 hours. Cleanup of expired or cancelled objects still needs a retention decision.
-   Keep [both services](infra/services.tf) private until the access checks pass. The gateway has zero limits
+   Keep [all services](infra/services.tf) private until the access checks pass. The gateway has zero limits
    and no model grants. Before enabling it, require scoped object access, separate gateway tokens, reviewed
    Vertex permissions, processing locations and a budget. Limit the reader to its own gateway and attempt.
-6. After approval, deploy merges to development. Require a recorded passing development revision for the exact
-   commit and image digests before manual production promotion. Reconcile project counts, edits, pins and file
+6. This plan rejects production releases. A separate promotion change needs a passing development revision
+   for the exact commit and image digests. Reconcile project counts, edits, pins and file
    versions. Prove restore and rollback before removing the old machines, disks, addresses, buckets or identities.

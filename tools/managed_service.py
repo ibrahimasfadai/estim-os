@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -111,7 +112,7 @@ def consume(url, local):
     cap = float(os.getenv("MANAGED_LIMIT_USD", "0"))
     if not math.isfinite(cap) or not 0 <= cap <= 1_000_000:
         raise SystemExit("invalid managed budget")
-    from tools.managed_reader import run_reader
+    from tools.managed_reader import SCRATCH_LIMITS, run_reader
 
     with private.database(url, "estim_consumer") as db:
         for name in ("DATABASE_URL", "PARTS_TOKEN", "AI_GATEWAY_TOKEN"):
@@ -121,8 +122,16 @@ def consume(url, local):
             return IDLE
         # Only the disposable delivery exits. The supervisor cleans its scratch and the gateway owns any late bill.
         attempt = worker.Attempt(db, *row, on_lease_loss=partial(os._exit, 0))
-        worker.deliver(attempt, partial(parts.fetch, attempt), Path(tempfile.gettempdir()),
-                       partial(run_reader, limit=cap), private.Connection(channel, attempt))
+        try:
+            worker.deliver(attempt, partial(parts.fetch, attempt), Path(tempfile.gettempdir()),
+                           partial(run_reader, limit=cap), private.Connection(channel, attempt))
+        except OSError as error:
+            if error.errno not in SCRATCH_LIMITS:
+                raise
+            # Retrying the same input on identical scratch cannot help. fail_job checks the
+            # lease and gives any unresolved provider step precedence over the capacity error.
+            with suppress(psycopg.errors.InsufficientPrivilege):
+                attempt.fail({"reason": "worker-capacity"})
         return 0
 
 

@@ -468,11 +468,17 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, poo
 def review_sources(run: Path, files: dict, checked: dict) -> None:
     """A managed delivery must reproduce its final evidence as well as the calculation."""
     audit = checked["integrated"]
-    gaps = ("unmapped", "unresolved", "unsourced", "missing_quantities")
+    gaps = ("unmapped", "unsourced")
     issues = ("missing_materials", "duplicate_purchases", "undocumented_purchases", "unresolved_tallies")
     sources = preview.final_sources(run, files["bundle.json"])
-    sources["complete"] = (not checked["dropped"] and not any(audit[k] for k in gaps)
-                           and not any(audit["closing"][k] for k in issues))
+    closing = audit["closing"]
+    intact = not checked["dropped"] and not any(audit[k] for k in gaps) and not any(closing[k] for k in issues)
+    missing = audit["missing_quantities"]
+    sources["complete"] = intact and not missing and not audit["unresolved"]
+    if intact and missing:
+        checklist = {c["id"]: [n for n in c["posts"] if n in closing["unavailable"]]
+                     for c in files["bundle.json"]["checklist"] if closing["checklist"].get(c["id"]) == "saknas"}
+        sources["quantityGaps"] = {"posts": missing, "checklist": checklist}
     files["sources.json"] = sources
     checked["sources_sha256"] = hashlib.sha256(dump(sources)).hexdigest()
 

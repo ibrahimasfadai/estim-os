@@ -58,13 +58,15 @@ def _overlaps(products: list, materials: dict) -> set[str]:
     return ambiguous
 
 
-def calculate(bundle: dict, changes: dict) -> dict:
+def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset()) -> dict:
     """Managed readings give ordered quantities and percentage bases. Never scale an ambiguous purchase."""
     posts = {}
     sections: dict[str, float] = defaultdict(float)
     blocked = []
     quality = bundle["qualityReview"]
-    if quality["unresolved"] or quality["missingMaterials"]:
+    resolved = {k["id"] for k in bundle["krav"] if quality["unresolved"].get(k["id"]) == "missing"
+                and k["posts"] and filled.issuperset(k["posts"])}
+    if quality["unresolved"].keys() - resolved or quality["missingMaterials"]:
         blocked.append("Krav eller material saknar täckning i kalkylen.")
     if (quality["unresolvedTallies"] or quality["undocumentedAssumptions"] or quality["assumedPurchases"]
             or any(c["status"] != "supported" for c in quality.get("calculations", {}).values())):
@@ -80,7 +82,8 @@ def calculate(bundle: dict, changes: dict) -> dict:
             base = p.get("pctOf", {})
             q = sum(sections[s] for s in base.get("secs", [])) + sum(
                 posts[n]["h"] for n in base.get("posts", []))
-        if included and (not _complete(p, q) or p["t"] <= 0 or not p["refs"] or p["lvl"] in ("SP", "SM")):
+        pending = p["lvl"] == "SP" or (p["lvl"] == "SM" and nr not in filled)
+        if included and (not _complete(p, q) or p["t"] <= 0 or not p["refs"] or pending):
             blocked.append(f"{nr} saknar namn, enhet, säker mängd, tid eller källa.")
         h = (q or 0) * p["t"] if included and (nr in changes or p["lvl"] not in ("SP", "SM")) else 0
         sections[p["sec"]] += h
@@ -175,8 +178,19 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, files
         if event["nr"] is not None:
             edits.append(event)
         event["number"] = len(edits) + 1
-    calc = calculate(bundle, {e["nr"]: e["quantity"] for e in edits})
-    if (not sources["complete"] or not files or any(f["kind"] == "unread" for f in files)
+    changes = {e["nr"]: e["quantity"] for e in edits}
+    gaps = sources.get("quantityGaps", {})
+    missing = set(gaps.get("posts", []))
+    filled = frozenset(p["nr"] for p in bundle["posts"] if p["nr"] in missing and p["nr"] in changes
+                       and p["lvl"] == "SM" and p["q"] is None and not p.get("outside")
+                       and p["t"] > 0 and p["refs"] and _complete(p, changes[p["nr"]]))
+    if filled:
+        restored = {key for key, rows in gaps["checklist"].items() if rows and filled.issuperset(rows)}
+        checklist = [c | {"state": "med"} if c["id"] in restored else c for c in bundle["checklist"]]
+        bundle = bundle | {"checklist": checklist}
+    calc = calculate(bundle, changes, filled=filled)
+    complete = sources["complete"] or (bool(filled) and filled == missing)
+    if (not complete or not files or any(f["kind"] == "unread" for f in files)
             or bundle.get("kravNotRead") or bundle.get("unrendered")
             or any(p["status"] == "none" for d in bundle["docs"] for p in d["pages"])):
         calc["blocked"].append("Läsningen har luckor i underlaget eller i kontrollen.")

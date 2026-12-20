@@ -400,23 +400,39 @@ def test_scope_and_purchase_gaps_are_not_approvable_totals(ready, owner):
     assert calculate(bundle | {"products": []}, {})["blocked"]
 
 
-def test_a_required_material_without_a_purchase_stays_open_after_correction(owner, site, google, bucket, deliver):
+@pytest.mark.parametrize("case", ["quantity", "purchase", "checklist", "rate"])
+def test_correcting_a_missing_quantity_keeps_independent_blockers(case, owner, site, google, bucket, deliver):
     def missing(body):
         code, result = supply(body)
-        if model_step(body) == "posts-1":
-            part = result["candidates"][0]["content"]["parts"][0]
-            part["text"] = json.dumps(json.loads(part["text"]) | {"products": []})
+        step = model_step(body)
+        part = result["candidates"][0]["content"]["parts"][0]
+        value = json.loads(part["text"])
+        if step == "list-1" and case != "purchase" and value["krav"][0]["refs"][0]["d"] == "D1":
+            value["krav"][0]["cat"] = "arbete"
+        if step == "posts-1":
+            value["products"] = []
+            if case != "purchase":
+                value["posts"][0].update(q=None, lvl="SM", t=0 if case == "rate" else 2)
+        if step == "review" and case == "checklist":
+            value["checklist"][0]["state"] = "saknas"
+        part["text"] = json.dumps(value)
         return code, result
 
     _, user, job = submitted(owner, site, google)
     url = job + "/review"
     assert deliver() and deliver(read, SyntheticGateway(fake.Cloud(missing)))
     initial = status(user, url)
-    assert initial["blocked"]
+    assert initial["hours"] == (6 if case == "purchase" else 4)
+    assert initial["blocked"] and action(user, url, "approve", initial)[0] == 409
     code, _, data = action(user, url, "correct", initial, nr="1.1", quantity=4)
     changed = json.loads(data)
-    assert code == 200 and changed["blocked"] and changed["hours"] == 12
-    assert action(user, url, "approve", changed)[0] == action(user, url, "export", changed)[0] == 409
+    assert code == 200 and changed["hours"] == (4 if case == "rate" else 12)
+    if case == "quantity":
+        assert not changed["blocked"] and changed["checklist"][0]["state"] == "med"
+        assert action(user, url, "approve", changed)[0] == action(user, url, "export", changed)[0] == 200
+    else:
+        assert changed["blocked"]
+        assert action(user, url, "approve", changed)[0] == action(user, url, "export", changed)[0] == 409
 
 
 @pytest.mark.parametrize("file", ["sources.json", "b/pages/D1-2.webp"])

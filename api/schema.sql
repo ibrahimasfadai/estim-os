@@ -635,6 +635,12 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
         HAVING count(answer) <> 1 OR bool_or(answer IS NULL AND NOT retryable))
 $$;
 
+CREATE FUNCTION stop_changed_reply(run uuid) RETURNS void
+LANGUAGE sql SET search_path = pg_catalog, estim, pg_temp AS $$
+    UPDATE jobs SET failure = '{"reason":"record"}' WHERE id = run;
+    SELECT stop_job(tender, coalesce(provider_failure(run), 'reader_failed')) FROM jobs WHERE id = run
+$$;
+
 CREATE FUNCTION claim_job(can_read boolean)
 RETURNS TABLE (company uuid, run uuid, ticket uuid, target uuid, phase text, bucket text, files jsonb, hashes jsonb)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
@@ -651,6 +657,10 @@ BEGIN
             PERFORM stop_job(item.tender, 'invalid_input');
         ELSIF provider_failure(item.id) IS NOT NULL THEN
             PERFORM stop_job(item.tender, provider_failure(item.id));
+        -- Check every saved reply before a parallel sibling can reserve on a replacement ticket.
+        ELSIF EXISTS (SELECT FROM provider_steps p WHERE p.firm = item.firm AND p.job = item.id
+                      AND p.answer_sha256 IS DISTINCT FROM sha256(p.answer)) THEN
+            PERFORM stop_changed_reply(item.id);
         -- Count committed tickets under the job lock, even if a worker died before reporting.
         -- Each phase gets its initial attempt and at most two replacements across all workers.
         ELSIF (SELECT count(*) FROM job_attempts a WHERE a.firm = item.firm AND a.job = item.id
@@ -835,8 +845,11 @@ BEGIN
     IF prior.request_key IS NOT NULL THEN
         IF prior.fingerprint IS DISTINCT FROM hash OR prior.request_key <> key OR reserve
             THEN RAISE EXCEPTION 'changed step'; END IF;
-        IF prior.answer_sha256 IS DISTINCT FROM sha256(prior.answer)
-            THEN RAISE check_violation USING MESSAGE = 'changed reply'; END IF;
+        IF prior.answer_sha256 IS DISTINCT FROM sha256(prior.answer) THEN
+            -- End the ticket under the job lock. Raising here would roll the stop back.
+            PERFORM stop_changed_reply(run);
+            RETURN;
+        END IF;
         RETURN QUERY SELECT prior.request_key, prior.answer;
     ELSIF reserve THEN
         UPDATE jobs SET dispatching = true WHERE id = run AND lease_until > clock_timestamp();

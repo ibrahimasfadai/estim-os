@@ -416,14 +416,28 @@ def test_settlement_digest_checked_on_replay_and_commit(submitted, deliver, owne
         else:
             expire(owner)
 
+    def replay(tender, folder, calls):
+        corrupt()  # The replacement ticket was valid when claimed.
+        try:
+            read(tender, folder, calls)
+        finally:
+            assert status(user, url)["state"] == "stopped"
+
     assert deliver() and deliver(interrupt, gateway)
     count = len(cloud.asked)
-    if when != "publish":
+    if when == "reconciled":
         corrupt()
-        assert deliver(read, gateway)
+    bills = "SELECT step, request_key, receipt, usd FROM provider_steps ORDER BY step"
+    before = owner.execute(bills).fetchall()
+    if when == "review":
+        assert deliver(replay, gateway)
+    elif when == "reconciled":
+        assert not deliver(read, gateway)
+        assert owner.execute("SELECT count(*) FROM job_attempts WHERE phase='reading'").fetchone() == (1,)
     final, _ = snapshot(user, url)
     assert final["state"] == "stopped" and final["failure"]["reason"] == "record"
-    assert not final["draft"] and len(cloud.asked) == count
+    assert not final["draft"] and len(cloud.asked) == count == len(before)
+    assert owner.execute(bills).fetchall() == before
     assert not owner.execute("SELECT FROM reading_results").fetchall()
 
 

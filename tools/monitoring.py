@@ -94,7 +94,7 @@ def _snapshot(db: Connection, job: UUID) -> list[dict]:
             SELECT j.trace_id, j.submitted, j.sealed, j.requeued, j.first_source, j.refusal,
                 s.state, s.reason, s.expired, j.lease_until, statement_timestamp() AS observed,
                 CASE WHEN j.failure->>'reason' IN ('worker-capacity','record','gateway','provider','request',
-                     'tries','handover','cut','incomplete','too-large','unsupported')
+                     'tries','handover','cut','incomplete','too-large','unsupported','input-unavailable')
                      THEN j.failure->>'reason' END AS failure,
                 CASE WHEN split_part(j.failure->>'step','-',1)=ANY(%(stages)s)
                      THEN split_part(j.failure->>'step','-',1) END AS failed_stage,

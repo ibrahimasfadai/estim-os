@@ -128,6 +128,23 @@ def test_failed_verification_never_implies_a_read_or_a_charge(submission, cluste
     assert costs["attempts"] == {"verification-1": costs["total"]}
 
 
+@pytest.mark.parametrize("sealed", [False, True])
+def test_missing_original_is_distinct_from_bad_format_without_naming_the_file(
+        submission, owner, deliver, bucket, sealed):
+    _, _, user, upload = submission
+    url = submit(user, upload)
+    if sealed:
+        assert deliver()
+    target = upload["files"][0]
+    del bucket.objects[next(k for k in bucket.objects if target["version"] in k[1])]
+    assert deliver(lambda *_: pytest.fail("read without original"), managed())
+    assert status(user, url + "?preview=latest")["failure"]["file"] == target["path"]
+    rows = trace(owner)
+    assert rows[-2]["name"] == "failure" and metadata(rows[-2]) == "input-unavailable"
+    assert target["path"] not in str(rows) and target["version"] not in str(rows)
+    assert not monitoring.cost_breakdown(owner, UUID(url.split("/")[-1]))["stages"]
+
+
 def test_offline_snapshot_refuses_an_open_transaction(submission, owner):
     _, _, user, upload = submission
     job = UUID(submit(user, upload).split("/")[-1])

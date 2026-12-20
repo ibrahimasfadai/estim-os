@@ -130,12 +130,28 @@ Persistent failures can consume the full monthly VM cost.
 
 A [Cloud Monitoring warning](infra/wake.tf) opens an incident when the reader has run continuously
 for over an hour. It leaves active work alone. [Uptime](https://docs.cloud.google.com/monitoring/api/metrics_gcp_c#compute/instance/uptime_total)
-resets at boot and may take a few minutes to appear. By default, check the Monitoring console.
-For delivery, set `release.uptime_channel` to an existing
-`projects/<development-project-id>/notificationChannels/<numeric-id>` and verify receipt in development.
+resets at boot and may take a few minutes to appear.
+
+The [development alerts](infra/alerts.tf) check scheduled requests even while the reader is off.
+The deployer needs [`logging.notificationRules.create`](https://docs.cloud.google.com/logging/docs/alerting/log-based-alerts)
+for the Scheduler alert.
+Check the [Scheduler execution logs](https://docs.cloud.google.com/scheduler/docs/troubleshooting)
+on a wake error. A rejected request can fail before it reaches Cloud Run. Scheduler error
+notifications are limited to one every five minutes. Verify that the first scheduled POST returns
+HTTP 204 to establish the success metric. Even an empty queue returns 204. Monitoring then alerts
+if five minutes pass without a successful poll across all wake revisions. Check job progress in Estim
+separately. A successful poll alone does not prove a job advanced.
+
+The app has a separate alert for any 5xx response. [Cloud Run request counts](https://docs.cloud.google.com/monitoring/api/metrics_gcp_p_z#run/request_count)
+can take minutes to appear. Idle app traffic and a stopped reader are normal. By default, check
+the Monitoring console. For delivery, set `release.uptime_channel` to an existing
+`projects/<development-project-id>/notificationChannels/<numeric-id>` for all four policies.
+The app and wake request metrics notify on opening and closing. The Scheduler log alert only
+notifies on opening. Verify alert delivery and recovery with a synthetic job in approved development.
 
 For maintenance, pause the schedule with `release.pause_wake`, verify the queue has drained, and confirm
-the VM has stopped. Pausing checks alone leaves running jobs intact. Resume the schedule after maintenance.
+the VM has stopped. This mutes both wake alerts and leaves the uptime and app alerts active.
+Pausing checks alone leaves running jobs intact. Resume the schedule and confirm a successful check.
 
 ### Connections and authority
 

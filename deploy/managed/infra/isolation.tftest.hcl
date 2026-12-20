@@ -91,6 +91,8 @@ run "no_early_release" {
       !contains(keys(google_project_service.api), "cloudscheduler") &&
       !contains(keys(google_project_service.api), "monitoring") &&
       length(google_monitoring_alert_policy.reader_uptime) == 0 &&
+      length(google_monitoring_alert_policy.wake_failure) == 0 &&
+      length(google_monitoring_alert_policy.service_health) == 0 &&
       length(google_project_iam_member.sql) == 0 &&
       length(google_secret_manager_secret_iam_member.runtime) == 0 &&
       length(google_storage_bucket_iam_member.originals) == 0 &&
@@ -309,6 +311,46 @@ run "on_demand" {
   }
 }
 
+run "service_alerts" {
+  command = plan
+  assert {
+    condition = (
+      length(google_monitoring_alert_policy.service_health) == 2 &&
+      alltrue([for alert in concat(values(google_monitoring_alert_policy.service_health), google_monitoring_alert_policy.wake_failure) :
+        alert.project == "example-develop" && alert.enabled && length(alert.notification_channels) == 0
+      ]) &&
+      one(one(google_monitoring_alert_policy.wake_failure).conditions).condition_matched_log[0].filter == join(" AND ", [
+        "resource.type = \"cloud_scheduler_job\"", "resource.labels.project_id = \"example-develop\"",
+        "resource.labels.location = \"europe-west1\"", "resource.labels.job_id = \"estim-wake-dev\"", "severity >= ERROR"
+      ]) &&
+      one(google_monitoring_alert_policy.wake_failure).alert_strategy[0].notification_rate_limit[0].period == "300s"
+    )
+    error_message = "Catch failed deliveries for this scheduler job even before Cloud Run sees a request."
+  }
+  assert {
+    condition = alltrue([for k, alert in google_monitoring_alert_policy.service_health :
+      toset(one(alert.alert_strategy).notification_prompts) == toset(["OPENED", "CLOSED"]) &&
+      one([for t in one(alert.conditions).condition_threshold :
+        t.filter == join(" AND ", [
+          "resource.type = \"cloud_run_revision\"", "resource.labels.project_id = \"example-develop\"",
+          "resource.labels.location = \"europe-north1\"",
+          "resource.labels.service_name = \"${k == "wake" ? "estim-wake-dev" : "estim-dev"}\"",
+          "metric.type = \"run.googleapis.com/request_count\"",
+          "metric.labels.response_code_class = \"${k == "wake" ? "2xx" : "5xx"}\""
+        ]) &&
+        one(t.aggregations).alignment_period == "60s" && one(t.aggregations).per_series_aligner == "ALIGN_SUM" &&
+        one(t.aggregations).cross_series_reducer == "REDUCE_SUM" && length(coalesce(one(t.aggregations).group_by_fields, [])) == 0 &&
+        (k == "wake" ?
+          t.comparison == "COMPARISON_LT" && t.threshold_value == 1 && t.duration == "300s" &&
+          t.evaluation_missing_data == "EVALUATION_MISSING_DATA_ACTIVE" :
+          t.comparison == "COMPARISON_GT" && t.threshold_value == 0 && t.duration == "0s" && t.evaluation_missing_data == null
+        )
+      ])
+    ])
+    error_message = "Count successful polls across revisions even when the VM sleeps. Only real app 5xx responses should trigger an app alert."
+  }
+}
+
 run "reader_replaced" {
   command = plan
   variables { release = merge(var.release, { uptime_channel = "projects/example-develop/notificationChannels/789" }) }
@@ -320,6 +362,9 @@ run "reader_replaced" {
   assert {
     condition = (
       one(google_monitoring_alert_policy.reader_uptime[0].notification_channels) == var.release.uptime_channel &&
+      alltrue([for alert in concat(values(google_monitoring_alert_policy.service_health), google_monitoring_alert_policy.wake_failure) :
+        one(alert.notification_channels) == var.release.uptime_channel
+      ]) &&
       strcontains(google_monitoring_alert_policy.reader_uptime[0].conditions[0].condition_threshold[0].filter,
       "resource.labels.instance_id = \"1230002\"")
     )
@@ -339,6 +384,9 @@ run "pause_wake" {
   assert {
     condition = (
       google_cloud_scheduler_job.wake[0].paused &&
+      !one(google_monitoring_alert_policy.wake_failure).enabled &&
+      !google_monitoring_alert_policy.service_health["wake"].enabled &&
+      google_monitoring_alert_policy.service_health["app"].enabled &&
       google_compute_instance.reader[0].desired_status == null
     )
     error_message = "Pausing wake checks for maintenance must leave an active worker alone."
@@ -383,6 +431,8 @@ run "production" {
       !contains(keys(google_project_service.api), "cloudscheduler") &&
       !contains(keys(google_project_service.api), "monitoring") &&
       length(google_monitoring_alert_policy.reader_uptime) == 0 &&
+      length(google_monitoring_alert_policy.wake_failure) == 0 &&
+      length(google_monitoring_alert_policy.service_health) == 0 &&
       !contains(keys(google_service_account.runtime), "wake")
     )
     error_message = "Keep regional PostgreSQL, recovery logs, private access, login and secrets isolated in production."

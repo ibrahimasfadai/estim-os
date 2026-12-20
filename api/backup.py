@@ -192,6 +192,9 @@ OMIT = {"logins", "invitations", "attempts", "tender_creators", "worker_firms", 
 def freeze(db: Connection, *, target=False):
     require(db.info.host.startswith("/") and db.execute("SHOW listen_addresses").fetchone() == ("",),
             "use a private socket-only PostgreSQL cluster")
+    # Table locks cannot refresh a snapshot taken before a deletion was committed.
+    require(db.execute("SHOW transaction_isolation").fetchone() == ("read committed",),
+            "use read committed to avoid a stale deletion snapshot")
     db.execute("SET LOCAL search_path = pg_catalog,estim")
     db.execute("SET LOCAL row_security = off")
     # Review revisions include the database's JSON timestamp representation.

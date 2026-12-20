@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import psycopg
 import pytest
 from standin_identity import PROJECT, TOKEN
 from test_membership import firm, member
@@ -15,7 +16,7 @@ from test_private_upload import CHUNK, base, grant, intent, seal, send, start
 from test_recovery import fresh
 
 from api import backup, recovery
-from tools import recover
+from tools import originals, recover
 
 pytest_plugins = ("test_private_upload", "test_managed_service")
 
@@ -199,6 +200,29 @@ def test_exclude_entire_tender_before_reading_and_reject_wrong_firm(mirror, owne
     assert set(reads) == {key for key in stored if tender not in key[1]}
     assert not any(tender in path for path in backup.files(scratch))
     assert (legacy / "old").read_bytes() == b"untouched"
+
+
+def test_stale_snapshot_cannot_fetch_archive_or_restore_an_excluded_tender(mirror, owner, uploads, roles, cluster,
+                                                                          tmp_path):
+    run, scratch, _, reads, _ = mirror
+    run()
+    archive = tmp_path / "before"
+    saved = recovery.capture(owner, scratch, archive)
+    reads.clear()
+    output = tmp_path / "unsafe"
+    with psycopg.connect(cluster, user="postgres") as stale, fresh(cluster) as target:
+        stale.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        assert not stale.execute("SELECT FROM estim.recovery_exclusions").fetchall()
+        owner.execute("INSERT INTO recovery_exclusions(firm,tender,version) VALUES (%s,%s,%s)", uploads[0])
+        with pytest.raises(backup.RecoveryError, match="snapshot"):
+            originals.mirror(stale, PROJECT, output)
+        assert not reads and not output.exists()
+        with pytest.raises(backup.RecoveryError, match="snapshot"):
+            recovery.capture(stale, scratch, output)
+        assert not output.exists()
+        with pytest.raises(backup.RecoveryError, match="snapshot"):
+            recovery.restore(stale, target, archive, saved["digest"], output)
+        assert not output.exists() and not target.execute("SELECT FROM tenders").fetchall()
 
 
 def test_refuse_damaged_part_or_different_object_without_partial_output(mirror, uploads):

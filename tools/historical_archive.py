@@ -40,9 +40,6 @@ class Imported:
 
 
 def _imports(db: Connection, objects: Objects):
-    # A repeatable snapshot can predate an exclusion even after we acquire all the table locks.
-    require(db.execute("SHOW transaction_isolation").fetchone() == ("read committed",),
-            "use read committed to avoid a stale deletion snapshot")
     backup.freeze(db)
     recovery.bindings(db)
     project = objects.google.project

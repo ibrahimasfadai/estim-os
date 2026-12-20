@@ -331,6 +331,8 @@ CREATE TABLE jobs (
     verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
     checked_groups jsonb NOT NULL DEFAULT '{}',
     recovered boolean NOT NULL DEFAULT false,
+    -- Private from submission, including jobs that never dispatch. No runtime SELECT grant.
+    trace_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     CHECK (NOT recovered OR (state IN ('completed','stopped') AND worker IS NULL AND lease_until IS NULL
                              AND NOT dispatching AND reason IS DISTINCT FROM 'reconciliation')),
     UNIQUE (firm, id), UNIQUE (firm, tender),
@@ -965,7 +967,8 @@ CREATE VIEW operator_scope AS
 CREATE VIEW step_billing AS
     SELECT p.firm,p.job,p.usd,p.status,p.late,p.settled,p.reserved_usd,
            held, p.usd IS NULL AND NOT held AS unknown,
-           p.answer IS NULL AND NOT held AND (p.status=200 OR p.usd IS NULL) AS missing
+           p.answer IS NULL AND NOT held AND (p.status=200 OR p.usd IS NULL) AS missing,
+           p.attempt, p.step
     FROM provider_steps p JOIN jobs j ON (j.firm,j.id)=(p.firm,p.job)
     CROSS JOIN LATERAL (SELECT p.receipt IS NULL AND
         coalesce(j.lease_until>statement_timestamp(),false) AS held) current_hold;

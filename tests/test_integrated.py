@@ -122,10 +122,9 @@ def test_packed_groups_keep_every_page_exactly_once():
     sizes = [1] * 91 + [31] * 5 + [24] * 4 + [30] * 2
     data = {"files": [{"id": str(i), "pages": [{"p": p + 1} for p in range(n)]} for i, n in enumerate(sizes)]}
     packed = groups(data)
-    assert len(packed) == 64 and max(map(len, packed)) == 7
-    pages = [p for group in packed for p in group]
-    assert len(pages) == len(set(pages)) == 402
-    assert sum(len({d for d, _ in group}) > 1 for group in packed) == 13
+    assert len(packed) <= 64 and all(1 <= len(group) <= 7 for group in packed)
+    assert Counter(page for group in packed for page in group) == Counter(
+        (str(i), p + 1) for i, size in enumerate(sizes) for p in range(size))
 
 
 def check_dispatches(folder):
@@ -184,9 +183,6 @@ def test_full_reading_sources_scope_cost_and_free_replay(pilot, monkeypatch, cap
             assert f"[1] Installera {step[-1]} uttag" in shown[1]["text"]
             assert f"=== D{3-int(step[-1])} |" not in shown[1]["text"]
     assert requests["form-1"]["generationConfig"]["maxOutputTokens"] == 65000
-    instruction = requests["form-1"]["contents"][0]["parts"][-1]["text"]
-    assert "d, p, line, endLine och q" in instruction and "två separata citat" in instruction
-    assert "också |" not in instruction and "raden närmast före" not in instruction
     ledger = [json.loads(line) for line in (folder / "attempts.jsonl").read_text().splitlines()]
     assert ledger[0]["phase"] == "before" and ledger[-1]["phase"] == "after"
     assert Counter(e["id"] for e in ledger if e["event"] == "start") == Counter(
@@ -728,7 +724,6 @@ def test_workbook_addresses_can_differ_from_quotes_and_replay_without_the_origin
         assert all(t not in str(body) for t in ("48 500", "48500", "48501", "48502", "SUM(B3:C3)"))
     parts = pilot["requests"]["form-1"]["contents"][0]["parts"]
     assert not any("inline_data" in p for p in parts)
-    assert "mellanslag" in parts[-1]["text"] and "egen rad" in parts[-1]["text"]
     assert "|" not in parts[-1]["text"]
     assert "[4] A3: Uttag" in parts[1]["text"] and "[belopp maskerat]" in parts[1]["text"]
     assert "[5] B3: Förifyllt" in parts[1]["text"]

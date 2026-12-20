@@ -40,7 +40,7 @@ def meter(phase, spent, held: float = 0):
 def pair(step, key, t, status=200, u=USAGE, model=GENERATE, kind="generate", **kw):
     tags = {"step": step, "id": key, "kind": kind, "model": model}
     return [event(t, "start", **tags), event(t + 1, "end", **tags, status=status, seconds=1, **kw,
-                                             **({"usage": u} if u else {}))]
+                                             **({"usage": u} if u is not None else {}))]
 
 
 def write_lines(path, rows):
@@ -108,12 +108,6 @@ def candidate(monkeypatch, request):
     if "pilot" not in request.fixturenames:
         monkeypatch.setattr(whole, "producer_matches", lambda *args: True)
     monkeypatch.setattr(whole, "PRICES", TEST_RATES)
-    # This checkout also runs before the independent anchored checker lands.
-    if not hasattr(whole.check, "place"):
-        def place(ref, boxes):
-            page = boxes[ref["d"]][ref["p"] - 1]
-            return (ref["p"], ref["q"]) if ref["q"] == page[ref["line"] - 1][-1] else None
-        monkeypatch.setattr(whole.check, "place", place, raising=False)
 
 
 def reading(folder, n=1, labels=("Pris", "Pris", "Belopp"), cells=("A1", "A2", "B1"), rows=10,
@@ -652,22 +646,20 @@ def test_form_check_retains_ids_blank_offers_and_exact_locations(tmp_path, chang
     assert not out["checks"]["form_retained"]
 
 
-def test_legacy_first_surviving_form_ref_and_default_title_but_positional_labels_must_check(tmp_path, monkeypatch):
+@pytest.mark.parametrize("refs,valid", [([REF], True), ([dict(REF, q="Lampor 99"), REF], False)])
+def test_a_valid_column_cannot_replace_a_missing_form_label(tmp_path, refs, valid):
     run = reading(tmp_path)
     path = next((run / "calls").glob("*-form-1.json"))
     call = load(path)
     answer = json.loads(call["answer"])
     for item in answer["form"]:
-        item.update(section="   ", refs=[dict(REF, q="Lampor 99"), REF])
+        item.update(section="   ", refs=refs)
     save(path, dict(call, answer=json.dumps(answer)))
     bundle = load(run / "bundle.json")
     bundle["anbud"]["sections"][0]["title"] = "Anbudsformulär"
     save(run / "bundle.json", bundle)
     refresh(run)
-    monkeypatch.delattr(whole.check, "checked_list", raising=False)
-    assert measured(run)[0]["checks"]["form_retained"]
-    monkeypatch.setattr(whole.check, "checked_list", object(), raising=False)
-    assert not measured(run)[0]["checks"]["form_retained"]
+    assert measured(run)[0]["checks"]["form_retained"] is valid
 
 
 @pytest.mark.parametrize("value", ["C7", "2!c7", "02!C7", "2!C07", "2!C0", "0!B5", "2!C7!C7", "2!7C"])
@@ -767,32 +759,23 @@ def test_drawing_trace_counts_stated_quantities_and_decodes_only_numbered_reques
     assert trace("Äldre läsning") == {"work": [], "count": [1], "partial": [1], "rejected": [2], "other": []}
 
 
-def test_a_form_quote_must_be_visible_in_masked_lines_and_matches_the_restored_inventory(monkeypatch):
+def test_a_form_quote_must_be_visible_in_masked_lines_and_matches_the_restored_inventory():
     restored = dict(REF, q="Post 48500 kr")
     quoted = dict(REF, q="Post [belopp maskerat] kr")
     boxes = {"D1": [[[0, 0, 1, 1, ""], [0, 0, 1, 1, restored["q"]]]]}
 
-    def anchor(ref, pages, *, keep_mask, redact, views=None):
-        assert redact
-        if ref == quoted:
-            return 1, quoted["q"] if keep_mask else pages[0][1][-1]
-        return None
-
-    monkeypatch.setattr(whole.check, "anchored", anchor, raising=False)
-    monkeypatch.setattr(whole.check, "WORKBOOK_AMOUNT", object(), raising=False)
     assert whole.checked_ref(quoted, boxes, redacted={"D1"}) == restored
     assert whole.checked_ref(quoted, boxes, redacted={"D1"}, keep_mask=True) == quoted
     assert whole.checked_ref(restored, boxes, redacted={"D1"}) is None
 
 
-@pytest.mark.parametrize("kind,model,prompt,cached,output,thoughts,charge,uncached", [
-    ("decisions", DECIDE, 1000, 0, 0, 0, 0.00011, 0.00011),
-    ("embed", EMBED, 1000, 0, 0, 0, 0.0002, 0.0002),
-    ("generate", GENERATE, 1000, 500, 20, 10, 0.00103125, 0.001815),
+@pytest.mark.parametrize("kind,model,charge,uncached", [
+    ("decisions", DECIDE, 0.00011, 0.00011),
+    ("embed", EMBED, 0.0002, 0.0002),
+    ("generate", GENERATE, 0.00103125, 0.001815),
 ])
-def test_invalid_receipt_counts_once_including_cached_input_on_stopped_reading(
-        kind, model, prompt, cached, output, thoughts, charge, uncached):
-    u = {"prompt": prompt, "cached": cached, "output": output, "thoughts": thoughts}
+def test_invalid_receipt_counts_once_on_stopped_reading(kind, model, charge, uncached):
+    u = USAGE if kind == "generate" else {"prompt": 1000, "cached": 0, "output": 0, "thoughts": 0}
     rows = [meter("before", 1), *pair("frame", "bad", 10, 502, u, model, kind, gateway="invalid"),
             meter("after", 1 + charge)]
     out = {"gaps": [], "checks": {"finished": False}, "records": {"incomplete": 1}}

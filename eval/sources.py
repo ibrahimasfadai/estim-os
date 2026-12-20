@@ -7,7 +7,7 @@ from datetime import datetime
 from importlib import import_module
 
 from eval.scorecard import strict_json
-from pipeline import check, workbook
+from pipeline import check, operations, workbook
 from pipeline.check import PRICED
 from pipeline.intake import whole_cells
 
@@ -74,16 +74,10 @@ def checked_ref(ref, boxes, pages=None, *, redacted=(), keep_mask=False, views=N
     if (type(p) is not int or type(first) is not int or type(last) is not int or not 1 <= p <= len(boxes.get(d, []))
             or not 1 <= first <= last <= len(boxes[d][p - 1]) or (pages is not None and (d, p) not in pages)):
         return None
-    place = getattr(check, "place", None)
-    if not place:
-        return None
-    # Workbook answers saw masked lines. A guessed bare amount cannot match them. Both the final
-    # source inventory and the field itself contain the occurrence restored at the final check.
-    anchored = getattr(check, "anchored", None)
-    if d in redacted and anchored and hasattr(check, "WORKBOOK_AMOUNT"):
-        located = anchored(ref, boxes[d], keep_mask=keep_mask, redact=True, views=views)
+    if d in redacted:
+        located = check.anchored(ref, boxes[d], keep_mask=keep_mask, redact=True, views=views)
     else:
-        located = place(ref, boxes)
+        located = check.place(ref, boxes)
     if located and located[0] == p:
         return {"d": d, "p": p, "line": first, "endLine": last, "q": located[1]}
     return None
@@ -177,8 +171,6 @@ def missing_slots(kind, value, boxes):
 
 
 def sources(run, answers, bundle, report, out, boxes=None, incomplete=(), proof=None):
-    if not hasattr(check, "place"):
-        out["gaps"].append("anchored source checker unavailable")
     if boxes is None:
         boxes = line_boxes(run, bundle)
     # Count missing slots before filtering. A row left empty by a rejected quote is counted once.
@@ -321,11 +313,6 @@ def origins(bundle, answers, report, boxes, out, redacted, *, fast=False, extras
     """Rebuild the row, including its exact checked sources, from its original answer and position."""
     audit = report["integrated"]
     raw, rejected = {}, Counter()
-    try:
-        # New readers mask amounts in requirement text before assigning row IDs.
-        mask = getattr(import_module("pipeline.operations"), "masked", None)
-    except ImportError:
-        mask = None
     for step, a in answers.items():
         if stage(step) != "list":
             continue
@@ -341,7 +328,7 @@ def origins(bundle, answers, report, boxes, out, redacted, *, fast=False, extras
                     refs.append(src)
                 else:
                     rejected[step, json.dumps(ref, sort_keys=True)] += 1
-            raw[step, i] = (mask(row["text"]) if mask else row["text"], row["cat"], refs)
+            raw[step, i] = (operations.masked(row["text"]), row["cat"], refs)
     dropped = Counter((r["item"], json.dumps(r["ref"], sort_keys=True)) for r in report["dropped"]
                       if r["kind"] == "krav")
     index = {k: (v["step"], v["position"]) for k, v in audit["origins"].items()}
@@ -443,7 +430,7 @@ def fields(bundle, report, answers, out, boxes, intake, calls, *, quality=False,
             origins = whole_cells(files[d], boxes[d]) if any("cell" not in f for f in raw) else []
             retained, questions = workbook.split_fields(layouts[0], candidates_in_order, d, visible, origins)
             if quality and "prior_form" in calls[step] and not questions:
-                previous = import_module("pipeline.operations").prior_form(calls[step], incomplete)
+                previous = operations.prior_form(calls[step], incomplete)
                 if "noForm" not in previous:
                     # Check the retry's row quote against the masked view before testing agreement.
                     checked_rows = [{**f, "refs": [checked_ref(r, boxes, redacted={d}, keep_mask=True, views=views)
@@ -464,9 +451,7 @@ def fields(bundle, report, answers, out, boxes, intake, calls, *, quality=False,
         for field in retained:
             redacted = {d} if sheet else set()
             refs = [checked_ref(r, boxes, redacted=redacted, views=views) for r in field["refs"]]
-            # With positional row/column evidence a column must never replace a missing label.
-            if sheet or hasattr(check, "checked_list"):
-                valid &= bool(refs) and all(bool(r) and r["d"] == d for r in refs)
+            valid &= all(r is not None and r["d"] == d for r in refs)
             kept = [r for r in refs if r]
             answer = field.get("answer") or {}
             items.append({**field, "refs": kept, "answer": {**answer, "refs": [

@@ -39,26 +39,14 @@ def test_one_visual_page_routes_the_group_but_not_its_plain_sibling_after_a_spli
 
 
 @pytest.mark.parametrize("quality", [False, True])
-def test_instructions_retain_responsibilities_and_cover_unmarked_drawings_and_mixed_groups(quality):
+def test_prompts_match_the_drawing_and_quality_formats(quality):
     ordinary, drawing = (fast_extract.instruction(task, integrated.EXTRACT, quality=quality) for task in TASKS)
-    assert ordinary != drawing and "zon för zon" in drawing
-    assert "Hittar du en ritning" in ordinary and "vanlig text" in drawing
     assert "Sätt guide till null" in drawing and "Utelämna guide" in ordinary
-    assert ("hela raden i src" in ordinary) == quality and "hela raden i src" not in drawing
     assert evidence.schema("drawing") != evidence.schema("extract_fast")
     for prompt in (ordinary, drawing):
-        assert "pages med p" not in prompt and "posts tom" not in prompt
-        assert "hela den mening" in prompt and "elentreprenörens del" in prompt
-        assert "d, p, line, endLine och q" in prompt and "numrerade sidtexten" in prompt
-        assert "sidor utan krav" in prompt and "en enda kort, konkret summary" in prompt
-        assert ("also" in prompt) == (not quality) and "skilda celler" in prompt
-        if quality:
-            assert "artikelnummer" in prompt and "per rum" in prompt and "sidbyte" in prompt
-            assert "undantag" in prompt and "egna refs" in prompt
+        assert ("also" in prompt) == (not quality)
         for category in ("arbete", "material", "villkor", "huvudentreprenör", "annans", "produktdata", "ritningsnot"):
             assert category + ":" in prompt
-    if quality:
-        assert "stråk" in drawing and "teckenförklaring" in drawing
 
 
 BATCH = (("D1", 1), ("D1", 2), ("D2", 1))

@@ -9,15 +9,14 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+import test_integrated as writer
 from test_rerun import pdf, pdfium
 from test_whole import DECIDE, EMBED, GENERATE, TEST_RATES, load, read_lines, refresh, save, whole, write_lines
 
-# Evaluation also runs on the legacy branch before the integrated writer and its fixtures are present.
-writer = pytest.importorskip("test_integrated")
+from ai_gateway import serve as gateway
+from pipeline import fast_extract, operations
+
 pilot = writer.pilot
-closing = pytest.importorskip("pipeline.closing")
-operations = pytest.importorskip("pipeline.operations")
-gateway = pytest.importorskip("ai_gateway.serve")
 
 
 def settle_meter(ledger):
@@ -175,7 +174,6 @@ def fast_run(pilot, monkeypatch, request):
 
 def fast_upload(pilot, monkeypatch, case):
     """Split an invented mixed group into two schemas. The second page has two claims sharing one quote."""
-    extract = pytest.importorskip("pipeline.fast_extract")
     pilot["args"].append("--fast")
     pilot["balance"] = {"spent_usd": 5.5001464975, "held_usd": 0, "limit_usd": 15.50}
     landscape = Path(pilot["args"][0]) / "Hus 2.pdf"
@@ -227,7 +225,7 @@ def fast_upload(pilot, monkeypatch, case):
             quality_reply(step, reply, case, cover)
         if step.startswith("list-"):
             task = "drawing" if landscape.exists() and step != "list-1-a" else "extract_fast"
-            reply = extract.compact(task, reply, quality=quality)
+            reply = fast_extract.compact(task, reply, quality=quality)
         finish = "MAX_TOKENS" if step == "list-1" else "STOP"
         body = {"candidates": [{"content": {"parts": [{"text": json.dumps(reply)}]}, "finishReason": finish}],
                 "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 2}}
@@ -1032,7 +1030,6 @@ def test_legacy_rejected_checkboxes_remain_a_rejected_attempt_on_replay(pilot, c
     assert out["form"]["fields"] == 100 and not out["form"]["questions"]
 
 
-@pytest.mark.skipif(not hasattr(whole.check, "workbook_boxes"), reason="requires the revised workbook reader")
 def test_masked_workbook_text_and_checked_original_source_survive_replay(pilot, workbook_form, monkeypatch):
     original = pilot["reply"]
 
@@ -1160,7 +1157,7 @@ def test_drawing_quantity_sources_and_discrepancies_are_generated_only_by_the_ch
     path = folder / "bundle.json"
     bundle = load(path)
     assert bundle["posts"][0]["qtyRefs"] == [ref]
-    needs_basis = quantity != 2 and not basis and hasattr(closing, "review_assumptions")
+    needs_basis = quantity != 2 and not basis
     assert len(bundle["flags"]) == int(quantity != 2) + int(needs_basis)
     out = measure(folder)
     assert not out["gaps"] and out["checks"]["producer_replay"] and out["checks"]["verified_sources"]
@@ -1202,7 +1199,6 @@ def test_general_assumption_without_a_source_is_distinct_from_a_missing_citation
     assert result["checks"]["assumptions_documented"] is documented and whole.fresh_trial(folder) is documented
 
 
-@pytest.mark.skipif(not hasattr(closing, "review_assumptions"), reason="requires final support review")
 @pytest.mark.parametrize("level", ["A", "B"])
 def test_missing_basis_before_or_after_the_final_support_check_counts_once(pilot, monkeypatch, level):
     def answer(step, request):
@@ -1293,10 +1289,6 @@ def test_all_rejected_forwarded_citations_count_once_and_cannot_disappear_on_ret
     assert pilot["sent"].count("review") == 2 and out["checks"]["checklist_delivered"]
     assert out["checks"]["producer_replay"] and out["checks"]["attempt_links"]
     assert not out["checks"]["sources_within_1_in_200"]
-    if not hasattr(operations.evidence, "ChangedCitation"):
-        assert out["checks"]["failed_source_inventory"] is None and not whole.fresh_trial(folder)
-        assert out["sources"]["failed"] is None and out["sources"]["total"] is None
-        return
     assert not out["gaps"] and out["checks"]["failed_source_inventory"]
     assert out["sources"]["failed_answers"] == {"attempts": 1, "dropped": changed, "missing": 0}
     assert (out["sources"]["failed"], out["sources"]["total"]) == (changed, 14 + changed)
@@ -1425,6 +1417,7 @@ def test_a_dependent_call_cannot_use_an_unfinished_frame(pilot, monkeypatch, ste
 ])
 def test_receipt_repricing_matches_dated_gateway_cost(model, day, expected):
     rate = gateway.price(whole.PRICES, model, day)
+    assert rate is not None
     _, paid = gateway.cost(rate, dict(promptTokenCount=100000, cachedContentTokenCount=10000,
                                       candidatesTokenCount=900, thoughtsTokenCount=100))
     start = dict(at=day + "T12:00:00+00:00", model=model)

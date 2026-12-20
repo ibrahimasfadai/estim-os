@@ -348,7 +348,7 @@ def test_a_pile_holds_whole_documents_of_at_most_pages_pages_and_every_page_once
     pages = [(d, p) for d, n in sizes.items() for p in range(1, n + 1)]
     piled = read.piles(pages)
     assert [p for pile in piled for p in pile] == pages
-    assert all(len(pile) <= read.PAGES == 50 for pile in piled)
+    assert all(len(pile) <= 50 for pile in piled)
     assert [[(d, min(ps), max(ps)) for d in dict.fromkeys(e for e, _ in pile)
              for ps in [[p for e, p in pile if e == d]]] for pile in piled] == [
         [("D1", 1, 50)], [("D2", 1, 1), ("D3", 1, 49)], [("D4", 1, 50)], [("D4", 51, 51)], [("D5", 1, 50)],
@@ -1251,8 +1251,6 @@ def test_each_document_is_cut_into_near_equal_runs_of_at_most_seven_pages_and_ev
     """Each request of the list carries pages of one document, at most LIST_PAGES of them, each document cut in as few
     near-equal runs as that allows, in intake's order. Every page is in exactly one request, a page shown as a copy of
     another too, and a file with no page is in none."""
-    assert read.LIST_PAGES == 7
-
     def doc(d, n, copy=False):
         copied = {"duplicate_of": "D1 p1"} if copy else {}
         return {"id": d, "name": f"{d}.pdf", "kind": "pdf",

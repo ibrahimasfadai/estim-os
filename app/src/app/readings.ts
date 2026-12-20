@@ -49,7 +49,7 @@ export async function loadProjects(): Promise<void> {
 }
 
 /** The project list from the API: finished projects to the store's `added`, the others here. */
-export async function refreshProjects(): Promise<void> {
+export async function refreshProjects() {
   const order = ++request
   const firms = useMe.getState().me?.firms ?? []
   const ps = (await listProjects()).map((p) => {
@@ -72,6 +72,7 @@ export async function refreshProjects(): Promise<void> {
     editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
   })
+  return ps
 }
 
 /** A retry appends another start to the log, even when both starts fell in the same second. */

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useMe, type Draft } from '../app/me'
 import { Link, NavLink } from 'react-router'
 import { ArrowLeft, Check, Download, Pencil, RefreshCw } from 'lucide-react'
 import type { CheckItem, Flag, Krav, Post, Product, Ref } from '../types/bundle'
@@ -18,7 +19,6 @@ type Review = {
   posts: (Post & { h: number; included: boolean; corrected: boolean; whole: boolean; original: number | null })[]
   products: Product[]; sources: Source[]; krav: Krav[]; flags: Flag[]; checklist: CheckItem[]
 }
-type Draft = { nr: string; value: string; revision: string }
 const number = new Intl.NumberFormat('sv-SE', { maximumSignificantDigits: 15 })
 const show = (n: number | null) => n === null ? 'Okänd' : number.format(n)
 const key = (r: Ref) => JSON.stringify([r.d, r.p, r.line, r.endLine, r.q])
@@ -29,7 +29,14 @@ const tabs = [...projectTabs(null).filter(t => ['moment', 'inkop', 'krav', 'unde
 export default function ManagedReview({ entry, tab }: { entry: Unfinished; tab: string }) {
   const url = runPath(entry.id, entry.run_id) + '/review'
   const [review, setReview] = useState<Review>()
-  const [draft, setDraft] = useState<Draft>()
+  const [draft, setDraft] = useState<Draft | undefined>(() => {
+    const saved = useMe.getState().draft
+    return saved?.slug === entry.id && saved.run === entry.run_id ? saved : undefined
+  })
+  useLayoutEffect(() => {
+    useMe.setState({ draft })
+    return () => useMe.setState({ draft: undefined })
+  }, [draft])
   const [error, setError] = useState('')
   const [state, setState] = useState<'checking' | 'ready' | 'sending' | 'unverified'>('checking')
   const reading = useRef<AbortController | null>(null)
@@ -183,7 +190,7 @@ export default function ManagedReview({ entry, tab }: { entry: Unfinished; tab: 
             <div className="lbl">{p.corrected ? `Ändrad från ${show(p.original)} ${p.unit}` : origin(p.lvl, p.q)?.label}</div>
           </div>
           {canEdit && p.included && p.unit !== '%' && !draft && <button className="btn" disabled={!verified}
-            onClick={() => { setError(''); setDraft({ nr: p.nr, value: String(p.q ?? '').replace('.', ','), revision: review.revision }) }}>
+            onClick={() => { setError(''); setDraft({ slug: entry.id, run: entry.run_id, nr: p.nr, value: String(p.q ?? '').replace('.', ','), revision: review.revision }) }}>
             <Pencil size={14} />Ändra mängd</button>}
         </div>
         {draft?.nr === p.nr && <form onSubmit={e => { e.preventDefault(); void submit('correct') }}>

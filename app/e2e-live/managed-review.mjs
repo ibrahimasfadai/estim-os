@@ -15,11 +15,14 @@ async function login(account, viewport, existing) {
   const page = await context.newPage()
   page.on('pageerror', e => issues.push(e.message))
   await page.goto('/logga-in')
+  await signIn(page, account)
+  return page
+}
+async function signIn(page, account) {
   await page.getByLabel('E-post', { exact: true }).fill(account + '@example.test')
   await page.getByLabel('Lösenord', { exact: true }).fill(accounts[account])
   await page.getByRole('button', { name: 'Logga in' }).click()
   await expect(page.getByRole('button', { name: 'Logga ut' })).toBeVisible()
-  return page
 }
 
 const review = p => p.getByTestId('managed-review')
@@ -68,6 +71,13 @@ try {
     await quantity.fill('1,5')
     expect(await quantity.evaluate(input => input.checkValidity())).toBe(false)
     await first(editor).getByLabel('Ny mängd').fill(String(count))
+    if (count === 4) {
+      await editor.context().clearCookies()
+      await editor.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(review(editor)).toHaveCount(0)
+      await signIn(editor, 'editor')
+      await expect(quantity).toHaveValue(String(count))
+    }
     await inspect(editor, width + '-edit')
     await button(first(editor), 'Spara').click()
     const total = (count * 2 + 4) + ' h'

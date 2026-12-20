@@ -4,7 +4,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
 import { API } from '../projects'
-import { backTo, sessionChanged } from '../app/me'
+import { backTo, sessionChanged, type Me } from '../app/me'
 
 const MIN = 8 // api/identity.py MIN_PASSWORD, which the server finds Google requires; tests/test_login.py fails when they differ
 
@@ -53,7 +53,7 @@ const ASKED: Record<number, string> = {
 const quiet = { margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }
 const link = { ...quiet, padding: 0, border: 0, background: 'none', textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' } as const
 
-export default function LogIn() {
+export default function LogIn({ resume }: { resume?: (me: Me) => Promise<void> }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [invitation, setInvitation] = useState('')
@@ -82,7 +82,15 @@ export default function LogIn() {
     setBusy(true)
     const response = await send('/api/login', { email, password, invitation: fromLink || invitation.trim() || undefined })
     if (response?.ok) {
-      if ((await response.json()).session) sessionChanged()
+      const me = await response.json() as Me
+      if (me.session) sessionChanged()
+      if (resume) {
+        try { await resume(me) } catch {
+          setBusy(false)
+          setError('Det gick inte att kontrollera din behörighet. Logga in igen.')
+        }
+        return
+      }
       return location.replace(backTo(location.search))
     }
     setBusy(false)
@@ -110,7 +118,7 @@ export default function LogIn() {
     </Frame>
   )
   return (
-    <Frame title="Logga in" onSubmit={submit}>
+    <Frame title="Logga in" onSubmit={submit} lead={resume ? 'Logga in med samma konto för att fortsätta med osparade ändringar. De försvinner om du stänger fliken eller byter konto.' : undefined}>
       {mail}
       <Field id="password" label="Lösenord" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       <Problem text={error} />

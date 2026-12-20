@@ -2,16 +2,17 @@
 import { useEffect, useState } from 'react'
 import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
 import type { Guides, LabelIndex, Overlaps } from '../lib/marks'
-import { API, api, asset } from '../projects'
+import { API, api, asset, sessionMap } from '../projects'
 
-const cache = new Map<string, Promise<unknown>>()
-const done = new Map<string, unknown>()
+const cache = sessionMap<string, Promise<unknown>>()
+const done = sessionMap<string, unknown>()
 
 /** The file at url, missing when the server has no such file (404), or null when the fetch fails. */
 export function getJson<T>(url: string, missing: T | null = null): Promise<T | null> {
   if (!cache.has(url)) {
-    cache.set(url, api(url).then((r) => (r.ok ? r.json() : r.status === 404 ? missing : null)).catch(() => null)
-      .then((v) => { done.set(url, v); return v }))
+    const pending = api(url).then((r) => (r.ok ? r.json() : r.status === 404 ? missing : null)).catch(() => null)
+      .then((v) => { if (cache.get(url) === pending) done.set(url, v); return v })
+    cache.set(url, pending)
   }
   return cache.get(url) as Promise<T | null>
 }

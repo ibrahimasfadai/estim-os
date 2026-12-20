@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import OpenSeadragon from 'openseadragon'
 import { Check, ListTree, Maximize, Minus, Plus } from 'lucide-react'
 import type { Doc, ProjectId, Rect, SymFile } from '../types/bundle'
-import { asset } from '../projects'
+import { asset, sessionMap } from '../projects'
 import { useProject } from '../project/context'
 import { useStore } from '../state/store'
 import { fmtH, fmtNum, fmtT } from '../lib/format'
@@ -24,7 +24,7 @@ interface Props {
 }
 
 type Box = { x: number; y: number; w: number; h: number; code: string; ci: number; sp: boolean }
-const saved = new Map<string, { focusKey: string; b: OpenSeadragon.Rect }>()
+const saved = sessionMap<string, { focusKey: string; b: OpenSeadragon.Rect }>()
 
 export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props) {
   const { m, sym, b, st, select, calc, openRef } = useProject()

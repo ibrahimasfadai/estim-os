@@ -5,24 +5,21 @@ import { flush, useSync } from '../state/sync'
 
 export interface Firm { id: string; name: string; role: 'admin' | 'member' }
 export interface Me { email: string; id?: string; session?: string; firms?: Firm[] }
-export const useMe = create<{ me: Me | null }>(() => ({ me: null }))
+export interface Draft { slug: string; run: string; nr: string; value: string; revision: string }
+export const useMe = create<{ me: Me | null; draft?: Draft }>(() => ({ me: null }))
 
 export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email
 
+let channel: BroadcastChannel | undefined
 export function sessionChanged() {
-  const channel = new BroadcastChannel('estim:session')
-  channel.postMessage('changed')
-  channel.close()
+  (channel ??= new BroadcastChannel('estim:session')).postMessage('changed')
 }
 
-/** Discard the whole document, including the viewer's memory caches, on a login change.
- * An idle tab also checks the server for revocations. */
-function watchSession(id: string) {
-  bindSession(id)
+function watchSession() {
   useSync.persist?.clearStorage()
-  const channel = new BroadcastChannel('estim:session')
+  channel = new BroadcastChannel('estim:session')
   channel.onmessage = () => leave('/logga-in')
-  const check = () => void api(`${API}/api/me`).catch(() => {})
+  const check = () => { if (useMe.getState().me) void api(`${API}/api/me`).catch(() => {}) }
   addEventListener('focus', check)
   setInterval(check, 15_000)
   addEventListener('beforeunload', (event) => {
@@ -31,13 +28,15 @@ function watchSession(id: string) {
 }
 
 /** Ask the server who is logged in; the status it answered, 0 when it could not be reached. */
-export async function loadMe(): Promise<number> {
+export async function loadMe(onExpiry: () => void): Promise<number> {
   const r = await api(`${API}/api/me`).catch(() => null)
   if (r?.ok) {
     const me = await r.json() as Me
     useMe.setState({ me })
-    if (me.session) watchSession(me.session)
-    else await useSync.persist?.rehydrate()
+    if (me.session) {
+      bindSession(me.session, onExpiry)
+      if (!channel) watchSession()
+    } else await useSync.persist?.rehydrate()
   }
   return r?.status ?? 0
 }
@@ -46,7 +45,7 @@ export async function loadMe(): Promise<number> {
  * this browser holds of projects. False, and the person stays, when the server did not end the session. */
 export async function logOut(): Promise<boolean> {
   await flush()
-  if (privateSession() && useSync.getState().outbox.length && !confirm('Ändringarna är inte sparade. Vill du logga ut och förlora dem?')) return true
+  if (privateSession() && (useSync.getState().outbox.length || useMe.getState().draft) && !confirm('Ändringarna är inte sparade. Vill du logga ut och förlora dem?')) return true
   const status = await api(`${API}/api/logout`, { method: 'POST' }).then((r) => r.status, () => 0)
   if (status !== 204 && status !== 401) return false
   if (privateSession()) {

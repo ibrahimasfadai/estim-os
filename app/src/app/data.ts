@@ -2,12 +2,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ProjectBundle, ProjectId, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import { api, asset, isProjectId, loadBundle, loadManifest } from '../projects'
+import { api, asset, isProjectId, loadBundle, loadManifest, sessionMap } from '../projects'
 import { computeCalc } from '../lib/calc'
 import { emptyProj, type ProjState } from '../state/store'
 import { useReadings } from './readings'
 
-const done = new Map<ProjectId, ProjectBundle>()
+const done = sessionMap<ProjectId, ProjectBundle>()
 
 /** A bundle can arrive before the list supplies its upload name. Cache only the original bundle.
  * Derive the display name again when the list arrives, including for the deletion confirmation. */
@@ -30,7 +30,7 @@ export function useBundle(id: string | null | undefined): ProjectBundle | null {
     const hit = done.get(pid)
     if (hit) { setB(hit); return }
     setB(null)
-    loadBundle(pid).then((x) => { done.set(pid, x); if (live) setB(x) }).catch(() => {})
+    loadBundle(pid).then((x) => { if (live) { done.set(pid, x); setB(x) } }).catch(() => {})
     return () => { live = false }
   }, [pid])
   return useNamedBundle(b)
@@ -43,7 +43,7 @@ export function useBundles(ids: ProjectId[]): Partial<Record<ProjectId, ProjectB
     let live = true
     for (const id of ids) {
       if (done.has(id)) { setM((s) => (s[id] ? s : { ...s, [id]: done.get(id)! })); continue }
-      loadBundle(id).then((x) => { done.set(id, x); if (live) setM((s) => ({ ...s, [id]: x })) }).catch(() => {})
+      loadBundle(id).then((x) => { if (live) { done.set(id, x); setM((s) => ({ ...s, [id]: x })) } }).catch(() => {})
     }
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -53,7 +53,7 @@ export function useBundles(ids: ProjectId[]): Partial<Record<ProjectId, ProjectB
 }
 
 /** Symbol counts per doc, same as the ProjectProvider computes, so list hours equal Översikt. */
-const symCache = new Map<ProjectId, Promise<Record<string, Record<string, number>>>>()
+const symCache = sessionMap<ProjectId, Promise<Record<string, Record<string, number>>>>()
 export function loadSymCounts(id: ProjectId) {
   if (!symCache.has(id)) {
     symCache.set(id, loadManifest(id).then(async (m) => {

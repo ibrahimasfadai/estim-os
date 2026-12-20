@@ -17,9 +17,18 @@ const B = API ?? ''
 export const SIGNED_OUT = ['/logga-in']
 
 // The session id identifies the tab's login. Only the HttpOnly cookie authenticates it.
-let session: string | undefined
+const caches: Map<unknown, unknown>[] = []
+export function sessionMap<K, V>() {
+  const map = new Map<K, V>()
+  caches.push(map)
+  return map
+}
+
+let session: { id: string; expired: () => void; controller: AbortController } | undefined
 export const privateSession = () => session !== undefined
-export function bindSession(id: string) { session = id }
+export function bindSession(id: string, expired: () => void) {
+  if (id !== session?.id) session = { id, expired, controller: new AbortController() }
+}
 
 export function leave(to: string) {
   document.title = 'estim'
@@ -30,15 +39,26 @@ export function leave(to: string) {
 /** A 401 from the backend takes the person to log in, and back to this page after. */
 function signIn(status: number) {
   if (status === 401 && !SIGNED_OUT.includes(location.pathname)) {
-    if (session) return leave('/logga-in')
+    if (session) {
+      session.controller.abort()
+      session.expired()
+      for (const cache of caches) cache.clear()
+      return
+    }
     location.assign(`/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
   }
 }
 /** fetch for the backend. */
 export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' = '/projekt'): Promise<Response> {
   const headers = new Headers(init?.headers)
-  if (session) headers.set('X-Estim-Session', session)
-  const r = await fetch(url, { ...init, headers })
+  const tab = session
+  let signal = init?.signal
+  if (tab) {
+    headers.set('X-Estim-Session', tab.id)
+    signal = signal ? AbortSignal.any([signal, tab.controller.signal]) : tab.controller.signal
+  }
+  const r = await fetch(url, { ...init, headers, signal })
+  if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
   if (session && r.status === 403) leave(denied)
   signIn(r.status)
   return r
@@ -167,7 +187,7 @@ export const runAction = (slug: string, run: string, act: 'cancel' | 'retry', at
 export const deleteProject = (slug: string): Promise<number> =>
   api(`${API}/api/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' }).then((r) => r.status, () => 0)
 
-const runs = new Map<ProjectId, string>()
+const runs = sessionMap<ProjectId, string>()
 /** The run a backend bundle came from (X-Run-Id). Every change names it. */
 export const runOf = (id: ProjectId) => runs.get(id)
 
@@ -182,7 +202,7 @@ function cached<T>(cache: Map<ProjectId, Promise<T>>, id: ProjectId, load: () =>
   if (!cache.has(id)) cache.set(id, load().catch((e) => { cache.delete(id); throw e }))
   return cache.get(id)!
 }
-const cache = new Map<ProjectId, Promise<ProjectBundle>>()
+const cache = sessionMap<ProjectId, Promise<ProjectBundle>>()
 /** The header, sidebar and open project share this request. Retry a lost result once for all three. */
 async function backendBundle(id: ProjectId): Promise<ProjectBundle> {
   const read = () => getJson<ProjectBundle>(`${API}/api/projects/${encodeURIComponent(id)}`, (r) => runs.set(id, r.headers.get('X-Run-Id') ?? ''), statusTimeout())
@@ -196,7 +216,7 @@ export function loadBundle(id: ProjectId): Promise<ProjectBundle> {
     ? () => backendBundle(id)
     : () => loaders[id]().then((m) => m.default))
 }
-const mcache = new Map<ProjectId, Promise<Manifest>>()
+const mcache = sessionMap<ProjectId, Promise<Manifest>>()
 export function loadManifest(id: ProjectId): Promise<Manifest> {
   return cached(mcache, id, () => getJson(`${B}/b/${id}/manifest.json`))
 }

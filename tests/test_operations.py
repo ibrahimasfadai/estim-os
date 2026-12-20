@@ -379,19 +379,22 @@ def test_calls_and_costs_stay_with_their_original_ticket(submission, cluster, de
     assert deliver() and claim(cluster)
     owner.execute("""
         INSERT INTO provider_steps
-            (firm,job,attempt,step,request_key,fingerprint,model,dispatched,receipt,status,usd,answer,settled)
+            (firm,job,attempt,step,request_key,fingerprint,model,dispatched,
+             receipt,status,usd,answer,answer_sha256,settled)
         SELECT firm,id,attempt,'posts-' || n || ':0:1',gen_random_uuid(),'x','gemini-4-hydrogen',now(),
-               'PRIVATE',200,0.0000000009,'x',clock_timestamp()
+               'PRIVATE',200,0.0000000009,'x',sha256('x'),clock_timestamp()
         FROM jobs CROSS JOIN generate_series(1,1001) n
     """)
     expire(owner)
     assert claim(cluster)
     owner.execute("""
         INSERT INTO provider_steps
-            (firm,job,attempt,step,request_key,fingerprint,model,dispatched,receipt,status,usd,settled,late,answer)
+            (firm,job,attempt,step,request_key,fingerprint,model,dispatched,
+             receipt,status,usd,settled,late,answer,answer_sha256)
         SELECT firm,id,attempt,label,gen_random_uuid(),'x','gemini-4-hydrogen',now(),'PRIVATE',
-               code,0.25,clock_timestamp(),late,CASE WHEN code=200 THEN 'x'::bytea END
-        FROM jobs CROSS JOIN (VALUES ('frame:1:1',200,false),('frame:1:2',422,true)) c(label,code,late)
+               code,0.25,clock_timestamp(),late,answer,sha256(answer)
+        FROM jobs CROSS JOIN (VALUES ('frame:1:1',200,false,'x'::bytea),('frame:1:2',422,true,NULL))
+            c(label,code,late,answer)
     """)
     rows = trace(owner)
     first, second = [s for s in rows if s["name"] == "attempt"]

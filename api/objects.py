@@ -1,6 +1,7 @@
 """Private Cloud Storage media requests. No bearer upload links, shared names or writable originals."""
 import hashlib
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -34,24 +35,35 @@ class Objects:
     def __init__(self, google: Google):
         self.google = google
         self.token = ""
+        self.until = 0.0
+
+    def _access_token(self) -> str:
+        now = time.monotonic()
+        if now + 60 >= self.until:
+            response = self.google.ask(
+                f"http://{self.google.metadata}/computeMetadata/v1/instance/service-accounts/default/token",
+                headers={"Metadata-Flavor": "Google"})
+            self.token, self.until = response["access_token"], now + float(response.get("expires_in", 0))
+        return self.token
 
     def request(self, url: str, limit: int, data: bytes | None = None) -> bytes | None:
-        try:
-            if not self.token:
-                self.token = self.google.ask(
-                    f"http://{self.google.metadata}/computeMetadata/v1/instance/service-accounts/default/token",
-                    headers={"Metadata-Flavor": "Google"})["access_token"]
-            req = urllib.request.Request(url, data, {"Content-Type": "application/octet-stream",
-                                                     "Authorization": f"Bearer {self.token}"})
-            with urllib.request.urlopen(req, timeout=15) as result:
-                return result.read(limit + 1)
-        except urllib.error.HTTPError as error:
-            if data is None and error.code == 404:
-                return None
-            if error.code in (404, 412):
-                raise Refused(409, "object unavailable") from None
-        except (Said, Unreachable, OSError, HTTPException, ValueError, KeyError, TypeError):
-            pass
+        for _ in range(2):
+            try:
+                req = urllib.request.Request(url, data, {"Content-Type": "application/octet-stream",
+                                                         "Authorization": f"Bearer {self._access_token()}"})
+                with urllib.request.urlopen(req, timeout=15) as result:
+                    return result.read(limit + 1)
+            except urllib.error.HTTPError as error:
+                if error.code == 401:
+                    self.until = 0
+                    continue
+                if data is None and error.code == 404:
+                    return None
+                if error.code in (404, 412):
+                    raise Refused(409, "object unavailable") from None
+                break
+            except (Said, Unreachable, OSError, HTTPException, ValueError, KeyError, TypeError):
+                break
         raise Refused(503, "storage unavailable")
 
     def bucket(self, part: Part) -> str:

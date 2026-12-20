@@ -18,7 +18,8 @@ from standin_identity import PROJECT, TOKEN
 from test_membership import RUN, assign, firm, member, replica, sign_in, tender
 
 from api import serve, worker
-from api.objects import Objects
+from api.objects import Objects, Part
+from api.reading import Refused
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
 
@@ -109,6 +110,7 @@ def read(client, upload, file=0, part=0):
 
 class Bucket:
     def __init__(self):
+        self.token = TOKEN
         self.objects = {}
         self.written = []
         self.after = lambda: None
@@ -116,7 +118,8 @@ class Bucket:
     def request(self, req, **kwargs):
         url = urllib.parse.urlsplit(req.full_url)
         assert url.scheme == "https" and url.netloc == "storage.googleapis.com"
-        assert req.get_header("Authorization") == "Bearer " + TOKEN
+        if req.get_header("Authorization") != "Bearer " + self.token:
+            raise urllib.error.HTTPError(req.full_url, 401, "expired", email.message.Message(), None)
         query = urllib.parse.parse_qs(url.query)
         bucket, _, path = url.path.split("/storage/v1/b/")[1].partition("/o")
         if req.get_method() == "POST":
@@ -156,6 +159,24 @@ def bucket(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", intercept)
     monkeypatch.setattr(serve.reading, "start", lambda *args: pytest.fail("managed transfer launched a reader"))
     return objects
+
+
+def test_long_transfer_refreshes_a_rejected_token_once(google, bucket, monkeypatch):
+    objects = Objects(google.google())
+    part = Part("a" * 20, uuid.uuid4(), uuid.uuid4(), 0, len(PDF), hashlib.sha256(PDF).hexdigest())
+    assert objects.recover(part) is None
+    bucket.token = "rotated"
+    monkeypatch.setattr("standin_identity.TOKEN", bucket.token)
+    generation = objects.write(part, PDF)
+    assert bucket.written == [len(PDF)]
+    bucket.token = TOKEN
+    monkeypatch.setattr("standin_identity.TOKEN", TOKEN)
+    assert objects.read(part, generation) == PDF
+    bucket.token = "unavailable"
+    before = len(google.calls)
+    with pytest.raises(Refused) as refused:
+        objects.read(part, generation)
+    assert refused.value.status == 503 and len(google.calls) == before + 1
 
 
 @pytest.fixture

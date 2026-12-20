@@ -157,11 +157,19 @@ def _review(db: Connection, slug: str, run: str) -> dict:
     role, name, attempt, bundle, sources, files, fingerprint, intact = row
     if not intact:
         raise Refused(409, "source changed")
-    history = [event for event, in db.execute("""
+    return {"role": role, **replay(run, name, attempt, bundle, sources, files, fingerprint, events(db, run))}
+
+
+def events(db: Connection, run: str) -> list:
+    return [event for event, in db.execute("""
         SELECT jsonb_build_object('seq', seq, 'at', at, 'who', who, 'revision', revision,
             'nr', nr, 'before', before, 'quantity', quantity)
         FROM review_events WHERE job = %s ORDER BY seq
     """, (run,))]
+
+
+def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, files, fingerprint: bytes,
+           history: list) -> dict:
     edits = []
     for event in history:
         if event["nr"] is not None:
@@ -175,7 +183,7 @@ def _review(db: Connection, slug: str, run: str) -> dict:
     content = json.dumps([run, attempt, name, edits, calc], sort_keys=True).encode()
     revision = hashlib.sha256(fingerprint + content).hexdigest()
     approved = bool(history and history[-1]["nr"] is None and history[-1]["revision"] == revision)
-    return {**calc, "role": role, "attempt": attempt, "revision": revision, "number": len(edits) + 1,
+    return {**calc, "attempt": attempt, "revision": revision, "number": len(edits) + 1,
             "approved": approved, "history": history, "sources": sources["refs"],
             "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
             "checklist": bundle["checklist"]}

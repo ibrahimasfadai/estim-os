@@ -500,6 +500,7 @@ jobs:
           ESTIM_REQUIRE_POSTGRES: "1"
         run: |
           test -s tests/test_jobs.py
+          test -s tests/test_recovery.py
           pg_bin=$(pg_config --bindir)
           "$pg_bin/initdb" --version
           "$pg_bin/pg_ctl" --version

@@ -42,6 +42,20 @@ CREATE TABLE changes (
     FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id) ON DELETE RESTRICT
 );
 
+-- Owner-only recovery records. A deletion of any original excludes the entire
+-- tender and all derived content. Keep the exclusion even after physical purge.
+CREATE TABLE recovery_exclusions (
+    firm uuid NOT NULL, tender uuid PRIMARY KEY, version uuid, at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE legacy_removals (slug text, at text, who text NOT NULL, PRIMARY KEY (slug, at));
+CREATE TABLE legacy_imports (
+    firm uuid NOT NULL, tender uuid PRIMARY KEY, slug text UNIQUE NOT NULL, inventory jsonb NOT NULL,
+    FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id)
+);
+ALTER TABLE recovery_exclusions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE legacy_removals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE legacy_imports ENABLE ROW LEVEL SECURITY;
+
 -- One row per in-flight or unsuccessful attempt. Source and target are digests
 -- scoped to the identity project, request type, address and (for target) email.
 CREATE TABLE attempts (
@@ -289,6 +303,9 @@ CREATE TABLE jobs (
     reason text, attempt uuid, worker name, lease_until timestamptz,
     verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
     checked_groups jsonb NOT NULL DEFAULT '{}',
+    recovered boolean NOT NULL DEFAULT false,
+    CHECK (NOT recovered OR (state IN ('completed','stopped') AND worker IS NULL AND lease_until IS NULL
+                             AND NOT dispatching AND reason IS DISTINCT FROM 'reconciliation')),
     UNIQUE (firm, id), UNIQUE (firm, tender),
     FOREIGN KEY (firm, tender, person, suffix) REFERENCES uploads (firm, tender, person, suffix)
 );

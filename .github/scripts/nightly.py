@@ -36,8 +36,9 @@ PARTS = {
     "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/quantities.py", "eval/replay.py",
               "eval/scorecard.py", "eval/sources.py", "eval/typecheck.py", "eval/whole.py"],
     "api/serve.py": ["api/serve.py"],
-    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/objects.py",
-                       "api/postgres.py", "api/private.py", "api/reading.py", "api/review.py", "api/staging.py",
+    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/migration.py", "api/objects.py",
+                       "api/postgres.py", "api/private.py", "api/reading.py", "api/recovery.py",
+                       "api/review.py", "api/staging.py",
                        "api/store.py", "api/uploads.py", "api/worker.py"],
     "ai_gateway/": ["ai_gateway/serve.py"],
 }

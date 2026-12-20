@@ -1,0 +1,98 @@
+# Rehearse recovery in isolation
+
+Keep the pilot frozen. Never point the old shared-access server at a restored copy. A rollback uses a
+compatible **PostgreSQL** API with the same access checks. Normal startup on the VM still requires
+`DATABASE_URL`. Stop if the previous release cannot run against the recovered schema.
+
+## Local drill
+
+Use synthetic inputs, Python 3.12, Node 24+ and PostgreSQL 17 on a private Unix socket. From the repository
+root with `initdb` and `pg_ctl` on PATH, run the [complete drill](../tests/test_recovery.py).
+
+```sh
+ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q -s tests/test_recovery.py
+```
+
+The drill creates disposable databases and uses loopback identity, private file and model stand-ins.
+The [operator tool](../tools/recover.py) accepts no cloud configuration. For manual drills use a dedicated
+socket-only cluster, a mode 0700 socket directory and the local postgres user. Use a fresh database for
+each output, with [the schema](../api/schema.sql) and [service roles](managed/services.sql) installed
+as in the tests. Keep all clients off each target. All directories must be private and frozen.
+Protect the archive as tender data. Keep its returned digest separately in trusted storage.
+
+## Pilot inventory and map
+
+Copy the frozen pilot's `state/estim.db` with its SQLite journal, `projects/<slug>/tender`, optional
+`upload.json` and all of `runs/<slug>`. For a path whose contents changed, supply each retained original at
+`projects/<slug>/versions/<sha256>/<path>`. Keep extracted ZIP entries in their run. Leave credentials,
+answer keys and unrelated directories outside. Resolve unfinished removals, reused slugs, missing versions,
+unattributed edits and incomplete or unpinned runs before import. Never infer a pin, owner or author.
+
+```sh
+umask 077
+.venv/bin/python -I tools/recover.py inventory "$pilot"
+.venv/bin/python -I tools/recover.py migrate "$pilot" --mapping "$map" --socket "$sock" --target candidate --output "$data"
+```
+
+Review each inventory and identity independently. In a private JSON file replace F, P and T with fixed UUIDs.
+Use a verified issuer and subject per person. List every historical author per project, including former staff
+who need no membership or assignment. An admin needs a separate assignment to read a tender.
+
+```json
+{
+  "inventory": "<reviewed digest>",
+  "people": {"P": {"issuer": "<identity project>", "uid": "<verified subject>"}},
+  "firms": {"F": {"name": "<firm>", "members": {"P": "admin"}}},
+  "tenders": {"<slug>": {"id": "T", "firm": "F", "assignments": {"P": "owner"},
+                         "authors": {"<historical who>": "P"}}}
+}
+```
+
+Member roles are `admin` and `member`. Tender roles are `owner`, `editor` and `viewer`. Keep at least one
+mapped owner per tender. The import checks every input against intake, keeps the full run and replacement
+history, and compares reported hours and the app's recalculated totals after replaying ordered edits.
+`pilot-bundle.json` preserves the old bytes. The served copy uses the tender UUID in `meta.id`.
+Old estimates remain inspectable with their original evidence. No managed approval or verified citation
+is inferred. A managed approval requires a new checked reading and an explicit decision.
+
+## Backup, restore and rollback
+
+Freeze writers and dispatch first. Supply a local generation mirror under
+`$data/objects/<suffix>/originals/<tender>/<version>/<part>/<generation>` alongside imported projects and runs.
+Confirm all outstanding object receipts. Unrecorded parts need manual reconciliation.
+In the **current** independent authority copy, record every deleted tender or original in
+`estim.recovery_exclusions(firm,tender,version)` before purge. Version can be null for whole tenders.
+One deleted file excludes the entire tender including derived pages, results and job data. Retain the
+deletion record beyond every affected backup. This table gates recovery only. It does not erase live data.
+
+```sh
+.venv/bin/python -I tools/recover.py backup "$data" --socket "$sock" --current candidate --output "$archive"
+.venv/bin/python -I tools/recover.py check "$archive" --digest "$digest" --max-age-hours 24
+.venv/bin/python -I tools/recover.py restore "$archive" --digest "$digest" --socket "$sock" --current candidate --target drill --output "$restored"
+.venv/bin/python -I tools/recover.py rollback "$archive" --digest "$digest" --socket "$sock" --current candidate --target fallback --output "$rollback"
+```
+
+Restore and rollback apply the same checks. Both need a separately verified current database or up-to-date
+point-in-time copy, including all revocations, deletions, edits, decisions and provider receipts. **Stop if
+it is unavailable or stale.** Never use the archive as its own authority. Use the same PostgreSQL major,
+schema and time zone. JSON timestamps enter review hashes. A changed history or later bill blocks rollback.
+Reconcile from the latest protected copy and take another backup before retrying.
+
+Only unchanged current memberships and assignments survive. Sign in again. Check project access, current
+pins, drawings, quantities, totals, approval history and Excel with the candidate and fallback builds in
+isolation. Confirm a revoked user cannot see either copy. Leave the failed target offline. Never reuse
+a partial directory or database. No command changes routing or starts a service.
+
+## Alerts and release gates
+
+- Exit 1 means recovery failed. Alert on a missing, damaged or overdue copy. Run `check` with the approved
+  age limit after each backup and independently on a timer. The example uses 24 hours.
+- Exit 2 means the isolated copy needs manual review. Resolve missing owners, cancelled transfers, held
+  jobs and unknown bills. Inspect `provider_steps` by request key against an independent billing ledger.
+  Never retry a charge to learn its outcome. Restored jobs cannot dispatch, even after worker grants return.
+- Exit 0 means the local check passed. A custodian must separately approve any new service grants, cutover
+  and live testing. No session, invitation, worker lease, creator right or service grant carries over.
+
+Before production, test independent backup storage, point-in-time recovery, object generation remapping,
+deletion capture and alert delivery. Monitor the backup process itself for missed runs. No live alert
+destination, storage adapter, retention period or recovery-time commitment is configured here.

@@ -2,6 +2,9 @@
 
 ## Private tenders
 
+Use the [offline recovery drill](../deploy/recovery.md) for pilot migration, managed backups and rollback.
+The SQLite commands below cover only the pilot database. Never reopen the shared pilot for invited users.
+
 Set `DATABASE_URL` in the API environment to a PostgreSQL connection URI or libpq connection string.
 A Unix socket uses the socket directory as `host`. Provision separate `estim_app` and `estim_worker` roles first. Apply
 [`schema.sql`](schema.sql) once as a separate migration owner. The API login inherits `estim_app` and must have

@@ -95,13 +95,16 @@ deadline applies through sealing. After sealing, closing the browser has no effe
 Without a reader and managed gateway the worker leaves readings queued. For the local managed proof, pass
 [`read` and `SyntheticGateway(cloud)`](../tools/managed_reader.py) together. The adapter runs the integrated
 fast quality reader on a private tender and `runs/<tender>/<run_id>`, with the gateway and a synthetic cloud
-in the same process. It accepts no live gateway or pilot settings. Each request carries the selected bytes.
-The gateway's 4 MiB JSON limit includes base64 and prompts. Oversized requests stop before dispatch.
+in the same process. It accepts no live gateway or pilot settings. The 4 MiB JSON limit applies to the
+prompt and request settings. Each attachment position refers only to the verified bytes supplied alongside
+that call. The worker checks the input or derived file against this attempt's inventory and binds its type,
+position and content to the request fingerprint. There is no shared file lookup.
 
 The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
 file check, checked sources, provisional counts and any failure step or section. A poll with the last version
 gets just the version in place of unchanged evidence. Each checkpoint commits cited page images and their
-references together. Only the visible attempt's cited pages can be opened, using the active tab session.
+references together. A replacement keeps all checked groups, reuses their original page images and
+invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
 Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
 IDs and a byte-for-byte rebuild precede publication. The app receives draft quantities only on completion.
 The full result, reader ledger and provider replies stay private. Editing, approval and export remain closed.
@@ -109,10 +112,15 @@ The full result, reader ledger and provider replies stay private. Editing, appro
 The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
 the reader reuses the same bytes. Distinct steps can overlap. Concurrent callers for the same step
-wait for the first reply. The gateway checks budgets and commits the dispatch before sending.
+wait for the first reply. A settled reply can be recovered with no budget left. The gateway checks budgets
+and commits each new dispatch before sending. Only an explicit temporary hold before reservation gets one
+bounded retry. An unconfirmed cancellation prompts the estimator to retry only if a fresh read still shows
+an active job.
 
 A settled refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
-actual cost, including zero. Unknown usage leaves the cost empty. An unresolved dispatch stops automatic
+actual cost, including zero. The job identifies the failing step and its section when available. Settlement and
+reconciliation record the digest of the entire answer including usage. Replay and publication verify it.
+Unknown usage leaves the cost empty. An unresolved dispatch stops automatic
 redelivery until the migration owner supplies the recovered bill and answer through
 `reconcile_step(request_key, receipt, usd, answer)`. The job resumes only when every dispatch has a usable
 answer. Cancellation and revocation prevent resumption. Late replies can record bills without releasing content.

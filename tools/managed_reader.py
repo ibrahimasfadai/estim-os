@@ -1,6 +1,4 @@
 """Local managed worker adapter. Use worker.work(..., read, SyntheticGateway(cloud)) with synthetic inputs only."""
-import base64
-import hashlib
 from pathlib import Path
 
 from ai_gateway import fake, serve
@@ -31,38 +29,20 @@ def read(tender: Path, folder: Path, calls: Calls) -> None:
         raise ValueError("direct reading requires the in-memory gateway")
     calls.restore_cuts()
 
-    def send(step, retry, segment, route, model, body, files):
-        room = serve.ASKED
+    def prepare(step, retry, segment, route, model, body, files):
+        request = calls.prepare(f"{step}:{retry}:{segment}", route, model, body, files)
+        if isinstance(request, bytes):
+            return request
 
-        def attach(part):
-            nonlocal room
-            if "inline_data" not in part:
-                return part
-            ref = part["inline_data"]
-            path = files[ref["sha256"]].resolve(strict=True)
-            if not (path.is_relative_to(tender) or path.is_relative_to(folder / "unzipped")
-                    or path.parent in (folder / "cuts", folder / "b/pages")):
-                raise ValueError("unscoped file")
-            # Bound allocation before encoding. The gateway still checks the entire JSON request.
-            room -= 4 * ((path.stat().st_size + 2) // 3)
-            if room < 0:
-                raise Stop("too-large", "attachments exceed the gateway request limit")
-            data = path.read_bytes()
-            if hashlib.sha256(data).hexdigest() != ref["sha256"]:
-                raise ValueError("changed file")
-            if path.parent == folder / "cuts":
-                calls.save_cut(path.name, data)
-            return {"inlineData": {"mimeType": ref["mime_type"], "data": base64.b64encode(data).decode()}}
+        def send():
+            try:
+                return request()
+            except Refused as exc:
+                raise Stop("too-large" if exc.status == 413 else "gateway", "managed request refused") from exc
 
-        if route == "generate":
-            [turn] = body["contents"]
-            body = body | {"contents": [turn | {"parts": [attach(part) for part in turn["parts"]]}]}
-        try:
-            return calls(f"{step}:{retry}:{segment}", route, model, body)
-        except Refused as exc:
-            raise Stop("too-large" if exc.status == 413 else "gateway", "managed request refused") from exc
+        return send
 
-    transport = Direct(lambda: gateway.experiment()[2], send, calls.checkpoint)
+    transport = Direct(lambda: gateway.experiment()[2], prepare, calls.save_cut, calls.checkpoint)
     args = [str(tender), folder.parent.name, "--runs", str(folder.parent.parent), "--run-id", folder.name,
             "--keys", str(folder / "MANIFEST.json"), "--integrated", "--fast", "--quality", "--form-limit", "65536"]
     try:

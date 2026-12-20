@@ -73,16 +73,21 @@ try {
       await page.context().setOffline(false)
       await expect(page.getByTestId('requirements-preview')).toBeVisible()
       if (!i) {
-        // Lose the response after the real server commits. Never repeat the stop.
+        // First lose the request, then lose the reply to a deliberate retry. No automatic POST.
         let posts = 0
         await page.route('**/cancel', async route => {
-          posts++
+          if (++posts === 1) return route.abort()
           expect((await route.fetch()).status()).toBe(202)
           await route.abort()
         })
         await page.getByRole('button', { name: 'Avbryt läsningen' }).click()
-        await expect(page.getByText('Läsningen är avbruten')).toBeVisible()
+        await expect(page.getByRole('alert')).toContainText('Läsningen har inte avbrutits')
         expect(posts).toBe(1)
+        if (proof) await page.screenshot({ path: `${proof}/${width}-retry.png`, fullPage: true })
+        await page.getByRole('button', { name: 'Försök avbryta igen' }).click()
+        await expect(page.getByText('Läsningen är avbruten')).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Försök avbryta igen' })).toHaveCount(0)
+        expect(posts).toBe(2)
       }
       console.log('inspected')
       const title = i ? 'Utkastet är klart för granskning' : 'Läsningen är avbruten'

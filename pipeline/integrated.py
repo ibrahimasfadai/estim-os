@@ -707,11 +707,16 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
             advisor.submit(i, [row for _, answer in result for row in answer["krav"]])
         processed += len(parts[i - 1])
         if not (reader.plan or reader.stored or reader.only):
-            ordered = [a for j in sorted(completed) for _, a in completed[j]]
+            # A managed checkpoint contains just this checked group. The durable run may already
+            # have other groups, completed in a different order by an earlier worker.
+            order = [i] if reader.direct else sorted(completed)
+            ordered = [a for j in order for _, a in completed[j]]
             visible = [r for a in ordered for r in a["krav"] if r["refs"]]
-            snapshot = preview.publish(reader.run, visible, processed, len(every),
-                                       [t for a in ordered for t in a["tallies"]])
-            if reader.direct:
+            counts = [t for a in ordered for t in a["tallies"]]
+            if not reader.direct:
+                preview.publish(reader.run, visible, processed, len(every), counts)
+            else:
+                snapshot = preview.publish(reader.run, visible, len(parts[i - 1]), len(every), counts, group=i)
                 if not snapshot:
                     raise Stop("record", "could not save checked sources")
                 # Only wait for cited groups. In single-worker mode PDFium must not overlap a PDF cut.
@@ -853,7 +858,7 @@ def whole(reader: Reader, settings: dict) -> dict:
         if advisor:
             advisor.close()
         pool.shutdown(wait=True, cancel_futures=True)
-        if reader.gateway:
+        if reader.gateway and (not reader.direct or reader.gateway.holds):
             try:
                 reader.gateway.budget("after")
             except Stop:

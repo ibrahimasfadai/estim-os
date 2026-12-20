@@ -203,7 +203,7 @@ def _tally(run: Path, attempt: str, tally: dict) -> dict | None:
 
 
 def publish(run: Path, rows: list[dict], processed: int, total: int,
-            tallies: list[dict] | None = None) -> dict | None:
+            tallies: list[dict] | None = None, *, group: int | None = None) -> dict | None:
     """Atomically replace preview.json. A late group cannot overwrite a newer count. No preview error stops a run."""
     with _writing, suppress(OSError, ValueError, KeyError, TypeError, IndexError):
         path = run / "preview.json"
@@ -214,7 +214,7 @@ def publish(run: Path, rows: list[dict], processed: int, total: int,
             return
         with suppress(FileNotFoundError, ValueError, KeyError, TypeError):
             old = load(path)
-            if old["attempt"] == attempt and old["processed"] > processed:
+            if group is None and old["attempt"] == attempt and old["processed"] > processed:
                 return
         checked = []
         for row in rows:
@@ -228,6 +228,8 @@ def publish(run: Path, rows: list[dict], processed: int, total: int,
         _, docs, _ = _sources(run, attempt)
         snapshot = {"slug": run.parent.name, "run_id": run.name, "attempt": attempt, "version": uuid4().hex,
                     "processed": processed, "total": total, "rows": checked, "tallies": counts, "docs": docs}
+        if group is not None:
+            snapshot["group"] = group
         if cancelled.exists() or attempt != str((run / "lock").stat().st_mtime_ns):
             return
         save(path, json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")))

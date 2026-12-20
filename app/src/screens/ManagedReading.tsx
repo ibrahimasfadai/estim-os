@@ -32,7 +32,10 @@ const stops: Record<string, string> = {
 function note(s: Progress) {
   if (s.state === 'completed') return 'Kontrollera mängderna mot originalen. Utkastet är inte godkänt för anbud.'
   if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Aktiva projekt.'
-  if (s.reason && stops[s.reason]) return stops[s.reason]
+  if (s.reason && stops[s.reason]) {
+    const section = s.failure?.section
+    return section ? `Avsnittet ”${section}” kunde inte färdigställas. ${stops[s.reason]}` : stops[s.reason]
+  }
   if (s.failure?.reason === 'too-large') return 'En del av underlaget är för stor för lästjänsten. Dela upp filerna och försök igen.'
   if (s.failure?.reason === 'record') return 'Det gick inte att verifiera läsningens resultat. Kontakta Estim.'
   if (s.failure?.reason === 'gateway') return 'Lästjänsten kunde inte ta emot fler frågor. Kontakta Estim.'
@@ -115,9 +118,12 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
               {s.preview && <span>{fmtNum(s.requirements)} krav med kontrollerade citat · {plural(s.tallies, 'preliminär mängd', 'preliminära mängder')}</span>}
             </div>
           </div>
-          {s.own && !done && !stopped && <button className="btn" disabled={stopping} onClick={() => void stop()} style={{ marginTop: 16 }}>
-            {stopping ? 'Avbryter …' : 'Avbryt läsningen'}
-          </button>}
+          {s.own && !done && !stopped && <>
+            {check > 0 && !stopping && <p role="alert">Läsningen har inte avbrutits. Försök igen om du vill stoppa den.</p>}
+            <button className="btn" disabled={stopping} onClick={() => void stop()} style={{ marginTop: 16 }}>
+              {stopping ? 'Avbryter …' : check > 0 ? 'Försök avbryta igen' : 'Avbryt läsningen'}
+            </button>
+          </>}
         </>}
       </section>
       {done && s?.draft && <section className="card" style={card}>

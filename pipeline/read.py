@@ -424,7 +424,7 @@ def cut(path: Path, pages: list[int]) -> bytes:
 
 
 def tender_parts(intake: dict, run: Path, choice: Choice | None = None, keep: bool = True,
-                 *, verify: bool = False
+                 *, verify: bool = False, save_cut: Callable[[Path, Path, bytes], None] | None = None
                  ) -> tuple[list[dict], dict[str, Path]]:
     """The part of the tender that choice names, the whole tender without one, as request parts: its text, then a
     label and a file for each file shown, each file by the sha256 of its bytes; and the file each sha256 names. A
@@ -489,6 +489,8 @@ def tender_parts(intake: dict, run: Path, choice: Choice | None = None, keep: bo
                 raw = cut(whole, seen)
                 if keep:
                     save(path, raw)
+                    if save_cut:
+                        save_cut(whole, path, raw)
             sha, label = hashlib.sha256(raw).hexdigest(), f"{label} | sidorna {spans(seen)} av {len(f['pages'])}"
         parts += [{"text": f"[bifogad {'PDF' if pdf else 'bild'}: {label}]"},
                   {"inline_data": {"mime_type": "application/pdf" if pdf else "image/webp", "sha256": sha}}]
@@ -610,7 +612,8 @@ class FastHolds:
 class Direct(NamedTuple):
     """In-process transport for a single verified job. No HTTP, environment or file service."""
     balance: Callable[[], bytes]
-    send: Callable[[str, int, int, str, str, dict, dict[str, Path]], bytes]
+    prepare: Callable[[str, int, int, str, str, dict, dict[str, Path]], bytes | Callable[[], bytes]]
+    save_cut: Callable[[Path, Path, bytes], None]
     checkpoint: Callable[[], None]
 
 
@@ -647,7 +650,8 @@ class Vertex:
             self.identity = {"run": run, "run_id": run.rsplit("/", 1)[-1], "invocation": uuid.uuid4().hex}
             self.trace = threading.local()
             self.ledger_lock = threading.Lock()
-            self.budget("before")
+            if not direct:
+                self.budget("before")
 
     def begin(self, retry: int, inputs_sha256: str | None = None) -> dict:
         """One worker keeps one answer's ordered dispatch IDs through all its continuations and HTTP retries."""
@@ -727,12 +731,16 @@ class Vertex:
         if direct:
             self.trace.post_try = 1
 
-            def dispatch():
-                return self.exchange(step, route, model, lambda _: direct.send(
-                    step, self.trace.retry, self.trace.segment, route, model, body, self.files))
-
-            assert self.holds
-            return self.holds.dispatch(model, body, self.stopped, dispatch)
+            prepared = direct.prepare(step, self.trace.retry, self.trace.segment, route, model, body, self.files)
+            if isinstance(prepared, bytes):
+                return self.exchange(step, route, model, lambda _: prepared)
+            # Replay has already been paid for. Only new requests need a budget and a local hold.
+            with self.lock:
+                if not self.holds:
+                    self.budget("before")
+                assert self.holds
+            return self.holds.dispatch(model, body, self.stopped, lambda: self.exchange(
+                step, route, model, lambda _: prepared()))
         data, token, failed, handed = json.dumps(body).encode(), self.token(), "", False
         for attempt in range(TRIES):
             headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Run": self.run,
@@ -1031,7 +1039,8 @@ class Reader:
             return self.tender
         with self.lock:     # one cut of the same pages at a time, so every request names the one that is kept
             parts, named = tender_parts(self.intake, self.run, tender, keep=not (self.plan or self.stored),
-                                        verify=bool(self.integrated))
+                                        verify=bool(self.integrated),
+                                        save_cut=self.direct.save_cut if self.direct else None)
             self.files.update(named)
         return parts
 

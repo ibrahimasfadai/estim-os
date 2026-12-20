@@ -288,6 +288,7 @@ CREATE TABLE jobs (
         CHECK (state IN ('pending_verification','queued','reading','stopped','completed')),
     reason text, attempt uuid, worker name, lease_until timestamptz,
     verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
+    checked_groups jsonb NOT NULL DEFAULT '{}',
     UNIQUE (firm, id), UNIQUE (firm, tender),
     FOREIGN KEY (firm, tender, person, suffix) REFERENCES uploads (firm, tender, person, suffix)
 );
@@ -311,7 +312,8 @@ CREATE TABLE reading_cuts (
 CREATE TABLE provider_steps (
     firm uuid, job uuid, step text, request_key uuid UNIQUE NOT NULL,
     fingerprint bytea NOT NULL, attempt uuid NOT NULL, dispatched timestamptz NOT NULL DEFAULT clock_timestamp(),
-    receipt text, status integer, usd numeric, answer bytea, PRIMARY KEY (firm, job, step),
+    section text, receipt text, status integer, usd numeric, answer bytea, answer_sha256 bytea,
+    PRIMARY KEY (firm, job, step),
     CHECK ((receipt IS NULL) = (status IS NULL)),
     CHECK (usd IS NULL OR (receipt IS NOT NULL AND usd >= 0 AND usd < 'Infinity')),
     CHECK (answer IS NULL OR (status = 200 AND usd IS NOT NULL)),
@@ -401,7 +403,14 @@ CREATE FUNCTION stop_job(target uuid, why text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
 BEGIN
     UPDATE uploads SET state = 'cancelled' WHERE tender = target AND state = 'pending_verification';
-    UPDATE jobs SET state = 'stopped', reason = why, lease_until = NULL
+    UPDATE jobs SET state = 'stopped', reason = why, lease_until = NULL,
+        failure = CASE WHEN why IN ('cancelled','revoked') THEN NULL
+            WHEN why IN ('provider_refused','provider_blocked','invalid_provider_answer','reconciliation')
+            THEN (SELECT jsonb_build_object('step', split_part(p.step, ':', 1), 'section', p.section, 'reason', why)
+                  FROM provider_steps p WHERE p.job = jobs.id AND p.answer IS NULL
+                  ORDER BY (p.usd IS NULL OR p.status = 200) DESC, (p.status = 422) DESC,
+                           (p.usd > 0) DESC, p.dispatched LIMIT 1)
+            ELSE failure END
         WHERE tender = target AND (state NOT IN ('completed','stopped') OR reason = 'reconciliation');
 END $$;
 
@@ -515,7 +524,13 @@ BEGIN
             phase := CASE WHEN item.state = 'pending_verification' THEN item.state ELSE 'reading' END;
             INSERT INTO job_attempts (firm, job, id, worker, phase)
                 VALUES (item.firm, item.id, ticket, session_user, phase);
+            -- Retire previous page URLs immediately. Retain the checked groups and the exact images
+            -- under the replacement ticket, even if it is cancelled before replay finishes.
+            IF item.preview IS NOT NULL THEN
+                UPDATE reading_pages SET attempt = ticket WHERE firm = item.firm AND job = item.id;
+            END IF;
             UPDATE jobs SET attempt = ticket, worker = session_user, state = phase, failure = NULL,
+                preview = preview || jsonb_build_object('attempt', ticket, 'version', gen_random_uuid()),
                 lease_until = clock_timestamp() + interval '60 seconds' WHERE id = item.id;
             RETURN QUERY SELECT item.firm, item.id, ticket, item.tender, phase, item.suffix, item.inputs, item.verified;
             RETURN;
@@ -554,15 +569,35 @@ END $$;
 CREATE FUNCTION checkpoint_job(company uuid, run uuid, ticket uuid, inventory jsonb, snapshot jsonb,
                                paths text[], images bytea[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE item authorized_jobs;
+DECLARE item authorized_jobs; idx text; part jsonb; ordered jsonb; processed integer;
 BEGIN
     item := live_job(company, run, ticket, 'reading');
-    IF snapshot IS NOT NULL AND (snapshot->>'attempt' IS DISTINCT FROM ticket::text OR
-        snapshot->>'slug' IS DISTINCT FROM item.tender::text OR snapshot->>'run_id' IS DISTINCT FROM run::text)
-        THEN RAISE insufficient_privilege; END IF;
-    INSERT INTO reading_pages SELECT company, run, ticket, path, image FROM unnest(paths, images) AS p(path,image);
-    UPDATE jobs SET files = coalesce(inventory, files), preview = coalesce(snapshot, preview)
-        WHERE id = run AND lease_until > clock_timestamp();
+    IF snapshot IS NOT NULL THEN
+        idx := snapshot->>'group';
+        IF snapshot->>'attempt' IS DISTINCT FROM ticket::text OR snapshot->>'slug' IS DISTINCT FROM item.tender::text
+            OR snapshot->>'run_id' IS DISTINCT FROM run::text OR idx IS NULL OR idx::int <= 0
+            THEN RAISE insufficient_privilege; END IF;
+        part := jsonb_build_object('processed', snapshot->'processed', 'rows', snapshot->'rows',
+                                  'tallies', snapshot->'tallies');
+        IF item.preview IS NOT NULL AND (item.preview->'docs' IS DISTINCT FROM snapshot->'docs'
+                OR item.preview->'total' IS DISTINCT FROM snapshot->'total')
+            THEN RAISE check_violation; END IF;
+        IF item.checked_groups ? idx THEN
+            IF item.checked_groups->idx IS DISTINCT FROM part THEN RAISE check_violation; END IF;
+            RETURN;
+        END IF;
+        item.checked_groups := item.checked_groups || jsonb_build_object(idx, part);
+        SELECT sum((value->>'processed')::int), jsonb_agg(value ORDER BY key::int)
+            INTO processed, ordered FROM jsonb_each(item.checked_groups);
+        IF processed > (snapshot->>'total')::int THEN RAISE check_violation; END IF;
+        snapshot := (snapshot - 'group') || jsonb_build_object('processed', processed,
+            'rows', jsonb_path_query_array(ordered, '$[*].rows[*]'),
+            'tallies', jsonb_path_query_array(ordered, '$[*].tallies[*]'));
+        INSERT INTO reading_pages SELECT company, run, ticket, path, image FROM unnest(paths, images) AS p(path,image)
+            ON CONFLICT DO NOTHING;
+    END IF;
+    UPDATE jobs SET files = coalesce(inventory, files), preview = coalesce(snapshot, preview),
+        checked_groups = item.checked_groups WHERE id = run AND lease_until > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
@@ -617,7 +652,8 @@ END $$;
 
 -- A committed dispatch without a receipt is a barrier, including after process death.
 -- Only this attempt can settle it. A new attempt can replay an identical, settled step.
-CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea, reserve boolean)
+CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
+                          reserve boolean, part text DEFAULT NULL)
 RETURNS TABLE (request_key uuid, answer bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE prior provider_steps;
@@ -632,12 +668,14 @@ BEGIN
     IF FOUND THEN
         IF prior.fingerprint IS DISTINCT FROM hash OR prior.request_key <> key OR reserve
             THEN RAISE EXCEPTION 'changed step'; END IF;
+        IF prior.answer_sha256 IS DISTINCT FROM sha256(prior.answer)
+            THEN RAISE check_violation USING MESSAGE = 'changed reply'; END IF;
         RETURN QUERY SELECT prior.request_key, prior.answer;
     ELSIF reserve THEN
         UPDATE jobs SET dispatching = true WHERE id = run AND lease_until > clock_timestamp();
         IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-        RETURN QUERY INSERT INTO provider_steps (firm, job, step, request_key, fingerprint, attempt)
-            VALUES (company, run, label, key, hash, ticket) RETURNING provider_steps.request_key, provider_steps.answer;
+        RETURN QUERY INSERT INTO provider_steps (firm, job, step, request_key, fingerprint, attempt, section)
+            VALUES (company, run, label, key, hash, ticket, part) RETURNING provider_steps.request_key, provider_steps.answer;
     END IF;
 END $$;
 
@@ -658,7 +696,8 @@ BEGIN
             FOR UPDATE;
     END;
     UPDATE provider_steps p SET receipt = bill, status = code, usd = cost,
-        answer = CASE WHEN current_attempt AND usable THEN result END
+        answer = CASE WHEN current_attempt AND usable THEN result END,
+        answer_sha256 = CASE WHEN current_attempt AND usable THEN sha256(result) END
         FROM job_attempts a WHERE (p.firm,p.job,p.attempt) = (a.firm,a.job,a.id)
         AND a.worker = session_user AND p.firm = company AND p.job = run AND p.attempt = ticket
         AND p.request_key = key AND p.receipt IS NULL;
@@ -666,8 +705,8 @@ BEGIN
     IF NOT current_attempt THEN
         -- A replacement may already have stopped for this bill. Never reopen
         -- the job or overwrite cancellation, revocation or another open charge.
-        UPDATE jobs SET reason = provider_failure(run) WHERE firm = company AND id = run AND attempt = ticket
-            AND state = 'stopped' AND reason = 'reconciliation';
+        PERFORM stop_job(tender, provider_failure(run)) FROM jobs WHERE firm = company AND id = run
+            AND attempt = ticket AND state = 'stopped' AND reason = 'reconciliation';
         RETURN false;
     END IF;
     SELECT EXISTS (SELECT FROM provider_steps WHERE job = run AND status IS NULL) INTO pending;
@@ -688,12 +727,16 @@ BEGIN
     SELECT id INTO run FROM jobs JOIN provider_steps ON job = id
         WHERE request_key = key AND state = 'stopped' AND reason = 'reconciliation' FOR UPDATE OF jobs;
     IF NOT FOUND OR result IS NULL THEN RAISE insufficient_privilege; END IF;
-    UPDATE provider_steps SET receipt = bill, status = 200, usd = cost, answer = result
+    UPDATE provider_steps SET receipt = bill, status = 200, usd = cost, answer = result, answer_sha256 = sha256(result)
         WHERE request_key = key AND answer IS NULL AND (usd IS NULL OR (status = 200 AND receipt = bill AND usd = cost));
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     why := provider_failure(run);
-    UPDATE jobs SET state = CASE WHEN why IS NULL THEN 'queued' ELSE 'stopped' END,
-        reason = why, steps = steps + 1, dispatching = false WHERE id = run;
+    UPDATE jobs SET steps = steps + 1, dispatching = false WHERE id = run;
+    IF why IS NULL THEN
+        UPDATE jobs SET state = 'queued', reason = NULL, failure = NULL WHERE id = run;
+    ELSE
+        PERFORM stop_job((SELECT tender FROM jobs WHERE id = run), why);
+    END IF;
 END $$;
 
 CREATE FUNCTION publish_job(company uuid, run uuid, ticket uuid, bundle jsonb, report jsonb,
@@ -706,6 +749,8 @@ BEGIN
         OR bundle->'meta'->>'id' IS DISTINCT FROM item.tender::text
         OR EXISTS (SELECT FROM provider_steps WHERE job = run AND answer IS NULL)
         THEN RAISE insufficient_privilege; END IF;
+    IF EXISTS (SELECT FROM provider_steps WHERE job = run AND answer_sha256 IS DISTINCT FROM sha256(answer))
+        THEN RAISE check_violation USING MESSAGE = 'changed reply'; END IF;
     INSERT INTO reading_results VALUES (company, run, ticket, bundle, report, ledger);
     UPDATE jobs SET state = 'completed', lease_until = NULL, draft = (
         SELECT jsonb_agg(jsonb_build_object('nr', p->>'nr', 'name', p->>'name', 'q', p->'q', 'unit', p->>'unit'))

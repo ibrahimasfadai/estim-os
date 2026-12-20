@@ -318,7 +318,8 @@ def checkpoint(run: Path, saved: set[str]) -> tuple[list | None, dict | None, di
         files = json.loads((run / "files.json").read_bytes())
         return [{k: v for k, v in f.items() if k != "why"} for f in files], None, {}
     data = json.loads(path.read_bytes())
-    if not (data["slug"] == run.parent.name and data["run_id"] == run.name
+    group = data.pop("group", None)
+    if not (type(group) is int and group > 0 and data["slug"] == run.parent.name and data["run_id"] == run.name
             and data["attempt"] == attempt(run) and _valid(data)):
         raise ValueError("invalid preview")
     pages = {}
@@ -331,7 +332,7 @@ def checkpoint(run: Path, saved: set[str]) -> tuple[list | None, dict | None, di
             if asset.is_symlink() or not asset.is_file():
                 raise ValueError("missing page")
             pages[name] = asset.read_bytes()
-    return None, data, pages
+    return None, data | {"group": group}, pages
 
 
 def failure(run: Path) -> dict:

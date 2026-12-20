@@ -19,7 +19,6 @@ A request of any other shape than the one pipeline/read.py sends is refused with
 or asked. Callers hold AI_GATEWAY_TOKEN, checked before a body is read. The page at / shows the counts to the owner, who
 signs in with PAGE_KEY. /version answers anyone the commit the image was built of, so a deploy sees its code answer.
 /name answers a caller with its token the service's name, so a caller sees which AI gateway takes its token."""
-import base64
 import hashlib
 import hmac
 import html
@@ -87,14 +86,21 @@ NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DA
 
 Reply = tuple[int, dict[str, str], bytes]
 Snapshot = tuple[dict, dict]            # period fields and Firestore precondition
+Attachments = tuple[tuple[str, bytes], ...]
 
 
 def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
-         timeout: float = 30, *, opener=None) -> tuple[int, str, bytes]:
+         timeout: float = 30, *, opener=None, attachments: Attachments = ()) -> tuple[int, str, bytes]:
     """One request; an HTTP error is an answer like any other. Status, content type and body."""
     req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
     try:
-        with (urllib.request.urlopen if opener is None else opener)(req, timeout=timeout) as r:
+        if attachments:
+            if opener is None:
+                raise ValueError("attachments require an in-process provider")
+            response = opener(req, timeout=timeout, attachments=attachments)
+        else:
+            response = (urllib.request.urlopen if opener is None else opener)(req, timeout=timeout)
+        with response as r:
             return r.status, r.headers.get("Content-Type", ""), r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get("Content-Type", ""), e.read()
@@ -439,12 +445,8 @@ def is_part(part: Any, scoped: bool = False) -> bool:
         return False
     if "text" in part:
         return isinstance(part["text"], str)
-    if scoped and "inlineData" in part:
-        inline = part.get("inlineData")
-        if not (isinstance(inline, dict) and inline.keys() == {"mimeType", "data"}
-                and inline["mimeType"] in ("application/pdf", "image/webp") and isinstance(inline["data"], str)):
-            return False
-        return bool(base64.b64decode(inline["data"], validate=True))
+    if scoped and "attachment" in part:
+        return type(part["attachment"]) is int
     ref = part.get("inline_data")
     return (isinstance(ref, dict) and ref.keys() == {"mime_type", "sha256"} and isinstance(ref["mime_type"], str)
             and is_sha(ref["sha256"]))
@@ -618,6 +620,8 @@ def dollars(x: float) -> str:
 class Dispatch(Protocol):
     """In-process managed worker only. No HTTP header can supply this authority."""
 
+    attachments: Attachments
+
     def reserve(self) -> None: ...
     def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None) -> None: ...
 
@@ -704,11 +708,20 @@ class Gateway:
             return text(400, "The model does not support this operation.")
         try:
             req = json.loads(body, object_pairs_hook=unique)
+            attachments = scope.attachments if scope is not None else ()
+            if attachments and (not self.in_process or route != "generate"):
+                return text(403, "Attachments require the in-process generation provider.")
             if route != "generate":
                 req = text_request(model, req)
             elif why := unlike_reader(req, scoped=self.in_process and scope is not None):
                 return text(400, why)
             else:
+                # A position is meaningful only within this paid call. There is no file lookup API.
+                slots = [p["attachment"] for p in req["contents"][0]["parts"] if "attachment" in p]
+                if slots != list(range(len(attachments))) or any(
+                        mime not in ("application/pdf", "image/webp") or not isinstance(data, bytes) or not data
+                        for mime, data in attachments):
+                    return text(403, "Wrong attachment scope.")
                 thinking = req["generationConfig"].get("thinkingConfig", {})
                 if "thinkingLevel" in thinking:
                     level = thinking["thinkingLevel"].upper() if thinking["thinkingLevel"].isascii() else ""
@@ -839,7 +852,8 @@ class Gateway:
             except Exception:
                 self.finish(name, hold, 0.0, snapshots)
                 raise
-        reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line)
+        reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line,
+                                         scope.attachments if scope else ())
         status = reply[0]
         self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
         if scope is not None:
@@ -850,10 +864,11 @@ class Gateway:
         return reply
 
     def invoke(self, url: str, payload: bytes, headers: dict, req: dict, p: dict, worst: float,
-               pilot: bool) -> tuple[Reply, dict, float]:
+               pilot: bool, attachments: Attachments = ()) -> tuple[Reply, dict, float]:
         """Only explicit free failures release a reservation without usage. Transport failures have no receipt."""
         try:
-            status, kind, got = self.request("POST", url, payload, headers, 900)
+            send = partial(self.request, attachments=attachments) if attachments else self.request
+            status, kind, got = send("POST", url, payload, headers, 900)
         except (OSError, HTTPException) as e:
             return (text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again."),
                     {"unknown": True}, worst)

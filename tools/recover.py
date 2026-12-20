@@ -1,4 +1,4 @@
-"""Private, local recovery drills only. Never read deployment settings, contact the cloud or start an API."""
+"""Private recovery on a socket-only PostgreSQL copy. Only mirror contacts bucket storage."""
 import argparse
 import json
 import os
@@ -13,6 +13,7 @@ import psycopg
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from api import backup, migration, recovery
+from tools import originals
 
 
 def mapping(pairs):
@@ -34,9 +35,12 @@ def database(folder: Path, name: str):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="action", required=True)
-    for action in ("inventory", "migrate", "backup", "check", "restore", "rollback"):
+    for action in ("inventory", "migrate", "mirror", "backup", "check", "restore", "rollback"):
         sub = modes.add_parser(action)
-        sub.add_argument("source", type=Path)
+        if action == "mirror":
+            sub.add_argument("--bucket-project", required=True, help="read private generations using machine identity")
+        else:
+            sub.add_argument("source", type=Path)
         if action in ("restore", "rollback", "check"):
             sub.add_argument("--digest", required=True)
         if action == "check":
@@ -48,7 +52,7 @@ def main():
             sub.add_argument("--output", type=Path, required=True)
             if action != "migrate":
                 sub.add_argument("--current", required=True)
-            if action != "backup":
+            if action not in ("backup", "mirror"):
                 sub.add_argument("--target", required=True)
     args = parser.parse_args()
     if args.action == "inventory":
@@ -63,6 +67,8 @@ def main():
             plan = json.loads(args.mapping.read_bytes(), object_pairs_hook=mapping)
             return migration.migrate(db, args.source, plan, args.output)
     with database(args.socket, args.current) as current:
+        if args.action == "mirror":
+            return originals.mirror(current, args.bucket_project, args.output)
         if args.action == "backup":
             return recovery.capture(current, args.source, args.output)
         backup.require(args.current != args.target, "use a separate target database")

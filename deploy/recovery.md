@@ -7,14 +7,16 @@ compatible **PostgreSQL** API with the same access checks. Normal startup on the
 ## Local drill
 
 Use synthetic inputs, Python 3.12, Node 24+ and PostgreSQL 17 on a private Unix socket. From the repository
-root with `initdb` and `pg_ctl` on PATH, run the [complete drill](../tests/test_recovery.py).
+root with `initdb` and `pg_ctl` on PATH, run the [recovery drill](../tests/test_recovery.py) and the
+[two-firm bucket drill](../tests/test_original_mirror.py).
 
 ```sh
-ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q -s tests/test_recovery.py
+ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q -s tests/test_recovery.py tests/test_original_mirror.py
 ```
 
 The drill creates disposable databases and uses loopback identity, private file and model stand-ins.
-The [operator tool](../tools/recover.py) accepts no cloud configuration. For manual drills use a dedicated
+Only the [operator tool](../tools/recover.py)'s explicit `mirror` command makes storage requests.
+The tests intercept those requests and the machine identity lookup. For manual drills use a dedicated
 socket-only cluster, a mode 0700 socket directory and the local postgres user. Use a fresh database for
 each output, with [the schema](../api/schema.sql) and [service roles](managed/services.sql) installed
 as in the tests. Keep all clients off each target. All directories must be private and frozen.
@@ -78,17 +80,43 @@ protected tree before reopening. Never mount a fallback directory to conceal a m
 
 ## Backup, restore and rollback
 
-Freeze writers and dispatch first. Supply a local generation mirror under
-`$data/objects/<suffix>/originals/<tender>/<version>/<part>/<generation>` alongside the importer's full private
-projects and runs output. Retain that output in independent protected storage. Backup and restore verify
-the database projection against it. Budget for both copies and test capacity with representative page sizes.
-Confirm all outstanding object receipts. Unrecorded parts need manual reconciliation.
+Freeze writers and dispatch first. Use an independently verified, current socket-only PostgreSQL copy.
 In the **current** independent authority copy, record every deleted tender or original in
 `estim.recovery_exclusions(firm,tender,version)` before purge. Version can be null for whole tenders.
 One deleted file excludes the entire tender including derived pages, results and job data. Retain the
 deletion record beyond every affected backup. This table gates recovery only. It does not erase live data.
 Format 2 binds tender, firm and version IDs from the live rows, submitted inputs and deletion records.
 Recreate older backups from a verified frozen source. Resolve conflicting bindings before retrying.
+
+### Fetch new managed originals
+
+Use a private recovery host with temporary encrypted storage. The estimator's computer can stay empty.
+The host needs a separately approved machine identity with object read access to the relevant firm buckets.
+The command uses the fixed metadata endpoint and takes no keys, object names or bucket names. It needs no
+list, write or delete permission. Keep the application, worker and part broker grants unchanged.
+
+For managed uploads alone, start with an empty private `$data` directory. For a mixed backup, use a
+scratch copy of the importer's full private `projects` and `runs` output. Retain those legacy trees in
+independent protected storage. The mirror leaves them alone. Keep the same database frozen through backup.
+Set `$project` to the verified Google project of the uploaders and firm buckets.
+
+```sh
+umask 077
+.venv/bin/python -I tools/recover.py mirror --socket "$sock" --current candidate --bucket-project "$project" --output "$data/objects"
+```
+
+The [mirror](../tools/originals.py) checks deletion bindings and skips excluded tenders before any
+object read. It checks each retained upload against the firm's bucket mapping and reads metadata and
+bytes at the exact recorded generation. It checks sizes, part SHA-256 values and any recorded whole-file
+hashes, then hashes the written files again. Only a complete tree appears at the fresh destination.
+Reconcile missing receipts, including incomplete transfers, before retrying. Never substitute a newer
+generation or drop a project to make the check pass.
+
+### Archive and restore
+
+Keep the archive in independent protected storage. Budget for both copies. The mirror digest covers
+only `objects`. Use the **backup** command's digest for the checks below. After checking the archive,
+discard the scratch copy. Backup and restore also verify the legacy database projection against its trees.
 
 ```sh
 .venv/bin/python -I tools/recover.py backup "$data" --socket "$sock" --current candidate --output "$archive"
@@ -122,4 +150,4 @@ The current build reads the imported estimates from the restored database alone.
 
 Before production, test independent backup storage, point-in-time recovery, object generation remapping,
 deletion capture and alert delivery. Monitor the backup process itself for missed runs. No live alert
-destination, storage adapter, retention period or recovery-time commitment is configured here.
+destination, recovery identity, archive upload, retention period or recovery-time commitment is configured here.

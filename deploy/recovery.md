@@ -108,9 +108,15 @@ umask 077
 The [mirror](../tools/originals.py) checks deletion bindings and skips excluded tenders before any
 object read. It checks each retained upload against the firm's bucket mapping and reads metadata and
 bytes at the exact recorded generation. It checks sizes, part SHA-256 values and any recorded whole-file
-hashes, then hashes the written files again. Only a complete tree appears at the fresh destination.
-Reconcile missing receipts, including incomplete transfers, before retrying. Never substitute a newer
-generation or drop a project to make the check pass.
+hashes, then hashes the written files again. Only a checked tree appears at the fresh destination.
+
+An open or cancelled upload without a job counts once in `incomplete`. The mirror keeps each part with
+a receipt and checks the metadata of every remaining part. Only an explicit absence permits a gap.
+Exit 2 flags these uploads for manual review. Continue the backup with the checked tree. Restore keeps
+these uploads cancelled and creates no job.
+
+If a stored part lacks a receipt, a metadata check fails or a submitted upload lacks any part, stop
+and reconcile before retrying. Never substitute a newer generation or drop a project to pass the check.
 
 ### Archive and restore
 

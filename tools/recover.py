@@ -89,7 +89,7 @@ if __name__ == "__main__":
         reason = str(exc) if isinstance(exc, backup.RecoveryError) else "check isolated inputs, schema and mappings"
         print(json.dumps({"alert": reason, "error": type(exc).__name__}), file=sys.stderr)
         sys.exit(1)
-    if any(report.get(k) for k in ("held", "reconcile", "unassigned", "cancelled")):
+    if any(report.get(k) for k in ("held", "reconcile", "unassigned", "cancelled", "incomplete")):
         report["alert"] = "manual review required before reopening"
     print(json.dumps(dict(report, seconds=round(time.monotonic() - start, 3))))
     sys.exit(2 if "alert" in report else 0)

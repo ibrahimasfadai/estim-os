@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 from standin_identity import PROJECT, TOKEN
 from test_membership import firm, member
-from test_private_upload import CHUNK, grant, intent, seal, send, start
+from test_private_upload import CHUNK, base, grant, intent, seal, send, start
 from test_recovery import fresh
 
 from api import backup, recovery
@@ -37,8 +37,26 @@ def uploads(site, owner, google, bucket, deliver):
 
 @pytest.fixture
 def mirror(uploads, owner, bucket, monkeypatch, tmp_path):
+    return storage(owner, bucket, monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def interrupted(uploads, owner, site, google, bucket, monkeypatch, tmp_path, request):
+    company = firm(owner)
+    person, user = member(owner, google, site[0], company, "interrupted")
+    suffix = grant(owner, company, person)
+    first = b"a" * CHUNK
+    upload = start(user, company, intent(first + b"x", b"last"))
+    assert send(user, upload, first) == 204
+    if getattr(request, "param", "open") == "cancelled":
+        assert user("POST", base(upload) + "/upload/cancel")[0] == 204
+    return upload, f"{PROJECT}-firm-{suffix}", storage(owner, bucket, monkeypatch, tmp_path)
+
+
+def storage(owner, bucket, monkeypatch, tmp_path):
     # The current object can change. Only a GET selecting the recorded generation can retrieve the old bytes.
-    stored = {(name, path, str(g)): raw for (name, path), (g, raw) in bucket.objects.items()}
+    stored: dict[tuple[str, str, str | None], bytes | None] = {
+        (name, path, str(g)): raw for (name, path), (g, raw) in bucket.objects.items()}
     reads = []
     metadata = {}
     scratch = tmp_path / "empty"
@@ -54,13 +72,19 @@ def mirror(uploads, owner, bucket, monkeypatch, tmp_path):
         assert req.get_header("Authorization") == "Bearer " + TOKEN
         name, path = url.path.removeprefix("/storage/v1/b/").split("/o/")
         query = parse_qs(url.query)
-        generation, = query["generation"]
-        assert query["ifGenerationMatch"] == [generation]
+        if query:
+            generation, = query["generation"]
+            assert query["ifGenerationMatch"] == [generation]
+        else:
+            # Only a metadata lookup is allowed for an expected part with no database receipt.
+            generation = next((g for n, p, g in stored if (n, p) == (name, unquote(path))), None)
         key = name, unquote(path), generation
         reads.append(key)
         if key not in stored:
             raise urllib.error.HTTPError(req.full_url, 404, "absent", email.message.Message(), None)
         raw = stored[key]
+        if raw is None:
+            raise urllib.error.HTTPError(req.full_url, 403, "denied", email.message.Message(), None)
         if "alt" in query:
             assert query["alt"] == ["media"]
             return io.BytesIO(raw)
@@ -77,13 +101,73 @@ def mirror(uploads, owner, bucket, monkeypatch, tmp_path):
     return run, scratch, stored, reads, metadata
 
 
+@pytest.mark.parametrize("interrupted", ["open", "cancelled"], indirect=True)
+def test_unsubmitted_upload_keeps_only_receipted_parts_on_restore(interrupted, owner, roles, cluster, tmp_path):
+    upload, name, (run, scratch, stored, reads, _) = interrupted
+    tender = upload["tender"]
+    first, last = (f["version"] for f in upload["files"])
+    report = run()
+    assert report["projects"] == 3 and report["parts"] == 4 and report["incomplete"] == 1
+    assert set(reads) - set(stored) == {
+        (name, f"originals/{tender}/{first}/1", None), (name, f"originals/{tender}/{last}/0", None)}
+    archive = tmp_path / "archive"
+    saved = recovery.capture(owner, scratch, archive)
+    with fresh(cluster) as db:
+        restored = tmp_path / "restored"
+        result = recovery.restore(owner, db, archive, saved["digest"], restored)
+        assert result["projects"] == 3 and result["cancelled"] == 1
+        assert db.execute("SELECT state FROM uploads WHERE tender=%s", (tender,)).fetchone() == ("cancelled",)
+        assert not db.execute("SELECT FROM jobs WHERE tender=%s", (tender,)).fetchall()
+        assert backup.files(restored / "objects") == backup.files(scratch / "objects")
+
+
+def test_unsubmitted_upload_refuses_unreceipted_object_or_lost_receipted_part(interrupted):
+    upload, name, (run, scratch, stored, _, _) = interrupted
+    # Check every expected key, even when an earlier unreceipted part was absent.
+    stray = name, f"originals/{upload['tender']}/{upload['files'][1]['version']}/0", "999"
+    stored[stray] = b"last"
+    with pytest.raises(backup.RecoveryError, match="receipt"):
+        run()
+    stored[stray] = None
+    with pytest.raises(backup.RecoveryError, match="access"):
+        run()
+    del stored[stray]
+    key = next(k for k in stored if k[0] == name)
+    stored[key] = b"b" * CHUNK
+    with pytest.raises(backup.RecoveryError, match="digest"):
+        run()
+    del stored[key]
+    with pytest.raises(backup.RecoveryError, match="generation"):
+        run()
+    assert not list(scratch.iterdir())
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_missing_receipt_after_submission_is_never_an_interrupted_upload(
+        site, owner, google, bucket, monkeypatch, tmp_path, cancel):
+    company = firm(owner)
+    person, user = member(owner, google, site[0], company, "submitted")
+    grant(owner, company, person)
+    upload = start(user, company, intent(b"sent"))
+    assert send(user, upload, b"sent") == 204 and seal(user, upload) == 202
+    if cancel:
+        assert user("POST", base(upload) + "/upload/cancel")[0] == 204
+    owner.execute("UPDATE file_versions SET generations='{}'")
+    owner.execute("UPDATE jobs SET inputs=upload_inputs(tender)")
+    bucket.objects.clear()
+    run, scratch, _, reads, _ = storage(owner, bucket, monkeypatch, tmp_path)
+    with pytest.raises(backup.RecoveryError, match="incomplete"):
+        run()
+    assert not reads and not list(scratch.iterdir())
+
+
 def test_empty_scratch_to_checked_archive_and_restore(mirror, owner, roles, cluster, tmp_path):
     run, scratch, stored, reads, _ = mirror
     expected = {f"{name.split('-firm-')[1]}/{path}/{g}": hashlib.sha256(raw).hexdigest()
                 for (name, path, g), raw in stored.items()}
     stored[("unrelated", "unlisted", "77")] = b"ignore"
     assert not list(scratch.iterdir())
-    assert run() == dict(projects=2, versions=2, parts=3, digest=backup.digest(expected))
+    assert run() == dict(projects=2, versions=2, parts=3, incomplete=0, digest=backup.digest(expected))
     assert set(reads) == set(stored) - {("unrelated", "unlisted", "77")}
     assert backup.files(scratch / "objects") == expected
     with pytest.raises(backup.RecoveryError, match="fresh"):

@@ -31,7 +31,50 @@ async function request(path: string, init?: RequestInit) {
 
 export const transfers = async (): Promise<Transfers> => (await request('uploads')).json()
 const path = (tender: string) => `projects/${tender}/upload`
-export const cancel = (tender: string) => request(path(tender) + '/cancel', { method: 'POST' })
+export const cancel = (tender: string, signal: AbortSignal) => writer(signal)(path(tender) + '/cancel', { method: 'POST' })
+
+function writer(signal: AbortSignal) {
+  const href = globalThis.location?.href
+  return (endpoint: string, init: RequestInit) => {
+    // A hash or request can resolve after navigation, before React aborts the transfer.
+    signal.throwIfAborted()
+    if (globalThis.location?.href !== href || globalThis.document?.body.hidden)
+      throw new Rejected('Uppladdningen har pausats.')
+    return request(endpoint, { ...init, signal })
+  }
+}
+
+function summary({ tender, firm, name, state, run_id }: Progress): Submission {
+  return { tender, firm, name, state, run_id }
+}
+
+async function seal(upload: Submission, versions: string[], write: ReturnType<typeof writer>) {
+  const receipt = await write(path(upload.tender) + '/seal', {
+    method: 'POST', body: JSON.stringify({ versions }),
+  })
+  const job: Pick<Submission, 'state' | 'tender' | 'run_id'> = await receipt.json()
+  if (job.tender !== upload.tender || !job.state || job.state === 'open' || !job.run_id) throw new Error('missing receipt')
+  return { ...upload, state: job.state, run_id: job.run_id }
+}
+
+// Opening recovers a missing part receipt. Only the submit button confirms the versions shown as ready.
+export async function resume(item: Submission, signal: AbortSignal, confirmed?: string[]): Promise<Submission & { versions?: string[] }> {
+  const write = writer(signal)
+  const response = await write(path(item.tender) + '/resume', { method: 'POST' })
+  const upload: Progress = await response.json()
+  if (upload.tender !== item.tender || upload.firm !== item.firm) throw new Rejected(closed)
+  const current = summary(upload)
+  if (current.state !== 'open') return current
+  const { files } = upload
+  if (current.run_id || !files.length || files.some(f => !f.version || f.size <= 0 ||
+    f.digests.length !== Math.ceil(f.size / CHUNK) || !Number.isInteger(f.accepted) ||
+    f.accepted < 0 || f.accepted > f.digests.length)) throw new Rejected(closed)
+  if (files.some(f => f.accepted !== f.digests.length)) return current
+  const versions = files.map(f => f.version)
+  if (!confirmed) return { ...current, versions }
+  if (confirmed.length !== versions.length || versions.some((v, i) => v !== confirmed[i])) throw new Rejected(closed)
+  return seal(current, versions, write)
+}
 
 async function describe(drop: Drop, signal: AbortSignal) {
   const paths = new Set(drop.files.map(f => f.path))
@@ -60,12 +103,7 @@ export interface Selection { drop: Drop; firm: string; ticket: string; tender?: 
 export async function submit(selection: Selection, signal: AbortSignal,
   onOpen: (s: Submission) => void, progress: (message: string) => void) {
   const { drop, firm, ticket, tender } = selection
-  const href = globalThis.location?.href
-  function write(endpoint: string, init: RequestInit) {
-    // A hash or request can resolve after navigation, before React aborts the transfer.
-    if (globalThis.location?.href !== href) throw new Rejected('Uppladdningen har pausats.')
-    return request(endpoint, { ...init, signal })
-  }
+  const write = writer(signal)
   progress('Kontrollerar filerna …')
   const files = await describe(drop, signal)
   const name = drop.name === 'Nytt projekt' ? drop.files[0].file.name : drop.name
@@ -81,10 +119,9 @@ export async function submit(selection: Selection, signal: AbortSignal,
       const picked = files.get(f.path)
       return !picked || picked.size !== f.size || picked.digests.join() !== f.digests.join()
     })) throw new Rejected('Välj samma filer som när du började.')
-  const { tender: id, state } = upload
-  const summary = { tender: id, name: upload.name, firm, state, run_id: upload.run_id }
-  if (state !== 'open') return summary
-  onOpen(summary)
+  const current = summary(upload)
+  if (current.state !== 'open') return current
+  onOpen(current)
   const endpoint = path(upload.tender)
   const total = upload.files.reduce((n, f) => n + f.size, 0)
   let saved = upload.files.reduce((n, f) => n + Math.min(f.size, f.accepted * CHUNK), 0)
@@ -101,10 +138,5 @@ export async function submit(selection: Selection, signal: AbortSignal,
     }
   }
   progress('Skickar filerna för kontroll …')
-  const receipt = await write(endpoint + '/seal', {
-    method: 'POST', body: JSON.stringify({ versions: upload.files.map(f => f.version) }),
-  })
-  const job: Pick<Submission, 'state' | 'tender' | 'run_id'> = await receipt.json()
-  if (job.tender !== id || !job.state || !job.run_id) throw new Error('missing receipt')
-  return { ...summary, state: job.state, run_id: job.run_id }
+  return seal(current, upload.files.map(f => f.version), write)
 }

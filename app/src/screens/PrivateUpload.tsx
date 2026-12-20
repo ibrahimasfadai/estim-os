@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { refreshProjects } from '../app/readings'
 import { useMe } from '../app/me'
-import { cancel, closed, Rejected, submit, transfers, type Selection, type Submission, type Transfers } from '../app/privateUpload'
+import { cancel, closed, Rejected, resume, submit, transfers, type Selection, type Submission, type Transfers } from '../app/privateUpload'
 import DropZone from './DropZone'
 
 const status = {
@@ -17,7 +17,7 @@ export default function PrivateUpload() {
   const firms = useMe(s => s.me?.firms) ?? []
   const [list, setList] = useState<Transfers>()
   const [firm, setFirm] = useState('')
-  const [current, setCurrent] = useState<Submission>()
+  const [current, setCurrent] = useState<Submission & { versions?: string[]; uncertain?: boolean }>()
   const [retry, setRetry] = useState<Selection>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState(() => new URLSearchParams(location.search).has('avslutad') ? closed : '')
@@ -37,6 +37,7 @@ export default function PrivateUpload() {
 
   function remember(upload: Submission) {
     setCurrent(upload)
+    if (upload.state !== 'open') void refreshProjects().catch(() => {})
     setList(old => old && { ...old, uploads: [upload, ...old.uploads.filter(u => u.tender !== upload.tender)] })
   }
 
@@ -46,47 +47,77 @@ export default function PrivateUpload() {
     setRetry(undefined)
   }
 
-  async function send(selection: Selection) {
-    if (active.current) return
-    const controller = new AbortController()
-    active.current = controller
+  function begin() {
+    active.current = new AbortController()
     setError('')
     setRetry(undefined)
-    let resume = selection
+    return active.current.signal
+  }
+
+  function finish(signal: AbortSignal) {
+    if (signal.aborted) return
+    active.current = null
+    setMessage('')
+  }
+
+  async function check(item: Submission, confirmed?: string[]) {
+    if (active.current) return
+    const signal = begin()
+    setCurrent(item)
+    setMessage(confirmed ? 'Skickar filerna för kontroll …' : 'Kontrollerar uppladdningen …')
     try {
-      const done = await submit(selection, controller.signal, upload => {
-        resume = { ...selection, tender: upload.tender }
-        remember(upload)
-      }, setMessage)
-      remember(done)
-      void refreshProjects().catch(() => {})
+      const checked = await resume(item, signal, confirmed)
+      if (signal.aborted) return
+      if (checked.state === 'open') setCurrent(checked)
+      else remember(checked)
     } catch (e) {
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
+      if (e instanceof Rejected) {
+        back()
+        setError(e.message)
+      } else {
+        setCurrent({ ...item, uncertain: true })
+        setError('Det gick inte att bekräfta uppladdningens status.')
+      }
+    } finally { finish(signal) }
+  }
+
+  async function send(selection: Selection) {
+    if (active.current) return
+    const signal = begin()
+    let retry = selection
+    try {
+      const done = await submit(selection, signal, upload => {
+        if (signal.aborted) return
+        retry = { ...selection, tender: upload.tender }
+        remember(upload)
+      }, message => { if (!signal.aborted) setMessage(message) })
+      if (!signal.aborted) remember(done)
+    } catch (e) {
+      if (signal.aborted) return
       if (e instanceof Rejected) setError(e.message)
       else {
         setError('Uppladdningen avbröts. Du kan fortsätta där den stannade.')
-        setRetry(resume)
+        setRetry(retry)
       }
-    } finally {
-      if (active.current === controller) {
-        active.current = null
-        setMessage('')
-      }
-    }
+    } finally { finish(signal) }
   }
 
   async function stop() {
-    if (!current) return
+    if (!current || message === 'Avbryter …') return
     active.current?.abort()
-    active.current = null
-    setRetry(undefined)
+    const signal = begin()
     setMessage('Avbryter …')
     try {
-      await cancel(current.tender)
+      await cancel(current.tender, signal)
+      if (signal.aborted) return
       back()
       setList(old => old && { ...old, uploads: old.uploads.filter(u => u.tender !== current.tender) })
-    } catch { setError('Det gick inte att bekräfta avbrottet. Ladda om sidan.') }
-    finally { setMessage('') }
+    } catch {
+      if (signal.aborted) return
+      setCurrent({ ...current, uncertain: true })
+      setError('Det gick inte att bekräfta avbrottet.')
+    } finally { finish(signal) }
   }
 
   const company = (id: string) => {
@@ -112,12 +143,18 @@ export default function PrivateUpload() {
         {current.run_id && <a className="btnp" href={`/p/${current.tender}/oversikt`}>Följ läsningen</a>}
         <button className="btnp" onClick={back}>Nytt underlag</button>
       </> : <>
-        {!message && (current || firm) && <>
+        {!message && (current?.uncertain ? (
+          <button className="btnp" onClick={() => void check(current)}>Kontrollera status igen</button>
+        ) : current?.versions ? <>
+          <div role="status">Alla filer är sparade. Underlaget har inte skickats för läsning.</div>
+          <button className="btnp" onClick={() => void check(current, current.versions)}>Skicka för läsning</button>
+          <span style={{ color: 'var(--ink-2)' }}>När filerna har kontrollerats ställs läsningen i kö.</span>
+        </> : (current || firm) && <>
           {current && <span>Välj samma mapp eller filer igen. Redan sparade delar skickas inte på nytt.</span>}
           {retry && <button className="btnp" onClick={() => void send(retry)}>Försök igen</button>}
           <DropZone key={current?.tender ?? firm} onAccepted={drop => void send({ drop, firm: current?.firm ?? firm, tender: current?.tender, ticket: crypto.randomUUID() })} />
           <span style={{ color: 'var(--ink-2)' }}>Du kan fortsätta i 24 timmar. När filerna har kontrollerats ställs läsningen i kö.</span>
-        </>}
+        </>)}
         {current && !message && <button className="btn" onClick={back}>Tillbaka till uppladdningar</button>}
         {current && <button className="btn" disabled={message === 'Avbryter …'} onClick={() => void stop()}>Avbryt uppladdningen</button>}
         {!current && !message && list?.uploads.map(item => (
@@ -125,7 +162,7 @@ export default function PrivateUpload() {
             <span style={{ overflowWrap: 'anywhere' }}>{title(item)}</span>
             {item.run_id ? <a className="btn" href={`/p/${item.tender}/oversikt`}>Visa läsning</a>
               : item.state !== 'open' ? <span>{status[item.state]}</span>
-              : <button className="btn" onClick={() => { setCurrent(item); setError(''); setRetry(undefined) }}>Fortsätt</button>}
+              : <button className="btn" onClick={() => void check(item)}>Fortsätt</button>}
           </div>
         ))}
       </>}

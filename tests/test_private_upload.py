@@ -310,9 +310,17 @@ def test_changed_object_is_never_sealed(site, owner, google, bucket, deliver, ch
     assert not owner.execute("SELECT FROM manifests").fetchall()
 
 
-def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, bucket, tmp_path, deliver):
+def browser(tmp_path, user, **settings):
     if not os.getenv("ESTIM_TEST_BROWSER"):
         pytest.skip("set ESTIM_TEST_BROWSER=1 to run Chromium on the local fixtures")
+    app = Path(__file__).resolve().parents[1] / "app"
+    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
+                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["node", "e2e-live/private-upload.mjs"], cwd=app, check=True, timeout=60, text=True,
+                   input=json.dumps({"baseURL": user.origin, "cookie": user.cookie, **settings}))
+
+
+def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, bucket, tmp_path, deliver):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "browser")
@@ -320,15 +328,40 @@ def test_private_upload_browser_recovers_accepted_bytes(site, owner, google, buc
     b = firm(owner)
     owner.execute("INSERT INTO memberships VALUES (%s,%s,'member')", (b, pid))
     grant(owner, b, pid)
-    app = Path(__file__).resolve().parents[1] / "app"
-    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
-                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["node", "e2e-live/private-upload.mjs"], cwd=app, check=True, timeout=60, text=True,
-                   input=json.dumps({"baseURL": user.origin, "cookie": user.cookie, "a": str(a), "b": str(b)}))
+    browser(tmp_path, user, a=str(a), b=str(b))
     assert owner.execute("SELECT firm FROM uploads").fetchall() == [(b,)]
     assert bucket.written == [len(PDF), CHUNK, 3]
     assert owner.execute("SELECT state FROM jobs").fetchone() == ("pending_verification",)
     assert deliver()
+    assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
+
+
+def test_private_submit_from_another_desktop(site, owner, google, bucket, tmp_path, deliver):
+    port, _ = site
+    company = firm(owner)
+    pid, user = member(owner, google, port, company, "desktop")
+    grant(owner, company, pid)
+    cancelled = start(user, company, intent(PDF))
+    assert send(user, cancelled) == 204
+    first = bytes(CHUNK)
+    upload = start(user, company, intent(PDF, first + PDF))
+    assert send(user, upload) == send(user, upload, first, 1) == 204
+
+    def disconnect():
+        raise OSError("lost final storage response")
+
+    bucket.after = disconnect
+    assert send(user, upload, PDF, 1, 1) == 503
+    bucket.after = lambda: None
+    assert seal(user, upload) == 409
+    person = google.account("desktop@example.test")
+    code, fresh = sign_in(port, {"email": person["email"], "password": person["password"]})
+    assert code == 200 and fresh.cookie != user.cookie
+    browser(tmp_path, fresh, tender=upload["tender"], cancelled=cancelled["tender"])
+    assert bucket.written == [len(PDF), len(PDF), CHUNK, len(PDF)]
+    assert owner.execute("SELECT tender::text, state FROM jobs").fetchall() == [
+        (upload["tender"], "pending_verification")]
+    assert deliver() and not deliver()
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
 
 

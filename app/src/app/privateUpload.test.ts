@@ -1,6 +1,58 @@
 // @ts-ignore bun:test types are not installed for the app tsconfig
-import { expect, test } from 'bun:test'
-import { submit } from './privateUpload'
+import { afterEach, expect, test } from 'bun:test'
+import { Rejected, resume, submit, type Submission } from './privateUpload'
+
+const real = globalThis.fetch
+afterEach(() => { globalThis.fetch = real })
+
+const item: Submission = { firm: 'a', tender: 't', name: 'Test', state: 'open', run_id: null }
+const first = { path: 'A.pdf', size: 10, version: 'a', digests: ['x'], accepted: 1 }
+const last = { path: 'B.pdf', size: (4 << 20) + 1, version: 'b', digests: ['y', 'z'], accepted: 2 }
+const complete = { ...item, files: [first, last] }
+
+function answer(body: unknown, status = 200) {
+  const calls: string[] = []
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push(init.method + ' ' + url.split('/upload/').pop())
+    return Response.json(body, { status })
+  }) as unknown as typeof fetch
+  return calls
+}
+
+test('only every accepted part makes an open upload ready, even when the last part is tiny', async () => {
+  const signal = new AbortController().signal
+  for (const files of [[first, { ...last, accepted: 1 }], [{ ...first, accepted: 0 }, last]]) {
+    const calls = answer({ ...item, files })
+    expect((await resume(item, signal)).versions).toBeUndefined()
+    expect((await resume(item, signal, ['a', 'b'])).versions).toBeUndefined()
+    expect(calls).toEqual(['POST resume', 'POST resume'])
+  }
+  const calls = answer(complete)
+  expect((await resume(item, signal)).versions).toEqual(['a', 'b'])
+  expect(calls).toEqual(['POST resume'])
+})
+
+test('a stale confirmation cannot submit another upload, changed versions or an invalid part count', async () => {
+  for (const change of [{ tender: 'other' }, { firm: 'other' }, { run_id: 'started' }, { files: [] },
+    { files: [first, { ...last, version: 'different' }] }, { files: [first, { ...last, accepted: 3 }] },
+    { files: [first, { ...last, digests: [], accepted: 0 }] }]) {
+    const calls = answer({ ...complete, ...change })
+    await expect(resume(item, new AbortController().signal, ['a', 'b'])).rejects.toBeInstanceOf(Rejected)
+    expect(calls).toEqual(['POST resume'])
+  }
+})
+
+test('another desktop submitted or cancelled, or access ended while the button was visible', async () => {
+  const signal = new AbortController().signal
+  const calls = answer({ ...complete, state: 'queued', run_id: 'job' })
+  expect(await resume(item, signal, ['a', 'b'])).toEqual({ ...item, state: 'queued', run_id: 'job' })
+  expect(calls).toEqual(['POST resume'])
+  for (const status of [403, 404, 410]) {
+    const denied = answer({}, status)
+    await expect(resume(item, signal, ['a', 'b'])).rejects.toBeInstanceOf(Rejected)
+    expect(denied).toEqual(['POST resume'])
+  }
+})
 
 test('reject the entire selection before hashing the first file', async () => {
   let reads = 0

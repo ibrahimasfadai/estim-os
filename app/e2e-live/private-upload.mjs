@@ -1,13 +1,23 @@
-// The local API accepts each part, then the tab loses the second response.
+// Chromium against the disposable private API, with only invented accounts and documents.
 import { readFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
 
-const { baseURL, cookie, a, b } = JSON.parse(readFileSync(0, 'utf8'))
+const { baseURL, cookie, a, b, tender, cancelled } = JSON.parse(readFileSync(0, 'utf8'))
 const browser = await chromium.launch()
 try {
-  const page = await browser.newPage({ baseURL })
-  await page.context().addCookies([{ name: 'estim_session', value: cookie, url: baseURL, httpOnly: true }])
+  const context = await browser.newContext({ baseURL })
+  await context.addCookies([{ name: 'estim_session', value: cookie, url: baseURL, httpOnly: true }])
+  const page = await context.newPage()
   await page.goto('/nytt')
+  if (tender) {
+    await cancelSaved(page)
+    await submitSaved(page)
+  } else await sendFiles(page)
+} finally {
+  await browser.close()
+}
+
+async function sendFiles(page) {
   const firm = page.getByLabel('Företag')
   const writes = []
   page.on('request', req => { if (['PUT', 'POST'].includes(req.method())) writes.push(req.method()) })
@@ -100,6 +110,8 @@ try {
   await expect(page.getByRole('button', { name: 'Fortsätt' })).toBeVisible()
   await page.reload()
   await page.getByRole('button', { name: 'Fortsätt' }).click()
+  await expect(page.getByText('Välj samma mapp eller filer igen.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Skicka för läsning' })).toHaveCount(0)
   await pick.setInputFiles([files[0], { ...files[1], buffer: Buffer.alloc(files[1].buffer.length, 6) }])
   await expect(page.getByRole('alert')).toContainText('samma filer')
   await pick.setInputFiles(files)
@@ -113,6 +125,92 @@ try {
   await expect(again).toHaveCount(0)
   const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
   for (const f of files) expect(stored).not.toContain(f.name)
-} finally {
-  await browser.close()
+}
+
+// Click in the same task as the fresh response, before the next write or React's cleanup.
+async function interrupt(button) {
+  await button.evaluate(button => {
+    const json = Response.prototype.json
+    Response.prototype.json = async function () {
+      const body = await json.call(this)
+      if (this.url.endsWith('/upload/resume')) {
+        Response.prototype.json = json
+        button.click()
+      }
+      return body
+    }
+  })
+}
+
+async function cancelSaved(page) {
+  const other = await page.context().newPage()
+  await other.goto('/nytt')
+  const seals = []
+  for (const tab of [page, other]) {
+    tab.on('request', req => { if (req.url().endsWith('/seal')) seals.push(req.url()) })
+    const row = tab.locator('.glass').filter({ hasText: cancelled.slice(0, 8) })
+    await row.getByRole('button', { name: 'Fortsätt' }).click()
+    await expect(tab.getByRole('button', { name: 'Skicka för läsning' })).toBeVisible()
+  }
+  await interrupt(page.getByRole('button', { name: 'Avbryt uppladdningen' }))
+  await page.getByRole('button', { name: 'Skicka för läsning' }).click()
+  await expect(page.getByRole('button', { name: 'Fortsätt' })).toHaveCount(1)
+  await other.getByRole('button', { name: 'Skicka för läsning' }).click()
+  await expect(other.getByRole('alert')).toContainText('behörighet')
+  await other.close()
+  expect(seals).toEqual([])
+}
+
+// The previous computer lost the last storage receipt. This browser has only a fresh login.
+async function submitSaved(page) {
+  const writes = []
+  page.on('request', req => {
+    if (['PUT', 'POST'].includes(req.method())) writes.push([req.method(), new URL(req.url()).pathname])
+  })
+  const upload = `/api/projects/${tender}/upload`
+  const open = page.getByRole('button', { name: 'Fortsätt' })
+  const send = page.getByRole('button', { name: 'Skicka för läsning' })
+  await open.click()
+  await expect(page.getByRole('status')).toContainText('Alla filer är sparade')
+  await expect(send).toBeVisible()
+  await expect(page.getByTestId('drop-zone')).toHaveCount(0)
+  expect(writes).toEqual([['POST', upload + '/resume']])
+  await page.getByRole('button', { name: 'Tillbaka till uppladdningar' }).click()
+  await open.click()
+  await expect(send).toBeVisible()
+  expect(writes).toEqual(Array(2).fill(['POST', upload + '/resume']))
+
+  // The confirmation rechecks access. A stale tab must leave without submitting.
+  await page.route('**/upload/resume', route => route.continue({
+    headers: { ...route.request().headers(), 'x-estim-session': 'old' },
+  }), { times: 1 })
+  await send.click()
+  await expect(page).toHaveURL(baseURL + '/logga-in')
+  await page.goto('/nytt')
+  await open.click()
+  await expect(send).toBeVisible()
+
+  await interrupt(page.getByTestId('nav-projekt'))
+  await send.click()
+  await expect(page).toHaveURL(baseURL + '/projekt')
+  await page.getByTestId('nav-new').click()
+  await open.click()
+  await expect(send).toBeVisible()
+  expect(writes.every(([method, path]) => method === 'POST' && path === upload + '/resume')).toBe(true)
+
+  // The job exists even if the submitting computer never receives the receipt.
+  await page.route('**/upload/seal', async route => {
+    expect((await route.fetch()).status()).toBe(202)
+    await route.abort()
+  })
+  await send.evaluate(button => { button.click(); button.click() })
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByRole('button', { name: 'Kontrollera status igen' }).click()
+  await expect(page.getByText('Filerna är mottagna och väntar på kontroll.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Följ läsningen' })).toHaveAttribute('href', `/p/${tender}/oversikt`)
+  await expect(send).toHaveCount(0)
+  expect(writes.filter(([, path]) => !path.endsWith('/resume'))).toEqual([['POST', upload + '/seal']])
+  const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect(stored).not.toContain('folder/')
+  expect(stored).not.toContain(tender)
 }

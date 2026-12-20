@@ -71,7 +71,7 @@ function PreviewList({ preview, kind }: { preview: Preview; kind: 'tallies' | 'r
             {'countSource' in row && row.n !== null && <div className="lbl" style={{ marginTop: 8 }}>
               {row.countSource ? 'Angiven antalskälla' : 'Ingen särskild antalskälla. Kontrollera mängden i underlaget.'}
             </div>}
-            {refs.map(({ source, id }) => <Citation key={id} source={source} preview={preview} open={expanded.has(id)} toggle={() => toggle(id)} />)}
+            {refs.map(({ source, id }) => <Citation key={id} source={source} url={previewPage(preview, source.d, source.p)} version={preview.version} open={expanded.has(id)} toggle={() => toggle(id)} />)}
           </li>
         ))}
       </ul>
@@ -84,9 +84,8 @@ function PreviewList({ preview, kind }: { preview: Preview; kind: 'tallies' | 'r
   )
 }
 
-function Citation({ source: r, preview, open, toggle }: { source: Source; preview: Preview; open: boolean; toggle: () => void }) {
+export function Citation({ source: r, url, version, open, toggle }: { source: Source; url: string; version: string; open: boolean; toggle: () => void }) {
   const [missing, setMissing] = useState(false)
-  const url = previewPage(preview, r.d, r.p)
   const [image, setImage] = useState<string>()
   const src = privateSession() ? image : url
   useEffect(() => {
@@ -119,7 +118,7 @@ function Citation({ source: r, preview, open, toggle }: { source: Source; previe
   // Before the observer sees the new layout, it still tells which page the estimator was reading.
   useLayoutEffect(() => {
     if (inView.current) viewer.current?.scrollIntoView({ block: 'nearest' })
-  }, [preview.version])
+  }, [version])
   // PDF images are rendered in parallel. A quote can arrive before its page.
   useEffect(() => {
     if (!open || !missing) return

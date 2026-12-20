@@ -1,4 +1,5 @@
 """Requirements and provisional counts from completed groups, separate from the result."""
+import hashlib
 import json
 import math
 import re
@@ -10,7 +11,7 @@ from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
-from pipeline import load, save
+from pipeline import dump, load, save
 from pipeline.check import WORKBOOK_AMOUNT, place, resolve_quote, unique_lines
 from pipeline.intake import MASK
 from pipeline.workbook import indexed_lines
@@ -237,6 +238,39 @@ def publish(run: Path, rows: list[dict], processed: int, total: int,
             path.unlink(missing_ok=True)
             return None
         return snapshot
+
+
+def final_sources(run: Path, bundle: dict) -> dict:
+    """Box the delivered citations, including post, table, requirement and form evidence absent from preview."""
+    attempt = str((run / "lock").stat().st_mtime_ns)
+    sources: dict[tuple, dict] = {}
+    pages = {}
+
+    def visit(node):
+        if isinstance(node, list):
+            for item in node:
+                visit(item)
+        elif isinstance(node, dict):
+            if {"d", "p", "q"} <= node.keys():
+                source = _source(run, attempt, node)
+                if not source:
+                    raise ValueError("unlocated final citation")
+                sources[tuple(node[k] for k in ("d", "p", "line", "endLine", "q"))] = source
+                name = f"{source['d']}-{source['p']}.webp"
+                if name not in pages:
+                    pages[name] = hashlib.sha256((run / "b/pages" / name).read_bytes()).hexdigest()
+            else:
+                for key, value in node.items():
+                    if key != "cells":
+                        visit(value)
+
+    try:
+        visit(bundle)
+    finally:
+        # A standalone rebuild has no reading context to release the cached tender text.
+        _located.cache_clear()
+        _sources.cache_clear()
+    return {"bundle": hashlib.sha256(dump(bundle)).hexdigest(), "refs": list(sources.values()), "pages": pages}
 
 
 def clear(run: Path) -> None:

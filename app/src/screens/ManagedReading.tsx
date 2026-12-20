@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { CheckCircle2, CirclePause, WifiOff } from 'lucide-react'
 import { checkedPreview, type Preview } from '../app/preview'
 import { refreshProjects } from '../app/readings'
@@ -30,7 +31,7 @@ const stops: Record<string, string> = {
 }
 
 function note(s: Progress) {
-  if (s.state === 'completed') return 'Kontrollera mängderna mot originalen. Utkastet är inte godkänt för anbud.'
+  if (s.state === 'completed') return 'Öppna kalkylen för att se aktuella mängder, källor och godkännande.'
   if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Aktiva projekt.'
   if (s.reason && stops[s.reason]) {
     const section = s.failure?.section
@@ -118,6 +119,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
               {s.preview && <span>{fmtNum(s.requirements)} krav med kontrollerade citat · {plural(s.tallies, 'preliminär mängd', 'preliminära mängder')}</span>}
             </div>
           </div>
+          {done && <Link className="btnp" style={{ marginTop: 16 }} to={`/p/${id}/moment`}>Granska kalkylen</Link>}
           {s.own && !done && !stopped && <>
             {check > 0 && !stopping && <p role="alert">Läsningen har inte avbrutits. Försök igen om du vill stoppa den.</p>}
             <button className="btn" disabled={stopping} onClick={() => void stop()} style={{ marginTop: 16 }}>
@@ -128,6 +130,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
       </section>
       {done && s?.draft && <section className="card" style={card}>
         <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 500 }}>Kalkylutkast · {plural(s.draft.length, 'post', 'poster')}</h3>
+        <p className="lbl">Ursprungliga mängder före granskning</p>
         {s.draft.map(p => <div key={p.nr} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '10px 0', fontSize: 14, borderTop: '1px solid var(--row)' }}>
           <span>{p.nr} · {p.name}</span><span className="num">{p.q === null ? 'Okänt antal' : `${p.q.toLocaleString('sv-SE', { maximumSignificantDigits: 17 })} ${p.unit}`}</span>
         </div>)}

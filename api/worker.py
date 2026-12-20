@@ -96,15 +96,18 @@ class Attempt:
             self.renew()
             with self.heartbeat():
                 try:
-                    reader(tender, run, Calls(self, gateway, run, tender))
+                    calls = Calls(self, gateway, run, tender)
+                    reader(tender, run, calls)
+                    bundle, report = reading.result(run)
+                    sources, pages = reading.final_sources(run, bundle, report, calls.saved)
                 except (ValueError, reading.Refused, StoreError):
                     self.fail(reading.failure(run))
                     return
-            bundle, report = reading.result(run)
             ledger = run / "attempts.jsonl"
             history = [json.loads(row) for row in ledger.read_bytes().splitlines()] if ledger.exists() else None
-            self.db.execute("SELECT publish_job(%s,%s,%s,%s,%s,%s)",
-                            (*self.key, Jsonb(bundle), Jsonb(report), Jsonb(history) if history else None))
+            self.db.execute("SELECT publish_job(%s,%s,%s,%s,%s,%s,%s,%s,%s)", (
+                *self.key, Jsonb(bundle), Jsonb(report), Jsonb(history) if history else None,
+                Jsonb(sources), list(pages), list(pages.values())))
 
     def fail(self, detail=None):
         self.db.execute("SELECT fail_job(%s,%s,%s,%s,%s)",

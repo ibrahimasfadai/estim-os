@@ -29,7 +29,8 @@ class Database:
                     SELECT 1 FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT rolbypassrls
                     AND pg_has_role('estim_app', 'USAGE') AND NOT has_schema_privilege('estim', 'CREATE')
                     AND row_security_active('estim.tenders') AND row_security_active('estim.changes')
-                    AND row_security_active('estim.reading_pages')
+                    AND row_security_active('estim.reading_pages') AND row_security_active('estim.reading_results')
+                    AND row_security_active('estim.review_events')
                     AND row_security_active('estim.jobs') AND NOT pg_has_role('estim_worker', 'USAGE')
                     AND row_security_active('estim.uploads') AND row_security_active('estim.file_versions')
                     AND row_security_active('estim.assignments') AND row_security_active('estim.memberships')

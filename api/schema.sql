@@ -302,6 +302,7 @@ CREATE TABLE job_attempts (
 -- inputs for replay. Re-cutting the same pages can produce different bytes.
 CREATE TABLE reading_pages (
     firm uuid, job uuid, attempt uuid, path text, image bytea NOT NULL,
+    digest bytea GENERATED ALWAYS AS (sha256(image)) STORED,
     PRIMARY KEY (firm, job, attempt, path),
     FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
 );
@@ -321,9 +322,19 @@ CREATE TABLE provider_steps (
 );
 CREATE TABLE reading_results (
     firm uuid, job uuid, attempt uuid NOT NULL, bundle jsonb NOT NULL, report jsonb NOT NULL,
-    ledger jsonb,
+    ledger jsonb, sources jsonb NOT NULL, fingerprint bytea NOT NULL,
     PRIMARY KEY (firm, job), FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
 );
+-- Append-only decisions. The last event alone can approve a revision. A correction supersedes it.
+CREATE TABLE review_events (
+    firm uuid, job uuid, seq integer CHECK (seq > 0),
+    author uuid NOT NULL REFERENCES people, who text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    revision text NOT NULL, nr text, before numeric, quantity numeric,
+    CHECK ((nr IS NULL AND before IS NULL AND quantity IS NULL) OR
+           (nr IS NOT NULL AND quantity IS NOT NULL AND quantity > 0 AND quantity <= 1000000000)),
+    PRIMARY KEY (firm, job, seq), FOREIGN KEY (firm, job) REFERENCES reading_results (firm, job)
+);
+ALTER TABLE review_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE worker_firms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_attempts ENABLE ROW LEVEL SECURITY;
@@ -333,9 +344,26 @@ ALTER TABLE reading_pages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reading_cuts ENABLE ROW LEVEL SECURITY;
 CREATE POLICY cited ON reading_pages FOR SELECT USING (EXISTS (
     SELECT FROM jobs j WHERE j.firm = reading_pages.firm AND j.id = reading_pages.job
-        AND j.preview->>'attempt' = reading_pages.attempt::text
+        AND (j.preview->>'attempt' = reading_pages.attempt::text OR EXISTS (
+            SELECT FROM reading_results r WHERE (r.firm, r.job, r.attempt) =
+                (reading_pages.firm, reading_pages.job, reading_pages.attempt)
+                AND r.sources->'pages' ? reading_pages.path
+        ))
 ));
 CREATE POLICY visible_job ON jobs FOR SELECT USING ((firm, tender) IN (SELECT firm, tender FROM uploads));
+
+CREATE POLICY completed ON reading_results FOR SELECT USING (
+    (firm, job, attempt) IN (SELECT firm, id, attempt FROM jobs WHERE state = 'completed')
+);
+CREATE POLICY review_history ON review_events FOR SELECT USING (
+    (firm, job) IN (SELECT firm, job FROM reading_results)
+);
+CREATE POLICY record_review ON review_events FOR INSERT WITH CHECK (
+    author = (SELECT actor()) AND (firm, job) IN (
+        SELECT j.firm, j.id FROM jobs j JOIN assignments a USING (firm, tender)
+        WHERE j.state = 'completed' AND (a.role = 'owner' OR (a.role = 'editor' AND nr IS NOT NULL))
+    )
+);
 
 CREATE VIEW job_status WITH (security_invoker = true) AS
     SELECT j.id, j.tender, j.submitted, j.verified_bytes, j.verified_files, j.steps,
@@ -739,8 +767,16 @@ BEGIN
     END IF;
 END $$;
 
+-- Bind approval to the checked bundle, highlights and original object generations.
+CREATE FUNCTION review_fingerprint(target uuid, content jsonb, evidence jsonb, inventory jsonb) RETURNS bytea
+LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT sha256(convert_to(jsonb_build_array(content, evidence, inventory,
+        jsonb_agg(to_jsonb(m) ORDER BY m.version))::text, 'UTF8'))
+    FROM manifests m WHERE m.tender = target
+$$;
+
 CREATE FUNCTION publish_job(company uuid, run uuid, ticket uuid, bundle jsonb, report jsonb,
-                            ledger jsonb DEFAULT NULL) RETURNS void
+                            ledger jsonb, sources jsonb, paths text[], images bytea[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE item authorized_jobs;
 BEGIN
@@ -751,7 +787,14 @@ BEGIN
         THEN RAISE insufficient_privilege; END IF;
     IF EXISTS (SELECT FROM provider_steps WHERE job = run AND answer_sha256 IS DISTINCT FROM sha256(answer))
         THEN RAISE check_violation USING MESSAGE = 'changed reply'; END IF;
-    INSERT INTO reading_results VALUES (company, run, ticket, bundle, report, ledger);
+    INSERT INTO reading_pages SELECT company, run, ticket, path, image FROM unnest(paths, images) AS p(path,image)
+        ON CONFLICT DO NOTHING;
+    IF EXISTS (SELECT FROM jsonb_each_text(sources->'pages') s
+        LEFT JOIN reading_pages p ON (p.firm,p.job,p.attempt,p.path) = (company,run,ticket,s.key)
+        WHERE encode(p.digest, 'hex') IS DISTINCT FROM s.value)
+        THEN RAISE check_violation USING MESSAGE = 'changed source'; END IF;
+    INSERT INTO reading_results VALUES (company, run, ticket, bundle, report, ledger, sources,
+        review_fingerprint(item.tender, bundle, sources, item.files));
     UPDATE jobs SET state = 'completed', lease_until = NULL, draft = (
         SELECT jsonb_agg(jsonb_build_object('nr', p->>'nr', 'name', p->>'name', 'q', p->'q', 'unit', p->>'unit'))
         FROM jsonb_array_elements(bundle->'posts') p
@@ -763,8 +806,11 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
 GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job TO estim_app;
 GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps,
-              dispatching, files, preview, failure, draft) ON jobs TO estim_app;
-GRANT SELECT ON reading_pages TO estim_app;
+              attempt, dispatching, files, preview, failure, draft) ON jobs TO estim_app;
+GRANT EXECUTE ON FUNCTION review_fingerprint TO estim_app;
+GRANT SELECT ON reading_pages, review_events TO estim_app;
+GRANT SELECT (firm, job, attempt, bundle, sources, fingerprint) ON reading_results TO estim_app;
+GRANT INSERT (firm, job, seq, author, who, revision, nr, before, quantity) ON review_events TO estim_app;
 GRANT USAGE ON SCHEMA estim TO estim_worker;
 GRANT EXECUTE ON FUNCTION claim_job, renew_job, fail_job, verify_file, seal_job,
     paid_step, receive_step, publish_job, checkpoint_job, job_cuts, save_cut TO estim_worker;

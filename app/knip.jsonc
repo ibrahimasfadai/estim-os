@@ -4,6 +4,7 @@
     "scripts/patterns.ts", // tests/test_patterns.py runs it
     "e2e-live/private-upload.mjs", // tests/test_private_upload.py runs the resume check
     "e2e-live/managed-reading.mjs", // tests/test_managed_reader.py opens checked sources during a real reading
+    "e2e-live/managed-review.mjs", // tests/test_review.py opens and exports a managed calculation
     "e2e-live/membership.mjs", // tests/test_membership.py runs the PostgreSQL browser check
     "scripts/el-ord.ts", // run by hand: it writes src/projects/*/gen/el-ord.json
     "src/projects/*/check.ts" // run by hand: it checks a compiled-in project's quotes and totals

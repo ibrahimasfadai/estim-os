@@ -443,6 +443,8 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, poo
         for part in drawing:
             part.result()
         files, checked = result(run, data, draft, meta["created"])
+        if direct:
+            review_sources(run, files, checked)
     bundle = files.pop("bundle.json")
     log_invocation("done")
     told = report(run, meta, checked)
@@ -460,6 +462,18 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, poo
           f"quotes verified {q['verified']}, moved {q['moved']}, dropped {q['dropped']}; "
           f"{told['posts']} posts, {told['hours']} h", flush=True)
     return run
+
+
+def review_sources(run: Path, files: dict, checked: dict) -> None:
+    """A managed delivery must reproduce its final evidence as well as the calculation."""
+    audit = checked["integrated"]
+    gaps = ("unmapped", "unresolved", "unsourced", "missing_quantities")
+    issues = ("missing_materials", "duplicate_purchases", "undocumented_purchases", "unresolved_tallies")
+    sources = preview.final_sources(run, files["bundle.json"])
+    sources["complete"] = (not checked["dropped"] and not any(audit[k] for k in gaps)
+                           and not any(audit["closing"][k] for k in issues))
+    files["sources.json"] = sources
+    checked["sources_sha256"] = hashlib.sha256(dump(sources)).hexdigest()
 
 
 def quality_review(bundle: dict, audit: dict) -> dict:
@@ -558,7 +572,8 @@ def rebuild(run: Path) -> dict[str, bytes]:
     meta, data = load(run / "run.json"), load(run / "intake.json")
     if "integrated" in meta["settings"] and not (run / "bundle.json").is_file():
         raise Stop("record", "this reading has no completed bundle")
-    if load(run / "report.json").get("calls") != records(run):
+    original = load(run / "report.json")
+    if original.get("calls") != records(run):
         raise Stop("record", "the records in calls/ are not the ones its result was built from")
     reader = Reader(run, data, meta["settings"]["model"], meta["settings"]["thinking"], stored=True,
                     integrated=meta["settings"].get("integrated"))
@@ -566,6 +581,8 @@ def rebuild(run: Path) -> dict[str, bytes]:
     if unused := [step_of(name) for name in records(run) if run / "calls" / name not in reader.used]:
         raise Stop("record", f"the records of {', '.join(unused)} answer no step this code asks")
     files, checked = result(run, data, draft, meta["created"])
+    if "sources_sha256" in original:
+        review_sources(run, files, checked)
     bundle = files.pop("bundle.json")
     files |= {"report.json": report(run, meta, checked, legacy=reader.legacy), "bundle.json": bundle}
     return {path: dump(value) for path, value in files.items()}

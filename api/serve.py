@@ -30,7 +30,7 @@ from psycopg_pool import PoolTimeout
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from api import backup, reading, uploads  # noqa: E402
+from api import backup, reading, review, uploads  # noqa: E402
 from api.identity import (  # noqa: E402
     MAX_EMAIL,
     SESSION_TTL,
@@ -193,7 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < n <= uploads.CHUNK:
                 raise reading.Refused(413, "invalid part length")
             self._chunk = self.rfile.read(n)
-        if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal):
+        if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal,
+                      Handler.decision):
             self._body = self.body()
         assert token is not None
         if handle == Handler.seal:
@@ -213,7 +214,8 @@ class Handler(BaseHTTPRequestHandler):
         with database.request(token) as self.store:
             if slug := params.get("slug"):
                 self.submission = self.store.require(slug, self.command)
-                if self.submission and handle in (Handler.status, Handler.preview_page) and not tab:
+                if self.submission and not tab and handle in (
+                        Handler.status, Handler.preview_page, Handler.review, Handler.source):
                     raise NoAccess
             handle(self, **params)
             # Do not publish a result if access ended during a file read, or before a write commits.
@@ -415,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def private(self) -> Tenders:
         if not isinstance(self.store, Tenders):
-            raise NoAccess
+            raise reading.Refused(404, "no managed tender")
         return self.store
 
     def transfers(self):
@@ -483,6 +485,19 @@ class Handler(BaseHTTPRequestHandler):
                     if self.query.get("d") == [doc] and self.query.get("p") == [str(page)]:
                         return self.file(run.resolve() / "b/pages", [f"{doc}-{page}.webp"], None, kept=False)
         self.reply(404, {"error": "no such page"})
+
+    def review(self, slug: str, run_id: str):
+        self.reply(200, review.current(self.private().db, slug, run_id))
+
+    def source(self, slug: str, run_id: str):
+        self.send(200, review.page(self.private().db, slug, run_id, self.query), "image/webp")
+
+    def decision(self, slug: str, run_id: str, action: str):
+        result = review.decide(self.private().db, slug, run_id, action, self.body(), self.who["email"])
+        if isinstance(result, bytes):
+            return self.send(200, result, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers=[("Content-Disposition", 'attachment; filename="Kalkyl.xlsx"')])
+        self.reply(200, result)
 
     def cancel(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders):
@@ -597,6 +612,9 @@ ROUTES = [
     ("DELETE", "/api/projects/<slug>", Handler.remove),
     ("GET", "/api/projects/<slug>/runs/<run_id>", Handler.status),
     ("GET", "/api/projects/<slug>/runs/<run_id>/preview/page", Handler.preview_page),
+    ("GET", "/api/projects/<slug>/runs/<run_id>/review", Handler.review),
+    ("GET", "/api/projects/<slug>/runs/<run_id>/review/page", Handler.source),
+    ("POST", "/api/projects/<slug>/runs/<run_id>/review/<action>", Handler.decision),
     ("POST", "/api/projects/<slug>/runs/<run_id>/cancel", Handler.cancel),
     ("POST", "/api/projects/<slug>/runs/<run_id>/retry", Handler.retry),
     ("POST", "/api/projects/<slug>/members", Handler.assignment),

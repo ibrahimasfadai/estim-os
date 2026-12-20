@@ -64,7 +64,7 @@ export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 const statusTimeout = () => AbortSignal.timeout(15_000)
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`, undefined, statusTimeout())
 
-const runPath = (slug: string, run: string) => `${API}/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
+export const runPath = (slug: string, run: string) => `${API}/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
 /** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). `sent`
  * is told the part of the bytes sent, from 0 to 1, as it grows; fetch tells none, so XMLHttpRequest sends it. The
  * status, and the run id once its reading has started (202); 409 when the slug is taken. 0 when nothing answered. */

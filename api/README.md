@@ -106,8 +106,8 @@ gets just the version in place of unchanged evidence. Each checkpoint commits ci
 references together. A replacement keeps all checked groups, reuses their original page images and
 invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
 Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
-IDs and a byte-for-byte rebuild precede publication. The app receives draft quantities only on completion.
-The full result, reader ledger and provider replies stay private. Editing, approval and export remain closed.
+IDs and a byte-for-byte rebuild precede publication. The reading screen shows original draft quantities on
+completion. The report, reader ledger and provider replies stay private.
 
 The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
@@ -125,6 +125,28 @@ redelivery until the migration owner supplies the recovered bill and answer thro
 `reconcile_step(request_key, receipt, usd, answer)`. The job resumes only when every dispatch has a usable
 answer. Cancellation and revocation prevent resumption. Late replies can record bills without releasing content.
 
+### Review a completed reading
+
+Open **Granska kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
+recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
+original quantity. Ambiguous changes, missing scope and unverified purchases block approval and Excel.
+**Historik** shows who changed each quantity and who approved each version.
+
+All routes below extend `/api/projects/<tender>/runs/<run_id>/review` and require the current tab session.
+The API checks tender assignment on each request. Responses use `no-store`.
+
+| Request | Access |
+| --- | --- |
+| `GET` | Read the current calculation, checked citations, blockers and audit history. |
+| `GET /page?attempt=&d=&p=` | Open a page cited by the final result. The preview route retains its original limits. |
+| `POST /correct` | Owners and editors send `{revision, nr, quantity}`. The correction invalidates approval. |
+| `POST /approve` | The owner sends `{revision}` for a complete calculation. |
+| `POST /export` | Owners and editors send `{revision}` to download the approved calculation and purchases as Excel. |
+
+The server serializes decisions and exports per reading. A stale revision gets 409. It binds the original
+file generations, bundle, checked sources, edits and recalculation. A changed page or result blocks review.
+The worker commits the final sources with the result before deleting its private scratch directory.
+
 ### Local proof
 
 Put `initdb` and `pg_ctl` on PATH. The test starts its own PostgreSQL cluster on a private Unix socket.
@@ -132,7 +154,8 @@ The browser check uses the app dependencies and Chromium. It uses synthetic acco
 
 ```
 ESTIM_REQUIRE_POSTGRES=1 ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q \
-  tests/test_membership.py tests/test_private_upload.py tests/test_jobs.py tests/test_managed_reader.py
+  tests/test_membership.py tests/test_private_upload.py tests/test_jobs.py tests/test_managed_reader.py \
+  tests/test_final_citation.py tests/test_review.py
 ```
 
 ## Local simulator and pilot file format

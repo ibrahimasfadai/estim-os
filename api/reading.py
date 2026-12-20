@@ -3,6 +3,7 @@ its own and tells the app only what the run folder holds, so it can stop and sta
 import email.message
 import email.parser
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -333,6 +334,36 @@ def checkpoint(run: Path, saved: set[str]) -> tuple[list | None, dict | None, di
                 raise ValueError("missing page")
             pages[name] = asset.read_bytes()
     return None, data | {"group": group}, pages
+
+
+def final_sources(run: Path, bundle: dict, report: dict, saved: set[str]) -> tuple[dict, dict[str, bytes]]:
+    """Only final citations authorize pages. A checkpoint may already hold some of the same bytes."""
+    if "posts" not in bundle:
+        return {}, {}
+    path = run / "sources.json"
+    try:
+        if path.is_symlink() or (run / "b/pages").is_symlink():
+            raise ValueError("linked sources")
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != report["sources_sha256"]:
+            raise ValueError("changed final sources")
+        data = json.loads(raw)
+        docs = {d["id"] for d in bundle["docs"] if d["id"].isalnum()}
+        if (data["bundle"] != hashlib.sha256((run / "bundle.json").read_bytes()).hexdigest()
+                or not all(_citation(r, docs) for r in data["refs"])):
+            raise ValueError("invalid result sources")
+        names = {f"{r['d']}-{r['p']}.webp" for r in data["refs"]}
+        if names != data["pages"].keys():
+            raise ValueError("wrong pages")
+        pages = {}
+        for name in names - saved:
+            asset = run / "b/pages" / name
+            if asset.is_symlink() or not asset.is_file() or asset.stat().st_nlink != 1:
+                raise ValueError("missing final page")
+            pages[name] = asset.read_bytes()
+        return data, pages
+    except (OSError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("missing final sources") from exc
 
 
 def failure(run: Path) -> dict:

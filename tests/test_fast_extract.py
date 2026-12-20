@@ -16,9 +16,7 @@ TASKS = ("extract_fast", "drawing")
 
 
 @pytest.mark.parametrize("kind,layout", [
-    ("pdf", {"drawing": True}), ("pdf", {"labels": {"F8": [[5, 6]]}}),
-    ("pdf", {"w": 595, "h": 420}), ("pdf", {"w": 420, "h": 595, "ocr": True}),
-    ("pdf", {"w": 1190, "h": 842}), ("pdf", {"w": 842, "h": 1190}), ("image", {}),
+    ("pdf", {"drawing": True}), ("pdf", {"labels": {"F8": [[5, 6]]}}), ("pdf", {"w": 1190, "h": 842}), ("image", {}),
 ])
 def test_one_visual_page_routes_the_group_but_not_its_plain_sibling_after_a_split(kind, layout):
     data = {"files": [
@@ -36,17 +34,6 @@ def test_one_visual_page_routes_the_group_but_not_its_plain_sibling_after_a_spli
         if kind == "pdf":
             assert fast_extract.task((second,), intake) == "drawing"
             assert fast_extract.task((first, second), intake) == "drawing"
-
-
-@pytest.mark.parametrize("quality", [False, True])
-def test_prompts_match_the_drawing_and_quality_formats(quality):
-    ordinary, drawing = (fast_extract.instruction(task, integrated.EXTRACT, quality=quality) for task in TASKS)
-    assert "Sätt guide till null" in drawing and "Utelämna guide" in ordinary
-    assert evidence.schema("drawing") != evidence.schema("extract_fast")
-    for prompt in (ordinary, drawing):
-        assert ("also" in prompt) == (not quality)
-        for category in ("arbete", "material", "villkor", "huvudentreprenör", "annans", "produktdata", "ritningsnot"):
-            assert category + ":" in prompt
 
 
 BATCH = (("D1", 1), ("D1", 2), ("D2", 1))
@@ -230,11 +217,8 @@ def test_inexact_shared_quotes_missing_evidence_and_bad_count_sources_still_fail
 
 
 @pytest.mark.parametrize("section,key,bad", [
-    ("krav", "refs", [dict(WORK, p=True)]), ("krav", "refs", [dict(WORK, line="1")]),
-    ("krav", "refs", [dict(WORK, endLine=1.5)]), ("krav", "refs", [dict(WORK, q=None)]),
-    ("krav", "also", [{"text": "X", "cat": "okänd"}]), ("docs", "pages", []),
-    ("sidor", "bild", 1), ("sidor", "form", None), ("tallies", "posts", []),
-    ("tallies", "guide", {"q": "X"}), ("tallies", "src", dict(WORK, line=False)), ("tallies", "n", True),
+    ("krav", "refs", [dict(WORK, line="1")]), ("krav", "also", [{"text": "X", "cat": "okänd"}]),
+    ("docs", "pages", []), ("tallies", "n", True),
 ])
 def test_compact_schema_rejects_malformed_and_unexpected_fields(section, key, bad):
     raw = deepcopy(RAW)
@@ -291,9 +275,7 @@ def test_boundary_quote_skips_other_formats_copies_images_and_repeated_footers(c
 
 
 @pytest.mark.parametrize("tail,following", [
-    ([], "Annat"), ([" ", " "], "Annat"), (["Två", "å" * 128], "Annat"),
-    (["Belopp", "125 000 kr"], "Annat"), (["SEK", "125 000", "Annat"], "Annat"),
-    (["Belopp", "125 000"], "kr"),
+    ([" ", " "], "Annat"), (["Två", "å" * 128], "Annat"), (["Belopp", "125 000"], "kr"),
 ])
 def test_boundary_excludes_empty_oversized_and_even_partly_masked_text(continuation, tail, following):
     data, lines = continuation

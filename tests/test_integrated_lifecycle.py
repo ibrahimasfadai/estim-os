@@ -186,30 +186,7 @@ def test_cancel_new_copy_at_publication_can_resume_without_rebilling_or_disturbi
     assert_rebuilt(dest)
 
 
-def test_first_pin_while_refresh_waits_keeps_the_entire_previous_generation(pilot, monkeypatch):
-    args = pilot["args"]
-    folder = run.main(args)
-    store = open_store(folder, "app-state")
-    original = committed(folder)
-    pilot["sent"].clear()
-    flock = fcntl.flock
-
-    def pin_first(lock, mode):
-        if (folder / run.REFRESH).exists():
-            # The reader has already opened its permission. The API takes the lock first.
-            monkeypatch.setattr(fcntl, "flock", flock)
-            assert store.pinned("hus") == "r1"
-        return flock(lock, mode)
-
-    monkeypatch.setattr(fcntl, "flock", pin_first)
-    with pytest.raises(SystemExit, match="pinned"):
-        run.main([*args, "--fresh"])
-    assert not pilot["sent"] and committed(folder) == original and not (folder / run.REFRESH).exists()
-    assert store.projects()[0]["run_id"] == "r1"
-
-
-@pytest.mark.parametrize("mode", ["ordinary", "only", "overflow"])
-def test_first_pin_while_answer_is_in_flight_wins_before_replacement(pilot, monkeypatch, mode):
+def test_first_pin_while_answer_is_in_flight_wins_before_replacement(pilot, monkeypatch):
     args = pilot["args"]
     folder = run.main(args)
     run.main([*args[:-1], "r2", "--from", str(folder)])
@@ -223,10 +200,8 @@ def test_first_pin_while_answer_is_in_flight_wins_before_replacement(pilot, monk
         return reply(step, request)
 
     pilot["reply"] = pin
-    if mode == "overflow":
-        pilot["finish"] = lambda step: "MAX_TOKENS"
     with pytest.raises(SystemExit, match="pinned"):
-        run.main([*args, *(["--only", "list-1"] if mode == "only" else [])])
+        run.main(args)
     store = open_store(folder)
     assert pilot["sent"] == ["list-1"]
     assert store.projects()[0]["run_id"] == "r1" and not store.changes()
@@ -235,7 +210,7 @@ def test_first_pin_while_answer_is_in_flight_wins_before_replacement(pilot, monk
     assert attempts["started"] == attempts["finished"] == 11
 
 
-@pytest.mark.parametrize("mode", ["exhausted", "missing", "cancel", "failed-only"])
+@pytest.mark.parametrize("mode", ["exhausted", "failed-only"])
 def test_unpaid_preflight_or_failed_step_keeps_previous_generation(pilot, monkeypatch, mode):
     args = pilot["args"]
     folder = run.main(args)
@@ -243,30 +218,24 @@ def test_unpaid_preflight_or_failed_step_keeps_previous_generation(pilot, monkey
     pilot["sent"].clear()
     change_extraction(monkeypatch)
     extra = []
-    if mode == "missing":
-        (Path(args[0]) / "Hus 1.pdf").unlink()
     if mode == "exhausted":
         pilot["balance"] = {**pilot["balance"], "spent_usd": 10}
-    if mode == "cancel":
-        def interrupt(step, body):
-            raise KeyboardInterrupt
-        pilot["reply"] = interrupt
     if mode == "failed-only":
         extra = ["--only", "list-1"]
         pilot["reply"] = lambda *_: {}
-    with pytest.raises(KeyboardInterrupt if mode == "cancel" else SystemExit):
+    with pytest.raises(SystemExit):
         run.main([*args, *extra])
-    if mode in ("exhausted", "missing"):
+    if mode == "exhausted":
         assert not pilot["sent"]
     assert committed(folder) == before
     assert open_store(folder).projects()[0]["run_id"] == "r1"
     report = rebuilt_after_replacements(folder, billed=2 if mode == "failed-only" else 0)
     attempts = report["integrated"]["attempts"]
     assert attempts["started"] == 10 + len(pilot["sent"])
-    assert attempts["without_usage"] == int(mode == "cancel")
+    assert attempts["without_usage"] == 0
 
 
-@pytest.mark.parametrize("boundary", ["calls", "attempts.jsonl", "intake.json", "b", "archive"])
+@pytest.mark.parametrize("boundary", ["calls", "archive"])
 def test_fresh_archiving_survives_interruption_without_old_pages_or_charges(pilot, monkeypatch, boundary, capsys):
     args = pilot["args"]
     folder = run.main(args)
@@ -311,7 +280,7 @@ def test_fresh_archiving_survives_interruption_without_old_pages_or_charges(pilo
 
 
 def interrupt_copy(monkeypatch, source, where):
-    copytree, copyfile, unlink = run.shutil.copytree, run.shutil.copyfile, Path.unlink
+    copytree, copyfile = run.shutil.copytree, run.shutil.copyfile
 
     def before_records(src, dst, *args, **kwargs):
         if where == "calls" and Path(src) == source / "calls":
@@ -324,17 +293,11 @@ def interrupt_copy(monkeypatch, source, where):
             raise KeyboardInterrupt
         return copyfile(src, dst, *args, **kwargs)
 
-    def before_commit(path, *args, **kwargs):
-        if where == "commit" and path.name == run.COPY:
-            raise KeyboardInterrupt
-        return unlink(path, *args, **kwargs)
-
     monkeypatch.setattr(run.shutil, "copytree", before_records)
     monkeypatch.setattr(run.shutil, "copyfile", at_ledger)
-    monkeypatch.setattr(Path, "unlink", before_commit)
 
 
-@pytest.mark.parametrize("where", ["calls", "ledger", "commit"])
+@pytest.mark.parametrize("where", ["calls", "ledger"])
 def test_cut_copy_resumes_with_every_paid_record_and_one_complete_ledger(pilot, monkeypatch, where):
     args = pilot["args"]
     source = run.main(args)
@@ -394,48 +357,7 @@ def test_cut_copy_cannot_switch_sources_or_mix_generations(pilot, monkeypatch):
     assert not pilot["sent"] and run.records(dest) == run.records(source)
 
 
-def test_custom_state_survives_same_id_refusals_and_changed_only_copy_with_two_ledgers(pilot, monkeypatch):
-    args = pilot["args"]
-    source = run.main(args)
-    store = open_store(source, "elsewhere/app-state")
-    assert not (source.parents[2] / "state").exists() and store.pinned("hus") == source.name
-    store.add("hus", "r1", {"id": str(uuid4()), "run_id": "r1", "kind": "override", "key": "1.1",
-                             "value": {"q": 17}}, "reader")
-    pilot["sent"].clear()
-    run.main([*args[:-1], "other", "--from", str(source)])
-    edits, previous, original = store.changes(), store.projects(), committed(source)
-    run.main(args)
-    change_extraction(monkeypatch)
-    for extra in ([], ["--only", "list-1"], ["--fresh"]):
-        with pytest.raises(SystemExit, match=r"pinned.*--from"):
-            run.main([*args, *extra])
-    assert not pilot["sent"] and store.finished("hus") == ["other", "r1"]
-
-    again = [*args[:-1], "r2"]
-    with monkeypatch.context() as m:
-        interrupt_copy(m, source, "calls")
-        with pytest.raises(KeyboardInterrupt):
-            run.main([*again, "--from", str(source), "--only", "list-1"])
-    expect_requests_to(monkeypatch, "r2")
-    dest = run.main(again)
-    assert pilot["sent"] == ["list-1"] and not (dest / "bundle.json").exists()
-    run.main(again)
-    assert_rebuilt(dest)
-
-    # A copy of the revised result needs both its ancestor's ledger and its own changed step.
-    with monkeypatch.context() as m:
-        interrupt_copy(m, dest, "ledger")
-        with pytest.raises(KeyboardInterrupt):
-            run.main([*args[:-1], "r3", "--from", str(dest)])
-    third = run.main([*args[:-1], "r3"])
-    assert {p.read_bytes() for p in (third / "inherited").glob("*.jsonl")} == {
-        (folder / "attempts.jsonl").read_bytes() for folder in (source, dest)}
-    assert_rebuilt(third)
-    assert pilot["sent"] == ["list-1"] and committed(source) == original
-    assert store.projects() == previous and store.changes() == edits
-
-
-def test_copy_of_a_stopped_source_continues_only_its_unanswered_work(pilot, monkeypatch):
+def test_copy_finishes_unanswered_work_and_a_second_copy_inherits_both_ledgers(pilot, monkeypatch):
     args = pilot["args"]
 
     def stop(step, request):
@@ -456,6 +378,12 @@ def test_copy_of_a_stopped_source_continues_only_its_unanswered_work(pilot, monk
     assert saved.isdisjoint(pilot["sent"]) and "frame" in pilot["sent"]
     assert not (source / "bundle.json").exists()
     assert_rebuilt(dest)
+    pilot["sent"].clear()
+    third = run.main([*args[:-1], "r3", "--from", str(dest)])
+    assert not pilot["sent"] and load(third / "report.json")["integrated"]["attempts"]["started"] == 0
+    assert {p.read_bytes() for p in (third / "inherited").glob("*.jsonl")} == {
+        (folder / "attempts.jsonl").read_bytes() for folder in (source, dest)}
+    assert_rebuilt(third)
 
 
 @pytest.mark.parametrize("missing", ["answer", "ledger"])

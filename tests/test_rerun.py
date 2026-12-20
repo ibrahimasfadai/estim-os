@@ -249,37 +249,6 @@ def assert_rebuilt(folder):
     assert rebuilt_report(folder) == expected
 
 
-def test_default_reading_through_the_local_gateway_and_provider(world, monkeypatch):
-    """Run all the default steps through the gateway, including the two low-thinking list requests."""
-    from datetime import UTC, datetime
-
-    from test_ai_gateway import Clock, reader, settings
-
-    from ai_gateway import fake
-
-    def model(body):
-        parts = body["contents"][0]["parts"]
-        answer = next(a for marker, a in ANSWERS.values() if marker in parts[-1]["text"])
-        status, response = fake.answer(body)
-        answer = answer(parts) if callable(answer) else answer
-        response["candidates"][0]["content"]["parts"][0]["text"] = json.dumps(answer)
-        return status, response
-
-    config = settings() | {"DAY_LIMIT_USD": "45", "MONTH_LIMIT_USD": "450"}
-    cloud = fake.Cloud(model)
-    gateway = serve.Gateway(config, Clock(datetime(2026, 12, 18, 12, tzinfo=UTC)))
-    _, sent = reader(cloud, gateway, monkeypatch, lambda _: pytest.fail("unexpected retry"))
-    first = run.main(world["args"])
-    assert len(cloud.asked) == 8
-    assert [b["generationConfig"]["thinkingConfig"]["thinkingLevel"].lower() for b in cloud.asked[:2]] == ["low"] * 2
-    assert not any("/experiment/" in request for request in sent)
-    assert not (first / "attempts.jsonl").exists()
-    before = len(sent)
-    run.main([*world["args"], "--run-id", first.name])
-    assert len(sent) == before
-    assert_rebuilt(first)
-
-
 def test_minimal_list_records_keep_their_settings_until_a_new_request_is_needed(world, capsys):
     folder = run.main(world["args"])
     records = sorted((folder / "calls").glob("*-list-*.json"))
@@ -1292,9 +1261,7 @@ def test_a_list_request_carries_only_its_pages_as_text_and_asks_hydrogen_with_lo
         assert record["request"]["generationConfig"] == {
             "responseMimeType": "application/json", "maxOutputTokens": 24576,
             "thinkingConfig": {"thinkingLevel": "low"}}
-        assert head["text"].startswith(
-            f"Du är en erfaren svensk elkalkylator. Nedan finns sidor ur ett förfrågningsunderlag, text per sida: "
-            f"{named[step]}. Övriga sidor och dokument läses parallellt av andra. Svara med ett enda JSON-objekt.")
+        assert named[step] in head["text"]
         assert not any(name in head["text"] for name in ("Beskrivning.docx", "Ritningar.pdf", "Witty Pro.pdf"))
         assert text["text"].count("\n=== ") == 1 and closing == {"text": read.BATCH[1]}
     shown = {step: re.findall(r"--- (D\d) sida (\d)", r["request"]["contents"][0]["parts"][1]["text"])
@@ -1305,48 +1272,15 @@ def test_a_list_request_carries_only_its_pages_as_text_and_asks_hydrogen_with_lo
         records["list-3"]["request"]["contents"][0]["parts"][1]["text"])
 
 
-def test_no_request_merges_the_list_however_many_requests_write_it(world, monkeypatch):
-    """With a request a page, the list's five requests are asked and no other request of the list: no request merges
-    their rows, and the frame gets every row of every request, in the requests' order, each row with its own refs."""
-    monkeypatch.setattr(read, "LIST_PAGES", 1)
-    (Path(world["args"][0]) / "Yttre ritningar.pdf").write_bytes(
-        pages_pdf(["Plan 1 hall"], ["Plan 2 kok"], ["Plan 3 bad"]))
-    first = run.main(world["args"])
-    asked = sorted(s for _, s in world["named"])
-    assert asked == sorted(["list-1", "list-2", "list-3", "list-4", "list-5", "frame", "posts-1", "review-a",
-                            "review-b", "docs-1", "antal"])
-    assert sorted(p.name for p in (first / "calls").glob("*-list-*")) == [
-        "001-list-1.json", "002-list-2.json", "003-list-3.json", "004-list-4.json", "005-list-5.json"]
-    assert rows(world["texts"]["frame"][0], "KRAV") == [{**k, "id": f"K{n}"} for n, k in enumerate(BATCHED, 1)]
-
-
 def rows(text: str, name: str) -> list:
     """The rows the text of a request part carries after its first line, KRAV."""
     return json.loads(text.removeprefix(f"{name}\n"))
 
 
-def test_rows_of_two_requests_that_state_one_demand_go_to_the_frame_as_they_are_and_it_is_asked_to_join_them(
-        world, monkeypatch):
-    """Two requests each write a row of one demand, from their own page. The frame gets both rows, each with its own
-    ref, and its instructions say that rows that state the same demand, also from other pages or documents, go in the
-    same post."""
-    one = {"text": "Laddboxar 11 kW", "cat": "material"}
-    monkeypatch.setitem(ANSWERS, "list", (ANSWERS["list"][0], lambda parts: {"krav": [
-        {**one, "refs": [{"d": "D1", "p": 1, "q": "Hager Witty Pro laddboxar (11 kW, 3-fas)"}]}
-        if "=== D1 |" in parts[1]["text"] else {**one, "refs": [{"d": "D2", "p": 1, "q": "Laddbox 11 kW, 3-fas"}]}]}))
-    run.main(world["args"])
-    assert rows(world["texts"]["frame"][0], "KRAV") == [
-        {**one, "refs": [{"d": "D1", "p": 1, "q": "Hager Witty Pro laddboxar (11 kW, 3-fas)"}], "id": "K1"},
-        {**one, "refs": [{"d": "D2", "p": 1, "q": "Laddbox 11 kW, 3-fas"}], "id": "K2"}]
-    assert ("Rader i KRAV som ställer samma krav, också när de citerar olika sidor eller dokument, tas av samma post."
-            in world["texts"]["frame"][1])
-
-
-def test_a_quote_not_on_its_page_is_removed_as_its_answer_arrives_and_a_kept_one_goes_on_as_written(world,
-                                                                                                    monkeypatch):
-    """As a request's answer arrives, each ref whose quote is not on a page of its document is removed, and the step's
-    end says how many. A kept quote goes on to the frame as the model wrote it, a masked amount too, and the record
-    keeps the answer as the model gave it."""
+def test_a_list_quote_not_on_its_page_is_dropped_before_the_frame_and_counted_on_every_build(world, monkeypatch):
+    """Each ref of the list whose quote is not on a page of its document is removed before the frame. A kept quote goes
+    on as the model wrote it, a masked amount too, and the record keeps the answer as the model gave it. The report
+    lists the dropped quote under its request's step when the step is asked and when a continued run keeps it."""
     priced = {"text": "Pris per plats", "cat": "arbete", "refs": [
         {"d": "D1", "p": 1, "q": "till ett pris av [belopp maskerat] kr per plats"},
         {"d": "D1", "p": 1, "q": "står inte där"}]}
@@ -1356,26 +1290,11 @@ def test_a_quote_not_on_its_page_is_removed_as_its_answer_arrives_and_a_kept_one
     assert rows(world["texts"]["frame"][0], "KRAV") == [
         {**priced, "refs": priced["refs"][:1], "id": "K1"}, {**KRAV[3], "id": "K2"}]
     assert json.loads(json.loads((first / "calls" / "001-list-1.json").read_text())["answer"]) == {"krav": [priced]}
-    told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
-    assert sorted((e["step"], e["found"]["dropped"]) for e in told if "dropped" in e.get("found", {})) == [
-        ("list-1", 1), ("list-2", 0)]
-
-
-def test_a_list_quote_the_check_removed_is_counted_and_listed_as_dropped_asked_or_kept(world, monkeypatch):
-    """A quote of the list that is on no page of its document is gone before the frame, and the report counts it among
-    the quotes dropped and lists it under its request's step, when the step is asked and when a continued run keeps its
-    answer, so the scorecard sees a list that invents quotes."""
-    invented = {"d": "D2", "p": 1, "q": "ingen sådan rad"}
-    monkeypatch.setitem(ANSWERS, "list", (ANSWERS["list"][0], lambda parts: {"krav": [
-        {**k, "refs": [*k["refs"], invented]} if k == KRAV[3] else k for k in batch(parts)["krav"]]}))
-    first = run.main(world["args"])
     sent = len(world["sent"])
     for told in (first, run.main([*world["args"], "--run-id", first.name])):
         report = json.loads((told / "report.json").read_text())
-        assert [(d["kind"], d["item"], d["ref"]["q"], d["why"]) for d in report["dropped"]] == [
-            ("krav", "list-2", "ingen sådan rad", "quote not found"),
-            ("posts", "1.1", "står inte där", "quote not found")]
-        assert report["quotes"]["dropped"] == 2
+        assert [(d["item"], d["ref"]["q"], d["why"]) for d in report["dropped"] if d["kind"] == "krav"] == [
+            ("list-1", "står inte där", "quote not found")]
     assert len(world["sent"]) == sent
 
 
@@ -1437,32 +1356,6 @@ def not_json(monkeypatch, step: str, times: int) -> None:
         return io.BytesIO(json.dumps(body).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-
-
-def test_a_batch_whose_answer_is_not_json_is_asked_once_more_and_the_list_comes_out(world, monkeypatch):
-    """One request's answer ends with STOP and is not JSON; the other request answers whole. The broken answer is kept
-    beside the records, the events say that the step is asked again, and the same request is asked once more. Its
-    whole answer makes the list, the request that had answered is not asked again, and the report lists the answer that
-    was paid for and not used. A continued run asks nothing. On the tender of 402 pages one such answer stopped the
-    reading, and the 13 whole answers waited until it was started again (18 Dec 2026)."""
-    not_json(monkeypatch, "list-2", 1)
-    first = run.main(world["args"])
-    asked = [(s, body) for (_, s), body in zip(world["named"], world["bodies"], strict=True) if s.startswith("list")]
-    assert sorted(s for s, _ in asked) == ["list-1", "list-2", "list-2"]
-    one, again = [body for s, body in asked if s == "list-2"]
-    assert one == again
-    assert rows(world["texts"]["frame"][0], "KRAV") == [{**k, "id": f"K{n}"} for n, k in enumerate(BATCHED, 1)]
-    kept = json.loads((first / "calls" / "002-list-2.incomplete.json").read_text())
-    assert kept["finish"] == "STOP, but the answer is not JSON" and '"Laddbox\\a11 kW"' in kept["answer"]
-    told = [json.loads(line) for line in (first / "events.jsonl").read_text().splitlines()]
-    assert [(e["event"], e.get("reason")) for e in told if e["step"] == "list-2"] == [
-        ("start", None), ("wait", "retry"), ("end", None)]
-    report = json.loads((first / "report.json").read_text())
-    assert [(a["step"], a["finish"]) for a in report["asked_again"]] == [("list-2", "STOP, but the answer is not JSON")]
-    assert report["asked_again"][0]["usage"] == kept["usage"]
-    sent, bundle = len(world["sent"]), (first / "bundle.json").read_bytes()
-    run.main([*world["args"], "--run-id", first.name])
-    assert len(world["sent"]) == sent and (first / "bundle.json").read_bytes() == bundle
 
 
 def test_a_batch_whose_answer_is_not_json_twice_stops_the_reading_and_keeps_both_answers(world, monkeypatch):

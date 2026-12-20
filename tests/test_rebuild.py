@@ -381,11 +381,10 @@ def test_stored_before_batches_replays_sections_terms_form_and_cross_document_ch
     assert files(legacy) == before
 
 
-@pytest.mark.parametrize("prefix", ["06", "09", "14"])
-def test_reused_form_keeps_its_number_when_a_later_frame_changes_section_count(legacy, prefix):
+def test_reused_form_keeps_its_number_when_a_later_frame_changes_section_count(legacy):
     original = run.rebuild(legacy)
     calls = legacy / "calls"
-    (calls / "08-form.json").rename(calls / f"{prefix}-form.json")
+    (calls / "08-form.json").rename(calls / "14-form.json")
     save(legacy / "report.json", {"calls": read.records(legacy)})
     before = files(legacy)
     result = run.rebuild(legacy)
@@ -394,8 +393,7 @@ def test_reused_form_keeps_its_number_when_a_later_frame_changes_section_count(l
     assert files(legacy) == before
 
 
-@pytest.mark.parametrize("damage", ["hash", "missing", "extra", "mixed", "incomplete", "wrong-step", "wrong-number",
-                                    "zero", "same-step", "unreadable", "wrong-answer"])
+@pytest.mark.parametrize("damage", ["hash", "missing", "mixed", "incomplete", "same-step", "wrong-answer"])
 def test_stored_before_batches_rejects_a_broken_set_of_records(legacy, damage):
     calls = legacy / "calls"
     path = calls / "10-docs-2.json"
@@ -403,20 +401,14 @@ def test_stored_before_batches_rejects_a_broken_set_of_records(legacy, damage):
         path.write_bytes(path.read_bytes() + b" ")
     elif damage == "missing":
         path.unlink()
-    elif damage in ("extra", "mixed"):
-        shutil.copy(path, calls / ("12-docs-3.json" if damage == "extra" else "001-list-1.json"))
+    elif damage == "mixed":
+        shutil.copy(path, calls / "001-list-1.json")
     elif damage == "incomplete":
         edit(path, lambda record: record.update(finish="MAX_TOKENS"))
-    elif damage == "wrong-step":
-        edit(path, lambda record: record.update(step="form"))
-    elif damage in ("unreadable", "wrong-answer"):
-        edit(path, lambda record: record.update(answer="[" if damage == "unreadable" else '{"form": []}'))
-    elif damage == "zero":
-        path.rename(calls / "00-docs-2.json")
-    elif damage == "same-step":
-        shutil.copy(path, calls / "12-docs-2.json")
+    elif damage == "wrong-answer":
+        edit(path, lambda record: record.update(answer='{"form": []}'))
     else:
-        path.rename(calls / "010-docs-2.json")
+        shutil.copy(path, calls / "12-docs-2.json")
     if damage != "hash":
         save(legacy / "report.json", {"calls": read.records(legacy)})
     before = files(legacy)

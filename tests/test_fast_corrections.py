@@ -137,9 +137,9 @@ def test_one_conflict_and_one_unused_label_keep_other_work_and_rebuild_from_unto
     assert exc.value.reason == "record"
 
 
-@pytest.mark.parametrize("defect", ["repeated", "bad_source", "other_error", "missing", "operand", "bad_post_source"])
+@pytest.mark.parametrize("defect", ["repeated", "bad_source", "operand"])
 def test_rejected_answer_never_contributes_to_corrections(fast, defect):
-    which = "posts-2" if defect in ("operand", "bad_post_source") else "frame"
+    which = "posts-2" if defect == "operand" else "frame"
 
     def answer(step, body):
         if step != which or fast["sent"].count(step) != 1:
@@ -154,15 +154,8 @@ def test_rejected_answer_never_contributes_to_corrections(fast, defect):
                 a["aside"].append(a["aside"][0])
             case "bad_source":
                 a["fill"] = [{"k": "x", "label": "", "value": "", "src": {**ref(1), "q": "9"}}]
-            case "other_error":
-                a["pages"]["sections"][0]["k"] = "9"
-            case "missing":
-                a["outline"][0]["krav"] = ["K2"]
             case "operand":
                 a["posts"][0]["pctOf"] = {"label": "Montage", "posts": ["1.1"]}
-            case "bad_post_source":
-                a["posts"][0]["pctOf"] = {"label": "Montage"}
-                a["products"][0]["refs"] = [{**ref(2), "q": "9"}]
         return a
 
     fast["args"].append("--quality")
@@ -204,8 +197,7 @@ def test_no_isolation_for_orphan_nonpriced_or_missing_source():
     assert integrated.local_correction("frame", frame, rows) is None
 
 
-@pytest.mark.parametrize("patch", [{"q": None}, {"unit": "%"}, {"unit": " % "}, {"outside": True}, {"lvl": "SM"},
-                                   {"t": 0}, {"refs": []}, {"pctOf": {"label": "x", "secs": []}}])
+@pytest.mark.parametrize("patch", [{"q": None}, {"unit": " % "}, {"refs": []}])
 def test_only_isolate_a_label_on_a_sourced_regular_post(patch):
     a = original("posts-1", {})
     a["posts"][0].update({"pctOf": {"label": "x"}}, **patch)

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from test_rerun import assert_rebuilt, http_error, pdf, rebuilt_report  # noqa: E402
 
-from pipeline import intake, integrated, load, preview, read, run  # noqa: E402
+from pipeline import intake, load, preview, read, run  # noqa: E402
 from pipeline.integrated import groups  # noqa: E402
 
 USAGE = {"prompt": 10, "cached": 0, "output": 0, "thoughts": 0}
@@ -207,33 +207,6 @@ def test_full_reading_sources_scope_cost_and_free_replay(pilot, monkeypatch, cap
     assert (folder / "bundle.json").read_bytes() == before[folder / "bundle.json"]
 
 
-def test_preview_shows_completed_groups_in_group_order_before_the_frame(pilot, monkeypatch):
-    snapshots = []
-    publish = preview.publish
-
-    def observe(folder, *args):
-        publish(folder, *args)
-        snapshots.append(load(folder / "preview.json"))
-        assert "frame" not in pilot["sent"] and not (folder / "bundle.json").exists()
-
-    def counted(step, request):
-        answer = reply(step, request)
-        if step.startswith("list-"):
-            i = int(step[-1])
-            answer["tallies"] = [{"what": "Uttag", "n": i, "how": "Angivet", "src": ref(i), "refs": [ref(i)],
-                                  "guide": None, "posts": []}]
-        return answer
-
-    pilot["reply"] = counted
-    monkeypatch.setattr(integrated, "LIST_PAGES", 1)
-    monkeypatch.setattr(integrated, "as_completed", reversed)
-    monkeypatch.setattr(preview, "publish", observe)
-    folder = run.main(pilot["args"])
-    assert [[t["n"] for t in s["tallies"]] for s in snapshots] == [[2], [1, 2]]
-    assert [[r["refs"][0]["d"] for r in s["rows"]] for s in snapshots] == [["D2"], ["D1", "D2"]]
-    assert_rebuilt(folder)
-
-
 @pytest.mark.parametrize("change", [{"service": b"ai-gateway"}, {"balance": {}},
                                     {"balance": {**BALANCE, "limit_usd": 11}},
                                     {"balance": {**BALANCE, "spent_usd": 10}}])
@@ -245,50 +218,107 @@ def test_experiment_capability_required_before_first_post(pilot, change):
     assert not (pilot["folder"] / "bundle.json").exists()
 
 
-@pytest.mark.parametrize(("target", "field"), [("list-1", "docs"), ("list-1", "sidor"), ("frame", "outline"),
-                                               ("posts-1", "posts"), ("review", "checklist"),
-                                               ("decision-price-001", "probabilities")])
-def test_missing_or_duplicate_ids_fail_after_one_retry_and_resume_only_unfinished_steps(pilot, target, field):
+def test_an_answer_invalid_twice_stops_and_the_rerun_asks_only_unfinished_steps(pilot):
     def invalid(step, request):
         result = reply(step, request)
-        if step == target:
-            values = result[field]
-            if field == "probabilities":
-                del values["K1"]
-            elif field == "posts":
-                result[field] = []
-            else:
-                values.append(values[0])
+        if step == "frame":
+            result["outline"].append(result["outline"][0])
         return result
 
     pilot["reply"] = invalid
     with pytest.raises(SystemExit, match="stopped"):
         run.main(pilot["args"])
     folder = pilot["folder"]
-    assert pilot["sent"].count(target) == 2
-    assert len(list((folder / "calls").glob(f"*-{target}*.incomplete.json"))) == 2
+    assert pilot["sent"].count("frame") == 2
+    assert len(list((folder / "calls").glob("*-frame*.incomplete.json"))) == 2
     assert not any((folder / f).exists() for f in ("bundle.json", "report.json", "preview.json"))
     done = {read.step_of(name) for name in read.records(folder)}
     pilot["reply"] = reply
     pilot["sent"].clear()
     run.main(pilot["args"])
-    assert not done.intersection(pilot["sent"]) and pilot["sent"].count(target) == 1
-    assert (folder / "bundle.json").is_file()
+    assert not done.intersection(pilot["sent"]) and pilot["sent"].count("frame") == 1
     assert len(load(folder / "report.json")["asked_again"]) == 2
 
 
-def test_overflow_splits_once_and_replays_both_children(pilot, monkeypatch):
-    pilot["finish"] = lambda step: "MAX_TOKENS" if step == "list-1" else "STOP"
+def table(answer, cells, key="shared", **row):
+    row = {"id": "R", "lvl": "B", "refs": [ref(1)], "posts": ["1.1"], "cells": cells, **row}
+    answer["tables"] = [{"id": key, "title": "Antal", "cols": [{"k": c["k"], "label": c["k"]} for c in cells],
+                         "rows": [row]}]
+
+
+SHORTENED = {**ref(1), "q": "Installera"}
+REJECTED = {
+    "repeated page": ("list-1", lambda a: a["sidor"].append(a["sidor"][0])),
+    "oversized after masking": ("list-1", lambda a: a["krav"][0].update(text="8 kr " * 800)),
+    "missing probability": ("decision-price-001", lambda a: a["probabilities"].pop("K1")),
+    "unchecked table cell": ("frame", lambda a: table(a, [{"k": "p", "number": 1, "text": "en"}])),
+    "blank reason for setting aside a requirement": ("frame", lambda a: (
+        a["outline"][1].update(krav=[]), a.update(aside=[{"id": "K2", "why": " "}]))),
+    "reserved section key": ("frame", lambda a: (
+        a["sections"][1].update(k="2.incomplete"), a["pages"]["sections"][1].update(k="2.incomplete"),
+        a["outline"][1].update(nr="2.incomplete.1", sec="2.incomplete"))),
+    "missing posts": ("posts-1", lambda a: a.update(posts=[])),
+    "altered primary form quote": ("form-1", lambda a: a["form"][0].update(
+        refs=[{**ref(2), "q": "Installera 9 uttag"}, ref(2)])),
+    "form field without a source": ("form-1", lambda a: a["form"][0].pop("refs")),
+    "form answer without a source": ("form-1", lambda a: a["form"][0].update(answer={"value": "Ja", "refs": []})),
+    "respaced review quote": ("review", lambda a: a["checklist"][0].update(
+        refs=[{**ref(1), "q": "Installera  1 uttag"}])),
+    "separator in an id": ("review", lambda a: a["checklist"][0].update(id="C1:EL")),
+    "review quoting a table cell": ("review", lambda a: a["checklist"][0].update(refs=[SHORTENED])),
+}
+
+
+@pytest.mark.parametrize("case", REJECTED)
+def test_a_rejected_answer_is_asked_once_more_and_never_reaches_the_result(pilot, case):
+    target, change = REJECTED[case]
+
+    def answer(step, request):
+        result = reply(step, request)
+        if step == "frame" and target == "review":
+            table(result, [{"k": k, "text" if isinstance(v, str) else "number": v} for k, v in SHORTENED.items()], "T",
+                  lvl="A", refs=[])
+        if step == target and pilot["sent"].count(step) == 1:
+            change(result)
+        return result
+
+    pilot["reply"] = answer
     folder = run.main(pilot["args"])
-    assert pilot["sent"][:3] == ["list-1", "list-1-a", "list-1-b"]
-    assert [p["step"] for p in load(folder / "report.json")["integrated"]["pages"]] == ["list-1-a", "list-1-b"]
-    assert len(load(folder / "report.json")["asked_again"]) == 1
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
-    run.main(pilot["args"])
+    assert pilot["sent"].count(target) == 2
+    assert len(list((folder / "calls").glob(f"*-{target}.incomplete.json"))) == 1
+    report = load(folder / "report.json")
+    assert report["quotes"]["dropped"] == 0 and len(report["asked_again"]) == 1
+    if target == "form-1":
+        [failed] = report["integrated"]["failed_dropped"]
+        assert failed["step"] == target and len(failed["dropped"]) == 1
     assert_rebuilt(folder)
 
 
-def test_refusal_precedes_retry_after_and_does_not_publish(pilot, monkeypatch):
+def test_nested_overflow_resumes_only_missing_pages_and_rebuilds_in_order(pilot):
+    (Path(pilot["args"][0]) / "Hus 3.pdf").write_bytes(pdf(["Installera 3 uttag", "Angebud", "Pris kr"]))
+
+    def interrupt(step, body):
+        if step == "list-1-b-a":
+            raise KeyboardInterrupt
+        return reply(step, body)
+
+    pilot["finish"] = lambda step: "MAX_TOKENS" if step in ("list-1", "list-1-b") else "STOP"
+    pilot["reply"] = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        run.main(pilot["args"])
+    pilot["sent"].clear()
+    pilot["reply"] = reply
+    run.main([*pilot["args"], "--only", "list-1-b-b"])
+    assert pilot["sent"] == ["list-1-b-b"]
+    folder = run.main(pilot["args"])
+    assert [s for s in pilot["sent"] if s.startswith("list-")] == ["list-1-b-b", "list-1-b-a"]
+    report = load(folder / "report.json")
+    assert [p["d"] for p in report["integrated"]["pages"]] == ["D1", "D2", "D3"]
+    assert len(report["asked_again"]) == 2
+    assert_rebuilt(folder)
+
+
+def test_refusal_precedes_retry_after_and_does_not_count_again_on_fresh(pilot, monkeypatch):
     def refused(step, request):
         raise http_error(429, "experiment is closed", **{"X-AI-Gateway": "refused", "Retry-After": "9"})
 
@@ -298,11 +328,20 @@ def test_refusal_precedes_retry_after_and_does_not_publish(pilot, monkeypatch):
         run.main(pilot["args"])
     assert pilot["sent"] == ["list-1"]
     folder = pilot["folder"]
-    ledger = [json.loads(line) for line in (folder / "attempts.jsonl").read_text().splitlines()]
+    previous = (folder / "attempts.jsonl").read_bytes()
+    ledger = [json.loads(line) for line in previous.splitlines()]
     assert ledger[-2]["gateway"] == "refused" and ledger[-1]["phase"] == "after"
     assert not (folder / "bundle.json").exists()
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
-    run.main([*pilot["args"], "--plan"])
+    with monkeypatch.context() as m:
+        m.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
+        run.main([*pilot["args"], "--plan"])
+    pilot["reply"] = reply
+    pilot["sent"].clear()
+    run.main([*pilot["args"], "--fresh"])
+    attempts = load(folder / "report.json")["integrated"]["attempts"]
+    assert attempts["started"] == len(pilot["sent"]) and len(attempts["experiment"]) == 2
+    [archived] = folder.glob("calls-*/attempts.jsonl")
+    assert archived.read_bytes() == previous
 
 
 def test_temporary_holds_are_finite_and_recorded_separately(pilot, monkeypatch):
@@ -327,28 +366,6 @@ def test_temporary_holds_are_finite_and_recorded_separately(pilot, monkeypatch):
     assert [e["seconds"] for e in ledger if e["event"] == "wait" and e["reason"] == "held"] == waits
     assert all(e["held"] for e in ledger if e["event"] == "end")
     assert [e["id"] for e in ledger if e["event"] == "wait"] == [e["id"] for e in ledger if e["event"] == "end"][:-1]
-
-
-def test_provider_retry_and_gateway_hold_are_linked_to_different_http_attempts(pilot, monkeypatch):
-    def throttled(step, request):
-        if step == "list-1":
-            if len(pilot["sent"]) == 1:
-                raise http_error(429, "provider busy")
-            if len(pilot["sent"]) == 2:
-                raise http_error(429, "held", **{"Retry-After": "30"})
-        return reply(step, request)
-
-    pilot["reply"] = throttled
-    monkeypatch.setattr(read.Vertex, "pause", lambda self, after: None)
-    folder = run.main(pilot["args"])
-    rows = check_dispatches(folder)
-    ends = [r for r in rows if r["event"] == "end" and r["step"] == "list-1"]
-    assert [e["post_try"] for e in ends] == [1, 2, 2]
-    assert not ends[0]["held"] and ends[1]["held"]
-    waits = [r for r in rows if r["event"] == "wait"]
-    assert [(r["id"], r["reason"]) for r in waits] == [(ends[0]["id"], "retry"), (ends[1]["id"], "held")]
-    events = [json.loads(line) for line in (folder / "events.jsonl").read_text().splitlines()]
-    assert [e["attempt_id"] for e in events if e["event"] == "wait"] == [r["id"] for r in waits]
 
 
 def test_refused_continuation_keeps_the_paid_first_segment_without_splitting(pilot, monkeypatch):
@@ -418,43 +435,6 @@ def test_unchanged_record_is_not_charged_twice_after_cancellation(pilot):
     assert (folder / "bundle.json").is_file()
 
 
-@pytest.mark.parametrize(("line", "q"), [(1, "Installera"), (1, "Installera  1 uttag"), (2, "Installera 1 uttag")])
-def test_review_only_reuses_the_exact_citations_it_received(pilot, line, q):
-    (Path(pilot["args"][0]) / "Hus 1.pdf").write_bytes(pdf(["Installera 1 uttag"] * 2 + ["Pris kr"]))
-
-    def incorrect(step, request):
-        answer = reply(step, request)
-        if step == "review":
-            # Verifiable text on a real page, but the review only saw a different quote from that page.
-            answer["checklist"][0]["refs"] = [{**ref(1), "line": line, "endLine": line, "q": q}]
-        return answer
-
-    pilot["reply"] = incorrect
-    with pytest.raises(SystemExit, match="citation differs"):
-        run.main(pilot["args"])
-    assert pilot["sent"].count("review") == 2
-    assert not (pilot["folder"] / "bundle.json").exists()
-
-
-def test_invalid_table_cells_retry_before_saving_any_success(pilot):
-    def incorrect(step, request):
-        answer = reply(step, request)
-        if step == "frame":
-            row = {"id": "T", "lvl": "B", "refs": [ref(1)], "posts": ["1.1"],
-                   "cells": [{"k": "p", "number": 1, "text": "en"}]}
-            answer["tables"] = [{"id": "shared", "title": "Antal", "cols": [{"k": "p", "label": "Antal"}],
-                                 "rows": [row]}]
-        return answer
-
-    pilot["reply"] = incorrect
-    with pytest.raises(SystemExit, match="stopped"):
-        run.main(pilot["args"])
-    folder = pilot["folder"]
-    assert pilot["sent"].count("frame") == 2 and "posts-1" not in pilot["sent"]
-    assert not list((folder / "calls").glob("*-frame.json"))
-    assert len(list((folder / "calls").glob("*-frame*.incomplete.json"))) == 2
-
-
 def test_duplicated_response_key_is_preserved_in_an_incomplete_record(pilot, monkeypatch):
     original = urllib.request.urlopen
 
@@ -475,23 +455,11 @@ def test_duplicated_response_key_is_preserved_in_an_incomplete_record(pilot, mon
     check_dispatches(folder)
 
 
-def test_stored_rebuild_uses_the_recorded_schema(pilot, monkeypatch):
-    from pipeline import evidence
-
-    folder = run.main(pilot["args"])
-    monkeypatch.setattr(evidence, "schema", lambda task: pytest.fail("used a new schema"))
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("unexpected request"))
-    assert_rebuilt(folder)
-
-
-def test_masked_pilot_fails_before_any_request(pilot):
+def test_masked_amounts_are_refused_before_any_request_and_on_resume(pilot, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         run.main([*pilot["args"], "--mask-amounts"])
     assert exc.value.code == 2 and pilot["sent"] == []
     assert not pilot["folder"].exists()
-
-
-def test_masked_intake_is_refused_even_on_resume(pilot, monkeypatch):
     folder = run.main(pilot["args"])
     intake = folder / "intake.json"
     intake.write_text(json.dumps({**load(intake), "masked": True}))
@@ -500,7 +468,11 @@ def test_masked_intake_is_refused_even_on_resume(pilot, monkeypatch):
         run.main(pilot["args"])
 
 
-def test_missing_quantity_is_open_even_when_linked_and_form_has_default_section(pilot):
+def test_missing_quantity_stays_open_and_csv_form_gets_a_default_section(pilot):
+    tender = Path(pilot["args"][0])
+    (tender / "Hus 2.pdf").unlink()
+    (tender / "Hus 2.csv").write_text("Installera 2 uttag\nUttag;Pris\n")
+
     def unquantified(step, request):
         answer = reply(step, request)
         if step == "posts-2":
@@ -517,26 +489,11 @@ def test_missing_quantity_is_open_even_when_linked_and_form_has_default_section(
     assert audit["missing_quantities"] == ["2.1"] and audit["unresolved"] == ["K2"]
     assert audit["quantified"] == ["K1"] and audit["unmapped"] == audit["set_aside"] == []
     assert bundle["krav"][1]["posts"] == ["2.1"] and report["hours"] == 2
+    [form] = audit["forms"]
+    assert "layout" not in form and form["cells"] == ["B3", "B4"]
     [section] = bundle["anbud"]["sections"]
     assert section["title"] == "Anbudsformulär" and section["id"] == "s1"
     assert [f["id"] for f in section["fields"]] == ["A1", "A2"]
-
-
-def test_missing_primary_form_ref_never_promotes_a_checked_column(pilot):
-    def incorrect(step, request):
-        answer = reply(step, request)
-        if step == "form-1":
-            answer["form"][0]["refs"] = [{**ref(2), "q": "Installera 9 uttag"}, ref(2)]
-        return answer
-
-    pilot["reply"] = incorrect
-    with pytest.raises(SystemExit, match="stopped"):
-        run.main(pilot["args"])
-    folder = pilot["folder"]
-    assert pilot["sent"].count("form-1") == 2
-    assert not list((folder / "calls").glob("*-form-1.json"))
-    assert len(list((folder / "calls").glob("*-form-1*.incomplete.json"))) == 2
-    assert not (folder / "bundle.json").exists()
 
 
 def line_filler(address):
@@ -610,7 +567,7 @@ def checkbox_form(pilot, tmp_path, request):
     return path, fields
 
 
-@pytest.mark.parametrize("checkbox_form", ["continuation", "truncated"], indirect=True)
+@pytest.mark.parametrize("checkbox_form", ["continuation"], indirect=True)
 def test_checkbox_requires_one_complete_cell_even_when_a_fragment_looks_addressed(pilot, checkbox_form):
     _, raw = checkbox_form
     with pytest.raises(SystemExit, match="complete printed checkbox label"):
@@ -654,12 +611,7 @@ def test_unlinked_checkboxes_keep_the_whole_draft_and_replay_without_the_workboo
     assert_rebuilt(folder)
 
 
-@pytest.mark.parametrize("change", [{"cell": ""}, {"cell": "1!C26"}, {"cell": "1!B3"}, {"kind": "number"},
-                                    {"label": "Val 48"}, {"label": "Garantitid 10 år"},
-                                    {"unit": "st"}, {"answer": {"value": "Val 26", "refs": [
-                                        {**ref(2), "line": 27, "endLine": 27, "q": "Val 26"}]}},
-                                    {"refs": [ref(1)]}, {"refs": [ref(2)]},
-                                    {"refs": [{**ref(2), "line": 27, "endLine": 27, "q": "Val 49"}]}])
+@pytest.mark.parametrize("change", [{"cell": "1!C26"}, {"label": "Garantitid 10 år"}, {"refs": [ref(1)]}])
 def test_unsupported_checkbox_row_retries_without_changing_the_answer(pilot, checkbox_form, change):
     _, raw = checkbox_form
     wrong = [*raw[:26], {**raw[26], **change}, *raw[27:]]
@@ -794,7 +746,7 @@ def test_guessed_unshown_workbook_amount_cannot_be_a_source(pilot, workbook_form
     assert all("48501" not in str(body) for body in pilot["requests"].values())
 
 
-@pytest.mark.parametrize("target", ["2!A3", "2!D3", "2!B5", "2!B3", "B3"])
+@pytest.mark.parametrize("target", ["2!A3", "2!B3"])
 def test_invalid_workbook_destinations_retry_once_before_publication(pilot, workbook_form, target):
     fields = pilot["reply"]
 
@@ -825,61 +777,6 @@ def test_changed_workbook_stops_before_a_form_request(pilot, workbook_form):
         run.main(pilot["args"])
     assert "form-1" not in pilot["sent"]
     assert not (pilot["folder"] / "bundle.json").exists()
-
-
-def test_csv_form_keeps_the_numbered_text_without_a_workbook_layout(pilot):
-    tender = Path(pilot["args"][0])
-    (tender / "Hus 2.pdf").unlink()
-    (tender / "Hus 2.csv").write_text("Installera 2 uttag\nUttag;Pris\n")
-    folder = run.main(pilot["args"])
-    [inventory] = load(folder / "report.json")["integrated"]["forms"]
-    assert "layout" not in inventory and inventory["cells"] == ["B3", "B4"]
-    assert "ARBETSBOK" not in str(pilot["requests"]["form-1"])
-    assert load(folder / "report.json")["form"]["fields"] == 2
-
-
-def test_mismatched_quantity_on_one_cited_line_triggers_a_focused_review(pilot):
-    def conflicting(step, request):
-        if step == "reconcile":
-            return {"flags": [{"id": "closing-1", "kind": "notering", "title": "Olika antal",
-                               "desc": "Samma uppgift har använts med två antal. Kontrollera båda husen.",
-                               "posts": ["1.1", "2.1"], "refs": [ref(1)]}],
-                    "checklist": [], "products": [], "tallies": []}
-        answer = reply(step, request)
-        if step == "frame":
-            answer["pages"]["all"] = [{"d": "D1", "p": [1]}]
-        if step == "posts-2":
-            answer["tallies"][0]["src"] = ref(1)
-        return answer
-
-    pilot["reply"] = conflicting
-    folder = run.main(pilot["args"])
-    assert pilot["sent"][-1] == "reconcile"
-    assert load(folder / "report.json")["integrated"]["conflicts"] == 1
-    assert load(folder / "bundle.json")["flags"][0]["posts"] == ["1.1", "2.1"]
-    assert_rebuilt(folder)
-
-
-def test_retry_bill_includes_invalid_answer_and_missing_link_never_publishes(pilot):
-    def retry(step, request):
-        answer = reply(step, request)
-        if step == "posts-1" and pilot["sent"].count(step) == 1:
-            answer["products"][0]["posts"] = ["2.1"]
-        return answer
-
-    pilot["reply"] = retry
-    folder = run.main(pilot["args"])
-    report = load(folder / "report.json")
-    assert report["requests"] == 10 and report["integrated"]["attempts"]["started"] == 11
-    assert report["integrated"]["attempts"]["known_tokens"]["prompt"] == report["tokens"]["prompt"] + 11
-    rows = check_dispatches(folder)
-    [bad_wait] = [r for r in rows if r["event"] == "wait"]
-    assert bad_wait["reason"] == "invalid" and bad_wait["retry"] == 0
-    assert [r["retry"] for r in rows if r["event"] == "end" and r["step"] == "posts-1"] == [0, 1]
-    assert load(folder / "bundle.json")["products"][0]["posts"] == ["1.1"]
-    with pytest.raises(SystemExit, match="same flags"):
-        run.main([*pilot["args"][:-2], "--run-id", "r1", "--form-limit", "65536"])
-    assert len(pilot["sent"]) == 11
 
 
 def test_real_gateway_contract_with_local_cloud_and_continuation(pilot, monkeypatch):

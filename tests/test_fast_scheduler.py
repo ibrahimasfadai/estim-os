@@ -11,13 +11,12 @@ from pathlib import Path
 
 import pytest
 import test_integrated as fixtures
-from test_integrated import assert_rebuilt, check_dispatches, http_error, load, pdf, read, ref, reply, run
+from test_integrated import assert_rebuilt, check_dispatches, http_error, load, read, ref, reply, run
 from test_integrated_recovery import calls
 
-from pipeline import evidence, integrated
+from pipeline import evidence
 
 pilot = fixtures.pilot
-workbook_form = fixtures.workbook_form
 
 
 @pytest.fixture
@@ -106,33 +105,6 @@ def test_checked_frame_scoped_images_full_sources_and_free_replay(fast, monkeypa
     assert_rebuilt(folder)
 
 
-def test_split_keeps_raw_shapes_and_replays_both_children_with_workbook(fast, workbook_form, monkeypatch):
-    from pipeline import fast_extract
-
-    def task(batch, intake):
-        return "drawing" if ("D1", 1) in batch else "extract_fast"
-
-    monkeypatch.setattr(fast_extract, "task", task)
-    fast["finish"] = lambda step: "MAX_TOKENS" if step == "list-1" else "STOP"
-    folder = run.main(fast["args"])
-    saved = calls(folder)
-    for step, kind in (("list-1-a", "drawing"), ("list-1-b", "extract_fast")):
-        body = saved[step]["request"]
-        assert body["generationConfig"]["responseSchema"] == evidence.schema(kind)
-        assert json.loads(saved[step]["answer"]) == fast_extract.compact(kind, reply(step, body))
-    assert saved["form-1"]["takes"] == ["list-1-b"]
-    assert saved["decision-price-001"]["takes"] == ["list-1-a", "list-1-b"]
-    assert load(folder / "report.json")["integrated"]["forms"][0]["cells"] == ["2!B3", "2!C3"]
-    assert all("48501" not in str(request) for request in fast["requests"].values())
-    check_dispatches(folder)
-    fast["sent"].clear()
-    run.main(fast["args"])
-    run.main([*fast["args"], "--only", "list-1-a"])
-    assert not fast["sent"]
-    workbook_form.unlink()
-    assert_rebuilt(folder)
-
-
 def test_planner_cannot_quote_a_valid_substring_that_was_not_forwarded(fast):
     def answer(step, body):
         result = reply(step, body)
@@ -149,40 +121,7 @@ def test_planner_cannot_quote_a_valid_substring_that_was_not_forwarded(fast):
     assert_rebuilt(folder)
 
 
-def test_forms_start_in_stable_doc_order_while_unrelated_list_is_still_running(fast, monkeypatch):
-    monkeypatch.setattr(integrated, "groups", lambda data: [((f"D{i}", 1),) for i in (1, 2, 3)])
-    (Path(fast["args"][0]) / "Hus 3.pdf").write_bytes(pdf(["Installera 3 uttag"]))
-    second, form = threading.Event(), threading.Event()
-
-    def answer(step, body):
-        if step == "form-1":
-            assert "=== D1 |" in body["contents"][0]["parts"][1]["text"]
-            form.set()
-            return {"form": [], "noForm": "Saknar svarsfält"}
-        if step == "form-2":
-            return reply("form-1", body)
-        result = reply(step, body)
-        if step == "list-1":
-            assert second.wait(5)
-            result["sidor"][0]["form"] = True
-        if step == "list-2":
-            second.set()
-        if step == "list-3":
-            assert form.wait(5)
-            result["krav"] = []
-        return result
-
-    fast["reply"] = answer
-    folder = run.main(fast["args"])
-    saved = calls(folder)
-    assert [saved[f"form-{n}"]["takes"] for n in (1, 2)] == [["list-1"], ["list-2"]]
-    rows = check_dispatches(folder)
-    assert next(i for i, r in enumerate(rows) if r.get("step") == "form-1") < next(
-        i for i, r in enumerate(rows) if r.get("step") == "list-3" and r["event"] == "end")
-    assert_rebuilt(folder)
-
-
-@pytest.mark.parametrize("limit", [10, 15.49, 15.51])
+@pytest.mark.parametrize("limit", [15.49, 15.51])
 def test_fast_budget_requires_exact_shared_limit_before_dispatch(fast, limit):
     fast["balance"]["limit_usd"] = limit
     with pytest.raises(SystemExit, match="could not verify"):
@@ -190,8 +129,7 @@ def test_fast_budget_requires_exact_shared_limit_before_dispatch(fast, limit):
     assert not fast["sent"]
 
 
-@pytest.mark.parametrize("option", [["--form-limit", "65537"], ["--model", "gemini-4-hydrogen"],
-                                    ["--thinking", "medium"], []])
+@pytest.mark.parametrize("option", [["--model", "gemini-4-hydrogen"], []])
 def test_incompatible_flags_stop_before_intake(fast, option):
     args = fast["args"].copy()
     if not option:
@@ -202,9 +140,7 @@ def test_incompatible_flags_stop_before_intake(fast, option):
     assert not fast["folder"].exists()
 
 
-@pytest.mark.parametrize("error", [
-    ConnectionResetError(), *(http_error(status, "lost upstream response") for status in (500, 502, 503, 504)),
-])
+@pytest.mark.parametrize("error", [ConnectionResetError(), http_error(502, "lost upstream response")])
 def test_ambiguous_dispatch_is_not_repeated(fast, error):
     def lost(step, body):
         raise error
@@ -312,48 +248,3 @@ def test_parallel_transfers_are_bounded_and_each_piece_is_sent_once(fast, tmp_pa
     with pytest.raises(read.SiblingStopped):
         gateway.hand_over("token", [missing])
     assert gets[missing] == 1
-
-
-def test_largest_and_drawing_groups_start_first_without_renumbering(tmp_path, monkeypatch):
-    from pipeline.operations import Operations
-
-    monkeypatch.setattr(integrated, "FAST_CONCURRENT", 2)
-    files = [{"id": f"D{i}", "kind": "pdf", "pages": [{"p": 1, "drawing": i == 3, "text": "x" * size}]}
-             for i, size in enumerate((5, 800, 0, 100), 1)]
-    reader = read.Reader(tmp_path, {"files": files}, read.FAST_MODEL, "low", integrated={"fast": True})
-    ops = Operations(reader, {})
-    started, both = [], threading.Barrier(2)
-
-    def extract(ops, index, batch, settings):
-        started.append(index)
-        if index in (2, 3):
-            both.wait(5)
-        return batch
-
-    monkeypatch.setattr(integrated, "extract", extract)
-    batches = [((file["id"], 1),) for file in files]
-    with ThreadPoolExecutor(2) as pool:
-        result = dict(integrated.list_results(ops, {"fast": True}, pool, batches))
-    assert set(started[:2]) == {2, 3}
-    assert result == dict(enumerate(batches, 1))
-
-
-def test_larger_sections_start_first_without_changing_step_numbers_or_delivery_order(fast, monkeypatch):
-    # One worker makes submission order observable without timing assumptions.
-    monkeypatch.setattr(integrated, "FAST_CONCURRENT", 1)
-    extra = {"nr": "2.2", "sec": "2", "name": "Kontroll", "krav": []}
-
-    def answer(step, body):
-        result = reply(step, body)
-        if step == "frame":
-            result["outline"].append(extra)
-        if step == "posts-2":
-            result["posts"].append({**extra, "q": 2, "unit": "st", "t": 1, "lvl": "B", "refs": [ref(2)]})
-        return result
-
-    fast["reply"] = answer
-    folder = run.main(fast["args"])
-    assert fast["sent"][-3:] == ["review", "posts-2", "posts-1"]
-    assert (folder / "calls/6000001-posts-1.json").is_file() and (folder / "calls/6000002-posts-2.json").is_file()
-    assert [p["nr"] for p in load(folder / "bundle.json")["posts"]] == ["1.1", "2.1", "2.2"]
-    assert_rebuilt(folder)

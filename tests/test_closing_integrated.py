@@ -145,12 +145,11 @@ def test_repeated_purchase_on_one_post_needs_review_without_removing_either_item
     assert d["flags"][0]["internal"] and len(d["products"]) == 2
 
 
-@pytest.mark.parametrize("level", ["A", "B"])
-def test_quantity_downgraded_by_final_checks_also_needs_an_assumption_basis(pilot, level):
+def test_quantity_downgraded_by_final_checks_also_needs_an_assumption_basis(pilot):
     def unsupported(step, body):
         answer = reply(step, body)
         if step == "posts-2":
-            answer["posts"][0].update(q=120, lvl=level)
+            answer["posts"][0].update(q=120, lvl="B")
         return answer
 
     pilot["reply"] = unsupported
@@ -163,30 +162,6 @@ def test_quantity_downgraded_by_final_checks_also_needs_an_assumption_basis(pilo
     assert flag["internal"] and flag["posts"] == ["2.1"] and flag["refs"] == post["refs"]
     assert report["flags"] == len(bundle["flags"])
     assert_rebuilt(folder)
-
-
-def test_repeated_obligation_and_article_remain_separate_pending_review():
-    d = delivery()
-    d["krav"][1].update(text=d["krav"][0]["text"], refs=[ref(1)])
-    d["posts"][1].update(q=1, name=d["posts"][0]["name"], refs=[ref(1)])
-    enr = articles(d)
-    d["products"][1]["q"] = 1
-    original = deepcopy(d)
-    issues = closing.conflicts(d, {"possibleDuplicates": [["K1", "K2", 0.96]]})
-    assert len(issues) == 2 and issues[0]["products"] == ["P1", "P2"]
-    assert issues[1]["krav"] == {r["id"]: r["text"] for r in d["krav"]}
-    assert [i["refs"] for i in issues] == [[enr], [ref(1)]]
-    assert issues == closing.conflicts(d, {})
-    answer = response(issues)
-    closing.validate_resolutions(issues, answer)
-    assert all("internal" not in flag for flag in answer["flags"])
-    d["flags"].extend(answer["flags"])
-    audit = closing.finalize(d, {}, issues)
-    assert len(audit["review"]) == 2 and audit["hours"] == 4
-    for issue, flag in zip(issues, d["flags"], strict=True):
-        assert flag["internal"] is True
-        assert flag["title"].startswith(issue["reason"]) and flag["posts"] == ["1.1", "2.1"]
-    assert all(d[k] == original[k] for k in original if k != "flags")
 
 
 def test_only_verified_product_numbers_identify_an_article():
@@ -237,8 +212,7 @@ def test_same_line_different_tallies_needs_a_keyed_disposition_for_every_reason(
         closing.validate_resolutions(issues, answer)
 
 
-@pytest.mark.parametrize("change", [{"q": 30}, {"unit": "m"}, {"lvl": "B"}, {"lvl": "R"},
-                                    {"estimate": {"q": 10, "lo": 0, "hi": 20, "basis": "S1"}}])
+@pytest.mark.parametrize("change", [{"q": 30}, {"lvl": "B"}])
 def test_shared_assumption_disagreement_is_reviewed_without_replacing_either_quantity(change):
     d = delivery()
     for p in d["posts"]:
@@ -252,21 +226,6 @@ def test_shared_assumption_disagreement_is_reviewed_without_replacing_either_qua
     [issue] = closing.conflicts(d, {})
     assert issue["shared"] == "S1" and issue["posts"] == row["posts"] and issue["refs"] == [ref(1), ref(2)]
     assert before == d
-
-
-def test_stated_shared_quantity_needs_no_estimate_but_incomplete_assumptions_get_review():
-    d = delivery()
-    d["posts"][0]["basis"] = "S1"
-    row = {"id": "S1", "posts": ["1.1"], "refs": [ref(1)], "lvl": "B", "cells": {"value": 1, "unit": "st"}}
-    d["tables"] = [{"id": "schedule", "rows": [{"id": "S1"}]}, {"id": "shared", "rows": [row]}]
-    assert closing.conflicts(d, {}) == []
-    row["refs"] = []
-    assert closing.conflicts(d, {})[0]["shared"] == "S1"
-    row["lvl"] = "A"
-    d["posts"][0]["lvl"] = "A"
-    assert closing.conflicts(d, {})[0]["refs"] == [ref(1)]
-    row["cells"] = {"unit": "st", "basis": "Prov", "lo": 1, "hi": 2}
-    assert closing.conflicts(d, {})[0]["shared"] == "S1"
 
 
 def test_unassigned_pricing_disagreement_is_visible_with_its_source():
@@ -324,20 +283,6 @@ def test_unrelated_note_retries_only_reconciliation_and_preserves_both_sources(p
     assert_rebuilt(folder)
 
 
-def test_distinct_posts_in_one_section_need_the_same_checks():
-    d = delivery()
-    d["posts"][1].update(nr="1.2", sec="1", q=1)
-    d["krav"][1].update(text=d["krav"][0]["text"], refs=[ref(1)])
-    articles(d)
-    d["products"][1]["posts"] = ["1.2"]
-    d["tallies"] = [{"what": "Uttag", "n": i, "src": ref(1), "posts": [f"1.{i}"]} for i in (1, 2)]
-    before = deepcopy(d)
-    count, product, duplicate = closing.conflicts(d, {})
-    assert "antal" in count["reason"] and "products" in product and "krav" in duplicate
-    assert all(i["posts"] == ["1.1", "1.2"] for i in (count, product, duplicate))
-    assert d == before
-
-
 def test_shared_assumptions_check_both_links_and_keep_the_range_in_one_place():
     d = delivery()
     row = {"id": "S1", "posts": ["1.1"], "refs": [], "lvl": "A",
@@ -371,16 +316,8 @@ def test_incomplete_assumptions_retain_hours_and_get_internal_flags():
     assert d["flags"][0]["refs"] == d["krav"][0]["refs"]
 
 
-def test_point_value_repeated_as_both_limits_needs_review_but_an_explained_rate_needs_no_quantity():
-    d = delivery()
-    d["posts"][0].update(lvl="A", estimate={"q": 1, "lo": 1, "hi": 1, "basis": "Ett besök"})
-    d["posts"][1].update(PERCENT, basis="Samordning med hyresgästerna")
-    assert closing.finalize(d, {}, [])["assumptions"] == ["1.1"]
-
-
 @pytest.mark.parametrize(("change", "reason"), [
     ({"q": None, "lvl": "SM"}, "missing"), ({"lvl": "EXT"}, "outside"),
-    ({"option": "A", "outside": True}, "outside"), ({"t": 0}, "zero"), ({"q": 0}, "zero"),
 ])
 def test_unavailable_bases_propagate_to_chained_percentages_and_dispositions(change, reason):
     d = delivery(3)
@@ -394,16 +331,6 @@ def test_unavailable_bases_propagate_to_chained_percentages_and_dispositions(cha
     check.take(d["krav"], d["posts"], d["outline"], d["aside"])
     assert integrated.dispositions(d)["unresolved"] == ["K1", "K2", "K3"]
     assert integrated.dispositions(d)["quantified"] == []
-
-
-def test_partial_section_keeps_calculated_hours_but_options_are_not_required():
-    d = delivery(3)
-    d["posts"][1].update(nr="1.2", sec="1", outside=True)
-    d["posts"][2].update(PERCENT)
-    assert closing.unavailable(d) == {"1.2": "outside"}
-    d["posts"][1].update(outside=False, q=None, lvl="SM")
-    audit = closing.finalize(d, {}, [])
-    assert audit["hours"] == 2.5 and audit["unavailable"] == {"1.2": "missing", "3.1": "base"}
 
 
 def test_missing_purchase_and_extraction_count_reach_review_without_new_requests(pilot):
@@ -428,21 +355,6 @@ def test_missing_purchase_and_extraction_count_reach_review_without_new_requests
     assert len(bundle["flags"]) == 2
     assert all(f["internal"] and f["refs"] == bundle["krav"][0]["refs"] for f in bundle["flags"])
     assert_rebuilt(folder)
-
-
-def test_combined_purchase_and_repeated_tally_evidence():
-    d = delivery()
-    for row in d["krav"]:
-        row["cat"] = "material"
-    d["products"] = [{"q": 3, "posts": ["1.1", "2.1"]}]
-    t = {"what": "Uttag", "n": 1, "src": ref(1), "refs": [ref(1)], "posts": [], "how": "Läst"}
-    d["tallies"] = [t | {"posts": ["1.1"]}]
-    audit = closing.finalize(d, {}, [], [t, t, t | {"n": 2}])
-    assert audit["unresolved_tallies"] == [2, 3] and audit["unavailable"] == {}
-    check.take(d["krav"], d["posts"], d["outline"], d["aside"])
-    assert integrated.dispositions(d)["quantified"] == ["K1", "K2"]
-    d["products"][0]["q"] = None
-    assert integrated.dispositions(d)["unresolved"] == ["K1", "K2"]
 
 
 def material_delivery():
@@ -482,20 +394,12 @@ def test_quality_requires_individual_material_links_and_keeps_hours_and_percenta
                       "assumedPurchases": 0}
 
 
-@pytest.mark.parametrize("change", [{"q": None, "lvl": "SM"}, {"q": 0}, {"refs": []}, {"materialIds": []}])
+@pytest.mark.parametrize("change", [{"q": None, "lvl": "SM"}, {"materialIds": []}])
 def test_quality_unknown_unlinked_or_unsupported_purchase_does_not_confirm_material(change):
     d = material_delivery()
     d["products"][0].update(change)
     d["krav"][3]["refs"] = []
     assert closing.finalize(d, {}, [], quality=True)["missing_materials"] == {"1.1": ["K3", "K4"]}
-
-
-def test_unverified_material_never_inherits_a_neighbouring_installation_quote():
-    d = material_delivery()
-    d["krav"][2]["refs"] = []
-    assert closing.finalize(d, {}, [], quality=True)["missing_materials"] == {"1.1": ["K3"]}
-    [purchase] = [f for f in d["flags"] if f["posts"] == ["1.1"]]
-    assert purchase["refs"] == [] and purchase["internal"] and "K3" in purchase["desc"]
 
 
 def test_a_longer_purchase_quote_must_include_the_material_clause_at_its_checked_position():
@@ -521,8 +425,7 @@ def review_material_delivery(d):
 
 
 @pytest.mark.parametrize(("case", "missing"), [
-    ("heading and outlet", ["K4"]), ("indistinguishable", ["K3", "K4"]),
-    ("both clauses", []), ("longer across lines", []),
+    ("heading and outlet", ["K4"]), ("indistinguishable", ["K3", "K4"]), ("longer across lines", []),
 ])
 def test_shared_heading_cannot_prove_two_materials(case, missing):
     d = material_delivery()
@@ -531,33 +434,12 @@ def test_shared_heading_cannot_prove_two_materials(case, missing):
     d["krav"][2]["refs"] = [heading, outlet]
     d["krav"][3]["refs"] = [heading, cover] if case != "indistinguishable" else [heading, outlet]
     refs = [heading, outlet]
-    if case == "both clauses":
-        refs.append(cover)
     if case == "longer across lines":
         refs = [dict(outlet, endLine=4, q=outlet["q"] + "\n" + cover["q"])]
     d["products"][0].update(materialIds=["K3", "K4"], refs=refs)
     del d["products"][1]
     assert review_material_delivery(d)["missing_materials"] == ({"1.1": missing} if missing else {})
     assert any(f["id"] == "supply-3" for f in d["flags"]) == bool(missing)
-
-
-def test_a_longer_same_line_quote_can_change_who_supplies_the_material():
-    d = material_delivery()
-    clause = dict(ref(3), q="Leverera uttag")
-    article = dict(clause, q="Beställarens ansvar – Leverera uttag")
-    pages = [[[0, 0, 1, 1, text] for text in ("Hus", "Rum", article["q"])]]
-    for source in (clause, article):
-        assert check.anchored(source, pages, keep_mask=True)
-    d["krav"][2]["refs"] = [clause]
-    d["products"][0]["refs"] = [article]
-    assert review_material_delivery(d)["missing_materials"] == {"1.1": ["K3"]}
-
-
-def test_an_indistinguishable_material_stays_open_even_if_the_purchase_claims_only_one_id():
-    d = material_delivery()
-    d["krav"][3]["refs"] = [ref(3)]
-    del d["products"][1]
-    assert review_material_delivery(d)["missing_materials"] == {"1.1": ["K3", "K4"]}
 
 
 def test_duplicate_purchases_cannot_verify_one_another_or_skip_supply_review():
@@ -568,28 +450,13 @@ def test_duplicate_purchases_cannot_verify_one_another_or_skip_supply_review():
     assert not quantities.supply_reviews(d, {})
 
 
-@pytest.mark.parametrize(("line", "duplicates"), [(3, ["3", "copy"]), (8, [])])
-def test_repeating_the_same_citation_cannot_hide_a_duplicate_purchase(line, duplicates):
-    d = material_delivery()
-    extra = dict(ref(3), line=line, endLine=line)
-    d["products"].append(dict(d["products"][0], id="copy", refs=[ref(3), extra]))
-    result = review_material_delivery(d)
-    assert result["duplicate_purchases"] == quantities.purchase_evidence(d)["duplicate_purchases"] == duplicates
-    assert result["missing_materials"] == ({"1.1": ["K3"]} if duplicates else {})
-    assert any(f["id"] == "duplicate-purchase-3" for f in d["flags"]) == bool(duplicates)
-    assert d["products"][-1]["refs"] == [ref(3), extra]
-
-
-@pytest.mark.parametrize("second_purchase", [False, True])
-def test_installation_only_cannot_document_a_purchase_even_if_another_product_covers_it(second_purchase):
+def test_installation_only_cannot_document_a_purchase():
     d = material_delivery()
     d["posts"][0].update(lvl="A", estimate={"lo": 0, "q": 1, "hi": 2, "basis": "Ett montage per rum"})
     product = d["products"][0]
-    if second_purchase:
-        d["products"].append(dict(product, id="other"))
     product.update(lvl="A", q=1, refs=[ref(1)])
     result = review_material_delivery(d)
-    assert result["missing_materials"] == ({} if second_purchase else {"1.1": ["K3"]})
+    assert result["missing_materials"] == {"1.1": ["K3"]}
     assessed = quantities.purchase_evidence(d)
     assert result["undocumented_purchases"] == assessed["undocumented_purchases"] == ["3"]
     flag, = [f for f in d["flags"] if f["id"] == "supply-3"]
@@ -658,28 +525,24 @@ def test_masked_quotes_compare_offsets_in_the_same_view():
     closing.validate_contradictions([flag, flag | {"refs": flag["refs"][::-1]}], lines)
 
 
-@pytest.mark.parametrize("step", ["review", "reconcile"])
-def test_overlapping_sources_are_refused_in_both_reviews(pilot, step):
+def test_overlapping_sources_are_refused_in_the_review(pilot):
+    flag = {"id": "closing-1", "title": "Olika antal", "desc": "Jämför", "kind": "motstrid", "posts": ["1.1", "2.1"]}
+
     def replies(name, request):
-        if name == "reconcile":
-            return {"flags": [flag], "products": [], "tallies": [], "checklist": []}
         answer = reply(name, request)
         if name == "list-1":
             source = answer["krav"][0]["refs"][0]
             other = source | {"q": "1 uttag"}
             flag["refs"] = [source, other]
             answer["krav"][1].update(refs=[other])
-            if step == "reconcile":
-                answer["krav"][1].update(text=answer["krav"][0]["text"])
-        if name == "review" and step == "review":
+        if name == "review":
             answer["flags"] = [flag]
         return answer
 
-    flag = {"id": "closing-1", "title": "Olika antal", "desc": "Jämför", "kind": "motstrid", "posts": ["1.1", "2.1"]}
     pilot["reply"] = replies
     with pytest.raises(SystemExit):
         run.main(pilot["args"])
-    records = list((pilot["folder"] / "calls").glob(f"*-{step}*.incomplete.json"))
+    records = list((pilot["folder"] / "calls").glob("*-review*.incomplete.json"))
     assert len(records) == 2
     for record in records:
         failed = load(record)

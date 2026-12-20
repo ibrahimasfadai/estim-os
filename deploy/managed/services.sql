@@ -128,9 +128,12 @@ CREATE FUNCTION settle_call(permit uuid, bill text, code integer, cost numeric, 
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE g call_grants; a job_attempts;
 BEGIN
-    -- A late bill is still owed. settle_for discards the answer if authority has expired.
     DELETE FROM call_grants WHERE token = permit AND used RETURNING * INTO STRICT g;
     SELECT * INTO STRICT a FROM job_attempts WHERE (firm,job,id) = (g.firm,g.job,g.attempt);
+    IF NOT EXISTS (SELECT FROM provider_steps WHERE request_key = g.request_key
+                   AND step = g.step AND fingerprint = g.fingerprint) THEN
+        result := NULL;
+    END IF;
     RETURN settle_for(a.worker, a.firm, a.job, a.id, g.request_key, bill, code, cost, result, prompt, output_count);
 END $$;
 

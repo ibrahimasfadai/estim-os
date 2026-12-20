@@ -456,15 +456,15 @@ def test_cancel_mid_replay_preserves_all_checked_groups(submitted, owner, delive
     assert fresh("GET", page.replace("D1", "D2"))[0] == 200 and fresh("GET", old)[0] == 403
 
 
-@pytest.mark.parametrize("case", ["503", "safety", "lost"])
+@pytest.mark.parametrize("case", ["502", "safety", "lost"])
 def test_failed_dispatch_names_its_section_and_preserves_charge(submitted, deliver, owner, case):
     _, _, user, url, _ = submitted
 
     def stop(body):
         code, result = answer(body)
         if model_step(body) == "posts-2":
-            if case == "503":
-                return 503, {"error": {"status": "UNAVAILABLE"}}
+            if case == "502":
+                return 502, {}
             if case == "lost":
                 raise ConnectionResetError
             result["candidates"][0]["finishReason"] = "SAFETY"
@@ -473,16 +473,16 @@ def test_failed_dispatch_names_its_section_and_preserves_charge(submitted, deliv
     gateway = SyntheticGateway(fake.Cloud(stop))
     assert deliver() and deliver(read, gateway) and not deliver(read, gateway)
     stopped, _ = snapshot(user, url)
-    reason = {"503": "provider_refused", "safety": "provider_blocked", "lost": "reconciliation"}[case]
+    reason = {"502": "provider_refused", "safety": "provider_blocked", "lost": "reconciliation"}[case]
     assert stopped["reason"] == reason and stopped["state"] == "stopped"
     assert stopped["failure"] == {"section": "Hus 2", "step": "posts-2", "reason": reason}
     [(status_code, cost)] = owner.execute(
         "SELECT status,usd FROM provider_steps WHERE step LIKE 'posts-2:%'").fetchall()
-    assert status_code == {"503": 503, "safety": 422, "lost": 502}[case]
+    assert status_code == (422 if case == "safety" else 502)
     if case == "lost":
         assert cost is None
     else:
-        assert cost == 0 if case == "503" else cost > 0
+        assert cost == 0 if case == "502" else cost > 0
     assert not owner.execute("SELECT FROM reading_results").fetchall()
 
 

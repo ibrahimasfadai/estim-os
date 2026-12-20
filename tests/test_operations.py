@@ -377,6 +377,25 @@ def test_full_otlp_envelope_is_minimal_and_never_uses_network(submission, provid
         assert len(spans(receiver.payloads[-1])) == 7
 
 
+def test_free_rejection_and_retry_leave_two_spans_but_one_paid_answer(submission, provider, deliver, owner):
+    _, _, user, upload = submission
+    url = submit(user, upload)
+    provider.model = lambda body: (429, {}) if len(provider.asked) == 1 else fake.answer(body)
+
+    def read(tender, run, ask):
+        assert model(ask) == model(ask)
+        finish(run)
+
+    assert deliver() and deliver(read, managed())
+    result = status(user, url)
+    assert (result["state"], result["steps"]) == ("completed", 1)
+    assert len(provider.asked) == 2 and provider.asked[0] == provider.asked[1]
+    failed, paid = [s for s in trace(owner) if s["kind"] == 3]
+    assert metadata(failed) == "failed" and metadata(paid) == "ok" and metadata(paid, "retry") is True
+    bill = monitoring.cost_breakdown(owner, UUID(url.split("/")[-1]))["total"]
+    assert bill["known"] == 2 and bill["failed"] == 1 and bill["failed_usd"] == 0 < bill["usd"]
+
+
 def test_whole_reading_over_1000_calls_and_costs_by_original_ticket(submission, cluster, deliver, owner):
     _, _, user, upload = submission
     job = UUID(submit(user, upload).split("/")[-1])

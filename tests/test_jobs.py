@@ -287,15 +287,18 @@ def test_two_workers_restart_replays_receipt_and_publishes_once(submission, owne
     assert seal(user, upload) == 200 and user("DELETE", base(upload))[0] == 403
 
 
-@pytest.mark.parametrize("crash", [False, True])
-def test_loss_after_charge_blocks_all_redelivery_until_reconciled(submission, owner, provider, deliver, crash):
+@pytest.mark.parametrize("loss", ["transport", "worker", "settlement"])
+def test_loss_after_dispatch_blocks_all_redelivery_until_reconciled(submission, owner, provider, deliver, loss):
     _, _, user, upload = submission
     url = submit(user, upload)
     assert deliver()
 
     def lost(_):
-        if crash:
+        if loss == "worker":
             raise RuntimeError("worker died")
+        if loss == "settlement":
+            provider.commit = lambda writes: (503, {})
+            return 500, {}
         raise ConnectionResetError
 
     provider.model = lost
@@ -304,7 +307,7 @@ def test_loss_after_charge_blocks_all_redelivery_until_reconciled(submission, ow
         assert model(ask) == b"recovered"
         finish(run)
 
-    if crash:
+    if loss == "worker":
         with pytest.raises(RuntimeError, match="worker died"):
             deliver(read, managed())
         expire(owner)
@@ -701,14 +704,16 @@ def test_settled_failures_keep_the_bill_without_an_answer(submission, provider, 
     assert deliver(read, managed())
     job = status(user, url)
     assert (job["state"], job["reason"], job["steps"]) == ("stopped", reason, 0)
-    [line] = lines(managed())
-    key, bill, actual, usd, answer = owner.execute(
-        "SELECT request_key,receipt,status,usd,answer FROM provider_steps").fetchone()
-    assert bill and actual == line["status"] == code and float(usd) == line["usd"]
-    assert (usd == 0) == (code == 503) and answer is None
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        owner.execute("SELECT reconcile_step(%s,%s,%s,%s)", (key, bill, usd, b"wrong"))
-    assert not deliver(read, managed()) and len(provider.asked) == 1
+    bills = {line["step"]: line for line in lines(managed())}
+    rows = owner.execute("SELECT request_key,receipt,status,usd,answer FROM provider_steps").fetchall()
+    assert not deliver(read, managed())
+    assert len(provider.asked) == len(bills) == len(rows) == (2 if code == 503 and not late else 1)
+    for key, bill, actual, usd, answer in rows:
+        line = bills[str(key)]
+        assert bill and actual == line["status"] == code and float(usd) == line["usd"]
+        assert (usd == 0) == (code == 503) and answer is None
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owner.execute("SELECT reconcile_step(%s,%s,%s,%s)", (key, bill, usd, b"wrong"))
     assert not owner.execute("SELECT FROM reading_results").fetchall()
 
 

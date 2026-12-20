@@ -364,7 +364,10 @@ CREATE TABLE provider_steps (
     model text, reserved_usd numeric, settled timestamptz, late boolean NOT NULL DEFAULT false,
     input_tokens integer, output_tokens integer, trace_id uuid NOT NULL DEFAULT gen_random_uuid(),
     section text, receipt text, status integer, usd numeric, answer bytea, answer_sha256 bytea,
-    PRIMARY KEY (firm, job, step),
+    retry boolean NOT NULL DEFAULT false,
+    retryable boolean GENERATED ALWAYS AS (NOT retry AND NOT late AND settled IS NOT NULL AND
+        receipt <> '' AND status IN (429,500,503) AND usd IS NOT DISTINCT FROM 0) STORED NOT NULL,
+    PRIMARY KEY (firm, job, step, retry),
     CHECK ((receipt IS NULL) = (status IS NULL)),
     CHECK (reserved_usd IS NULL OR (reserved_usd >= 0 AND reserved_usd < 'Infinity')),
     CHECK (usd IS NULL OR (receipt IS NOT NULL AND usd >= 0 AND usd < 'Infinity')),
@@ -510,7 +513,7 @@ BEGIN
         failure = CASE WHEN why IN ('cancelled','revoked') THEN NULL
             WHEN why IN ('provider_refused','provider_blocked','invalid_provider_answer','reconciliation')
             THEN (SELECT jsonb_build_object('step', split_part(p.step, ':', 1), 'section', p.section, 'reason', why)
-                  FROM provider_steps p WHERE p.job = jobs.id AND p.answer IS NULL
+                  FROM provider_steps p WHERE p.job = jobs.id AND p.answer IS NULL AND NOT p.retryable
                   ORDER BY (p.usd IS NULL OR p.status = 200) DESC, (p.status = 422) DESC,
                            (p.usd > 0) DESC, p.dispatched LIMIT 1)
             ELSE failure END
@@ -584,8 +587,8 @@ CREATE VIEW authorized_jobs AS
 CREATE FUNCTION withdraw_worker() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 BEGIN
-    UPDATE jobs SET lease_until = clock_timestamp() WHERE firm = OLD.firm AND worker = OLD.login
-        AND lease_until IS NOT NULL;
+    UPDATE jobs SET worker = NULL, lease_until = CASE WHEN lease_until IS NOT NULL THEN clock_timestamp() END
+        WHERE firm = OLD.firm AND worker = OLD.login AND (lease_until IS NOT NULL OR reason = 'reconciliation');
     RETURN OLD;
 END $$;
 CREATE TRIGGER worker_removed AFTER DELETE OR UPDATE ON worker_firms
@@ -602,15 +605,19 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
         END
 $$;
 
--- A missing bill or a discarded late success needs reconciliation. Settled
--- failures are final: they have a known cost but no answer that can be replayed.
 CREATE FUNCTION provider_failure(run uuid) RETURNS text
 LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
     SELECT CASE WHEN bool_or(usd IS NULL OR status = 200) THEN 'reconciliation'
                 WHEN bool_or(status = 422) THEN 'provider_blocked'
                 WHEN bool_or(usd > 0) THEN 'invalid_provider_answer'
                 WHEN count(*) > 0 THEN 'provider_refused' END
-    FROM provider_steps WHERE job = run AND answer IS NULL
+    FROM provider_steps WHERE job = run AND answer IS NULL AND NOT retryable
+$$;
+
+CREATE FUNCTION provider_complete(run uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT NOT EXISTS (SELECT FROM provider_steps WHERE job = run GROUP BY step
+        HAVING count(answer) <> 1 OR bool_or(answer IS NULL AND NOT retryable))
 $$;
 
 CREATE FUNCTION claim_job(can_read boolean)
@@ -627,7 +634,7 @@ BEGIN
             PERFORM stop_job(item.tender, 'expired');
         ELSIF valid_input(item) IS NOT TRUE THEN
             PERFORM stop_job(item.tender, 'invalid_input');
-        ELSIF EXISTS (SELECT FROM provider_steps WHERE job = item.id AND answer IS NULL) THEN
+        ELSIF provider_failure(item.id) IS NOT NULL THEN
             PERFORM stop_job(item.tender, provider_failure(item.id));
         -- Count committed tickets under the job lock, even if a worker died before reporting.
         -- Each phase gets its initial attempt and at most two replacements across all workers.
@@ -653,7 +660,7 @@ BEGIN
     END LOOP;
 END $$;
 
-CREATE FUNCTION claimed_job(claimant name, company uuid, run uuid, ticket uuid, phase text, check_input boolean)
+CREATE FUNCTION locked_attempt(claimant name, company uuid, run uuid, ticket uuid)
 RETURNS authorized_jobs LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE item authorized_jobs; target uuid;
 BEGIN
@@ -661,13 +668,21 @@ BEGIN
     -- after locking the upload, since cancellation can finish while we wait.
     SELECT tender INTO target FROM job_rights JOIN jobs USING (firm, tender, person)
         WHERE login = claimant AND firm = company AND id = run AND attempt = ticket
-        AND worker = claimant AND state = phase;
+        AND worker = claimant;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     PERFORM FROM uploads WHERE tender = target FOR UPDATE;
     SELECT j.*, u.expires, u.state INTO item FROM jobs j JOIN uploads u USING (firm, tender)
-        WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = claimant AND j.state = phase
+        WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = claimant
         FOR UPDATE OF j;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    RETURN item;
+END $$;
+
+CREATE FUNCTION claimed_job(claimant name, company uuid, run uuid, ticket uuid, phase text, check_input boolean)
+RETURNS authorized_jobs LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs := locked_attempt(claimant, company, run, ticket);
+BEGIN
+    IF item.state IS DISTINCT FROM phase THEN RAISE insufficient_privilege; END IF;
     IF check_input AND valid_input(item) IS NOT TRUE THEN RAISE EXCEPTION 'changed input'; END IF;
     IF NOT coalesce(item.lease_until > clock_timestamp(), false) THEN RAISE insufficient_privilege; END IF;
     RETURN item;
@@ -788,16 +803,21 @@ CREATE FUNCTION dispatch_for(claimant name, company uuid, run uuid, ticket uuid,
                              reserve boolean, part text, engine text DEFAULT NULL, hold numeric DEFAULT NULL)
 RETURNS TABLE (request_key uuid, answer bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE prior provider_steps;
+DECLARE prior provider_steps; again boolean := false;
 BEGIN
     PERFORM claimed_job(claimant, company, run, ticket, 'reading', true);
     -- Other steps may still be in flight on this ticket. A failed response,
     -- a duplicate in flight or an unresolved older ticket bars another dispatch.
-    IF EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL
+    IF EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL AND NOT p.retryable
                AND (p.attempt <> ticket OR p.status IS NOT NULL OR p.step = label))
         THEN RAISE EXCEPTION 'unresolved provider step'; END IF;
-    SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label;
-    IF FOUND THEN
+    SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label AND NOT retry;
+    IF prior.retryable AND prior.request_key <> key THEN
+        IF prior.fingerprint IS DISTINCT FROM hash THEN RAISE EXCEPTION 'changed step'; END IF;
+        again := true;
+        SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label AND retry;
+    END IF;
+    IF prior.request_key IS NOT NULL THEN
         IF prior.fingerprint IS DISTINCT FROM hash OR prior.request_key <> key OR reserve
             THEN RAISE EXCEPTION 'changed step'; END IF;
         IF prior.answer_sha256 IS DISTINCT FROM sha256(prior.answer)
@@ -807,9 +827,22 @@ BEGIN
         UPDATE jobs SET dispatching = true WHERE id = run AND lease_until > clock_timestamp();
         IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
         RETURN QUERY INSERT INTO provider_steps (firm, job, step, request_key, fingerprint, attempt, section,
-                                           model, reserved_usd)
-            VALUES (company, run, label, key, hash, ticket, part, engine, hold)
+                                           model, reserved_usd, retry)
+            VALUES (company, run, label, key, hash, ticket, part, engine, hold, again)
             RETURNING provider_steps.request_key, provider_steps.answer;
+    END IF;
+END $$;
+
+CREATE FUNCTION recovered_answer(run uuid) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE why text := provider_failure(run);
+BEGIN
+    UPDATE jobs SET steps = steps + 1, dispatching = false WHERE id = run;
+    IF why IS NULL THEN
+        UPDATE jobs SET state = 'queued', reason = NULL, failure = NULL, finished = NULL, lease_until = NULL,
+            requeued = clock_timestamp(), progress = clock_timestamp() WHERE id = run;
+    ELSE
+        PERFORM stop_job((SELECT tender FROM jobs WHERE id = run), why);
     END IF;
 END $$;
 
@@ -817,30 +850,36 @@ CREATE FUNCTION settle_for(claimant name, company uuid, run uuid, ticket uuid, k
                              code integer, cost numeric, result bytea, prompt integer DEFAULT NULL,
                              output_count integer DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE current_attempt boolean := true; item authorized_jobs; pending boolean; why text;
+DECLARE current_attempt boolean := false; recover boolean := false; item authorized_jobs; pending boolean; why text;
         usable boolean := code = 200 AND cost IS NOT NULL AND result IS NOT NULL;
 BEGIN
-    -- Cancellation during a provider request cannot undo its cost. Accept only the
-    -- dispatching login's bill after loss of authority. Discard its late answer.
     BEGIN
-        item := claimed_job(claimant, company, run, ticket, 'reading', true);
-    EXCEPTION WHEN insufficient_privilege OR raise_exception THEN
-        current_attempt := false;
+        item := locked_attempt(claimant, company, run, ticket);
+        IF valid_input(item) THEN
+            IF item.state = 'reading' AND item.lease_until IS NOT NULL THEN
+                current_attempt := item.lease_until > clock_timestamp();
+                recover := NOT current_attempt AND usable;
+            ELSIF item.state = 'stopped' AND item.reason = 'reconciliation' AND usable THEN
+                SELECT outcome = 'expired' INTO recover FROM job_attempts
+                    WHERE firm = company AND job = run AND id = ticket;
+            END IF;
+        END IF;
+    EXCEPTION WHEN insufficient_privilege THEN
         -- Serialize late bills with claim and reconciliation, job before step.
-        PERFORM FROM jobs WHERE firm = company AND id = run AND attempt = ticket AND worker = claimant
-            FOR UPDATE;
+        PERFORM FROM jobs WHERE firm = company AND id = run FOR UPDATE;
     END;
     UPDATE provider_steps p SET receipt = bill, status = code, usd = cost,
         settled = clock_timestamp(), late = NOT current_attempt, input_tokens = prompt, output_tokens = output_count,
-        answer = CASE WHEN current_attempt AND usable THEN result END,
-        answer_sha256 = CASE WHEN current_attempt AND usable THEN sha256(result) END
+        answer = CASE WHEN (current_attempt AND usable) OR recover THEN result END,
+        answer_sha256 = CASE WHEN (current_attempt AND usable) OR recover THEN sha256(result) END
         FROM job_attempts a WHERE (p.firm,p.job,p.attempt) = (a.firm,a.job,a.id)
         AND a.worker = claimant AND p.firm = company AND p.job = run AND p.attempt = ticket
         AND p.request_key = key AND p.receipt IS NULL;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-    IF NOT current_attempt THEN
-        -- A replacement may already have stopped for this bill. Never reopen
-        -- the job or overwrite cancellation, revocation or another open charge.
+    IF recover THEN
+        PERFORM recovered_answer(run);
+        RETURN false;
+    ELSIF NOT current_attempt THEN
         PERFORM stop_job(tender, provider_failure(run)) FROM jobs WHERE firm = company AND id = run
             AND attempt = ticket AND state = 'stopped' AND reason = 'reconciliation';
         RETURN false;
@@ -874,7 +913,7 @@ $$;
 -- dispatch or turn a missing reply into permission to pay again.
 CREATE FUNCTION reconcile_step(key uuid, bill text, cost numeric, result bytea) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE run uuid; why text;
+DECLARE run uuid;
 BEGIN
     SELECT id INTO run FROM jobs JOIN provider_steps ON job = id
         WHERE request_key = key AND state = 'stopped' AND reason = 'reconciliation' FOR UPDATE OF jobs;
@@ -882,14 +921,7 @@ BEGIN
     UPDATE provider_steps SET receipt = bill, status = 200, usd = cost, answer = result, answer_sha256 = sha256(result)
         WHERE request_key = key AND answer IS NULL AND (usd IS NULL OR (status = 200 AND receipt = bill AND usd = cost));
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
-    why := provider_failure(run);
-    UPDATE jobs SET steps = steps + 1, dispatching = false WHERE id = run;
-    IF why IS NULL THEN
-        UPDATE jobs SET state = 'queued', reason = NULL, failure = NULL, finished = NULL,
-            requeued = clock_timestamp(), progress = clock_timestamp() WHERE id = run;
-    ELSE
-        PERFORM stop_job((SELECT tender FROM jobs WHERE id = run), why);
-    END IF;
+    PERFORM recovered_answer(run);
 END $$;
 
 -- Bind approval to the checked bundle, highlights and original object generations.
@@ -908,7 +940,7 @@ BEGIN
     item := live_job(company, run, ticket, 'reading');
     IF report->>'slug' IS DISTINCT FROM item.tender::text OR report->>'run_id' IS DISTINCT FROM run::text
         OR bundle->'meta'->>'id' IS DISTINCT FROM item.tender::text
-        OR EXISTS (SELECT FROM provider_steps WHERE job = run AND answer IS NULL)
+        OR NOT provider_complete(run)
         THEN RAISE insufficient_privilege; END IF;
     IF EXISTS (SELECT FROM provider_steps WHERE job = run AND answer_sha256 IS DISTINCT FROM sha256(answer))
         THEN RAISE check_violation USING MESSAGE = 'changed reply'; END IF;
@@ -968,7 +1000,7 @@ CREATE VIEW step_billing AS
     SELECT p.firm,p.job,p.usd,p.status,p.late,p.settled,p.reserved_usd,
            held, p.usd IS NULL AND NOT held AS unknown,
            p.answer IS NULL AND NOT held AND (p.status=200 OR p.usd IS NULL) AS missing,
-           p.attempt, p.step
+           p.attempt, p.step, p.retry
     FROM provider_steps p JOIN jobs j ON (j.firm,j.id)=(p.firm,p.job)
     CROSS JOIN LATERAL (SELECT p.receipt IS NULL AND
         coalesce(j.lease_until>statement_timestamp(),false) AS held) current_hold;

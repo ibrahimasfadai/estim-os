@@ -138,18 +138,19 @@ The reader step, semantic retry and continuation segment identify one logical re
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
 the reader reuses the same bytes. Distinct steps can overlap. Concurrent callers for the same step
 wait for the first reply. A settled reply can be recovered with no budget left. The gateway checks budgets
-and commits each new dispatch before sending. Only an explicit temporary hold before reservation gets one
-bounded retry. An unconfirmed cancellation prompts the estimator to retry only if a fresh read still shows
+and commits each new dispatch before sending. A temporary hold can cause one wait before reservation.
+After a confirmed zero-cost 429, 500 or 503, the same step may retry once after a second, with a new
+reservation and receipt. An unconfirmed cancellation prompts the estimator to retry only if a fresh read still shows
 an active job.
 
-A settled refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
+Any other refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
 actual cost, including zero. The job identifies the failing step and its section when available. Settlement and
 reconciliation record the digest of the entire answer including usage. Replay and publication verify it.
-Unknown usage leaves the cost empty. An unresolved dispatch stops automatic
-redelivery until the migration owner supplies the recovered bill and answer through
-`reconcile_step(request_key, receipt, usd, answer)`. Resumption requires a usable answer for every
-dispatch and a remaining reading attempt. Cancellation and revocation prevent resumption. Late replies
-can record bills without releasing content.
+Unknown usage leaves the cost empty. A matching, fully billed answer arriving after lease expiry
+can be replayed by an authorized replacement. Cancellation or withdrawal of access allows only the
+bill to be recorded. Other unresolved charges require the migration owner to supply the bill and answer
+through `reconcile_step(request_key, receipt, usd, answer)`. Resumption requires a usable answer for
+every step and a remaining reading attempt.
 
 ### Review a completed reading
 

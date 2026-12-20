@@ -323,7 +323,8 @@ def wait_for(predicate):
         time.sleep(0.05)
 
 
-def test_replace_worker_after_dispatch(submitted, owner, environment):
+@pytest.mark.parametrize("at_reply", ["live", "expired", "reconciliation", "withdrawn", "changed"])
+def test_replace_worker_after_dispatch(submitted, owner, environment, at_reply):
     company, _, user, url, _ = submitted
     cloud, env, _ = environment
     authorize(owner, company)
@@ -343,12 +344,27 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
             _, old = snapshot(user, url)
             consumer.terminate()
             assert consumer.wait(timeout=5) == 0
+        if at_reply != "live":
+            expire(owner)
+        if at_reply in ("reconciliation", "withdrawn"):
+            once(env)
+            assert status(user, url)["reason"] == "reconciliation"
+        if at_reply == "withdrawn":
+            owner.execute("DELETE FROM worker_firms WHERE login = 'estim_consumer'")
+            authorize(owner, company)
+        if at_reply == "changed":
+            owner.execute("UPDATE provider_steps SET fingerprint = 'changed' WHERE receipt IS NULL")
     finally:
         finish.set()
     wait_for(lambda: owner.execute("SELECT count(*) FROM provider_steps WHERE receipt IS NULL").fetchone() == (0,))
     assert not list(Path(env["TMPDIR"]).glob("estim-*"))
-    expire(owner)
+    if at_reply == "live":
+        expire(owner)
     once(env)
+    if at_reply in ("withdrawn", "changed"):
+        assert status(user, url)["reason"] == "reconciliation"
+        assert owner.execute("SELECT usd > 0, answer FROM provider_steps WHERE late").fetchall() == [(True, None)]
+        return
     result, current = snapshot(user, url)
     assert result["state"] == "completed" and result["steps"] == len(cloud.asked) == 8
     assert old != current and user("GET", old)[0] == 403
@@ -399,12 +415,12 @@ def test_stop(submitted, owner, environment, case):
     assert owner.execute("SELECT state,reason FROM jobs").fetchone() == ("stopped", reason)
     assert not owner.execute("SELECT FROM reading_results").fetchall()
     rows = owner.execute("SELECT receipt,status,usd,answer FROM provider_steps").fetchall()
-    assert len(rows) == len(cloud.asked) == int(case not in ("revoke", "storage"))
+    expected = {"refused": 2, "revoke": 0, "storage": 0}.get(case, 1)
+    assert len(rows) == len(cloud.asked) == expected
     if case == "storage":
         detail = status(user, url + "?preview=latest")
         assert detail["failure"] == {"reason": "input-unavailable", "file": "folder/0.pdf"}
-    if rows:
-        [(receipt, code, cost, data)] = rows
+    for receipt, code, cost, data in rows:
         assert data is None and receipt
         assert code == {"refused": 503, "unknown": 502, "cancel": 200}[case]
         if case == "cancel":

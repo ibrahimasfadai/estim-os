@@ -102,7 +102,7 @@ def _snapshot(db: Connection, job: UUID) -> list[dict]:
                      WHEN s.state='stopped' AND s.expired THEN j.lease_until END) AS finished,
                 t.phase, t.number, t.queued, t.started, t.ended, t.outcome,
                 p.trace_id AS dispatch, p.dispatched, p.settled, p.model, p.input_tokens, p.output_tokens,
-                c.stage, c.late, c.stage<>'call' AND p.step ~ '^[^:]+:1:[1-9][0-9]*$' AS retry,
+                c.stage, c.late, p.retry OR (c.stage<>'call' AND p.step ~ '^[^:]+:1:[1-9][0-9]*$') AS retry,
                 c.stage<>'call' AND p.step ~ '^[^:]+:[01]:([2-9]|[1-9][0-9]+)$' AS continuation,
                 CASE WHEN c.held THEN 'held' WHEN c.unknown THEN 'unknown'
                      WHEN c.status IN (401,403) THEN 'denied' WHEN c.status=422 THEN 'blocked'
@@ -112,7 +112,7 @@ def _snapshot(db: Connection, job: UUID) -> list[dict]:
             JOIN estim.uploads u ON u.tender=j.tender
             LEFT JOIN tickets t ON j.id=t.job
             LEFT JOIN calls c ON (c.firm,c.job,c.attempt)=(t.firm,t.job,t.id)
-            LEFT JOIN estim.provider_steps p ON (p.firm,p.job,p.step)=(c.firm,c.job,c.step)
+            LEFT JOIN estim.provider_steps p ON (p.firm,p.job,p.step,p.retry)=(c.firm,c.job,c.step,c.retry)
             WHERE j.id=%(job)s ORDER BY t.started,t.id,p.dispatched,p.trace_id
         """, {"job": job, "stages": list(PHASES)}).fetchall()
 

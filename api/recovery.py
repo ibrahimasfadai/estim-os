@@ -164,8 +164,9 @@ def verify(db: Connection, tender: str, root: Path):
             OR (j.state='completed') <> (r.job IS NOT NULL)
             OR (r.job IS NOT NULL AND (u.state<>'sealed' OR j.attempt IS DISTINCT FROM r.attempt OR
                 r.fingerprint IS DISTINCT FROM review_fingerprint(j.tender,r.bundle,r.sources,j.files)))
+            OR (r.job IS NOT NULL AND NOT provider_complete(j.id))
             OR EXISTS (SELECT FROM provider_steps p WHERE p.job=j.id AND
-                (p.answer_sha256 IS DISTINCT FROM sha256(p.answer) OR (r.job IS NOT NULL AND p.answer IS NULL)))
+                p.answer_sha256 IS DISTINCT FROM sha256(p.answer))
             OR j.steps <> (SELECT count(*) FROM provider_steps p WHERE p.job=j.id AND p.answer IS NOT NULL)
         )
     """, (tender,)).fetchone(), "reconcile inputs, receipts and published result")

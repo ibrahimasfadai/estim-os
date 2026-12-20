@@ -899,10 +899,10 @@ class Gateway:
         reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line,
                                          attachments)
         status = reply[0]
-        self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
+        settled = self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
         if scope is not None:
             # Unknown usage keeps a worst-case budget hold, never report it as an actual charge.
-            actual = None if tokens.get("unknown") else usd
+            actual = None if tokens.get("unknown") or (not settled and not usd and status != 200) else usd
             input_count = tokens["input"] + tokens["cached"] if "input" in tokens else None
             output = tokens["answer"] + tokens["thinking"] if "answer" in tokens else None
             scope.receive(name, status, actual, reply[2] if status == 200 and actual is not None else None,
@@ -1035,23 +1035,24 @@ class Gateway:
         return None
 
     def settle(self, name: str, hold: dict, line: dict, snapshots: dict[str, Snapshot] | None = None,
-               prior: float | None = None) -> None:
+               prior: float | None = None) -> bool:
         """Lapse and ordinary receipts use the same warning threshold. A failed settlement keeps its hold."""
         try:
             if "kr" in hold and "usd" not in hold:
                 # A pre-dollar hold never reserved USD. Its lapse cannot write either USD balance.
-                self.store.commit([self.store.remove(f"holds/{name}"), self.store.write(f"lines/{name}", line)])
-                return
+                return self.store.commit([self.store.remove(f"holds/{name}"),
+                                          self.store.write(f"lines/{name}", line)]) is not None
             spent = self.finish(name, hold, line["usd"], snapshots, line)
             if spent is not None:
                 if line["usd"] > 0:
                     self.warn(hold["day"], hold["month"], spent, line["at"], prior)
-                return
+                return True
             why = "its hold had lapsed, or Firestore refused the commit"
         except Exception as e:
             # Even a malformed Firestore response after dispatch must not trigger a retry of the paid operation.
             why = type(e).__name__
         print(f"a request's real cost was not counted, its worst case is: {why}", file=sys.stderr, flush=True)
+        return False
 
     def warn(self, day: str, month: str, spent: float, at: str, prior: float | None) -> None:
         try:

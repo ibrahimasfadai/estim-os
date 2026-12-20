@@ -107,10 +107,15 @@ class Attempt:
         done = threading.Event()
 
         def maintain():
-            while not done.wait(15):
+            retry = False
+            while not done.wait(1 if retry else 15):
                 try:
                     self.renew()
-                except psycopg.Error:
+                    retry = False
+                except psycopg.Error as error:
+                    if not retry and isinstance(error, psycopg.OperationalError) and not self.db.closed:
+                        retry = True
+                        continue
                     if self.on_lease_loss:
                         self.on_lease_loss()
                     return  # Access and lease are checked again at every dispatch and commit.
@@ -312,16 +317,26 @@ class Calls:
 
         def send() -> bytes:
             with lock:
-                headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": MANAGED}
-                for retry in (False, True):
+                waited = False
+                while True:
                     # An earlier delivery may have settled while waiting for budget or the step lock.
                     if prior := call.lookup(False):
                         return prior[1]
+                    retry = call.retry
+                    if retry:
+                        time.sleep(1)
+                    headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": MANAGED}
                     status, reply, answer = self.gateway.ask(route, model, raw, headers, scope=call)
                     if status == 200 and call.settled == answer:
                         return answer
+                    if not retry and status in (429, 500, 503):
+                        with suppress(psycopg.errors.InsufficientPrivilege, psycopg.errors.RaiseException):
+                            if prior := call.lookup(False):
+                                return prior[1]
+                            if call.retry:
+                                continue
                     delay = reply.get("Retry-After", "")
-                    if (retry or call.reserved or status != 429 or answer != BUSY.encode()
+                    if (waited or call.reserved or status != 429 or answer != BUSY.encode()
                             or "X-AI-Gateway" in reply or not delay.isdigit() or int(delay) > WAIT):
                         if not call.reserved and status == 429:
                             admission = reply.get("X-Estim-Admission")
@@ -330,6 +345,7 @@ class Calls:
                             elif answer == BUSY.encode():
                                 self.refusal = "busy"
                         break
+                    waited = True
                     time.sleep(int(delay))
                 raise reading.Refused(status if status != 200 else 409, "model step stopped")
 
@@ -346,20 +362,28 @@ class PaidCall:
     sources: tuple[Source, ...] = ()
     reserved: bool = False
     settled: bytes | None = None
+    retry: bool = False
 
     @property
     def key(self):
-        return uuid5(self.attempt.run, self.step)
+        first = uuid5(self.attempt.run, self.step)
+        return uuid5(first, "retry") if self.retry else first
 
     def lookup(self, reserve: bool, model=None, hold=None):
         if self.attempt.remote:
             if reserve:
                 raise ValueError("only the private gateway can dispatch")
-            return self.attempt.db.execute("SELECT * FROM replay_step(%s,%s,%s,%s,%s,%s)",
-                                           (*self.attempt.key, self.step, self.key, self.fingerprint)).fetchone()
-        return self.attempt.db.execute("SELECT * FROM paid_step(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                                       (*self.attempt.key, self.step, self.key, self.fingerprint, reserve,
-                                        self.section, model, hold)).fetchone()
+            row = self.attempt.db.execute("SELECT * FROM replay_step(%s,%s,%s,%s,%s,%s)",
+                                          (*self.attempt.key, self.step, self.key, self.fingerprint)).fetchone()
+        else:
+            row = self.attempt.db.execute("SELECT * FROM paid_step(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                                          (*self.attempt.key, self.step, self.key, self.fingerprint, reserve,
+                                           self.section, model, hold)).fetchone()
+        if not reserve and row and row[1] is None and not self.retry:
+            self.retry = True
+            self.reserved = False
+            return self.lookup(False)
+        return row
 
     def reserve(self, model: str | None = None, hold: float | None = None):
         # Called after gateway admission, immediately before the provider request.

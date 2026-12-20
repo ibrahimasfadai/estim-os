@@ -1,16 +1,43 @@
 // The person logged in to the backend, and log-out.
 import { create } from 'zustand'
-import { API, api } from '../projects'
-import { flush } from '../state/sync'
+import { API, api, bindSession, leave, privateSession } from '../projects'
+import { flush, useSync } from '../state/sync'
 
-/** The person is their email: Google's console takes no name when the owner adds someone. */
-export interface Me { email: string }
+export interface Me { email: string; id?: string; session?: string; firms?: { id: string; name: string }[] }
 export const useMe = create<{ me: Me | null }>(() => ({ me: null }))
+
+export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email
+
+export function sessionChanged() {
+  const channel = new BroadcastChannel('estim:session')
+  channel.postMessage('changed')
+  channel.close()
+}
+
+/** Discard the whole document, including the viewer's memory caches, on a login change.
+ * An idle tab also checks the server for revocations. */
+function watchSession(id: string) {
+  bindSession(id)
+  useSync.persist?.clearStorage()
+  const channel = new BroadcastChannel('estim:session')
+  channel.onmessage = () => leave('/logga-in')
+  const check = () => void api(`${API}/api/me`).catch(() => {})
+  addEventListener('focus', check)
+  setInterval(check, 15_000)
+  addEventListener('beforeunload', (event) => {
+    if (!document.body.hidden && useSync.getState().outbox.length) event.preventDefault()
+  })
+}
 
 /** Ask the server who is logged in; the status it answered, 0 when it could not be reached. */
 export async function loadMe(): Promise<number> {
   const r = await api(`${API}/api/me`).catch(() => null)
-  if (r?.ok) useMe.setState({ me: (await r.json()) as Me })
+  if (r?.ok) {
+    const me = await r.json() as Me
+    useMe.setState({ me })
+    if (me.session) watchSession(me.session)
+    else await useSync.persist?.rehydrate()
+  }
   return r?.status ?? 0
 }
 
@@ -18,9 +45,13 @@ export async function loadMe(): Promise<number> {
  * this browser holds of projects. False, and the person stays, when the server did not end the session. */
 export async function logOut(): Promise<boolean> {
   await flush()
-  const status = await fetch(`${API}/api/logout`, { method: 'POST' }).then((r) => r.status, () => 0)
+  if (privateSession() && useSync.getState().outbox.length && !confirm('Ändringarna är inte sparade. Vill du logga ut och förlora dem?')) return true
+  const status = await api(`${API}/api/logout`, { method: 'POST' }).then((r) => r.status, () => 0)
   if (status !== 204 && status !== 401) return false
-  location.assign('/logga-in')
+  if (privateSession()) {
+    sessionChanged()
+    leave('/logga-in')
+  } else location.assign('/logga-in')
   return true
 }
 

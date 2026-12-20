@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useReadingOf, useReadings } from './readings'
+import { useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
 import { isProjectId } from '../projects'
 import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
@@ -31,6 +31,8 @@ export default function Header() {
   const loaded = useReadings((s) => s.loaded)
   const pid = w.kind === 'project' && isProjectId(w.id) && loaded && !reading ? w.id : null
   const b = useBundle(pid)
+  const name = useReadings((s) => pid ? s.names[pid] : undefined)
+  const canEdit = useCanEdit(pid)
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -42,7 +44,7 @@ export default function Header() {
   if (w.kind === 'project' && !pid && !reading) return null
   if (!screenShown(w.kind)) return null // a route that does not exist, on its way to one that does
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : reading?.name ?? ''
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
   // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
@@ -63,13 +65,13 @@ export default function Header() {
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {SHOW.saveStatus && pid && <SaveStatus />}
+          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && <SaveStatus />}
           {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
-          {pid && w.kind === 'project' && (
+          {pid && canEdit && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
               {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
             </button>

@@ -145,6 +145,16 @@ def _row(t) -> dict:
     return c
 
 
+def snapshot(runs: Path, slug: str, run: str, c: dict) -> dict | None:
+    bundle = load(runs / slug / run / "bundle.json")
+    post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
+    if c["kind"] == "override" and post is None:
+        raise Invalid(f"no post {c['key']} in {slug}/{run}")
+    if c["kind"] == "signoff" and all(k.get("id") != c["key"] for k in bundle.get("krav") or []):
+        raise Invalid(f"no requirement {c['key']} in {slug}/{run}")
+    return {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
+
+
 class Store:
     def __init__(self, runs: Path, state: Path):
         self.runs, self.db = runs, state / "estim.db"
@@ -209,13 +219,7 @@ class Store:
                 return _row(old), False
             if c["run_id"] != run:
                 raise Stale(run)
-            bundle = load(self.runs / slug / run / "bundle.json")
-            post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
-            if c["kind"] == "override" and post is None:
-                raise Invalid(f"no post {c['key']} in {slug}/{run}")
-            if c["kind"] == "signoff" and all(k.get("id") != c["key"] for k in bundle.get("krav") or []):
-                raise Invalid(f"no requirement {c['key']} in {slug}/{run}")
-            snap = {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
+            snap = snapshot(self.runs, slug, run, c)
             at = datetime.now(UTC).isoformat(timespec="milliseconds")
             value, snap = json.dumps(c["value"], ensure_ascii=False), json.dumps(snap, ensure_ascii=False)
             row = (c["id"], slug, run, at, c["kind"], c["key"], value, who, snap)

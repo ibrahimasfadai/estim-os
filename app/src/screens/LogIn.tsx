@@ -4,13 +4,12 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
 import { API } from '../projects'
-import { backTo } from '../app/me'
+import { backTo, sessionChanged } from '../app/me'
 
 const MIN = 8 // api/identity.py MIN_PASSWORD, which the server finds Google requires; tests/test_login.py fails when they differ
 
-/** POST a JSON body to the backend; the status, 0 when nothing answered. */
-export const send = (path: string, body: object) =>
-  fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status, () => 0)
+const send = (path: string, body: object) =>
+  fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
 
 export function Frame({ title, lead, children, onSubmit }: { title: string; lead?: string; children: ReactNode; onSubmit: (e: FormEvent) => void }) {
   return (
@@ -57,6 +56,7 @@ const link = { ...quiet, padding: 0, border: 0, background: 'none', textAlign: '
 export default function LogIn() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [invitation, setInvitation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invitation') ?? '')
   const [forgot, setForgot] = useState(false)
   const [error, setError] = useState('')
   const [sent, setSent] = useState('')
@@ -65,15 +65,21 @@ export default function LogIn() {
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const status = await send('/api/login', { email, password })
-    if (status === 200) return location.assign(backTo(location.search))
+    const response = await send('/api/login', { email, password, invitation: invitation.trim() || undefined })
+    if (response?.ok) {
+      if ((await response.json()).session) sessionChanged()
+      return location.replace(backTo(location.search))
+    }
     setBusy(false)
-    setError(SAID[status] ?? UNREACHED)
+    const status = response?.status ?? 0
+    setError(status === 403 && (await response?.json())?.code === 'membership'
+      ? 'Kontrollera att e-postadressen är verifierad och att inbjudan fortfarande gäller.'
+      : SAID[status] ?? UNREACHED)
   }
   const ask = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const status = await send('/api/reset', { email })
+    const status = (await send('/api/reset', { email }))?.status ?? 0
     setBusy(false)
     setError(status === 202 ? '' : ASKED[status] ?? UNREACHED)
     setSent(status === 202 ? email.trim() : '')
@@ -93,6 +99,10 @@ export default function LogIn() {
       {mail}
       <Field id="password" label="Lösenord" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       <Problem text={error} />
+      <details open={!!invitation}>
+        <summary style={{ ...quiet, cursor: 'pointer' }}>Jag har en inbjudan</summary>
+        <Field id="invitation" label="Inbjudningskod" type="password" autoComplete="off" required={false} value={invitation} onChange={(e) => setInvitation(e.target.value)} />
+      </details>
       <button className="btnp" type="submit" disabled={busy} style={{ marginTop: 4 }}>{busy ? 'Loggar in …' : 'Logga in'}</button>
       <button type="button" data-testid="forgot" onClick={() => show(true)} style={link}>Första gången, eller glömt lösenordet?</button>
     </Frame>

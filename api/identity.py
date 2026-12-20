@@ -1,9 +1,4 @@
-"""Who may use the app, and the sessions a log-in starts. The accounts are in Google's log-in service, Firebase
-Authentication (Identity Platform in Google Cloud), where the owner adds, blocks and removes people in Google's console.
-The server asks it, with the project's web API key, whether an email and password are right and to send the email that
-sets a password; and, as the machine's own identity, whether an account is still there and not blocked. A session is
-this server's own: estim.db keeps only the sha256 of its token, no password and no token of Google's. See Accounts in
-api/README.md."""
+"""Google verifies the account. The API keeps a digest of its own session cookie."""
 import hashlib
 import ipaddress
 import json
@@ -17,6 +12,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import quote
 
 SESSION_TTL = 14 * 24 * 3600
@@ -48,6 +44,10 @@ class Said(Exception):
 
 
 class Throttled(Exception):
+    pass
+
+
+class NoAccess(Exception):
     pass
 
 
@@ -141,12 +141,24 @@ def counted(addr: str) -> str:
     return str(ip.ipv4_mapped or ipaddress.IPv6Network((ip, 64), strict=False))
 
 
-class Sessions:
-    def __init__(self, db: Path, google: Google):
-        self.db, self.google = db, google
+# Release an in-flight try on a provider failure, or clear this email's failures on success.
+Release = Callable[[bool], None]
+
+
+class LoginStore(Protocol):
+    def reserve(self, source: str, target: str, per_source: int, per_target: int) -> Release: ...
+    def issue(self, key: str, project: str, account: dict, invitation: str | None) -> dict: ...
+    def lookup(self, key: str, project: str) -> tuple | None: ...
+    def confirm(self, key: str) -> None: ...
+    def delete(self, key: str) -> None: ...
+
+
+class LocalLogins:
+    """SQLite for local fixture servers."""
+    def __init__(self, db: Path):
+        self.db = db
         self.lock = threading.Lock()
-        self.failed: dict[tuple[str, ...], list[float]] = {}
-        self.asked: dict[str, int] = {}    # the digest of each session Google was asked about in the last RECHECK
+        self.failed: dict[str, list[float]] = {}
         with self.tx() as c:
             c.executescript(SCHEMA)
 
@@ -159,7 +171,58 @@ class Sessions:
         finally:
             c.close()
 
-    def login(self, email: str, password: str, addr: str) -> tuple[str, dict] | None:
+    def reserve(self, source: str, target: str, per_source: int, per_target: int) -> Release:
+        with self.lock:
+            now = time.monotonic()
+            self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
+            if len(self.failed.get(source, [])) >= per_source or len(self.failed.get(target, [])) >= per_target:
+                raise Throttled
+            for key in (source, target):
+                self.failed.setdefault(key, []).append(now)
+
+        def release(success: bool):
+            with self.lock:
+                for key in (source, target):
+                    if now in (tries := self.failed.get(key, [])):
+                        tries.remove(now)
+                if success:
+                    self.failed.pop(target, None)
+
+        return release
+
+    def issue(self, key: str, project: str, account: dict, invitation: str | None) -> dict:
+        if invitation is not None:
+            raise NoAccess
+        email = account["email"].lower()
+        with self.tx() as c:
+            c.execute("DELETE FROM logins WHERE until <= ?", (time.time(),))
+            c.execute("INSERT INTO logins VALUES (?, ?, ?, ?, ?, ?)", (
+                key, account["localId"], email, int(account.get("validSince") or 0),
+                int(time.time()) + SESSION_TTL, int(time.time())))
+        return {"email": email}
+
+    def lookup(self, key: str, project: str) -> tuple | None:
+        with self.tx() as c:
+            row = c.execute("SELECT uid, email, since, checked FROM logins WHERE token = ? AND until > ?",
+                            (key, int(time.time()))).fetchone()
+        return (*row, {"email": row[1]}) if row else None
+
+    def confirm(self, key: str) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE logins SET checked = ? WHERE token = ?", (int(time.time()), key))
+
+    def delete(self, key: str) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM logins WHERE token = ?", (key,))
+
+
+class Sessions:
+    def __init__(self, logins: LoginStore, google: Google):
+        self.logins, self.google = logins, google
+        self.lock = threading.Lock()
+        self.asked: dict[str, int] = {}
+
+    def login(self, email: str, password: str, addr: str, invitation: str | None = None) -> tuple[str, dict] | None:
         """A new session's token and the person, when Google says the email and password are right and the account is
         in this project and not blocked. None for a wrong email or password alike. Raises Blocked for a blocked account,
         Said when Google says no for another reason or the project lacks what deploy/golive.sh sets, Unreachable when
@@ -169,46 +232,27 @@ class Sessions:
         right, so tries sent at once are not all asked; one Google gives no verdict on is not counted. Raises ValueError
         for an email over MAX_EMAIL characters. Only the tries of the last WINDOW are held, so what is held is bounded
         by the tries the limits let through."""
-        email, addr = email.strip().lower(), counted(addr)
+        email = email.strip().lower()
         if len(email) > MAX_EMAIL:
             raise ValueError(f"an email has at most {MAX_EMAIL} characters")
-        keys = {("email", email, addr): TRIES, ("addr", addr): TRIES_FROM}
-        now = self.tried(keys)
+        release = self.reserve(email, addr, reset=False)
         try:
             account = self.check_in(email, password)
         except (Said, Unreachable):
-            self.untry(keys, now)
+            release(False)
             raise
         if account is None:
             return None
-        self.untry({("addr", addr): TRIES_FROM}, now)
-        with self.lock:
-            self.failed.pop(("email", email, addr), None)
-        token, person = secrets.token_urlsafe(32), {"email": account["email"].lower()}
-        with self.tx() as c:
-            c.execute("DELETE FROM logins WHERE until <= ?", (time.time(),))
-            c.execute("INSERT INTO logins VALUES (?, ?, ?, ?, ?, ?)", (
-                digest(token), account["localId"], person["email"], int(account.get("validSince") or 0),
-                int(time.time()) + SESSION_TTL, int(time.time())))
-        return token, person
+        release(True)
+        if account.get("disabled"):
+            raise Blocked
+        token = secrets.token_urlsafe(32)
+        return token, self.logins.issue(digest(token), self.google.project, account, invitation)
 
-    def tried(self, keys: dict) -> float:
-        """Counts a try now under each key, and gives its time. Raises Throttled, counting nothing, when a key already
-        holds its most within WINDOW."""
-        with self.lock:
-            now = time.monotonic()
-            self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
-            if any(len(self.failed.get(k, [])) >= most for k, most in keys.items()):
-                raise Throttled
-            for k in keys:
-                self.failed.setdefault(k, []).append(now)
-        return now
-
-    def untry(self, keys: dict, now: float) -> None:
-        with self.lock:
-            for k in keys:
-                if now in (tries := self.failed.get(k, [])):
-                    tries.remove(now)
+    def reserve(self, email: str, addr: str, *, reset: bool) -> Release:
+        source = digest(json.dumps([self.google.project, reset, counted(addr)]))
+        target = digest(json.dumps([source, email]))
+        return self.logins.reserve(source, target, RESETS_FROM if reset else TRIES_FROM, RESETS if reset else TRIES)
 
     def check_in(self, email: str, password: str) -> dict | None:
         """The account in this project whose email and password these are, or None."""
@@ -237,17 +281,16 @@ class Sessions:
         Throttled, with Google not asked, when the email was asked for RESETS times from this address within WINDOW or
         the address RESETS_FROM times for any email, so no one floods a mailbox or spends the project's emails from one
         address, and Unreachable, which is not counted."""
-        email, addr = email.strip().lower(), counted(addr)
+        email = email.strip().lower()
         if "@" not in email or len(email) > MAX_EMAIL:
             raise ValueError("an email address has an @ and at most 254 characters")
-        keys = {("reset", email, addr): RESETS, ("reset from", addr): RESETS_FROM}
-        now = self.tried(keys)
+        release = self.reserve(email, addr, reset=True)
         try:
             self.google.send_reset(email)
         except Said as e:
             return str(e)
         except Unreachable:
-            self.untry(keys, now)
+            release(False)
             raise
         return None
 
@@ -262,13 +305,10 @@ class Sessions:
         if not token:
             return None
         key, now = digest(token), int(time.time())
-        with self.tx() as c:
-            row = c.execute("SELECT uid, email, since, checked FROM logins WHERE token = ? AND until > ?",
-                            (key, now)).fetchone()
+        row = self.logins.lookup(key, self.google.project)
         if row is None:
             return None
-        uid, email, since, checked = row
-        person = {"email": email}
+        uid, email, since, checked, person = row
         if now - checked < RECHECK:
             return person
         with self.lock:
@@ -283,14 +323,14 @@ class Sessions:
             if now - checked < GRACE:
                 return person
             account = None
-        with self.tx() as c:
-            if account and not account.get("disabled") and str(account.get("email", "")).lower() == email \
-                    and int(account.get("validSince") or 0) <= since:
-                c.execute("UPDATE logins SET checked = ? WHERE token = ?", (now, key))
-                return person
-            c.execute("DELETE FROM logins WHERE token = ?", (key,))
+        if account and not account.get("disabled") and str(account.get("email", "")).lower() == email \
+                and int(account.get("validSince") or 0) <= since \
+                and ("id" not in person or account.get("emailVerified") is True):
+            self.logins.confirm(key)
+            return person
+        self.logins.delete(key)
         return None
 
     def end(self, token: str | None) -> None:
-        with self.tx() as c:
-            c.execute("DELETE FROM logins WHERE token = ?", (digest(token or ""),))
+        if token:
+            self.logins.delete(digest(token))

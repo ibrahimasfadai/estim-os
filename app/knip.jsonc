@@ -2,6 +2,7 @@
   "$schema": "./node_modules/knip/schema-jsonc.json",
   "entry": [
     "scripts/patterns.ts", // tests/test_patterns.py runs it
+    "e2e-live/membership.mjs", // tests/test_membership.py runs the PostgreSQL browser check
     "scripts/el-ord.ts", // run by hand: it writes src/projects/*/gen/el-ord.json
     "src/projects/*/check.ts" // run by hand: it checks a compiled-in project's quotes and totals
   ],

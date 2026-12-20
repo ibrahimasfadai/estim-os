@@ -1,12 +1,13 @@
 /** Anbud: the client's own Excel form (only for bundles that ship one, e.g. Kolven). The rest lives in Exportera. */
 import { useState } from 'react'
 import { FileSpreadsheet, Loader2 } from 'lucide-react'
+import { useCanEdit } from '../../../app/readings'
 import { useProject } from '../../context'
 
 export function FormExport() {
-  const { b, calc, st } = useProject()
+  const { id, b, calc, st } = useProject()
   const [busy, setBusy] = useState(false)
-  if (!b.anbud.exports.includes('xlsx-form')) return null
+  if (!useCanEdit(id) || !b.anbud.exports.includes('xlsx-form')) return null
   const run = async () => {
     setBusy(true)
     try {

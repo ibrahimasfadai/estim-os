@@ -18,10 +18,15 @@ else if (SIGNED_OUT.includes(location.pathname)) {
   forgetProjects()
   show()
 } else {
+  addEventListener('pagehide', () => { document.body.hidden = true })
   addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })
-  refreshProjects().catch((e) => console.warn('project list', e))
   void loadMe().then((status) => {
     if (status === 401) return
+    if (status !== 200) {
+      document.getElementById('root')!.textContent = 'Det gick inte att kontrollera inloggningen. Ladda om sidan.'
+      return
+    }
+    refreshProjects().catch((e) => console.warn('project list', e))
     show()
     void flush()
   })

@@ -1,8 +1,54 @@
 # api
 
-Serves stored runs and the built app to the people the owner added in Google's console, keeps the estimator's changes,
-takes a new tender and starts its reading. It knows the run folder (see `pipeline/README.md`) and imports no pipeline
-code.
+## Private tenders
+
+Set `DATABASE_URL` in the API environment to a PostgreSQL connection URI or libpq connection string.
+A Unix socket uses the socket directory as `host`. Provision the `estim_app` role first. Apply
+[`schema.sql`](schema.sql) once as a separate migration owner. The API login inherits `estim_app` and must have
+no ownership, superuser or row security bypass rights. The API checks the role at startup. It never runs migrations
+or falls back to SQLite after a connection error.
+
+The migration owner seeds firms, the initial admin membership and the initial tender owner assignment.
+A person is identified by the Google project and UID. Connect each tender UUID to its own
+`runs/<uuid>/<run_id>` and `projects/<uuid>` directories. Set `tenders.run_id` to the finished run to publish.
+A null pin lists the latest unfinished reading. Files in other directories grant no access.
+
+| Caller | Request | Result |
+| --- | --- | --- |
+| Firm admin | `POST /api/firms/<uuid>/members` with `{uid}` | Returns a code once. A replacement cancels the previous code. No email is sent. |
+| Invitee | `POST /api/login` with `{email, password, invitation}` | A verified Google account matching the UID can redeem the code once within 24 hours. An existing member signs in without a code. |
+| Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles and a public session ID in `session`. |
+| Tender owner | `POST /api/projects/<uuid>/members` with `{uid, role}` | Assigns a current firm member as a `viewer` or `editor`. |
+| Tender owner | `DELETE /api/projects/<uuid>/members` with `{uid}` | Revokes a viewer or editor assignment. |
+| Firm admin | `DELETE /api/firms/<uuid>/members` with `{uid}` | Cancels pending admission and removes an ordinary member and their assignments in the firm. |
+
+A viewer can read the tender and its sources. An editor can also save changes, cancel and retry a reading.
+A tender owner can manage assignments. Firm admins need an assignment to read a tender.
+The list and change history include only assigned tenders. Each database transaction uses the current session's
+digest. Removing a membership or changing an assignment invalidates that person's sessions across firms.
+
+Use the session cookie and `X-Estim-Session` on authenticated writes. A stale tab's session ID fails after an account
+switch. Use the person UUID for `by` on edits. Login and invitation codes travel in JSON bodies. The private
+outbox stays in tab memory. Closing the tab loses unsaved changes. Other tabs clear on login or logout and
+check membership on focus and every 15 seconds. The API checks access on each request.
+
+Private uploads, durable cleanup, job publication, export approval and pilot migration remain separate work.
+The API refuses uploads and tender deletion with PostgreSQL. Revoking access keeps the change history. Cloud Run requires `--public`, `K_SERVICE` and
+`DATABASE_URL` to listen on `0.0.0.0`.
+
+### Local proof
+
+Put `initdb` and `pg_ctl` on PATH. The test starts its own PostgreSQL cluster on a private Unix socket.
+The browser check uses the app dependencies and Chromium. It uses synthetic accounts and a fixture run.
+
+```
+ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q tests/test_membership.py
+```
+
+## Local simulator and pilot file format
+
+The remaining SQLite examples describe shared fixtures and the old pilot data. Serving SQLite requires a
+loopback identity simulator. The maintenance commands operate on SQLite only.
 
 ```
 .venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]
@@ -66,7 +112,7 @@ line per removed project. The sessions are in the same file (see Accounts).
 
 ## Accounts
 
-The pilot is one firm. Every account sees and changes every project; there are no firms, roles or sharing.
+The SQLite simulator shares all fixture projects. PostgreSQL uses the permissions above.
 
 The accounts are Google's: Firebase Authentication, which Google Cloud calls Identity Platform. The owner adds, blocks
 and deletes people in Google's console (README, Deploy), and no one can make an account through this server or the app.
@@ -166,8 +212,9 @@ each guess one email fewer than five times in 15 minutes. An email with no accou
 password. An email over 254 characters gets 400. The server holds the wrong tries of the last 15 minutes only, so what
 it holds is bounded by the tries the limits let through.
 
-Not built: firms, roles, a second factor, a person's name. Google's console takes none, so the app shows the email, and
-a sign-off says the email of who made it. The guess counts are kept in memory, so a restart clears them.
+PostgreSQL shares login and password reset limits across replicas and restarts. Each request reserves capacity
+before contacting Google. The database stores expiring digests of the address and email with separate counts for
+each identity project and operation. Only the SQLite simulator keeps these counts in memory.
 
 A first start of this server on a `estim.db` made before adds the empty tables it lacks and changes nothing in
 `changes`, `pins` or the tables it no longer uses.

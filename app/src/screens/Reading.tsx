@@ -69,7 +69,7 @@ export default function Reading({ slug }: { slug: string }) {
       : read
   if (!v) return null
   const p = PHASE[v.phase]
-  const act = v.phase === 'upload-failed' && sending?.failed === 413 ? null : p.act
+  const act = entry?.role === 'viewer' || v.phase === 'upload-failed' && sending?.failed === 413 ? null : p.act
 
   const onAct = async () => {
     if (act === 'upload') return void send(slug, (s) => nav(`/p/${s}/oversikt`, { replace: true }))

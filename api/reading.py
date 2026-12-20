@@ -43,7 +43,7 @@ def folder(runs: Path, slug: str, run_id: str) -> Path | None:
     d = runs / slug
     if not SLUG.fullmatch(slug) or d not in runs.iterdir() or not d.is_dir():
         return None
-    if d / run_id in d.iterdir() and (d / run_id).is_dir():
+    if d / run_id in d.iterdir() and not (d / run_id).is_symlink() and (d / run_id).is_dir():
         return d / run_id
     return None
 
@@ -178,7 +178,8 @@ def start(projects: Path, runs: Path, slug: str, run_id: str) -> None:
             proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "pipeline" / "run.py"),
                                      str(projects / slug / "tender"), slug, "--run-id", run_id, "--runs", str(runs)],
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    start_new_session=True)
+                                    start_new_session=True,
+                                    env={k: v for k, v in os.environ.items() if k != "DATABASE_URL"})
     except OSError as e:
         raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} could not start: {type(e).__name__}: {e}") from None
     threading.Thread(target=proc.wait, daemon=True).start()
@@ -246,21 +247,24 @@ def name(projects: Path, slug: str) -> str:
 def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
     """One entry per project in runs/ that has no finished run, newest first: its latest run, when that run was made,
     whether a process reads it now, and the event its last invocation ended with (null while none has)."""
-    out = []
-    for d in runs.iterdir():
-        project = SLUG.fullmatch(d.name) and d.is_dir() and d.name not in finished
-        ids = sorted(r.name for r in d.iterdir() if r.is_dir()) if project else []
-        if not ids:
-            continue
-        run = d / ids[-1]
-        meta = run / "run.json"
-        told = [e for e in events(run) if e.get("step") == "run"]
-        out.append({"id": d.name, "name": name(projects, d.name), "run_id": run.name,
-                    "addedAt": json.loads(meta.read_text())["created"] if meta.is_file() else
-                    datetime.fromtimestamp(run.stat().st_mtime, UTC).isoformat(timespec="seconds"),
-                    "reading": {"running": holder(run) is not None,
-                                "end": told[-1] if told and told[-1].get("event") == "end" else None}})
+    out = [p for d in runs.iterdir() if d.name not in finished and SLUG.fullmatch(d.name)
+           and (p := pending(d, projects))]
     return sorted(out, key=lambda p: p["addedAt"], reverse=True)
+
+
+def pending(d: Path, projects: Path) -> dict | None:
+    """The latest reading of one project, after checking access to that folder."""
+    ids = sorted(r.name for r in d.iterdir() if not r.is_symlink() and r.is_dir()) if d.is_dir() else []
+    if not ids:
+        return None
+    run = d / ids[-1]
+    meta = run / "run.json"
+    told = [e for e in events(run) if e.get("step") == "run"]
+    return {"id": d.name, "name": name(projects, d.name), "run_id": run.name,
+            "addedAt": json.loads(meta.read_text())["created"] if meta.is_file() else
+            datetime.fromtimestamp(run.stat().st_mtime, UTC).isoformat(timespec="seconds"),
+            "reading": {"running": holder(run) is not None,
+                        "end": told[-1] if told and told[-1].get("event") == "end" else None}}
 
 
 def cancel(run: Path) -> None:

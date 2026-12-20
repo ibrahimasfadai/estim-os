@@ -1,7 +1,8 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
 // Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
 import { create } from 'zustand'
-import { API, isUnfinished, listProjects, uploadTender, type Unfinished } from '../projects'
+import { API, isUnfinished, listProjects, privateSession, uploadTender, type Unfinished } from '../projects'
+import { useMe } from './me'
 import { useStore } from '../state/store'
 import { phaseOf, uploadPhase, type Phase, type RunState } from './reading'
 import { slugFor, type Drop } from './upload'
@@ -15,15 +16,24 @@ interface Readings {
   sending: Record<string, Sending>
   names: Record<string, string>
   removable: Record<string, boolean>
+  editable: Record<string, boolean>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {}, names: {}, removable: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {}, names: {}, removable: {}, editable: {} }))
+
+/** The private API lists a role for every assigned tender. */
+export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
 
 /** The project list from the API: finished projects to the store's `added`, the others here. */
 export async function refreshProjects(): Promise<void> {
-  const ps = await listProjects()
+  const firms = useMe.getState().me?.firms ?? []
+  const ps = (await listProjects()).map((p) => {
+    const firm = firms.length > 1 && firms.find((f) => f.id === p.firm)
+    return firm ? { ...p, name: `${firm.name} · ${p.name}` } : p
+  })
   useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
   useReadings.setState({
     loaded: true, list: ps.filter(isUnfinished),
+    editable: Object.fromEntries(ps.map((p) => [p.id, p.role === 'editor' || p.role === 'owner'])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
   })
 }

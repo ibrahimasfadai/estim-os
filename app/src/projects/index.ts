@@ -15,15 +15,30 @@ const B = API ?? ''
  * password. */
 export const SIGNED_OUT = ['/logga-in']
 
+// The session id identifies the tab's login. Only the HttpOnly cookie authenticates it.
+let session: string | undefined
+export const privateSession = () => session !== undefined
+export function bindSession(id: string) { session = id }
+
+export function leave(to: string) {
+  document.title = 'estim'
+  document.body.hidden = true
+  location.replace(to)
+}
+
 /** A 401 from the backend takes the person to log in, and back to this page after. */
 function signIn(status: number) {
   if (status === 401 && !SIGNED_OUT.includes(location.pathname)) {
+    if (session) return leave('/logga-in')
     location.assign(`/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
   }
 }
 /** fetch for the backend. */
 export async function api(url: string, init?: RequestInit): Promise<Response> {
-  const r = await fetch(url, init)
+  const headers = new Headers(init?.headers)
+  if (session) headers.set('X-Estim-Session', session)
+  const r = await fetch(url, { ...init, headers })
+  if (session && r.status === 403) leave('/projekt')
   signIn(r.status)
   return r
 }
@@ -39,8 +54,9 @@ export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
 /** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. `removable`:
  * the app uploaded it, so the server removes it. */
-export interface Finished { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
-export interface Unfinished { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
+interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
+export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
+export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export type Listed = Finished | Unfinished
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`)

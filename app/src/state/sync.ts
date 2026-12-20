@@ -1,13 +1,11 @@
 /**
  * With the backend (VITE_ESTIM_API), every estimator change goes to POST /api/projects/<id>/changes, one change per key
- * (api/README.md). A change waits in the outbox, kept in localStorage with the email of who made it, until the server
- * has stored it. The server stores each as made by the person logged in, so only that person's session sends it: one
- * browser may be used by two people in turn. The server keys changes by id, so a retry stores nothing twice.
+ * (api/README.md). Private changes wait in memory for this login. The local simulator keeps its offline outbox.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { API, api, runOf } from '../projects'
-import { useMe } from '../app/me'
+import { API, api, privateSession, runOf } from '../projects'
+import { accountId } from '../app/me'
 import type { ProjectId } from '../types/bundle'
 import type { Missing, ProjState, Signoff } from './store'
 
@@ -22,11 +20,11 @@ export const SYNCED = Object.keys(KINDS) as Synced[]
 type Part = { q?: number | null; t?: number | null }
 export interface Edit { kind: (typeof KINDS)[Synced]; key: string; value: string | number | Part | Missing | Signoff | null }
 export interface Change extends Edit { id: string; run_id: string }
-/** by: the email of who made it. replaced: the server pinned another run before this change arrived (409); kept until
+/** by: the stable account id, or the fixture email. replaced: the server pinned another run before this change arrived (409); kept until
  * the estimator discards it. */
 export interface Pending { slug: ProjectId; change: Change; by: string; replaced?: boolean }
 /** The changes of the person logged in. */
-export const mine = (outbox: Pending[], me = useMe.getState().me?.email): Pending[] => outbox.filter((x) => x.by === me)
+export const mine = (outbox: Pending[], me = accountId()): Pending[] => outbox.filter((x) => x.by === me)
 
 /** One edit per key that differs between two states. A removed key is null. */
 export function diff(prev: ProjState, next: ProjState): Edit[] {
@@ -57,14 +55,15 @@ interface Sync {
   saved: boolean
 }
 export const useSync = create<Sync>()(persist((): Sync => ({ outbox: [], failing: false, saved: false }), {
-  name: 'estim:sync', version: 1, partialize: (s) => ({ outbox: s.outbox }),
+  name: 'estim:sync', version: 1, skipHydration: true,
+  partialize: (s) => ({ outbox: privateSession() ? [] : s.outbox }),
 }))
 
 /** Queue the edits between two states of a project and send them. */
 export function record(slug: ProjectId, prev: ProjState, next: ProjState) {
   const edits = diff(prev, next)
   if (!edits.length) return
-  const run = runOf(slug), by = useMe.getState().me?.email
+  const run = runOf(slug), by = accountId()
   if (!run) throw new Error(`no run for ${slug}: a project is edited before its bundle came from the backend`)
   if (!by) throw new Error(`${slug} is edited before the app knows who is logged in`)
   const add = edits.map((e): Pending => ({ slug, by, change: { id: crypto.randomUUID(), run_id: run, ...e } }))
@@ -88,6 +87,7 @@ async function send() {
     const status = await api(`${API}/api/projects/${encodeURIComponent(p.slug)}/changes`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...p.change, by: p.by }),
     }).then((r) => r.status, () => 0)
+    if (privateSession() && (status === 401 || status === 403)) return
     if (status === 410) {
       dropProject(p.slug)
     } else if (status === 200 || status === 201) {
@@ -112,7 +112,7 @@ export function dropProject(slug: ProjectId) {
 
 /** Drop the person's changes made on a run the server no longer shows. Only they do this, from the status line. */
 export function discardReplaced() {
-  const me = useMe.getState().me?.email
+  const me = accountId()
   useSync.setState((s) => ({ outbox: s.outbox.filter((x) => !(x.replaced && x.by === me)) }))
 }
 
@@ -126,7 +126,8 @@ export async function serverState(slug: ProjectId): Promise<Pick<ProjState, Sync
   try {
     const r = await api(`${API}/api/projects/${encodeURIComponent(slug)}/state`)
     if (!r.ok) return null
-    const { state, by } = await r.json()
+    const { state, by, run_id } = await r.json()
+    if (runOf(slug) && runOf(slug) !== run_id) return null
     return { ...Object.fromEntries(SYNCED.map((f) => [f, state?.[f] ?? {}])), by: by ?? {} } as Pick<ProjState, Synced | 'by'>
   } catch {
     return null

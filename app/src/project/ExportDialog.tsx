@@ -1,6 +1,7 @@
 // Owner: U1. Integration: Excel download and the systems the customer prices and buys in (reference design
 // Main.dc.html 1307–1336, systems as in Hassan's screenshot of 8 Dec 2026). Nothing is really connected.
 import { useEffect } from 'react'
+import { useCanEdit } from '../app/readings'
 import { useStore } from '../state/store'
 import { runExport } from '../export'
 import { toast } from '../export/download'
@@ -31,7 +32,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
-  if (!open) return null
+  if (!useCanEdit(id) || !open) return null
   const ex = st.ex ?? {}
   const conn = ex.conn ?? {}, sent = ex.sent ?? {}
     const xlsx = async () => {

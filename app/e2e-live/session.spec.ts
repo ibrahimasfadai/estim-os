@@ -18,7 +18,7 @@ test.use({ storageState: { cookies: [], origins: [] }, channel: 'chromium', laun
 
 const P = '/p/brf-lonnen'
 const SHOTS = fileURLToPath(new URL('./out/screens/', import.meta.url))
-const SAMPLE: Record<string, string> = { '<slug>': 'brf-lonnen', '<run_id>': '20260101-120000', '<*path>': 'manifest.json' }
+const SAMPLE: Record<string, string> = { '<firm>': crypto.randomUUID(), '<slug>': 'brf-lonnen', '<run_id>': '20260101-120000', '<*path>': 'manifest.json' }
 const WRONG = 'Fel e-post eller lösenord.'
 const NO_ANSWER = 'Googles inloggning svarar inte just nu'
 const RECHECK = 60_000 // api/identity.py RECHECK: Google confirms a session at most a minute before a request

@@ -10,6 +10,7 @@ Python, and app/e2e-live, deploy/rehearse.sh and ./dev over HTTP:
 
     .venv/bin/python -I tests/standin_identity.py <port>
     POST /standin {"add": {"email": e, "password": p}}      the owner adds a person in Google's console
+    POST /standin {"add": {"email": e, "password": p, "emailVerified": true}}   returns localId for the fixture
     POST /standin {"block": e} | {"unblock": e} | {"delete": e}
     POST /standin {"email": [e, new]}                       the owner changes the account's email to new
     POST /standin {"exceed": e}                             Google has sent e all the reset emails it will for now
@@ -104,13 +105,13 @@ class Identity:
             self.calls: list[str] = []
             self.issued: list[str] = []
 
-    def add(self, email: str, password: str, project: str = PROJECT) -> str:
+    def add(self, email: str, password: str, project: str = PROJECT, *, verified: bool = False) -> str:
         """The account the owner adds, or a new password the owner sets for it; its uid."""
         with self.lock:
             had = self.find(project, email)
             uid = had["localId"] if had else secrets.token_hex(14)
             self.users[project][uid] = {"localId": uid, "email": email.lower(), "password": password,
-                                        "disabled": False, "validSince": self.since(had)}
+                                        "emailVerified": verified, "disabled": False, "validSince": self.since(had)}
             return uid
 
     def find(self, project: str, email: str) -> dict | None:
@@ -121,10 +122,10 @@ class Identity:
         """validSince for a password set now: tokens of an earlier one stop, also within the same second."""
         return str(max(int(time.time()), int(had["validSince"]) + 1 if had else 0))
 
-    def set(self, what: dict) -> None:
+    def set(self, what: dict) -> str | None:
         if "add" in what:
-            self.add(what["add"]["email"], what["add"]["password"])
-            return
+            user = what["add"]
+            return self.add(user["email"], user["password"], verified=user.get("emailVerified") is True)
         with self.lock:
             for word, disabled in (("block", True), ("unblock", False)):
                 if word in what:
@@ -165,10 +166,10 @@ class Identity:
 
     def handle(self, method: str, path: str, query: dict, headers: dict, body: dict) -> dict:
         if path == "/standin":
-            if method == "POST":
-                self.set(body)
+            uid = self.set(body) if method == "POST" else None
             with self.lock:
-                return {"sent": [{"email": s["email"], "locale": s["locale"]} for s in self.sent],
+                return {**({"localId": uid} if uid else {}),
+                        "sent": [{"email": s["email"], "locale": s["locale"]} for s in self.sent],
                         "calls": list(self.calls)}
         with self.lock:
             self.calls.append(path)

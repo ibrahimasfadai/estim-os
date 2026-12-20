@@ -10,14 +10,18 @@ from uuid import UUID, uuid5
 
 import psycopg
 import pytest
-from client import Client
+from client import Client, logged_in
 from test_ai_gateway_reading import ASK, EMBED, GENERATE, gateway, lines
-from test_membership import assign, firm, member, replica
+from test_login import RUN, started
+from test_membership import assign, firm, member, replica, tender
+from test_preview import ROW, source
 from test_private_upload import PDF, base, grant, intent, seal, send, start
 
 from ai_gateway import fake
 from api import worker
 from api.objects import Objects
+from pipeline.preview import publish
+from pipeline.run import reading
 
 pytest_plugins = ("test_private_upload",)
 
@@ -206,6 +210,37 @@ def test_loss_after_charge_blocks_all_redelivery_until_reconciled(submission, ow
     owner.execute("SELECT reconcile_step(%s,'fake-receipt',0.001,%s)", (key, b"recovered"))
     assert deliver(read, managed()) and len(provider.asked) == 1
     assert status(user, url)["state"] == "completed"
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_managed_session_never_reads_a_local_preview(submission, owner, tmp_path, submitted):
+    company, pid, user, upload = submission
+    if submitted:
+        url = submit(user, upload)
+        slug, run_id = upload["tender"], url.rsplit("/", 1)[1]
+    else:
+        slug, run_id = tender(owner, tmp_path, company, finished=False), RUN
+        assign(owner, company, slug, pid)
+        url = f"/api/projects/{slug}/runs/{run_id}"
+    run = tmp_path / "runs" / slug / run_id
+    source(run)
+    local = started(tmp_path)
+    try:
+        client, _ = logged_in(local)
+        with reading(run):
+            publish(run, [ROW], 1, 3)
+            query = url + "?preview=latest"
+            snapshot = status(client, query)["preview"]
+            page = url + "/preview/page?attempt=" + snapshot["attempt"] + "&d=D1&p=2"
+            assert client("GET", page)[::2] == (200, b"cited")
+            progress = status(user, query)
+            assert "preview" not in progress
+            if submitted:
+                assert progress["state"] == "pending_verification" and "events" not in progress
+            assert user("GET", page)[0] == 403
+    finally:
+        local.shutdown()
+        local.server_close()
 
 
 def test_access_and_cancellation_are_bound_to_one_run(site, submission, owner, google, deliver, cluster):

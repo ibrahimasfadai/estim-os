@@ -12,7 +12,9 @@ paths = ["ai_gateway", "api", "deploy", "eval", "pipeline", "tests", "tools", ".
 exclude = ["pipeline/docx_render/"]    # vendored unchanged, see its VENDORED.md
 ignore_decorators = ["@pytest.fixture"]    # pytest calls a fixture by its name
 ignore_names = [
+  "pytest_plugins",  # pytest discovers shared fixtures in the named modules
   "do_*",    # http.server calls do_<METHOD> for each request
+  "log_request",    # http.server logs responses without the request target
   "log_message",    # http.server calls it to log each request
   "send_error",    # http.server calls it for a request it cannot read or whose method the handler has not
   "version_string",    # http.server calls it for the Server header of each reply

@@ -5,7 +5,7 @@
  *
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
-import { API, privateSession } from '../projects'
+import { API } from '../projects'
 import type { AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
@@ -20,7 +20,7 @@ export const LIVE = !!API
 export type Screen = 'home' | 'list' | 'group' | 'upload' | 'project'
 /** With the backend the project list, the projects and Nytt projekt exist; there is no group and no start screen.
  * Without it there is nothing to read a tender with, so nothing is uploaded. */
-export const screenShown = (s: Screen, live = LIVE) => (s === 'upload' ? live && !privateSession() : !live || s === 'list' || s === 'project')
+export const screenShown = (s: Screen, live = LIVE) => (s === 'upload' ? live : !live || s === 'list' || s === 'project')
 /** Where the brand leads and where a route that does not exist redirects. */
 export const homePath = (live = LIVE) => (live ? '/projekt' : '/')
 

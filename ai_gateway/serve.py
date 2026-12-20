@@ -11,7 +11,7 @@ wait or refused writes nothing. A hold as old as the longest a request can take 
 counts it as spent at its worst case. The AI gateway keeps counts and one line per request, never a request body or an
 answer.
 
-A request names each file of the tender by the sha256 of its bytes. The caller hands each file over once at
+Only the legacy pilot accepts file or model requests. Its reader hands each file over once at
 /files/<sha256>; the AI gateway keeps it in the bucket FILES_BUCKET only under the sha256 of its bytes, and puts it in
 each request as a Cloud Storage reference. The bucket deletes each file 7 days after it was put there.
 
@@ -634,6 +634,9 @@ class Gateway:
         database = env.get("FIRESTORE_DATABASE") or "ai-gateway"
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project, database,
                            self.google, development=self.name == database == "ai-gateway-dev")
+        # Only the original pilot bucket supports the unscoped reader protocol. Managed
+        # staging needs a verified worker attempt. Caller-supplied headers cannot grant one.
+        self.pilot = env["FILES_BUCKET"] == f"{project}-ai-gateway-files"
         self.bucket = Bucket(env.get("STORAGE_HOST") or "https://storage.googleapis.com", env["FILES_BUCKET"],
                              self.google)
 
@@ -1082,6 +1085,8 @@ class Gateway:
                 if method == "GET" and path == f"/experiment/{EXPERIMENT}":
                     return self.experiment()
                 return text(404, "Not here.")
+            if not self.pilot:
+                return text(403, "A scoped reading is required.")
             most = PIECE if path.startswith("/files/") else ASKED
             if (raw := body(most)) is None:
                 return text(413, f"The AI gateway takes at most {most} bytes in one request here.")
@@ -1139,8 +1144,10 @@ def main() -> None:
                         self.command, self.path, self.headers,
                         lambda most: self.rfile.read(int(length)) if int(length) <= most else None)
             except (StoreError, OSError, ValueError, KeyError) as e:
-                print(f"{self.command} {urllib.parse.urlsplit(self.path).path}: {type(e).__name__}: {e}",
-                      file=sys.stderr, flush=True)
+                detail = type(e).__name__
+                if gateway.pilot and self.path.startswith("/generate/"):
+                    detail = f"{self.command} {urllib.parse.urlsplit(self.path).path}: {detail}: {e}"
+                print(detail, file=sys.stderr, flush=True)
                 status, headers, out = text(503, "The AI gateway cannot count this request now. Try again later.")
             self.send_response(status)
             for k, v in headers.items():

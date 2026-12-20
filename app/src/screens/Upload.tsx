@@ -3,10 +3,13 @@ import { useNavigate } from 'react-router'
 import { upload } from '../app/readings'
 import { askToNotify } from '../app/ends'
 import type { Drop } from '../app/upload'
+import { privateSession } from '../projects'
+import PrivateUpload from './PrivateUpload'
 import DropZone from './DropZone'
 
 export default function Upload() {
   const nav = useNavigate()
+  if (privateSession()) return <PrivateUpload />
   // the first slug opens the project; one the API had taken is replaced by the next, in place
   const start = (d: Drop) => {
     askToNotify()

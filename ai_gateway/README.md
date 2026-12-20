@@ -1,5 +1,9 @@
 # AI gateway
 
+The managed gateway rejects file and model requests until a worker can prove access to a current attempt.
+A caller token, a run name and a SHA-256 digest grant no access to managed files.
+The reader protocol below applies only to the pilot bucket `<project>-ai-gateway-files`.
+
 Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on Cloud
 Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is reached or
 the owner has paused it. It counts in US dollars, as Google prices the models (`model_prices.json`), so the count is the

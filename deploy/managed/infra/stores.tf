@@ -96,3 +96,19 @@ resource "google_artifact_registry_repository" "images" {
   repository_id = "estim"
   depends_on    = [google_project_service.api]
 }
+
+# The API resolves each object through PostgreSQL. Bucket-level list operations do
+# not match the prefix. Neither worker nor gateway gets direct access to originals.
+resource "google_storage_bucket_iam_member" "originals" {
+  for_each = {
+    for pair in setproduct(var.firms, ["objectCreator", "objectViewer"]) :
+    "${pair[0]}-${pair[1]}" => { bucket = google_storage_bucket.files["firm-${pair[0]}"].name, role = pair[1] }
+  }
+  bucket = each.value.bucket
+  role   = "roles/storage.${each.value.role}"
+  member = google_service_account.runtime["app"].member
+  condition {
+    title      = "original_parts"
+    expression = "resource.name.startsWith('projects/_/buckets/${each.value.bucket}/objects/originals/')"
+  }
+}

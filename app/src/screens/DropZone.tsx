@@ -11,14 +11,16 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
   const files = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [unreadable, setUnreadable] = useState(false)
   const depth = useRef(0)
 
   const take = async (get: () => Promise<Drop>) => {
     setBusy(true)
+    setUnreadable(false)
     try {
       const d = await get()
       if (d.files.length) onAccepted(d)
-    } finally { setBusy(false) }
+    } catch { setUnreadable(true) } finally { setBusy(false) }
   }
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
@@ -48,6 +50,7 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
     >
       <input ref={folder} data-testid="drop-input" type="file" multiple {...{ webkitdirectory: '', directory: '' }} onChange={onPick} tabIndex={-1} aria-hidden style={HIDDEN} />
       <input ref={files} data-testid="drop-files" type="file" multiple onChange={onPick} tabIndex={-1} aria-hidden style={HIDDEN} />
+      {unreadable && <span role="alert" style={{ color: 'var(--danger)' }}>Alla filer gick inte att öppna. Välj underlaget igen.</span>}
       {busy
         ? <span className="spin" aria-hidden style={{ width: 22, height: 22, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.8px rgba(23,22,43,.12)', borderTop: '1.8px solid var(--ink)' }} />
         : <Upload size={24} strokeWidth={1.6} color="var(--ink)" style={{ transform: over ? 'translateY(-2px)' : undefined, transition: 'transform .15s' }} />}

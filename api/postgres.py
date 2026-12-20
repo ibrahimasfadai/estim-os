@@ -29,6 +29,7 @@ class Database:
                     SELECT 1 FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT rolbypassrls
                     AND pg_has_role('estim_app', 'USAGE') AND NOT has_schema_privilege('estim', 'CREATE')
                     AND row_security_active('estim.tenders') AND row_security_active('estim.changes')
+                    AND row_security_active('estim.uploads') AND row_security_active('estim.file_versions')
                     AND row_security_active('estim.assignments') AND row_security_active('estim.memberships')
                 """).fetchone():
                     raise ValueError("the API needs a non-owner role with row security")
@@ -122,13 +123,13 @@ class Tenders:
 
     def require(self, slug: str, method: str) -> None:
         row = self.db.execute("SELECT role FROM assignments WHERE tender::text = %s", (slug,)).fetchone()
-        allowed = {"viewer": {"GET"}, "editor": {"GET", "POST"}, "owner": {"GET", "POST", "DELETE"}}
+        allowed = {"viewer": {"GET"}, "editor": {"GET", "POST"}, "owner": {"GET", "POST", "PUT", "DELETE"}}
         if not row or method not in allowed[row[0]] or (self.runs / slug).is_symlink():
             raise NoAccess
 
     def pinned(self, slug: str) -> str | None:
         row = self.db.execute("SELECT run_id FROM tenders WHERE id::text = %s", (slug,)).fetchone()
-        if row and row[0] and (self.runs / slug / row[0]).is_symlink():
+        if row and row[0] and reading.linked_run(self.runs / slug / row[0]):
             raise NoAccess
         return row[0] if row else None
 
@@ -141,7 +142,7 @@ class Tenders:
         """)
         for slug, firm, name, run, role, count in rows:
             folder = self.runs / slug
-            if folder.is_symlink() or (run and (folder / run).is_symlink()):
+            if folder.is_symlink() or (run and reading.linked_run(folder / run)):
                 continue
             info = {"id": slug, "firm": firm, "name": name, "role": role, "removable": False}
             if run:
@@ -149,7 +150,7 @@ class Tenders:
                 meta, report = load(d / "bundle.json")["meta"], load(d / "report.json")
                 out.append({**info, "run_id": run, "addedAt": meta["addedAt"], "posts": report["posts"],
                             "hours": report["hours"], "changes": count})
-            elif pending := reading.pending(folder, projects):
+            elif pending := reading.pending(folder, projects, private_name=name):
                 out.append({**pending, **info})
         return sorted(out, key=lambda p: p["addedAt"], reverse=True)
 

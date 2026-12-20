@@ -209,8 +209,127 @@ CREATE POLICY edit ON changes FOR INSERT WITH CHECK (
     ) AND (firm, tender, run_id) IN (SELECT firm, id, run_id FROM tenders)
 );
 
+-- A bucket suffix and the right to create a tender are provisioned separately from membership.
+CREATE TABLE firm_buckets (
+    firm uuid PRIMARY KEY REFERENCES firms, suffix text UNIQUE NOT NULL CHECK (suffix ~ '^[0-9a-f]{20}$'),
+    UNIQUE (firm, suffix)
+);
+CREATE TABLE tender_creators (
+    firm uuid, person uuid, PRIMARY KEY (firm, person),
+    FOREIGN KEY (firm, person) REFERENCES memberships ON DELETE CASCADE
+);
+-- A new tender has one upload. Reusing the request ID recovers a lost creation response.
+CREATE TABLE uploads (
+    firm uuid NOT NULL, tender uuid PRIMARY KEY, person uuid NOT NULL REFERENCES people,
+    request uuid NOT NULL, suffix text NOT NULL,
+    expires timestamptz NOT NULL DEFAULT (clock_timestamp() + interval '24 hours'),
+    state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','sealed','cancelled')),
+    UNIQUE (firm, person, request), UNIQUE (firm, tender),
+    FOREIGN KEY (firm, suffix) REFERENCES firm_buckets (firm, suffix),
+    FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id)
+);
+CREATE TABLE file_versions (
+    firm uuid NOT NULL, tender uuid NOT NULL, id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    path text NOT NULL, size bigint NOT NULL CHECK (size > 0),
+    sha256 text CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    digests text[] NOT NULL CHECK (cardinality(digests) = (size + 4194303) / 4194304),
+    generations bigint[] NOT NULL DEFAULT '{}', CHECK (cardinality(generations) <= cardinality(digests)),
+    UNIQUE (firm, tender, path), FOREIGN KEY (firm, tender) REFERENCES uploads (firm, tender)
+);
+ALTER TABLE firm_buckets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tender_creators ENABLE ROW LEVEL SECURITY;
+ALTER TABLE uploads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE file_versions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY creator ON tender_creators FOR SELECT USING (person = (SELECT actor()));
+CREATE POLICY provisioned ON firm_buckets FOR SELECT USING (firm IN (SELECT firm FROM tender_creators));
+CREATE POLICY visible_upload ON uploads FOR SELECT USING (
+    (firm, tender) IN (SELECT firm, tender FROM assignments WHERE
+        state = 'sealed' OR (uploads.person = (SELECT actor()) AND role = 'owner'))
+);
+CREATE POLICY visible_version ON file_versions FOR SELECT USING (
+    (firm, tender) IN (SELECT firm, tender FROM uploads)
+);
+-- The runtime cannot change any column directly. Sealing freezes the ordered object generations.
+CREATE VIEW manifests WITH (security_invoker = true) AS
+    SELECT firm, tender, person, suffix, id AS version, path, size, sha256, digests, generations
+    FROM uploads JOIN file_versions USING (firm, tender) WHERE state = 'sealed';
+
+CREATE FUNCTION open_upload(company uuid, ticket uuid, title text, files jsonb) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE account uuid := actor(); bucket text; target uuid;
+BEGIN
+    SELECT b.suffix INTO bucket FROM firm_buckets b JOIN tender_creators c USING (firm)
+        JOIN memberships m USING (firm, person) WHERE firm = company AND person = account FOR SHARE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended(ticket::text, 1));
+    SELECT tender INTO target FROM uploads WHERE firm = company AND person = account AND request = ticket;
+    IF FOUND THEN RETURN target; END IF;
+    INSERT INTO tenders (firm, name) VALUES (company, title) RETURNING id INTO target;
+    INSERT INTO assignments VALUES (company, target, account, 'owner');
+    INSERT INTO uploads (firm, tender, person, request, suffix) VALUES (company, target, account, ticket, bucket);
+    INSERT INTO file_versions (firm, tender, path, size, digests)
+        SELECT company, target, f.path, f.size, f.digests
+        FROM jsonb_to_recordset(files) AS f(path text, size bigint, digests text[]);
+    RETURN target;
+END $$;
+
+-- Reassignment must never resurrect an old owner's unfinished transfer.
+CREATE FUNCTION cancel_open_uploads() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN OLD; END IF;
+    IF TG_TABLE_NAME = 'assignments' THEN
+        UPDATE uploads SET state = 'cancelled'
+        WHERE tender = OLD.tender AND person = OLD.person AND state = 'open';
+    ELSE
+        UPDATE uploads SET state = 'cancelled'
+        WHERE firm = OLD.firm AND person = OLD.person AND state = 'open';
+    END IF;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER cancel_on_unassign AFTER DELETE OR UPDATE ON assignments
+    FOR EACH ROW EXECUTE FUNCTION cancel_open_uploads();
+CREATE TRIGGER cancel_on_creator_removal AFTER DELETE OR UPDATE ON tender_creators
+    FOR EACH ROW EXECUTE FUNCTION cancel_open_uploads();
+
+-- No lock spans a storage request. Check the login and owner assignment again at the
+-- commit point, then serialize each receipt, cancellation and seal on the upload.
+CREATE FUNCTION record_upload(target uuid, operation text, version uuid, part integer, generation bigint,
+                              verified jsonb)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE current_state text;
+BEGIN
+    SELECT u.state INTO current_state FROM uploads u
+        JOIN assignments a USING (firm, tender, person) JOIN logins l USING (person)
+        WHERE u.tender = target AND a.role = 'owner' AND l.digest = current_setting('estim.session', true)
+        AND l.expires > clock_timestamp() AND (u.state = 'sealed' OR u.expires > clock_timestamp())
+        FOR SHARE OF a, l FOR UPDATE OF u;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF current_state = 'sealed' THEN RETURN operation = 'sealed'; END IF;
+    IF current_state <> 'open' THEN RETURN false; END IF;
+    IF operation = 'accept' AND generation > 0 THEN
+        UPDATE file_versions SET generations = array_append(generations, generation)
+            WHERE tender = target AND id = version AND cardinality(generations) = part
+              AND part < cardinality(digests);
+        RETURN FOUND;
+    END IF;
+    IF operation = 'sealed' THEN
+        IF NOT EXISTS (SELECT FROM file_versions WHERE tender = target) OR EXISTS (
+            SELECT FROM file_versions WHERE tender = target AND (
+                cardinality(digests) <> cardinality(generations) OR verified->>id::text IS NULL
+            )
+        ) THEN RETURN false; END IF;
+        UPDATE file_versions SET sha256 = verified->>id::text WHERE tender = target;
+    END IF;
+    IF operation NOT IN ('sealed','cancelled') THEN RETURN false; END IF;
+    UPDATE uploads SET state = operation WHERE tender = target;
+    RETURN true;
+END $$;
+
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
+GRANT EXECUTE ON FUNCTION open_upload, record_upload TO estim_app;
+GRANT SELECT ON firm_buckets, tender_creators, uploads, file_versions, manifests TO estim_app;
 GRANT EXECUTE ON FUNCTION reserve_attempt, release_attempt TO estim_app;
 GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, actor, invite, revoke_member, assign
     TO estim_app;

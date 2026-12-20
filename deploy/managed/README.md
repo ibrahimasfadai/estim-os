@@ -10,7 +10,7 @@ Linux amd64 app containers. They use the managed listener and a non-owner login 
 The database, apps and [identity simulator](../../tests/standin_identity.py) share only an isolated loopback network.
 
 An assigned, verified account signs in on one instance and opens its tender state on the other. Logout there
-requires `X-Estim-Session`. Both instances then reject the old cookie. Terraform runs four mock plans.
+requires `X-Estim-Session`. Both instances then reject the old cookie. Terraform runs five mock plans.
 
 The existing Python test step also runs [membership tests](../../tests/test_membership.py) with local PostgreSQL
 and Chromium. It checks `initdb` and `pg_ctl` in the directory reported by `pg_config --bindir` and sets
@@ -62,7 +62,9 @@ month adds $5.50 at $0.11/GiB. Size the worker separately after measuring a repr
 1. Use [one state](infra/main.tf) and one deployment identity per new project. Give neither principal access to the
    other project or state. Review inherited grants and bucket names. Leave `release` unset for the first plan.
    The app may read its login key and database URL. The gateway gets its own secrets, staging bucket and counters.
-   The reader starts with no grants. Firm and backup buckets have no runtime grants.
+   The app can create and read objects under `originals/` in each provisioned firm bucket.
+   Map [each firm](../../api/README.md#private-uploads) to its unique suffix. Verify that the app cannot
+   list, replace or delete objects. The reader and gateway get no originals. Backup buckets get no runtime grants.
 2. Configure the [password policy](../golive.sh#L197) separately in each Identity Platform project. The provider
    does not expose that policy. Verify forced upgrades and at least eight characters at sign-in. Populate secret
    versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
@@ -74,7 +76,9 @@ month adds $5.50 at $0.11/GiB. Size the worker separately after measuring a repr
 4. With `K_SERVICE`, [startup](start.sh) requires
    `DATABASE_URL` and requests `0.0.0.0:$PORT` with the exact HTTPS origin.
    Verify login across live revisions, throttling, revocation and two firms with the same project name.
-5. Keep [both services](infra/services.tf) private until the access checks pass. The gateway has zero limits
+5. Test the largest planned submission against the app's 60-second timeout. Sealing rereads every part.
+   Open transfers expire after 24 hours. Cleanup of expired or cancelled objects still needs a retention decision.
+   Keep [both services](infra/services.tf) private until the access checks pass. The gateway has zero limits
    and no model grants. Before enabling it, require scoped object access, separate gateway tokens, reviewed
    Vertex permissions, processing locations and a budget. Limit the reader to its own gateway and attempt.
 6. After approval, deploy merges to development. Require a recorded passing development revision for the exact

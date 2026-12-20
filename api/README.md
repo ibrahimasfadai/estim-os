@@ -22,7 +22,7 @@ A null pin lists the latest unfinished reading. Files in other directories grant
 | Tender owner | `DELETE /api/projects/<uuid>/members` with `{uid}` | Revokes a viewer or editor assignment. |
 | Firm admin | `DELETE /api/firms/<uuid>/members` with `{uid}` | Cancels pending admission and removes an ordinary member and their assignments in the firm. |
 
-A viewer can read the tender and its sources. An editor can also save changes, cancel and retry a reading.
+A viewer can read the tender and its sources. An editor can also save changes.
 A tender owner can manage assignments. Firm admins need an assignment to read a tender.
 The list and change history include only assigned tenders. Each database transaction uses the current session's
 digest. Removing a membership or changing an assignment invalidates that person's sessions across firms.
@@ -32,9 +32,35 @@ switch. Use the person UUID for `by` on edits. Login and invitation codes travel
 outbox stays in tab memory. Closing the tab loses unsaved changes. Other tabs clear on login or logout and
 check membership on focus and every 15 seconds. The API checks access on each request.
 
-Private uploads, durable cleanup, job publication, export approval and pilot migration remain separate work.
-The API refuses uploads and tender deletion with PostgreSQL. Revoking access keeps the change history. Cloud Run requires `--public`, `K_SERVICE` and
-`DATABASE_URL` to listen on `0.0.0.0`.
+Cloud Run requires `--public`, `K_SERVICE` and `DATABASE_URL` to listen on `0.0.0.0`.
+Private transfers never launch the local reader. Managed retry and deletion remain closed.
+
+### Private uploads
+
+The migration owner maps each firm to one [bucket suffix](../deploy/managed/infra/main.tf) in
+`firm_buckets(firm, suffix)` and grants creation through `tender_creators(firm, person)`.
+Firm admins also need this grant. Only the creator can resume or seal an open upload.
+Removing their grant, assignment or membership cancels open transfers. A later grant cannot reopen them.
+
+The browser sends the session cookie and `X-Estim-Session` on every request.
+Each file has a server-issued version UUID and an ordered list of SHA-256 digests, one per 4 MiB part.
+The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB of JSON per request.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/uploads` | Lists permitted firm IDs and the caller's open and sealed submissions. |
+| `POST /api/firms/<firm>/uploads` | Takes `{request, name, files: [{path, size, digests}]}`. Reuse the request UUID and identical files to recover the new tender and owner assignment. |
+| `GET /api/projects/<tender>/upload` | Lists file versions and the number of accepted parts per file. |
+| `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. Reselect the same files within 24 hours. |
+| `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
+| `POST /api/projects/<tender>/upload/cancel` | Closes the transfer. Keeps the stored parts. |
+| `POST /api/projects/<tender>/upload/seal` | Takes `{versions}` in the order returned. Checks every generation, size and digest against storage. Repeating a successful seal returns the same tender. |
+| `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
+
+The read-only `estim.manifests` view has one row per sealed file. It records the firm, tender, creator,
+bucket suffix, version, path, size, file SHA-256, part digests and generations. Each object key is
+`originals/<tender>/<version>/<part>`. The API reads only the recorded generation.
+A future worker must check current permission and its job lease before using the manifest.
 
 ### Local proof
 
@@ -42,7 +68,7 @@ Put `initdb` and `pg_ctl` on PATH. The test starts its own PostgreSQL cluster on
 The browser check uses the app dependencies and Chromium. It uses synthetic accounts and a fixture run.
 
 ```
-ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q tests/test_membership.py
+ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q tests/test_membership.py tests/test_private_upload.py
 ```
 
 ## Local simulator and pilot file format

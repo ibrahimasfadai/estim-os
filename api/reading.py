@@ -252,15 +252,25 @@ def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
     return sorted(out, key=lambda p: p["addedAt"], reverse=True)
 
 
-def pending(d: Path, projects: Path) -> dict | None:
+def linked_run(run: Path) -> bool:
+    # Asset paths resolve relative to b. Its root and files read directly must stay in this run.
+    direct = ("b", "b/labels.json", "bundle.json", "report.json", "intake.json", "files.json",
+              "events.jsonl", "run.json", "lock")
+    return run.is_symlink() or any((run / name).is_symlink() for name in direct)
+
+
+def pending(d: Path, projects: Path, *, private_name: str | None = None) -> dict | None:
     """The latest reading of one project, after checking access to that folder."""
     ids = sorted(r.name for r in d.iterdir() if not r.is_symlink() and r.is_dir()) if d.is_dir() else []
     if not ids:
         return None
     run = d / ids[-1]
+    if private_name is not None and linked_run(run):
+        return None
     meta = run / "run.json"
     told = [e for e in events(run) if e.get("step") == "run"]
-    return {"id": d.name, "name": name(projects, d.name), "run_id": run.name,
+    title = name(projects, d.name) if private_name is None else private_name
+    return {"id": d.name, "name": title, "run_id": run.name,
             "addedAt": json.loads(meta.read_text())["created"] if meta.is_file() else
             datetime.fromtimestamp(run.stat().st_mtime, UTC).isoformat(timespec="seconds"),
             "reading": {"running": holder(run) is not None,

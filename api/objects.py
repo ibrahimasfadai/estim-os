@@ -1,0 +1,92 @@
+"""Private Cloud Storage media requests. No bearer upload links, shared names or writable originals."""
+import hashlib
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from http.client import HTTPException
+from urllib.parse import quote
+from uuid import UUID
+
+from api.identity import Google, Said, Unreachable
+from api.reading import Refused
+
+
+@dataclass(frozen=True)
+class Part:
+    suffix: str
+    tender: UUID
+    version: UUID
+    number: int
+    size: int
+    digest: str
+
+    @property
+    def name(self) -> str:
+        return f"originals/{self.tender}/{self.version}/{self.number}"
+
+    def check(self, data: bytes, status: int) -> None:
+        if len(data) != self.size or hashlib.sha256(data).hexdigest() != self.digest:
+            raise Refused(status, "file size or digest mismatch")
+
+
+class Objects:
+    def __init__(self, google: Google):
+        self.google = google
+        self.token = ""
+
+    def request(self, url: str, limit: int, data: bytes | None = None) -> bytes | None:
+        try:
+            if not self.token:
+                self.token = self.google.ask(
+                    f"http://{self.google.metadata}/computeMetadata/v1/instance/service-accounts/default/token",
+                    headers={"Metadata-Flavor": "Google"})["access_token"]
+            req = urllib.request.Request(url, data, {"Content-Type": "application/octet-stream",
+                                                     "Authorization": f"Bearer {self.token}"})
+            with urllib.request.urlopen(req, timeout=15) as result:
+                return result.read(limit + 1)
+        except urllib.error.HTTPError as error:
+            if data is None and error.code == 404:
+                return None
+            if error.code in (404, 412):
+                raise Refused(409, "object unavailable") from None
+        except (Said, Unreachable, OSError, HTTPException, ValueError, KeyError, TypeError):
+            pass
+        raise Refused(503, "storage unavailable")
+
+    def bucket(self, part: Part) -> str:
+        return f"{self.google.project}-firm-{part.suffix}"
+
+    def url(self, part: Part) -> str:
+        return f"https://storage.googleapis.com/storage/v1/b/{self.bucket(part)}/o/{quote(part.name, safe='')}"
+
+    def read(self, part: Part, generation: int) -> bytes:
+        raw = self.request(f"{self.url(part)}?alt=media&ifGenerationMatch={generation}", part.size)
+        if raw is None:
+            raise Refused(409, "object unavailable")
+        part.check(raw, 409)
+        return raw
+
+    def write(self, part: Part, data: bytes) -> int:
+        url = f"https://storage.googleapis.com/upload/storage/v1/b/{self.bucket(part)}/o"
+        url += f"?uploadType=media&ifGenerationMatch=0&name={quote(part.name, safe='')}"
+        return self.generation(part, self.request(url, 65536, data) or b"")
+
+    def recover(self, part: Part) -> int | None:
+        metadata = self.request(self.url(part), 65536)
+        if metadata is None:
+            return None
+        generation = self.generation(part, metadata)
+        self.read(part, generation)
+        return generation
+
+    def generation(self, part: Part, metadata: bytes) -> int:
+        try:
+            meta = json.loads(metadata)
+            generation = int(meta["generation"])
+            if (meta["name"] != part.name or meta["bucket"] != self.bucket(part) or int(meta["size"]) != part.size
+                    or generation <= 0):
+                raise Refused(409, "object mismatch")
+        except (ValueError, KeyError, TypeError):
+            raise Refused(503, "storage unavailable") from None
+        return generation

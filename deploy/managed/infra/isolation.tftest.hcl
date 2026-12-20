@@ -106,3 +106,20 @@ run "production" {
     error_message = "Keep sign-up closed and run only the pinned app in the production project."
   }
 }
+
+run "private_originals" {
+  command = plan
+  variables { firms = ["0123456789abcdef0123", "aaaaaaaaaaaaaaaaaaaa"] }
+  assert {
+    condition = (
+      length(google_storage_bucket_iam_member.originals) == 4 &&
+      alltrue([for grant in google_storage_bucket_iam_member.originals :
+        grant.member == "serviceAccount:app@example.invalid" &&
+        contains(["roles/storage.objectCreator", "roles/storage.objectViewer"], grant.role) &&
+        contains([for suffix in var.firms : "example-develop-firm-${suffix}"], grant.bucket) &&
+        grant.condition[0].expression == "resource.name.startsWith('projects/_/buckets/${grant.bucket}/objects/originals/')"
+      ])
+    )
+    error_message = "Only the app may create or read original parts. No listing, replacing or deleting."
+  }
+}

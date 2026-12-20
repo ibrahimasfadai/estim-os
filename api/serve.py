@@ -30,7 +30,7 @@ from psycopg_pool import PoolTimeout
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from api import backup, reading  # noqa: E402
+from api import backup, reading, uploads  # noqa: E402
 from api.identity import (  # noqa: E402
     SESSION_TTL,
     Blocked,
@@ -42,6 +42,7 @@ from api.identity import (  # noqa: E402
     Throttled,
     Unreachable,
 )
+from api.objects import Objects  # noqa: E402
 from api.postgres import Database, Tenders  # noqa: E402
 from api.store import Invalid, Stale, Store, authors, fold  # noqa: E402
 
@@ -86,6 +87,12 @@ class Handler(BaseHTTPRequestHandler):
     store: Store | Tenders
     who: dict
     query: dict[str, list[str]]
+
+    endpoint = "HTTP"
+
+    def log_request(self, code="-", size="-"):
+        # Request targets may carry file names, project IDs or query secrets.
+        self.log_message("%s %s", self.endpoint, code)
 
     def version_string(self) -> str:
         return "estim"
@@ -150,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.loopback and not public and not re.fullmatch(LOCAL, host):
             return self.reply(403, {"error": "this server answers only to localhost and 127.0.0.1"})
         found = route(self.command, [unquote(p) for p in url.path.split("/")[1:]])
+        if found:
+            self.endpoint = f"{self.command} {found[0]}"
         token = cookie(self.headers.get("Cookie", ""), self.server.cookie)
         public_route = found and (self.command, found[0]) in OPEN
         who = None if public_route else self.server.sessions.session(token)
@@ -173,10 +182,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "session changed"})
         if handle == Handler.logout:
             return self.logout()
+        if handle in (Handler.transfers, Handler.progress, Handler.part) and not tab:
+            raise NoAccess
         if handle == Handler.upload:
             raise NoAccess  # the shared SQLite upload path cannot create a private tender
         # A slow client sending JSON must not tie up a pooled connection.
-        if handle in (Handler.add, Handler.assignment, Handler.membership):
+        if handle == Handler.part and self.command == "PUT":
+            n = self.length() or 0
+            if not 0 < n <= uploads.CHUNK:
+                raise reading.Refused(413, "invalid part length")
+            self._chunk = self.rfile.read(n)
+        if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal):
             self._body = self.body()
         assert token is not None
         with database.request(token) as self.store:
@@ -357,6 +373,40 @@ class Handler(BaseHTTPRequestHandler):
             bundle = (self.store.runs / slug / run / "bundle.json").read_bytes()
             self.send(200, bundle, headers=[("X-Run-Id", run)])
 
+    def private(self) -> Tenders:
+        if not isinstance(self.store, Tenders):
+            raise NoAccess
+        return self.store
+
+    def transfers(self):
+        self.reply(200, uploads.available(self.private().db))
+
+    def begin(self, firm: str):
+        self.reply(201, uploads.create(self.private().db, firm, self.body()))
+
+    def progress(self, slug: str):
+        objects = Objects(self.server.sessions.google) if self.command == "POST" else None
+        self.reply(200, uploads.status(self.private().db, slug, objects))
+
+    def part(self, slug: str):
+        db = self.private().db
+        data = self._chunk if self.command == "PUT" else None
+        raw = uploads.transfer(db, Objects(self.server.sessions.google), slug,
+                               self.headers.get("X-Estim-Version", ""), self.headers.get("X-Estim-Part", ""), data)
+        if data is None:
+            assert isinstance(raw, bytes)
+            self.send(200, raw, "application/octet-stream", headers=[("Content-Disposition", "attachment")])
+        else:
+            self.send(204, b"")
+
+    def seal(self, slug: str):
+        uploads.seal(self.private().db, Objects(self.server.sessions.google), slug, self.body())
+        self.reply(200, {"tender": slug, "state": "sealed"})
+
+    def cancel_upload(self, slug: str):
+        uploads.record(self.private().db, slug, "cancelled")
+        self.send(204, b"")
+
     def upload(self, slug: str):
         store = self.store
         self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
@@ -372,6 +422,8 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(202, lambda: reading.cancel(run) or {"run_id": run_id})
 
     def retry(self, slug: str, run_id: str):
+        if isinstance(self.store, Tenders):
+            raise NoAccess
         if run := self.run(slug, run_id):
             self.answer(202, lambda: reading.retry(self.server.projects, self.store.runs, run)
                         or {"run_id": run_id})
@@ -441,6 +493,9 @@ class Handler(BaseHTTPRequestHandler):
     def run(self, slug: str, run_id: str) -> Path | None:
         if not (run := reading.folder(self.store.runs, slug, run_id)):
             self.reply(404, {"error": f"no run {slug}/{run_id}"})
+            return None
+        if isinstance(self.store, Tenders) and reading.linked_run(run):
+            raise NoAccess
         return run
 
 
@@ -452,6 +507,14 @@ ROUTES = [
     ("GET", "/api/me", Handler.me),
     ("POST", "/api/firms/<firm>/members", Handler.membership),
     ("DELETE", "/api/firms/<firm>/members", Handler.membership),
+    ("GET", "/api/uploads", Handler.transfers),
+    ("POST", "/api/firms/<firm>/uploads", Handler.begin),
+    ("GET", "/api/projects/<slug>/upload", Handler.progress),
+    ("POST", "/api/projects/<slug>/upload/resume", Handler.progress),
+    ("PUT", "/api/projects/<slug>/upload", Handler.part),
+    ("POST", "/api/projects/<slug>/upload/seal", Handler.seal),
+    ("POST", "/api/projects/<slug>/upload/cancel", Handler.cancel_upload),
+    ("GET", "/api/projects/<slug>/files", Handler.part),
     ("GET", "/api/projects", Handler.projects),
     ("GET", "/api/changes", Handler.changes),
     ("GET", "/api/projects/<slug>", Handler.bundle),

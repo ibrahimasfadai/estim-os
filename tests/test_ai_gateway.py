@@ -31,6 +31,7 @@ from ai_gateway import fake, serve  # noqa: E402
 from ai_gateway.fake import Cloud  # noqa: E402
 from pipeline import read  # noqa: E402
 
+BUCKET = "p-ai-gateway-files"
 MODEL = "gemini-4-neon"
 NOON = datetime(2026, 12, 12, 11, 0, tzinfo=UTC)
 PRICE: dict = serve.price(json.loads((ROOT / "ai_gateway" / "model_prices.json").read_text())["prices"], MODEL,
@@ -114,7 +115,7 @@ class Clock:
 
 def settings(day: float = 10.0, month: float = 100.0, step: float = 1.0) -> dict[str, str]:
     return {"AI_GATEWAY_TOKEN": "caller-token", "PAGE_KEY": "owner-key", "GOOGLE_CLOUD_PROJECT": "p",
-            "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token", "FILES_BUCKET": "b",
+            "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token", "FILES_BUCKET": BUCKET,
             "DAY_LIMIT_USD": str(day * WORST), "MONTH_LIMIT_USD": str(month * WORST), "DAY_STEP_USD": str(step * WORST)}
 
 
@@ -871,7 +872,7 @@ def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):
     vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
     assert len(side_by_side_posts(vertex, naming(files), 4)) == 4
     assert sorted(s for s in sent if s.startswith("PUT")) == sorted(f"PUT /files/{s}" for s in files)
-    assert {k: v for k, v in cloud.objects.items()} == {f"b/{s}": p.read_bytes() for s, p in files.items()}
+    assert {k: v for k, v in cloud.objects.items()} == {f"{BUCKET}/{s}": p.read_bytes() for s, p in files.items()}
     sent.clear()
     vertex.post(naming(files), "review-a", MODEL)
     assert sent == ["review-a"]
@@ -886,10 +887,11 @@ def test_bytes_that_do_not_hash_to_their_name_are_refused(cloud):
     assert status == 400 and sha(other) in said.decode() and cloud.objects == {}
     assert [file_route(d, "PUT", sha(raw), raw)[0] for raw in (one, other)] == [201, 201]
     swapped = json.dumps({"pieces": [sha(other), sha(one)]}).encode()
-    assert file_route(d, "POST", sha(one + other), swapped)[0] == 400 and f"b/{sha(one + other)}" not in cloud.objects
+    assert file_route(d, "POST", sha(one + other), swapped)[0] == 400
+    assert f"{BUCKET}/{sha(one + other)}" not in cloud.objects
     joined = json.dumps({"pieces": [sha(one), sha(other)]}).encode()
     assert file_route(d, "POST", sha(one + other), joined)[0] == 201
-    assert cloud.objects[f"b/{sha(one + other)}"] == one + other
+    assert cloud.objects[f"{BUCKET}/{sha(one + other)}"] == one + other
 
 
 def test_a_name_that_is_not_a_sha256_is_refused_and_reaches_neither_the_bucket_nor_the_model(cloud, monkeypatch):
@@ -921,7 +923,7 @@ def test_a_caller_without_the_token_can_neither_hand_over_nor_ask(cloud):
         assert [file_route(d, "GET", sha(raw), token=token)[0], file_route(d, "PUT", sha(b"x"), b"x", token)[0],
                 file_route(d, "POST", sha(raw + raw), json.dumps({"pieces": [sha(raw)] * 2}).encode(), token)[0],
                 ask(d, token=token, body=naming({sha(raw): Path()}))[0]] == [401, 401, 401, 401]
-    assert list(cloud.objects) == [f"b/{sha(raw)}"] and kept(cloud) == {} and cloud.asked == []
+    assert list(cloud.objects) == [f"{BUCKET}/{sha(raw)}"] and kept(cloud) == {} and cloud.asked == []
 
 
 def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_bytes(cloud, monkeypatch, tmp_path):
@@ -932,7 +934,7 @@ def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_byt
     vertex.post(naming(files, types), "krav", MODEL)
     [asked] = cloud.asked
     assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
-        {"fileData": {"mimeType": t, "fileUri": f"gs://b/{s}"}} for s, t in zip(files, types, strict=True)]
+        {"fileData": {"mimeType": t, "fileUri": f"gs://{BUCKET}/{s}"}} for s, t in zip(files, types, strict=True)]
     assert not any(base64.b64encode(p.read_bytes()).decode()[:100] in json.dumps(asked) for p in files.values())
 
 
@@ -1002,9 +1004,9 @@ def test_a_cut_of_chosen_pages_is_handed_over_like_any_other_file(cloud, monkeyp
     read.Reader(run, intake, MODEL, "high").ask(1, "krav", [], read.LIST, tender=read.Choice(seen, seen))
     [kept_cut] = (run / "cuts").iterdir()
     name = sha(kept_cut.read_bytes())
-    assert cloud.objects == {f"b/{name}": kept_cut.read_bytes()}
+    assert cloud.objects == {f"{BUCKET}/{name}": kept_cut.read_bytes()}
     assert [p for p in cloud.asked[0]["contents"][0]["parts"] if "fileData" in p] == [
-        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{name}"}}]
+        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://{BUCKET}/{name}"}}]
 
 
 def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, monkeypatch, tmp_path):
@@ -1037,7 +1039,7 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
     assert max(n for _, _, n in seen) <= read.PIECE <= 32 * 2 ** 20 // 2
     assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
     assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
-    assert cloud.objects[f"b/{sha(big)}"] == big
+    assert cloud.objects[f"{BUCKET}/{sha(big)}"] == big
 
 
 LISTED = {"krav": [{"text": "Installera 14 laddboxar", "cat": "arbete", "refs": []}]}
@@ -1442,7 +1444,7 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
                                    caller | {"X-Run": "brf-test/r1", "X-Step": "krav"})
         assert (status, json.loads(got)) == (200, cloud.model(asked)[1])
         assert cloud.asked[0]["contents"][0]["parts"][-1] == {"fileData": {"mimeType": "application/pdf",
-                                                                            "fileUri": f"gs://b/{whole}"}}
+                                                                            "fileUri": f"gs://{BUCKET}/{whole}"}}
         assert cloud.told == notices("day-80")
         assert over_http(port, "POST", "/pause", b"", signed_in)[0] == 303
         status, headers, _ = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(),
@@ -1505,4 +1507,4 @@ def test_the_token_is_checked_before_the_body_is_read_and_no_body_longer_than_it
         assert [declared(port, "POST", f"/generate/{MODEL}", n) for n in ("-1", "abc", "1.5", "0x10")] == [400] * 4
         assert declared(port, "POST", "/login", str(2 ** 20)) == 303
         assert over_http(port, "PUT", f"/files/{sha(piece)}", piece, caller)[0] == 201
-    assert list(cloud.objects) == [f"b/{sha(piece)}"] and cloud.docs == {}
+    assert list(cloud.objects) == [f"{BUCKET}/{sha(piece)}"] and cloud.docs == {}

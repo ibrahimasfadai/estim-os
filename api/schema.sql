@@ -25,7 +25,9 @@ CREATE TABLE logins (
 CREATE INDEX ON logins (person);
 CREATE TABLE tenders (
     firm uuid NOT NULL REFERENCES firms, id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    name text NOT NULL, managed boolean NOT NULL DEFAULT false, run_id text CHECK (run_id ~ '^[A-Za-z0-9_-]+$'), UNIQUE (firm, id)
+    name text NOT NULL, managed boolean NOT NULL DEFAULT false, run_id text CHECK (run_id ~ '^[A-Za-z0-9_-]+$'),
+    imported boolean NOT NULL DEFAULT false CHECK (NOT imported OR (NOT managed AND run_id IS NOT NULL)),
+    UNIQUE (firm, id)
 );
 CREATE TABLE assignments (
     firm uuid, tender uuid, person uuid, role text NOT NULL CHECK (role IN ('viewer', 'editor', 'owner')),
@@ -55,6 +57,20 @@ CREATE TABLE legacy_imports (
 ALTER TABLE recovery_exclusions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE legacy_removals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE legacy_imports ENABLE ROW LEVEL SECURITY;
+
+-- Only the estimate screen's files are published. Even a direct application-role
+-- query is restricted to the assigned tender's current pin.
+CREATE TABLE legacy_runs (
+    firm uuid, tender uuid, run_id text, summary jsonb NOT NULL, hashes jsonb NOT NULL,
+    PRIMARY KEY (firm, tender, run_id), FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id)
+);
+CREATE TABLE legacy_assets (
+    firm uuid, tender uuid, run_id text, path text, body bytea NOT NULL,
+    digest bytea GENERATED ALWAYS AS (sha256(body)) STORED,
+    PRIMARY KEY (firm, tender, run_id, path), FOREIGN KEY (firm, tender, run_id) REFERENCES legacy_runs
+);
+ALTER TABLE legacy_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE legacy_assets ENABLE ROW LEVEL SECURITY;
 
 -- One row per in-flight or unsuccessful attempt. Source and target are digests
 -- scoped to the identity project, request type, address and (for target) email.
@@ -213,6 +229,12 @@ CREATE POLICY own_assignments ON assignments FOR SELECT USING (
 );
 CREATE POLICY assigned ON tenders FOR SELECT USING (
     (firm, id) IN (SELECT firm, tender FROM assignments)
+);
+CREATE POLICY pinned_import ON legacy_runs FOR SELECT USING (
+    (firm, tender, run_id) IN (SELECT firm, id, run_id FROM tenders WHERE imported)
+);
+CREATE POLICY published_asset ON legacy_assets FOR SELECT USING (
+    (firm, tender, run_id) IN (SELECT firm, tender, run_id FROM legacy_runs)
 );
 CREATE POLICY read_changes ON changes FOR SELECT USING (
     (firm, tender) IN (SELECT firm, tender FROM assignments)
@@ -860,5 +882,6 @@ GRANT EXECUTE ON FUNCTION reserve_attempt, release_attempt TO estim_app;
 GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, actor, invite, revoke_member, assign
     TO estim_app;
 GRANT SELECT ON firms, memberships, assignments, tenders, changes TO estim_app;
+GRANT SELECT ON legacy_runs, legacy_assets TO estim_app;
 GRANT INSERT (firm, tender, id, run_id, kind, key, value, author, who, post) ON changes TO estim_app;
 COMMIT;

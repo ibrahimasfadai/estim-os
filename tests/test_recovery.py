@@ -16,7 +16,7 @@ from PIL import Image
 from psycopg import sql
 from standin_identity import PROJECT
 from test_jobs import status, submit
-from test_membership import ROOT, account, assign, member, sign_in
+from test_membership import ROOT, account, assign, member, replica, sign_in
 from test_private_upload import intent, send, start
 from test_review import action, workbook
 from test_workers import a4_pdf
@@ -79,7 +79,7 @@ def pilot(tmp_path, google):
 
 def test_import_without_quality_or_sources_is_inspectable(imported, owner, site, tmp_path):
     slug, credentials = imported
-    site[1].runs = tmp_path / "imported/runs"
+    assert not site[1].runs.exists()
     code, client = sign_in(site[0], credentials)
     assert code == 200 and status(client, "/api/projects")[0]["hours"] == 6
     url = "/api/projects/" + slug
@@ -380,6 +380,12 @@ def test_deletion_must_match_live_and_archived_version(ready, owner, roles, clus
                 with pytest.raises(backup.Refused, match="deletion"):
                     recovery.restore(owner, db, archive, result["digest"], out)
                 assert not out.exists() and not db.execute("SELECT FROM firms").fetchall()
+        # No job was submitted for this upload. Only the protected index still knows its binding.
+        with owner.transaction(force_rollback=True):
+            purged, = owner.execute("DELETE FROM file_versions WHERE tender=%s RETURNING id", (other,)).fetchone()
+            owner.execute(insert, (firm, tender, purged))
+            with pytest.raises(backup.Refused, match="deletion"):
+                recovery.restore(owner, db, archive, result["digest"], out)
         owner.execute(insert, (firm, tender, version))
         owner.execute("DELETE FROM file_versions WHERE id=%s", (version,))
         restored = recovery.restore(owner, db, archive, result["digest"], out)
@@ -415,8 +421,8 @@ def test_reviewed_unindexed_replies_are_only_history(pilot, owner, roles, cluste
     captured = recovery.capture(owner, data, archive)
     with fresh(cluster) as db:
         recovery.restore(owner, db, archive, captured["digest"], tmp_path / "restored")
-        audit, = db.execute("SELECT inventory->'runs'->'second'->'unverifiedReplies' FROM legacy_imports").fetchone()
-        assert audit == dict(count=2, digest=backup.digest(migration.replies(run)))
+        audit = db.execute("SELECT inventory->'runs'->'second'->'unverifiedReplies' FROM legacy_imports").fetchone()
+        assert audit == (dict(count=2, digest=backup.digest(migration.replies(run))),)
         assert not db.execute("SELECT FROM provider_steps").fetchall()
         assert not db.execute("SELECT FROM review_events").fetchall()
         assert not db.execute("SELECT FROM jobs").fetchall()
@@ -476,3 +482,111 @@ def test_check_lines_and_override_target_on_every_run(pilot, owner, tmp_path, ru
         plan["inventory"] = migration.inventory(root)
         with pytest.raises(backup.Refused, match="override"):
             migration.migrate(owner, root, plan, tmp_path / "out")
+
+
+def test_imported_history_on_cold_instances_and_after_restore(imported, site, owner, roles, cluster, tmp_path, google):
+    slug, credentials = imported
+    url = "/api/projects/" + slug
+    route = f"/b/{slug}/pages/D1-1.webp"
+    page = (tmp_path / "pilot/runs/demo/first/b/pages/D1-1.webp").read_bytes()
+    firm, person = owner.execute("SELECT firm,person FROM assignments").fetchone()
+    viewer, colleague = member(owner, google, site[0], firm, "reader")
+    assert colleague("GET", route)[0] == 403
+    with site[1].request(colleague.cookie) as access:
+        assert not access.db.execute("SELECT FROM legacy_assets").fetchall()
+    assign(owner, firm, slug, viewer, "viewer")
+    assert colleague("GET", route)[2] == page
+    assert colleague("POST", url + "/changes", {})[0] == 403
+    with site[1].request(colleague.cookie) as access:
+        assert access.db.execute("SELECT DISTINCT run_id FROM legacy_assets").fetchall() == [("first",)]
+        assert not access.db.execute("SELECT FROM legacy_assets WHERE path LIKE '%calls%'").fetchall()
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), site[1].request(colleague.cookie) as access:
+        access.db.execute("SELECT inventory FROM legacy_imports")
+    with replica(cluster, tmp_path / "cold") as port:
+        code, user = sign_in(port, credentials)
+        assert code == 200 and status(user, "/api/projects")[0]["id"] == slug
+        assert status(user, url)["meta"]["id"] == slug
+        assert status(user, url + "/labels") == {}
+        assert not status(user, url + "/runs/first")["running"]
+        assert user("GET", url + "/runs/second")[0] == 404
+        assert user("GET", route)[2] == page
+        assert user("GET", f"/b/{slug}/../calls/1.json")[0] != 200
+        assert user("GET", f"/b/{slug}/guides.json")[0] == 404
+        body = dict(by=str(person), id=uid(), kind="override", run_id="first", key="1.1", value={"q": 7})
+        assert user("POST", url + "/changes", body)[0] == 201
+        assert status(user, url + "/state")["state"]["overrides"]["1.1"] == {"q": 7}
+    assert not (tmp_path / "cold/runs").exists()
+    archive, out = tmp_path / "archive", tmp_path / "recovered"
+    result = recovery.capture(owner, tmp_path / "imported", archive)
+    owner.execute("DELETE FROM assignments WHERE person=%s", (viewer,))
+    assert colleague("GET", route)[0] in (401, 403)
+    with fresh(cluster) as db:
+        recovery.restore(owner, db, archive, result["digest"], out)
+        assert not db.execute("SELECT FROM assignments WHERE person=%s", (viewer,)).fetchall()
+        with replica(cluster + " dbname=" + db.info.dbname, tmp_path / "fresh") as port:
+            code, user = sign_in(port, credentials)
+            assert code == 200 and user("GET", route)[2] == page
+            assert status(user, url + "/state")["state"]["overrides"]["1.1"] == {"q": 7}
+            assert status(user, "/api/projects")[0]["changes"] == 2
+
+
+@pytest.mark.parametrize("damage", [
+    "DELETE FROM legacy_assets WHERE path='b/pages/D1-1.webp'",
+    "UPDATE legacy_assets SET body='bad' WHERE path='b/pages/D1-1.webp'",
+    "UPDATE legacy_assets SET body='bad' WHERE path='bundle.json'",
+])
+def test_import_never_uses_disk_to_mask_damaged_database_assets(imported, site, owner, tmp_path, damage):
+    slug, credentials = imported
+    site[1].runs = tmp_path / "imported/runs"
+    code, client = sign_in(site[0], credentials)
+    assert code == 200
+    owner.execute(damage)
+    if "pages" in damage:
+        assert client("GET", f"/b/{slug}/pages/D1-1.webp")[0] == 503
+    assert client("GET", "/api/projects/" + slug)[0] == 503
+    with pytest.raises(backup.Refused, match="asset"):
+        recovery.capture(owner, tmp_path / "imported", tmp_path / "archive")
+
+
+def test_member_copy_never_substitutes_for_an_archive_or_expansion(tmp_path):
+    project, run = tmp_path / "project", tmp_path / "run"
+    tender = project / "tender"
+    archive = tender / "rfq/original.zip"
+    member = "drawings/plan.pdf"
+    pdf = b"synthetic"
+    put(archive / member, pdf)
+
+    def collect():
+        found = []
+        intake._collect(tender, run, found)
+        (name, path, why), = found
+        assert why is None
+        return path, dict(name=name, path=str(path), sha256=backup.checksum(path), bytes=len(pdf))
+
+    def check(doc):
+        assert migration.originals(run, project, backup.files(project), [doc]) == [[doc["name"], doc["sha256"]]]
+
+    # A real folder with this suffix is an ordinary input.
+    path, ordinary = collect()
+    check(ordinary)
+    path.unlink()
+    path.parent.rmdir()
+    archive.rmdir()
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(member, pdf)
+    path, expanded = collect()
+    check(expanded)
+    source, sha = archive.read_bytes(), backup.checksum(archive)
+    put(project / "versions" / expanded["sha256"] / expanded["name"], pdf)
+    archive.unlink()
+    with pytest.raises(backup.Refused, match="archive"):
+        check(expanded)
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(member, b"changed")
+    with pytest.raises(backup.Refused, match="archive"):
+        check(expanded)
+    put(project / "versions" / sha / "rfq/original.zip", source)
+    check(expanded)
+    path.unlink()
+    with pytest.raises(backup.Refused, match="archive"):
+        check(expanded)

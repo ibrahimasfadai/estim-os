@@ -19,6 +19,7 @@ import re
 import sys
 from collections.abc import Callable
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -45,7 +46,7 @@ from api.identity import (  # noqa: E402
 )
 from api.objects import Objects  # noqa: E402
 from api.postgres import Database, Tenders  # noqa: E402
-from api.store import Invalid, Stale, Store, authors, fold  # noqa: E402
+from api.store import Invalid, Stale, Store, authors, fold, label_index  # noqa: E402
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
@@ -412,7 +413,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def bundle(self, slug: str):
         if run := self.pinned(slug):
-            bundle = (self.store.runs / slug / run / "bundle.json").read_bytes()
+            if isinstance(self.store, Tenders) and self.store.imported:
+                bundle = self.store.asset(slug, run, "bundle.json")
+            else:
+                bundle = (self.store.runs / slug / run / "bundle.json").read_bytes()
             self.send(200, bundle, headers=[("X-Run-Id", run)])
 
     def private(self) -> Tenders:
@@ -459,6 +463,12 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(self.store, Tenders) and self.submission:
             version = self.query.get("preview", [None])[0]
             return self.reply(200, uploads.job(self.store.db, slug, run_id, version))
+        if isinstance(self.store, Tenders) and self.store.imported:
+            if run_id != self.store.pinned(slug):
+                raise reading.Refused(404, "no such run")
+            status = json.loads(self.store.asset(slug, run_id, "status.json"))
+            status["now"] = datetime.now(UTC).isoformat(timespec="milliseconds")
+            return self.reply(200, status)
         if run := self.run(slug, run_id):
             stamp = reading.attempt(run)
             status = reading.status(run)
@@ -518,6 +528,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def labels(self, slug: str):
         if run := self.pinned(slug):
+            if isinstance(self.store, Tenders) and self.store.imported:
+                return self.send(200, self.store.asset(slug, run, "b/labels.json"))
             self.reply(200, label_index(self.store.runs / slug / run))
 
     def state(self, slug: str):
@@ -528,7 +540,8 @@ class Handler(BaseHTTPRequestHandler):
     def add(self, slug: str):
         if isinstance(self.store, Tenders) and self.submission:
             raise NoAccess
-        if not reading.taken(self.server.projects, self.store.runs, slug):
+        if not (isinstance(self.store, Tenders) and self.store.imported) and not reading.taken(
+                self.server.projects, self.store.runs, slug):
             return self.reply(410, {"error": f"no project {slug}"})
         if not (run := self.pinned(slug)):
             return
@@ -559,6 +572,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def asset(self, slug: str, path: list[str]):
         if run := self.pinned(slug):
+            if isinstance(self.store, Tenders) and self.store.imported:
+                if any(p in ("", ".", "..") or "/" in p or "\\" in p or "\x00" in p for p in path):
+                    raise NoAccess
+                data = self.store.asset(slug, run, "b/" + "/".join(path))
+                return self.send(200, data, mimetypes.guess_type(path[-1])[0] or "application/octet-stream")
             self.file((self.store.runs / slug / run / "b").resolve(), path, None, kept=False)
 
     def app(self, path: list[str]):
@@ -670,20 +688,6 @@ def public_origin(text: str) -> str:
     return f"https://{u.hostname}" + ("" if u.port in (None, 443) else f":{u.port}")
 
 
-def label_index(run: Path) -> dict:
-    """The label index the run's result was built with, {doc: {page: {label: [[x, y], ...]}}}: b/labels.json, code's
-    index of each page of A3 or larger without its legend's rows. A result built before it was built with the labels
-    intake stored for each drawing page, legend and all. A page whose text is drawn as curves has no label."""
-    if (run / "b" / "labels.json").is_file():
-        return json.loads((run / "b" / "labels.json").read_text())
-    out = {}
-    for f in json.loads((run / "intake.json").read_text())["files"]:
-        for pg in f["pages"]:
-            if pg.get("drawing"):
-                out.setdefault(f["id"], {})[str(pg["p"])] = pg.get("labels") or {}
-    return out
-
-
 def setting(name: str) -> str | None:
     """A setting from the environment, else from $ESTIM_DATA/.env."""
     if os.environ.get(name):
@@ -786,7 +790,7 @@ def main(argv=None):
         case [_, *_]:
             ap.error("the commands are: pin <slug> <run_id>, project remove <slug>, backup <folder>, "
                      "restore <backup file>, routes")
-    if not a.runs.is_dir():
+    if not url and not a.runs.is_dir():
         ap.error(f"no runs folder {a.runs}")
     cloud = os.environ.get("K_SERVICE")
     if a.public and a.host != "127.0.0.1" and not (cloud and url and a.host == "0.0.0.0"):

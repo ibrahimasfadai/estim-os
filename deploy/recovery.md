@@ -25,7 +25,9 @@ Protect the archive as tender data. Keep its returned digest separately in trust
 Copy the frozen pilot's `state/estim.db` with its SQLite journal, `projects/<slug>/tender`, optional
 `upload.json` and all of `runs/<slug>`. For a path whose contents changed, supply each retained original at
 `projects/<slug>/versions/<sha256>/<path>`. Keep each original ZIP and its run's `unzipped` tree.
-Every expanded member must match the archive under the full intake path. If intake lacks the archive's
+Every expanded member must match the archive under the full intake path. Retain a replaced ZIP as a
+whole archive in `versions`. A standalone member cannot replace it. Preserve genuine directories named
+with a `.zip` suffix in the tender tree. If intake lacks the archive's
 own digest, member checks cannot prove the original ZIP packaging. Verify provenance separately and
 resolve ambiguous copies, broken entries and missing originals before import. Leave credentials,
 answer keys and unrelated directories outside. Resolve unfinished removals, reused slugs, missing versions,
@@ -61,14 +63,25 @@ No provider receipt, charge, attempt, approval or verification is inferred. Reco
 Member roles are `admin` and `member`. Tender roles are `owner`, `editor` and `viewer`. Keep at least one
 mapped owner per tender. The import checks every input against intake, keeps the full run and replacement
 history, and compares reported hours and the app's recalculated totals after replaying ordered edits.
+Resolve duplicate numbers, changed override targets (including older runs), inconsistent page lines
+and missing evidence against the original records before proceeding. Never silently reassign an edit.
 `pilot-bundle.json` preserves the old bytes. The served copy uses the tender UUID in `meta.id`.
 Old estimates remain inspectable with their original evidence. No managed approval or verified citation
 is inferred. A managed approval requires a new checked reading and an explicit decision.
 
+Use a fresh schema and rerun the checked import for a pilot migrated with an earlier rehearsal build.
+For each historical run the importer writes a summary, file hashes and only the estimate screen's
+assets to `legacy_runs` and `legacy_assets`. The app sees only the assigned, pinned run. Its database
+role cannot read the private inventory, raw replies or tender originals. An empty API disk is sufficient.
+Treat HTTP 503 on an imported estimate as a recovery incident. Compare the database assets with the
+protected tree before reopening. Never mount a fallback directory to conceal a missing asset.
+
 ## Backup, restore and rollback
 
 Freeze writers and dispatch first. Supply a local generation mirror under
-`$data/objects/<suffix>/originals/<tender>/<version>/<part>/<generation>` alongside imported projects and runs.
+`$data/objects/<suffix>/originals/<tender>/<version>/<part>/<generation>` alongside the importer's full private
+projects and runs output. Retain that output in independent protected storage. Backup and restore verify
+the database projection against it. Budget for both copies and test capacity with representative page sizes.
 Confirm all outstanding object receipts. Unrecorded parts need manual reconciliation.
 In the **current** independent authority copy, record every deleted tender or original in
 `estim.recovery_exclusions(firm,tender,version)` before purge. Version can be null for whole tenders.
@@ -94,6 +107,8 @@ Only unchanged current memberships and assignments survive. Sign in again. Check
 pins, drawings, quantities, totals, approval history and Excel with the candidate and fallback builds in
 isolation. Confirm a revoked user cannot see either copy. Leave the failed target offline. Never reuse
 a partial directory or database. No command changes routing or starts a service.
+The earlier PostgreSQL API needs the rollback tool's isolated `runs` and `projects` trees.
+The current build reads the imported estimates from the restored database alone.
 
 ## Alerts and release gates
 

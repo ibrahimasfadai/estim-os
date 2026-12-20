@@ -140,6 +140,20 @@ def load(path: Path):
     return json.loads(path.read_text())
 
 
+def label_index(run: Path) -> dict:
+    """The label index the run's result was built with, {doc: {page: {label: [[x, y], ...]}}}: b/labels.json, code's
+    index of each page of A3 or larger without its legend's rows. A result built before it was built with the labels
+    intake stored for each drawing page, legend and all. A page whose text is drawn as curves has no label."""
+    if (run / "b" / "labels.json").is_file():
+        return json.loads((run / "b" / "labels.json").read_text())
+    out = {}
+    for f in json.loads((run / "intake.json").read_text())["files"]:
+        for pg in f["pages"]:
+            if pg.get("drawing"):
+                out.setdefault(f["id"], {})[str(pg["p"])] = pg.get("labels") or {}
+    return out
+
+
 def _row(t) -> dict:
     c = dict(zip(COLS, t, strict=True))
     c["value"], c["post"] = json.loads(c["value"]), json.loads(c["post"])
@@ -147,7 +161,10 @@ def _row(t) -> dict:
 
 
 def snapshot(runs: Path, slug: str, run: str, c: dict) -> dict | None:
-    bundle = load(runs / slug / run / "bundle.json")
+    return post_snapshot(load(runs / slug / run / "bundle.json"), slug, run, c)
+
+
+def post_snapshot(bundle: dict, slug: str, run: str, c: dict) -> dict | None:
     post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
     if c["kind"] == "override" and post is None:
         raise Invalid(f"no post {c['key']} in {slug}/{run}")

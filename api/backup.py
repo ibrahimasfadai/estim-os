@@ -179,7 +179,8 @@ def isolated(output: Path) -> Iterator[Path]:
 
 # In foreign key order. Unknown tables require an explicit retention decision.
 GLOBAL = {"firms": "id", "people": "id", "firm_buckets": "firm", "legacy_removals": "slug,at"}
-PROJECT = {"tenders": "id", "legacy_imports": "tender", "changes": "seq", "uploads": "tender",
+PROJECT = {"tenders": "id", "legacy_imports": "tender", "legacy_runs": "run_id", "legacy_assets": "run_id,path",
+           "changes": "seq", "uploads": "tender",
            "file_versions": "id", "jobs": "id", "job_attempts": "id", "reading_pages": "attempt,path",
            "reading_cuts": "path", "provider_steps": "step", "reading_results": "job", "review_events": "seq"}
 ACCESS = ("memberships", "assignments")

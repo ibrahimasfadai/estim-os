@@ -97,11 +97,11 @@ def retained(db: Connection) -> dict:
 
 def content(db: Connection, source: Path, dest: Path, tender: str) -> int:
     """Copy only retained manifests. A part is identified by its bucket, tender, version, position AND generation."""
-    row = db.execute("SELECT managed FROM tenders WHERE id=%s", (tender,)).fetchone()
+    row = db.execute("SELECT managed,imported FROM tenders WHERE id=%s", (tender,)).fetchone()
     assert row
     if not row[0]:
         legacy = db.execute("SELECT inventory FROM legacy_imports WHERE tender=%s", (tender,)).fetchone()
-        require(legacy, "inventory legacy runs before backup")
+        require(row[1] and legacy, "inventory legacy runs before backup")
         assert legacy
         for kind in ("projects", "runs"):
             folder = Path(kind) / tender
@@ -135,12 +135,19 @@ def content(db: Connection, source: Path, dest: Path, tender: str) -> int:
 
 def verify(db: Connection, tender: str, root: Path):
     """Check cross-table invariants which a valid dump of a damaged source would otherwise preserve."""
-    legacy = db.execute("""SELECT l.slug,t.run_id FROM legacy_imports l JOIN tenders t ON t.id=l.tender
-        WHERE l.tender=%s AND NOT t.managed""", (tender,)).fetchone()
+    legacy = db.execute("""SELECT l.slug,t.run_id,l.firm,l.inventory FROM legacy_imports l
+        JOIN tenders t ON t.id=l.tender WHERE l.tender=%s AND t.imported""", (tender,)).fetchone()
     if legacy:
         edits = [dict(kind=k, key=f, value=v, run_id=r, post=p) for k, f, v, r, p in db.execute(
             "SELECT kind,key,value,run_id,post FROM changes WHERE tender=%s ORDER BY seq", (tender,))]
-        return migration.results(root, tender, legacy[0], edits, legacy[1])
+        slug, pin, firm, audit = legacy
+        history = migration.results(root, tender, slug, edits, pin)
+        # New edits can legitimately change the total since import.
+        require(history.keys() == audit["runs"].keys() and all(
+            record == {**audit["runs"][run], "edited": record["edited"]} for run, record in history.items()),
+            "reconcile imported history")
+        migration.screen(db, root, firm, tender, audit)
+        return history
     require(not db.execute("""SELECT 1 FROM uploads u LEFT JOIN jobs j USING(firm,tender)
         WHERE u.tender=%s AND u.state IN ('sealed','pending_verification') AND j.id IS NULL""", (tender,)).fetchone(),
             "recover submitted job")

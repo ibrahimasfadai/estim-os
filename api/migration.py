@@ -9,17 +9,21 @@ import zipfile
 from collections import Counter
 from contextlib import closing
 from datetime import datetime
-from pathlib import Path
+from itertools import pairwise
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from PIL import Image
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from api import backup, store
+from api import backup, reading, store
 from api.backup import freeze, require, sequence
 
 HOURS = Path(__file__).resolve().parents[1] / "tools/legacy-hours.mjs"
+SCREEN = re.compile(r"bundle\.json|b/(?:(?:manifest|files|guides|overlaps|labels)\.json|"
+                    r"(?:lines|sym|tables)/\w+\.json|(?:pages|thumbs)/\w+-\d+\.webp|"
+                    r"tiles/\w+(?:\.dzi|_files/\d+/\d+_\d+\.(?:jpg|png|webp)))")
 
 
 def snapshot(root: Path):
@@ -88,7 +92,10 @@ def matches_zip(path: Path, folder: Path, members: dict) -> bool:
                 if entry.file_size != (folder / entry.filename).stat().st_size:
                     return False
                 with archive.open(entry) as src:
-                    if hashlib.file_digest(src, "sha256").hexdigest() != members[entry.filename]:
+                    digest = hashlib.sha256()
+                    while chunk := src.read(1 << 20):
+                        digest.update(chunk)
+                    if digest.hexdigest() != members[entry.filename]:
                         return False
             return True
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
@@ -98,38 +105,54 @@ def matches_zip(path: Path, folder: Path, members: dict) -> bool:
 def originals(run: Path, project: Path, documents: dict, docs: list) -> list:
     """Intake keys each expansion by the archive's full relative name, including any enclosing ZIP."""
     expanded = run / "unzipped"
-    checked: dict[str, dict] = {}
+    checked: dict[str, tuple[Path, dict]] = {}
     versions = []
     for doc in docs:
         name, sha, size = doc["name"], doc["sha256"], doc["bytes"]
         require(sha and (size > 0 or (size == 0 and doc.get("kind") == "unread")), "check recorded file size")
-        candidates = [project / k for k in (f"tender/{name}", f"versions/{sha}/{name}") if documents.get(k) == sha]
-        if not candidates:
-            parts = name.split("/")
-            parent, prefix = None, ""
-            for i, part in enumerate(parts[:-1], 1):
-                if not part.lower().endswith(".zip"):
-                    continue
-                rel = "/".join(parts[:i])
-                folder = expanded / hashlib.sha256(rel.encode()).hexdigest()[:12]
-                if rel not in checked:
-                    members = backup.files(folder)
-                    if parent is None:
-                        choices = {v: project / k for k, v in documents.items()
-                                   if k in (f"tender/{rel}", f"versions/{v}/{rel}")}
-                    else:
-                        key = rel.removeprefix(prefix)
-                        require(key in checked[prefix[:-1]], "recover nested archive")
-                        choices = {checked[prefix[:-1]][key]: parent / key}
-                    require(sum(matches_zip(p, folder, members) for p in choices.values()) == 1,
-                            "recover the matching original archive")
-                    checked[rel] = members
-                parent, prefix = folder, rel + "/"
-            key = name.removeprefix(prefix)
-            require(parent and checked[prefix[:-1]].get(key) == sha, "recover the recorded document version")
-            assert parent
-            candidates.append(parent / key)
-        require(candidates[0].stat().st_size == size, "check recorded file size")
+        parts = name.split("/")
+        # A recorded path is a layout hint only. Never resolve it or open it.
+        recorded = PurePosixPath(doc.get("path", "")).parts
+        parent = ""
+        for i, part in enumerate(parts[:-1], 1):
+            if not part.lower().endswith(".zip"):
+                continue
+            rel = "/".join(parts[:i])
+            folder = expanded / hashlib.sha256(rel.encode()).hexdigest()[:12]
+            if rel not in checked:
+                # Intake recurses through ordinary directories even when their names end in .zip.
+                # A standalone member under versions/<sha>/ is not evidence of such a directory.
+                if not folder.exists():
+                    tree = checked[parent][1] if parent else documents
+                    prefix = rel.removeprefix(parent + "/") if parent else f"tender/{rel}"
+                    if any(k.startswith(prefix + "/") for k in tree):
+                        continue
+                    raise backup.RecoveryError("recover the recorded archive expansion")
+                members = backup.files(folder)
+                if parent:
+                    base, outer = checked[parent]
+                    key = rel.removeprefix(parent + "/")
+                    require(key in outer, "recover nested archive")
+                    choices = {outer[key]: base / key}
+                else:
+                    choices = {v: project / k for k, v in documents.items()
+                               if k in (f"tender/{rel}", f"versions/{v}/{rel}")}
+                require(sum(matches_zip(p, folder, members) for p in choices.values()) == 1,
+                        "recover the matching original archive")
+                checked[rel] = folder, members
+            parent = rel
+        if parent:
+            base, members = checked[parent]
+            key = name.removeprefix(parent + "/")
+            require(members.get(key) == sha, "recover the recorded archive member")
+        else:
+            base = project
+            key = f"tender/{name}" if documents.get(f"tender/{name}") == sha else f"versions/{sha}/{name}"
+            require(documents.get(key) == sha, "recover the recorded document version")
+        if any(a == "unzipped" and re.fullmatch("[0-9a-f]{12}", b) for a, b in pairwise(recorded)):
+            suffix = ("unzipped", base.name, *key.split("/"))
+            require(parent and recorded[-len(suffix):] == suffix, "reconcile archive member layout")
+        require((base / key).stat().st_size == size, "check recorded file size")
         versions.append([name, sha])
     return versions
 
@@ -151,6 +174,12 @@ def results(root: Path, slug: str, original: str, edits: list[dict], pin: str) -
         calls = replies(run)
         if "calls" in report:
             require(calls == report["calls"], "recover call history")
+        else:
+            for name in calls:
+                try:
+                    store.load(run / "calls" / name)
+                except (ValueError, UnicodeError):
+                    raise backup.RecoveryError("recover unreadable historical reply") from None
         if "sources_sha256" in report:
             evidence = run / "sources.json"
             original_bundle = run / ("bundle.json" if slug == original else "pilot-bundle.json")
@@ -166,7 +195,12 @@ def results(root: Path, slug: str, original: str, edits: list[dict], pin: str) -
             if not doc["pages"]:
                 continue
             key = doc["id"]
-            require(key.isalnum() and manifest[key]["pages"] == len(doc["pages"]), "check evidence index")
+            require(key.isalnum() and key in manifest and manifest[key]["pages"] == len(doc["pages"]),
+                    "check evidence index")
+            for tag, path in (("sym", f"sym/{key}.json"), ("table", f"tables/{key}.json"),
+                              ("dzi", f"tiles/{key}.dzi")):
+                if manifest[key].get(tag):
+                    require(manifest[key][tag] == path and (b / path).is_file(), "recover indexed evidence")
             for n in range(1, len(doc["pages"]) + 1):
                 try:
                     with Image.open(b / "pages" / f"{key}-{n}.webp", formats=["WEBP"]) as image:
@@ -212,6 +246,42 @@ def valid_id(value):
     return value
 
 
+def screen(db: Connection, root: Path, firm, tender: str, index: dict, *, publish=False):
+    """Derive the API's narrow projection from the protected tree. Compare every row, including unpinned runs."""
+    expected = {}
+    by_run = {run: {} for run in index["runs"]}
+    for key, sha in index["files"]["runs"].items():
+        run, _, path = key.partition("/")
+        if SCREEN.fullmatch(path):
+            by_run[run][path] = sha
+    for run, hashes in by_run.items():
+        folder = root / "runs" / tender / run
+        meta = store.load(folder / "bundle.json")["meta"]
+        report = store.load(folder / "report.json")
+        summary = dict(addedAt=meta["addedAt"], posts=report["posts"], hours=report["hours"])
+        status = reading.status(folder)
+        require(not status["running"], "freeze unfinished reading")
+        del status["now"]
+        generated = {"status.json": json.dumps(status, sort_keys=True).encode()}
+        if "b/labels.json" not in hashes:
+            generated["b/labels.json"] = json.dumps(store.label_index(folder), sort_keys=True).encode()
+        hashes.update({key: hashlib.sha256(body).hexdigest() for key, body in generated.items()})
+        expected[run] = summary, hashes
+        if publish:
+            db.execute("INSERT INTO legacy_runs VALUES (%s,%s,%s,%s,%s)",
+                       (firm, tender, run, Jsonb(summary), Jsonb(hashes)))
+            with db.cursor().copy("COPY legacy_assets (firm,tender,run_id,path,body) FROM STDIN") as rows:
+                for path in hashes:
+                    body = generated[path] if path in generated else (folder / path).read_bytes()
+                    rows.write_row((firm, tender, run, path, body))
+    actual = {r: (s, h) for r, s, h in db.execute(
+        "SELECT run_id,summary,hashes FROM legacy_runs WHERE tender=%s", (tender,))}
+    assets = {(r, p): sha for r, p, sha in db.execute(
+        "SELECT run_id,path,encode(sha256(body),'hex') FROM legacy_assets WHERE tender=%s", (tender,))}
+    require(expected == actual and assets == {(r, p): v for r, (_, h) in expected.items() for p, v in h.items()},
+            "recover imported estimate assets")
+
+
 def migrate(db: Connection, root: Path, plan: dict, output: Path) -> dict:
     with backup.using(root / "state", alone=True), db.transaction(), backup.isolated(output) as stage:
         freeze(db, target=True)
@@ -246,7 +316,8 @@ def migrate(db: Connection, root: Path, plan: dict, output: Path) -> dict:
                     and all(p in plan["people"] for p in item["authors"].values()), "map every historical author")
             history = results(root, slug, slug, changes, pin)
             name = store.load(root / "runs" / slug / pin / "bundle.json")["meta"].get("name") or slug
-            db.execute("INSERT INTO tenders (firm,id,name,run_id) VALUES (%s,%s,%s,%s)", (firm, tender, name, pin))
+            db.execute("INSERT INTO tenders (firm,id,name,run_id,imported) VALUES (%s,%s,%s,%s,true)",
+                       (firm, tender, name, pin))
             for person, role in assigned.items():
                 db.execute("INSERT INTO assignments VALUES (%s,%s,%s,%s)", (firm, tender, person, role))
             for e in changes:
@@ -278,8 +349,9 @@ def migrate(db: Connection, root: Path, plan: dict, output: Path) -> dict:
                                   kind=kind, key=field, value=value, who=who, post=post))
             require(saved == changes and results(stage, tender, slug, saved, pin) == history,
                     "reconcile edits and totals")
-            db.execute("INSERT INTO legacy_imports VALUES (%s,%s,%s,%s)",
-                       (firm, tender, slug, Jsonb(dict(files=index, runs=history))))
+            audit = dict(files=index, runs=history)
+            db.execute("INSERT INTO legacy_imports VALUES (%s,%s,%s,%s)", (firm, tender, slug, Jsonb(audit)))
+            screen(db, stage, firm, tender, audit, publish=True)
             count += len(history)
         require(frozen == snapshot(root), "freeze pilot writes")
         sequence(db)

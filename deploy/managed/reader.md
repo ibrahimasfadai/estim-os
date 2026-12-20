@@ -125,6 +125,12 @@ pinned images, publishes the three nonempty secret files together in memory and 
 [consumer](estim-consumer.service). A failed start retries after one minute. Each attempt has ten minutes.
 Check `journalctl -u estim-bootstrap.service` for repeated failures. A successful startup script only
 queues the unit. Check the bootstrap, SQL proxy and consumer separately before admitting work.
+
+After preparation, starting Docker also starts the consumer and its SQL proxy. The link lasts for one
+boot. For maintenance after bootstrap, run `systemctl disable --runtime --now estim-consumer.service`
+to keep the consumer stopped across Docker restarts. Resume with
+`systemctl enable --runtime --now estim-consumer.service`. A VM reboot starts a new bootstrap.
+
 Only references appear in metadata. Docker mounts the secrets and socket read-only. Scratch is limited to
 8 GiB of tmpfs within a 12 GiB container limit. A new boot script replaces the VM. The reader identity can
 pull from this project's repository, access its own secrets, connect to this SQL instance and invoke

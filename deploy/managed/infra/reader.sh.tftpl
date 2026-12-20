@@ -57,7 +57,8 @@ if [[ ! -d /run/estim/secrets ]]; then
   chmod 440 "$stage"/*
   mv "$stage" /run/estim/secrets
 fi
-systemctl start estim-consumer.service
+# Only a prepared reader may follow Docker back up. The link expires on reboot with its secrets.
+systemctl enable --runtime --now estim-consumer.service
 BOOT
 cat > /run/systemd/system/estim-bootstrap.service <<'UNIT'
 [Unit]

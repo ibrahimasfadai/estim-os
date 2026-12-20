@@ -33,7 +33,9 @@ docker() {
 systemctl() {
   echo "systemctl $*"
   if [[ $* == "start docker.service" && $OUTAGE == docker ]]; then return 1; fi
-  if [[ $* == "start estim-consumer.service" ]]; then
+  if [[ $* == *estim-consumer.service ]]; then
+    [[ $* == "enable --runtime --now estim-consumer.service" ]] || exit 97
+    grep -qx 'WantedBy=docker.service' ./run/systemd/system/estim-consumer.service || exit 98
     for name in AI_GATEWAY_TOKEN DATABASE_URL PARTS_TOKEN; do
       [[ $(cat "./run/estim/secrets/$name") == "ready-$name" ]] || exit 99
     done
@@ -74,7 +76,7 @@ def test_boot_waits_for_every_secret_and_recovers_without_a_reboot(tmp_path, fai
 
     startup = run(["/bin/bash", str(boot)])
     assert startup.returncode == 0, (startup.stdout, startup.stderr)
-    assert "start estim-consumer.service" not in startup.stdout
+    assert "estim-consumer.service" not in startup.stdout
     assert "start --no-block estim-bootstrap.service" in startup.stdout
     unit = configparser.ConfigParser()
     unit.read(units / "estim-bootstrap.service")
@@ -85,7 +87,7 @@ def test_boot_waits_for_every_secret_and_recovers_without_a_reboot(tmp_path, fai
     # Advance systemd's restart clock only on failure. Never retry a successful service.
     for attempt in range(1, 10):
         result = run(shlex.split(service["ExecStart"]))
-        starts = result.stdout.count("systemctl start estim-consumer.service")
+        starts = result.stdout.count("estim-consumer.service")
         if result.returncode == 0:
             assert outage == "temporary" and attempt == 8 and starts == 1
             assert result.stdout.count("pull demo-") == 2

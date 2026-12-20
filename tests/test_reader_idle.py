@@ -53,7 +53,7 @@ def loop(monkeypatch):
     ({}, {120: None}, 242),
 ])
 def test_shutdown_requires_two_idle_minutes_between_deliveries(loop, codes, busy, expected, capsys):
-    loop.codes = codes
+    loop.codes = codes.copy()
     loop.busy = busy
     with pytest.raises(SystemExit) as stopped:
         service.supervise("database", False, False)

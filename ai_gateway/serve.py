@@ -608,7 +608,7 @@ class Dispatch(Protocol):
     """In-process managed worker only. No HTTP header can supply this authority."""
 
     def reserve(self) -> None: ...
-    def receive(self, receipt: str, usd: float, answer: bytes) -> None: ...
+    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None) -> None: ...
 
 
 class Gateway:
@@ -827,8 +827,10 @@ class Gateway:
         reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line)
         status = reply[0]
         self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
-        if scope is not None and status == 200 and not tokens.get("unknown"):
-            scope.receive(name, usd, reply[2])
+        if scope is not None:
+            # Unknown usage keeps a worst-case budget hold, never report it as an actual charge.
+            actual = None if tokens.get("unknown") else usd
+            scope.receive(name, status, actual, reply[2] if status == 200 and actual is not None else None)
         self.refused_by_google(day, line["at"], status)
         return reply
 

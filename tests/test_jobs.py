@@ -1,6 +1,7 @@
 """Private, synthetic submissions through the HTTP API, PostgreSQL, the worker and the gateway."""
 import json
 import threading
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -434,24 +435,38 @@ def test_new_process_recovers_answer_after_worker_death(
     assert status(user, url)["state"] == "completed"
 
 
-def test_cancel_during_call_keeps_bill_private_and_cannot_restart(submission, provider, deliver, owner):
-    _, _, user, upload = submission
+@pytest.mark.parametrize("reason", ["cancelled", "revoked"])
+@pytest.mark.parametrize("code", [200, 422])
+def test_withdrawal_during_call_keeps_bill_private_and_cannot_restart(
+        submission, provider, deliver, owner, reason, code):
+    _, pid, user, upload = submission
     url = submit(user, upload)
     assert deliver()
 
-    def cancel_after_charge(body):
-        assert user("POST", url + "/cancel")[0] == 202
-        return fake.answer(body)
+    def withdraw_after_charge(body):
+        if code == 422:
+            expire(owner)
+            assert not deliver(read, managed())
+            assert status(user, url)["reason"] == "reconciliation"
+        if reason == "cancelled":
+            assert user("POST", url + "/cancel")[0] == 202
+        else:
+            owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
+        http, reply = fake.answer(body)
+        if code == 422:
+            reply["candidates"][0]["finishReason"] = "SAFETY"
+        return http, reply
 
     def read(tender, run, ask):
         model(ask)
         pytest.fail("the cancelled reader got the answer")
 
-    provider.model = cancel_after_charge
+    provider.model = withdraw_after_charge
     assert deliver(read, managed())
-    assert status(user, url)["reason"] == "cancelled"
-    key, bill, usd, answer = owner.execute("SELECT request_key,receipt,usd,answer FROM provider_steps").fetchone()
-    assert bill and usd > 0 and answer is None
+    assert status(user, url)["reason"] == reason
+    key, bill, actual, usd, answer = owner.execute(
+        "SELECT request_key,receipt,status,usd,answer FROM provider_steps").fetchone()
+    assert bill and actual == code and usd > 0 and answer is None
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         owner.execute("SELECT reconcile_step(%s,%s,%s,%s)", (key, bill, usd, b"reply"))
     assert not deliver(read, managed()) and len(provider.asked) == 1
@@ -488,3 +503,159 @@ def test_api_cannot_seal_and_worker_cannot_skip_verification(cluster, submission
             db.execute("SELECT estim.renew_job(%s,%s,%s,'pending_verification')", (firm(owner), *row[1:3]))
     assert status(user, url)["state"] == "pending_verification"
     assert not owner.execute("SELECT FROM manifests").fetchall()
+
+
+def test_waiting_renewal_cannot_block_grant_withdrawal(cluster, submission, owner):
+    _, pid, user, upload = submission
+    url = submit(user, upload)
+    with psycopg.connect(cluster, user="estim_worker", autocommit=True) as db, ThreadPoolExecutor(1) as pool:
+        row = db.execute("SELECT * FROM estim.claim_job(false)").fetchone()
+        assert row
+        worker_pid = db.info.backend_pid
+        with owner.transaction():
+            owner.execute("SELECT FROM tender_creators WHERE person = %s FOR UPDATE", (pid,))
+            renewal = pool.submit(db.execute, "SELECT estim.renew_job(%s,%s,%s,'pending_verification')", row[:3])
+            deadline = time.monotonic() + 5
+            while not owner.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (worker_pid,)).fetchone()[0]:
+                assert time.monotonic() < deadline
+                time.sleep(0.005)
+            # The worker must be waiting without holding the job or upload.
+            owner.execute("SET LOCAL lock_timeout = '500ms'")
+            owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            renewal.result(timeout=5)
+    assert status(user, url)["reason"] == "revoked"
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize(("code", "reason"), [
+    (503, "provider_refused"), (422, "provider_blocked"), (502, "invalid_provider_answer"),
+])
+def test_settled_failures_keep_the_bill_without_an_answer(submission, provider, deliver, owner, code, reason, late):
+    _, _, user, upload = submission
+    url = submit(user, upload)
+    assert deliver()
+
+    def unusable(body):
+        if late:
+            expire(owner)
+            assert not deliver(read, managed())
+            assert status(user, url)["reason"] == "reconciliation"
+        if code == 503:
+            return 503, {"error": {"status": "UNAVAILABLE"}}
+        _, reply = fake.answer(body)
+        if code == 422:
+            reply["candidates"][0]["finishReason"] = "SAFETY"
+        else:
+            del reply["candidates"]
+        return 200, reply
+
+    def read(tender, run, ask):
+        model(ask)
+        pytest.fail("unusable answer reached the reader")
+
+    provider.model = unusable
+    assert deliver(read, managed())
+    job = status(user, url)
+    assert (job["state"], job["reason"], job["steps"]) == ("stopped", reason, 0)
+    [line] = lines(managed())
+    key, bill, actual, usd, answer = owner.execute(
+        "SELECT request_key,receipt,status,usd,answer FROM provider_steps").fetchone()
+    assert bill and actual == line["status"] == code and float(usd) == line["usd"]
+    assert (usd == 0) == (code == 503) and answer is None
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        owner.execute("SELECT reconcile_step(%s,%s,%s,%s)", (key, bill, usd, b"wrong"))
+    assert not deliver(read, managed()) and len(provider.asked) == 1
+    assert not owner.execute("SELECT FROM reading_results").fetchall()
+
+
+@pytest.mark.parametrize("second", ["price", "extract", "lost"])
+def test_overlapping_calls_share_only_the_same_logical_answer(submission, provider, deliver, owner, second):
+    _, _, user, upload = submission
+    url = submit(user, upload)
+    assert deliver()
+    entered, release = threading.Event(), threading.Event()
+
+    def respond(body):
+        if body == ASK[GENERATE]:
+            entered.set()
+            assert release.wait(5)
+            if second == "lost":
+                raise ConnectionResetError
+        return fake.answer(body)
+
+    def read(tender, run, ask):
+        with ThreadPoolExecutor(2) as pool:
+            first = pool.submit(model, ask)
+            try:
+                assert entered.wait(5)
+                if second == "extract":
+                    started = threading.Event()
+
+                    def duplicate():
+                        started.set()
+                        return model(ask)
+
+                    other = pool.submit(duplicate)
+                    assert started.wait(5)
+                else:
+                    # An independent step completes while the first provider call is outstanding.
+                    body = ASK[GENERATE] | {"contents": [{"role": "user", "parts": [{"text": "price"}]}]}
+                    other = pool.submit(ask, "price", "generate", GENERATE.split("/")[-1], body)
+                    assert other.result(timeout=5)
+                    assert status(user, url)["steps"] == 1
+            finally:
+                release.set()
+            reply = first.result()
+            if second == "extract":
+                assert other.result() == reply
+        finish(run)
+
+    provider.model = respond
+    assert deliver(read, managed())
+    job = status(user, url)
+    if second == "lost":
+        assert (job["state"], job["reason"], job["steps"]) == ("stopped", "reconciliation", 1)
+        assert not owner.execute("SELECT FROM reading_results").fetchall()
+    else:
+        assert job["state"] == "completed" and job["steps"] == (1 if second == "extract" else 2)
+    assert not deliver(read, managed())
+    assert len(provider.asked) == (1 if second == "extract" else 2)
+
+
+def test_late_refusal_cannot_clear_a_different_unresolved_charge(submission, provider, deliver, owner):
+    _, _, user, upload = submission
+    url = submit(user, upload)
+    assert deliver()
+    entered, release = threading.Event(), threading.Event()
+
+    def respond(body):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+            raise ConnectionResetError
+        expire(owner)
+        assert not deliver(read, managed())
+        return 503, {"error": {"status": "UNAVAILABLE"}}
+
+    def read(tender, run, ask):
+        with ThreadPoolExecutor(1) as pool:
+            first = pool.submit(model, ask)
+            try:
+                assert entered.wait(5)
+                with pytest.raises(worker.reading.Refused):
+                    ask("price", "generate", GENERATE.split("/")[-1], ASK[GENERATE])
+                assert status(user, url)["reason"] == "reconciliation"
+            finally:
+                release.set()
+            first.result()
+
+    provider.model = respond
+    assert deliver(read, managed()) and not deliver(read, managed())
+    assert status(user, url)["reason"] == "reconciliation"
+    key, bill, code, usd = owner.execute(
+        "SELECT request_key,receipt,status,usd FROM provider_steps WHERE step = 'extract'").fetchone()
+    assert bill and code == 502 and usd is None
+    owner.execute("SELECT reconcile_step(%s,%s,0.001,%s)", (key, bill, b"recovered"))
+    assert status(user, url)["reason"] == "provider_refused"
+    assert not deliver(read, managed()) and len(provider.asked) == 2

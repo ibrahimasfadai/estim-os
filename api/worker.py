@@ -88,17 +88,22 @@ class Attempt:
                 raise reading.Refused(409, "changed input")
 
     def read(self, read_part: ReadPart, root: Path, reader: Reader, gateway: Gateway):
+        # Only duplicate deliveries of the same step wait for each other. Each
+        # waiter rechecks the lease and payload before it can read the stored answer.
+        locks: dict[str, threading.Lock] = {}
+
         def ask(step: str, route: str, model: str, body: dict) -> bytes:
             raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
             fingerprint = hashlib.sha256(json.dumps([route, model]).encode() + raw).digest()
             call = PaidCall(self, step, fingerprint)
-            if prior := call.lookup(False):
-                return prior[1]
-            headers = {"x-run": str(self.run), "x-step": str(call.key), "x-experiment": EXPERIMENT}
-            status, _, answer = gateway.ask(route, model, raw, headers, scope=call)
-            if status != 200 or not call.settled:
-                raise reading.Refused(409, "model step stopped")
-            return answer
+            with locks.setdefault(step, threading.Lock()):
+                if prior := call.lookup(False):
+                    return prior[1]
+                headers = {"x-run": str(self.run), "x-step": str(call.key), "x-experiment": EXPERIMENT}
+                status, _, answer = gateway.ask(route, model, raw, headers, scope=call)
+                if status != 200 or not call.settled:
+                    raise reading.Refused(409, "model step stopped")
+                return answer
 
         with tempfile.TemporaryDirectory(dir=root, prefix=f"{self.ticket}-") as scratch:
             tender = Path(scratch).resolve() / "tender"
@@ -133,9 +138,10 @@ class PaidCall:
         if not self.lookup(True):
             raise reading.Refused(409, "dispatch refused")
 
-    def receive(self, receipt: str, usd: float, answer: bytes):
-        row = self.attempt.db.execute("SELECT receive_step(%s,%s,%s,%s,%s,%s,%s)",
-                                      (*self.attempt.key, self.key, receipt, str(usd), answer)).fetchone()
+    def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None):
+        cost = None if usd is None else str(usd)
+        row = self.attempt.db.execute("SELECT receive_step(%s,%s,%s,%s,%s,%s,%s,%s)",
+                                      (*self.attempt.key, self.key, receipt, status, cost, answer)).fetchone()
         self.settled = bool(row and row[0])
 
 

@@ -99,11 +99,14 @@ Only the current attempt can commit `reading_results`. The real reader, protecte
 screen still need integration. The managed HTTP gateway stays closed to unscoped calls and file hashes.
 
 A step name identifies one logical request within a run. Reuse it across attempts with the same model, route
-and body to recover the stored answer. The gateway checks budgets and commits the dispatch before sending.
-An unanswered dispatch stops automatic redelivery. The migration owner can call
-`reconcile_step(request_key, receipt, usd, answer)` with a recovered bill and answer. This requeues the same job
-without clearing the original dispatch. Cancellation and revocation prevent resumption. A late reply can
-record its bill without releasing its contents to a cancelled reader.
+and body to recover the stored answer. Distinct steps can overlap. Concurrent callers for the same step
+wait for the first reply. The gateway checks budgets and commits the dispatch before sending.
+
+A settled refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
+actual cost, including zero. Unknown usage leaves the cost empty. An unresolved dispatch stops automatic
+redelivery until the migration owner supplies the recovered bill and answer through
+`reconcile_step(request_key, receipt, usd, answer)`. The job resumes only when every dispatch has a usable
+answer. Cancellation and revocation prevent resumption. Late replies can record bills without releasing content.
 
 ### Local proof
 

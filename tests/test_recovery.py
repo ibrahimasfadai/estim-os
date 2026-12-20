@@ -76,25 +76,6 @@ def pilot(tmp_path, google):
     return root, plan, credentials
 
 
-def test_import_without_quality_or_sources_is_inspectable(imported, owner, site, tmp_path):
-    slug, credentials = imported
-    assert not site[1].runs.exists()
-    code, client = sign_in(site[0], credentials)
-    assert code == 200 and status(client, "/api/projects")[0]["hours"] == 6
-    url = "/api/projects/" + slug
-    data = status(client, url)
-    assert data["meta"]["id"] == slug and "qualityReview" not in data
-    assert status(client, url + "/state")["state"]["overrides"]["1.1"] == {"q": 4}
-    page = (tmp_path / "pilot/runs/demo/first/b/pages/D1-1.webp").read_bytes()
-    assert client("GET", f"/b/{slug}/pages/D1-1.webp")[2] == page
-    assert client("GET", url + "/runs/first/review")[0] != 200
-    assert client("POST", url + "/runs/first/review/approve", {"revision": "old"})[0] != 200
-    assert owner.execute("SELECT run_id,value FROM changes ORDER BY seq").fetchall() == [
-        ("first", {"q": 4}), ("second", {"q": 10})]
-    assert owner.execute("SELECT slug FROM legacy_removals").fetchall() == [("gone",)]
-    assert not owner.execute("SELECT FROM review_events").fetchall()
-
-
 def fresh(cluster):
     dbname = "restore_" + uuid4().hex
     with psycopg.connect(cluster, user="postgres", autocommit=True) as db:
@@ -126,57 +107,44 @@ def test_failed_import_leaves_no_tenders(pilot, owner, tmp_path, problem):
         plan["tenders"] = {}
     if problem == "document":
         next((root / "projects/demo/versions").rglob("plan.pdf")).write_bytes(b"bad")
-        plan["inventory"] = migration.inventory(root)
     if problem == "link":
         (root / "runs/demo/first/alias").symlink_to(root / "state/estim.db")
     if problem == "total":
         report = root / "runs/demo/second/report.json"
         put(report, store.load(report) | {"hours": 91})
-        plan["inventory"] = migration.inventory(root)
     if problem == "call":
         put(root / "runs/demo/second/calls/1.json", {"answer": "different"})
-        plan["inventory"] = migration.inventory(root)
     if problem == "evidence":
         (root / "runs/demo/first/b/pages/D1-1.webp").write_bytes(b"corrupt")
-        plan["inventory"] = migration.inventory(root)
     if problem == "changed":
         put(root / "runs/demo/second/b/lines/D1.json", ["changed"])
+    if problem not in ("changed", "link"):
+        plan["inventory"] = migration.inventory(root)
     with pytest.raises(backup.Refused):
         migration.migrate(owner, root, plan, tmp_path / "out")
     assert not owner.execute("SELECT FROM people").fetchall() and not (tmp_path / "out").exists()
 
 
-def test_restore_legacy_and_rollback_after_deletion(pilot, owner, cluster, roles, tmp_path):
+@pytest.mark.parametrize("run", ["first", "second"])
+@pytest.mark.parametrize("post", [None, {"nr": "2.2"}, {"name": "different post"}])
+def test_check_lines_and_override_target_on_every_run(pilot, owner, tmp_path, run, post):
     root, plan, _ = pilot
-    slug = plan["tenders"]["demo"]["id"]
-    data, archive = tmp_path / "out", tmp_path / "before"
-    assert migration.migrate(owner, root, plan, data) == dict(projects=1, runs=2, edits=2, removed=1)
-    result = recovery.capture(owner, data, archive)
-    assert result["versions"] == 2
-    with fresh(cluster) as db:
-        recovery.restore(owner, db, archive, result["digest"], tmp_path / "check")
-        assert backup.files(tmp_path / "check") == backup.files(data)
-        assert db.execute("SELECT run_id FROM tenders").fetchone() == ("first",)
-        assert db.execute("SELECT max(seq) FROM changes").fetchone() == (2,)
-        assert db.execute("SELECT nextval('changes_seq_seq')").fetchone() == (3,)
-        assert db.execute("SELECT inventory->'runs'->'first'->'edited' FROM legacy_imports").fetchone() == (8,)
-    with fresh(cluster) as db, owner.transaction(force_rollback=True):
-        owner.execute("UPDATE tenders SET run_id='second'")
-        with pytest.raises(backup.Refused, match="newer edits"):
-            recovery.restore(owner, db, archive, result["digest"], tmp_path / "stale")
-    owner.execute("INSERT INTO recovery_exclusions(firm,tender) SELECT firm,id FROM tenders")
-    with fresh(cluster) as db:
-        report = recovery.restore(owner, db, archive, result["digest"], tmp_path / "rollback")
-        assert report["excluded"] == 1 and not backup.files(tmp_path / "rollback")
-        assert not db.execute("SELECT FROM changes").fetchall()
-        assert db.execute("SELECT tender::text FROM recovery_exclusions").fetchone() == (slug,)
-    assert migration.inventory(root) == plan["inventory"]
+    folder = root / "runs/demo" / run
+    if post:
+        bundle = store.load(folder / "bundle.json")
+        bundle["posts"][0].update(post)
+        put(folder / "bundle.json", bundle)
+    else:
+        put(folder / "b/lines/D1.json", [])
+    plan["inventory"] = migration.inventory(root)
+    with pytest.raises(backup.Refused, match="override" if post else "lines"):
+        migration.migrate(owner, root, plan, tmp_path / "out")
 
 
 @pytest.fixture
 def imported(pilot, owner, tmp_path):
     root, plan, credentials = pilot
-    migration.migrate(owner, root, plan, tmp_path / "imported")
+    assert migration.migrate(owner, root, plan, tmp_path / "imported") == dict(projects=1, runs=2, edits=2, removed=1)
     return plan["tenders"]["demo"]["id"], credentials
 
 
@@ -436,45 +404,36 @@ def test_nested_zip_requires_original_and_every_expansion(pilot, owner, tmp_path
     original = tender / "rfq/archive.zip"
     with zipfile.ZipFile(original, "w") as outer:
         outer.write(tmp_path / "inner.zip", "parts/inner.zip")
+    put(tender / "z.zip/other.txt", b"")
     found = []
     intake._collect(tender, run, found)
-    (name, _, _), (empty, _, _) = found
+    assert len(found) == 3
+    name, member, _ = found[0]
     docs = store.load(run / "intake.json")["files"]
-    docs[0]["name"] = name
-    docs.append(dict(id="D2", name=empty, kind="unread", bytes=0, sha256=hashlib.sha256(b"").hexdigest(), pages=[]))
+    docs[0].update(name=name, path=str(member))
+    for i, (file, path, _) in enumerate(found[1:], 2):
+        docs.append(dict(id=f"D{i}", name=file, kind="unread", bytes=0, sha256=backup.checksum(path), pages=[]))
     put(run / "intake.json", dict(files=docs))
     saved = original.read_bytes()
-    put(tender / "other.txt", b"unrelated file")
+    versions = tender.parent / "versions"
+    put(versions / docs[0]["sha256"] / name, member.read_bytes())
     original.unlink()
-    for changed in (False, True):
-        if changed:
-            with zipfile.ZipFile(original, "w") as outer:
-                outer.writestr("parts/inner.zip", b"changed")
+
+    def refused():
         plan["inventory"] = migration.inventory(root)
         with pytest.raises(backup.Refused, match="archive"):
             migration.migrate(owner, root, plan, tmp_path / "out")
-    put(original, saved)
+
+    refused()
+    with zipfile.ZipFile(original, "w") as outer:
+        outer.writestr("parts/inner.zip", b"changed")
+    refused()
+    put(versions / hashlib.sha256(saved).hexdigest() / "rfq/archive.zip", saved)
+    copy = member.rename(tmp_path / "member")
+    refused()
+    copy.rename(member)
     plan["inventory"] = migration.inventory(root)
     assert migration.migrate(owner, root, plan, tmp_path / "out")["runs"] == 2
-
-
-@pytest.mark.parametrize("run", ["first", "second"])
-def test_check_lines_and_override_target_on_every_run(pilot, owner, tmp_path, run):
-    root, plan, _ = pilot
-    folder = root / "runs/demo" / run
-    lines = folder / "b/lines/D1.json"
-    put(lines, [])
-    plan["inventory"] = migration.inventory(root)
-    with pytest.raises(backup.Refused, match="lines"):
-        migration.migrate(owner, root, plan, tmp_path / "out")
-    put(lines, [[]])
-    bundle = store.load(folder / "bundle.json")
-    for nr in ("2.2", "1.1"):
-        bundle["posts"][0].update(nr=nr, name="different post")
-        put(folder / "bundle.json", bundle)
-        plan["inventory"] = migration.inventory(root)
-        with pytest.raises(backup.Refused, match="override"):
-            migration.migrate(owner, root, plan, tmp_path / "out")
 
 
 def test_imported_history_on_cold_instances_and_after_restore(imported, site, owner, roles, cluster, tmp_path, google):
@@ -497,8 +456,15 @@ def test_imported_history_on_cold_instances_and_after_restore(imported, site, ow
         access.db.execute("SELECT inventory FROM legacy_imports")
     with replica(cluster, tmp_path / "cold") as port:
         code, user = sign_in(port, credentials)
-        assert code == 200 and status(user, "/api/projects")[0]["id"] == slug
-        assert status(user, url)["meta"]["id"] == slug
+        assert code == 200
+        [project] = status(user, "/api/projects")
+        assert project["id"] == slug and project["hours"] == 6
+        data = status(user, url)
+        assert data["meta"]["id"] == slug and "qualityReview" not in data
+        assert user("GET", url + "/runs/first/review")[0] != 200
+        assert user("POST", url + "/runs/first/review/approve", {"revision": "old"})[0] != 200
+        assert not owner.execute("SELECT FROM review_events").fetchall()
+        assert status(user, url + "/state")["state"]["overrides"]["1.1"] == {"q": 4}
         assert status(user, url + "/labels") == {}
         assert not status(user, url + "/runs/first")["running"]
         assert user("GET", url + "/runs/second")[0] == 404
@@ -511,16 +477,32 @@ def test_imported_history_on_cold_instances_and_after_restore(imported, site, ow
     assert not (tmp_path / "cold/runs").exists()
     archive, out = tmp_path / "archive", tmp_path / "recovered"
     result = recovery.capture(owner, tmp_path / "imported", archive)
+    assert result["versions"] == 2
     owner.execute("DELETE FROM assignments WHERE person=%s", (viewer,))
     assert colleague("GET", route)[0] in (401, 403)
     with fresh(cluster) as db:
         recovery.restore(owner, db, archive, result["digest"], out)
         assert not db.execute("SELECT FROM assignments WHERE person=%s", (viewer,)).fetchall()
+        assert db.execute("SELECT run_id,value FROM changes ORDER BY seq").fetchall() == [
+            ("first", {"q": 4}), ("second", {"q": 10}), ("first", {"q": 7})]
+        assert db.execute("SELECT nextval('changes_seq_seq')").fetchone() == (4,)
+        assert db.execute("SELECT slug FROM legacy_removals").fetchall() == [("gone",)]
+        assert db.execute("SELECT inventory->'runs'->'first'->'edited' FROM legacy_imports").fetchone() == (8,)
         with replica(cluster + " dbname=" + db.info.dbname, tmp_path / "fresh") as port:
             code, user = sign_in(port, credentials)
             assert code == 200 and user("GET", route)[2] == page
             assert status(user, url + "/state")["state"]["overrides"]["1.1"] == {"q": 7}
             assert status(user, "/api/projects")[0]["changes"] == 2
+    with fresh(cluster) as db, owner.transaction(force_rollback=True):
+        owner.execute("UPDATE tenders SET run_id='second'")
+        with pytest.raises(backup.Refused, match="newer edits"):
+            recovery.restore(owner, db, archive, result["digest"], tmp_path / "stale")
+    owner.execute("INSERT INTO recovery_exclusions(firm,tender) SELECT firm,id FROM tenders")
+    with fresh(cluster) as db:
+        report = recovery.restore(owner, db, archive, result["digest"], tmp_path / "rollback")
+        assert report["excluded"] == 1 and not backup.files(tmp_path / "rollback")
+        assert not db.execute("SELECT FROM changes").fetchall()
+        assert db.execute("SELECT tender::text FROM recovery_exclusions").fetchone() == (slug,)
 
 
 @pytest.mark.parametrize("damage", [
@@ -539,47 +521,3 @@ def test_import_never_uses_disk_to_mask_damaged_database_assets(imported, site, 
     assert client("GET", "/api/projects/" + slug)[0] == 503
     with pytest.raises(backup.Refused, match="asset"):
         recovery.capture(owner, tmp_path / "imported", tmp_path / "archive")
-
-
-def test_member_copy_never_substitutes_for_an_archive_or_expansion(tmp_path):
-    project, run = tmp_path / "project", tmp_path / "run"
-    tender = project / "tender"
-    archive = tender / "rfq/original.zip"
-    member = "drawings/plan.pdf"
-    pdf = b"synthetic"
-    put(archive / member, pdf)
-
-    def collect():
-        found = []
-        intake._collect(tender, run, found)
-        (name, path, why), = found
-        assert why is None
-        return path, dict(name=name, path=str(path), sha256=backup.checksum(path), bytes=len(pdf))
-
-    def check(doc):
-        assert migration.originals(run, project, backup.files(project), [doc]) == [[doc["name"], doc["sha256"]]]
-
-    # A real folder with this suffix is an ordinary input.
-    path, ordinary = collect()
-    check(ordinary)
-    path.unlink()
-    path.parent.rmdir()
-    archive.rmdir()
-    with zipfile.ZipFile(archive, "w") as z:
-        z.writestr(member, pdf)
-    path, expanded = collect()
-    check(expanded)
-    source, sha = archive.read_bytes(), backup.checksum(archive)
-    put(project / "versions" / expanded["sha256"] / expanded["name"], pdf)
-    archive.unlink()
-    with pytest.raises(backup.Refused, match="archive"):
-        check(expanded)
-    with zipfile.ZipFile(archive, "w") as z:
-        z.writestr(member, b"changed")
-    with pytest.raises(backup.Refused, match="archive"):
-        check(expanded)
-    put(project / "versions" / sha / "rfq/original.zip", source)
-    check(expanded)
-    path.unlink()
-    with pytest.raises(backup.Refused, match="archive"):
-        check(expanded)

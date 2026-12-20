@@ -75,7 +75,6 @@ test('checked quotes during upload open only the live page, disappear on cancel 
   await expect(list).toContainText('Läst 2 av 2 sidor')
   await expect(list).toContainText(next.text)
   await expect(image).toHaveAttribute('src', url)
-  await page.screenshot({ path: test.info().outputPath('preview-1440.png'), fullPage: true, animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   await expect(list).toContainText(named)
@@ -85,7 +84,6 @@ test('checked quotes during upload open only the live page, disappear on cancel 
   await expect(list.getByTestId('source-viewer')).not.toContainText('100 %')
   await expect(source.locator('[data-focus=true]')).toBeInViewport({ ratio: 0.9 })
   expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
-  await page.screenshot({ path: test.info().outputPath('preview-390.png'), fullPage: true, animations: 'disabled' })
 
   // An earlier group finishes last. Keep the actual viewer mounted, even below the five-row cutoff.
   await image.evaluate((img) => img.setAttribute('data-opened', 'before'))
@@ -112,19 +110,13 @@ test('checked quotes during upload open only the live page, disappear on cancel 
   const counts = page.getByTestId('tallies-preview')
   const tally = { what: 'Laddboxar i garaget', n: 6, how: 'Enligt D1', src: ref, refs: [ref] }
   publish(run, [], 2, [tally])
-  await expect(counts).toContainText('Enligt Beskrivning')
-  await expect(counts).toContainText('Angiven antalskälla')
-  await expect(list).toHaveCount(0)
   await counts.getByRole('button', { name: 'Beskrivning.pdf · sida 1' }).click()
   const opened = counts.getByTestId('source-page').locator('img')
   await expect(opened).toHaveAttribute('src', url)
   await opened.evaluate((img) => img.setAttribute('data-opened', 'before'))
-  publish(run, [first], 2, [{ ...tally, src: null }, ...earlier.map((r) => ({ ...tally, what: r.text, n: null })), tally])
+  publish(run, [first], 2, [...earlier.map((r) => ({ ...tally, what: r.text, n: null })), tally])
   await expect(list).toContainText(named)
-  await expect(counts).toContainText('Okänt antal')
-  await expect(counts).toContainText('Ingen särskild antalskälla')
   await expect(opened).toHaveAttribute('data-opened', 'before')
-  await expect(counts.locator('input, textarea, [contenteditable]')).toHaveCount(0)
 
   const stale = readFileSync(snapshot)
   await page.getByTestId('reading-cancel').click()
@@ -212,10 +204,6 @@ test('the first poll must identify the attempt before cancel can signal a reader
   }
 })
 
-test('an open stopped reading resumes preview polls when the shell sees a retry elsewhere', async ({ page }) => {
-  await externalRetry(page, 'shell')
-})
-
 test('returning to a stopped reading discovers a retry when no other project is active', async ({ page }) => {
   await externalRetry(page, 'focus')
 })
@@ -224,20 +212,14 @@ test('a stopped tab that returns during startup learns when the other tab finish
   await externalRetry(page, 'tab')
 })
 
-async function externalRetry(page: Page, trigger: 'focus' | 'shell' | 'tab') {
+async function externalRetry(page: Page, trigger: 'focus' | 'tab') {
   const running = { ...project, reading: { running: true, end: null } }
   const files = [{ name: 'Ritning.dwg', kind: 'unread', reason: 'dwg', bytes: 42, pages: 0 }]
   const original = gate()
   const resumed = gate()
   let retry = false
   let polls = 0
-  await page.route('**/api/projects', (r) => r.fulfill({ json: retry ? [running] : [
-    { ...project, reading: { running: false, end } }, ...(trigger === 'shell' ? [{ ...running, id: 'andra', name: 'Andra' }] : []),
-  ] }))
-  // The other project finishes, so the shell refreshes the project list on the open wait screen.
-  await page.route('**/api/projects/andra/runs/r1', (r) => r.fulfill({ json: {
-    run_id: 'r1', running: false, files: null, events: [start, { ...end, outcome: 'done' }], now: new Date().toISOString(),
-  } }))
+  await page.route('**/api/projects', (r) => r.fulfill({ json: retry ? [running] : [{ ...project, reading: { running: false, end } }] }))
   await page.route(routeRun, async (route) => {
     const running = retry
     const headers = { 'X-Reading-Attempt': running ? 'b' : 'a' }

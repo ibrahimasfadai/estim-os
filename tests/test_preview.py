@@ -57,18 +57,24 @@ def page(p):
 
 
 @pytest.fixture
-def live(tmp_path):
+def preview_client(tmp_path):
     run = tmp_path / "runs/test/r1"
     source(run)
     srv = started(tmp_path)
     try:
         client, _ = logged_in(srv)
-        with reading(run):
-            publish(run, [ROW], 1, 3)
-            yield client, run
+        yield client, run
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.fixture
+def live(preview_client):
+    client, run = preview_client
+    with reading(run):
+        publish(run, [ROW], 1, 3)
+        yield client, run
 
 
 def test_only_cited_rows_and_their_checked_occurrences_reach_the_snapshot(live):
@@ -96,6 +102,8 @@ def test_tallies_keep_checked_occurrences_once_without_changing_the_reader_input
     tallies = [TALLY | {"refs": [wrong, REF, first, first], "posts": ["private"], "why": "private"},
                TALLY | {"src": wrong, "n": None, "refs": [OTHER, OTHER], "how": "Antal saknas"},
                TALLY | {"n": 0}, TALLY | {"src": None, "guide": OTHER},
+               TALLY | {"guide": REF}, TALLY | {"guide": REF, "src": None, "refs": [REF | {"q": "laddboxar"}]},
+               TALLY | {"guide": REF, "src": None, "refs": [REF, first]},
                TALLY | {"src": wrong, "refs": [None, OTHER | {"line": 2}], "guide": REF},
                TALLY | {"what": " "}, TALLY | {"how": None}, TALLY | {"n": True}, TALLY | {"n": -1},
                TALLY | {"n": float("inf")}, {k: v for k, v in TALLY.items() if k != "n"}]
@@ -104,13 +112,15 @@ def test_tallies_keep_checked_occurrences_once_without_changing_the_reader_input
     assert json.dumps(tallies) == before
     snapshot = json.loads(client("GET", STATUS)[2])["preview"]
     assert not snapshot["rows"] and "private" not in json.dumps(snapshot)
-    six, unknown, zero = snapshot["tallies"]
+    six, unknown, zero, guided = snapshot["tallies"]
     ref = REF | {"name": "El/Beskrivning.pdf", "ar": 1.5, "ocr": True, "boxes": [[1, 20, 3, 4]]}
     assert six == {"what": "Laddboxar", "n": 6, "how": TALLY["how"], "countSource": True,
                    "refs": [ref, ref | first | {"boxes": [[1, 2, 3, 4]]}]}
     assert unknown == {"what": "Laddboxar", "n": None, "how": "Antal saknas", "countSource": False, "refs": [
         OTHER | {"name": "Bilaga.pdf", "ar": 0.7, "ocr": False, "boxes": [[5, 6, 7, 8], [5, 9, 7, 8]]}]}
     assert zero == six | {"n": 0, "refs": [ref]}
+    assert not guided["countSource"] and [r["line"] for r in guided["refs"]] == [1]
+    assert client("GET", page(snapshot).replace("D1&p=2", "D2&p=1"))[2] == b"also cited"
 
 
 def test_failed_count_evidence_cannot_be_replaced_by_a_scope_quote(live):
@@ -129,55 +139,17 @@ def test_failed_count_evidence_cannot_be_replaced_by_a_scope_quote(live):
     assert client("GET", page(snapshot).replace("D1&p=2", "D2&p=1"))[0] == 404
 
 
-def test_guide_repeated_as_a_source_is_still_only_a_guide(live):
-    client, run = live
-    same = TALLY | {"guide": REF}
-    another = REF | {"line": 1, "endLine": 1}
-    publish(run, [], 2, 3, [same, same | {"src": None, "refs": [REF]},
-                            same | {"src": None, "refs": [REF | {"q": "laddboxar"}]},
-                            same | {"src": None, "refs": [REF, another]}])
-    [shown] = json.loads(client("GET", STATUS)[2])["preview"]["tallies"]
-    assert not shown["countSource"] and [r["line"] for r in shown["refs"]] == [1]
-
-
-def test_only_current_tally_sources_extend_the_pages_of_a_legacy_preview(live, monkeypatch):
-    client, run = live
-    path = run / "preview.json"
-    legacy = load(path)
-    legacy.pop("tallies", None)
-    save(path, legacy)
-    url = page(legacy).replace("D1&p=2", "D2&p=1")
-    assert json.loads(client("GET", STATUS)[2])["preview"] == legacy
-    assert client("GET", page(legacy))[0] == 200 and client("GET", url)[0] == 404
-    publish(run, [ROW], 2, 3, [TALLY | {"src": None, "guide": OTHER}])
-    assert client("GET", url)[0] == 404
-    publish(run, [ROW], 3, 3, [TALLY | {"src": None, "refs": [OTHER]}])
-    snapshot = json.loads(client("GET", URL + "?preview=" + legacy["version"])[2])["preview"]
-    assert snapshot["rows"] == legacy["rows"] and snapshot["tallies"][0]["n"] == 6
-    assert client("GET", url)[2] == b"also cited"
-    assert client("GET", url.replace(legacy["attempt"], "old"))[0] == 404
-    assert client("GET", page(legacy)[:-1] + "1")[0] == 404
-    monkeypatch.setattr(os, "kill", lambda *_: None)
-    assert client("POST", URL + "/cancel", headers={"X-Reading-Attempt": legacy["attempt"]})[0] == 202
-    publish(run, [], 3, 3, [TALLY | {"src": OTHER}])
-    assert not path.exists()
-    save(path, snapshot)
-    assert "preview" not in json.loads(client("GET", STATUS)[2]) and client("GET", url)[0] == 404
-
-
-def test_preview_boxes_match_final_checked_numbers_and_multiline_occurrences(tmp_path):
-    run = tmp_path / "runs/test/r1"
-    source(run)
+def test_boxes_select_whole_numbers_and_the_cited_multiline_occurrence(live):
+    _, run = live
+    clear(run)
     pages = [[[0, 0, 100, 2, "16 uttag här, 6 uttag där"]],
              [[0, 0, 100, 2, "EE: 6 uttag, 6"], [0, 4, 100, 2, "uttag."]]]
     save(run / "b/lines/D1.json", pages)
     save(run / "b/lines/D2.json", [[[0, 0, 100, 2, "D1a, AD1 och dörr D2."]]])
     refs = [REF | {"p": p, "q": "6 uttag", "line": 1, "endLine": p} for p in (1, 2)]
-    with reading(run):
-        publish(run, [{"text": "Montera uttag enligt D1", "refs": refs}], 2, 3)
-        snapshot = load(run / "preview.json")
-    assert snapshot["docs"] == [{"id": "D1", "name": "Beskrivning", "printed": False},
-                                {"id": "D2", "name": "Bilaga", "printed": True}]
+    publish(run, [ROW | {"refs": refs}], 2, 3)
+    snapshot = load(run / "preview.json")
+    assert [doc["printed"] for doc in snapshot["docs"]] == [False, True]
     boxes = [r["boxes"] for r in snapshot["rows"][0]["refs"]]
     assert boxes == [resolve_quote(pages, p, "6 uttag", 1, p) for p in (1, 2)]
     assert boxes[0][0][0] > 45 and len(boxes[1]) == 2
@@ -242,23 +214,11 @@ def test_mask_ending_a_quote_selects_the_right_amount_without_disclosing_it_over
     assert json.loads(body)["preview"]["tallies"] == [
         {"what": "Tillägg [belopp maskerat] kr", "how": "Avdrag [belopp maskerat] kr", "n": 6,
          "countSource": True, "refs": [quote]}]
-
-
-def test_masked_quotes_follow_the_current_sheet_when_the_preview_is_cleared(tmp_path):
-    run = tmp_path / "runs/test/r1"
-    source(run)
-    masked = REF | {"line": 1, "endLine": 1, "q": "Tillägg [belopp maskerat] kr"}
-    with reading(run):
-        for top, price in [(12, 17295), (32, 49012)]:
-            clear(run)
-            box = [5, top, 80, 4]
-            save(run / "b/lines/D1.json", [[], [[*box, f"Tillägg {price} kr"]]])
-            publish(run, [{"text": "Tillägg", "refs": [masked]}], 1, 3)
-            snapshot = load(run / "preview.json")
-            [row] = snapshot["rows"]
-            [ref] = row["refs"]
-            assert ref["boxes"] == [box] and ref["q"] == masked["q"]
-            assert str(price) not in json.dumps(row)
+    clear(run)
+    save(run / "b/lines/D1.json", [[], [[0, 32, 80, 4, "fast tillägg 49012 kr"]]])
+    publish(run, [row], 1, 3)
+    [updated] = json.loads(client("GET", STATUS)[2])["preview"]["rows"][0]["refs"]
+    assert updated["boxes"][0][1] == 32 and updated["q"] == masked["q"]
 
 
 def test_retry_before_first_lock_is_conditional_on_the_reader_still_not_having_started(tmp_path, monkeypatch):
@@ -412,63 +372,51 @@ def test_accepted_cancel_revokes_even_a_replacement_in_flight(live, monkeypatch)
 
 
 @pytest.mark.parametrize("metadata", [{"integrated": {"experiment": "test"}}, {}, None])
-def test_cancel_before_first_group_does_not_revoke_a_retry(tmp_path, monkeypatch, metadata):
-    run = tmp_path / "runs/test/r1"
-    source(run)
+def test_cancel_before_first_group_does_not_revoke_a_retry(preview_client, monkeypatch, metadata):
+    client, run = preview_client
     if metadata is not None:
         save(run / "run.json", {"settings": metadata})
-    srv = started(tmp_path)
-    try:
-        client, _ = logged_in(srv)
-        monkeypatch.setattr(os, "kill", lambda *_: None)
-        with pytest.raises(InterruptedError), reading(run):
-            old = client("GET", URL)[1]["X-Reading-Attempt"]
-            assert client("POST", URL + "/cancel", headers={"X-Reading-Attempt": old})[0] == 202
-            publish(run, [ROW], 1, 3)
-            assert not (run / "preview.json").exists()
-            raise InterruptedError
-        with reading(run):
-            clear(run)
-            publish(run, [ROW], 1, 3)
-            assert json.loads(client("GET", STATUS)[2])["preview"]["attempt"] != old
-            assert not list(run.glob(".preview-cancelled-*"))
-    finally:
-        srv.shutdown()
-        srv.server_close()
+    monkeypatch.setattr(os, "kill", lambda *_: None)
+    with pytest.raises(InterruptedError), reading(run):
+        old = client("GET", URL)[1]["X-Reading-Attempt"]
+        assert client("POST", URL + "/cancel", headers={"X-Reading-Attempt": old})[0] == 202
+        publish(run, [ROW], 1, 3)
+        assert not (run / "preview.json").exists()
+        raise InterruptedError
+    with reading(run):
+        clear(run)
+        publish(run, [ROW], 1, 3)
+        assert json.loads(client("GET", STATUS)[2])["preview"]["attempt"] != old
+        assert not list(run.glob(".preview-cancelled-*"))
 
 
-def test_removing_a_dead_reader_does_not_make_its_pid_look_live(tmp_path, monkeypatch):
-    run = tmp_path / "runs/test/r1"
-    source(run)
+def test_removing_a_dead_reader_does_not_make_its_pid_look_live(preview_client, tmp_path, monkeypatch):
+    client, run = preview_client
     save(tmp_path / "projects/test/upload.json", {"name": "Test"})
     save(run / "lock", str(os.getpid()))
     event(run, "run", "start")
     publish(run, [ROW], 1, 3)
-    old = load(run / "preview.json")
-    srv = started(tmp_path)
-    try:
-        client, _ = logged_in(srv)
-        rename = Path.rename
-        observed = []
+    url = page(load(run / "preview.json"))
+    rename = Path.rename
+    observed = []
 
-        def watch(self, target):
-            if self == run.parent:
-                status = json.loads(client("GET", STATUS)[2])
-                observed.append((status["running"], "preview" in status, client("GET", page(old))[0]))
-            return rename(self, target)
+    def watch(self, target):
+        if self == run.parent:
+            status = json.loads(client("GET", STATUS)[2])
+            observed.append((status["running"], "preview" in status, client("GET", url)[0]))
+        return rename(self, target)
 
-        monkeypatch.setattr(Path, "rename", watch)
-        assert client("DELETE", "/api/projects/test")[0] == 204
-        assert observed == [(False, False, 404)]
-    finally:
-        srv.shutdown()
-        srv.server_close()
+    monkeypatch.setattr(Path, "rename", watch)
+    assert client("DELETE", "/api/projects/test")[0] == 204
+    assert observed == [(False, False, 404)]
 
 
 def test_preview_is_opt_in_read_only_and_only_cited_pages_are_served(live):
     client, run = live
     anon = Client(client.port)
     snapshot = load(run / "preview.json")
+    del snapshot["tallies"]
+    save(run / "preview.json", snapshot)
     url = page(snapshot)
     for path in (STATUS, url):
         assert anon("GET", path)[0] == 401
@@ -561,34 +509,27 @@ def test_a_stale_snapshot_and_its_sources_are_absent_even_while_the_process_hold
     assert client("GET", page(old))[0] == 404
 
 
-def test_a_retry_with_the_same_run_id_rejects_the_previous_attempt_and_its_page_url(tmp_path, monkeypatch):
-    run = tmp_path / "runs/test/r1"
-    source(run)
-    srv = started(tmp_path)
-    try:
-        client, _ = logged_in(srv)
-        monkeypatch.setattr(os, "kill", lambda *_: pytest.fail("stale cancel signalled the retry"))
-        with pytest.raises(InterruptedError), reading(run):
-            publish(run, [ROW], 1, 3)
-            previous = load(run / "preview.json")
-            raise InterruptedError
+def test_a_retry_with_the_same_run_id_rejects_the_previous_attempt_and_its_page_url(preview_client, monkeypatch):
+    client, run = preview_client
+    monkeypatch.setattr(os, "kill", lambda *_: pytest.fail("stale cancel signalled the retry"))
+    with pytest.raises(InterruptedError), reading(run):
+        publish(run, [ROW], 1, 3)
+        previous = load(run / "preview.json")
+        raise InterruptedError
+    assert not (run / "preview.json").exists()
+    save(run / "preview.json", previous)  # Simulate a hard kill before cleanup.
+    header = {"X-Reading-Attempt": previous["attempt"]}
+    assert "preview" not in json.loads(client("GET", STATUS)[2])
+    assert client("POST", URL + "/retry", headers=header)[0] == 409
+    with reading(run):
         assert not (run / "preview.json").exists()
-        save(run / "preview.json", previous)  # Simulate a hard kill before cleanup.
-        header = {"X-Reading-Attempt": previous["attempt"]}
+        assert client("POST", URL + "/cancel", headers=header)[0] == 409
         assert "preview" not in json.loads(client("GET", STATUS)[2])
-        assert client("POST", URL + "/retry", headers=header)[0] == 409
-        with reading(run):
-            assert not (run / "preview.json").exists()
-            assert client("POST", URL + "/cancel", headers=header)[0] == 409
-            assert "preview" not in json.loads(client("GET", STATUS)[2])
-            publish(run, [ROW], 1, 3)
-            now = json.loads(client("GET", STATUS)[2])["preview"]
-            assert now["attempt"] != previous["attempt"]
-            assert client("GET", page(previous))[0] == 404
-            assert client("GET", page(now))[2] == b"cited"
-    finally:
-        srv.shutdown()
-        srv.server_close()
+        publish(run, [ROW], 1, 3)
+        now = json.loads(client("GET", STATUS)[2])["preview"]
+        assert now["attempt"] != previous["attempt"]
+        assert client("GET", page(previous))[0] == 404
+        assert client("GET", page(now))[2] == b"cited"
 
 
 def test_identical_stored_answers_rebuild_byte_for_byte_with_or_without_the_preview(world):
@@ -616,11 +557,6 @@ def test_ordinary_batches_arrive_out_of_order_without_changing_the_calculation(w
     snapshots = []
     ask = reader.Reader.ask
 
-    def batch(parts):
-        answer = test_rerun.batch(parts)
-        answer["krav"] = [dict(row, cat="material") if row["cat"] == "produktdata" else row for row in answer["krav"]]
-        return answer
-
     def wait_for_second(self, nn, step, *args, **kwargs):
         if step == "list-1":
             assert ready.wait(5)
@@ -634,7 +570,7 @@ def test_ordinary_batches_arrive_out_of_order_without_changing_the_calculation(w
         ready.set()
 
     monkeypatch.setattr(reader.Reader, "ask", wait_for_second)
-    monkeypatch.setitem(test_rerun.ANSWERS, "list", (test_rerun.ANSWERS["list"][0], batch))
+    monkeypatch.setitem(test_rerun.KRAV[-1], "cat", "material")
     monkeypatch.setattr(preview, "publish", observe)
     args = [*world["args"], "--run-id", "r1"]
     run = pipeline_run.main(args)
@@ -658,22 +594,19 @@ def test_ordinary_masked_reading_never_exposes_unmasked_source_pages(world, monk
     test_rerun.assert_rebuilt(pipeline_run.main(world["args"]))
 
 
-def test_ordinary_early_drawing_runs_once_and_a_failure_is_reported_at_the_final_check(tmp_path, monkeypatch):
+def test_ordinary_early_drawing_runs_once_and_a_failure_is_reported_at_the_final_check(world, monkeypatch):
+    world["args"].remove("--mask-amounts")
+    monkeypatch.setitem(test_rerun.KRAV[-1], "cat", "material")
     calls = []
 
-    def broken(path, doc, pages, b):
-        calls.append((doc, pages))
+    def broken(*_):
+        calls.append(world["sent"][-1][0])
         raise RuntimeError("drawing failed")
 
     monkeypatch.setattr(intake, "_pdf_pictures", broken)
-    deferred = {}
-    with intake.workers() as pool:
-        [task] = intake._draw_missing(pool, tmp_path, {"D1": (tmp_path / "input.pdf", [1, 2])}, deferred)
-        deferred["D1", 1]()
-        deferred["D1", 2]()
-        with pytest.raises(RuntimeError, match="drawing failed"):
-            task.result()
-    assert calls == [("D1", [1, 2])]
+    with pytest.raises(RuntimeError, match="drawing failed"):
+        pipeline_run.main(world["args"])
+    assert calls == ["list"] and len(world["sent"]) == len(test_rerun.WIRE)
 
 
 @pytest.mark.parametrize(("printed", "quote"), [

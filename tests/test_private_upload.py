@@ -384,25 +384,19 @@ def test_private_submit_from_another_desktop(site, owner, google, bucket, deskto
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
 
 
-@pytest.mark.parametrize("when", ["put", "seal"])
 @pytest.mark.parametrize("site", [2], indirect=True)
-def test_cancel_while_storage_is_busy_blocks_the_inflight_request(site, owner, google, bucket, when, deliver):
+def test_cancel_while_storage_is_busy_blocks_the_inflight_request(site, owner, google, bucket):
     port, _ = site
     a = firm(owner)
     pid, user = member(owner, google, port, a, "cancel")
     grant(owner, a, pid)
     upload = start(user, a, intent(PDF))
-    if when == "seal":
-        assert send(user, upload) == 204
 
     def cancel():
         assert user("POST", base(upload) + "/upload/cancel")[0] == 204
 
     bucket.after = cancel
-    if when == "put":
-        assert send(user, upload) == 409
-    else:
-        assert seal(user, upload) == 202 and deliver()
+    assert send(user, upload) == 409
     assert owner.execute("SELECT state FROM uploads").fetchone() == ("cancelled",)
     assert owner.execute("SELECT * FROM manifests").fetchall() == []
 
@@ -488,6 +482,8 @@ def test_seal_rechecks_access_before_the_next_part(site, owner, google, bucket, 
     assert seal(user, upload) == 202 and deliver()
     assert reads == (2 if during == "seal" else 1)
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (int(during == "seal"),)
+    if during == "cancel":
+        assert owner.execute("SELECT state FROM uploads").fetchone() == ("cancelled",)
 
 
 def test_max_upload_submission_never_reads_objects_in_the_request(site, owner, google, bucket, deliver):

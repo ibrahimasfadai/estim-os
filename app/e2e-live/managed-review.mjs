@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { chromium, expect } from '@playwright/test'
 
-const { baseURL, accounts, slug, note, proof, output } = JSON.parse(readFileSync(0, 'utf8'))
+const { baseURL, accounts, slug, note, output } = JSON.parse(readFileSync(0, 'utf8'))
 const browser = await chromium.launch()
 const issues = []
 async function login(account, viewport, existing) {
@@ -34,9 +34,8 @@ async function open(page) {
   await page.getByRole('link', { name: 'Granska kalkylen' }).click()
   await expect(review(page)).toContainText(note)
 }
-async function inspect(page, name) {
+async function fits(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  if (proof) await page.screenshot({ path: proof + '/' + name + '.png', fullPage: true })
 }
 try {
   for (const [width, height, count] of [[1366, 880, 4], [390, 844, 7]]) {
@@ -64,7 +63,7 @@ try {
     await expect.poll(() => viewer.locator('img').evaluateAll(imgs => imgs.some(i => i.complete && i.naturalWidth))).toBe(true)
     await expect(viewer).toContainText("300 %")
     await expect(viewer.locator('[data-focus="true"]')).toBeInViewport()
-    await inspect(editor, width + '-source')
+    await fits(editor)
     await button(first(editor), /sida 2/).click()
     await button(first(editor), 'Ändra mängd').click()
     const quantity = first(editor).getByLabel('Ny mängd')
@@ -78,7 +77,7 @@ try {
       await signIn(editor, 'editor')
       await expect(quantity).toHaveValue(String(count))
     }
-    await inspect(editor, width + '-edit')
+    await fits(editor)
     await button(first(editor), 'Spara').click()
     const total = (count * 2 + 4) + ' h'
     await expect(editor.getByTestId('review-hours')).toHaveText(total)
@@ -89,12 +88,12 @@ try {
     await fresh.context().setOffline(false)
     await expect(fresh.getByTestId('review-hours')).toHaveText(total)
     await expect(review(fresh)).toContainText('· Ej godkänd')
-    await inspect(fresh, width + '-reconnected')
+    await fits(fresh)
     await working.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(working.getByTestId('review-hours')).toHaveText(total)
     await expect(first(working).getByLabel('Ny mängd')).toHaveValue('13')
     await expect(button(working, 'Spara')).toBeDisabled()
-    await inspect(working, width + '-draft')
+    await fits(working)
     await button(working, 'Använd ny version').click()
     await expect(button(working, 'Spara')).toBeEnabled()
     await button(working, 'Avbryt').click()
@@ -104,7 +103,7 @@ try {
     await expect(owner.getByTestId('review-hours')).toHaveText(total)
     await expect(button(owner, /Exportera/)).toHaveCount(0)
     await expect(review(owner)).toContainText('· Ej godkänd')
-    await inspect(owner, width + '-conflict')
+    await fits(owner)
     await button(owner, /Godkänn version/).click()
     await expect(button(owner, 'Exportera Excel')).toBeVisible()
     await editor.reload()
@@ -112,7 +111,7 @@ try {
     await review(editor).getByRole('link', { name: 'Historik' }).click()
     await expect(review(editor)).toContainText('editor@example.test')
     await expect(review(editor)).toContainText('owner@example.test')
-    await inspect(editor, width + '-audit')
+    await fits(editor)
     const downloaded = editor.waitForEvent('download')
     await button(editor, 'Exportera Excel').click()
     await (await downloaded).saveAs(output + '/' + count + '.xlsx')
@@ -120,7 +119,7 @@ try {
     await expect(review(fresh)).toContainText('· Godkänd')
     await expect(fresh.getByTestId('review-hours')).toHaveText(total)
     await expect(button(fresh, /Ändra mängd|Exportera|Godkänn/)).toHaveCount(0)
-    await inspect(fresh, width + '-viewer')
+    await fits(fresh)
     await button(first(fresh), /sida 2/).click()
     await expect(fresh.getByTestId('source-viewer')).toBeVisible()
     const switched = await login('stranger', size, fresh.context())
@@ -151,12 +150,10 @@ try {
       await button(first(editor), 'Avbryt').click()
       await expect(review(editor)).toContainText('· Ej godkänd')
       await expect(button(editor, /Exportera/)).toHaveCount(0)
-      await inspect(editor, width + '-lost-reply')
+      await fits(editor)
       expect(posts).toBe(1)
-      console.log('lost reply, failed read, retry and dismiss showed 30 h, unapproved, one POST')
     }
     for (const page of [owner, editor, fresh]) await page.context().close()
-    console.log(width, 'reconnect, draft on focus, stale export, approval, Excel, viewer and account switch passed')
   }
   expect(issues).toEqual([])
 } finally {

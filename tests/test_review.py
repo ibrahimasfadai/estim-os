@@ -1,6 +1,7 @@
 """One real managed reading, synthetic material obligations, no remote requests."""
 import io
 import json
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -98,10 +99,8 @@ def test_reopen_and_recalculate_on_an_independent_instance(ready, cluster, tmp_p
     with replica(cluster, tmp_path) as port:
         other = Client(port, user.cookie, headers=user.headers)
         for q in (4, 8, 3):
-            start_time = time.perf_counter()
             code, _, data = action(other, url, "correct", current, nr="1.1", quantity=q)
             updated = json.loads(data)
-            print(f"correct + recalculate {1000 * (time.perf_counter() - start_time):.2f} ms")
             assert code == 200 and updated["hours"] == 2 * q + 4
             assert updated["products"][0]["q"] == q
             assert not updated["approved"] and updated == status(user, url)
@@ -126,22 +125,16 @@ def colleagues(owner, site, google, company, url):
 
 
 def test_review_browser(ready, site, owner, google, tmp_path, desktop_app):
-    import os
-    import subprocess
-    from pathlib import Path
-
     company, user, url = ready
     colleagues(owner, site, google, company, url)
     member(owner, google, site[0], firm(owner), "stranger")
-    output = Path(os.getenv("ESTIM_REVIEW_PROOF") or tmp_path)
-    config = {"baseURL": user.origin, "slug": url.split("/")[3], "note": NOTE,
+    config = {"baseURL": user.origin, "slug": url.split("/")[3], "note": NOTE, "output": str(tmp_path),
               "accounts": {name: google.account(name + "@example.test")["password"]
-                           for name in ("owner", "editor", "viewer", "stranger")},
-              "output": str(output), "proof": os.getenv("ESTIM_REVIEW_PROOF")}
+                           for name in ("owner", "editor", "viewer", "stranger")}}
     subprocess.run(["node", "e2e-live/managed-review.mjs"], cwd=desktop_app, input=json.dumps(config), text=True,
                    check=True, timeout=90)
     for count in (4, 7):
-        book = openpyxl.load_workbook(output / f"{count}.xlsx")
+        book = openpyxl.load_workbook(tmp_path / f"{count}.xlsx")
         assert book["Kalkyl"]["B4"].value == status(user, "/api/projects")[0]["name"]
         assert book["Kalkyl"]["D2"].value == "ST"
         assert book["Kalkyl"]["F4"].value == count * 2 + 4

@@ -568,6 +568,18 @@ def test_duplicate_purchases_cannot_verify_one_another_or_skip_supply_review():
     assert not quantities.supply_reviews(d, {})
 
 
+@pytest.mark.parametrize(("line", "duplicates"), [(3, ["3", "copy"]), (8, [])])
+def test_repeating_the_same_citation_cannot_hide_a_duplicate_purchase(line, duplicates):
+    d = material_delivery()
+    extra = dict(ref(3), line=line, endLine=line)
+    d["products"].append(dict(d["products"][0], id="copy", refs=[ref(3), extra]))
+    result = review_material_delivery(d)
+    assert result["duplicate_purchases"] == quantities.purchase_evidence(d)["duplicate_purchases"] == duplicates
+    assert result["missing_materials"] == ({"1.1": ["K3"]} if duplicates else {})
+    assert any(f["id"] == "duplicate-purchase-3" for f in d["flags"]) == bool(duplicates)
+    assert d["products"][-1]["refs"] == [ref(3), extra]
+
+
 @pytest.mark.parametrize("second_purchase", [False, True])
 def test_installation_only_cannot_document_a_purchase_even_if_another_product_covers_it(second_purchase):
     d = material_delivery()

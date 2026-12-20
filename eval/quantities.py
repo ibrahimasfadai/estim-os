@@ -342,7 +342,7 @@ def supply_reviews(bundle, calculations, *, coverage=None):
 
 
 def _sources(refs):
-    return sorted(tuple(r[k] for k in ("d", "p", "line", "endLine", "q")) for r in refs)
+    return frozenset(tuple(r[k] for k in ("d", "p", "line", "endLine", "q")) for r in refs)
 
 
 def purchase_evidence(bundle, *, coverage=None):
@@ -358,7 +358,7 @@ def purchase_evidence(bundle, *, coverage=None):
             p = posts[item["posts"][0]]
             if (p["lvl"] == "A" and not p.get("option") and not p.get("outside") and "%" not in p["unit"]
                     and p["unit"] == item["unit"] and p["q"] == item["q"]
-                    and set(_sources(item["refs"])).intersection(_sources(p.get("qtyRefs") or p["refs"]))):
+                    and _sources(item["refs"]).intersection(_sources(p.get("qtyRefs") or p["refs"]))):
                 estimate = p.get("estimate")
         return (estimate and estimate["basis"].strip() and estimate["q"] == item["q"]
                 and 0 <= estimate["lo"] <= item["q"] <= estimate["hi"] and estimate["lo"] < estimate["hi"])
@@ -384,7 +384,7 @@ def _material_coverage(bundle, duplicates=()):
     groups = defaultdict(list)
     for product in bundle["products"]:
         identity = (tuple(sorted(product["posts"])), tuple(sorted(product["materialIds"])),
-                    product["name"], product["q"], product["unit"], tuple(_sources(product["refs"])))
+                    product["name"], product["q"], product["unit"], _sources(product["refs"]))
         groups[identity].append(product["id"])
     duplicates = set(duplicates) | {k for keys in groups.values() if len(keys) > 1 for k in keys}
     due = {r["id"]: r for r in bundle["krav"] if r["cat"] == "material"}

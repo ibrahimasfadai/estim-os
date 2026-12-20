@@ -43,10 +43,10 @@ def _included(post: dict) -> bool:
 
 
 def _duplicate_purchases(products: list) -> list:
-    """Keep distinct line IDs, even when every available detail suggests the same purchase."""
+    """Keep all purchase IDs. Count each printed occurrence once per purchase, even if cited repeatedly."""
     groups = defaultdict(list)
     for item in products:
-        sources = frozenset(Counter(map(_source, item["refs"])).items())
+        sources = frozenset(map(_source, item["refs"]))
         groups[tuple(sorted(item["materialIds"])), tuple(sorted(item["posts"])), item["name"],
                item["q"], item["unit"], sources].append(item)
     return [items for items in groups.values() if len(items) > 1]

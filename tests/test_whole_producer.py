@@ -157,8 +157,9 @@ def quality_reply(step, reply, case, cover):
                 product["materialIds"].append("K5")
             elif cover and case != "quality partial":
                 reply["products"].append(dict(product, id="P2", name="Lock", refs=[cover], materialIds=["K5"]))
-            if case == "quality duplicate":
-                reply["products"].append(dict(product, id="P3"))
+            if case in ("quality duplicate", "quality repeated citation"):
+                refs = product["refs"] * (2 if case == "quality repeated citation" else 1)
+                reply["products"].append(dict(product, id="P3", refs=refs))
             if case == "quality unsupported":
                 product["q"] = 500
             if case in ("quality purchase estimate", "quality shared estimate"):
@@ -538,7 +539,7 @@ def test_quality_separate_purchase_quote_does_not_settle_supply_responsibility(f
     assert checks["purchase_evidence"] and not checks["supply_review"] and not checks["availability"]
 
 
-@pytest.mark.parametrize("fast_run", ["quality duplicate"], indirect=True)
+@pytest.mark.parametrize("fast_run", ["quality duplicate", "quality repeated citation"], indirect=True)
 def test_quality_duplicate_products_are_visible_and_cannot_cover_a_material(fast_run):
     out = measure(fast_run)
     assert not out["gaps"] and out["checks"]["producer_replay"] and out["checks"]["purchase_evidence"]

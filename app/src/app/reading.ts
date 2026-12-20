@@ -327,7 +327,7 @@ const filesPages = (files: FileCheck[]) =>
   [plural(files.length, 'fil', 'filer'), pagesOf(files) ? plural(pagesOf(files), 'sida', 'sidor') : ''].filter(Boolean).join(', ')
 const KIND_WORD: Record<FileCheck['kind'], string> = { pdf: 'PDF', docx: 'Word', xlsx: 'Excel', csv: 'CSV', image: 'Bild', duplicate: '', unread: '' }
 /** Why a file is not read and what to do about it, on the wait screen and in the result. */
-const UNREAD: Record<UnreadReason, string> = {
+export const UNREAD: Record<UnreadReason, string> = {
   dwg: 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.',
   type: 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.',
   xls: 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.',

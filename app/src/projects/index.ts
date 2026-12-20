@@ -137,7 +137,8 @@ interface Progress {
   tender: string
   own: boolean
   reason: string | null
-  failure: { step?: string; section?: string; reason?: string } | null
+  steps: number
+  failure: { step?: string; section?: string; reason?: string; file?: string } | null
   total_bytes: number
   verified_bytes: number
   total_files: number

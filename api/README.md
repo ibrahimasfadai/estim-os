@@ -114,9 +114,17 @@ that call. The worker checks the input or derived file against this attempt's in
 position and content to the request fingerprint. There is no shared file lookup.
 
 The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
-file check, checked sources, provisional counts and any failure step or section. A poll with the last version
-gets just the version in place of unchanged evidence. Each checkpoint commits cited page images and their
-references together. A replacement keeps all checked groups, reuses their original page images and
+file check, checked sources, provisional counts and any failure step or section. An `unsupported` intake stop
+identifies unread entries by their relative names and reason codes in `files`, including paths inside archives.
+The submitting owner can upload a corrected copy of the complete tender as a new project. An oversized
+single-page PDF is named in `failure.file`. A missing, changed or corrupt stored original gives
+`failure.reason` of `input-unavailable` and the original's relative name in `failure.file`. Contact support
+for storage recovery. Only the submitting owner can see these details before sealing. After sealing, the
+current assignment controls access.
+
+A poll with the last version gets just the version in place of unchanged evidence.
+Each checkpoint commits cited page images and their references together. A replacement keeps all
+checked groups, reuses their original page images and
 invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
 Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
 IDs and a byte-for-byte rebuild precede publication. The reading screen shows original draft quantities on

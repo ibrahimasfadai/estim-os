@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
@@ -26,9 +27,9 @@ from standin_identity import PROJECT
 from test_ai_gateway_reading import ASK, GENERATE
 from test_integrated import pdf
 from test_jobs import expire, finish, status, submit
-from test_managed_reader import answer, model_step, sized_pdf, snapshot
-from test_membership import firm, member, replica
-from test_private_upload import CHUNK, grant, intent, send, start
+from test_managed_reader import answer, documents, model_step, sized_pdf, snapshot
+from test_membership import assign, firm, member, replica
+from test_private_upload import CHUNK, grant, intent, seal, send, start
 from test_private_upload import read as original
 
 from ai_gateway import fake, serve
@@ -36,7 +37,7 @@ from api import private, worker
 from api.reading import Refused
 from api.worker import MAX_ATTACHMENT, fingerprint
 from pipeline import intake, read
-from tools import managed_service
+from tools import managed_reader, managed_service
 
 pytest_plugins = ("test_managed_reader",)
 ROOT = Path(__file__).resolve().parents[1]
@@ -399,6 +400,9 @@ def test_stop(submitted, owner, environment, case):
     assert not owner.execute("SELECT FROM reading_results").fetchall()
     rows = owner.execute("SELECT receipt,status,usd,answer FROM provider_steps").fetchall()
     assert len(rows) == len(cloud.asked) == int(case not in ("revoke", "storage"))
+    if case == "storage":
+        detail = status(user, url + "?preview=latest")
+        assert detail["failure"] == {"reason": "input-unavailable", "file": "folder/0.pdf"}
     if rows:
         [(receipt, code, cost, data)] = rows
         assert data is None and receipt
@@ -531,6 +535,115 @@ def test_bad_files_do_not_buy_a_partial_reading(owner, site, google, environment
     final = status(user, url + "?preview=latest")
     assert final["state"] == "stopped" and final["failure"]["reason"] == "unsupported"
     assert final["files"][0]["reason"] == "broken" and not cloud.asked and not cloud.docs
+
+
+@pytest.fixture
+def mixed_submission(owner, site, google, environment):
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "estimator")
+    grant(owner, company, pid)
+    authorize(owner, company)
+    cloud, env, _ = environment
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as packed:
+        packed.writestr("El/Plan 1.dwg", b"drawing")
+        packed.writestr("Bilagor/Plan 1.pdf", b"invalid")
+    data = [documents()[0], archive.getvalue()]
+    body = intent(*data)
+    body["files"][0]["path"] = "Beskrivning.pdf"
+    body["files"][1]["path"] = "Ritningar.zip"
+    upload = start(user, company, body)
+    for i, raw in enumerate(data):
+        assert send(user, upload, raw, i) == 204
+    url = submit(user, upload)
+    once(env)
+    originals = owner.execute("SELECT * FROM manifests ORDER BY path").fetchall()
+    once(env)
+    assert not cloud.asked and not cloud.docs and not cloud.uploaded
+    assert len(originals) == 2 and owner.execute("SELECT * FROM manifests ORDER BY path").fetchall() == originals
+    return company, user, upload, url
+
+
+def submit_pair(user, company, name):
+    docs = documents()
+    upload = start(user, company, intent(*docs) | {"name": name})
+    for i, doc in enumerate(docs):
+        assert send(user, upload, doc, i) == 204
+    return upload["tender"], submit(user, upload)
+
+
+def test_mixed_submission_stops_only_this_tender_and_limits_file_details_to_assignees(
+        mixed_submission, environment, site, google, owner):
+    company, user, upload, url = mixed_submission
+    cloud, env, _ = environment
+    peer, viewer = member(owner, google, site[0], company, "viewer")
+    _, other = member(owner, google, site[0], firm(owner), "stranger")
+    private = url + "?preview=latest"
+    for denied in (other, viewer):
+        code, _, data = denied("GET", private)
+        assert code == 403 and b"Plan 1" not in data
+    assign(owner, company, upload["tender"], peer, "viewer")
+    code, headers, raw = viewer("GET", private)
+    assert code == 200 and headers["Cache-Control"] == "no-store"
+    job = json.loads(raw)
+    assert not job["own"] and job["state"] == "stopped" and job["reason"] == "reader_failed"
+    assert job["failure"] == {"step": "intake", "reason": "unsupported"}
+    assert job["verified_files"] == job["total_files"] == 2 and job["verified_bytes"] == job["total_bytes"]
+    assert [(f["name"], f["kind"], f.get("reason")) for f in job["files"]] == [
+        ("Beskrivning.pdf", "pdf", None),
+        ("Ritningar.zip/Bilagor/Plan 1.pdf", "unread", "broken"),
+        ("Ritningar.zip/El/Plan 1.dwg", "unread", "dwg"),
+    ]
+    assert all(not {"path", "why", "sha256", "digests", "generations"} & f.keys() for f in job["files"])
+    assert not job["draft"] and not job["steps"] and "preview" not in job
+    assert "failure" not in status(user, url) and "files" not in status(user, url)
+    assert "Plan 1" not in str(status(viewer, "/api/projects"))
+    assert user("POST", url + "/retry")[0] == 403 and seal(user, upload) == 200
+    assert user("GET", url + "/review")[0] == user("POST", url + "/review/export", {"revision": "partial"})[0] == 404
+    owner.execute("DELETE FROM assignments WHERE person=%s", (peer,))
+    assert viewer("GET", private)[0] == 401
+    _, next_url = submit_pair(user, company, "Skola")
+    once(env)
+    once(env)
+    assert snapshot(user, next_url)[0]["state"] == "completed" and len(cloud.asked) == 8
+    assert status(user, private)["files"] == job["files"]
+
+
+@pytest.mark.skipif(not os.getenv("ESTIM_TEST_BROWSER"), reason="set ESTIM_TEST_BROWSER=1 to run Chromium")
+def test_file_diagnosis_browser(mixed_submission, owner, site, google, environment, tmp_path):
+    company, user, upload, _ = mixed_submission
+    cloud, env, _ = environment
+    stored, url = submit_pair(user, company, "Kontor")
+    once(env)
+
+    def interrupt(tender, run, calls):
+        managed_reader.run_reader(tender, run, calls, 12)
+        owner.execute("UPDATE jobs SET lease_until = now() WHERE id = %s", (calls.attempt.run,))
+
+    with claimed(env) as (attempt, gateway, fetch):
+        worker.deliver(attempt, fetch, tmp_path, interrupt, gateway)
+    assert snapshot(user, url)[0]["state"] == "queued"
+    key = next(k for k in cloud.bucket.objects if stored in k[1])
+    generation, _ = cloud.bucket.objects[key]
+    cloud.bucket.objects[key] = (generation, b"wrong bytes")
+    once(env)
+    finished, _ = submit_pair(user, company, "Skola")
+    once(env)
+    once(env)
+    peer, viewer = member(owner, google, site[0], company, "viewer")
+    assign(owner, company, upload["tender"], peer, "viewer")
+    _, other = member(owner, google, site[0], firm(owner), "stranger")
+    app = ROOT / "app"
+    subprocess.run(["node_modules/.bin/vite", "build", "--outDir", tmp_path / "app"],
+                   env={**os.environ, "VITE_ESTIM_API": "/"}, cwd=app, check=True, stdout=subprocess.DEVNULL)
+    config = {"baseURL": user.origin, "slug": upload["tender"], "storage": stored, "finished": finished,
+              "owner": user.cookie, "viewer": viewer.cookie,
+              "other": other.cookie, "proof": os.getenv("ESTIM_READING_PROOF")}
+    subprocess.run(["node", "e2e-live/managed-files.mjs"], cwd=app, input=json.dumps(config), text=True,
+                   check=True, timeout=60)
+    assert owner.execute("SELECT state, steps FROM jobs ORDER BY submitted").fetchall() == [
+        ("stopped", 0), ("stopped", 8), ("completed", 8)]
+    assert len(cloud.asked) == 16 and owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
 
 
 def test_startup_refuses_missing_or_foreign_settings(environment, services):
@@ -726,7 +839,8 @@ def test_request_limits_precede_permit_and_payment(submitted, owner, environment
 
         worker.deliver(attempt, fetch, tmp_path, oversized, gateway)
     result = status(user, url + "?preview=latest")
-    assert result["state"] == "stopped" and result["failure"] == {"step": "intake", "reason": "too-large"}
+    assert result["state"] == "stopped"
+    assert result["failure"] == {"step": "intake", "reason": "too-large", "file": "large.pdf"}
     assert not cloud.uploaded and not cloud.asked and not cloud.docs
     assert not owner.execute("SELECT FROM call_grants").fetchall()
 

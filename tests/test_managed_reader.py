@@ -86,6 +86,8 @@ def submitted(owner, site, google, bucket, request):
         docs = [sized_pdf(docs[i], size) for i, size in enumerate(variant)]
     if variant == "cut":
         docs[0] = a4_pdf([["Installera 1 uttag", "Angebud", "Pris kr"], ["Villkor för arbetet i hus ett"]])
+    if variant == "broken":
+        docs.append(b"corrupt")
     upload = start(user, company, intent(*docs))
     for i, data in enumerate(docs):
         for part, offset in enumerate(range(0, len(data), CHUNK)):
@@ -140,6 +142,17 @@ def test_private_reader(submitted, deliver, monkeypatch):
     assert [p["attachment"] for p in parts if "attachment" in p] == [0, 1] and not cloud.objects
 
 
+@pytest.mark.parametrize("submitted", ["broken"], indirect=True)
+def test_direct_managed_adapter_also_refuses_a_partial_submission(submitted, deliver, owner):
+    _, _, user, url, _ = submitted
+    cloud = fake.Cloud(answer)
+    assert deliver() and deliver(read, SyntheticGateway(cloud))
+    job = status(user, url + "?preview=latest")
+    assert job["state"] == "stopped" and job["failure"] == {"reason": "unsupported", "step": "intake"}
+    assert job["verified_files"] == 3 and job["files"][2]["reason"] == "broken"
+    assert not cloud.asked and not job["draft"] and not owner.execute("SELECT FROM reading_results").fetchall()
+
+
 def test_changed_reader_receipt_prevents_publication(submitted, deliver, owner, monkeypatch):
     _, _, user, url, _ = submitted
     rebuild = run.rebuild
@@ -183,6 +196,31 @@ def test_last_verification_allows_three_readings_and_preserves_checked_work(subm
     assert len(cloud.asked) == len(receipts) == after["steps"]
     assert owner.execute("SELECT request_key, receipt FROM provider_steps ORDER BY request_key").fetchall() == receipts
     assert not owner.execute("SELECT FROM reading_results").fetchall()
+
+
+def test_unavailable_sealed_file_preserves_checked_evidence_without_redispatch(submitted, deliver, owner, bucket):
+    _, _, user, url, _ = submitted
+    cloud = fake.Cloud(answer)
+    gateway = SyntheticGateway(cloud)
+
+    def interrupt(tender, folder, calls):
+        read(tender, folder, calls)
+        expire(owner)
+
+    assert deliver() and deliver(interrupt, gateway)
+    before, page = snapshot(user, url)
+    version = owner.execute("SELECT version::text FROM manifests WHERE path = 'folder/1.pdf'").fetchone()
+    assert version
+    del bucket.objects[next(k for k in bucket.objects if version[0] in k[1])]
+    assert deliver(read, gateway) and not deliver(read, gateway)
+    after, current = snapshot(user, url)
+    assert after["state"] == "stopped" and after["reason"] == "reader_failed"
+    assert after["failure"] == {"reason": "input-unavailable", "file": "folder/1.pdf"}
+    assert after["files"] == before["files"] and after["preview"]["rows"] == before["preview"]["rows"]
+    assert after["steps"] == before["steps"] == len(cloud.asked)
+    assert current != page and user("GET", page)[0] == 403
+    assert not after["draft"] and user("GET", url + "/review")[0] == 404
+    assert user("POST", url + "/review/export", {"revision": "partial"})[0] == 404
 
 
 @pytest.mark.parametrize("submitted", ["cut"], indirect=True)

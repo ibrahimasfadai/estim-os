@@ -134,6 +134,27 @@ def test_interrupted_verifier_resumes_after_expiry_without_rechecking_finished_f
     assert owner.execute("SELECT count(*) FROM manifests").fetchone() == (2,)
 
 
+def test_failed_verification_names_only_the_affected_original_in_the_private_view(
+        submission, deliver, bucket, owner, site, google):
+    company, _, user, upload = submission
+    url = submit(user, upload)
+    peer, other = member(owner, google, site[0], company, "peer")
+    assign(owner, company, upload["tender"], peer, "viewer")
+    first, second = upload["files"]
+    key = next(k for k in bucket.objects if second["version"] in k[1])
+    bucket.objects[key] = (bucket.objects[key][0], b"broken")
+    assert deliver() and not deliver()
+    summary = status(user, url)
+    assert summary["reason"] == "invalid_input" and "failure" not in summary
+    assert summary["verified_files"] == 1 and summary["verified_bytes"] == first["size"]
+    detail = status(user, url + "?preview=latest")
+    assert detail["failure"] == {"reason": "input-unavailable", "file": second["path"]}
+    assert detail["files"] is None and not detail["draft"]
+    code, _, data = other("GET", url + "?preview=latest")
+    assert code == 404 and second["path"].encode() not in data  # Assigned peers cannot see an unsealed job.
+    assert not owner.execute("SELECT FROM manifests").fetchall()
+
+
 @pytest.mark.parametrize("phase", ["pending_verification", "reading"])
 def test_last_claim_is_exclusive_and_exhaustion_advances_the_queue(submission, cluster, deliver, owner, phase):
     company, _, user, upload = submission

@@ -196,13 +196,13 @@ function PhaseMark({ phase }: { phase: Phase }) {
 
 const KIND_ICON = { pdf: FileText, docx: FileText, xlsx: Sheet, csv: Sheet, image: Image, duplicate: Copy, unread: FileX } as const
 
-export function FileCheck({ files }: { files: RunStatus['files'] & object }) {
+export function FileCheck({ files, title = 'Filerna' }: { files: RunStatus['files'] & object; title?: string }) {
   const [more, setMore] = useState(false)
   const rows = fileRows(files)
   const shown = more ? rows : rows.slice(0, SHOW)
   return (
     <section data-testid="file-check" className="card" style={{ width: '100%', maxWidth: 700, padding: `22px ${PAD} 18px`, animation: 'fadeIn .3s ease both' }}>
-      <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 500 }}>Filerna</h3>
+      <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 500 }}>{title}</h3>
       <div className="num" style={{ fontSize: 13.5, color: 'var(--ink-2)', marginTop: 3, whiteSpace: 'normal' }}>{filesLine(files)}</div>
       <div style={{ marginTop: 8 }}>
         {shown.map((r, i) => <FileLine key={`${i}:${r.name}`} r={r} />)}

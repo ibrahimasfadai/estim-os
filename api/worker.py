@@ -27,6 +27,16 @@ Reader = Callable[[Path, Path, "Calls"], None]
 MAX_ATTACHMENT = 32 * CHUNK
 
 
+class FileStop(Exception):
+    """Only the tender-relative inventory name belongs in private progress, never a storage or scratch path."""
+
+    def __init__(self, name: str, reason: str, *, step: str | None = None):
+        super().__init__(reason)
+        self.detail = {"file": name, "reason": reason}
+        if step:
+            self.detail["step"] = step
+
+
 @dataclass(frozen=True)
 class Source:
     path: Path
@@ -130,15 +140,20 @@ class Attempt:
                     part = Part(self.suffix, self.tender, UUID(version), i,
                                 min(CHUNK, file["size"] - i * CHUNK), file["digests"][i])
                     self.renew()
-                    raw = read_part(part, generation)
-                    part.check(raw, 409)
+                    try:
+                        raw = read_part(part, generation)
+                        part.check(raw, 409)
+                    except reading.Refused as error:
+                        if error.status != 409:
+                            raise
+                        raise FileStop(file["path"], "input-unavailable") from None
                     digest.update(raw)
                     if out is not None:
                         out.write(raw)
             if folder is None:
                 self.db.execute("SELECT verify_file(%s,%s,%s,%s,%s)", (*self.key, version, digest.hexdigest()))
             elif digest.hexdigest() != self.verified.get(version):
-                raise reading.Refused(409, "changed input")
+                raise FileStop(file["path"], "input-unavailable")
 
     def read(self, read_part: ReadPart, root: Path, reader: Reader, gateway: Channel):
         with tempfile.TemporaryDirectory(dir=root, prefix=f"{self.ticket}-") as scratch:
@@ -203,7 +218,7 @@ class Calls:
             Jsonb(snapshot) if snapshot else None, list(pages), list(pages.values())))
         self.saved.update(pages)
         if inventory is not None:
-            if self.attempt.remote and (not inventory or any(f["kind"] == "unread" for f in inventory)):
+            if not inventory or any(f["kind"] == "unread" for f in inventory):
                 raise reading.Refused(415, "unreadable submission")
             self.index_inputs()
 
@@ -219,7 +234,7 @@ class Calls:
                 raise ValueError("unverified input")
             if (self.attempt.remote and doc["kind"] == "pdf" and len(doc["pages"]) == 1
                     and path.stat().st_size > MAX_ATTACHMENT):
-                raise reading.Refused(413, "single page exceeds the staging limit")
+                raise FileStop(doc["name"], "too-large", step="intake")
             if doc["kind"] == "image":
                 path = self.run / "b/pages" / f"{doc['id']}-1.webp"
                 if not doc["id"].isalnum() or path != path.resolve(strict=True):
@@ -396,8 +411,8 @@ def deliver(attempt: Attempt, read_part: ReadPart, scratch: Path, reader: Reader
     except psycopg.errors.CheckViolation:
         with suppress(psycopg.errors.InsufficientPrivilege):
             attempt.fail({"reason": "record"})
-    except (reading.Refused, ValueError, FileExistsError, psycopg.errors.RaiseException) as error:
+    except (FileStop, reading.Refused, ValueError, FileExistsError, psycopg.errors.RaiseException) as error:
         if isinstance(error, reading.Refused) and error.status == 503:
             raise  # Transient storage error. Expiry makes this delivery eligible again.
         with suppress(psycopg.errors.InsufficientPrivilege):
-            attempt.fail()
+            attempt.fail(error.detail if isinstance(error, FileStop) else None)

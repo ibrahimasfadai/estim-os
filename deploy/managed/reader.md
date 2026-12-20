@@ -56,7 +56,8 @@ deletion. Replaying a settled step needs no staging or new reservation.
 
 ### Scratch pressure
 
-The [image check](check.sh) starts the default consumer with a 2 MiB tmpfs. The [fixture](job_check.py)
+The [image check](check.sh) starts the default consumer with a 512 MiB memory limit and a 2 MiB tmpfs.
+It uses the service's user, dropped capabilities, process limit and core dump policy. The [fixture](job_check.py)
 opens and submits jobs through the app, supplying only synthetic object bytes and their generation
 receipts for storage. A 3 MiB original and a small ZIP that expands to 3 MiB must each stop after one
 read attempt. The same supervisor then reads a small CSV and reaches the gateway's zero balance.

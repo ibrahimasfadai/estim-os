@@ -77,7 +77,7 @@ SQL
 } | docker exec -i -e PGPASSWORD="$owner" "$db" psql -X -q -U postgres -v ON_ERROR_STOP=1
 
 # Share the socket and isolated network namespace. Each service has its own scratch.
-local_run=(--platform linux/amd64 --network "container:$db" --read-only
+local_run=(--platform linux/amd64 --pull=never --network "container:$db" --read-only
   -v "$socket:/cloudsql:ro" -e PUBLIC_ORIGIN=https://estim.example -e GOOGLE_CLOUD_PROJECT=standin-project)
 dsn="host=/cloudsql dbname=postgres"
 for port in 9191 9193; do
@@ -104,7 +104,8 @@ printf '%s' "$dsn user=reader password=$consumer_password" > "$scratch/secrets/D
 chmod 755 "$scratch/secrets"
 chmod 444 "$scratch/secrets/"*
 # Force real out-of-space errors on both materialization and expansion before a small job.
-reader=$(docker run --detach "${private_run[@]}" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=2m,mode=1777 \
+reader=$(docker run --detach "${private_run[@]}" --user 65534:65534 --cap-drop=ALL --security-opt=no-new-privileges \
+  --pids-limit=64 --ulimit core=0 --memory=512m --memory-swap=512m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=2m,mode=1777 \
   -v "$scratch/secrets:/estim/secrets:ro" -e PARTS_URL=http://127.0.0.1:9194 \
   -e AI_GATEWAY_URL=http://127.0.0.1:9195 "$consumer")
 containers=("$reader" "${containers[@]}")

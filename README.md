@@ -77,6 +77,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
 | `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
+| `eval/agree/<slug>/<answer>-<answer>.no-answer.json` (what the session printed on a try with no answer) | `eval/agree.py` | you |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with the development AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `tools/dev-gateway.sh` | `pipeline/read.py`, for each variable not set in the environment |
 | `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
@@ -93,8 +94,8 @@ nothing to check, and the run goes on.
 The run folder is the only thing `pipeline/` and `api/` share. No file under `api/` imports `pipeline`, and no file
 under `pipeline/` imports `api`; `tests/test_boundary.py` fails otherwise.
 
-The result format is defined once, in `app/src/types/bundle.ts`. The reading prompt sends that file to the model,
-and `eval/typecheck.py` checks bundles against it with the app's `tsc`.
+The result format is defined once, in `app/src/types/bundle.ts`. The reading prompt stops before the fields the
+quality pass adds. `eval/typecheck.py` checks bundles against the whole file with the app's `tsc`.
 
 ## Check
 

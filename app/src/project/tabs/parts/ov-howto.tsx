@@ -3,7 +3,8 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import { LevelChip } from '../../../ui/LevelChip'
-import { origin } from '../../../lib/truth'
+import { calculationHint, origin } from '../../../lib/truth'
+import { useProject } from '../../context'
 import { useGoTab } from './ov-shared'
 
 const KEY = 'estim:howto'
@@ -18,6 +19,7 @@ function closedHere(): boolean {
 }
 
 export function HowToCard() {
+  const { b } = useProject()
   const [closed, setClosed] = useState(closedHere)
   const go = useGoTab()
   if (closed) return null
@@ -43,7 +45,7 @@ export function HowToCard() {
           <p style={{ margin: '0 0 4px' }}>Märket vid en mängd visar var den kommer från.</p>
           {MARKS.map((k) => (
             <div key={k} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14 }}>
-              <span style={{ minWidth: 120 }}><LevelChip lvl={k} title="" /></span><span style={{ flex: '1 1 180px', fontSize: 12.5 }}>{origin(k)?.hint}</span>
+              <span style={{ minWidth: 120 }}><LevelChip lvl={k} title="" /></span><span style={{ flex: '1 1 180px', fontSize: 12.5 }}>{calculationHint(k, b.qualityReview) ?? origin(k)?.hint}</span>
             </div>
           ))}
         </div>

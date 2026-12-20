@@ -72,7 +72,9 @@ format it was given and a new example needs no new code: each value in quotes in
 stands on, each key: value of an object written in a comment, and each number after "e.g.". A repeat is a value of the
 answer, under that field's name, equal to one of its examples, which the tender text the request sent does not print,
 case and runs of white space aside: nothing but the format gives it. On 16 Dec 2026 every stored frame answer, 100 of
-100, set the project's status to an example the format offered, and no tender prints it.
+100, set the project's status to an example the format offered, and no tender prints it. Short page batches omit
+the contract. Structured requests can also carry examples in their response schema. Decisions and embeddings count
+towards tokens but have neither a generated answer to check for examples nor a generation limit. Unknown formats fail.
 
 Last it prints the tokens of each job's run from the records its result was built from: per step the input, the cached
 part of it and its share, the thinking, the answer, and the output, which is the thinking and the answer together, also
@@ -109,17 +111,24 @@ misses.json, false_flags.json or holds.json holds cases of a tender that jobs.js
 jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
 so is the default --runs. These files name real tenders, so they stay out of git.
 
-Run: .venv/bin/python -I eval/scorecard.py [--check] [--runs DIR] [--jobs FILE] [--baseline FILE]
+--require-fresh implies --check and also requires a new integrated reading per job. It checks the newest
+folder including stopped runs, the invocation and event clocks, the HTTP attempts and charges behind every
+answer, coverage of the required stages and exact offline reconstruction of the saved result.
+Keep --check for the existing saved baseline.
+
+Run: .venv/bin/python -I eval/scorecard.py [--check] [--require-fresh] [--runs DIR] [--jobs FILE] [--baseline FILE]
 """
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
 import sys
 import unicodedata
 from collections import Counter
+from importlib import import_module
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,6 +168,7 @@ HOLDS = {    # per kind of known hold: the items of a result whose checked quote
     "missing sheet": (lambda b: [f for f in b["flags"] if f["kind"] == "saknas"], False, None),
 }
 HELD = tuple(f"known holds: {k}" for k in HOLDS)
+FAST_MODEL = "gemini-3.8-flash"
 NEAR_LIMIT = 0.9    # a step's output above this share of its limit fails: the newest stored readings of the test
                     # tenders reached 85 % at most on 16 Dec 2026, and the two answers that were cut stopped at 100 %
 
@@ -229,41 +239,250 @@ def prints(text: str, value: str) -> bool:
     return False
 
 
+def strict_json(text: str):
+    """A repeated answer or question ID is lost by the default last-key-wins decoder."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate key")
+        return obj
+
+    def invalid(_):
+        raise ValueError("nonfinite value")
+
+    return json.loads(text, object_pairs_hook=unique, parse_constant=invalid)
+
+
+def read_record(run: Path, name: str, seen: set) -> dict:
+    record = strict_json((run / "calls" / name).read_text())
+    prefix, _, suffix = name.partition("-")
+    step = record["step"]
+    if not prefix.isdecimal() or not step or suffix != step + ".json" or step in seen:
+        raise ValueError("duplicate or misnamed step")
+    seen.add(step)
+    return record
+
+
+def fast_reading(settings: dict) -> bool:
+    integrated = settings.get("integrated")
+    return isinstance(integrated, dict) and integrated.get("fast") is True
+
+
+def quality_reading(settings: dict) -> bool:
+    integrated = settings.get("integrated")
+    if not isinstance(integrated, dict) or "quality" not in integrated:
+        return False
+    if not fast_reading(settings) or integrated["quality"] is not True:
+        raise ValueError("quality changes require the fast reader")
+    return True
+
+
+def fast_generation(record: dict, intake: dict, *, quality=False) -> tuple[str, dict]:
+    """Validate the saved provider shape before deriving any sources or rows. A split can change task."""
+    from pipeline import evidence, integrated, operations
+
+    config = record["request"]["generationConfig"]
+    limit = config["maxOutputTokens"]
+    if (record["model"] != FAST_MODEL or record.get("thinking") != "low"
+            or config["thinkingConfig"]["thinkingLevel"] != "low" or type(limit) is not int or not 1 <= limit <= 65536):
+        raise ValueError("invalid fast generation settings")
+    task, *suffix = record["step"].split("-")
+    extract = None
+    if task == "list":
+        extract = import_module("pipeline.fast_extract")
+        number, *branches = suffix
+        if not number.isdecimal() or int(number) < 1:
+            raise ValueError("invalid extraction group")
+        batch = integrated.groups(intake)[int(number) - 1]
+        for branch in branches:
+            if branch not in ("a", "b") or len(batch) < 2:
+                raise ValueError("invalid extraction split")
+            middle = len(batch) // 2
+            batch = batch[:middle] if branch == "a" else batch[middle:]
+        task = extract.task(batch, intake)
+    schema = config["responseSchema"]
+    frame = quality and task == "frame"
+    legacy = frame and schema == evidence.schema("frame", quality=True, legacy_frame=True)
+    if not legacy and schema != (evidence.schema(task, quality=True) if quality else evidence.schema(task)):
+        raise ValueError("unexpected response schema")
+    answer = strict_json(record["answer"])
+    operations.shape(answer, schema)
+    if extract is not None:
+        answer = extract.expand(task, answer)
+        operations.shape(answer, evidence.schema("extract"))
+        if quality and Counter((p["d"], p["p"]) for p in answer["sidor"]) != Counter(batch):
+            raise ValueError("unexpected extraction scope")
+    if frame and not legacy:
+        # Independently recover the actual quotes seen by the planner. fast_inputs checks them against extraction.
+        parts = record["request"]["contents"][0]["parts"]
+        refs = {}
+        for i, label in ((1, "KRAV"), (3, "ANTAL")):
+            name, _, payload = parts[i]["text"].partition("\n")
+            if name != label:
+                raise ValueError("unexpected planner scope")
+            for entry in strict_json(payload):
+                sources = entry["refs"]
+                if label == "ANTAL":
+                    sources.extend(entry[k] for k in ("src", "guide") if entry.get(k))
+                for ref in sources:
+                    index = ref.pop("cite")
+                    if type(index) is not int or index < 1 or refs.setdefault(index, ref) != ref:
+                        raise ValueError("ambiguous planner citation")
+        for table in answer["tables"]:
+            for row in table["rows"]:
+                row["refs"] = [refs[i] for i in row["refs"]]
+        for field in answer["fill"]:
+            if "src" in field:
+                field["src"] = refs[field["src"]]
+        operations.shape(answer, evidence.schema(task, quality=True, legacy_frame=True))
+    return task, answer
+
+
+def operation(record: dict) -> str:
+    """Recognise the saved request itself. A step name alone cannot exempt it from generation checks."""
+    request, model = record.get("request"), record.get("model", "")
+    if not isinstance(request, dict):
+        raise ValueError("missing request")
+    expected = {"gemini-decision-2": "decisions", "gemini-embedding-2": "embed"}.get(model, "generate")
+    if record.get("kind", expected) != expected or record.get("finish", "STOP") != "STOP":
+        raise ValueError("wrong operation or incomplete answer")
+    step = record.get("step", "")
+    role = step.partition("-")[0]
+    if expected != {"embed": "embed", "decision": "decisions"}.get(role, "generate"):
+        raise ValueError("step and model disagree")
+    if expected != "generate":
+        answer = strict_json(record["answer"])
+        if not isinstance(request.get("text"), str) or not request["text"] or not isinstance(answer, dict):
+            raise ValueError("invalid text operation")
+        u = usage(record)
+        if (usage(answer) != u or u.keys() != {"prompt", "cached", "output", "thoughts"}
+                or not u["prompt"] or u["output"] or u["cached"]
+                or not step.rpartition("-")[2].isdecimal()):
+            raise ValueError("invalid auxiliary usage or step")
+        if model == "gemini-decision-2":
+            questions, probs = request.get("questions"), answer.get("probabilities")
+            if (answer.keys() != {"probabilities", "usage"}
+                    or step.rpartition("-")[0] not in ("decision-pair", "decision-price")
+                    or request.keys() != {"text", "questions"} or not isinstance(questions, dict) or not questions
+                    or not all(k and isinstance(v, str) and v for k, v in questions.items())
+                    or not isinstance(probs, dict) or probs.keys() != questions.keys()
+                    or not all(type(v) in (int, float) and 0 <= v <= 1 for v in probs.values())):
+                raise ValueError("invalid decision")
+            return "decision"
+        vector = answer.get("vector")
+        if (answer.keys() != {"vector", "usage"} or step.rpartition("-")[0] != "embed" or request.keys() != {"text"}
+                or not isinstance(vector, list) or not vector
+                or not all(type(v) in (int, float) for v in vector) or not 0 < math.hypot(*vector) < math.inf):
+            raise ValueError("invalid embedding")
+        return "embed"
+    match request.get("contents"):
+        case [{"parts": [{"text": str(head)}, *rest]}]:
+            schema = request.get("generationConfig", {}).get("responseSchema")
+            if schema is not None:
+                if not isinstance(schema, dict) or not (schema.get("properties") or schema.get("items")):
+                    raise ValueError("invalid response schema")
+            elif not rest or not isinstance(rest[0].get("text"), str) or not (
+                FORMAT in head or head.startswith("Du är en erfaren svensk elkalkylator. Nedan finns sidor ur ett "
+                                                  "förfrågningsunderlag, text per sida: ")
+            ):
+                raise ValueError("unknown generation format")
+            return "generate"
+        case _:
+            raise ValueError("unknown request")
+
+
+def schema_examples(schema: dict, found: dict, path: tuple = ()) -> None:
+    """Keep the entire schema path. An example in products.name says nothing about posts.name."""
+    def add(key, value):
+        if isinstance(value, dict):
+            for name, child in value.items():
+                add((*key, name), child)
+        elif isinstance(value, list):
+            for child in value:
+                add(key, child)
+        elif type(value) in (str, int, float):
+            found.setdefault(key, set()).add(value)
+
+    add(path, schema.get("example"))
+    add(path, schema.get("examples"))
+    if path and schema.get("description"):
+        for key, values in examples(f"{path[-1]}: // {schema['description']}").items():
+            target = (*path, key[1]) if isinstance(key, tuple) else path
+            found.setdefault(target, set()).update(values)
+    if "items" in schema:
+        schema_examples(schema["items"], found, path)
+    for key, child in schema.get("properties", {}).items():
+        schema_examples(child, found, (*path, key))
+
+
 def repeats(record: dict) -> set:
     """(field, value) of each value of the record's answer that equals an example value of that field, or of the field
     whose object holds it, in the result format its request sent, and that the tender text its request sent does not
     print whole, case and runs of white space aside, a number with a decimal point or a decimal comma: a value nothing
     but the format gives."""
-    parts = record["request"]["contents"][0]["parts"]
-    found, tender, out = examples(parts[0]["text"].split(FORMAT, 1)[1]), plain(parts[1]["text"]), set()
+    if operation(record) != "generate":
+        return set()
+    request = record["request"]
+    parts = request["contents"][0]["parts"]
+    head = parts[0]["text"]
+    found = examples(head.partition(FORMAT)[2] if FORMAT in head else head)
+    schema = request.get("generationConfig", {}).get("responseSchema", {})
+    scoped = {}
+    schema_examples(schema, scoped)
+    tender = plain(parts[1].get("text", "")) if len(parts) > 1 else ""
+    if FORMAT not in head and len(parts) > 2:
+        for key, values in examples(parts[-1].get("text", "")).items():
+            found.setdefault(key, set()).update(values)
+    out = set()
 
-    def walk(value, key: str, holder: str):
+    def walk(value, path: tuple, spec):
+        if spec.get("required") and not ((isinstance(value, dict) and set(spec["required"]) <= value.keys())
+                                         or (value is None and spec.get("nullable"))):
+            raise ValueError("missing required schema fields")
+        holder, key = ("", "", *path)[-2:]
         if isinstance(value, dict):
             for k, v in value.items():
-                walk(v, k, key)
+                walk(v, (*path, k), spec.get("properties", {}).get(k, {}))
         elif isinstance(value, list):
             for v in value:
-                walk(v, key, holder)
-        elif not isinstance(value, bool) and any(value in found.get(k, ()) for k in (key, holder, (holder, key))):
+                walk(v, path, spec.get("items", {}))
+        elif not isinstance(value, bool) and (value in scoped.get(path, ()) or any(
+                value in found.get(k, ()) for k in (key, holder, (holder, key)))):
             spelled = [value] if isinstance(value, str) else [f"{value:g}", f"{value:g}".replace(".", ",")]
             if not any(prints(tender, plain(s)) for s in spelled):
                 out.add((key, value))
 
-    walk(json.loads(record["answer"]), "", "")
+    answer = strict_json(record["answer"]) if schema or FORMAT not in head else json.loads(record["answer"])
+    if not isinstance(answer, dict | list):
+        raise ValueError("invalid generation answer")
+    walk(answer, (), schema)
     return out
+
+
+def usage(record: dict) -> dict:
+    """A missing or inconsistent token count cannot be counted as zero."""
+    u = record["usage"]
+    if (any(type(u[k]) is not int or u[k] < 0 for k in ("prompt", "cached", "output", "thoughts"))
+            or u["cached"] > u["prompt"] or u["thoughts"] > u["output"]):
+        raise ValueError("invalid usage")
+    return u
+
+
+def token_row(record: dict) -> dict:
+    u, limit = usage(record), None
+    if operation(record) == "generate":
+        limit = record["request"]["generationConfig"]["maxOutputTokens"]
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("invalid generation limit")
+    return {"step": record["step"], "input": u["prompt"], "cached": u["cached"], "thinking": u["thoughts"],
+            "answer": u["output"] - u["thoughts"], "output": u["output"], "limit": limit}
 
 
 def step_tokens(run: Path, names) -> list[dict]:
     """Per record of names in run's calls/, in that order: its step, input, cached input, thinking, answer, output and
     the output limit its request names."""
-    out = []
-    for name in names:
-        record = json.loads((run / "calls" / name).read_text())
-        u = record["usage"]
-        out.append({"step": record["step"], "input": u["prompt"], "cached": u["cached"], "thinking": u["thoughts"],
-                    "answer": u["output"] - u["thoughts"], "output": u["output"],
-                    "limit": record["request"]["generationConfig"]["maxOutputTokens"]})
-    return out
+    seen = set()
+    return [token_row(read_record(run, name, seen)) for name in names]
 
 
 def token_lines(slug: str, steps: list[dict]) -> list[str]:
@@ -282,7 +501,7 @@ def token_lines(slug: str, steps: list[dict]) -> list[str]:
     rows = [[str(v) for v in r] for r in [["step", "input", "cached", "", "thinking", "answer", "output", "of limit"],
                                           *(row(s, share(s["output"], s["limit"])) for s in steps), row(total, "")]]
     width = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
-    limits = ", ".join(str(n) for n in sorted({s["limit"] for s in steps}))
+    limits = ", ".join(str(n) for n in sorted({s["limit"] for s in steps if s["limit"] is not None}))
     return [f"{slug}: tokens by step, the output also as a share of the output limit its request names ({limits})",
             *("  " + line(r).rstrip() for r in rows)]
 
@@ -561,7 +780,7 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
             print(f"FAIL {slug}: run {unlabelled[slug]} has no labels for the offer rows and posts as they are now. "
                   f"Label it, then check again: {cmd}")
         for s in tokens[slug]:
-            if s["output"] > NEAR_LIMIT * s["limit"]:
+            if s["limit"] is not None and s["output"] > NEAR_LIMIT * s["limit"]:
                 failed.add(slug)
                 print(f"FAIL {slug}: step {s['step']} wrote {s['output']} output tokens, {s['thinking']} of them "
                       f"thinking, {100 * s['output'] / s['limit']:.0f} % of its limit {s['limit']} and more than "
@@ -574,6 +793,12 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
                   "or say in words what goes there, and ask the steps again.")
         mine, now, parts = baseline.get(slug, {}), built[slug]["calls"], built[slug]["parts"]
         same = mine.get("calls") == now
+        if a.require_fresh:
+            from eval.whole import fresh_trial
+            latest = max(p for p in (a.runs / slug).iterdir() if p.is_dir())
+            if same or finished(a.runs, slug)[-1] != latest or not fresh_trial(latest):
+                failed.add(slug)
+                print(f"FAIL {slug}: the latest folder lacks proof of a new, completed integrated reading")
         if "calls" not in mine:
             failed.add(slug)
             print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Add "calls": '
@@ -643,10 +868,12 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="compare with the baseline and exit 1 when a count is worse")
+    ap.add_argument("--require-fresh", action="store_true", help="also require new, complete integrated readings")
     ap.add_argument("--runs", type=Path, default=DATA / "runs")
     ap.add_argument("--jobs", type=Path, default=EVAL / "jobs.json")
     ap.add_argument("--baseline", type=Path, default=EVAL / "baseline.json")
     a = ap.parse_args(argv)
+    a.check |= a.require_fresh
     if not a.jobs.is_file():
         sys.exit(f'No jobs file at {a.jobs}. It lists the test tenders: a JSON list of {{"slug", "tender", "args"}}, '
                  f"with paths relative to {DATA}.")
@@ -701,11 +928,33 @@ def main(argv=None):
             lists.append(f"{slug}: the list lacks the E-nummer {', '.join(lacking)}")
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}
         built[slug] = {"calls": r["calls"], "parts": digests(bundle)}
-        tokens[slug] = step_tokens(run, r["calls"])
-        repeated[slug] = [f"{step_of(name)} " + ", ".join(sorted(f"{f} {json.dumps(v, ensure_ascii=False)}"
-                                                                  for f, v in found))
-                          for name in r["calls"] if (found := repeats(json.loads((run / "calls" / name).read_text())))]
-        put("answers repeating a format example", j, f"{len(repeated[slug])} of {len(r['calls'])}")
+        tokens[slug], repeated[slug], seen = [], [], set()
+        try:
+            meta = run / "run.json"
+            settings = strict_json(meta.read_text()).get("settings", {}) if meta.is_file() else {}
+            fast, quality = fast_reading(settings), quality_reading(settings)
+            intake = strict_json((run / "intake.json").read_text()) if fast else None
+        except (OSError, ValueError, AttributeError):
+            sys.exit(f"FAIL {slug}: invalid reading settings or intake")
+        for name in r["calls"]:
+            try:
+                record = read_record(run, name, seen)
+                tokens[slug].append(token_row(record))
+                if intake is not None:
+                    if record.get("kind") == "embed" or record["step"].startswith("embed-"):
+                        raise ValueError("remote embedding in fast reading")
+                    if tokens[slug][-1]["limit"] is not None:
+                        fast_generation(record, intake, quality=quality)
+                found = repeats(record)
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, ImportError):
+                sys.exit(f"FAIL {slug}: unknown or invalid request record for step {name.partition('-')[2][:-5]}")
+            if found:
+                values = sorted(f"{f} {json.dumps(v, ensure_ascii=False)}" for f, v in found)
+                repeated[slug].append(f"{step_of(name)} " + ", ".join(values))
+        generated = sum(s["limit"] is not None for s in tokens[slug])
+        if tokens[slug] and not generated:
+            sys.exit(f"FAIL {slug}: no generation records")
+        put("answers repeating a format example", j, f"{len(repeated[slug])} of {generated}")
         lists.append(f"{slug}: answers repeating an example of the result format that the tender does not print: "
                      + ("; ".join(repeated[slug]) or "none"))
         index, dup, overlap = label_index(built_labels(run)), duplicates(bundle), built_overlaps(run)

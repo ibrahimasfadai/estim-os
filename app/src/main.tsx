@@ -5,7 +5,7 @@ import App from './app/App'
 import { API, SIGNED_OUT } from './projects'
 import { flush } from './state/sync'
 import { forgetProjects } from './state/store'
-import { refreshProjects } from './app/readings'
+import { loadProjects } from './app/readings'
 import { loadMe } from './app/me'
 
 const show = () => createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
@@ -26,7 +26,7 @@ else if (SIGNED_OUT.includes(location.pathname)) {
       document.getElementById('root')!.textContent = 'Det gick inte att kontrollera inloggningen. Ladda om sidan.'
       return
     }
-    refreshProjects().catch((e) => console.warn('project list', e))
+    void loadProjects()
     show()
     void flush()
   })

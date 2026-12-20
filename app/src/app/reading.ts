@@ -4,7 +4,7 @@
 import { fmtNum, plural } from '../lib/format'
 
 /** The lists of a model step's answer whose length the wait screen says, by the answer's key. */
-type Listed = 'krav' | 'villkor' | 'sections' | 'outline' | 'posts' | 'flags' | 'checklist' | 'products' | 'form' | 'docs' | 'tallies'
+type Listed = 'krav' | 'sections' | 'outline' | 'posts' | 'flags' | 'checklist' | 'products' | 'form' | 'docs' | 'tallies'
 type Found = Partial<Record<Listed, number>>
 /** One line of the run's events.jsonl. An event written before `found` and `section` existed has neither. */
 export interface RunEvent {
@@ -40,6 +40,42 @@ export interface RunState { running: boolean; end: RunEvent | null }
 
 export type Phase = 'uploading' | 'upload-failed' | 'unstarted' | 'reading' | 'done' | 'cancelled' | 'paused' | 'down' | 'failed' | 'gone' | 'refused'
 export type Action = 'cancel' | 'retry' | 'upload'
+
+/** A missing POST reply does not tell us whether the server acted. Check the same attempt before offering
+ * the button again. A 202 can arrive before cancellation appears in the log. Never repeat the POST on a timer. */
+export interface ReadingAction {
+  act: 'cancel' | 'retry'
+  attempt: string
+  answer?: number
+  checkUntil?: number
+  checked?: boolean
+}
+
+/** A proxy can lose the response before the new reader takes the lock. The old stopped status can
+ * still be current during startup (up to BEGIN seconds in api/reading.py). */
+export function actionReply(action: ReadingAction, answer: number, now: number): ReadingAction {
+  const uncertain = action.act === 'retry' && [0, 502, 504].includes(answer)
+  return { ...action, answer, checkUntil: uncertain ? now + 60_000 : undefined }
+}
+
+export function reconcileAction(action: ReadingAction, status: RunStatus & { attempt?: string }, now = Date.now()): ReadingAction | undefined {
+  if (action.answer === undefined) return action
+  if (PHASE[phaseOf(runState(status))].act !== action.act || (status.attempt && status.attempt !== action.attempt)) return
+  if (action.answer === 202 || action.checked || !status.attempt || (action.checkUntil && now < action.checkUntil)) return action
+  return { ...action, checked: true }
+}
+
+export function readingNote(note: string, offline: boolean, action?: ReadingAction): string {
+  if (offline) {
+    const unknown = !action || action.checked ? '' : action.act === 'cancel'
+      ? ' Vi vet ännu inte om läsningen avbröts.' : ' Vi vet ännu inte om läsningen startade igen.'
+    return `Det går inte att nå Estim.${unknown} Vi försöker igen automatiskt.`
+  }
+  if (!action) return note
+  if (!action.checked) return action.act === 'cancel' ? 'Kontrollerar om läsningen har avbrutits.' : 'Kontrollerar om läsningen har startat igen.'
+  if (action.act === 'cancel') return 'Läsningen pågår fortfarande. Försök att avbryta igen.'
+  return action.answer === 503 ? PHASE.failed.note : 'Läsningen har inte startat igen. Du kan försöka igen.'
+}
 
 export function runState(s: Pick<RunStatus, 'running' | 'events'>): RunState {
   const told = s.events.filter((e) => e.step === 'run')
@@ -105,7 +141,7 @@ const WAIT_ELSE = 'Väntar en stund. Läsningen fortsätter av sig själv.'
 
 /* ---------------------------------------------------------------- steps */
 
-type Group = 'posts' | 'last'
+type Group = 'list' | 'posts' | 'last'
 type StepState = 'active' | 'waiting' | 'done' | 'failed' | 'stopped'
 /** since is the time of the step's start in this invocation; found and section are what its events told, empty in an
  * old run. */
@@ -117,12 +153,19 @@ const same = (now: string, done: string, found?: (f: Found) => string | false): 
 /** A section by the name the frame gave it, or by its key where the events do not name it. */
 const section = (x: Step) => (x.section ? `avsnittet ${x.section}` : `avsnitt ${x.part}`)
 const piece = (x: Step, parts: number) => (parts > 1 ? `, del ${x.part}` : '')
-/** Each step the pipeline writes events for (pipeline/README.md, Run folder). posts-<k> and docs-<n> carry a part. */
+/** Each step the pipeline writes events for (pipeline/README.md, Run folder). list-<n>, posts-<k> and docs-<n> carry a
+ * part. */
 const KIND: Record<string, Kind> = {
   guard: same('Kontrollerar filerna', 'Kontrollerade filerna'),
   intake: same('Läser in filerna', 'Läste in filerna'),
-  krav: same('Listar vad underlaget kräver', 'Listade vad underlaget kräver', ({ krav }) => krav !== undefined && `Listade ${fmtNum(krav)} krav i underlaget`),
-  villkor: same('Går igenom avtalsvillkoren', 'Gick igenom avtalsvillkoren', ({ villkor }) => !!villkor && `Gick igenom avtalsvillkoren och lade till ${fmtNum(villkor)} krav`),
+  list: {
+    now: (x, parts) => `Listar vad underlaget kräver${piece(x, parts)}`,
+    done: (x, parts) => (x.found.krav !== undefined ? `Listade ${fmtNum(x.found.krav)} krav i underlaget` : 'Listade vad underlaget kräver') + piece(x, parts),
+    group: 'list',
+  },
+  advice: same('Jämför kraven och vad som behöver prissättas', 'Jämförde kraven och vad som behöver prissättas'),
+  review: same('Granskar avtalet och checklistan', 'Granskade avtalet och checklistan'),
+  reconcile: same('Kontrollerar skillnader mellan avsnitten', 'Kontrollerade skillnader mellan avsnitten'),
   frame: same('Lägger upp kalkylens poster', 'Lade upp kalkylens poster', ({ sections, outline }) => sections !== undefined && outline !== undefined && `Lade upp ${plural(sections, 'avsnitt', 'avsnitt')} med ${plural(outline, 'post', 'poster')}`),
   posts: {
     now: (x) => `Skriver posterna i ${section(x)}`,
@@ -137,24 +180,36 @@ const KIND: Record<string, Kind> = {
     ...same('Går igenom checklistan och produkterna', 'Gick igenom checklistan och produkterna', ({ checklist, products }) => checklist !== undefined && products !== undefined && `Gick igenom ${plural(checklist, 'punkt', 'punkter')} i checklistan och ${plural(products, 'produkt', 'produkter')}`),
     group: 'last',
   },
+  // form-<n> reads a complete form. Older readings used one form step for the whole tender.
   form: { ...same('Läser anbudsformuläret', 'Läste anbudsformuläret', ({ form }) => (form === 0 ? 'Hittade inget anbudsformulär' : !!form && `Läste ${plural(form, 'fält', 'fält')} i anbudsformuläret`)), group: 'last' },
   docs: {
     now: (x, parts) => `Sammanfattar sidorna${piece(x, parts)}`,
-    done: (x, parts) => (x.found.docs !== undefined ? `Sammanfattade sidorna i ${plural(x.found.docs, 'handling', 'handlingar')}` : 'Sammanfattade sidorna') + piece(x, parts),
+    done: (x, parts) => (x.found.docs !== undefined ? `Sammanfattade sidorna i ${plural(x.found.docs, 'handling', 'handlingar')}` : 'Sammanfattade sidorna') + (x.found.form ? ` och läste ${plural(x.found.form, 'fält', 'fält')} i anbudsformuläret` : '') + piece(x, parts),
     group: 'last',
   },
   antal: { ...same('Räknar antalen kalkylen vilar på', 'Räknade antalen kalkylen vilar på', ({ tallies }) => tallies !== undefined && `Räknade ${tallies === 1 ? 'antalet' : 'antalen'} för ${plural(tallies, 'sak', 'saker')} kalkylen vilar på`), group: 'last' },
   check: same('Kontrollerar varje källa mot underlaget', 'Kontrollerade varje källa mot underlaget'),
 }
 const UNKNOWN_KIND = same('Läser underlaget', 'Läste en del av underlaget')
-/** The posts of every section, once each section's end told how many it wrote. */
-const allPosts = (steps: Step[]) => (steps.every((x) => x.found.posts !== undefined) ? steps.reduce((a, x) => a + (x.found.posts ?? 0), 0) : undefined)
+/** The sum of one count over the steps of a group, once each step's end told it. */
+const all = (steps: Step[], key: Listed) => (steps.every((x) => x.found[key] !== undefined) ? steps.reduce((a, x) => a + (x.found[key] ?? 0), 0) : undefined)
 /** Steps that run side by side, said together when more than one of them is in the reading. */
 const GROUP: Record<Group, { now: (steps: Step[]) => string; done: (steps: Step[]) => string }> = {
+  // a part is a few pages, so a tender of 402 pages is 142 parts, read some at a time: one line counts those done
+  list: {
+    now: (xs) => {
+      const done = xs.filter((x) => x.state === 'done').length
+      return done ? `Listar vad underlaget kräver, ${plural(done, 'del', 'delar')} ${done === 1 ? 'klar' : 'klara'}` : 'Listar vad underlaget kräver'
+    },
+    done: (xs) => {
+      const n = all(xs, 'krav')
+      return n === undefined ? `Listade vad underlaget kräver i ${fmtNum(xs.length)} delar` : `Listade ${fmtNum(n)} krav i ${fmtNum(xs.length)} delar`
+    },
+  },
   posts: {
     now: (xs) => `Skriver posterna, ${xs.length} avsnitt samtidigt`,
     done: (xs) => {
-      const n = allPosts(xs)
+      const n = all(xs, 'posts')
       return n === undefined ? `Skrev posterna, ${xs.length} avsnitt samtidigt` : `Skrev ${plural(n, 'post', 'poster')} i ${xs.length} avsnitt samtidigt`
     },
   },
@@ -188,10 +243,12 @@ function entries(events: RunEvent[]): Entry[] {
   }
   for (const e of events) {
     if (e.step === 'run') { halt(); continue }
-    let s = steps.get(e.step)
+    // Keep individual wait events traceable in the run. Show all the advice requests as a single step.
+    const id = e.step.startsWith('embed-') || e.step.startsWith('decision-') ? 'advice' : e.step
+    let s = steps.get(id)
     if (!s) {
-      s = { id: e.step, ...parse(e.step), state: 'active', found: {} }
-      steps.set(e.step, s)
+      s = { id, ...parse(id), state: 'active', found: {} }
+      steps.set(id, s)
       const group = (KIND[s.kind] ?? UNKNOWN_KIND).group ?? null
       const entry = group ? groups.get(group) : undefined
       if (entry) entry.steps.push(s)
@@ -212,7 +269,7 @@ export interface View {
   /** What happens now, or how the reading ended. */
   title: string
   note: string
-  /** The steps that run side by side now, each in its own tense. Empty while one step runs. */
+  /** The steps that run side by side now, each in its own tense. Empty while one step runs, and for the list's parts. */
   side: SideStep[]
   /** The steps that are done, oldest first, in the past tense. */
   record: string[]
@@ -225,11 +282,11 @@ export function view(s: Omit<RunStatus, 'now'>): View {
   const state = runState(s)
   const phase = phaseOf(state)
   const all = entries(s.events)
-  const docs = all.flatMap((e) => e.steps).filter((x) => x.kind === 'docs').length
+  const parts = (kind: string) => all.flatMap((e) => e.steps).filter((x) => x.kind === kind).length
   const say = (x: Step, tense: 'now' | 'done') => {
     const k = KIND[x.kind] ?? UNKNOWN_KIND
     if (x.kind === 'intake' && tense === 'done' && s.files) return intakeDone(s.files)
-    return k[tense](x, x.kind === 'docs' ? docs : 1)
+    return k[tense](x, parts(x.kind))
   }
   const said = (e: Entry, tense: 'now' | 'done') => (e.group && e.steps.length > 1 ? GROUP[e.group][tense](e.steps) : say(e.steps[0], tense))
   const running = (x: Step) => x.state === 'active' || x.state === 'waiting'
@@ -242,7 +299,7 @@ export function view(s: Omit<RunStatus, 'now'>): View {
     phase,
     title: phase === 'reading' ? (now ? said(now, 'now') : PHASE.reading.title) : PHASE[phase].title,
     note: waiting ? WAIT[waiting.reason ?? ''] ?? WAIT_ELSE : endNote(phase, state.end),
-    side: now && now.steps.length > 1 ? now.steps.map((x) => ({ text: say(x, x.state === 'done' ? 'done' : 'now'), state: x.state === 'failed' ? 'stopped' : x.state })) : [],
+    side: now && now.steps.length > 1 && now.group !== 'list' ? now.steps.map((x) => ({ text: say(x, x.state === 'done' ? 'done' : 'now'), state: x.state === 'failed' ? 'stopped' : x.state })) : [],
     record,
     since: starts[0] ?? null,
   }

@@ -9,6 +9,7 @@ import { useSearchParams } from 'react-router'
 import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
 import { API, api, asset, loadBundle, loadManifest } from '../projects'
+import { useNamedBundle } from '../app/data'
 import type { FileCheck } from '../app/reading'
 import { computeCalc } from '../lib/calc'
 import { nameDocs } from '../lib/docnames'
@@ -58,7 +59,7 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
     case 'k': return b.krav.find((x) => x.id === a)?.refs ?? []
     case 'c': return b.checklist.find((x) => x.id === a)?.refs ?? []
     case 'prod': return b.products.find((x) => x.id === a)?.refs ?? []
-    case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.valueSrc].filter((r): r is Ref => !!r) : [] }
+    case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.columnSrc, f.valueSrc].filter((r): r is Ref => !!r) : [] }
     case 'row': return b.tables.find((t) => t.id === a)?.rows.find((r) => r.id === c)?.refs ?? []
     case 'sym': return [{ d: a, p: 1, sym: { codes: [c] } }]
     default: return []
@@ -72,7 +73,9 @@ async function tenderText(id: ProjectId, b: ProjectBundle, m: Manifest): Promise
 }
 
 export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
-  const [b, setB] = useState<ProjectBundle | null>(null)
+  const [result, setB] = useState<ProjectBundle | null>(null)
+  const b = useNamedBundle(result)
+  const [unavailable, setUnavailable] = useState<ProjectId>()
   const [m, setM] = useState<Manifest | null>(null)
   const [files, setFiles] = useState<FileCheck[] | null>(null)
   const [sym, setSym] = useState<Record<string, SymFile>>({})
@@ -82,7 +85,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
 
   useEffect(() => {
     let live = true
-    setB(null); setM(null); setFiles(null); setSym({})
+    setB(null); setM(null); setFiles(null); setSym({}); setUnavailable(undefined)
     const check = API ? api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null)).catch(() => null) : null
     // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
     Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null, check]).then(async ([bb, mm, server, ff]) => {
@@ -96,7 +99,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
         try { return [doc, (await (await api(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
       }))
       if (live) setSym(Object.fromEntries(entries.filter(Boolean) as (readonly [string, SymFile])[]))
-    })
+    }).catch(() => { if (live) setUnavailable(id) })
     return () => { live = false }
   }, [id])
 
@@ -130,6 +133,13 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     }
   }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams])
 
+  if (unavailable === id) return (
+    <section className="card" role="alert" style={{ margin: 24, padding: 24, maxWidth: 700 }}>
+      <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500 }}>Det gick inte att öppna resultatet</h2>
+      <p style={{ margin: '8px 0 16px', color: 'var(--ink-2)' }}>Ladda om sidan för att försöka igen.</p>
+      <button className="btn" onClick={() => location.reload()}>Ladda om sidan</button>
+    </section>
+  )
   if (!value) return <>{fallback ?? null}</>
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

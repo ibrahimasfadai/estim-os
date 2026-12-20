@@ -1,12 +1,25 @@
 // Owner: U1. Bundle loading hooks for the shell, list and reading screens (outside ProjectProvider).
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ProjectBundle, ProjectId, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
 import { api, asset, isProjectId, loadBundle, loadManifest } from '../projects'
 import { computeCalc } from '../lib/calc'
 import { emptyProj, type ProjState } from '../state/store'
+import { useReadings } from './readings'
 
 const done = new Map<ProjectId, ProjectBundle>()
+
+/** A bundle can arrive before the list supplies its upload name. Cache only the original bundle.
+ * Derive the display name again when the list arrives, including for the deletion confirmation. */
+export function namedBundle(b: ProjectBundle, name?: string): ProjectBundle {
+  if (b.meta.name?.trim()) return b
+  return { ...b, meta: { ...b.meta, name: name?.trim() || b.meta.id } }
+}
+
+export function useNamedBundle(b: ProjectBundle | null): ProjectBundle | null {
+  const name = useReadings((s) => b ? s.names[b.meta.id] : undefined)
+  return useMemo(() => b && namedBundle(b, name), [b, name])
+}
 
 export function useBundle(id: string | null | undefined): ProjectBundle | null {
   const pid = isProjectId(id ?? undefined) ? (id as ProjectId) : null
@@ -20,7 +33,7 @@ export function useBundle(id: string | null | undefined): ProjectBundle | null {
     loadBundle(pid).then((x) => { done.set(pid, x); if (live) setB(x) }).catch(() => {})
     return () => { live = false }
   }, [pid])
-  return b
+  return useNamedBundle(b)
 }
 
 export function useBundles(ids: ProjectId[]): Partial<Record<ProjectId, ProjectBundle>> {
@@ -35,7 +48,8 @@ export function useBundles(ids: ProjectId[]): Partial<Record<ProjectId, ProjectB
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
-  return m
+  const names = useReadings((s) => s.names)
+  return useMemo(() => Object.fromEntries(Object.entries(m).map(([id, b]) => [id, b && namedBundle(b, names[id])])), [m, names])
 }
 
 /** Symbol counts per doc, same as the ProjectProvider computes, so list hours equal Översikt. */

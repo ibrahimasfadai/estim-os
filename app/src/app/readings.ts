@@ -1,48 +1,99 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
 // Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
 import { create } from 'zustand'
-import { API, isUnfinished, listProjects, privateSession, uploadTender, type Unfinished } from '../projects'
+import { API, isUnfinished, listProjects, privateSession, runStatus, uploadTender, type Unfinished } from '../projects'
 import { useMe } from './me'
 import { useStore } from '../state/store'
-import { phaseOf, uploadPhase, type Phase, type RunState } from './reading'
+import { phaseOf, runState, uploadPhase, type Phase, type RunStatus } from './reading'
 import { slugFor, type Drop } from './upload'
 
 /** An upload of this tab: `sent` is the whole percent of its bytes sent so far. */
 interface Sending { name: string; drop: Drop; failed: number | null; sent: number }
+interface Observed extends Unfinished {
+  order?: number
+  status?: RunStatus & { attempt?: string }
+  /** Intake belongs to the run. Keep it when the list sees a retry before its first status arrives. */
+  files?: RunStatus['files']
+}
 interface Readings {
   /** The API's list has been read once; until then a project's slug says nothing of whether it is being read. */
   loaded: boolean
-  list: Unfinished[]
+  reconnecting: boolean
+  list: Observed[]
   sending: Record<string, Sending>
   names: Record<string, string>
   removable: Record<string, boolean>
   editable: Record<string, boolean>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, list: [], sending: {}, names: {}, removable: {}, editable: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], sending: {}, names: {}, removable: {}, editable: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
 
+let request = 0
+let lastList = 0
+
+/** A direct project link has no reading to poll until the first list arrives. Another screen can get it first. */
+export async function loadProjects(): Promise<void> {
+  let delay = 1000
+  while (!useReadings.getState().loaded) {
+    try {
+      await refreshProjects()
+    } catch {
+      if (useReadings.getState().loaded) return
+      useReadings.setState({ reconnecting: true })
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      delay = Math.min(delay * 2, 10_000)
+    }
+  }
+}
+
 /** The project list from the API: finished projects to the store's `added`, the others here. */
 export async function refreshProjects(): Promise<void> {
+  const order = ++request
   const firms = useMe.getState().me?.firms ?? []
   const ps = (await listProjects()).map((p) => {
     const firm = firms.length > 1 && firms.find((f) => f.id === p.firm)
     return firm ? { ...p, name: `${firm.name} · ${p.name}` } : p
   })
+  if (order < lastList) return
+  lastList = order
+  const list = ps.filter(isUnfinished).map((p) => {
+    const was = useReadings.getState().list.find((r) => r.id === p.id && r.run_id === p.run_id)
+    if (was?.order && was.order > order) return was
+    const same = was && JSON.stringify(was.reading) === JSON.stringify(p.reading)
+    return { ...p, order, files: was?.files, status: same ? was.status : undefined }
+  })
   useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
   useReadings.setState({
-    loaded: true, list: ps.filter(isUnfinished),
+    loaded: true, reconnecting: false, list,
     editable: Object.fromEntries(ps.map((p) => [p.id, p.role === 'editor' || p.role === 'owner'])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
   })
 }
 
-/** How a reading of this tab or of the list stands now, as the wait screen last read it. */
-export function setRunState(slug: string, reading: RunState) {
+/** A retry appends another start to the log, even when both starts fell in the same second. */
+export const starts = (s: RunStatus) => s.events.filter((e) => e.step === 'run' && e.event === 'start').length
+
+/** Both pollers record progress here. Ignore a late reply after a newer request has already answered.
+ * The event log also orders attempts if the server handled two requests out of order. Quotes stay in the screen. */
+export async function pollReading(slug: string, run: string, live: () => boolean, version?: string) {
+  const order = ++request
+  const s = await runStatus(slug, run, version)
   const { list } = useReadings.getState()
   const old = list.find((r) => r.id === slug)
-  if (old && JSON.stringify(old.reading) !== JSON.stringify(reading)) useReadings.setState({ list: list.map((r) => (r === old ? { ...r, reading } : r)) })
+  if (!live() || !old || old.run_id !== run || s.run_id !== run || order < (old.order ?? 0)) return
+  const prior = old.status
+  if (prior) {
+    const advance = starts(s) - starts(prior)
+    if (advance < 0) return
+    if (advance === 0 && old.reading.end && (!runState(s).end || (!prior.running && s.running))) return
+    if (advance === 0 && Date.parse(s.now) < Date.parse(prior.now)) return
+  }
+  const { preview, ...status } = s
+  const updated = { ...old, order, status, files: status.files, reading: runState(status) }
+  useReadings.setState({ list: list.map((r) => (r === old ? updated : r)) })
+  return { ...status, preview }
 }
 
 const taken = () => {
@@ -77,6 +128,8 @@ export async function send(slug: string, at: (slug: string) => void): Promise<vo
       return s && s.sent !== sent ? { sending: { ...r.sending, [slug]: { ...s, sent } } } : r
     }))
     if (status === 202 && run_id) {
+      // A list requested before acceptance can still omit this upload. The initial loader will ask again.
+      lastList = ++request
       const entry: Unfinished = { id: slug, name: own.name, run_id, addedAt: new Date().toISOString(), removable: true, reading: { running: true, end: null } }
       useReadings.setState((r) => ({ list: [entry, ...r.list.filter((x) => x.id !== slug)] }))
       mark(slug, null)

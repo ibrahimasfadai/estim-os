@@ -6,7 +6,9 @@
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
 import { API } from '../projects'
-import type { AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl } from '../types/bundle'
+import type {
+  AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl,
+} from '../types/bundle'
 import type { CalcResult, PostCalc, Seg } from '../types/calc'
 import type { GlyphKind } from '../ui/level'
 import type { FileCheck } from '../app/reading'
@@ -74,6 +76,16 @@ export function origin(lvl: RuntimeLvl, q?: number | null, live = LIVE): Origin 
   if (q === null || lvl === 'SM') return ORIGIN.SM
   return lvl === 'B' || lvl === 'R' || lvl === 'A' ? ORIGIN[lvl] : undefined
 }
+/** A sum can come from several lines of prose. A disputed total can itself appear in the documents. */
+export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: string) {
+  const checks = review?.calculations
+  if (!checks || !(nr ? checks[nr] : Object.keys(checks).length)) return
+  if (lvl === 'A') return 'Mängden är en bedömning. Kontrollera om underlaget styrker den.'
+  if (lvl === 'R') {
+    if (!nr) return 'Mängden är räknad från ritningar, tabeller eller angivna delmängder.'
+    return checks[nr].status === 'supported' ? 'Mängden är summan av angivna delmängder i underlaget.' : 'Kontrollera delmängderna mot underlaget.'
+  }
+}
 /** Översikt's card of the largest assumed posts. */
 export const assumedTitle = (live = LIVE) => (live ? 'Antagna mängder' : 'Inte i underlaget')
 /** Hours segments by level, as origin labels. */
@@ -93,7 +105,7 @@ export const sourceLabel = (live = LIVE) => (live ? 'Källa' : 'Leveranskravet')
 /* ---------------------------------------------------------------- requirements */
 
 /**
- * The kinds the reading gives a row of the requirement list (pipeline/read.py LIST). A line of the calculation must
+ * The kinds the reading gives a row of the requirement list (pipeline/read.py BATCH). A line of the calculation must
  * take a row of work or material; the other kinds are judged by themselves. A kind not in the table, as in a result
  * made before the kinds, counts as one a line must take, so a row without a line is never hidden.
  */
@@ -111,6 +123,25 @@ const kindOf = (k: Pick<Krav, 'cat'>) => (Object.hasOwn(KRAV_KIND, k.cat) ? KRAV
 export const needsLine = (k: Pick<Krav, 'cat'>) => kindOf(k)?.line ?? true
 /** The row's kind as the screen names it. */
 export const kindLabel = (k: Pick<Krav, 'cat'>) => kindOf(k)?.label ?? k.cat
+
+const REASONS: Record<ReviewReason, string> = {
+  unassigned: 'Kravet saknar både kalkylpost och motiverat undantag.',
+  purchase: 'Postens inköp behöver kontrolleras. Arbetstid kan redan ingå.',
+  outside: 'Posten ligger utanför totalen. Kontrollera om den ska ingå.',
+  missing: 'Mängden är okänd. Timmar för posten saknas i totalen.',
+  zero: 'Mängden eller enhetstiden är noll.',
+  base: 'Underlaget för procentpåslaget är ofullständigt.',
+}
+
+/** Reading-time finding only. A link to a post does not prove that the linked work has been priced. */
+export function reviewReason(review: QualityReview | undefined, k: Krav): string | null {
+  if (!review || !Object.hasOwn(review.unresolved, k.id)) return null
+  const reason = review.unresolved[k.id]
+  if (reason === 'purchase' && k.posts?.some((nr) => review.missingMaterials[nr]?.includes(k.id))) {
+    return 'Materialkravet saknar en styrkt koppling till en inköpsrad med mängd.'
+  }
+  return REASONS[reason]
+}
 
 /**
  * How a requirement reads, one answer for the Leveranskrav tab, its filter, Översikt and the Källpanel.
@@ -157,12 +188,29 @@ export const FLAG_KIND: Record<FlagKind, [label: string, glyph: GlyphKind]> = { 
 
 /**
  * Anbud's two lists, decided by typed fields alone and never by the text: what is missing or disagrees is asked of
- * the client, but not code's count beside the reading's (isCountFlag), a note is written into the offer as a
+ * the client. The estimator handles internal checks and disputed counts. A note is written into the offer as a
  * reservation, and a requirement that reads as a question (kravKey) is asked too.
  */
 export type AnbudList = 'fragor' | 'forbehall'
 const FLAG_LIST: Record<FlagKind, AnbudList> = { saknas: 'fragor', motstrid: 'fragor', notering: 'forbehall' }
 export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[] }
+
+/** Keep workbook questions and local corrections ahead of long lists of individual tally observations. */
+export function internalChecks(flags: Flag[]) {
+  const priority = (f: Flag) => {
+    if (f.id.startsWith('form-review-')) return 0
+    if (f.id.startsWith('review-')) return 1
+    return f.id.startsWith('tally-') ? 3 : 2
+  }
+  return flags.filter((f) => f.internal).sort((a, b) => priority(a) - priority(b))
+}
+
+/** The checker assigns checkbox IDs to questions that have a source but no input cell. */
+export function formQuestions(flags: Flag[]): AnbudItem[] {
+  return flags.filter((f) => f.internal && f.id.startsWith('checkbox-')).map((f) => ({
+    sel: `f:${f.id}`, label: 'Internt', glyph: 'ring', title: f.title, desc: f.desc, refs: f.refs,
+  }))
+}
 
 /** The conflict pipeline/check.py adds where code's count of a line differs from the reading's, `count-<nr>`: the
  * estimator settles it on the drawing, so the client is not asked. */
@@ -170,7 +218,7 @@ const isCountFlag = (f: Pick<Flag, 'id'>) => f.id.startsWith('count-')
 
 export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE): Record<AnbudList, AnbudItem[]> {
   const out: Record<AnbudList, AnbudItem[]> = { fragor: [], forbehall: [] }
-  for (const f of b.flags.filter((x) => !isCountFlag(x))) {
+  for (const f of b.flags.filter((x) => !x.internal && !isCountFlag(x))) {
     const [label, glyph] = FLAG_KIND[f.kind]
     out[FLAG_LIST[f.kind]].push({ sel: `f:${f.id}`, label, glyph, title: f.title, desc: f.desc, refs: f.refs })
   }
@@ -280,7 +328,8 @@ export function assumedPct(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult): n
 }
 /** Beside the hours total with the backend, when hours rest on assumed quantities: "79 % av timmarna bygger på antagna
  * mängder · 20 poster". null when none do, or without it. */
-export function assumedNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, live = LIVE): string | null {
+export function assumedNote(b: Pick<ProjectBundle, 'posts' | 'qualityReview'>, calc: CalcResult, live = LIVE): string | null {
   const pct = live ? assumedPct(b, calc) : null
+  if (b.qualityReview && pct != null) return `${fmtNum(pct)} % av timmarna ligger på ${plural(assumedPosts(b, calc).length, 'post', 'poster')} med antagen mängd eller procentsats`
   return pct == null ? null : `${fmtNum(pct)} % av timmarna bygger på antagna mängder · ${plural(assumedPosts(b, calc).length, 'post', 'poster')}`
 }

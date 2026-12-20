@@ -1,5 +1,6 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import type { RunState, RunStatus } from '../app/reading'
+import type { Preview } from '../app/preview'
 
 /**
  * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
@@ -59,7 +60,9 @@ export interface Finished extends Access { id: ProjectId; name: string; run_id: 
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export type Listed = Finished | Unfinished
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
-export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`)
+// A stalled connection must retire live progress just as a failed request does.
+const statusTimeout = () => AbortSignal.timeout(15_000)
+export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`, undefined, statusTimeout())
 
 const runPath = (slug: string, run: string) => `${API}/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
 /** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). `sent`
@@ -87,10 +90,19 @@ export function uploadTender(slug: string, name: string, files: { path: string; 
     }
   })
 }
-export const runStatus = (slug: string, run: string): Promise<RunStatus> => getJson(runPath(slug, run))
+/** Only the open reading asks for tender text. Other screens poll for progress alone. */
+export async function runStatus(slug: string, run: string, version?: string) {
+  let attempt: string | undefined
+  const url = runPath(slug, run) + (version ? `?preview=${encodeURIComponent(version)}` : '')
+  const s = await getJson<RunStatus & { preview?: Preview | string }>(url, (r) => { attempt = r.headers.get('X-Reading-Attempt') ?? undefined }, statusTimeout())
+  return { ...s, attempt }
+}
+export const previewPage = (preview: Preview, d: string, p: number) =>
+  `${runPath(preview.slug, preview.run_id)}/preview/page?${new URLSearchParams({ attempt: preview.attempt, d, p: String(p) })}`
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */
-export const runAction = (slug: string, run: string, act: 'cancel' | 'retry'): Promise<number> =>
-  api(`${runPath(slug, run)}/${act}`, { method: 'POST' }).then((r) => r.status, () => 0)
+export const runAction = (slug: string, run: string, act: 'cancel' | 'retry', attempt: string): Promise<number> =>
+  // Starting a reader can take up to 60 seconds (api/reading.py).
+  api(`${runPath(slug, run)}/${act}`, { method: 'POST', headers: { 'X-Reading-Attempt': attempt }, signal: AbortSignal.timeout(75_000) }).then((r) => r.status, () => 0)
 
 /** Remove a project and all the server keeps of it (DELETE /api/projects/<slug>): 204 when removed, 404 when there was
  * nothing, 409 while it is read; 0 when nothing answered. */
@@ -101,8 +113,8 @@ const runs = new Map<ProjectId, string>()
 /** The run a backend bundle came from (X-Run-Id). Every change names it. */
 export const runOf = (id: ProjectId) => runs.get(id)
 
-async function getJson<T>(url: string, onOk?: (r: Response) => void): Promise<T> {
-  const r = await api(url)
+async function getJson<T>(url: string, onOk?: (r: Response) => void, signal?: AbortSignal): Promise<T> {
+  const r = await api(url, { signal })
   if (!r.ok) throw new Error(`${r.status} ${url}`)
   onOk?.(r)
   return r.json()
@@ -113,9 +125,17 @@ function cached<T>(cache: Map<ProjectId, Promise<T>>, id: ProjectId, load: () =>
   return cache.get(id)!
 }
 const cache = new Map<ProjectId, Promise<ProjectBundle>>()
+/** The header, sidebar and open project share this request. Retry a lost result once for all three. */
+async function backendBundle(id: ProjectId): Promise<ProjectBundle> {
+  const read = () => getJson<ProjectBundle>(`${API}/api/projects/${encodeURIComponent(id)}`, (r) => runs.set(id, r.headers.get('X-Run-Id') ?? ''), statusTimeout())
+  try { return await read() } catch {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    return read()
+  }
+}
 export function loadBundle(id: ProjectId): Promise<ProjectBundle> {
   return cached(cache, id, API
-    ? () => getJson(`${API}/api/projects/${encodeURIComponent(id)}`, (r) => runs.set(id, r.headers.get('X-Run-Id') ?? ''))
+    ? () => backendBundle(id)
     : () => loaders[id]().then((m) => m.default))
 }
 const mcache = new Map<ProjectId, Promise<Manifest>>()

@@ -1,12 +1,13 @@
 """The API's store: one pinned run per project and an append-only log of the estimator's changes in SQLite.
 See api/README.md."""
+import fcntl
 import json
 import math
 import re
 import sqlite3
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -177,7 +178,21 @@ class Store:
         d = self.runs / slug
         if not SLUG.fullmatch(slug) or slug not in [r.name for r in self.runs.iterdir()] or not d.is_dir():
             return []
-        return sorted(r.name for r in d.iterdir() if (r / "bundle.json").is_file() and (r / "report.json").is_file())
+        found = []
+        for run in d.iterdir():
+            bundle, report = run / "bundle.json", run / "report.json"
+            if not bundle.is_file() or not report.is_file():
+                continue
+            # Only one side can withdraw its file. If the reader retired the bundle first,
+            # leave its permission intact and keep this run out of the list.
+            marker = run / ".replaceable"
+            with suppress(FileNotFoundError), marker.open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if not bundle.is_file() or not report.is_file():
+                    continue
+                marker.unlink()
+            found.append(run.name)
+        return sorted(found)
 
     def pinned(self, slug: str) -> str | None:
         """The run shown for slug, or None. The first time slug is seen, its latest finished run is pinned."""

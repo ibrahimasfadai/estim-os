@@ -48,7 +48,7 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Brf Lönnen')
   const record = page.getByTestId('reading-record')
-  await expect(record).toContainText('Listade vad underlaget kräver')
+  await expect(record).toContainText('Listade 0 krav i underlaget')
   await expect(record).toContainText('Gick igenom 3 filer och läste in 2 sidor')
   const check = page.getByTestId('file-check')
   await expect(check).toContainText('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
@@ -60,7 +60,7 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await page.reload()
   await expect(page).toHaveURL(new RegExp(`/p/${slug}/oversikt$`))
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
-  await expect(page.getByTestId('reading-record')).toContainText('Listade vad underlaget kräver')
+  await expect(page.getByTestId('reading-record')).toContainText('Listade 0 krav i underlaget')
 
   // closed and come back: the list has it as being read and opens its wait screen
   await page.goto('/projekt')
@@ -80,8 +80,8 @@ test('the wait screen says what each step found as the record grows, and how lon
   await page.clock.install({ time: Date.now() - 5 * 60_000 })
   const posts = (sec: string, names: string[]) => ({ posts: names.map((name, i) => ({ nr: `${sec}.${i + 1}`, sec, name, q: 4, unit: 'st', t: 0.5, lvl: 'A', refs: [], basis: 'Erfarenhet' })) })
   const answer = {
-    krav: { krav: ['Belysning i trapphusen', 'Uttag i förråden', 'Laddplatser i garaget'].map((text) => ({ text, cat: 'arbete', refs: [] })) },
-    villkor: { villkor: [{ text: 'Garantitiden är fem år', cat: 'villkor', refs: [] }] },
+    'list-1': { krav: [...['Belysning i trapphusen', 'Uttag i förråden', 'Laddplatser i garaget'].map((text) => ({ text, cat: 'arbete', refs: [] })),
+      { text: 'Garantitiden är fem år', cat: 'villkor', refs: [] }] },
     frame: {
       sections: [{ k: '1', name: 'Belysning' }, { k: '2', name: 'Kraft' }],
       outline: [{ nr: '1.1', sec: '1', name: 'Trapphusarmatur', krav: ['K1'] }, { nr: '2.1', sec: '2', name: 'Vägguttag', krav: ['K2'] }, { nr: '2.2', sec: '2', name: 'Laddbox', krav: ['K3'] }],
@@ -93,8 +93,7 @@ test('the wait screen says what each step found as the record grows, and how lon
   await drop(page)
   await expect(now(page)).toHaveText('Skriver posterna, 2 avsnitt samtidigt', { timeout: 20_000 })
   const record = page.getByTestId('reading-record')
-  await expect(record).toContainText('Listade 3 krav i underlaget')
-  await expect(record).toContainText('Gick igenom avtalsvillkoren och lade till 1 krav')
+  await expect(record).toContainText('Listade 4 krav i underlaget')
   await expect(record).toContainText('Lade upp 2 avsnitt med 3 poster')
   const side = page.getByTestId('reading-side').locator('li')
   // the sections start side by side, in either order
@@ -121,10 +120,11 @@ test('the wait screen says what each step found as the record grows, and how lon
   await page.screenshot({ path: test.info().outputPath('sections-1440.png'), animations: 'disabled' })
 
   const flag = { id: 'F1', kind: 'saknas', title: 'Ritning över garaget saknas', desc: 'Planen är i DWG.', refs: [], posts: [] }
-  await standin({ hold: ['antal'], answer: { ...answer, 'review-a': { flags: [flag] }, form: { form: [] } } })
-  await expect(now(page)).toHaveText('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt', { timeout: 20_000 })
+  const field = { section: 'Anbud', label: 'Anbudssumma', kind: 'price', unit: 'kr', refs: [], answer: null }
+  await standin({ hold: ['antal'], answer: { ...answer, 'review-a': { flags: [flag] }, 'docs-1': { docs: [{ id: 'D1', name: 'Beskrivning', pages: [] }], form: [field] } } })
+  await expect(now(page)).toHaveText('Granskar kalkylen och läser resten av underlaget, 4 delar samtidigt', { timeout: 20_000 })
   await expect(record).toContainText('Skrev 3 poster i 2 avsnitt samtidigt')
-  for (const text of ['Skrev 1 notering om saknade handlingar och motsägelser', 'Hittade inget anbudsformulär']) await expect(side.filter({ hasText: text })).toHaveAttribute('data-state', 'done')
+  for (const text of ['Skrev 1 notering om saknade handlingar och motsägelser', 'Sammanfattade sidorna i 1 handling och läste 1 fält i anbudsformuläret']) await expect(side.filter({ hasText: text })).toHaveAttribute('data-state', 'done')
   await expect(side.filter({ hasText: 'Räknar antalen kalkylen vilar på' })).toHaveAttribute('data-state', 'active')
   await expect(clock).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -150,13 +150,14 @@ test('a reading goes on while a deploy stops and starts the server, its screen s
   await drop(page)
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
   const note = await page.getByTestId('reading-note').textContent()
-  const asked = (r: { url: () => string }) => r.url().includes('/runs/')
+  const asked = (r: { url: () => string }) => r.url().includes('/runs/') && r.url().includes('?preview=')
   const away = page.waitForEvent('requestfailed', asked)
   stopServer()
   await away
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
-  await expect(page.getByTestId('reading-note')).toHaveText(note!)
+  await expect(page.getByTestId('reading-note')).toContainText('Det går inte att nå Estim')
   await page.waitForResponse((r) => asked(r) && r.ok(), { timeout: 15_000 })
+  await expect(page.getByTestId('reading-note')).toHaveText(note!)
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
   await expect(page.getByTestId('reading-cancel')).toBeVisible()
 
@@ -206,7 +207,7 @@ test('a name taken a moment ago is passed by, and a reading cancelled from the s
   await page.getByTestId('reading-cancel').click()
   await expect(now(page)).toHaveText('Läsningen är avbruten')
   await expect(page.getByTestId('reading-note')).toHaveText('Det som redan är läst finns kvar. Du kan fortsätta där den slutade.')
-  await expect(page.getByTestId('reading-record')).toContainText('Gick igenom avtalsvillkoren')
+  await expect(page.getByTestId('reading-record')).toContainText('Listade 0 krav i underlaget')
   await expect(page.getByTestId('reading-cancel')).toHaveCount(0)
   await page.goto('/projekt')
   await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Avbruten')
@@ -254,7 +255,7 @@ test('a reading continued from its screen that cannot start says it stopped, on 
     await page.getByTestId('reading-retry').click()
     await expect(now(page)).toHaveText('Läsningen stannade')
     await expect(page.getByTestId('reading-note')).toHaveText('Något gick fel. Det som redan är läst finns kvar, och du kan försöka igen.')
-    await expect(page.getByTestId('reading-record')).toContainText('Gick igenom avtalsvillkoren')
+    await expect(page.getByTestId('reading-record')).toContainText('Listade 0 krav i underlaget')
     // the other project, opened from the side, tells its own reading
     await page.getByTestId(`nav-project-${other}`).click()
     await expect(page).toHaveURL(new RegExp(`/p/${other}/oversikt$`))
@@ -269,7 +270,7 @@ test('a reading continued from its screen that cannot start says it stopped, on 
 })
 
 test('a reading the AI gateway stops is paused, and can be continued later', async ({ page }) => {
-  await standin({ refuse: ['krav'] })
+  await standin({ refuse: ['list-1'] })
   const slug = await drop(page)
   await expect(now(page)).toHaveText('Läsningen är pausad', { timeout: 20_000 })
   await expect(page.getByTestId('reading-note')).toHaveText('Den kan fortsätta senare. Det som redan är läst finns kvar.')
@@ -282,7 +283,7 @@ test('a reading the AI gateway stops is paused, and can be continued later', asy
 })
 
 test('a reading Google refuses for the AI gateway\'s account is paused, says the files are not the cause and that the firm is told, on the screen and in the list', async ({ page }) => {
-  await standin({ provider: ['krav'] })
+  await standin({ provider: ['list-1'] })
   const slug = await drop(page)
   await expect(now(page)).toHaveText('Läsningen är pausad', { timeout: 20_000 })
   await expect(page.getByTestId('reading-note')).toHaveText('Läsningen ligger nere just nu, och det beror inte på filerna. Allt som redan är läst finns kvar. De som driver Estim har fått veta det. Du kan fortsätta läsa senare.')

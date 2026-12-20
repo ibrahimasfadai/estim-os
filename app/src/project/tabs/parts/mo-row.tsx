@@ -9,7 +9,7 @@ import { fmtNum, fmtT } from '../../../lib/format'
 import { setOverride, clearOverride, setNote } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
 import { NormChip } from '../../../ui/NormChip'
-import { UNKNOWN, noSourceText, origin, sourceLabel, unknownQty } from '../../../lib/truth'
+import { UNKNOWN, calculationHint, noSourceText, origin, sourceLabel, unknownQty } from '../../../lib/truth'
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { drawingCount } from '../../../lib/marks'
@@ -105,7 +105,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
           {code !== null && code !== c.q && <span data-testid={`drawn-${p.nr}`} title={`Koden räknar ${fmtQ(code)} på ritningen`} style={{ display: 'block', fontSize: 12, lineHeight: 1.45, marginTop: 3, color: 'var(--S-fg)' }}>ritningen {fmtQ(code)}</span>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
-        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} /></span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} title={calculationHint(c.lvl, b.qualityReview, p.nr)} /></span>
       </div>
       {open && <PostDetail p={p} c={c} />}
     </div>
@@ -119,7 +119,8 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const [writing, setWriting] = useState(false)
   const draw = drawingRef(p)
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
-  const scopeRefs = p.refs.filter((r) => !r.sym)
+  const counted = b.qualityReview?.calculations?.[p.nr] && new Set(p.qtyRefs?.map(refKey))
+  const scopeRefs = p.refs.filter((r) => !r.sym && !counted?.has(refKey(r)))
   const noSrc = noSourceText(p)
   const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
   const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }

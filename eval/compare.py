@@ -13,24 +13,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eval.scorecard import EVAL, duplicates, page_lines, places  # noqa: E402
+from eval.scorecard import EVAL, duplicates, fast_generation, page_lines, places, quality_reading  # noqa: E402
 from pipeline.check import cited_lines, verify_refs  # noqa: E402
 from pipeline.read import records, step_of  # noqa: E402
 
 
-def quotes(record: Path, lines: dict, dup: dict) -> tuple[dict, int]:
+def quotes(record: Path, lines: dict, dup: dict, intake=None) -> tuple[dict, int]:
     """The lines the checked quotes of the record's answer cover, {(doc, page): {line index}}, and how many of its
     quotes fail the check."""
     cited, dropped = [], []
-    verify_refs(json.loads(json.loads(record.read_text())["answer"]), lines, {"verified": 0, "moved": 0}, dropped,
-                cited, "")
+    call = json.loads(record.read_text())
+    step = call.get("step", "")
+    schema = call.get("request", {}).get("generationConfig", {}).get("responseSchema", {})
+    if step == "frame" and (intake is not None or "tallyPlan" in schema.get("properties", {})):
+        _, answer = fast_generation(call, {}, quality=True)
+    elif intake is not None and step.startswith("list-"):
+        from eval.sources import page_breaks
+        from pipeline import evidence, operations
+        _, answer = fast_generation(call, intake, quality=True)
+        edge = page_breaks({step: call}, {step: answer}, intake, lines)
+        allowed = frozenset((p["d"], p["p"]) for p in answer["sidor"])
+        books = frozenset(f["id"] for f in intake["files"] if f["kind"] == "xlsx")
+        answer, rejected = evidence.resolve(answer, lines, allowed, step, redacted=books, quality=True,
+                                            reused=operations.citations({"refs": list(edge.values())}))
+        dropped.extend(d for d in rejected if d["ref"] is not None)
+    else:
+        answer = json.loads(call["answer"])
+    verify_refs(answer, lines, {"verified": 0, "moved": 0}, dropped, cited, "")
     return cited_lines(lines, cited, dup)[0], len(dropped)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run", type=Path, help="the run folder")
-    ap.add_argument("step", help="the step, as its record's file name gives it: krav, frame, posts-1 ...")
+    ap.add_argument("step", help="the step, as its record's file name gives it: list-1, frame, posts-1 ...")
     a = ap.parse_args(argv)
     run = a.run.expanduser().resolve()
     new = next((run / "calls" / name for name in records(run) if step_of(name) == a.step), None)
@@ -39,12 +55,23 @@ def main(argv=None):
         sys.exit(f"Nothing to compare: {run} has no record of {a.step} in calls/" if new is None else
                  f"Nothing to compare: no record of {a.step} was moved aside in {run}. Ask it again first: "
                  f"pipeline/run.py <tender> <slug> --run-id {run.name} --only {a.step}")
-    slug = json.loads((run / "run.json").read_text())["slug"]
-    bundle = json.loads((run / "bundle.json").read_text())
-    lines, dup = page_lines(run, bundle), duplicates(bundle)
+    meta = json.loads((run / "run.json").read_text())
+    slug, intake = meta["slug"], None
+    if quality_reading(meta.get("settings", {})):
+        from eval.sources import line_boxes
+        # Replacing one integrated answer withdraws the stale bundle. Intake still identifies every original.
+        intake = json.loads((run / "intake.json").read_text())
+        docs = [dict(f, file=Path(f["name"]).name) for f in intake["files"] if f.get("id") and f.get("pages")]
+        bundle = {"docs": docs}
+        lines = line_boxes(run, bundle)
+        dup = {(d["id"], pg["p"]): (key, int(p)) for d in docs for pg in d["pages"] if pg.get("duplicate_of")
+               for key, _, p in [pg["duplicate_of"].rpartition(" p")]}
+    else:
+        bundle = json.loads((run / "bundle.json").read_text())
+        lines, dup = page_lines(run, bundle), duplicates(bundle)
     every = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else []
     misses = [m for m in every if m["slug"] == slug]
-    got = {"old": quotes(old[-1], lines, dup), "new": quotes(new, lines, dup)}
+    got = {"old": quotes(old[-1], lines, dup, intake), "new": quotes(new, lines, dup, intake)}
     print(f"{a.step} of {run}\n  old: {old[-1].relative_to(run)}\n  new: {new.relative_to(run)}")
     quoted = []
     for miss, where in zip(misses, places(run, bundle, lines, dup, misses), strict=True):

@@ -31,7 +31,8 @@ PARTS = {
     "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/read.py", "pipeline/run.py"],
     "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
     "api/serve.py": ["api/serve.py"],
-    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/reading.py", "api/store.py"],
+    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/postgres.py",
+                       "api/reading.py", "api/store.py"],
     "ai_gateway/": ["ai_gateway/serve.py"],
 }
 TRUSTED = "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, besides the owner

@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!api/*.py
+!app/package.json
+!app/bun.lock
+!app/tsconfig*.json
+!app/vite.config.ts
+!app/index.html
+!app/src/**
+!app/public/brand/**
+!deploy/managed/start.sh

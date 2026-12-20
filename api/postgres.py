@@ -29,6 +29,7 @@ class Database:
                     SELECT 1 FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT rolbypassrls
                     AND pg_has_role('estim_app', 'USAGE') AND NOT has_schema_privilege('estim', 'CREATE')
                     AND row_security_active('estim.tenders') AND row_security_active('estim.changes')
+                    AND row_security_active('estim.reading_pages')
                     AND row_security_active('estim.jobs') AND NOT pg_has_role('estim_worker', 'USAGE')
                     AND row_security_active('estim.uploads') AND row_security_active('estim.file_versions')
                     AND row_security_active('estim.assignments') AND row_security_active('estim.memberships')
@@ -147,7 +148,13 @@ class Tenders:
         return row[0] if row else None
 
     def listed(self, projects: Path) -> list[dict]:
-        out = []
+        out = [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": run,
+                "addedAt": at.isoformat(), "reading": {"job": state, "reason": reason, "running": running, "end": None}}
+               for slug, firm, name, role, run, at, state, reason, running in self.db.execute("""
+            SELECT t.id::text, t.firm::text, t.name, a.role, j.id::text, j.submitted, j.state, j.reason, j.running
+            FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
+            JOIN job_status j ON j.tender = t.id WHERE t.managed
+        """)]
         rows = self.db.execute("""
             SELECT t.id::text, t.firm::text, t.name, t.run_id, a.role,
                    (SELECT count(*) FROM changes c WHERE c.tender = t.id AND c.run_id = t.run_id)

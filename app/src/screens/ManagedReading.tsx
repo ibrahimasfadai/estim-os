@@ -1,0 +1,133 @@
+import { useEffect, useState } from 'react'
+import { CheckCircle2, CirclePause, WifiOff } from 'lucide-react'
+import { checkedPreview, type Preview } from '../app/preview'
+import { refreshProjects } from '../app/readings'
+import { fmtNum, plural } from '../lib/format'
+import { jobStatus, runAction, type Unfinished } from '../projects'
+import { FileCheck } from './Reading'
+import { ReadingPreview } from './ReadingPreview'
+
+type Reply = Awaited<ReturnType<typeof jobStatus>>
+type Progress = Omit<Reply, 'preview'> & { preview?: Preview }
+
+const title = {
+  pending_verification: 'Kontrollerar filerna',
+  queued: 'Läsningen står i kö',
+  reading: 'Läser underlaget',
+  stopped: 'Läsningen har stannat',
+  completed: 'Utkastet är klart för granskning',
+}
+
+const stops: Record<string, string> = {
+  cancelled: 'Läsningen avbröts. Du kan fortfarande granska de källor som hann kontrolleras.',
+  expired: 'Tiden för filkontrollen gick ut. Ladda upp underlaget igen.',
+  invalid_input: 'En fil gick inte att verifiera. Kontrollera filerna och ladda upp underlaget igen.',
+  revoked: 'Behörigheten att läsa underlaget har ändrats. Kontakta projektägaren.',
+  reconciliation: 'Kostnaden för ett svar är oklar. Estim måste kontrollera debiteringen innan läsningen kan fortsätta.',
+  provider_refused: 'Lästjänsten nekade begäran. Kontakta Estim.',
+  provider_blocked: 'Lästjänsten blockerade en del av underlaget. Kontakta Estim.',
+  invalid_provider_answer: 'Lästjänstens svar gick inte att kontrollera. Kontakta Estim.',
+}
+
+function note(s: Progress) {
+  if (s.state === 'completed') return 'Kontrollera mängderna mot originalen. Utkastet är inte godkänt för anbud.'
+  if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Aktiva projekt.'
+  if (s.reason && stops[s.reason]) return stops[s.reason]
+  if (s.failure?.reason === 'too-large') return 'En del av underlaget är för stor för lästjänsten. Dela upp filerna och försök igen.'
+  if (s.failure?.reason === 'record') return 'Det gick inte att verifiera läsningens resultat. Kontakta Estim.'
+  if (s.failure?.reason === 'gateway') return 'Lästjänsten kunde inte ta emot fler frågor. Kontakta Estim.'
+  if (s.failure?.section) return `Avsnittet ”${s.failure.section}” kunde inte färdigställas. Kontrollera underlaget för avsnittet.`
+  const step = s.failure?.step?.split('-')[0]
+  if (step === 'form') return 'Anbudsformuläret kunde inte läsas färdigt. Kontrollera svarsfälten i originalet.'
+  if (step === 'frame') return 'Det gick inte att fördela kraven på kalkylens avsnitt. Granska kraven nedan.'
+  if (step === 'review' || step === 'check') return 'Slutkontrollen misslyckades. Kalkylen behöver granskas av Estim.'
+  if (!s.total) return 'Det gick inte att läsa sidorna. Kontrollera filformaten och prova med ett nytt underlag.'
+  return 'Alla krav kunde inte kontrolleras. Granska filerna och kontakta Estim.'
+}
+
+const card = { width: '100%', maxWidth: 700, padding: '22px clamp(16px, 4vw, 28px)' }
+
+export default function ManagedReading({ entry }: { entry: Unfinished }) {
+  const { id, run_id: run, reading: { job } } = entry
+  const [shown, show] = useState<Progress>()
+  const [offline, setOffline] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [check, setCheck] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    let prior: Preview | undefined
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      let delay = 1000
+      try {
+        const s = await jobStatus(id, run, prior?.version)
+        if (!live) return
+        if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
+        const preview = checkedPreview(id, run, s, prior)
+        if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
+            s.tallies !== (preview?.tallies?.length ?? 0) ||
+            (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
+        prior = preview
+        show({ ...s, preview })
+        setOffline(false)
+        if (s.state !== job) void refreshProjects().catch(() => {})
+        if (s.state === 'completed' || s.state === 'stopped') delay = 10_000
+      } catch {
+        if (!live) return
+        prior = undefined
+        show(undefined)
+        setOffline(true)
+      }
+      timer = setTimeout(poll, delay)
+    }
+    void poll()
+    return () => { live = false; clearTimeout(timer) }
+  }, [id, run, job, check])
+
+  const stop = async () => {
+    setStopping(true)
+    await runAction(id, run, 'cancel', '')
+    // A lost response is ambiguous. Read the job again before offering another action.
+    show(undefined)
+    setCheck(n => n + 1)
+    setStopping(false)
+  }
+
+  const s = shown
+  const done = s?.state === 'completed'
+  const stopped = s?.state === 'stopped'
+  return (
+    <main data-testid="managed-reading" style={{ width: '100%', padding: '22px clamp(10px, 3vw, 28px) 64px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, overflowWrap: 'anywhere' }}>
+      <section className="card" style={card}>
+        {!s ? <div role="status">{offline ? <><WifiOff size={16} /> Kontakten bröts. Vi försöker igen automatiskt.</> : 'Hämtar läsningen …'}</div> : <>
+          <div aria-live="polite">
+            <h2 style={{ margin: 0, display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500, fontSize: 19 }}>
+              {done && <CheckCircle2 size={20} color="var(--B-fg)" />}
+              {stopped && <CirclePause size={20} color="var(--A-fg)" />}
+              {s.reason === 'cancelled' ? 'Läsningen är avbruten' : title[s.state]}
+            </h2>
+            <p style={{ margin: '6px 0 16px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5 }}>{note(s)}</p>
+            <div className="num" style={{ display: 'grid', gap: 6, fontSize: 14, whiteSpace: 'normal' }}>
+              <span>{fmtNum(s.verified_bytes)} av {fmtNum(s.total_bytes)} byte verifierade</span>
+              <span>{fmtNum(s.verified_files)} av {plural(s.total_files, 'fil', 'filer')} {s.total_files === 1 ? 'kontrollerad' : 'kontrollerade'}</span>
+              {s.total !== null && <span>{fmtNum(s.processed)} av {plural(s.total, 'sida', 'sidor')} {s.total === 1 ? 'läst' : 'lästa'}</span>}
+              {s.preview && <span>{fmtNum(s.requirements)} krav med kontrollerade citat · {plural(s.tallies, 'preliminär mängd', 'preliminära mängder')}</span>}
+            </div>
+          </div>
+          {s.own && !done && !stopped && <button className="btn" disabled={stopping} onClick={() => void stop()} style={{ marginTop: 16 }}>
+            {stopping ? 'Avbryter …' : 'Avbryt läsningen'}
+          </button>}
+        </>}
+      </section>
+      {done && s?.draft && <section className="card" style={card}>
+        <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 500 }}>Kalkylutkast · {plural(s.draft.length, 'post', 'poster')}</h3>
+        {s.draft.map(p => <div key={p.nr} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '10px 0', fontSize: 14, borderTop: '1px solid var(--row)' }}>
+          <span>{p.nr} · {p.name}</span><span className="num">{p.q === null ? 'Okänt antal' : `${p.q.toLocaleString('sv-SE', { maximumSignificantDigits: 17 })} ${p.unit}`}</span>
+        </div>)}
+      </section>}
+      {s?.preview && <ReadingPreview key={s.preview.attempt} preview={s.preview} />}
+      {s?.files && <FileCheck files={s.files} />}
+    </main>
+  )
+}

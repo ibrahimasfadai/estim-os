@@ -325,7 +325,8 @@ class Operations:
             if not r.gateway:
                 try:
                     replacement(r.run)
-                    r.gateway = Vertex(f"{r.run.parent.name}/{r.run.name}", r.files, r.run, pilot=True, fast=r.fast)
+                    r.gateway = Vertex(f"{r.run.parent.name}/{r.run.name}", r.files, r.run,
+                                       pilot=True, fast=r.fast, direct=r.direct)
                 except BaseException as error:
                     self.failed = error
                     raise

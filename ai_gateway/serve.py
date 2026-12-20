@@ -19,6 +19,7 @@ A request of any other shape than the one pipeline/read.py sends is refused with
 or asked. Callers hold AI_GATEWAY_TOKEN, checked before a body is read. The page at / shows the counts to the owner, who
 signs in with PAGE_KEY. /version answers anyone the commit the image was built of, so a deploy sees its code answer.
 /name answers a caller with its token the service's name, so a caller sees which AI gateway takes its token."""
+import base64
 import hashlib
 import hmac
 import html
@@ -36,6 +37,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from functools import partial
 from http.client import HTTPException
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -88,11 +90,11 @@ Snapshot = tuple[dict, dict]            # period fields and Firestore preconditi
 
 
 def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
-         timeout: float = 30) -> tuple[int, str, bytes]:
+         timeout: float = 30, *, opener=None) -> tuple[int, str, bytes]:
     """One request; an HTTP error is an answer like any other. Status, content type and body."""
     req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with (urllib.request.urlopen if opener is None else opener)(req, timeout=timeout) as r:
             return r.status, r.headers.get("Content-Type", ""), r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get("Content-Type", ""), e.read()
@@ -166,14 +168,16 @@ class StoreError(Exception):
 class Store:
     """Firestore over its REST API, as the service's identity."""
 
-    def __init__(self, host: str, project: str, database: str, token: Callable[[], str], *, development: bool):
+    def __init__(self, host: str, project: str, database: str, token: Callable[[], str], *,
+                 development: bool, request=http):
+        self.request = request
         self.root = f"projects/{project}/databases/{database}/documents"
         self.url, self.token = f"{host}/v1/{self.root}", token
         self.pilot_limit = DEV_PILOT_LIMIT if development else PILOT_LIMIT
         self.pilot_floor = DEV_PILOT_FLOOR if development else 0
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, Any]:
-        status, _, data = http(method, self.url + path, None if body is None else json.dumps(body).encode(),
+        status, _, data = self.request(method, self.url + path, None if body is None else json.dumps(body).encode(),
                                {"Authorization": f"Bearer {self.token()}", "Content-Type": "application/json"})
         return status, json.loads(data or b"null")
 
@@ -313,12 +317,13 @@ class Bucket:
     """The files callers hand over, in Cloud Storage over its JSON API as the service's identity, each object named by
     the sha256 of its bytes."""
 
-    def __init__(self, host: str, name: str, token: Callable[[], str]):
+    def __init__(self, host: str, name: str, token: Callable[[], str], request=http):
+        self.request = request
         self.name, self.token = name, token
         self.objects, self.upload = f"{host}/storage/v1/b/{name}/o", f"{host}/upload/storage/v1/b/{name}/o"
 
     def call(self, method: str, url: str, body: bytes | None = None, ok: tuple = (200,)) -> tuple[int, bytes]:
-        status, _, data = http(method, url, body, {"Authorization": f"Bearer {self.token()}",
+        status, _, data = self.request(method, url, body, {"Authorization": f"Bearer {self.token()}",
                                                     "Content-Type": "application/octet-stream"}, 600)
         if status not in ok:
             raise StoreError(f"Cloud Storage answered {status}: {data[:300]!r}")
@@ -394,7 +399,7 @@ def schema(node: Any, depth: int = 1) -> bool:
     return kind == "BOOLEAN" and not extra
 
 
-def unlike_reader(req: Any) -> str:
+def unlike_reader(req: Any, *, scoped: bool = False) -> str:
     """What sets req apart from a request pipeline/read.py sends, in one sentence, or "" when nothing does. The reader
     sends one turn of the user whose parts are texts and files named by sha256, and generationConfig with
     maxOutputTokens, responseMimeType, responseSchema and thinkingConfig.thinkingLevel. To continue, it also sends
@@ -409,7 +414,7 @@ def unlike_reader(req: Any) -> str:
             and turns[0].keys() == {"role", "parts"} and turns[0]["role"] == "user"
             and isinstance(turns[0]["parts"], list)):
         return 'contents is one turn of the user, [{"role": "user", "parts": [...]}].'
-    if n := next((n for n, part in enumerate(turns[0]["parts"], 1) if not is_part(part)), 0):
+    if n := next((n for n, part in enumerate(turns[0]["parts"], 1) if not is_part(part, scoped)), 0):
         return (f'Part {n} is neither {{"text": <text>}} nor {{"inline_data": {{"mime_type": <type>, "sha256": <the '
                 "sha256 of the file's bytes, 64 lowercase hex digits>}}}}.")
     think = gen.get("thinkingConfig", {}) if isinstance(gen, dict) else None
@@ -428,12 +433,18 @@ def unlike_reader(req: Any) -> str:
     return ""
 
 
-def is_part(part: Any) -> bool:
+def is_part(part: Any, scoped: bool = False) -> bool:
     """A part the reader sends: a text, or a file named by the sha256 of its bytes."""
     if not (isinstance(part, dict) and len(part) == 1):
         return False
     if "text" in part:
         return isinstance(part["text"], str)
+    if scoped and "inlineData" in part:
+        inline = part.get("inlineData")
+        if not (isinstance(inline, dict) and inline.keys() == {"mimeType", "data"}
+                and inline["mimeType"] in ("application/pdf", "image/webp") and isinstance(inline["data"], str)):
+            return False
+        return bool(base64.b64decode(inline["data"], validate=True))
     ref = part.get("inline_data")
     return (isinstance(ref, dict) and ref.keys() == {"mime_type", "sha256"} and isinstance(ref["mime_type"], str)
             and is_sha(ref["sha256"]))
@@ -612,7 +623,10 @@ class Dispatch(Protocol):
 
 
 class Gateway:
-    def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+    def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 *, opener=None):
+        self.request = partial(http, opener=opener)
+        self.in_process = opener is not None
         if missing := [k for k in NEEDS if not env.get(k)]:
             raise SystemExit(f"the AI gateway needs {', '.join(missing)}")
         if env["AI_GATEWAY_TOKEN"] == env["PAGE_KEY"]:
@@ -640,18 +654,19 @@ class Gateway:
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         database = env.get("FIRESTORE_DATABASE") or "ai-gateway"
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project, database,
-                           self.google, development=self.name == database == "ai-gateway-dev")
+                           self.google, request=self.request,
+                           development=self.name == database == "ai-gateway-dev")
         # Only the original pilot bucket supports the unscoped reader protocol. Managed
         # staging needs a verified worker attempt. Caller-supplied headers cannot grant one.
         self.pilot = env["FILES_BUCKET"] == f"{project}-ai-gateway-files"
         self.bucket = Bucket(env.get("STORAGE_HOST") or "https://storage.googleapis.com", env["FILES_BUCKET"],
-                             self.google)
+                             self.google, request=self.request)
 
     def google(self) -> str:
         """The service's own access token, from the metadata server, kept until a minute before it expires."""
         with self.lock:
             if time.time() > self.until - 60:
-                status, _, data = http("GET", self.metadata, headers={"Metadata-Flavor": "Google"}, timeout=10)
+                status, _, data = self.request("GET", self.metadata, headers={"Metadata-Flavor": "Google"}, timeout=10)
                 if status != 200:
                     raise StoreError(f"the metadata server gave no token ({status})")
                 got = json.loads(data)
@@ -691,7 +706,7 @@ class Gateway:
             req = json.loads(body, object_pairs_hook=unique)
             if route != "generate":
                 req = text_request(model, req)
-            elif why := unlike_reader(req):
+            elif why := unlike_reader(req, scoped=self.in_process and scope is not None):
                 return text(400, why)
             else:
                 thinking = req["generationConfig"].get("thinkingConfig", {})
@@ -726,13 +741,13 @@ class Gateway:
                 ref = part.pop("inline_data")
                 part["fileData"] = {"mimeType": ref["mime_type"], "fileUri": self.bucket.uri(ref["sha256"])}
             gen = req["generationConfig"]
-            if "experiment" in line or "responseSchema" in gen or files or "continuationToken" in req:
+            if "experiment" in line or "responseSchema" in gen or files or scope or "continuationToken" in req:
                 # countTokens is only an estimate for pictures. Reserve the entire window, including schema,
                 # every file and any continuation. Gemini 4 long decodes require v1beta1 from the first segment.
                 prompt = CONTEXT
             else:
                 count = json.dumps({"contents": req["contents"]}).encode()
-                status, kind, got = http("POST", f"{base}:countTokens", count, self.vertex_headers(), 120)
+                status, kind, got = self.request("POST", f"{base}:countTokens", count, self.vertex_headers(), 120)
                 if status != 200:
                     self.refused_by_google(self.periods(now)[0], line["at"], status)
                     return status, {"Content-Type": kind}, got
@@ -838,7 +853,7 @@ class Gateway:
                pilot: bool) -> tuple[Reply, dict, float]:
         """Only explicit free failures release a reservation without usage. Transport failures have no receipt."""
         try:
-            status, kind, got = http("POST", url, payload, headers, 900)
+            status, kind, got = self.request("POST", url, payload, headers, 900)
         except (OSError, HTTPException) as e:
             return (text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again."),
                     {"unknown": True}, worst)
@@ -1041,7 +1056,7 @@ class Gateway:
                 return
             told = {"ref": "main", "inputs": {"level": level, "gateway": self.name}}
             try:
-                status, _, _ = http("POST", self.github, json.dumps(told).encode(),
+                status, _, _ = self.request("POST", self.github, json.dumps(told).encode(),
                                     {"Authorization": f"Bearer {self.github_token}",
                                      "Accept": "application/vnd.github+json"}, 15)
                 if status != 204:

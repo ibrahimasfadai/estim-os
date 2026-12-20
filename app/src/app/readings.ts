@@ -54,7 +54,9 @@ export async function refreshProjects(): Promise<void> {
   const firms = useMe.getState().me?.firms ?? []
   const ps = (await listProjects()).map((p) => {
     const firm = firms.length > 1 && firms.find((f) => f.id === p.firm)
-    return firm ? { ...p, name: `${firm.name} · ${p.name}` } : p
+    if (!firm) return p
+    const name = firms.some(f => f.id !== firm.id && f.name === firm.name) ? `${firm.name} · ${firm.id.slice(0, 8)}` : firm.name
+    return { ...p, name: `${name} · ${p.name}` }
   })
   if (order < lastList) return
   lastList = order
@@ -67,7 +69,7 @@ export async function refreshProjects(): Promise<void> {
   useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
   useReadings.setState({
     loaded: true, reconnecting: false, list,
-    editable: Object.fromEntries(ps.map((p) => [p.id, p.role === 'editor' || p.role === 'owner'])),
+    editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
   })
 }

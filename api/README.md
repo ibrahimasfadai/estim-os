@@ -92,14 +92,23 @@ a generation-bound part fetcher and a private scratch root. Verification checkpo
 file starts again from its first part to compute its SHA-256. A changed part stops the job. The 24-hour upload
 deadline applies through sealing. After sealing, closing the browser has no effect on a reading.
 
-Without a reader and managed gateway the worker leaves readings queued. The local proof supplies a synthetic
-reader with a tender directory, `runs/<tender>/<run_id>` and a scoped call for each logical model step.
-It produces `events.jsonl`, `report.json` and `bundle.json`. A successful end event and matching IDs are required.
-Only the current attempt can commit `reading_results`. The real reader, protected result assets and progress
-screen still need integration. The managed HTTP gateway stays closed to unscoped calls and file hashes.
+Without a reader and managed gateway the worker leaves readings queued. For the local managed proof, pass
+[`read` and `SyntheticGateway(cloud)`](../tools/managed_reader.py) together. The adapter runs the integrated
+fast quality reader on a private tender and `runs/<tender>/<run_id>`, with the gateway and a synthetic cloud
+in the same process. It accepts no live gateway or pilot settings. Each request carries the selected bytes.
+The gateway's 4 MiB JSON limit includes base64 and prompts. Oversized requests stop before dispatch.
 
-A step name identifies one logical request within a run. Reuse it across attempts with the same model, route
-and body to recover the stored answer. Distinct steps can overlap. Concurrent callers for the same step
+The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
+file check, checked sources, provisional counts and any failure step or section. A poll with the last version
+gets just the version in place of unchanged evidence. Each checkpoint commits cited page images and their
+references together. Only the visible attempt's cited pages can be opened, using the active tab session.
+Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
+IDs and a byte-for-byte rebuild precede publication. The app receives draft quantities only on completion.
+The full result, reader ledger and provider replies stay private. Editing, approval and export remain closed.
+
+The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
+them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
+the reader reuses the same bytes. Distinct steps can overlap. Concurrent callers for the same step
 wait for the first reply. The gateway checks budgets and commits the dispatch before sending.
 
 A settled refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
@@ -115,7 +124,7 @@ The browser check uses the app dependencies and Chromium. It uses synthetic acco
 
 ```
 ESTIM_REQUIRE_POSTGRES=1 ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q \
-  tests/test_membership.py tests/test_private_upload.py tests/test_jobs.py
+  tests/test_membership.py tests/test_private_upload.py tests/test_jobs.py tests/test_managed_reader.py
 ```
 
 ## Local simulator and pilot file format

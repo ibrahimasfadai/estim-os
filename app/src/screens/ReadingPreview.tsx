@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, FileText } from 'lucide-react'
 import type { Preview } from '../app/preview'
 import { documentNames } from '../lib/docnames'
 import { fmtNum, plural } from '../lib/format'
-import { previewPage } from '../projects'
+import { api, previewPage, privateSession } from '../projects'
 import { PageImage } from '../viewers/PageView'
 
 const FIRST = 5
@@ -86,6 +86,26 @@ function PreviewList({ preview, kind }: { preview: Preview; kind: 'tallies' | 'r
 
 function Citation({ source: r, preview, open, toggle }: { source: Source; preview: Preview; open: boolean; toggle: () => void }) {
   const [missing, setMissing] = useState(false)
+  const url = previewPage(preview, r.d, r.p)
+  const [image, setImage] = useState<string>()
+  const src = privateSession() ? image : url
+  useEffect(() => {
+    if (!open || missing || !privateSession()) return
+    const controller = new AbortController()
+    let object: string | undefined
+    void api(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) }).then(async response => {
+      if (!response.ok) throw new Error('page unavailable')
+      const data = await response.blob()
+      if (controller.signal.aborted) return
+      object = URL.createObjectURL(data)
+      setImage(object)
+    }).catch(() => { if (!controller.signal.aborted) setMissing(true) })
+    return () => {
+      controller.abort()
+      if (object) URL.revokeObjectURL(object)
+      setImage(undefined)
+    }
+  }, [open, missing, url])
   const viewer = useRef<HTMLDivElement>(null)
   const inView = useRef(false)
   useLayoutEffect(() => {
@@ -118,8 +138,8 @@ function Citation({ source: r, preview, open, toggle }: { source: Source; previe
       </button>
       {open && (
         <div ref={viewer} style={{ display: 'flex', height: 'min(60vh, 500px)', border: '1px solid var(--border)', borderRadius: 12, marginTop: 6, overflow: 'hidden' }}>
-          {missing ? <span className="lbl" role="status" style={{ margin: 'auto' }}>Väntar på sidan…</span> :
-            <PageImage doc={{ id: r.d, name: r.name }} p={r.p} ar={r.ar} src={previewPage(preview, r.d, r.p)} onError={() => setMissing(true)}
+          {missing || !src ? <span className="lbl" role="status" style={{ margin: 'auto' }}>Väntar på sidan…</span> :
+            <PageImage doc={{ id: r.d, name: r.name }} p={r.p} ar={r.ar} src={src} onError={() => setMissing(true)}
               header={<span className="lbl">Sida {fmtNum(r.p)}</span>} defaultZoom={1}
               boxes={r.boxes.map((rect) => ({ rect, focus: true, label: 'Citat i underlaget' }))} focusKey={r.q} />}
         </div>

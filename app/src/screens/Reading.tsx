@@ -196,7 +196,7 @@ function PhaseMark({ phase }: { phase: Phase }) {
 
 const KIND_ICON = { pdf: FileText, docx: FileText, xlsx: Sheet, csv: Sheet, image: Image, duplicate: Copy, unread: FileX } as const
 
-function FileCheck({ files }: { files: RunStatus['files'] & object }) {
+export function FileCheck({ files }: { files: RunStatus['files'] & object }) {
   const [more, setMore] = useState(false)
   const rows = fileRows(files)
   const shown = more ? rows : rows.slice(0, SHOW)

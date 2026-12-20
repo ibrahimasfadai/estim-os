@@ -36,7 +36,8 @@ export interface FileCheck {
 /** `now` is the server's time as it answered, the clock every event's `at` is on. */
 export interface RunStatus { run_id: string; running: boolean; files: FileCheck[] | null; events: RunEvent[]; now: string }
 /** How a reading stands: whether a process reads it now, and the run event its last invocation ended with. */
-export interface RunState { running: boolean; end: RunEvent | null }
+export type JobState = 'pending_verification' | 'queued' | 'reading' | 'completed' | 'stopped'
+export interface RunState { running: boolean; end: RunEvent | null; job?: JobState; reason?: string | null }
 
 export type Phase = 'uploading' | 'upload-failed' | 'unstarted' | 'reading' | 'done' | 'cancelled' | 'paused' | 'down' | 'failed' | 'gone' | 'refused'
 export type Action = 'cancel' | 'retry' | 'upload'
@@ -92,7 +93,9 @@ const STOPPED: Record<string, Phase> = { gateway: 'paused', held: 'paused', prov
 export const uploadPhase = (failed: number | null): Phase => (failed === null ? 'uploading' : failed === 503 ? 'unstarted' : 'upload-failed')
 
 /** While a process reads the run it is being read, also in the moment its last event is written. */
-export function phaseOf({ running, end }: RunState): Phase {
+export function phaseOf({ running, end, job, reason: jobReason }: RunState): Phase {
+  if (job === 'stopped' && jobReason === 'cancelled') return 'cancelled'
+  if (job) return job === 'completed' ? 'done' : job === 'stopped' ? 'failed' : 'reading'
   if (running) return 'reading'
   if (!end) return 'gone'
   if (end.outcome === 'done' || end.outcome === 'cancelled' || end.outcome === 'refused') return end.outcome

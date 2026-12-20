@@ -287,6 +287,7 @@ CREATE TABLE jobs (
     state text NOT NULL DEFAULT 'pending_verification'
         CHECK (state IN ('pending_verification','queued','reading','stopped','completed')),
     reason text, attempt uuid, worker name, lease_until timestamptz,
+    verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
     UNIQUE (firm, id), UNIQUE (firm, tender),
     FOREIGN KEY (firm, tender, person, suffix) REFERENCES uploads (firm, tender, person, suffix)
 );
@@ -295,6 +296,17 @@ CREATE TABLE job_attempts (
     firm uuid, job uuid, id uuid, worker name NOT NULL, phase text NOT NULL,
     started timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY (firm, job, id),
     FOREIGN KEY (firm, job) REFERENCES jobs (firm, id)
+);
+-- Page images belong to one checked snapshot's attempt. PDF cuts are worker-only
+-- inputs for replay. Re-cutting the same pages can produce different bytes.
+CREATE TABLE reading_pages (
+    firm uuid, job uuid, attempt uuid, path text, image bytea NOT NULL,
+    PRIMARY KEY (firm, job, attempt, path),
+    FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
+);
+CREATE TABLE reading_cuts (
+    firm uuid, job uuid, path text, pdf bytea NOT NULL,
+    PRIMARY KEY (firm, job, path), FOREIGN KEY (firm, job) REFERENCES jobs (firm, id)
 );
 CREATE TABLE provider_steps (
     firm uuid, job uuid, step text, request_key uuid UNIQUE NOT NULL,
@@ -307,6 +319,7 @@ CREATE TABLE provider_steps (
 );
 CREATE TABLE reading_results (
     firm uuid, job uuid, attempt uuid NOT NULL, bundle jsonb NOT NULL, report jsonb NOT NULL,
+    ledger jsonb,
     PRIMARY KEY (firm, job), FOREIGN KEY (firm, job, attempt) REFERENCES job_attempts (firm, job, id)
 );
 ALTER TABLE worker_firms ENABLE ROW LEVEL SECURITY;
@@ -314,10 +327,19 @@ ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE provider_steps ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reading_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reading_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reading_cuts ENABLE ROW LEVEL SECURITY;
+CREATE POLICY cited ON reading_pages FOR SELECT USING (EXISTS (
+    SELECT FROM jobs j WHERE j.firm = reading_pages.firm AND j.id = reading_pages.job
+        AND j.preview->>'attempt' = reading_pages.attempt::text
+));
 CREATE POLICY visible_job ON jobs FOR SELECT USING ((firm, tender) IN (SELECT firm, tender FROM uploads));
 
 CREATE VIEW job_status WITH (security_invoker = true) AS
-    SELECT j.id, j.tender, j.verified_bytes, j.steps,
+    SELECT j.id, j.tender, j.submitted, j.verified_bytes, j.verified_files, j.steps,
+        j.files, j.preview, j.failure, j.draft, u.person = actor() AS own,
+        (SELECT sum(size) FROM file_versions WHERE tender = j.tender) AS total_bytes,
+        (SELECT count(*) FROM file_versions WHERE tender = j.tender) AS total_files,
         CASE WHEN j.state = 'reading' AND j.dispatching AND j.lease_until <= statement_timestamp() THEN 'stopped'
              WHEN j.state = 'pending_verification' AND u.expires <= statement_timestamp() THEN 'stopped'
              WHEN j.state = 'reading' AND j.lease_until <= statement_timestamp() THEN 'queued'
@@ -493,7 +515,7 @@ BEGIN
             phase := CASE WHEN item.state = 'pending_verification' THEN item.state ELSE 'reading' END;
             INSERT INTO job_attempts (firm, job, id, worker, phase)
                 VALUES (item.firm, item.id, ticket, session_user, phase);
-            UPDATE jobs SET attempt = ticket, worker = session_user, state = phase,
+            UPDATE jobs SET attempt = ticket, worker = session_user, state = phase, failure = NULL,
                 lease_until = clock_timestamp() + interval '60 seconds' WHERE id = item.id;
             RETURN QUERY SELECT item.firm, item.id, ticket, item.tender, phase, item.suffix, item.inputs, item.verified;
             RETURN;
@@ -529,11 +551,40 @@ BEGIN
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
-CREATE FUNCTION fail_job(company uuid, run uuid, ticket uuid, phase text) RETURNS void
+CREATE FUNCTION checkpoint_job(company uuid, run uuid, ticket uuid, inventory jsonb, snapshot jsonb,
+                               paths text[], images bytea[]) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs;
+BEGIN
+    item := live_job(company, run, ticket, 'reading');
+    IF snapshot IS NOT NULL AND (snapshot->>'attempt' IS DISTINCT FROM ticket::text OR
+        snapshot->>'slug' IS DISTINCT FROM item.tender::text OR snapshot->>'run_id' IS DISTINCT FROM run::text)
+        THEN RAISE insufficient_privilege; END IF;
+    INSERT INTO reading_pages SELECT company, run, ticket, path, image FROM unnest(paths, images) AS p(path,image);
+    UPDATE jobs SET files = coalesce(inventory, files), preview = coalesce(snapshot, preview)
+        WHERE id = run AND lease_until > clock_timestamp();
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+END $$;
+
+CREATE FUNCTION job_cuts(company uuid, run uuid, ticket uuid) RETURNS SETOF reading_cuts
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    PERFORM live_job(company, run, ticket, 'reading');
+    RETURN QUERY SELECT * FROM reading_cuts WHERE firm = company AND job = run;
+END $$;
+CREATE FUNCTION save_cut(company uuid, run uuid, ticket uuid, filename text, data bytea) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    PERFORM live_job(company, run, ticket, 'reading');
+    INSERT INTO reading_cuts VALUES (company, run, filename, data) ON CONFLICT DO NOTHING;
+END $$;
+
+CREATE FUNCTION fail_job(company uuid, run uuid, ticket uuid, phase text, detail jsonb DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE item authorized_jobs;
 BEGIN
     item := live_job(company, run, ticket, phase, false);
+    UPDATE jobs SET failure = detail WHERE id = run;
     PERFORM stop_job(item.tender, coalesce(provider_failure(run),
         CASE WHEN phase = 'pending_verification' THEN 'invalid_input' ELSE 'reader_failed' END));
 END $$;
@@ -546,7 +597,7 @@ BEGIN
     IF digest IS NULL OR digest !~ '^[0-9a-f]{64}$' OR item.verified ? version::text OR
         NOT EXISTS (SELECT FROM file_versions WHERE tender = item.tender AND id = version)
         THEN RAISE insufficient_privilege; END IF;
-    UPDATE jobs SET verified = verified || jsonb_build_object(version::text, digest),
+    UPDATE jobs SET verified_files = verified_files + 1, verified = verified || jsonb_build_object(version::text, digest),
         verified_bytes = verified_bytes + (SELECT size FROM file_versions WHERE id = version) WHERE id = run;
 END $$;
 
@@ -645,7 +696,8 @@ BEGIN
         reason = why, steps = steps + 1, dispatching = false WHERE id = run;
 END $$;
 
-CREATE FUNCTION publish_job(company uuid, run uuid, ticket uuid, bundle jsonb, report jsonb) RETURNS void
+CREATE FUNCTION publish_job(company uuid, run uuid, ticket uuid, bundle jsonb, report jsonb,
+                            ledger jsonb DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE item authorized_jobs;
 BEGIN
@@ -654,18 +706,23 @@ BEGIN
         OR bundle->'meta'->>'id' IS DISTINCT FROM item.tender::text
         OR EXISTS (SELECT FROM provider_steps WHERE job = run AND answer IS NULL)
         THEN RAISE insufficient_privilege; END IF;
-    INSERT INTO reading_results VALUES (company, run, ticket, bundle, report);
-    UPDATE jobs SET state = 'completed', lease_until = NULL WHERE id = run AND lease_until > clock_timestamp();
+    INSERT INTO reading_results VALUES (company, run, ticket, bundle, report, ledger);
+    UPDATE jobs SET state = 'completed', lease_until = NULL, draft = (
+        SELECT jsonb_agg(jsonb_build_object('nr', p->>'nr', 'name', p->>'name', 'q', p->'q', 'unit', p->>'unit'))
+        FROM jsonb_array_elements(bundle->'posts') p
+    ) WHERE id = run AND lease_until > clock_timestamp();
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
 GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job TO estim_app;
-GRANT SELECT (firm, tender, id, state, lease_until, reason, verified_bytes, steps, dispatching) ON jobs TO estim_app;
+GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps,
+              dispatching, files, preview, failure, draft) ON jobs TO estim_app;
+GRANT SELECT ON reading_pages TO estim_app;
 GRANT USAGE ON SCHEMA estim TO estim_worker;
 GRANT EXECUTE ON FUNCTION claim_job, renew_job, fail_job, verify_file, seal_job,
-    paid_step, receive_step, publish_job TO estim_worker;
+    paid_step, receive_step, publish_job, checkpoint_job, job_cuts, save_cut TO estim_worker;
 GRANT SELECT ON job_status, firm_buckets, tender_creators, uploads, file_versions, manifests TO estim_app;
 GRANT EXECUTE ON FUNCTION reserve_attempt, release_attempt TO estim_app;
 GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, actor, invite, revoke_member, assign

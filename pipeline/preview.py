@@ -202,7 +202,8 @@ def _tally(run: Path, attempt: str, tally: dict) -> dict | None:
             "countSource": direct is not None, "refs": refs}
 
 
-def publish(run: Path, rows: list[dict], processed: int, total: int, tallies: list[dict] | None = None) -> None:
+def publish(run: Path, rows: list[dict], processed: int, total: int,
+            tallies: list[dict] | None = None) -> dict | None:
     """Atomically replace preview.json. A late group cannot overwrite a newer count. No preview error stops a run."""
     with _writing, suppress(OSError, ValueError, KeyError, TypeError, IndexError):
         path = run / "preview.json"
@@ -232,6 +233,8 @@ def publish(run: Path, rows: list[dict], processed: int, total: int, tallies: li
         save(path, json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")))
         if cancelled.exists():  # SIGTERM can still be in transit while save replaces the file.
             path.unlink(missing_ok=True)
+            return None
+        return snapshot
 
 
 def clear(run: Path) -> None:

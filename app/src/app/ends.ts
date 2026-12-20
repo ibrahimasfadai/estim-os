@@ -90,8 +90,16 @@ function watch(open: (id: string) => void): () => void {
     if (watched.length && !timer) timer = setTimeout(poll, POLL)
   }
   const poll = async () => {
+    let refreshed = false
     for (const w of watched) {
       try {
+        if (useReadings.getState().list.some(r => r.id === w.id && r.reading.job)) {
+          if (!refreshed) {
+            refreshed = true
+            await refreshProjects()
+          }
+          continue
+        }
         const s = await pollReading(w.id, w.run, () => live)
         if (!live) return
         if (s && phaseOf(runState(s)) === 'done') await refreshProjects()

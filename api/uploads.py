@@ -169,14 +169,48 @@ def submit(db: Connection, slug: str, body) -> dict:
     return job(db, slug, str(row[0]))
 
 
-def job(db: Connection, slug: str, run_id: str) -> dict:
+def job(db: Connection, slug: str, run_id: str, version: str | None = None) -> dict:
+    # Counts and snapshot are from a single statement, even as the next group lands.
     row = db.execute("""
-        SELECT state, reason, running, verified_bytes, steps FROM job_status WHERE tender = %s AND id::text = %s
-    """, (slug, run_id)).fetchone()
+        SELECT jsonb_build_object(
+            'state', state, 'reason', reason, 'running', running, 'steps', steps, 'own', own,
+            'verified_bytes', verified_bytes, 'verified_files', verified_files,
+            'total_bytes', total_bytes, 'total_files', total_files,
+            'processed', coalesce((preview->>'processed')::int, 0),
+            'total', coalesce((preview->>'total')::int, (SELECT sum((f->>'pages')::int)
+                FROM jsonb_array_elements(files) f)),
+            'requirements', coalesce(jsonb_array_length(preview->'rows'), 0),
+            'tallies', coalesce(jsonb_array_length(preview->'tallies'), 0)
+        ), CASE WHEN %s::text IS NOT NULL THEN files END, failure, draft,
+        CASE WHEN %s::text IS NULL THEN NULL WHEN preview->>'version' = %s THEN preview->'version'
+            ELSE preview END
+        FROM job_status WHERE tender = %s AND id::text = %s
+    """, (version, version, version, slug, run_id)).fetchone()
     if not row:
         raise Refused(404, "no such reading")
-    return {"tender": slug, "run_id": run_id, "state": row[0], "reason": row[1], "running": row[2],
-            "verified_bytes": row[3], "steps": row[4]}
+    result = {"tender": slug, "run_id": run_id, **row[0]}
+    if version is not None:
+        result.update(files=row[1], failure=row[2], draft=row[3])
+        if row[4]:
+            result["preview"] = row[4]
+    return result
+
+
+def page(db: Connection, slug: str, run_id: str, query: dict) -> bytes:
+    if set(query) != {"attempt", "d", "p"} or any(len(v) != 1 for v in query.values()):
+        raise NoAccess
+    doc, page_number = query["d"][0], query["p"][0]
+    if not doc.isalnum() or not page_number.isdecimal():
+        raise NoAccess
+    row = db.execute("""
+        SELECT p.image FROM reading_pages p JOIN jobs j ON j.id = p.job AND j.firm = p.firm
+        WHERE j.tender = %s AND j.id::text = %s AND p.attempt::text = %s AND p.path = %s
+        AND EXISTS (SELECT FROM jsonb_array_elements(j.preview->'rows' || coalesce(j.preview->'tallies','[]')) r,
+                    jsonb_array_elements(r->'refs') ref WHERE ref->>'d' = %s AND ref->>'p' = %s)
+    """, (slug, run_id, query["attempt"][0], f"{doc}-{page_number}.webp", doc, page_number)).fetchone()
+    if not row:
+        raise NoAccess
+    return row[0]
 
 
 def cancel(db: Connection, slug: str, run_id: str):

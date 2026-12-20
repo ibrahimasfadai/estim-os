@@ -5,21 +5,20 @@ import tempfile
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid5
 
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ai_gateway.serve import EXPERIMENT, Gateway
+from ai_gateway.serve import EXPERIMENT, Gateway, StoreError
 from api import reading
 from api.objects import Part
 from api.uploads import CHUNK
 
 ReadPart = Callable[[Part, int], bytes]
-Ask = Callable[[str, str, str, dict], bytes]
-Reader = Callable[[Path, Path, Ask], None]
+Reader = Callable[[Path, Path, "Calls"], None]
 
 
 @dataclass(frozen=True)
@@ -88,33 +87,71 @@ class Attempt:
                 raise reading.Refused(409, "changed input")
 
     def read(self, read_part: ReadPart, root: Path, reader: Reader, gateway: Gateway):
-        # Only duplicate deliveries of the same step wait for each other. Each
-        # waiter rechecks the lease and payload before it can read the stored answer.
-        locks: dict[str, threading.Lock] = {}
-
-        def ask(step: str, route: str, model: str, body: dict) -> bytes:
-            raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-            fingerprint = hashlib.sha256(json.dumps([route, model]).encode() + raw).digest()
-            call = PaidCall(self, step, fingerprint)
-            with locks.setdefault(step, threading.Lock()):
-                if prior := call.lookup(False):
-                    return prior[1]
-                headers = {"x-run": str(self.run), "x-step": str(call.key), "x-experiment": EXPERIMENT}
-                status, _, answer = gateway.ask(route, model, raw, headers, scope=call)
-                if status != 200 or not call.settled:
-                    raise reading.Refused(409, "model step stopped")
-                return answer
-
         with tempfile.TemporaryDirectory(dir=root, prefix=f"{self.ticket}-") as scratch:
             tender = Path(scratch).resolve() / "tender"
-            run = Path(scratch) / "runs" / str(self.tender) / str(self.run)
+            run = Path(scratch).resolve() / "runs" / str(self.tender) / str(self.run)
             run.mkdir(parents=True)
             self.inputs(read_part, tender)
             self.renew()
             with self.heartbeat():
-                reader(tender, run, ask)
+                try:
+                    reader(tender, run, Calls(self, gateway, run))
+                except (ValueError, reading.Refused, StoreError):
+                    self.fail(reading.failure(run))
+                    return
             bundle, report = reading.result(run)
-            self.db.execute("SELECT publish_job(%s,%s,%s,%s,%s)", (*self.key, Jsonb(bundle), Jsonb(report)))
+            ledger = run / "attempts.jsonl"
+            history = [json.loads(row) for row in ledger.read_bytes().splitlines()] if ledger.exists() else None
+            self.db.execute("SELECT publish_job(%s,%s,%s,%s,%s,%s)",
+                            (*self.key, Jsonb(bundle), Jsonb(report), Jsonb(history) if history else None))
+
+    def fail(self, detail=None):
+        self.db.execute("SELECT fail_job(%s,%s,%s,%s,%s)",
+                        (*self.key, self.phase, Jsonb(detail) if detail else None))
+
+
+@dataclass
+class Calls:
+    attempt: Attempt
+    gateway: Gateway
+    run: Path
+    locks: dict[str, threading.Lock] = field(default_factory=dict)
+    saved: set[str] = field(default_factory=set)
+
+    def checkpoint(self):
+        inventory, snapshot, pages = reading.checkpoint(self.run, self.saved)
+        if snapshot:
+            snapshot["attempt"] = str(self.attempt.ticket)
+        self.attempt.db.execute("SELECT checkpoint_job(%s,%s,%s,%s,%s,%s,%s)", (
+            *self.attempt.key, Jsonb(inventory) if inventory is not None else None,
+            Jsonb(snapshot) if snapshot else None, list(pages), list(pages.values())))
+        self.saved.update(pages)
+
+    def restore_cuts(self):
+        for name, pdf in self.attempt.db.execute("SELECT path, pdf FROM job_cuts(%s,%s,%s)", self.attempt.key):
+            if Path(name).name != name or not name.endswith(".pdf"):
+                raise ValueError("invalid cut")
+            path = self.run / "cuts" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(pdf)
+
+    def save_cut(self, name: str, data: bytes):
+        self.attempt.db.execute("SELECT save_cut(%s,%s,%s,%s,%s)", (*self.attempt.key, name, data))
+
+    def __call__(self, step: str, route: str, model: str, body: dict) -> bytes:
+        # Only duplicate deliveries of the same step wait for each other. Each
+        # waiter rechecks the lease and payload before it can read the stored answer.
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        fingerprint = hashlib.sha256(json.dumps([route, model]).encode() + raw).digest()
+        call = PaidCall(self.attempt, step, fingerprint)
+        with self.locks.setdefault(step, threading.Lock()):
+            if prior := call.lookup(False):
+                return prior[1]
+            headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": EXPERIMENT}
+            status, _, answer = self.gateway.ask(route, model, raw, headers, scope=call)
+            if status != 200 or not call.settled:
+                raise reading.Refused(status if status != 200 else 409, "model step stopped")
+            return answer
 
 
 @dataclass
@@ -174,5 +211,5 @@ def work(url: str, read_part: ReadPart, scratch: Path, reader: Reader | None = N
             if isinstance(error, reading.Refused) and error.status == 503:
                 raise  # Transient storage error. Expiry makes this delivery eligible again.
             with suppress(psycopg.errors.InsufficientPrivilege):
-                db.execute("SELECT fail_job(%s,%s,%s,%s)", (*attempt.key, attempt.phase))
+                attempt.fail()
         return True

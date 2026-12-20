@@ -539,7 +539,8 @@ def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
     pdf.close()
 
 
-def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]], deferred=None) -> list[Future]:
+def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]], deferred=None,
+                  cited=None) -> list[Future]:
     """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, handed to the workers PAGES_PER_TASK
     pages at a time: each future ends when its pages are drawn. A picture in b is of the file whose text is kept: intake
     removes the pictures of a PDF before it keeps the text it read again."""
@@ -553,6 +554,8 @@ def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]
             task = pool.submit(_pdf_pictures, path, doc, group, b)
             if deferred is not None and isinstance(task, _Later):
                 deferred.update({(doc, p): task.start for p in group})
+            if cited is not None:
+                cited.update({(doc, p): task.result for p in group})
             tasks.append(task)
     return tasks
 
@@ -562,11 +565,11 @@ def _pdfs(files: list[dict]) -> dict[str, tuple[Path, list[int]]]:
     return {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
 
 
-def pictures(pool: Executor, run: Path, data: dict, deferred=None) -> list[Future]:
+def pictures(pool: Executor, run: Path, data: dict, deferred=None, *, cited=None) -> list[Future]:
     """The pictures of the PDF pages that run/b lacks, handed to the workers to be drawn while the model reads: each
     future ends when its pages are drawn, or raises why one cannot be. Intake drew those the duplicate check compares;
     a cut or a cancel may have left others undrawn, so a continued run draws those too."""
-    return _draw_missing(pool, run / "b", _pdfs(data["files"]), deferred)
+    return _draw_missing(pool, run / "b", _pdfs(data["files"]), deferred, cited)
 
 
 class Unreadable(Exception):

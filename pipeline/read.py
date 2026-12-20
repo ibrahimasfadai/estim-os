@@ -607,6 +607,13 @@ class FastHolds:
                 self.changed.notify_all()
 
 
+class Direct(NamedTuple):
+    """In-process transport for a single verified job. No HTTP, environment or file service."""
+    balance: Callable[[], bytes]
+    send: Callable[[str, int, int, str, str, dict, dict[str, Path]], bytes]
+    checkpoint: Callable[[], None]
+
+
 class Vertex:
     """The way to the model is the AI gateway (ai_gateway/README.md): it counts each request against the owner's limits
     and asks Vertex AI as its own identity. Its address and this caller's token are AI_GATEWAY_URL and AI_GATEWAY_TOKEN,
@@ -618,10 +625,13 @@ class Vertex:
     that it lacks one, the reader hands over the files the request names and asks again, once."""
 
     def __init__(self, run: str, files: dict[str, Path] | None = None, events: Path | None = None,
-                 *, pilot: bool = False, fast: bool = False):
+                 *, pilot: bool = False, fast: bool = False, direct: Direct | None = None):
         if fast and not pilot:
             raise Stop("setting", "fast reading requires the development experiment")
-        self.root = setting("AI_GATEWAY_URL").rstrip("/")
+        if direct is not None and not fast:
+            raise Stop("setting", "direct transport requires fast reading")
+        self.direct = direct
+        self.root = "" if direct else setting("AI_GATEWAY_URL").rstrip("/")
         self.run, self.files, self.events = run, files if files is not None else {}, events
         self.lock = threading.Lock()
         self.pilot = pilot
@@ -663,21 +673,23 @@ class Vertex:
                 f.write(json.dumps(entry).encode() + b"\n")
 
     def budget(self, phase: str) -> None:
-        """Only the development gateway with the shared, persistent pilot cap may accept these requests."""
+        """Validate the experiment cap before admitting requests. A direct worker supplies its own balance."""
         def get(route: str) -> bytes:
             req = urllib.request.Request(f"{self.root}/{route}", headers={"Authorization": f"Bearer {self.token()}"})
             with urllib.request.urlopen(req, timeout=15) as response:
                 return response.read()
 
         try:
-            if phase == "before" and get("name").strip() != b"ai-gateway-dev":
+            if not self.direct and phase == "before" and get("name").strip() != b"ai-gateway-dev":
                 raise Stop("gateway", "the integrated reader needs the development AI gateway")
-            state = json.loads(get(f"experiment/{EXPERIMENT}"), object_pairs_hook=distinct_keys)
-            if not isinstance(state, dict) or state.get("limit_usd") != (FAST_LIMIT if self.fast else 10) or any(
+            raw = self.direct.balance() if self.direct else get(f"experiment/{EXPERIMENT}")
+            state = json.loads(raw, object_pairs_hook=distinct_keys)
+            limit = FAST_LIMIT if self.fast and not self.direct else 10
+            if not isinstance(state, dict) or state.get("limit_usd") != limit or any(
                     not isinstance(n, int | float) or isinstance(n, bool) or not math.isfinite(n) or n < 0
                     for n in (state.get("spent_usd"), state.get("held_usd"))):
                 raise ValueError
-            if self.fast and round(state["spent_usd"] + state["held_usd"], 10) > FAST_LIMIT:
+            if self.fast and round(state["spent_usd"] + state["held_usd"], 10) > limit:
                 raise ValueError
         except (OSError, HTTPException, ValueError, OverflowError):
             self.ledger("experiment", phase=phase, unavailable=True)
@@ -706,18 +718,28 @@ class Vertex:
         errors wait before the next try, the delay Google's answer names, else 15 s doubled per try up to
         300 s, about 18 minutes in all. Fast readings retry throttles but stop on ambiguous server or
         transport errors because the gateway may already have paid for an answer."""
-        data, token, failed, handed = json.dumps(body).encode(), self.token(), "", False
         if self.pilot:
             if not hasattr(self.trace, "ids") or (self.trace.ids and "continuationToken" not in body):
                 self.begin(0)
             self.trace.segment += 1
+        route = ROUTES.get(model, "generate")
+        direct = self.direct
+        if direct:
+            self.trace.post_try = 1
+
+            def dispatch():
+                return self.exchange(step, route, model, lambda _: direct.send(
+                    step, self.trace.retry, self.trace.segment, route, model, body, self.files))
+
+            assert self.holds
+            return self.holds.dispatch(model, body, self.stopped, dispatch)
+        data, token, failed, handed = json.dumps(body).encode(), self.token(), "", False
         for attempt in range(TRIES):
             headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Run": self.run,
                        "X-Step": step}
             if self.pilot:
                 headers["X-Experiment"] = EXPERIMENT
                 self.trace.post_try = attempt + 1
-            route = ROUTES.get(model, "generate")
             req = urllib.request.Request(f"{self.root}/{route}/{model}", data=data, headers=headers)
             try:
                 if self.holds:
@@ -820,9 +842,18 @@ class Vertex:
             time.sleep(seconds)
 
     def attempt(self, req: urllib.request.Request, step: str) -> dict:
+        _, kind, model = req.full_url.rsplit("/", 2)
+
+        def fetch(outcome):
+            with urllib.request.urlopen(req, timeout=ANSWER_WAIT) as response:
+                outcome["response_status"] = 200
+                return response.read()
+
+        return self.exchange(step, kind, model, fetch)
+
+    def exchange(self, step: str, kind: str, model: str, send: Callable[[dict], bytes]) -> dict:
         if self.pilot and self.stopped.is_set():
             raise SiblingStopped
-        _, kind, model = req.full_url.rsplit("/", 2)
         if self.pilot:
             key = uuid.uuid4().hex
             self.trace.ids.append(key)
@@ -833,11 +864,7 @@ class Vertex:
             self.ledger("start")
         outcome: dict = {"status": 0}
         try:
-            with urllib.request.urlopen(req, timeout=ANSWER_WAIT) as response:
-                # A reset after headers can still be billable. Until the body arrives it is a transport
-                # failure with unknown usage, not a completed segment of the generated answer.
-                outcome["response_status"] = 200
-                body = response.read()
+            body = send(outcome)
             outcome = {"status": 200}
             out = json.loads(body, object_pairs_hook=distinct_keys if self.pilot else None)
             if not isinstance(out, dict):
@@ -924,6 +951,8 @@ class Reader:
         self.planned: list[tuple[int, str]] = []
         self.changing: set[str] = set()        # with plan: the steps whose answer would be asked again
         self.moved: Path | None = None
+        self.direct: Direct | None = None
+        self.draw: dict[tuple[str, int], Callable[[], None]] = {}
         self.gateway: Vertex | None = None
         self.live = 0
         self.lock = threading.Lock()
@@ -1052,7 +1081,7 @@ class Reader:
         such answer, or one that ends for another reason, stops the run."""
         with self.lock:
             gateway = self.gateway = self.gateway or Vertex(f"{self.run.parent.name}/{self.run.name}", self.files,
-                                                            self.run)
+                                                            self.run, direct=self.direct)
         bad = path.with_name(f"{nn:03d}-{step}.incomplete.json")
 
         def keep(record: dict) -> str:

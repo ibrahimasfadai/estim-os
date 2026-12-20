@@ -213,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
         with database.request(token) as self.store:
             if slug := params.get("slug"):
                 self.submission = self.store.require(slug, self.command)
-                if self.submission and handle == Handler.status and not tab:
+                if self.submission and handle in (Handler.status, Handler.preview_page) and not tab:
                     raise NoAccess
             handle(self, **params)
             # Do not publish a result if access ended during a file read, or before a write commits.
@@ -455,7 +455,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders) and self.submission:
-            return self.reply(200, uploads.job(self.store.db, slug, run_id))
+            version = self.query.get("preview", [None])[0]
+            return self.reply(200, uploads.job(self.store.db, slug, run_id, version))
         if run := self.run(slug, run_id):
             stamp = reading.attempt(run)
             status = reading.status(run)
@@ -468,8 +469,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def preview_page(self, slug: str, run_id: str):
         """Only pages cited by this reading, never an arbitrary path into an unfinished run."""
-        if not isinstance(self.store, Store):
-            raise NoAccess
+        if isinstance(self.store, Tenders):
+            if not self.submission:
+                raise NoAccess
+            return self.send(200, uploads.page(self.store.db, slug, run_id, self.query), "image/webp")
         if not (run := self.run(slug, run_id)):
             return
         snapshot = reading.preview(self.store, run, reading.events(run))
@@ -508,6 +511,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {"run_id": run, "state": fold(cs), "by": authors(cs)})
 
     def add(self, slug: str):
+        if isinstance(self.store, Tenders) and self.submission:
+            raise NoAccess
         if not reading.taken(self.server.projects, self.store.runs, slug):
             return self.reply(410, {"error": f"no project {slug}"})
         if not (run := self.pinned(slug)):

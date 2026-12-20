@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { refreshProjects } from '../app/readings'
 import { useMe } from '../app/me'
 import { cancel, closed, Rejected, submit, transfers, type Selection, type Submission, type Transfers } from '../app/privateUpload'
 import DropZone from './DropZone'
@@ -58,6 +59,7 @@ export default function PrivateUpload() {
         remember(upload)
       }, setMessage)
       remember(done)
+      void refreshProjects().catch(() => {})
     } catch (e) {
       if (controller.signal.aborted) return
       if (e instanceof Rejected) setError(e.message)
@@ -107,6 +109,7 @@ export default function PrivateUpload() {
       {message && <div role="status">{message}</div>}
       {current && current.state !== 'open' ? <>
         <div role="status">{status[current.state]}</div>
+        {current.run_id && <a className="btnp" href={`/p/${current.tender}/oversikt`}>Följ läsningen</a>}
         <button className="btnp" onClick={back}>Nytt underlag</button>
       </> : <>
         {!message && (current || firm) && <>
@@ -120,7 +123,8 @@ export default function PrivateUpload() {
         {!current && !message && list?.uploads.map(item => (
           <div className="glass" key={item.tender} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 18 }}>
             <span style={{ overflowWrap: 'anywhere' }}>{title(item)}</span>
-            {item.state !== 'open' ? <span>{status[item.state]}</span>
+            {item.run_id ? <a className="btn" href={`/p/${item.tender}/oversikt`}>Visa läsning</a>
+              : item.state !== 'open' ? <span>{status[item.state]}</span>
               : <button className="btn" onClick={() => { setCurrent(item); setError(''); setRetry(undefined) }}>Fortsätt</button>}
           </div>
         ))}

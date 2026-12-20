@@ -7,6 +7,7 @@ import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
 import { useReadingOf, useReadings } from '../app/readings'
+import ManagedReading from '../screens/ManagedReading'
 import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
 import Moment from './tabs/Moment'
@@ -26,6 +27,7 @@ export default function ProjectShell() {
   const { id, tab } = useParams()
   const loaded = useReadings((s) => s.loaded)
   const reading = useReadingOf(id)
+  const job = useReadings(s => s.list.find(r => r.id === id && r.reading.job))
   const searchOpen = useShellUi((s) => s.searchOpen)
   const setSearch = useShellUi((s) => s.setSearch)
   const exportOpen = useShellUi((s) => s.exportOpen)
@@ -35,6 +37,7 @@ export default function ProjectShell() {
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
+  if (job) return <ManagedReading key={job.run_id} entry={job} />
   if (reading) return <Reading key={id} slug={id} />
   if (!tab || !(tab in TABS) || !tabShown(tab)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]

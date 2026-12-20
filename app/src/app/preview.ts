@@ -37,6 +37,10 @@ function valid(p: Preview) {
 /** The server names the previous version only while that same snapshot is still current. Silence retires it. */
 export function currentPreview(slug: string, run: string, s: RunStatus & { attempt?: string; preview?: Preview | string }, previous?: Preview): Preview | undefined {
   if (!s.running || s.run_id !== run || s.events.findLast((e) => e.step === 'run')?.event !== 'start') return
+  return checkedPreview(slug, run, s, previous)
+}
+
+export function checkedPreview(slug: string, run: string, s: { attempt?: string; preview?: Preview | string }, previous?: Preview): Preview | undefined {
   const p = typeof s.preview === 'string' ? (previous?.version === s.preview ? previous : undefined) : s.preview
   if (p?.slug !== slug || p.run_id !== run || (s.attempt && p.attempt !== s.attempt)) return
   if (p === previous || valid(p)) return p

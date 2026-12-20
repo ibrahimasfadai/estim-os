@@ -697,7 +697,7 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
     processed = 0
     for i, result in list_results(ops, settings, pool, parts):
         completed[i] = result
-        if reader.fast and not (reader.plan or reader.stored or reader.only):
+        if reader.fast and not (reader.direct or reader.plan or reader.stored or reader.only):
             ready_forms()
         if advisor:
             # Advisor starts embeddings only through the last contiguous group. Keep the same first source on replay.
@@ -709,7 +709,19 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
         if not (reader.plan or reader.stored or reader.only):
             ordered = [a for j in sorted(completed) for _, a in completed[j]]
             visible = [r for a in ordered for r in a["krav"] if r["refs"]]
-            preview.publish(reader.run, visible, processed, len(every), [t for a in ordered for t in a["tallies"]])
+            snapshot = preview.publish(reader.run, visible, processed, len(every),
+                                       [t for a in ordered for t in a["tallies"]])
+            if reader.direct:
+                if not snapshot:
+                    raise Stop("record", "could not save checked sources")
+                # Only wait for cited groups. In single-worker mode PDFium must not overlap a PDF cut.
+                with reader.lock:
+                    for row in snapshot["rows"] + snapshot["tallies"]:
+                        for ref in row["refs"]:
+                            if draw := reader.draw.pop((ref["d"], ref["p"]), None):
+                                draw()
+                reader.direct.checkpoint()
+                ready_forms()
 
     answers = {step: answer for i in sorted(completed) for step, answer in completed[i]}
     lists = tuple(answers)

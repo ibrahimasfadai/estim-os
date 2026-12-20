@@ -1,5 +1,5 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
-import type { RunState, RunStatus } from '../app/reading'
+import type { FileCheck, JobState, RunState, RunStatus } from '../app/reading'
 import type { Preview } from '../app/preview'
 
 /**
@@ -97,6 +97,29 @@ export async function runStatus(slug: string, run: string, version?: string) {
   const s = await getJson<RunStatus & { preview?: Preview | string }>(url, (r) => { attempt = r.headers.get('X-Reading-Attempt') ?? undefined }, statusTimeout())
   return { ...s, attempt }
 }
+interface Progress {
+  state: JobState
+  run_id: string
+  tender: string
+  own: boolean
+  reason: string | null
+  failure: { step?: string; section?: string; reason?: string } | null
+  total_bytes: number
+  verified_bytes: number
+  total_files: number
+  verified_files: number
+  processed: number
+  total: number | null
+  requirements: number
+  tallies: number
+  files: FileCheck[] | null
+  draft: { nr: string; name: string; q: number | null; unit: string }[] | null
+  preview?: Preview | string
+}
+
+export const jobStatus = (slug: string, run: string, version = 'latest') =>
+  getJson<Progress>(`${runPath(slug, run)}?preview=${encodeURIComponent(version)}`, undefined, statusTimeout())
+
 export const previewPage = (preview: Preview, d: string, p: number) =>
   `${runPath(preview.slug, preview.run_id)}/preview/page?${new URLSearchParams({ attempt: preview.attempt, d, p: String(p) })}`
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */

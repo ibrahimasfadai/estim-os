@@ -39,6 +39,7 @@ from pipeline.read import (  # noqa: E402
     FAST_MODEL,
     FAST_OUT,
     MAX_OUT,
+    Direct,
     Only,
     Reader,
     Stop,
@@ -58,7 +59,7 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def main(argv=None) -> Path:
+def main(argv=None, *, direct: Direct | None = None) -> Path:
     data = data_dir()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tender", type=Path, help="the tender folder as received")
@@ -89,6 +90,8 @@ def main(argv=None) -> Path:
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
     ap.add_argument("--runs", type=Path, default=data / "runs")
     a = ap.parse_args(argv)
+    if direct is not None and not (a.integrated and a.fast and a.quality):
+        ap.error("direct transport requires --integrated --fast --quality")
     if a.fast and not a.integrated:
         ap.error("--fast needs --integrated")
     a.fast = a.fast or (a.integrated and os.environ.get("ESTIM_FAST_READING") == "1")
@@ -155,7 +158,7 @@ def main(argv=None) -> Path:
             with copying(source) if source and a.integrated else nullcontext():
                 if source and a.integrated and not pending:
                     pending = reserve_copy(source, run, settings, a.only, a.fresh)
-                stack.enter_context(reading(run, a.integrated))
+                stack.enter_context(reading(run, a.integrated, signals=direct is None))
                 # Another process may have completed or reserved the destination while we waited.
                 if copy_intent(run) != pending:
                     raise SystemExit(f"refused: {run} changed. Resume with --run-id {run_id}")
@@ -165,7 +168,7 @@ def main(argv=None) -> Path:
                 if source:
                     copy_run(source, run, pending)
             with workers() as pool:
-                return read_run(a, run, tender, settings, pool, t0)
+                return read_run(a, run, tender, settings, pool, t0, direct)
     except Only:
         return run
     except Stop as e:
@@ -173,7 +176,7 @@ def main(argv=None) -> Path:
 
 
 @contextmanager
-def reading(run: Path, integrated: bool = False) -> Iterator[None]:
+def reading(run: Path, integrated: bool = False, *, signals: bool = True) -> Iterator[None]:
     """Hold the run's lock while this process reads it, with its pid in the lock file, and write to the run's events
     when the invocation starts and how it ends. A second process on the same run waits here until the first ends.
     SIGTERM, the API's cancel, ends the process at once: requests under way are dropped, the folder is left as it is,
@@ -199,7 +202,8 @@ def reading(run: Path, integrated: bool = False) -> Iterator[None]:
             event(run, "run", "end", outcome="cancelled")
             os._exit(128 + signum)
 
-        before = signal.signal(signal.SIGTERM, cancel)
+        if signals:
+            before = signal.signal(signal.SIGTERM, cancel)
         preview.clear(run)
         event(run, "run", "start")
         try:
@@ -211,7 +215,8 @@ def reading(run: Path, integrated: bool = False) -> Iterator[None]:
             event(run, "run", "end", outcome="done")
         finally:
             preview.clear(run)
-            signal.signal(signal.SIGTERM, before)
+            if signals:
+                signal.signal(signal.SIGTERM, before)
             lock.truncate(0)
 
 
@@ -367,7 +372,8 @@ def refresh(run: Path) -> None:
     pending.rmdir()
 
 
-def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, pool: Executor, t0: float) -> Path:
+def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, pool: Executor, t0: float,
+             direct: Direct | None = None) -> Path:
     """Intake, read and check, in a run whose lock this process holds, with the workers of pool. The pictures
     of PDF pages that intake leaves, or that a cut left undrawn, are handed to the workers once the model can be asked,
     and the check waits for them before it builds the result. A run that stops or fails ends once the worker
@@ -393,15 +399,21 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, poo
     if did_intake:
         with step_events(run, "intake"):
             data = intake(tender, run, a.mask_amounts, pool, integrated=a.integrated)
-        print(summary(data), flush=True)
+        if not direct:
+            print(summary(data), flush=True)
     else:
         data = load(run / "intake.json")
     reader = Reader(run, data, a.model, a.thinking, only=a.only, integrated=settings.get("integrated"))
+    reader.direct = direct
     progress = None
     if not (a.integrated or a.only or a.mask_amounts or data.get("masked") is not False
             or (run / "bundle.json").exists()):
         progress = preview.Ordinary(run, data)
-    drawing = pictures(pool, run, data, progress.deferred if progress else None)
+    if direct:
+        direct.checkpoint()
+        drawing = pictures(pool, run, data, cited=reader.draw)
+    else:
+        drawing = pictures(pool, run, data, progress.deferred if progress else None)
 
     def log_invocation(outcome):
         meta["invocations"].append({"started": datetime.fromtimestamp(t0, UTC).isoformat(timespec="seconds"),

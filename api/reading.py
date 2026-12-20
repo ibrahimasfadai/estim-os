@@ -309,6 +309,44 @@ def _valid(data: dict) -> bool:
                     and (t["n"] is None or (_number(t["n"]) and t["n"] >= 0)) and cited(t["refs"]) for t in tallies))
 
 
+def checkpoint(run: Path, saved: set[str]) -> tuple[list | None, dict | None, dict[str, bytes]]:
+    """Read only the private attempt folder. Never retain the reader's diagnostic text."""
+    path = run / "preview.json"
+    if linked_run(run) or path.is_symlink() or (run / "b/pages").is_symlink():
+        raise ValueError("linked preview")
+    if not path.exists():
+        files = json.loads((run / "files.json").read_bytes())
+        return [{k: v for k, v in f.items() if k != "why"} for f in files], None, {}
+    data = json.loads(path.read_bytes())
+    if not (data["slug"] == run.parent.name and data["run_id"] == run.name
+            and data["attempt"] == attempt(run) and _valid(data)):
+        raise ValueError("invalid preview")
+    pages = {}
+    for row in data["rows"] + data.get("tallies", []):
+        for ref in row["refs"]:
+            name = f"{ref['d']}-{ref['p']}.webp"
+            if name in pages or name in saved:
+                continue
+            asset = run / "b/pages" / name
+            if asset.is_symlink() or not asset.is_file():
+                raise ValueError("missing page")
+            pages[name] = asset.read_bytes()
+    return None, data, pages
+
+
+def failure(run: Path) -> dict:
+    """Identify the first failed operation and its section without exposing model errors."""
+    if linked_run(run):
+        return {"reason": "record"}
+    log = events(run)
+    if log and log[-1].get("outcome") == "done":
+        return {"reason": "record"}  # The reader finished but its result did not replay.
+    failed = next((e for e in log if e["event"] == "fail"), log[-1] if log else {})
+    step = failed.get("step")
+    start = next((e for e in log if e["step"] == step and e["event"] == "start"), {})
+    return {"step": step, "section": start.get("section"), "reason": failed.get("reason")}
+
+
 def preview(store: Store, run: Path, told: list[dict]) -> dict | None:
     """Only the current invocation of the reading the project list shows. A killed reader can leave a snapshot,
     and a retry takes the same folder and rewrites its lock. Looking here must never pin a result."""
@@ -347,7 +385,7 @@ def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
 def linked_run(run: Path) -> bool:
     # Asset paths resolve relative to b. Its root and files read directly must stay in this run.
     direct = ("b", "b/labels.json", "bundle.json", "report.json", "intake.json", "files.json",
-              "events.jsonl", "run.json", "lock")
+              "events.jsonl", "attempts.jsonl", "run.json", "lock")
     return run.is_symlink() or any((run / name).is_symlink() for name in direct)
 
 

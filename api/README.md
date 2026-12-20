@@ -129,8 +129,13 @@ answer. Cancellation and revocation prevent resumption. Late replies can record 
 
 Open **Granska kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
 recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
-original quantity. Ambiguous changes, missing scope and unverified purchases block approval and Excel.
-**Historik** shows who changed each quantity and who approved each version.
+original quantity. The app and API require whole pieces for `st` in any letter case. Blank names or units,
+ambiguous purchases and missing scope block approval and Excel. Different names alone cannot distinguish
+two purchases that claim the same material, work item, quantity, unit and source. Separate checked
+occurrences or distinct verified E-numbers can. **Historik** shows who changed or approved each version.
+
+On reconnect, focus, a conflict or a lost reply, the app reads the current version before offering approval
+or export. It keeps an unsaved quantity in the tab and asks before applying it to a newer version.
 
 All routes below extend `/api/projects/<tender>/runs/<run_id>/review` and require the current tab session.
 The API checks tender assignment on each request. Responses use `no-store`.
@@ -144,7 +149,8 @@ The API checks tender assignment on each request. Responses use `no-store`.
 | `POST /export` | Owners and editors send `{revision}` to download the approved calculation and purchases as Excel. |
 
 The server serializes decisions and exports per reading. A stale revision gets 409. It binds the original
-file generations, bundle, checked sources, edits and recalculation. A changed page or result blocks review.
+file generations, project name, bundle, checked sources, edits and recalculation. Excel uses the authorized
+project name and stores all text literally. A changed page or result blocks review.
 The worker commits the final sources with the result before deleting its private scratch directory.
 
 ### Local proof

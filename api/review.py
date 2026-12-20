@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from psycopg import Connection
 
@@ -29,6 +29,35 @@ def page(db: Connection, slug: str, run: str, query: dict) -> bytes:
     return row[0]
 
 
+def _unit(row: dict) -> str:
+    unit = row["unit"].strip()
+    return "st" if unit.casefold() == "st" else unit
+
+
+def _complete(row: dict, q) -> bool:
+    unit = _unit(row)
+    return bool(row["name"].strip() and unit and q and q > 0 and (unit != "st" or q % 1 == 0))
+
+
+def _overlaps(products: list, materials: dict) -> set[str]:
+    """Names and generated IDs cannot distinguish claims on the same checked evidence."""
+    claims = defaultdict(list)
+    for item in products:
+        refs = frozenset((r["d"], r["p"], r["line"], r["endLine"], r["q"]) for r in item["refs"])
+        for key in set(item.get("materialIds", [])):
+            for nr in materials.get(key, set()).intersection(item["posts"]):
+                claims[key, nr, refs, _unit(item), item["q"]].append(item)
+    ambiguous = set()
+    for group in claims.values():
+        if len(group) < 2:
+            continue
+        # The reader only keeps E-numbers verified against the quoted source.
+        numbers = ["".join(filter(str.isdigit, item.get("enr", ""))) for item in group]
+        counts = Counter(numbers)
+        ambiguous.update(item["id"] for item, n in zip(group, numbers, strict=True) if "" in counts or counts[n] > 1)
+    return ambiguous
+
+
 def calculate(bundle: dict, changes: dict) -> dict:
     """Managed readings give ordered quantities and percentage bases. Never scale an ambiguous purchase."""
     posts = {}
@@ -51,11 +80,12 @@ def calculate(bundle: dict, changes: dict) -> dict:
             base = p.get("pctOf", {})
             q = sum(sections[s] for s in base.get("secs", [])) + sum(
                 posts[n]["h"] for n in base.get("posts", []))
-        if included and (not q or q < 0 or p["t"] <= 0 or not p["refs"] or p["lvl"] in ("SP", "SM")):
-            blocked.append(f"{nr} saknar säker mängd, tid eller källa.")
+        if included and (not _complete(p, q) or p["t"] <= 0 or not p["refs"] or p["lvl"] in ("SP", "SM")):
+            blocked.append(f"{nr} saknar namn, enhet, säker mängd, tid eller källa.")
         h = (q or 0) * p["t"] if included and (nr in changes or p["lvl"] not in ("SP", "SM")) else 0
         sections[p["sec"]] += h
-        posts[nr] = {**p, "q": q, "h": h, "included": included, "original": p["q"], "corrected": nr in changes}
+        posts[nr] = {**p, "q": q, "h": h, "included": included, "original": p["q"],
+                     "corrected": nr in changes, "whole": _unit(p) == "st"}
 
     materials = {}
     for k in bundle["krav"]:
@@ -69,21 +99,27 @@ def calculate(bundle: dict, changes: dict) -> dict:
 
     products = []
     covered = set()
+    overlaps = _overlaps(bundle["products"], materials)
     for item in bundle["products"]:
         linked = [posts[n] for n in item["posts"] if posts[n]["included"]]
         if not linked and item["posts"]:
             continue
         ids = set(item.get("materialIds", []))
         q = item["q"]
-        supported = ids and all(materials.get(k, set()).intersection(item["posts"]) for k in ids)
-        if (not supported or not linked or not item["refs"] or item["lvl"] not in ("B", "R")
-                or not q or q < 0 or len(linked) != len(item["posts"])):
+        supported = (ids and all(materials.get(k, set()).intersection(item["posts"]) for k in ids)
+                     and linked and len(linked) == len(item["posts"]) and item["refs"]
+                     and item["lvl"] in ("B", "R") and item["id"].strip() and _complete(item, q))
+        if item["id"] in overlaps:
+            blocked.append(f"{item['id']} kan vara ett dubbelt inköp.")
+            q = None
+        elif not supported:
             blocked.append(f"{item['id']} saknar bekräftat inköp.")
+            q = None
         else:
             covered.update(ids)
-        if any(p["q"] != p["original"] and p["corrected"] for p in linked):
+        if q and any(p["q"] != p["original"] and p["corrected"] for p in linked):
             post = linked[0]
-            if supported and len(linked) == 1 and item["unit"] == post["unit"] and q == post["original"]:
+            if len(linked) == 1 and _unit(item) == _unit(post) and q == post["original"]:
                 q = post["q"]
             else:
                 q = None
@@ -98,19 +134,27 @@ def calculate(bundle: dict, changes: dict) -> dict:
 
 
 def current(db: Connection, slug: str, run: str) -> dict:
+    # A reconnect after a lost reply must wait for an in-flight correction to commit or roll back.
+    db.execute("""SELECT pg_advisory_xact_lock_shared(hashtextextended(id::text, 2)) FROM jobs
+                  WHERE tender = %s AND id::text = %s""", (slug, run))
+    return _review(db, slug, run)
+
+
+def _review(db: Connection, slug: str, run: str) -> dict:
     row = db.execute("""
-        SELECT a.role, r.attempt::text, r.bundle, r.sources, j.files, r.fingerprint,
+        SELECT a.role, t.name, r.attempt::text, r.bundle, r.sources, j.files, r.fingerprint,
             r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files) AND NOT EXISTS (
                 SELECT FROM jsonb_each_text(r.sources->'pages') s
                 LEFT JOIN reading_pages p ON (p.firm,p.job,p.attempt,p.path) = (r.firm,r.job,r.attempt,s.key)
                 WHERE encode(p.digest,'hex') IS DISTINCT FROM s.value)
         FROM jobs j JOIN assignments a USING (firm, tender)
+        JOIN tenders t ON (t.firm, t.id) = (j.firm, j.tender)
         JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
         WHERE j.tender = %s AND j.id::text = %s AND r.bundle ? 'qualityReview'
     """, (slug, run)).fetchone()
     if not row:
         raise Refused(404, "no completed estimate")
-    role, attempt, bundle, sources, files, fingerprint, intact = row
+    role, name, attempt, bundle, sources, files, fingerprint, intact = row
     if not intact:
         raise Refused(409, "source changed")
     history = [event for event, in db.execute("""
@@ -128,12 +172,12 @@ def current(db: Connection, slug: str, run: str) -> dict:
             or bundle.get("kravNotRead") or bundle.get("unrendered")
             or any(p["status"] == "none" for d in bundle["docs"] for p in d["pages"])):
         calc["blocked"].append("Läsningen har luckor i underlaget eller i kontrollen.")
-    content = json.dumps([run, attempt, edits, calc], sort_keys=True).encode()
+    content = json.dumps([run, attempt, name, edits, calc], sort_keys=True).encode()
     revision = hashlib.sha256(fingerprint + content).hexdigest()
     approved = bool(history and history[-1]["nr"] is None and history[-1]["revision"] == revision)
     return {**calc, "role": role, "attempt": attempt, "revision": revision, "number": len(edits) + 1,
             "approved": approved, "history": history, "sources": sources["refs"],
-            "name": bundle["meta"]["name"], "krav": bundle["krav"], "flags": bundle["flags"],
+            "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
             "checklist": bundle["checklist"]}
 
 
@@ -146,7 +190,7 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
     # Serialize writers and downloads across instances. Read a fresh snapshot after obtaining the lock.
     db.execute("""SELECT pg_advisory_xact_lock(hashtextextended(id::text, 2)) FROM jobs
                   WHERE tender = %s AND id::text = %s""", (slug, run))
-    result = current(db, slug, run)
+    result = _review(db, slug, run)
     if result["role"] == "viewer" or (action == "approve" and result["role"] != "owner"):
         raise NoAccess
     if result["revision"] != body["revision"]:
@@ -156,7 +200,7 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
         p = next((p for p in result["posts"] if p["nr"] == body["nr"]), None)
         q = body["quantity"]
         if (not p or not p["included"] or p["unit"] == "%" or type(q) not in (int, float)
-                or not 0 < q <= 1_000_000_000 or q == p["q"] or (p["unit"] == "st" and q % 1)):
+                or not 0 < q <= 1_000_000_000 or q == p["q"] or (p["whole"] and q % 1)):
             raise Refused(400, "invalid correction")
         before = p["q"]
     elif result["blocked"]:
@@ -171,7 +215,7 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
         INSERT INTO review_events (firm, job, seq, author, who, revision, nr, before, quantity)
         SELECT firm, id, %s, actor(), %s, %s, %s, %s, %s FROM jobs WHERE tender = %s AND id::text = %s
     """, (len(result["history"]) + 1, who, result["revision"], body.get("nr"), before, body.get("quantity"), slug, run))
-    return current(db, slug, run)
+    return _review(db, slug, run)
 
 
 def excel(result: dict) -> bytes:
@@ -191,14 +235,9 @@ def excel(result: dict) -> bytes:
             ws.column_dimensions[get_column_letter(i)].width = width
         for row in rows:
             ws.append(row)
-        for line in ws:
-            for cell in line:
-                if isinstance(cell.value, str):
-                    cell.data_type = "s"
-                    cell.alignment = Alignment(wrap_text=True, vertical="top")
-                if cell.row == 1:
-                    cell.fill = PatternFill("solid", fgColor="242340")
-                    cell.font = Font(bold=True, color="FFFFFF")
+        for cell in ws[1]:
+            cell.fill = PatternFill("solid", fgColor="242340")
+            cell.font = Font(bold=True, color="FFFFFF")
         return ws
 
     def sources(row):
@@ -221,6 +260,13 @@ def excel(result: dict) -> bytes:
           [36, 34, 20, 12, 12, 12, 12, 72], (
               [e["at"], e["who"], "Mängdändring" if e["nr"] else "Godkänd", e["nr"],
                e["before"], e["quantity"], e["number"], e["revision"]] for e in result["history"]))
+    # Apply to every sheet after all rows, including the project title in the total.
+    for ws in book:
+        for line in ws:
+            for cell in line:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+                    cell.alignment = Alignment(wrap_text=True, vertical="top")
     output = io.BytesIO()
     book.save(output)
     return output.getvalue()

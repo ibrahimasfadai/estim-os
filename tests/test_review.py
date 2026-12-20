@@ -1,6 +1,7 @@
 """One real managed reading, synthetic material obligations, no remote requests."""
 import io
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -25,7 +26,7 @@ def documents():
             a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])]
 
 
-def supply(body):
+def supply(body, *, unit="st"):
     step = model_step(body)
     code, result = with_post_citation(body)
     part = result["candidates"][0]["content"]["parts"][0]
@@ -36,16 +37,21 @@ def supply(body):
             row.update(cat="material", text=row["refs"][0]["q"])
     if step.startswith("posts-"):
         value["products"][0]["materialIds"] = ["K" + step[-1]]
+    if step == "posts-1":
+        value["posts"][0]["unit"] = unit
     part["text"] = json.dumps(value)
     return code, result
 
 
-def submitted(owner, site, google, name="owner"):
+def submitted(owner, site, google, name="owner", *, project=None):
     company = firm(owner)
     pid, user = member(owner, google, site[0], company, name)
     grant(owner, company, pid)
     docs = documents()
-    upload = start(user, company, intent(*docs))
+    body = intent(*docs)
+    if project is not None:
+        body["name"] = project
+    upload = start(user, company, body)
     for i, data in enumerate(docs):
         assert send(user, upload, data, i) == 204
     return company, user, submit(user, upload)
@@ -56,7 +62,8 @@ def ready(owner, site, google, bucket, deliver):
     company, user, url = submitted(owner, site, google)
     assert deliver()
     assert user("GET", url + "/review")[0] == 404
-    assert deliver(read, SyntheticGateway(fake.Cloud(supply)))
+    # Uppercase on the work item, lowercase on the linked purchase and on the second item.
+    assert deliver(read, SyntheticGateway(fake.Cloud(lambda body: supply(body, unit="ST"))))
     assert status(user, url)["state"] == "completed"
     return company, user, url + "/review"
 
@@ -74,7 +81,7 @@ def workbook(reply, quantity):
     assert book["Kalkyl"].freeze_panes == "C2"
     assert book["Källor"]["D2"].alignment.wrap_text
     assert book["Kalkyl"]["F2"].data_type == "n"
-    assert rows[1][2:6] == (quantity, "st", 2, quantity * 2)
+    assert rows[1][2:6] == (quantity, "ST", 2, quantity * 2)
     assert rows[-1][5] == quantity * 2 + 4
     assert list(book["Inköp"].values)[1][2:4] == (quantity, "st")
     approval = list(book["Historik"].values)[-1]
@@ -139,7 +146,9 @@ def test_review_browser(ready, site, owner, google, tmp_path):
     subprocess.run(["node", "e2e-live/managed-review.mjs"], cwd=app, input=json.dumps(config), text=True,
                    check=True, timeout=90)
     for count in (4, 7):
-        book = openpyxl.load_workbook(output / f"{count}.xlsx", data_only=True)
+        book = openpyxl.load_workbook(output / f"{count}.xlsx")
+        assert book["Kalkyl"]["B4"].value == status(user, "/api/projects")[0]["name"]
+        assert book["Kalkyl"]["D2"].value == "ST"
         assert book["Kalkyl"]["F4"].value == count * 2 + 4
         assert book["Inköp"]["C2"].value == count
         assert NOTE in [c.value for c in book["Källor"]["D"]]
@@ -188,8 +197,127 @@ def test_never_trust_client_totals_decisions_or_invalid_counts(ready):
         assert action(user, url, kind, initial, hours=55, approved=True, who="other", quantity=42, nr="1.1")[0] == 400
     for q in (True, None, "4", [], {}, -2, 0, 1, 1.5, 10**20, float("nan"), float("inf")):
         assert action(user, url, "correct", initial, nr="1.1", quantity=q)[0] == 400
+    assert action(user, url, "correct", initial, nr="2.1", quantity=1.5)[0] == 400
     assert action(user, url, "correct", initial, nr="2.2", quantity=4)[0] == 400
     assert status(user, url) == initial
+
+
+def test_authorized_title_and_all_excel_text_are_literal(owner, site, google, bucket, deliver):
+    def renamed(body):
+        code, result = supply(body)
+        if model_step(body) == "frame":
+            part = result["candidates"][0]["content"]["parts"][0]
+            frame = json.loads(part["text"])
+            frame["meta"]["name"] = "=1+2"
+            part["text"] = json.dumps(frame)
+        return code, result
+
+    _, user, job = submitted(owner, site, google, project="=2+3")
+    assert deliver() and deliver(read, SyntheticGateway(fake.Cloud(renamed)))
+    url = job + "/review"
+    initial = status(user, url)
+    assert initial["name"] == status(user, "/api/projects")[0]["name"] == "=2+3"
+    assert action(user, url, "approve", initial)[0] == 200
+    code, _, data = action(user, url, "export", initial)
+    assert code == 200
+    book = openpyxl.load_workbook(io.BytesIO(data))
+    assert book["Kalkyl"]["B4"].value == "=2+3" and book["Kalkyl"]["B4"].data_type == "s"
+    assert not any(c.data_type == "f" for sheet in book for row in sheet for c in row)
+    owner.execute("UPDATE tenders SET name='Renamed'")
+    assert not status(user, url)["approved"]
+    assert action(user, url, "export", initial)[0] == 409
+
+
+@pytest.mark.parametrize("case", ["blank post", "blank name", "blank unit", "alias"])
+def test_purchases_before_and_after_correction(case, owner, site, google, bucket, deliver):
+    def changed(body):
+        code, result = supply(body)
+        if case == "blank post" and model_step(body) == "frame":
+            part = result["candidates"][0]["content"]["parts"][0]
+            frame = json.loads(part["text"])
+            frame["outline"][0]["name"] = " "
+            part["text"] = json.dumps(frame)
+        if model_step(body) == "posts-1":
+            part = result["candidates"][0]["content"]["parts"][0]
+            section = json.loads(part["text"])
+            post, item = section["posts"][0], section["products"][0]
+            if case == "blank post":
+                post["name"] = " "
+            elif case == "blank name":
+                item["name"] = " "
+            elif case == "blank unit":
+                item["unit"] = " "
+            elif case == "alias":
+                section["products"].append(dict(item, id="P2", name="Uttag hus 1", unit="ST"))
+            part["text"] = json.dumps(section)
+        return code, result
+
+    _, user, job = submitted(owner, site, google)
+    assert deliver() and deliver(read, SyntheticGateway(fake.Cloud(changed)))
+    url = job + "/review"
+    initial = status(user, url)
+    assert initial["blocked"] and action(user, url, "approve", initial)[0] == 409
+    code, _, data = action(user, url, "correct", initial, nr="1.1", quantity=3)
+    revised = json.loads(data)
+    assert code == 200 and revised["hours"] == 10
+    if case == "alias":
+        assert [p["q"] for p in revised["products"]] == [None, None, 2]
+    assert revised["blocked"]
+    assert action(user, url, "approve", revised)[0] == action(user, url, "export", revised)[0] == 409
+
+
+def test_distinct_purchase_evidence_survives_count_corrections(ready, owner):
+    from api.review import calculate
+
+    [(bundle,)] = owner.execute("SELECT bundle FROM reading_results").fetchall()
+    item = bundle["products"][0]
+    other: dict = dict(item, id="1/P2", name="Uttag hus 1")
+    bundle["products"].append(other)
+    # A second checked occurrence, even on the same page, is separate evidence.
+    other["refs"] = [dict(item["refs"][0], line=2, endLine=2)]
+    revised = calculate(bundle, {"1.1": 3})
+    assert not revised["blocked"] and [p["q"] for p in revised["products"]] == [3, 2, 3]
+    other["refs"] = item["refs"] * 2
+    assert calculate(bundle, {})["blocked"]
+    item["refs"][0]["q"] = "12 345 67 och 12 345 68"
+    item["enr"], other["enr"] = "12 345 67", "12 345 68"
+    assert not calculate(bundle, {})["blocked"]
+    other["enr"] = "1234567"
+    assert calculate(bundle, {})["blocked"]
+
+
+@pytest.mark.parametrize("site", [3], indirect=True)
+def test_reconnect_waits_for_an_in_flight_save(ready, site, owner, google, monkeypatch):
+    from api import review
+
+    company, user, url = ready
+    editor, viewer = colleagues(owner, site, google, company, url)
+    initial = status(user, url)
+    assert action(user, url, "approve", initial)[0] == 200
+    written, release = threading.Event(), threading.Event()
+    decide = review.decide
+
+    def pause_before_commit(*args):
+        result = decide(*args)
+        written.set()
+        assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(review, "decide", pause_before_commit)
+    with ThreadPoolExecutor(2) as pool:
+        save = pool.submit(action, editor, url, "correct", initial, nr="1.1", quantity=4)
+        try:
+            assert written.wait(5)
+            reconnect = pool.submit(status, viewer, url)
+            deadline = time.monotonic() + 3
+            while not owner.execute("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted").fetchone():
+                assert not reconnect.done() and time.monotonic() < deadline
+                time.sleep(0.01)
+        finally:
+            release.set()
+        assert save.result()[0] == 200
+        current = reconnect.result()
+        assert current["hours"] == 12 and not current["approved"]
 
 
 @pytest.mark.parametrize("site", [4], indirect=True)

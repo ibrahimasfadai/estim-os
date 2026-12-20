@@ -21,13 +21,15 @@ from typing import LiteralString, cast
 import openpyxl
 import psycopg
 import pytest
+from client import Client
 from standin_identity import PROJECT
 from test_ai_gateway_reading import ASK, GENERATE
 from test_integrated import pdf
 from test_jobs import expire, finish, status, submit
 from test_managed_reader import answer, model_step, sized_pdf, snapshot
-from test_membership import firm, member
+from test_membership import firm, member, replica
 from test_private_upload import CHUNK, grant, intent, send, start
+from test_private_upload import read as original
 
 from ai_gateway import fake, serve
 from api import private, worker
@@ -157,7 +159,10 @@ class Cloud(fake.Cloud):
         if "/storage/v1/b/" in location.path:
             assert method == "GET" and query["alt"] == ["media"]
             name, key = location.path.split("/storage/v1/b/")[1].split("/o/")
-            expected, raw = self.bucket.objects[name, urllib.parse.unquote(key)]
+            part = self.bucket.objects.get((name, urllib.parse.unquote(key)))
+            if part is None:
+                return 404, b""
+            expected, raw = part
             self.reads.append((name, key, expected))
             if query["ifGenerationMatch"] != [str(expected)]:
                 return 412, b""
@@ -225,7 +230,7 @@ def authorize(owner, company):
 
 
 @pytest.mark.parametrize("submitted", [(34 << 20, 1450000)], indirect=True)
-def test_delivery(submitted, owner, environment, site, google):
+def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path):
     company, _, user, url, docs = submitted
     cloud, env, _ = environment
     authorize(owner, company)
@@ -277,6 +282,37 @@ def test_delivery(submitted, owner, environment, site, google):
     assert owner.execute("SELECT count(DISTINCT request_key),count(DISTINCT receipt) FROM provider_steps"
                          " WHERE usd>0 AND answer IS NOT NULL").fetchone() == (16, 16)
     assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (2,)
+
+    # Neither the uploader's files nor the worker's scratch directory travel to this API process.
+    empty = tmp_path / "cold"
+    empty.mkdir()
+    with replica(cluster, empty) as port:
+        for account, own, foreign in ((user, url, page), (other, second_url, first)):
+            fresh = Client(port, account.cookie, headers=account.headers)
+            assert [p["id"] for p in status(fresh, "/api/projects")] == [own.split("/")[3]]
+            assert snapshot(fresh, own)[0]["state"] == "completed"
+            assert status(fresh, own + "/review")["sources"]
+            assert fresh("GET", foreign)[0] == 403
+    assert not list(empty.iterdir())
+
+
+def test_missing_original_never_falls_back_to_disk(submitted, owner, environment, tmp_path):
+    company, _, user, url, docs = submitted
+    cloud, env, _ = environment
+    authorize(owner, company)
+    once(env)
+    upload = status(user, url.partition("/runs/")[0] + "/upload")
+    assert original(user, upload)[::2] == (200, docs[0])
+    local = tmp_path / "projects" / upload["tender"] / "tender" / upload["files"][0]["path"]
+    local.parent.mkdir(parents=True)
+    local.write_bytes(docs[0])
+    key, = [k for k in cloud.bucket.objects if upload["files"][0]["version"] in k[1]]
+    del cloud.bucket.objects[key]
+    assert original(user, upload)[0] == 409
+    once(env)
+    assert status(user, url)["state"] == "stopped"
+    assert user("GET", url + "/review")[0] == 404
+    assert not cloud.asked and not owner.execute("SELECT FROM provider_steps").fetchall()
 
 
 def wait_for(predicate):

@@ -76,6 +76,7 @@ def check_jobs(db, firm, person, client, tab):
     suffix = uuid4().hex[:20]
     db.execute("INSERT INTO estim.firm_buckets VALUES (%s, %s)", (firm, suffix))
     db.execute("INSERT INTO estim.tender_creators VALUES (%s, %s)", (firm, person))
+    db.execute("INSERT INTO estim.reading_grants VALUES (%s, %s)", (firm, person))
     db.execute("INSERT INTO estim.worker_firms VALUES ('reader', %s)", (firm,))
     cloud = Cloud()
     with fake.server(cloud, 9196) as server:

@@ -270,6 +270,8 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
         for part, offset in enumerate(range(0, len(data), CHUNK)):
             assert send(other, upload, data[offset:offset + CHUNK], i, part) == 204
     second_url = submit(other, upload)
+    owner.execute("DELETE FROM tender_creators WHERE person=%s", (pid,))
+    assert other("POST", f"/api/firms/{second}/uploads", intent(b"new"))[0] == 403
     cloud.model = answer
     with process("consumer", env):
         wait_for(lambda: status(other, second_url)["state"] == "completed")
@@ -390,6 +392,7 @@ def test_stop(submitted, owner, environment, case):
         if case == "unknown":
             return 200, {}
         if case == "cancel":
+            owner.execute("DELETE FROM tender_creators WHERE person=%s", (pid,))
             assert user("POST", url + "/cancel")[0] == 202
         return answer(body)
 

@@ -202,7 +202,7 @@ def test_exhaustion_does_not_replace_an_input_or_access_stop(submission, cluster
     elif reason == "cancelled":
         assert user("POST", url + "/cancel")[0] == 202
     else:
-        owner.execute("DELETE FROM tender_creators WHERE person = %s", (person,))
+        owner.execute("DELETE FROM reading_grants WHERE person = %s", (person,))
     assert not claim(cluster)
     assert owner.execute("SELECT state, reason, lease_until FROM jobs").fetchone() == ("stopped", reason, None)
 
@@ -387,7 +387,7 @@ def test_access_and_cancellation_are_bound_to_one_run(site, submission, owner, g
 
 
 @pytest.mark.parametrize("when", ["claim", "dispatch", "publish"])
-@pytest.mark.parametrize("remove", ["membership", "assignment", "creator", "firm", "lease", "cancel"])
+@pytest.mark.parametrize("remove", ["membership", "assignment", "processing", "firm", "lease", "cancel"])
 def test_worker_checks_current_rights_at_every_boundary(
         submission, deliver, owner, provider, when, remove, monkeypatch):
     company, pid, user, upload = submission
@@ -402,9 +402,9 @@ def test_worker_checks_current_rights_at_every_boundary(
             owner.execute("DELETE FROM memberships WHERE person = %s", (pid,))
         elif remove == "assignment":
             owner.execute("DELETE FROM assignments WHERE person = %s", (pid,))
-        elif remove == "creator":
-            owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
-            owner.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, pid))
+        elif remove == "processing":
+            owner.execute("DELETE FROM reading_grants WHERE person = %s", (pid,))
+            owner.execute("INSERT INTO reading_grants VALUES (%s,%s)", (company, pid))
         elif remove == "firm":
             owner.execute("DELETE FROM worker_firms")
         elif remove == "cancel":
@@ -440,7 +440,7 @@ def test_worker_checks_current_rights_at_every_boundary(
         assert deliver(read, g)
     assert sent and len(provider.asked) == (1 if when == "publish" else 0)
     assert not owner.execute("SELECT FROM reading_results").fetchall()
-    if remove in ("creator", "cancel", "assignment", "membership"):
+    if remove in ("processing", "cancel", "assignment", "membership"):
         assert owner.execute("SELECT state FROM jobs").fetchone() == ("stopped",)
 
 
@@ -597,7 +597,7 @@ def test_withdrawal_during_call_keeps_bill_private_and_cannot_restart(
         if reason == "cancelled":
             assert user("POST", url + "/cancel")[0] == 202
         else:
-            owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
+            owner.execute("DELETE FROM reading_grants WHERE person = %s", (pid,))
         http, reply = fake.answer(body)
         if code == 422:
             reply["candidates"][0]["finishReason"] = "SAFETY"
@@ -627,7 +627,7 @@ def test_reading_checks_lease_and_grant_before_each_object(submission, bucket, d
 
     def withdraw():
         reads.append(1)
-        owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
+        owner.execute("DELETE FROM reading_grants WHERE person = %s", (pid,))
 
     bucket.after = withdraw
     assert deliver(lambda *_: pytest.fail("revoked"), managed()) and len(reads) == 1
@@ -659,7 +659,7 @@ def test_waiting_renewal_cannot_block_grant_withdrawal(cluster, submission, owne
         assert row
         worker_pid = db.info.backend_pid
         with owner.transaction():
-            owner.execute("SELECT FROM tender_creators WHERE person = %s FOR UPDATE", (pid,))
+            owner.execute("SELECT FROM reading_grants WHERE person = %s FOR UPDATE", (pid,))
             renewal = pool.submit(db.execute, "SELECT estim.renew_job(%s,%s,%s,'pending_verification')", row[:3])
             deadline = time.monotonic() + 5
             while not owner.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (worker_pid,)).fetchone()[0]:
@@ -667,7 +667,7 @@ def test_waiting_renewal_cannot_block_grant_withdrawal(cluster, submission, owne
                 time.sleep(0.005)
             # The worker must be waiting without holding the job or upload.
             owner.execute("SET LOCAL lock_timeout = '500ms'")
-            owner.execute("DELETE FROM tender_creators WHERE person = %s", (pid,))
+            owner.execute("DELETE FROM reading_grants WHERE person = %s", (pid,))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             renewal.result(timeout=5)
     assert status(user, url)["reason"] == "revoked"

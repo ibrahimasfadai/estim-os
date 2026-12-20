@@ -155,7 +155,7 @@ The current build reads the imported estimates from the restored database alone.
   jobs and unknown bills. Inspect `provider_steps` by request key against an independent billing ledger.
   Never retry a charge to learn its outcome. Restored jobs cannot dispatch, even after worker grants return.
 - Exit 0 means the local check passed. A custodian must separately approve any new service grants, cutover
-  and live testing. No session, invitation, worker lease, creator right or service grant carries over.
+  and live testing. No sessions, invitations, worker leases, creation, reading or service grants carry over.
 
 Before production, test independent backup storage, point-in-time recovery, object generation remapping,
 deletion capture and alert delivery. Monitor the backup process itself for missed runs. No live alert

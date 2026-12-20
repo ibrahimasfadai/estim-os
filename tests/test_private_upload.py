@@ -42,6 +42,7 @@ def grant(db, company, person):
     suffix = uuid.uuid4().hex[:20]
     db.execute("INSERT INTO firm_buckets VALUES (%s,%s)", (company, suffix))
     db.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, person))
+    db.execute("INSERT INTO reading_grants VALUES (%s,%s)", (company, person))
     db.execute("INSERT INTO worker_firms VALUES ('estim_worker',%s)", (company,))
     return suffix
 
@@ -211,10 +212,13 @@ def test_resume_at_next_part_and_seal_once(cluster, site, owner, google, bucket,
         resumed = json.loads(fresh("GET", url)[2])
     assert [f["accepted"] for f in resumed["files"]] == [1, 1]
     assert send(user, resumed, PDF, 1, 1) == 204
-    assert bucket.written == [len(PDF), CHUNK, len(PDF)]
     assert {key[0] for key in bucket.objects} == {f"{PROJECT}-firm-{suffix}"}
     assert user("POST", url + "/seal", {"versions": [str(uuid.uuid4())]})[0] == 409
+    owner.execute("DELETE FROM reading_grants WHERE person=%s", (pid,))
+    assert seal(user, resumed) == 403 and not deliver()
+    owner.execute("INSERT INTO reading_grants VALUES (%s,%s)", (a, pid))
     assert seal(user, resumed) == seal(user, resumed) == 202
+    assert bucket.written == [len(PDF), CHUNK, len(PDF)]
     assert read(user, resumed)[0] == 403
     assert deliver()
     assert seal(user, resumed) == 200 and not deliver()
@@ -292,6 +296,7 @@ def test_revoked_during_storage_cannot_finish_even_after_readmission(site, owner
     owner.execute("INSERT INTO memberships VALUES (%s, %s, 'member')", (a, pid))
     assign(owner, a, upload["tender"], pid, "owner")
     owner.execute("INSERT INTO tender_creators VALUES (%s, %s)", (a, pid))
+    owner.execute("INSERT INTO reading_grants VALUES (%s, %s)", (a, pid))
     person = google.account("revoked@example.test")
     code, fresh = sign_in(port, {"email": person["email"], "password": person["password"]})
     assert code == 200 and seal(fresh, upload) == 403
@@ -537,3 +542,5 @@ def test_lost_upload_receipt_rechecks_access_between_metadata_and_media(site, ow
     bucket.after = revoke
     assert user("POST", base(upload) + "/upload/resume")[0] == 403
     assert len(calls) == 1
+    owner.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, pid))
+    assert seal(user, upload) == 403

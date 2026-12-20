@@ -257,6 +257,10 @@ CREATE TABLE tender_creators (
     firm uuid, person uuid, PRIMARY KEY (firm, person),
     FOREIGN KEY (firm, person) REFERENCES memberships ON DELETE CASCADE
 );
+CREATE TABLE reading_grants (
+    firm uuid, person uuid, PRIMARY KEY (firm, person),
+    FOREIGN KEY (firm, person) REFERENCES memberships ON DELETE CASCADE
+);
 -- A new tender has one upload. Reusing the request ID recovers a lost creation response.
 CREATE TABLE uploads (
     firm uuid NOT NULL, tender uuid PRIMARY KEY, person uuid NOT NULL REFERENCES people,
@@ -277,6 +281,7 @@ CREATE TABLE file_versions (
 );
 ALTER TABLE firm_buckets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tender_creators ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reading_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE file_versions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY creator ON tender_creators FOR SELECT USING (person = (SELECT actor()));
@@ -469,14 +474,18 @@ $$;
 
 -- Rights first, then the upload, then the job. A revocation already holds
 -- the affected grant when its trigger stops work. Never take these locks in reverse.
-CREATE FUNCTION owned_upload(target uuid) RETURNS uploads
+CREATE FUNCTION owned_upload(target uuid, operation text) RETURNS uploads
 LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE item uploads;
 BEGIN
-    PERFORM FROM memberships m JOIN tender_creators c USING (firm, person)
-        JOIN assignments a USING (firm, person) JOIN logins l USING (person)
+    PERFORM FROM memberships m JOIN assignments a USING (firm, person) JOIN logins l USING (person)
         WHERE a.tender = target AND a.role = 'owner' AND l.digest = current_setting('estim.session', true)
-        AND l.expires > clock_timestamp() FOR SHARE OF m,c,l FOR UPDATE OF a;
+        AND l.expires > clock_timestamp()
+        AND (operation = 'cancelled' OR EXISTS (
+            SELECT FROM tender_creators WHERE firm = m.firm AND person = m.person FOR SHARE))
+        AND (operation <> 'submit' OR EXISTS (
+            SELECT FROM reading_grants WHERE firm = m.firm AND person = m.person FOR SHARE))
+        FOR SHARE OF m,l FOR UPDATE OF a;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     SELECT * INTO item FROM uploads WHERE tender = target AND person = actor() FOR UPDATE;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
@@ -485,7 +494,7 @@ END $$;
 
 CREATE FUNCTION submit_job(target uuid, versions uuid[]) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE item uploads := owned_upload(target); run uuid;
+DECLARE item uploads := owned_upload(target, 'submit'); run uuid;
 BEGIN
     IF item.state = 'cancelled' OR
         (item.state <> 'sealed' AND item.expires <= clock_timestamp()) THEN RETURN NULL; END IF;
@@ -524,7 +533,7 @@ CREATE FUNCTION cancel_job(target uuid, run text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
 DECLARE current_state text;
 BEGIN
-    PERFORM owned_upload(target);
+    PERFORM owned_upload(target, 'cancelled');
     SELECT state INTO current_state FROM jobs WHERE tender = target AND id::text = run FOR UPDATE;
     IF NOT FOUND OR current_state = 'completed' THEN RETURN false; END IF;
     PERFORM stop_job(target, 'cancelled');
@@ -538,9 +547,13 @@ DECLARE target uuid;
 BEGIN
     IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN OLD; END IF;
     IF TG_TABLE_NAME = 'assignments' THEN target := OLD.tender; END IF;
+    IF TG_TABLE_NAME <> 'reading_grants' THEN
+        UPDATE uploads SET state = 'cancelled' WHERE firm = OLD.firm AND person = OLD.person
+            AND (target IS NULL OR tender = target) AND state = 'open';
+    END IF;
+    IF TG_TABLE_NAME = 'tender_creators' THEN RETURN OLD; END IF;
     FOR target IN SELECT tender FROM uploads WHERE firm = OLD.firm AND person = OLD.person
-        AND (target IS NULL OR tender = target) FOR UPDATE LOOP
-        UPDATE uploads SET state = 'cancelled' WHERE tender = target AND state = 'open';
+        AND (target IS NULL OR tender = target) AND state IN ('pending_verification','sealed') FOR UPDATE LOOP
         PERFORM stop_job(target, 'revoked');
     END LOOP;
     RETURN OLD;
@@ -549,10 +562,12 @@ CREATE TRIGGER cancel_on_unassign AFTER DELETE OR UPDATE ON assignments
     FOR EACH ROW EXECUTE FUNCTION cancel_open_uploads();
 CREATE TRIGGER cancel_on_creator_removal AFTER DELETE OR UPDATE ON tender_creators
     FOR EACH ROW EXECUTE FUNCTION cancel_open_uploads();
+CREATE TRIGGER cancel_on_reading_removal AFTER DELETE OR UPDATE ON reading_grants
+    FOR EACH ROW EXECUTE FUNCTION cancel_open_uploads();
 
 CREATE FUNCTION record_upload(target uuid, operation text, version uuid, part integer, generation bigint)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE item uploads := owned_upload(target);
+DECLARE item uploads := owned_upload(target, operation);
 BEGIN
     IF item.state <> 'sealed' AND item.expires <= clock_timestamp() THEN RETURN NULL; END IF;
     IF operation = 'cancelled' AND item.state IN ('open','pending_verification') THEN
@@ -573,10 +588,10 @@ END $$;
 -- of each decision. Never let a worker select its own input, lease length or owner.
 CREATE VIEW job_rights AS
     SELECT m.firm, m.person, a.tender, w.login
-    FROM memberships m JOIN tender_creators c USING (firm, person)
+    FROM memberships m JOIN reading_grants r USING (firm, person)
     JOIN assignments a USING (firm, person) JOIN worker_firms w USING (firm)
     WHERE a.role = 'owner'
-    FOR SHARE OF m,c,a,w;
+    FOR SHARE OF m,r,a,w;
 
 CREATE VIEW authorized_jobs AS
     SELECT j.*, u.expires, u.state AS upload_state

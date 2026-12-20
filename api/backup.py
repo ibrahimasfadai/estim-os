@@ -185,8 +185,8 @@ PROJECT = {"tenders": "id", "legacy_imports": "tender", "legacy_runs": "run_id",
            "reading_cuts": "path", "provider_steps": "step,retry", "reading_results": "job", "review_events": "seq",
            "operator_audit": "id"}
 ACCESS = ("memberships", "assignments")
-OMIT = {"logins", "invitations", "attempts", "tender_creators", "worker_firms", "part_grants", "call_grants",
-        "operator_grants"}
+OMIT = {"logins", "invitations", "attempts", "tender_creators", "reading_grants", "worker_firms",
+        "part_grants", "call_grants", "operator_grants"}
 
 
 def freeze(db: Connection, *, target=False):

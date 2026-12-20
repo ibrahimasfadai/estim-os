@@ -239,12 +239,13 @@ def test_restore_completed_review_and_hold_inflight(imported, ready, services, o
             assert not db.execute("SELECT FROM memberships WHERE person=%s", (colleague,)).fetchall()
             assert not db.execute("SELECT FROM assignments WHERE person=%s", (colleague,)).fetchall()
             assert db.execute(bills).fetchall() == receipts
-            for table in ("worker_firms", "tender_creators", "logins", "invitations", "part_grants", "call_grants"):
+            for table in ("worker_firms", "tender_creators", "reading_grants", "logins", "invitations",
+                          "part_grants", "call_grants"):
                 assert not db.execute(f"SELECT FROM {table}").fetchall()
             assert backup.files(out / "objects") == backup.files(data / "objects")
-            # Deliberately re-provision a scheduler and creator. A held job must remain unclaimable.
             db.execute("INSERT INTO worker_firms VALUES ('estim_worker',%s)", (company,))
             db.execute("INSERT INTO tender_creators SELECT DISTINCT firm,person FROM uploads")
+            db.execute("INSERT INTO reading_grants SELECT DISTINCT firm,person FROM uploads")
             with psycopg.connect(cluster, dbname=db.info.dbname, user="estim_worker") as worker:
                 assert not worker.execute("SELECT * FROM estim.claim_job(true)").fetchall()
             with pytest.raises(psycopg.errors.CheckViolation):

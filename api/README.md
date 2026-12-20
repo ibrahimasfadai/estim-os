@@ -62,9 +62,10 @@ Private transfers never launch the local reader. Managed retry and deletion rema
 ### Private uploads
 
 The migration owner maps each firm to one [bucket suffix](../deploy/managed/infra/main.tf) in
-`firm_buckets(firm, suffix)` and grants creation through `tender_creators(firm, person)`.
-Firm admins also need this grant. Only the creator can resume or submit an open upload.
-Removing their grant, assignment or membership cancels open transfers. A later grant cannot reopen them.
+`firm_buckets(firm, suffix)`. Even admins need `tender_creators(firm, person)` to upload and
+`reading_grants(firm, person)` to submit. Only the creator can resume or submit an open upload.
+Removing creation rights cancels open transfers. Removing reading rights stops submitted work.
+Losing ownership or membership cancels both. Restoring a grant never restarts cancelled work.
 
 For 24 hours the creator can open a transfer from another desktop. Once all parts are stored,
 the creator can choose **Skicka för läsning** without selecting files again. Opening the transfer
@@ -95,7 +96,7 @@ The worker seals the upload and queues its one reading in the same transaction.
 ### Managed jobs
 
 The migration owner authorizes a worker login per firm through `worker_firms(login, firm)`. The login inherits
-only `estim_worker`. Its functions check current membership, owner assignment, creation grant, firm, frozen
+only `estim_worker`. Its functions check current membership, owner assignment, reading grant, firm, frozen
 versions and attempt. The app cannot claim work, supply file hashes, read model replies or publish results.
 
 [`worker.work`](worker.py) claims one phase per call with a 60-second lease. Pass the worker connection string,

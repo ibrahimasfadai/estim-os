@@ -32,7 +32,14 @@ try {
     ['held', 'USD (1)'], ['unknown', 'Okänd kostnad · 1']]) {
     for (const { page, dashboard, width } of tabs) {
       await expect(dashboard).toContainText(expected, { timeout })
+      if (label === 'held') {
+        await expect(dashboard).toContainText('Inga kända belopp')
+        await dashboard.getByText('Exakta belopp', { exact: true }).first().click()
+        await expect(dashboard.getByText(/Reserverat · [0-9.]+ USD/).first()).toBeVisible()
+        await expect(dashboard.getByText(/Reserverat vid utskick · [0-9]+,[0-9]+ USD/).first()).toBeVisible()
+      }
       if (label === 'unknown') {
+        await expect(dashboard.getByText('Exakta belopp')).toHaveCount(0)
         await expect(dashboard).toContainText('Stäm av fakturan')
         await expect(dashboard).toContainText('Saknat svar · 1')
       }

@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { guidance } from './JobTimeline'
+import { guidance, usd } from './JobTimeline'
 
 const base = {
   state: 'reading' as const, processed: 0, reason: null,
@@ -24,4 +24,13 @@ test('expired lease, cumulative refusal, and missing bill have different actions
   expect(guidance({ ...base, state: 'queued', timeline })).toContain('avbrutits')
   expect(guidance({ ...base, state: 'stopped', reason: 'reader_failed', timeline: { ...timeline, refusal: 'experiment' } })).toContain('totala')
   expect(guidance({ ...base, state: 'stopped', reason: 'reconciliation', timeline })).toContain('debitering')
+})
+
+test('USD uses Swedish precision without losing tiny amounts or inventing a charge', () => {
+  expect(usd('0.000131669999999999987')).toBe('0,00013167 USD')
+  expect(usd('12345.6000000000001')).toBe('12\u00a0345,6 USD')
+  expect(usd('0.0000000001')).toBe('0,0000000001 USD')
+  expect(usd('0.000000000001')).toBe('< 0,0000000001 USD')
+  expect(usd('0.0000000000000')).toBe('0 USD')
+  expect(usd(null)).toBe('Okänt belopp')
 })

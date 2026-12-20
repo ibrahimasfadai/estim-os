@@ -40,14 +40,28 @@ export function guidance({ state, reason, processed, timeline: t }: Pick<Job, 's
   return null
 }
 
+// The gateway counts ten decimal places per dollar. Keep the receipt string untouched for inspection.
+const dollars = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 10 })
+export function usd(raw: string | null) {
+  if (raw === null) return 'Okänt belopp'
+  const value = Number(raw)
+  if (value < 1e-10 && raw.replaceAll('0', '').replace('.', '')) return '< 0,0000000001 USD'
+  return `${dollars.format(value)} USD`
+}
+
 function Costs({ label, bills: b }: { label: string; bills: Bills }) {
   return (
-    <div style={{ display: 'grid', gap: 3 }}>
+    <div className="mono" style={{ display: 'grid', alignContent: 'start', minWidth: 0, gap: 3, overflowWrap: 'anywhere' }}>
       <strong>{label}</strong>
-      <span className="num">{b.usd} USD · {plural(b.known, 'känt belopp', 'kända belopp')}</span>
+      <span>{b.known ? `${usd(b.usd)} · ${plural(b.known, 'känt belopp', 'kända belopp')}` : 'Inga kända belopp'}</span>
       <span className="lbl">Varav {b.failed} misslyckade och {b.late} sena svar</span>
-      <span>Reserverat vid utskick · {b.reserved_usd === null ? 'Okänt belopp' : `${b.reserved_usd} USD`} ({b.held})</span>
+      <span>Reserverat vid utskick · {usd(b.reserved_usd)} ({b.held})</span>
       <span>Okänd kostnad · {b.unknown} &nbsp; Saknat svar · {b.missing}</span>
+      {(b.known > 0 || (b.held > 0 && b.reserved_usd !== null)) && <details>
+        <summary style={{ cursor: 'pointer', padding: '4px 0' }}>Exakta belopp</summary>
+        {b.known > 0 && <div>Känd kostnad · {b.usd} USD</div>}
+        {b.held > 0 && b.reserved_usd !== null && <div>Reserverat · {b.reserved_usd} USD</div>}
+      </details>}
     </div>
   )
 }

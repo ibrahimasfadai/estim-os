@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from typing import LiteralString, cast
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ from test_workers import a4_pdf
 
 from api import backup, migration, recovery, serve, store
 from api.postgres import Database
+from pipeline import intake
 
 pytest_plugins = ("test_review", "test_managed_service")
 
@@ -52,7 +54,7 @@ def pilot(tmp_path, google):
         put(path / "b/manifest.json", {"id": "demo", "docs": {"D1": {"pages": 1, "lines": True}}})
         (path / "b/pages").mkdir()
         Image.new("RGB", (4, 4), (quantity, 0, 0)).save(path / "b/pages/D1-1.webp", lossless=True)
-        put(path / "b/lines/D1.json", [["quote"]])
+        put(path / "b/lines/D1.json", [[[1, 2, 8, 3, "quote"]]])
         put(path / "calls/1.json", {"answer": "old"})
         put(path / "bundle.json", {
             "meta": {"id": "demo", "name": "Demo", "addedAt": "2026-01-01"},
@@ -386,3 +388,91 @@ def test_deletion_must_match_live_and_archived_version(ready, owner, roles, clus
         assert db.execute("SELECT version FROM recovery_exclusions").fetchone() == (version,)
         # The next snapshot sees neither the purged tender nor its file rows.
         assert recovery.capture(db, out, tmp_path / "after")["projects"] == 1
+
+
+def test_reviewed_unindexed_replies_are_only_history(pilot, owner, roles, cluster, tmp_path):
+    root, plan, _ = pilot
+    run = root / "runs/demo/second"
+    report = store.load(run / "report.json")
+    del report["calls"]
+    put(run / "report.json", report)
+    put(run / "calls/2.json", {"answer": "historical"})
+    data, archive = tmp_path / "out", tmp_path / "archive"
+    inventory = cli("inventory", root)
+    missing = inventory["unindexed"]
+    assert missing["runs"] == 1 and missing["replies"] == 2
+    plan["inventory"] = inventory["inventory"]
+    with pytest.raises(backup.Refused, match="unverified"):
+        migration.migrate(owner, root, plan, data)
+    plan["unindexed"] = missing
+    put(run / "calls/2.json", {"answer": "changed"})
+    plan["inventory"] = migration.inventory(root)
+    with pytest.raises(backup.Refused, match="unverified"):
+        migration.migrate(owner, root, plan, data)
+    plan.update(cli("inventory", root))
+    result = migration.migrate(owner, root, plan, data)
+    assert result["unverified_runs"] == 1 and result["unverified_replies"] == 2
+    captured = recovery.capture(owner, data, archive)
+    with fresh(cluster) as db:
+        recovery.restore(owner, db, archive, captured["digest"], tmp_path / "restored")
+        audit, = db.execute("SELECT inventory->'runs'->'second'->'unverifiedReplies' FROM legacy_imports").fetchone()
+        assert audit == dict(count=2, digest=backup.digest(migration.replies(run)))
+        assert not db.execute("SELECT FROM provider_steps").fetchall()
+        assert not db.execute("SELECT FROM review_events").fetchall()
+        assert not db.execute("SELECT FROM jobs").fetchall()
+        slug = plan["tenders"]["demo"]["id"]
+        assert backup.files(tmp_path / "restored/runs" / slug / "second/calls") == backup.files(run / "calls")
+
+
+def test_nested_zip_requires_original_and_every_expansion(pilot, owner, tmp_path):
+    root, plan, _ = pilot
+    run = root / "runs/demo/second"
+    tender = root / "projects/demo/tender"
+    pdf = tender / "plan.pdf"
+    with zipfile.ZipFile(tmp_path / "inner.zip", "w") as inner:
+        inner.writestr("drawings/plan.pdf", pdf.read_bytes())
+        inner.writestr("extra.txt", b"")
+    pdf.unlink()
+    (tender / "rfq").mkdir()
+    original = tender / "rfq/archive.zip"
+    with zipfile.ZipFile(original, "w") as outer:
+        outer.write(tmp_path / "inner.zip", "parts/inner.zip")
+    found = []
+    intake._collect(tender, run, found)
+    (name, _, _), (empty, _, _) = found
+    docs = store.load(run / "intake.json")["files"]
+    docs[0]["name"] = name
+    docs.append(dict(id="D2", name=empty, kind="unread", bytes=0, sha256=hashlib.sha256(b"").hexdigest(), pages=[]))
+    put(run / "intake.json", dict(files=docs))
+    saved = original.read_bytes()
+    put(tender / "other.txt", b"unrelated file")
+    original.unlink()
+    for changed in (False, True):
+        if changed:
+            with zipfile.ZipFile(original, "w") as outer:
+                outer.writestr("parts/inner.zip", b"changed")
+        plan["inventory"] = migration.inventory(root)
+        with pytest.raises(backup.Refused, match="archive"):
+            migration.migrate(owner, root, plan, tmp_path / "out")
+    put(original, saved)
+    plan["inventory"] = migration.inventory(root)
+    assert migration.migrate(owner, root, plan, tmp_path / "out")["runs"] == 2
+
+
+@pytest.mark.parametrize("run", ["first", "second"])
+def test_check_lines_and_override_target_on_every_run(pilot, owner, tmp_path, run):
+    root, plan, _ = pilot
+    folder = root / "runs/demo" / run
+    lines = folder / "b/lines/D1.json"
+    put(lines, [])
+    plan["inventory"] = migration.inventory(root)
+    with pytest.raises(backup.Refused, match="lines"):
+        migration.migrate(owner, root, plan, tmp_path / "out")
+    put(lines, [[]])
+    bundle = store.load(folder / "bundle.json")
+    for nr in ("2.2", "1.1"):
+        bundle["posts"][0].update(nr=nr, name="different post")
+        put(folder / "bundle.json", bundle)
+        plan["inventory"] = migration.inventory(root)
+        with pytest.raises(backup.Refused, match="override"):
+            migration.migrate(owner, root, plan, tmp_path / "out")

@@ -1,8 +1,11 @@
 """One-way import from a frozen pilot copy. Only a reviewed map can confer access."""
+import hashlib
 import json
+import math
 import os
 import re
 import subprocess
+import zipfile
 from collections import Counter
 from contextlib import closing
 from datetime import datetime
@@ -52,6 +55,85 @@ def inventory(root: Path) -> str:
         return backup.digest(snapshot(root))
 
 
+def replies(run: Path) -> dict:
+    return {p.name: backup.checksum(p) for p in (run / "calls").glob("*.json")
+            if not p.name.endswith(".incomplete.json")}
+
+
+def unindexed(root: Path, pins: dict) -> dict | None:
+    """Absence of a historical index needs a separate acknowledgement of the exact saved reply sets."""
+    missing = {f"{slug}/{run.name}": replies(run) for slug in pins for run in (root / "runs" / slug).iterdir()
+               if "calls" not in store.load(run / "report.json")}
+    if missing:
+        return dict(runs=len(missing), replies=sum(map(len, missing.values())), digest=backup.digest(missing))
+
+
+def inventory_report(root: Path) -> dict:
+    with backup.using(root / "state", alone=True):
+        frozen = snapshot(root)
+        report: dict = {"inventory": backup.digest(frozen)}
+        if missing := unindexed(root, frozen[0]):
+            report["unindexed"] = missing
+        return report
+
+
+def matches_zip(path: Path, folder: Path, members: dict) -> bool:
+    """Compare every member with the saved expansion, without extracting anything from the archive."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            files = [entry for entry in archive.infolist() if not entry.is_dir()]
+            if len(files) != len(members) or {e.filename for e in files} != members.keys():
+                return False
+            for entry in files:
+                if entry.file_size != (folder / entry.filename).stat().st_size:
+                    return False
+                with archive.open(entry) as src:
+                    if hashlib.file_digest(src, "sha256").hexdigest() != members[entry.filename]:
+                        return False
+            return True
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
+        return False
+
+
+def originals(run: Path, project: Path, documents: dict, docs: list) -> list:
+    """Intake keys each expansion by the archive's full relative name, including any enclosing ZIP."""
+    expanded = run / "unzipped"
+    checked: dict[str, dict] = {}
+    versions = []
+    for doc in docs:
+        name, sha, size = doc["name"], doc["sha256"], doc["bytes"]
+        require(sha and (size > 0 or (size == 0 and doc.get("kind") == "unread")), "check recorded file size")
+        candidates = [project / k for k in (f"tender/{name}", f"versions/{sha}/{name}") if documents.get(k) == sha]
+        if not candidates:
+            parts = name.split("/")
+            parent, prefix = None, ""
+            for i, part in enumerate(parts[:-1], 1):
+                if not part.lower().endswith(".zip"):
+                    continue
+                rel = "/".join(parts[:i])
+                folder = expanded / hashlib.sha256(rel.encode()).hexdigest()[:12]
+                if rel not in checked:
+                    members = backup.files(folder)
+                    if parent is None:
+                        choices = {v: project / k for k, v in documents.items()
+                                   if k in (f"tender/{rel}", f"versions/{v}/{rel}")}
+                    else:
+                        key = rel.removeprefix(prefix)
+                        require(key in checked[prefix[:-1]], "recover nested archive")
+                        choices = {checked[prefix[:-1]][key]: parent / key}
+                    require(sum(matches_zip(p, folder, members) for p in choices.values()) == 1,
+                            "recover the matching original archive")
+                    checked[rel] = members
+                parent, prefix = folder, rel + "/"
+            key = name.removeprefix(prefix)
+            require(parent and checked[prefix[:-1]].get(key) == sha, "recover the recorded document version")
+            assert parent
+            candidates.append(parent / key)
+        require(candidates[0].stat().st_size == size, "check recorded file size")
+        versions.append([name, sha])
+    return versions
+
+
 def results(root: Path, slug: str, original: str, edits: list[dict], pin: str) -> dict:
     """Bind every historical input to its saved bytes. Never open absolute paths claimed by intake.json."""
     runs, project = root / "runs" / slug, root / "projects" / slug
@@ -66,9 +148,9 @@ def results(root: Path, slug: str, original: str, edits: list[dict], pin: str) -
         report = store.load(run / "report.json")
         require(bundle["meta"]["id"] == slug and report["slug"] == original and report["run_id"] == run.name
                 and report["posts"] == len(bundle["posts"]) and bundle["meta"]["addedAt"], "reconcile report")
-        calls = {p.name: backup.checksum(p) for p in (run / "calls").glob("*.json")
-                 if not p.name.endswith(".incomplete.json")}
-        require(calls == report.get("calls", {}), "recover call history")
+        calls = replies(run)
+        if "calls" in report:
+            require(calls == report["calls"], "recover call history")
         if "sources_sha256" in report:
             evidence = run / "sources.json"
             original_bundle = run / ("bundle.json" if slug == original else "pilot-bundle.json")
@@ -76,16 +158,7 @@ def results(root: Path, slug: str, original: str, edits: list[dict], pin: str) -
                     and store.load(evidence)["bundle"] == backup.checksum(original_bundle), "recover source record")
         docs = store.load(run / "intake.json")["files"]
         require(docs, "recover intake")
-        expanded = backup.files(run / "unzipped") if (run / "unzipped").exists() else {}
-        versions = []
-        for doc in docs:
-            name, sha = doc["name"], doc["sha256"]
-            candidates = [k for k in (f"tender/{name}", f"versions/{sha}/{name}") if documents.get(k) == sha]
-            candidates += [k for k, v in expanded.items() if v == sha and k.endswith("/" + name.split("/", 1)[-1])]
-            require(candidates and sha and doc["bytes"] > 0, "recover the recorded document version")
-            base = project if candidates[0] in documents else run / "unzipped"
-            require((base / candidates[0]).stat().st_size == doc["bytes"], "check recorded file size")
-            versions.append([name, sha])
+        versions = originals(run, project, documents, docs)
         b = run / "b"
         manifest = store.load(b / "manifest.json")["docs"]
         symbols = {}
@@ -101,13 +174,28 @@ def results(root: Path, slug: str, original: str, edits: list[dict], pin: str) -
                 except OSError:
                     raise backup.RecoveryError("recover page evidence") from None
             if manifest[key].get("lines"):
-                store.load(b / "lines" / f"{key}.json")
+                lines = store.load(b / "lines" / f"{key}.json")
+                require(isinstance(lines, list) and len(lines) == len(doc["pages"])
+                        and all(isinstance(page, list) and all(
+                            isinstance(line, list) and len(line) == 5 and isinstance(line[4], str)
+                            and all(type(n) in (float, int) and math.isfinite(n) for n in line[:4])
+                            for line in page) for page in lines), "recover page lines")
             if manifest[key].get("sym"):
                 sym = store.load(b / "sym" / f"{key}.json")
                 symbols[key] = Counter(sym["legend"][box[4]]["code"] for box in sym["boxes"])
-        state = store.fold(c for c in edits if c["run_id"] == run.name)
+        changes = [c for c in edits if c["run_id"] == run.name]
+        posts = {p["nr"]: p for p in bundle["posts"]}
+        require(len(posts) == len(bundle["posts"]), "resolve duplicate post numbers")
+        for edit in changes:
+            if edit["kind"] == "override":
+                post = posts.get(edit["key"])
+                require(post and edit["post"] == {k: post.get(k) for k in store.SNAPSHOT},
+                        "reconcile override with original post")
+        state = store.fold(changes)
         inputs.extend([(bundle, {}, symbols), (bundle, state, symbols)])
         history[run.name] = dict(versions=versions, posts=report["posts"], reported=report["hours"])
+        if "calls" not in report:
+            history[run.name]["unverifiedReplies"] = dict(count=len(calls), digest=backup.digest(calls))
     require(pin in history and all(c["run_id"] in history for c in edits), "recover pinned or edited run")
     proc = subprocess.run(["node", HOURS], input=json.dumps(inputs, allow_nan=False).encode(), capture_output=True,
                           env={"PATH": os.environ["PATH"]}, timeout=120)
@@ -131,6 +219,8 @@ def migrate(db: Connection, root: Path, plan: dict, output: Path) -> dict:
         frozen = snapshot(root)
         pins, removed, edits, trees = frozen
         require(backup.digest(frozen) == plan["inventory"], "re-inventory changed pilot copy")
+        missing = unindexed(root, pins)
+        require(plan.get("unindexed") == missing, "review unverified historical reply inventory")
         mapping = plan["tenders"]
         require(mapping.keys() == pins.keys() and all(e["slug"] in pins for e in edits), "map every tender and edit")
         for person, identity in plan["people"].items():
@@ -193,4 +283,7 @@ def migrate(db: Connection, root: Path, plan: dict, output: Path) -> dict:
             count += len(history)
         require(frozen == snapshot(root), "freeze pilot writes")
         sequence(db)
-        return dict(projects=len(pins), runs=count, edits=len(edits), removed=len(removed))
+        report = dict(projects=len(pins), runs=count, edits=len(edits), removed=len(removed))
+        if missing:
+            report.update(unverified_runs=missing["runs"], unverified_replies=missing["replies"])
+        return report

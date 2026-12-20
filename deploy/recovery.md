@@ -24,7 +24,10 @@ Protect the archive as tender data. Keep its returned digest separately in trust
 
 Copy the frozen pilot's `state/estim.db` with its SQLite journal, `projects/<slug>/tender`, optional
 `upload.json` and all of `runs/<slug>`. For a path whose contents changed, supply each retained original at
-`projects/<slug>/versions/<sha256>/<path>`. Keep extracted ZIP entries in their run. Leave credentials,
+`projects/<slug>/versions/<sha256>/<path>`. Keep each original ZIP and its run's `unzipped` tree.
+Every expanded member must match the archive under the full intake path. If intake lacks the archive's
+own digest, member checks cannot prove the original ZIP packaging. Verify provenance separately and
+resolve ambiguous copies, broken entries and missing originals before import. Leave credentials,
 answer keys and unrelated directories outside. Resolve unfinished removals, reused slugs, missing versions,
 unattributed edits and incomplete or unpinned runs before import. Never infer a pin, owner or author.
 
@@ -48,6 +51,13 @@ who need no membership or assignment. An admin needs a separate assignment to re
 }
 ```
 
+When inventory returns `unindexed`, review the reports missing a calls index and the exact saved reply
+sets separately. After review, include that object (run count, reply count and digest) as a top-level
+`unindexed` field in the map. A stale acknowledgement or a mismatched existing index blocks import.
+The import reports unverified counts. Each affected run keeps `unverifiedReplies` in the private
+`legacy_imports.inventory` alongside the frozen file hashes. This proves only what was copied.
+No provider receipt, charge, attempt, approval or verification is inferred. Reconcile billing separately.
+
 Member roles are `admin` and `member`. Tender roles are `owner`, `editor` and `viewer`. Keep at least one
 mapped owner per tender. The import checks every input against intake, keeps the full run and replacement
 history, and compares reported hours and the app's recalculated totals after replaying ordered edits.
@@ -64,6 +74,8 @@ In the **current** independent authority copy, record every deleted tender or or
 `estim.recovery_exclusions(firm,tender,version)` before purge. Version can be null for whole tenders.
 One deleted file excludes the entire tender including derived pages, results and job data. Retain the
 deletion record beyond every affected backup. This table gates recovery only. It does not erase live data.
+Format 2 binds tender, firm and version IDs from the live rows, submitted inputs and deletion records.
+Recreate older backups from a verified frozen source. Resolve conflicting bindings before retrying.
 
 ```sh
 .venv/bin/python -I tools/recover.py backup "$data" --socket "$sock" --current candidate --output "$archive"

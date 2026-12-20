@@ -138,8 +138,8 @@ def verify(db: Connection, tender: str, root: Path):
     legacy = db.execute("""SELECT l.slug,t.run_id FROM legacy_imports l JOIN tenders t ON t.id=l.tender
         WHERE l.tender=%s AND NOT t.managed""", (tender,)).fetchone()
     if legacy:
-        edits = [dict(kind=k, key=f, value=v, run_id=r) for k, f, v, r in db.execute(
-            "SELECT kind,key,value,run_id FROM changes WHERE tender=%s ORDER BY seq", (tender,))]
+        edits = [dict(kind=k, key=f, value=v, run_id=r, post=p) for k, f, v, r, p in db.execute(
+            "SELECT kind,key,value,run_id,post FROM changes WHERE tender=%s ORDER BY seq", (tender,))]
         return migration.results(root, tender, legacy[0], edits, legacy[1])
     require(not db.execute("""SELECT 1 FROM uploads u LEFT JOIN jobs j USING(firm,tender)
         WHERE u.tender=%s AND u.state IN ('sealed','pending_verification') AND j.id IS NULL""", (tender,)).fetchone(),

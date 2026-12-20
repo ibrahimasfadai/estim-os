@@ -52,7 +52,7 @@ def main():
                 sub.add_argument("--target", required=True)
     args = parser.parse_args()
     if args.action == "inventory":
-        return {"inventory": migration.inventory(args.source)}
+        return migration.inventory_report(args.source)
     if args.action == "check":
         info = recovery.checked(args.source, args.digest)
         age = time.time() - info["created"]

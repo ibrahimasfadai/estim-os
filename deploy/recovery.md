@@ -80,7 +80,8 @@ protected tree before reopening. Never mount a fallback directory to conceal a m
 
 ## Backup, restore and rollback
 
-Freeze writers and dispatch first. Use an independently verified, current socket-only PostgreSQL copy.
+Freeze writers and dispatch first. Use an independently verified, current socket-only PostgreSQL copy
+with `READ COMMITTED` isolation. An older snapshot could miss a deletion even after locking the tables.
 In the **current** independent authority copy, record every deleted tender or original in
 `estim.recovery_exclusions(firm,tender,version)` before purge. Version can be null for whole tenders.
 One deleted file excludes the entire tender including derived pages, results and job data. Retain the
@@ -95,9 +96,11 @@ The host needs a separately approved machine identity with object read access to
 The command uses the fixed metadata endpoint and takes no keys, object names or bucket names. It needs no
 list, write or delete permission. Keep the application, worker and part broker grants unchanged.
 
-For managed uploads alone, start with an empty private `$data` directory. For a mixed backup, use a
-scratch copy of the importer's full private `projects` and `runs` output. Retain those legacy trees in
-independent protected storage. The mirror leaves them alone. Keep the same database frozen through backup.
+For managed uploads alone, start with an empty private `$data` directory. For a mixed backup, first
+[restore the historical archive](historical-archive.md) into a fresh `$data` directory, or use a
+scratch copy of the importer's full private `projects` and `runs` output. Keep an independent backup of
+the post-transfer database with its generation receipts. The mirror only creates `$data/objects`.
+Keep the same database frozen through backup.
 Set `$project` to the verified Google project of the uploaders and firm buckets.
 
 ```sh

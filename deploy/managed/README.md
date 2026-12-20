@@ -30,9 +30,13 @@ worker reads the recorded object generations from the firm's private bucket thro
 broker. A fresh API instance serves the estimate and cited pages from PostgreSQL. Neither
 needs the original computer. Uploading a file leaves the user's own source copy untouched.
 
-Test this with [two firms and an empty API disk](../../tests/test_managed_service.py).
+Within 24 hours, a creator can also submit a fully stored upload from another desktop.
+An incomplete upload needs the source files for its missing parts.
+Test this with [desktop transfers](../../tests/test_private_upload.py) and
+[two firms and an empty API disk](../../tests/test_managed_service.py).
 For backup, [reconstruct the originals](../recovery.md#fetch-new-managed-originals) on an
-isolated recovery host. The model staging bucket expires and cannot serve as a backup.
+isolated recovery host. [Historical tenders](../historical-archive.md) use a separate
+operator-only path in each firm's bucket. The model staging bucket expires and cannot serve as a backup.
 
 Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run's writable filesystem is
 [temporary](https://docs.cloud.google.com/run/docs/container-contract). The managed check has no SQLite fallback.

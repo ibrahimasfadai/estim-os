@@ -11,31 +11,41 @@ if refusal=$(PATH=/nonexistent /bin/bash deploy/machine.sh estim.example "$(prin
   echo "The legacy installer must stop before touching the pilot." >&2
   exit 1
 fi
-image=$(docker build --platform linux/amd64 --quiet -f deploy/managed/Dockerfile .)
-reader_image() {
-  local id
-  id=$(docker build --platform linux/amd64 --quiet -f deploy/managed/Reader.Dockerfile --target "$1" .) || return 1
-  if [[ $(docker image inspect --format '{{.Config.User}} {{json .Config.Cmd}}' "$id") != "nobody [\"$1\"]" ]]; then
-    echo "Unexpected user or default command for $1" >&2
-    return 1
-  fi
-  echo "$id"
+# Some Buildx versions print the config digest for --quiet, but the daemon indexes
+# the manifest. Load each target under a unique local tag and inspect that tag.
+prefix=estim-check-$(openssl rand -hex 12)
+image=$prefix:app
+parts=$prefix:parts
+gateway=$prefix:gateway
+consumer=$prefix:consumer
+containers=()
+socket=
+scratch=$(mktemp -d)
+cleanup() {
+  rm -rf "$scratch"
+  if (( ${#containers[@]} )); then docker rm --force --volumes "${containers[@]}" >/dev/null || true; fi
+  if [[ -n $socket ]]; then docker volume rm "$socket" >/dev/null || true; fi
+  docker image rm --no-prune "$image" "$parts" "$gateway" "$consumer" >/dev/null 2>&1 || true
 }
-parts=$(reader_image parts)
-gateway=$(reader_image gateway)
-consumer=$(reader_image consumer)
+trap cleanup EXIT
+build() {
+  local tag=$1 expected=$2
+  shift 2
+  docker build --platform linux/amd64 --load -t "$tag" --quiet "$@" . >/dev/null
+  if [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{json .Config.Cmd}}' "$tag") \
+      != "linux/amd64 nobody $expected" ]]; then
+    echo "Unexpected platform, user or default command for $tag" >&2
+    exit 1
+  fi
+}
+build "$image" '["/bin/sh","start.sh"]' -f deploy/managed/Dockerfile
+for role in parts gateway consumer; do
+  build "$prefix:$role" "[\"$role\"]" -f deploy/managed/Reader.Dockerfile --target "$role"
+done
 
 owner=$(openssl rand -hex 24)
 runtime=$(openssl rand -hex 24)
 socket=$(docker volume create)
-scratch=$(mktemp -d)
-containers=()
-cleanup() {
-  rm -rf "$scratch"
-  for id in "${containers[@]}"; do docker rm --force --volumes "$id" >/dev/null; done
-  docker volume rm "$socket" >/dev/null
-}
-trap cleanup EXIT
 db=$(docker run --detach --network none --tmpfs /var/lib/postgresql/data -v "$socket:/var/run/postgresql" \
   -e POSTGRES_PASSWORD="$owner" -e POSTGRES_INITDB_ARGS="--auth-local=scram-sha-256 --auth-host=scram-sha-256" \
   postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)

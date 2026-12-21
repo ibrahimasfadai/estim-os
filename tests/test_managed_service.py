@@ -630,6 +630,18 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
         assert [other("GET", path)[0] for path in paths] == [403] * len(paths)
 
 
+def test_a_quantity_set_back_to_the_readings_is_no_correction(review):
+    user, url = review
+    initial = status(user, url)
+    code, _, data = action(user, url, "correct", initial, nr="1.1", quantity=4)
+    changed = json.loads(data)
+    assert code == 200 and next(p for p in changed["posts"] if p["nr"] == "1.1")["corrected"]
+    code, _, data = action(user, url, "correct", changed, nr="1.1", quantity=1)
+    restored = json.loads(data)
+    assert code == 200 and restored["posts"] == initial["posts"] and restored["hours"] == initial["hours"]
+    assert restored["products"] == initial["products"] and restored["revision"] != initial["revision"]
+
+
 def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_path):
     user, url = review
     initial = status(user, url)

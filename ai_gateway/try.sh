@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the AI gateway's image of this checkout's commit with ai_gateway/build.sh, the lines ai_gateway/deploy.sh
-# builds with, starts it with made-up settings, and exits non-zero unless GET /version answers the commit. The job
-# check runs it on each pull request, and the workflow ai-gateway-image on main and by hand, so neither a deploy nor the
-# owner's one run of ai_gateway/golive.sh is the first build and start of a change. No Google: the AI gateway asks
-# Google only for a request that needs it, and /version needs none.
+# builds with, starts it with made-up settings, and exits non-zero unless GET /version answers the commit. The
+# job check runs it on each pull request and each push to main, and the workflow ai-gateway-image by hand, so
+# neither a deploy nor the owner's one run of ai_gateway/golive.sh is the first build and start of a change. No
+# Google: the AI gateway asks Google only for a request that needs it, and /version needs none.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 say() { echo "try.sh: $*"; }

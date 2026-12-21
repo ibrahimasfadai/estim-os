@@ -62,10 +62,10 @@ with one account, and prints how to log in and a link to each tender. One tender
 builds it again from the answers of a stored run of the integrated reader, and it holds what a managed run keeps, the
 bundle, the final citations and the cited pages. The default run is the reading of 19 Dec of the 402-page tender that
 Finland read on 21 Dec; `--run` names another. The other tenders hold one reading each in every state the reading
-screens tell apart: a file check or reading in the queue or running, a duplicate file, an upload not yet sent, a
-cancelled reading and each kind of stop. No worker runs, the AI gateway's address is a closed local port, and the
-process may reach only 127.0.0.1. Ctrl-C stops it and deletes everything it made. `--app-port` (default 5175),
-`--api-port` (8777) and `--id-port` (8775) change the ports.
+screens tell apart: a file check or reading in the queue or running, a reading past its last page, a duplicate
+file, an upload not yet sent, a cancelled reading and each kind of stop. No worker runs, the AI gateway's address is a
+closed local port, and the process may reach only 127.0.0.1. Ctrl-C stops it and deletes everything it made.
+`--app-port` (default 5175), `--api-port` (8777) and `--id-port` (8775) change the ports.
 
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 

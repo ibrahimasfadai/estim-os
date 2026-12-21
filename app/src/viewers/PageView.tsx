@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import type { Doc, ProjectBundle, ProjectId, Rect } from '../types/bundle'
-import { asset } from '../projects'
+import { api, asset, privateSession } from '../projects'
 import { SafeImg } from './SafeImg'
 import { Thumbs } from './Thumbs'
 
@@ -41,7 +41,26 @@ const AIR = 12 // px between the highlight and the edge of the viewer
 
 export function PageView({ id, b, doc, p, pages, onPage, thumbs = true, arOf, ...props }: Props) {
   const strip = thumbs && pages > 1 && <Thumbs id={id} b={b} doc={doc} pages={pages} p={p} onPage={onPage} arOf={arOf} />
-  return <PageImage {...props} doc={doc} p={p} src={asset.page(id, doc.id, p)} summary={doc.pages[p - 1]?.summary} strip={strip} />
+  const src = usePage(asset.page(id, doc.id, p))
+  return <PageImage {...props} doc={doc} p={p} src={src} summary={doc.pages[p - 1]?.summary} strip={strip} />
+}
+
+/** A page's address. In a private session an <img> cannot send the tab's header, so the page is fetched into the tab;
+ * until it is in, and when it is missing, the page shows no picture. */
+function usePage(url: string): string {
+  const [object, setObject] = useState('')
+  useEffect(() => {
+    if (!privateSession()) return
+    const controller = new AbortController()
+    let made = ''
+    void api(url, { signal: controller.signal }).then(async (r) => {
+      if (!r.ok) return
+      const data = await r.blob()
+      if (!controller.signal.aborted) setObject(made = URL.createObjectURL(data))
+    }).catch(() => {})
+    return () => { controller.abort(); if (made) URL.revokeObjectURL(made); setObject('') }
+  }, [url])
+  return privateSession() ? object : url
 }
 
 /** A cited page can be shown before a bundle exists. Only the finished project can browse the other pages. */
@@ -131,7 +150,7 @@ export function PageImage({ src, summary, strip, onError, doc, p, ar, boxes, foc
       {strip && <div className="pv-thumbs">{strip}</div>}
       <div ref={scroll} data-testid="source-page" className={pulse ? 'kp-pulse' : undefined} style={scrollStyle}>
         <div style={{ position: 'relative', margin: '0 auto', background: '#fff', borderRadius: 4, boxShadow: 'var(--sh-page)', width, aspectRatio: `${1 / (ar || 1.414)}` }} aria-label={`${doc.name}, sida ${p}`}>
-          <SafeImg key={src} src={src} onError={onError} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />
+          {src && <SafeImg key={src} src={src} onError={onError} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />}
           {boxes.map((bx, i) => <Box key={i} bx={bx} pulseKey={pulseKey} hoverPulse={!!pulse} />)}
         </div>
       </div>

@@ -19,7 +19,7 @@ const GRID = 'minmax(0,1fr) 120px 150px minmax(150px,.8fr)'
 const ROW_LIMIT = 14
 
 export default function Underlag() {
-  const { b, calc, select, target, sel } = useProject()
+  const { b, calc, select, target, sel, edits } = useProject()
   const openDoc = (ref: Ref) => select(null, ref)
   const openFlag = (f: Flag) => select(`f:${f.id}`, f.refs[0])
   const openKrav = (k: Krav) => select(`k:${k.id}`, k.refs[0])
@@ -79,7 +79,7 @@ export default function Underlag() {
               </select>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
             </label>
-            {receipt && <button className="btn" data-testid="missing-open" onClick={() => setAt({})} style={{ height: 38, fontSize: 14 }}>Något saknas</button>}
+            {receipt && edits === 'all' && <button className="btn" data-testid="missing-open" onClick={() => setAt({})} style={{ height: 38, fontSize: 14 }}>Något saknas</button>}
           </div>
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 620 }}>
             {receipt ? <Receipt b={b} docs={rows} at={at} setAt={setAt} onOpen={openDoc} onKrav={openKrav} /> : <>

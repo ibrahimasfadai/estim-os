@@ -30,6 +30,7 @@ export default function ProjectList() {
   const names = useReadings((s) => s.names)
   const removable = useReadings((s) => s.removable)
   const bolag = useReadings((s) => s.bolag)
+  const delivered = useReadings((s) => s.delivered)
   const removeProject = useStore((s) => s.removeProject)
   const bundles = useBundles(added)
   const [ask, setAsk] = useState<{ id: string; name: string } | null>(null)
@@ -109,7 +110,7 @@ export default function ProjectList() {
           const b = bundles[id]
           const name = names[id] || b?.meta.name || ''
           const next = b && nextStep(b)
-          return row({ id }, name, b?.meta,
+          return row({ id }, name, delivered[id] ?? b?.meta,
             b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
             next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>,
             b ? trash(id, name || id, !!removable[id]) : <span />)

@@ -49,7 +49,7 @@ export function drawingRef(p: Post): Ref | null {
 }
 
 export function PostRow({ p, open }: { p: Post; open: boolean }) {
-  const { id, b, calc, st, select, fold } = useProject()
+  const { id, b, calc, st, select, fold, edits } = useProject()
   const refText = useRefText()
   const c = calc.posts[p.nr]
   const note = st.notes?.[p.nr]
@@ -97,7 +97,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px' }}>
           {p.pctOf
-            ? (p.editableRate
+            ? (p.editableRate && edits === 'all'
               ? <NumInput value={Math.round(c.t * 1000) / 10} format={(v) => fmtNum(v, Number.isInteger(v) ? 0 : 1)} width={42} suffix="%" testId={`rate-${p.nr}`} label={`Andel för ${p.nr}`}
                   onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v / 100 })} style={{ height: 28, marginTop: -5 }} />
               : `${fmtRate(c.t)} %`)
@@ -113,9 +113,11 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
 }
 
 function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
-  const { id, b, st, select } = useProject()
+  const { id, b, st, select, edits, review, correct } = useProject()
   const refText = useRefText()
   const note = st.notes?.[p.nr]
+  // A private reading takes a new quantity for a post that counts and is not a share (api/review.py, decide).
+  const quantity = edits === 'all' || (edits === 'quantity' && p.unit !== '%' && !!review?.posts.find((x) => x.nr === p.nr)?.included)
   const [writing, setWriting] = useState(false)
   const draw = drawingRef(p)
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
@@ -161,8 +163,8 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
               {note}
               <span style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 2, fontSize: 12.5, color: 'var(--ink-2)' }}>
                 {st.by?.notes?.[p.nr] && <span data-testid={`note-by-${p.nr}`}>{st.by.notes[p.nr]}</span>}
-                <button className="b" onClick={() => setWriting(true)} style={link}>Ändra</button>
-                <button className="b" onClick={() => setNote(id, p.nr, null)} style={link}>Ta bort</button>
+                {edits === 'all' && <button className="b" onClick={() => setWriting(true)} style={link}>Ändra</button>}
+                {edits === 'all' && <button className="b" onClick={() => setNote(id, p.nr, null)} style={link}>Ta bort</button>}
               </span>
             </span>
           </>
@@ -172,24 +174,25 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 22px', marginTop: 16 }}>
         {!p.pctOf && p.lvl !== 'EXT' && (
           <>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+            {quantity && <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
               <span style={{ color: 'var(--ink-2)' }}>Mängd</span>
               <NumInput value={c.q} format={fmtQ} width={88} suffix={p.unit} testId={`qty-${p.nr}`} label={`Mängd för ${p.nr}`} placeholder="Fyll i" missing={c.q == null || c.lvl === 'SM'}
-                onCommit={(v) => setOverride(id, p.nr, { q: v == null ? undefined : v })} />
-            </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
+                onCommit={(v) => correct(p.nr, v)} />
+            </label>}
+            {edits === 'all' && <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
               <span style={{ color: 'var(--ink-2)' }}>Tid per {p.unit === 'h' ? 'timme' : p.unit}</span>
               <NumInput value={c.t} format={fmtT} width={72} suffix="h" testId={`time-${p.nr}`} label={`Tid per enhet för ${p.nr}`}
                 onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v })} />
-            </label>
+            </label>}
           </>
         )}
-        {c.overridden && (
+        {c.overridden && edits !== 'all' && <span data-testid={`changed-${p.nr}`} style={{ fontSize: 13 }}>Ändrad av dig</span>}
+        {c.overridden && edits === 'all' && (
           <button className="b" onClick={() => clearOverride(id, p.nr)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ink)' }}>
             <RotateCcw size={14} strokeWidth={1.6} />Ändrad av dig · Återställ
           </button>
         )}
-        {!note && !writing && <button className="b" onClick={() => setWriting(true)} style={{ ...link, fontSize: 13 }}>Skriv kommentar</button>}
+        {!note && !writing && edits === 'all' && <button className="b" onClick={() => setWriting(true)} style={{ ...link, fontSize: 13 }}>Skriv kommentar</button>}
         {draw && (
           <button className="btnp" data-testid="show-on-drawing" onClick={() => select('p:' + p.nr, draw)} style={{ height: 36, padding: '0 16px', fontSize: 13.5, marginLeft: 'auto' }}>
             <ScanSearch size={16} strokeWidth={1.6} />Visa på ritningen

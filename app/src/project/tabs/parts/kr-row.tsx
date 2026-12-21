@@ -14,7 +14,7 @@ import { chipNames, distinct, refKey, refLabel } from '../../../lib/refs'
 const quiet = { fontSize: 13, color: 'var(--ink-2)' } as const
 
 export function KravDetail({ k }: { k: Krav }) {
-  const { b } = useProject()
+  const { b, edits } = useProject()
   const posts = (k.posts ?? []).map((nr) => b.posts.find((p) => p.nr === nr)).filter((p): p is Post => !!p)
   const head = posts.length ? (posts.length === 1 ? 'Posten som tar raden' : `${posts.length} poster tar raden`)
     : needsLine(k) ? 'Ingen post i kalkylen tar raden.' : 'Ingen post tar raden. Raden bedöms för sig.'
@@ -22,7 +22,7 @@ export function KravDetail({ k }: { k: Krav }) {
     <div data-testid={`krav-detail-${k.id}`} style={{ padding: '0 20px 16px 20px' }}>
       <div style={{ ...quiet, padding: '10px 0 4px', borderTop: '1px solid var(--row)' }}>{head}</div>
       {posts.map((p) => <Line key={p.nr} p={p} />)}
-      <SignOff k={k} />
+      {edits === 'all' && <SignOff k={k} />}
     </div>
   )
 }

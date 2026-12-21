@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -67,9 +68,12 @@ class Stored:
         from api import reading
         from pipeline import preview
 
-        order = [(f["id"], p["p"]) for f in json.loads((self.run / "intake.json").read_bytes())["files"]
-                 for p in f["pages"]]
+        files = json.loads((self.run / "intake.json").read_bytes())["files"]
+        order = [(f["id"], p["p"]) for f in files for p in f["pages"]]
         allowed = set(order[:processed])
+        # A managed group names how many of its pages each file gave (pipeline/integrated.py).
+        name = {f["id"]: f["name"] for f in files}
+        read = dict(Counter(name[d] for d, _ in order[:processed]))
 
         def inside(*refs) -> bool:
             return all((r["d"], r["p"]) in allowed for r in refs if r)
@@ -79,7 +83,7 @@ class Stored:
         if limit is not None:
             tallies = tallies[:limit // 3]
         (self.run / "preview.json").unlink(missing_ok=True)
-        if not preview.publish(self.run, rows, processed, len(order), tallies, group=1):
+        if not preview.publish(self.run, rows, processed, len(order), tallies, group=(1, read)):
             raise ValueError("no preview")
         _, snapshot, pages = reading.checkpoint(self.run, set())
         assert snapshot is not None

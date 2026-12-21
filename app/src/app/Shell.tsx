@@ -1,7 +1,6 @@
-// Owner: U1. Sidebar + header + outlet. Installs the hidden reset once, and tells the end of a reading (ends.ts).
+// Owner: U1. Sidebar + header + outlet, and tells the end of a reading (ends.ts).
 import { useEffect } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router'
-import { installReset } from '../state/store'
+import { Outlet, useLocation } from 'react-router'
 import Sidebar from './Sidebar'
 import Header from './Header'
 import { useShellUi } from './ui'
@@ -11,15 +10,9 @@ import { where } from './nav'
 import { SHOW } from '../lib/truth'
 
 export default function Shell() {
-  const navigate = useNavigate()
   const loc = useLocation()
   const reconnecting = useReadings((s) => s.reconnecting)
   useEnds()
-
-  useEffect(() => installReset((p) => {
-    useShellUi.getState().setSearch(false)
-    navigate(p, { replace: true })
-  }), [navigate])
 
   // A file dropped outside the drop zone must never make the browser open it.
   useEffect(() => {

@@ -36,16 +36,27 @@ export function leave(to: string) {
   location.replace(to)
 }
 
+/** Log in, then back to this page. */
+export const logInHere = () => `/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`
+
+/** The tab's session ended, by a 401 or a log-in or log-out in another tab: its requests stop, what it loaded is
+ * forgotten, and it goes to log in. */
+export function endSession() {
+  if (!session || SIGNED_OUT.includes(location.pathname)) return
+  session.controller.abort()
+  session.expired()
+  for (const cache of caches) cache.clear()
+}
+
+/** sessionStorage: this tab was sent to the list because the server refused to show it a project; the list says so.
+ * A refused change or delete of a project the person can open moves without it. */
+export const REFUSED = 'estim:refused'
+
 /** A 401 from the backend takes the person to log in, and back to this page after. */
 function signIn(status: number) {
   if (status === 401 && !SIGNED_OUT.includes(location.pathname)) {
-    if (session) {
-      session.controller.abort()
-      session.expired()
-      for (const cache of caches) cache.clear()
-      return
-    }
-    location.assign(`/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
+    if (session) return endSession()
+    location.assign(logInHere())
   }
 }
 /** fetch for the backend. */
@@ -59,7 +70,11 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   }
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
-  if (session && r.status === 403) leave(denied)
+  if (session && r.status === 403) {
+    const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))
+    if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
+    leave(denied)
+  }
   signIn(r.status)
   return r
 }

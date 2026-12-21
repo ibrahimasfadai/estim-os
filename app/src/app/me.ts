@@ -1,6 +1,6 @@
 // The person logged in to the backend, and log-out.
 import { create } from 'zustand'
-import { API, api, bindSession, leave, privateSession } from '../projects'
+import { API, api, bindSession, endSession, leave, privateSession } from '../projects'
 import { flush, useSync } from '../state/sync'
 
 export interface Firm { id: string; name: string; role: 'admin' | 'member' }
@@ -18,7 +18,7 @@ export function sessionChanged() {
 function watchSession() {
   useSync.persist?.clearStorage()
   channel = new BroadcastChannel('estim:session')
-  channel.onmessage = () => leave('/logga-in')
+  channel.onmessage = endSession
   const check = () => { if (useMe.getState().me) void api(`${API}/api/me`).catch(() => {}) }
   addEventListener('focus', check)
   setInterval(check, 15_000)

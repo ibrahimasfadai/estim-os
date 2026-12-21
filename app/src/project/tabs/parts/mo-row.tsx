@@ -119,6 +119,7 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const noSrc = noSourceText(p)
   const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
   const basis = basisText(p, b.tables)
+  const drawn = !!p.qFrom && c.qSrc === 'qFrom' // the quantity is the count on the drawing
   const missing = c.q == null || c.lvl === 'SM'
   const set = c.lvl === 'I' || c.lvl === 'SC' // a quantity the estimator set or confirmed
   const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }
@@ -137,11 +138,11 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
       <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
         {scopeRefs.length > 0 && <><span style={lab}>{sourceLabel()}</span>{chipRow(scopeRefs)}</>}
         {noSrc && <><span style={lab}>{sourceLabel()}</span><span style={{ lineHeight: '24px' }}>Ingen sida kopplad</span></>}
-        {(p.qFrom || qtyRefs.length > 0 || p.formula || p.estimate || basis) && (
+        {(drawn || qtyRefs.length > 0 || p.formula || p.estimate || basis) && (
           <>
             <span style={lab}>Antalet</span>
             <span style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-              {p.qFrom && <span style={{ lineHeight: '24px' }}>{c.qSrc === 'qFrom' ? `${qUnit(c.q ?? 0, p.unit)} räknade ur ${short(p.qFrom.doc)}` : `Räknas ur ${short(p.qFrom.doc)}`} · {p.qFrom.codes.join(', ')}</span>}
+              {drawn && <span style={{ lineHeight: '24px' }}>{qUnit(c.q ?? 0, p.unit)} räknade ur {short(p.qFrom!.doc)} · {p.qFrom!.codes.join(', ')}</span>}
               {p.formula && <span style={{ lineHeight: '24px' }}>{p.formula.label}{c.formulaQ != null ? ` = ${qUnit(c.formulaQ, p.unit)}` : ''}</span>}
               {p.estimate && <span style={{ lineHeight: 1.45 }}>{set && c.q != null ? `${qUnit(c.q, p.unit)}. estim räknade ${qUnit(p.estimate.q, p.unit)}` : `estim har räknat med ${qUnit(p.estimate.q, p.unit)}. ${p.estimate.basis}`}</span>}
               {basis && <span style={{ lineHeight: 1.45 }}>{basis}</span>}

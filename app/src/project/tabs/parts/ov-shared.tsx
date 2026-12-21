@@ -90,13 +90,6 @@ export function Big({ n, unit = 'h', size, unitSize, ls = '-0.03em', style }: { 
   )
 }
 
-/** Small grey chip used for refs and post numbers. */
-export function MiniChip({ children, onClick, title, testId, mono }: { children: ReactNode; onClick?: (e: React.MouseEvent) => void; title?: string; testId?: string; mono?: boolean }) {
-  const st: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 9px', borderRadius: mono ? 6 : 999, background: 'var(--chip)', fontSize: 12.5, color: 'var(--ink)', whiteSpace: 'nowrap', boxShadow: mono ? 'inset 0 0 0 1px rgba(0,0,0,.07)' : undefined }
-  if (!onClick) return <span className="num" style={st} title={title} data-testid={testId}>{children}</span>
-  return <button type="button" className="b num hovp" style={st} title={title} data-testid={testId} onClick={(e) => { e.stopPropagation(); onClick(e) }}>{children}</button>
-}
-
 /** "6 dec kl 14.05" */
 export function revWhen(iso: string): string {
   const t = new Date(iso); if (isNaN(+t)) return ''

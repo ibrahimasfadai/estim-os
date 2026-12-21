@@ -214,6 +214,9 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await page.getByTestId('post-1.1').click()
   await close()
   await page.getByTestId('post-1.1').click()
+  await expect(panel).toContainText('Post 1.1')
+  await close()
+  await page.getByTestId('sec-1').click()
   await expect(page).toHaveURL(/sel=s%3A/)
   await expect(panel).toHaveCount(0)
   await page.getByTestId('post-1.3').click()
@@ -420,28 +423,26 @@ test.describe('a line\'s source at 1280×720', () => {
     for (const q of QUOTES) await expect(panel).not.toContainText(q)
   })
 
-  test('two sources of one line on one page are one chip in the panel, pressed for either', async ({ page }) => {
+  test('two sources of one line on one page are one chip in the panel and one name on the Moment row', async ({ page }) => {
     const panel = await open(page)
     const chips = panel.getByRole('button', { name: /^Beskr\. s\. 1/ })
     await expect(chips).toHaveText(['Beskr. s. 1'])
-    const row = page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })
-    await expect(row).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
-    await row.nth(1).click()
     await expect(chips).toHaveAttribute('aria-pressed', 'true')
+    const row = page.getByTestId('post-1.3')
+    await expect(row).toContainText('Beskr. s. 1')
+    await expect(row).not.toContainText(/Beskr\. s\. 1 · \d/)
+    await expect(row.locator('xpath=..').getByRole('button', { name: /^Beskr\./ })).toHaveCount(0)
   })
 
   test('the viewer is at least 300 px tall and it opens with the shown quote\'s box wholly inside it', async ({ page }) => {
     const panel = await open(page)
     const viewer = panel.getByTestId('source-page')
-    const row = page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })
-    for (const i of [0, 1]) {
-      await row.nth(i).click()
-      expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(300)
-      await expect.poll(() => viewer.evaluate((v) => {
-        const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
-        return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
-      }), QUOTES[i]).toBe(true)
-    }
+    await expect(viewer.locator('[data-focus="true"]').first()).toBeVisible()
+    expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(300)
+    await expect.poll(() => viewer.evaluate((v) => {
+      const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
+      return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
+    }), QUOTES[0]).toBe(true)
   })
 })
 
@@ -628,6 +629,9 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
+  // a field left as it was stores nothing: the log below holds the one change
+  await page.getByTestId('qty-1.1').focus()
+  await page.getByTestId('qty-1.1').blur()
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
   await expect(page.getByTestId('mo-total')).toContainText('33 h')

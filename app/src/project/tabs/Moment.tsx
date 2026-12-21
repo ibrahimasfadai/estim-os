@@ -168,7 +168,7 @@ export default function Moment() {
               </button>
               {isOpen && (
                 <>
-                  {s.rows.map((p) => <PostRow key={p.nr} p={p} open={selNr === p.nr} />)}
+                  {s.rows.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
                   {!filtering && edits === 'all' && (
                     <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '12px 16px', borderBottom: '1px solid var(--head)', background: 'var(--sechead)' }}>
                       <button className="b" data-testid={`review-${s.k}`} aria-pressed={!!revd} onClick={() => toggleReviewed(id, s.k)}
@@ -214,7 +214,7 @@ export default function Moment() {
             <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{fmtH1(optH)} h</span>
             <span />
           </div>
-          {optVisible.map((p) => <PostRow key={p.nr} p={p} open={selNr === p.nr} />)}
+          {optVisible.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
         </div>
       )}
       </>}

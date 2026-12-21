@@ -11,7 +11,7 @@ import { computeCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import type { ProjectBundle, Ref } from '../../types/bundle'
 import type { Cited, Review } from '../../types/review'
-import { Ctx, type ProjectCtx } from '../context'
+import { ProjectContext, type ProjectCtx } from '../context'
 import { backLabel } from '../underlag'
 
 // the drawing viewer reads the browser when it loads; no drawing is drawn here
@@ -30,7 +30,7 @@ function draw(node: React.ReactNode, b: ProjectBundle, at: InitialEntry, own: Pa
     doc: (d) => b.docs.find((x) => x.id === d), sel: null, select: () => {}, fold: () => {}, target: null, openRef: () => {},
     review: null, edits: 'all', correct: () => {}, reload: async () => {}, saved: async () => {}, ...own,
   }
-  return renderToString(<MemoryRouter initialEntries={[at]}><Ctx.Provider value={ctx}>{node}</Ctx.Provider></MemoryRouter>)
+  return renderToString(<MemoryRouter initialEntries={[at]}><ProjectContext.Provider value={ctx}>{node}</ProjectContext.Provider></MemoryRouter>)
 }
 /** Whether the page arrows can be pressed: [Föregående sida, Nästa sida]. */
 const arrows = (html: string) => ['Föregående sida', 'Nästa sida'].map((name) => !new RegExp(`<button[^>]*disabled=""[^>]*aria-label="${name}"`).test(html))

@@ -32,11 +32,11 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
 }
 
 /** "ca" before a count taken from a drawing the tender calls a guide, and before a line that rests on one
- * (b/guides.json): a click selects the line sel and shows why, the tender's line that says so. */
+ * (b/guides.json): a click selects the line sel and opens the page that says so. No quote shows, tooltip included (D63). */
 export function GuideMark({ sel, why }: { sel: string; why: Ref }) {
   const { select } = useProject()
   return (
-    <button type="button" className="b" data-testid="guide" title={`Underlaget kallar ritningen vägledande: ”${why.q}”`}
+    <button type="button" className="b" data-testid="guide" title="Underlaget kallar ritningen vägledande"
       onClick={(e) => { e.stopPropagation(); select(sel, why) }} onKeyDown={(e) => e.stopPropagation()}
       style={{ fontSize: 'inherit', color: 'inherit', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.28)', textUnderlineOffset: 3 }}>
       ca

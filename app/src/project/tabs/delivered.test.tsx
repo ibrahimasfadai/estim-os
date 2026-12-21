@@ -43,12 +43,11 @@ function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits
 }
 
 describe('a finished private reading', () => {
-  test('opens with the prototype tabs, Anbud under its own name', () => {
-    const b = stored('brf-lonnen')
-    expect(projectTabs({ ...b, anbud: { ...b.anbud, title: 'Anbudsformulär' } }, true).map((t) => t.label)).toEqual([
+  test('opens with the prototype tabs', () => {
+    expect(projectTabs(true).map((t) => t.label)).toEqual([
       'Översikt', 'Underlag', 'Leveranskrav', 'Moment', 'Inköpslista', 'Mängdunderlag', 'Anbud', 'Frågor och risker', 'Inställningar',
     ])
-    expect(projectTabs(b, false).map((t) => t.key)).not.toContain('fragor')
+    expect(projectTabs(false).map((t) => t.key)).not.toContain('fragor')
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {
@@ -88,16 +87,14 @@ describe('a finished private reading', () => {
     expect(rows).not.toContain('Påverkar 9 h')
   })
 
-  test('Inställningar shows the hours the server calculated, and no price list or rate to save', () => {
+  test('Inställningar shows the hours the server calculated, and no rate to save', () => {
     const b = stored('brf-lonnen')
     const rate = { ...b, posts: b.posts.map((p, i) => (i ? p : { ...p, unit: '%', pctOf: { secs: [p.sec], label: 'avsnittet' }, editableRate: true })) }
     const html = show(Installningar, rate, answer(rate, {}, 612))
     expect(html).toContain('Timmar totalt')
     expect(html).toContain('612 h')
-    expect(html).not.toContain('Prislista')
     expect(html).not.toContain('Tillägg i kalkylen')
     const kept = show(Installningar, rate, null, 'all')
-    expect(kept).toContain('Prislista')
     expect(kept).toContain('Tillägg i kalkylen')
   })
 })

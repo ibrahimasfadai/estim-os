@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import type { SymFile } from '../../../types/bundle'
 import { fmtH, fmtNum } from '../../../lib/format'
 import { LevelChip } from '../../../ui/LevelChip'
+import { LV } from '../../../ui/level'
 import { useProject } from '../../context'
 import { CardHead, PostChip, SEL_BG, rowKeys } from './an-ui'
 
@@ -49,7 +50,7 @@ function Sheet({ doc, f }: { doc: string; f: SymFile }) {
               </span>
               <span className="ell" title={r.label} style={{ color: 'var(--ink)' }}>{r.label}</span>
               <span className="num" style={{ textAlign: 'right' }}>{fmtNum(r.count)}</span>
-              <span>{r.sp ? <LevelChip lvl="SP" label={`Förslag · ${fmtNum(r.sp)}`} /> : <LevelChip lvl="R" />}</span>
+              <span>{r.sp ? <LevelChip lvl="SP" label={`Förslag · ${fmtNum(r.sp)}`} /> : <LevelChip lvl="R" label={LV.R.label} title="" />}</span>
               <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}>
                 {r.posts.slice(0, 3).map((nr) => <PostChip key={nr} nr={nr} stop label={`${nr} · ${fmtH(calc.posts[nr]?.h ?? 0)} h`} />)}
                 {r.posts.length === 0 && <span style={{ fontSize: 13, color: 'var(--ink-2)' }}>Ingen post</span>}

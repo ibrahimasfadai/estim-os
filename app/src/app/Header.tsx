@@ -90,7 +90,7 @@ export default function Header() {
       </div>
       {pid && collapsed && w.kind === 'project' && (
         <div role="tablist" className="tabs" style={{ display: 'flex', gap: 2, marginTop: 20, overflowX: 'auto', paddingBottom: 2 }}>
-          {projectTabs(b, delivered).map((t) => {
+          {projectTabs(delivered).map((t) => {
             const on = w.tab === t.key
             return (
               <button key={t.key} role="tab" aria-selected={on} data-testid={`ptab-${t.key}`} className={on ? 'b' : 'b hovp'} onClick={() => nav(`/p/${pid}/${t.key}`)}

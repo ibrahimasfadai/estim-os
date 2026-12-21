@@ -23,7 +23,7 @@ const number = new Intl.NumberFormat('sv-SE', { maximumSignificantDigits: 15 })
 const show = (n: number | null) => n === null ? 'Okänd' : number.format(n)
 const key = (r: Ref) => JSON.stringify([r.d, r.p, r.line, r.endLine, r.q])
 const checkState = { med: 'Ingår', saknas: 'Saknas', ingarej: 'Ingår ej', utanfor: 'Utanför totalen' }
-const tabs = [...projectTabs(null).filter(t => ['moment', 'inkop', 'krav', 'underlag'].includes(t.key)), { key: 'historik', label: 'Historik' }]
+const tabs = [...projectTabs().filter(t => ['moment', 'inkop', 'krav', 'underlag'].includes(t.key)), { key: 'historik', label: 'Historik' }]
 
 /** Managed results have no pin, local bundle cache or browser outbox. Only a committed response changes the figures. */
 export default function ManagedReview({ entry, tab }: { entry: Unfinished; tab: string }) {

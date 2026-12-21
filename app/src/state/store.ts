@@ -22,7 +22,6 @@ export interface ProjState {
   missing?: Record<string, Missing>                        // report id -> what the estimator says is missing
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
-  pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
   by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
 }

@@ -47,14 +47,14 @@ function Row({ it, n }: { it: AnbudItem; n: number }) {
   )
 }
 
-export function AnList({ id, title, sub, empty, items }: { id: AnbudList | 'internal'; title: string; sub: string; empty?: string; items: AnbudItem[] }) {
+export function AnList({ id, title, sub, items }: { id: AnbudList | 'internal'; title: string; sub?: string; items: AnbudItem[] }) {
   const { doc } = useProject()
-  if (!items.length && !empty) return null
+  if (!items.length && id === 'internal') return null
   return (
     <section className="card" data-testid={`anbud-${id}`} aria-label={title} style={{ overflow: 'hidden' }}>
       <CardHead title={title} count={items.length}
         right={id !== 'internal' && items.length > 0 && <CopyButton testId={`anbud-copy-${id}`} text={listText(title, items, (d) => doc(d)?.name ?? d)} />} />
-      <div style={{ padding: '0 20px 12px', marginTop: -4, fontSize: 13.5, color: 'var(--ink-2)' }}>{items.length ? sub : empty}</div>
+      {items.length > 0 && sub && <div style={{ padding: '0 20px 12px', marginTop: -4, fontSize: 13.5, color: 'var(--ink-2)' }}>{sub}</div>}
       {items.map((it, i) => <Row key={it.sel} it={it} n={i + 1} />)}
     </section>
   )

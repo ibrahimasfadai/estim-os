@@ -1,7 +1,6 @@
 // Owner: U1. Project tab navigation (sidebar sub-menu and the collapsed-sidebar tab bar).
 import { Calculator, ShoppingCart, FilePenLine, LayoutGrid, MessageCircleQuestionMark, Ruler, ScanLine, Settings, Upload, type LucideIcon } from 'lucide-react'
 import { matchPath } from 'react-router'
-import type { ProjectBundle } from '../types/bundle'
 import type { TabKey } from '../project/ProjectShell'
 import { tabShown } from '../lib/truth'
 
@@ -15,7 +14,7 @@ export const tabOpen = (key: TabKey, delivered: boolean) => (delivered ? DELIVER
 /** The tabs that offer the Källpanel from the header. */
 export const PANEL_TABS: readonly string[] = ['moment', 'mangder', 'fragor']
 
-export function projectTabs(b: ProjectBundle | null, delivered = false): TabDef[] {
+export function projectTabs(delivered = false): TabDef[] {
   const all: TabDef[] = [
     { key: 'oversikt', label: 'Översikt', Icon: LayoutGrid },
     { key: 'underlag', label: 'Underlag', Icon: Upload },
@@ -23,7 +22,7 @@ export function projectTabs(b: ProjectBundle | null, delivered = false): TabDef[
     { key: 'moment', label: 'Moment', Icon: Calculator },
     { key: 'inkop', label: 'Inköpslista', Icon: ShoppingCart },
     { key: 'mangder', label: 'Mängdunderlag', Icon: Ruler },
-    { key: 'anbud', label: (!delivered && b?.anbud.title) || 'Anbud', Icon: FilePenLine },
+    { key: 'anbud', label: 'Anbud', Icon: FilePenLine },
     { key: 'fragor', label: 'Frågor och risker', Icon: MessageCircleQuestionMark },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]

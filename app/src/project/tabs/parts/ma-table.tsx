@@ -82,7 +82,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
                     {(r.posts?.length ?? 0) > 3 && <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>+{r.posts!.length - 3}</span>}
                   </span>
                 )}
-                {hasLvl && <span>{r.lvl && (dense ? <span title={LV[r.lvl].label} style={{ display: 'inline-flex' }}><StatusGlyph kind={LV[r.lvl].glyph} /></span> : <LevelChip lvl={r.lvl} />)}</span>}
+                {hasLvl && <span>{r.lvl && (dense ? <span title={LV[r.lvl].label} style={{ display: 'inline-flex' }}><StatusGlyph kind={LV[r.lvl].glyph} /></span> : <LevelChip lvl={r.lvl} label={LV[r.lvl].label} title="" />)}</span>}
               </div>
             )
           })}

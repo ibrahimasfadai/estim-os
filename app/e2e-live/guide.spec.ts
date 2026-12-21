@@ -25,6 +25,7 @@ test('the count itself reads "ca" in the counts table, with the tender\'s line o
   await page.goto(`${P}/mangder`)
   const row = page.getByTestId('ma-row-counts-n1')
   await expect(row).toContainText('ca 2')
+  await expect(row).toContainText('Räknat ur ritning')
   await row.getByTestId('guide').click()
   const panel = page.getByTestId('kallpanel')
   await expect(panel.getByTestId('guide-why')).toHaveText(new RegExp(`^”${NOTE}”\\s*E-10 s\\. 1$`))

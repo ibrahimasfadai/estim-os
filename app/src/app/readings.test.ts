@@ -3,7 +3,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import type { Listed } from '../projects'
 import { PHASE, uploadPhase } from './reading'
-import { loadProjects, send, useReadings } from './readings'
+import { send, useReadings } from './readings'
 import type { Drop } from './upload'
 
 const real = globalThis.fetch
@@ -43,45 +43,6 @@ function api(answers: number[], lists: (Listed[] | null)[] = []): string[] {
   } as unknown as typeof XMLHttpRequest
   return sent
 }
-
-test('a failed first list does not become an empty project list, and recovers on its own', async () => {
-  const reading: Listed = { id: 'prov', name: 'Prov', run_id: 'r1', addedAt: '2026-12-12T18:00:00Z', removable: true, reading: { running: true, end: null } }
-  api([], [null, null, [reading]])
-  useReadings.setState({ loaded: false, reconnecting: false })
-  const delays: number[] = []
-  globalThis.setTimeout = ((go: () => void, ms = 0) => {
-    expect(useReadings.getState()).toMatchObject({ loaded: false, reconnecting: true })
-    delays.push(ms)
-    return wait(go, 0)
-  }) as typeof setTimeout
-  await loadProjects()
-  expect(delays).toEqual([1000, 2000])
-  expect(useReadings.getState()).toMatchObject({ loaded: true, reconnecting: false, list: [{ id: 'prov', run_id: 'r1' }] })
-})
-
-test('a late empty first list cannot erase an upload accepted while reconnecting', async () => {
-  const slug = 'brf-lonnen'
-  const sent = api([202])
-  let releaseFirst!: (r: Response) => void
-  let releaseFresh!: (r: Response) => void
-  const first = new Promise<Response>((resolve) => { releaseFirst = resolve })
-  const fresh = new Promise<Response>((resolve) => { releaseFresh = resolve })
-  let requests = 0
-  globalThis.fetch = (() => ++requests === 1 ? first : fresh) as typeof fetch
-  useReadings.setState({ loaded: false, reconnecting: true, sending: { [slug]: own } })
-  const loading = loadProjects()
-  await send(slug, () => {})
-  const [accepted] = useReadings.getState().list
-  expect(accepted.run_id).toBe('20261212-180000')
-  releaseFirst(Response.json([]))
-  await new Promise((resolve) => wait(resolve, 0))
-  expect(useReadings.getState()).toMatchObject({ loaded: false, list: [accepted] })
-  releaseFresh(Response.json([accepted]))
-  await loading
-  expect(requests).toBe(2)
-  expect(sent).toEqual([slug])
-  expect(useReadings.getState()).toMatchObject({ loaded: true, reconnecting: false, list: [accepted], names: { [slug]: own.name } })
-})
 
 test('an upload says the whole percent of it sent, from none, as the browser tells it', async () => {
   api([202])

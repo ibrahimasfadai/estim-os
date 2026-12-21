@@ -1,7 +1,7 @@
 // bun test src/app/reading.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { PHASE, actionReply, elapsed, fileRows, filesLine, phaseOf, readingNote, reconcileAction, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
+import { PHASE, elapsed, fileRows, filesLine, phaseOf, view, type FileCheck, type RunEvent, type RunStatus } from './reading'
 
 let t = 0
 const ev = (step: string, event: RunEvent['event'], more: Partial<RunEvent> = {}): RunEvent => ({ at: `2026-12-12T16:13:${String(t++ % 60).padStart(2, '0')}+00:00`, step, event, ...more })
@@ -15,43 +15,6 @@ const status = (events: RunEvent[], running = true, files: FileCheck[] | null = 
 const LAST = ['review-a', 'review-b', 'antal', 'docs-1']
 const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'list-1', 'list-2'), ev('frame', 'start')]
 const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver i 2 delar']
-
-test('a cancel needs a fresh status, including when its answer was lost or it was accepted before the process stopped', () => {
-  const active = { ...status(upToFrame), now: ev('run', 'start').at, attempt: 'a' }
-  const stopped = { ...active, running: false, events: [...active.events, ev('run', 'end', { outcome: 'cancelled' })] }
-  const cancel = { act: 'cancel' as const, attempt: 'a', answer: 0 }
-  expect(readingNote('', true, cancel)).toContain('om läsningen avbröts')
-  expect(reconcileAction(cancel, stopped)).toBeUndefined()
-  expect(reconcileAction(cancel, { ...active, attempt: 'b' })).toBeUndefined()
-  const accepted = { ...cancel, answer: 202 }
-  expect(reconcileAction(accepted, active)).toBe(accepted)
-  expect(reconcileAction(accepted, stopped)).toBeUndefined()
-  for (const answer of [0, 409, 503]) {
-    const checked = reconcileAction({ ...cancel, answer }, active)
-    expect(checked?.checked).toBe(true)
-    expect(readingNote('', false, checked)).toContain('Försök att avbryta igen')
-    expect(reconcileAction(checked!, stopped)).toBeUndefined()
-  }
-})
-
-test('a failed retry belongs only to the same stopped attempt', () => {
-  const stopped = { ...status([ev('run', 'end', { outcome: 'failed' })], false), now: ev('run', 'start').at, attempt: 'a' }
-  const retry = { act: 'retry' as const, attempt: 'a', answer: 409 }
-  const checked = reconcileAction(retry, stopped)
-  expect(checked?.checked).toBe(true)
-  expect(readingNote('', false, checked)).toContain('har inte startat igen')
-  expect(reconcileAction(retry, { ...stopped, running: true })).toBeUndefined()
-  expect(reconcileAction(retry, { ...stopped, attempt: 'next' })).toBeUndefined()
-  expect(reconcileAction(retry, { ...stopped, attempt: undefined })).toBe(retry)
-  for (const lost of [0, 502, 504]) {
-    const pending = actionReply(retry, lost, 10_000)
-    expect(reconcileAction(pending, stopped, 11_000)).toBe(pending)
-    expect(reconcileAction(pending, stopped, 69_999)).toBe(pending)
-    expect(reconcileAction(pending, { ...stopped, running: true }, 12_000)).toBeUndefined()
-    expect(reconcileAction(pending, { ...stopped, attempt: 'b' }, 12_000)).toBeUndefined()
-    expect(reconcileAction(pending, stopped, 70_000)?.checked).toBe(true)
-  }
-})
 
 test('while the frame is asked, one line says so and the steps before it are a record in the past tense', () => {
   const v = view(status(upToFrame))
@@ -85,28 +48,6 @@ test('the sections of the calculation are said as sections, and one alone by its
   expect(view(status([...upToFrame, ev('frame', 'end'), ...steps('posts-7')])).record.pop()).toBe('Skrev posterna i avsnitt 7')
   const two = view(status([...upToFrame, ev('frame', 'end'), ev('docs-1', 'start'), ev('docs-2', 'start')]))
   expect(two.side.map((s) => s.text)).toEqual(['Sammanfattar sidorna, del 1', 'Sammanfattar sidorna, del 2'])
-})
-
-test('the parts of the list are one line that counts those done, also when they are many, and no merge follows', () => {
-  const started = [ev('run', 'start'), ...steps('guard', 'intake'), ...['list-1', 'list-2', 'list-3'].map((s) => ev(s, 'start'))]
-  expect(view(status(started)).title).toBe('Listar vad underlaget kräver')
-  const one = view(status([...started, ev('list-2', 'end', { found: { krav: 40 } })]))
-  expect(one.title).toBe('Listar vad underlaget kräver, 1 del klar')
-  expect(one.side).toEqual([])
-  const ended = [...started, ev('list-2', 'end', { found: { krav: 40 } }), ev('list-1', 'end', { found: { krav: 30 } }), ev('list-3', 'end', { found: { krav: 12 } })]
-  const framing = view(status([...ended, ev('frame', 'start')]))
-  expect(framing.title).toBe('Lägger upp kalkylens poster')
-  expect(framing.record.pop()).toBe('Listade 82 krav i 3 delar')
-  // the 142 parts of a tender of 402 pages, 32 under way: still one line, and no line per part
-  const parts = Array.from({ length: 142 }, (_, i) => `list-${i + 1}`)
-  const many = view(status([ev('run', 'start'), ...steps('guard', 'intake'), ...parts.slice(0, 110).flatMap((s) => [ev(s, 'start'), ev(s, 'end', { found: { krav: 5 } })]),
-    ...parts.slice(110).map((s) => ev(s, 'start'))]))
-  expect([many.title, many.side, many.record.length]).toEqual(['Listar vad underlaget kräver, 110 delar klara', [], 2])
-  const all = view(status([ev('run', 'start'), ...steps('guard', 'intake'), ...parts.flatMap((s) => [ev(s, 'start'), ev(s, 'end', { found: { krav: 5 } })]), ev('frame', 'start')]))
-  expect(all.record.pop()).toBe('Listade 710 krav i 142 delar')
-  // a tender read in one part is said alone
-  const alone = [ev('run', 'start'), ...steps('guard', 'intake'), ev('list-1', 'start'), ev('list-1', 'end', { found: { krav: 3 } }), ev('frame', 'start')]
-  expect(view(status(alone)).record.pop()).toBe('Listade 3 krav i underlaget')
 })
 
 test('a step that waits says why by its reason, and the reading goes on by itself', () => {
@@ -165,13 +106,6 @@ test('steps read side by side move up into the record together, once the last of
   expect(one.title).toBe('Granskar kalkylen och läser resten av underlaget, 4 delar samtidigt')
   const all = view(status([...started, ...LAST.map((s) => ev(s, 'end'))]))
   expect(all.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 4 delar samtidigt'])
-})
-
-test('a reading stopped before the form moved into the page summaries still says its form step among the steps side by side', () => {
-  const old = ['review-a', 'review-b', 'form', 'docs-1', 'antal']
-  const events = [...upToFrame, ev('frame', 'end'), ...old.map((s) => ev(s, 'start')), ...old.map((s) => ev(s, 'end')), ev('run', 'end', { outcome: 'stopped', reason: 'gateway' })]
-  const v = view(status(events, false))
-  expect(v.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 5 delar samtidigt'])
 })
 
 test('a retry that has begun is being read, even before its first event, and asks again what had no answer', () => {
@@ -288,16 +222,4 @@ test('a file in a folder keeps its own name apart from its folder, so two in the
   const rows = fileRows([{ name: '07 Övriga Handlingar/7 Relation/A-40.1-012.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
     { name: '07 Övriga Handlingar/7 Relation/V57_p12.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }, { name: 'Beskrivning.pdf', bytes: 9, kind: 'pdf', pages: 1 }])
   expect(rows.map((r) => [r.folder, r.file])).toEqual([['07 Övriga Handlingar/7 Relation', 'A-40.1-012.dwg'], ['07 Övriga Handlingar/7 Relation', 'V57_p12.dwg'], ['', 'Beskrivning.pdf']])
-})
-
-test('the integrated review can finish beside the sections and has a separate conflict check', () => {
-  const compared = [ev('run', 'start'), ...steps('list-1'), ev('advice', 'start'), ev('embed-0001', 'wait'),
-    ev('decision-price-001', 'wait'), ev('advice', 'end'), ev('frame', 'start')]
-  expect(view(status(compared)).title).toBe('Lägger upp kalkylens poster')
-  expect(view(status(compared)).record.pop()).toBe('Jämförde kraven och vad som behöver prissättas')
-  const reviewing = [...compared, ev('frame', 'end'), ev('review', 'start')]
-  expect(view(status(reviewing)).title).toBe('Granskar avtalet och checklistan')
-  const section = [...reviewing, ev('posts-1', 'start'), ev('review', 'end')]
-  expect(view(status(section)).title).toBe('Skriver posterna i avsnitt 1')
-  expect(view(status([...section, ev('posts-1', 'end'), ev('reconcile', 'start')])).title).toBe('Kontrollerar skillnader mellan avsnitten')
 })

@@ -4,7 +4,7 @@ import { refLabel } from '../../../lib/refs'
 import { internalChecks } from '../../../lib/truth'
 import type { Flag } from '../../../types/bundle'
 import { useProject } from '../../context'
-import { Arrow, H3, ONLY_ASSUMED, ONLY_REVIEW, useGoTab } from './ov-shared'
+import { Arrow, H3, ONLY_ASSUMED, useGoTab } from './ov-shared'
 
 /** Internal flags never enter the client-facing question and reservation lists. */
 function InternalChecks({ flags }: { flags: Flag[] }) {
@@ -77,7 +77,7 @@ export function ReviewCard() {
     <section className="card" aria-labelledby="review-title" data-testid="quality-review" style={{ padding: '18px 24px', fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <H3 id="review-title">Att granska i kalkylen</H3>
-        {count > 0 && <button className="btnp num" data-testid="quality-open" onClick={() => go('krav', null, ONLY_REVIEW)}>Granska {fmtNum(count)} krav →</button>}
+        {count > 0 && <button className="btnp num" data-testid="quality-open" onClick={() => go('krav')}>Granska {fmtNum(count)} krav →</button>}
       </div>
       <div style={{ marginTop: 6 }}>
         {calc.seg.A > 0

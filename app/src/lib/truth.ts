@@ -142,7 +142,7 @@ export function reviewReason(review: QualityReview | undefined, k: Krav): string
  * With the backend: a row of work or material without a linked post is "utan" whatever the model said; a question
  * with linked posts is a question. A row of another kind is never "utan": no post has to take it. The check step
  * (pipeline/check.py take) gives such a row 'kalkyl' only with a post and never 'fraga'.
- * Without it every 'fraga' reads "Utan post", as designed.
+ * Without it every 'fraga' reads as 'utan', as designed.
  */
 export type KravKey = 'utan' | 'fraga' | 'kalkyl' | 'info' | 'ej'
 export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE): KravKey {
@@ -151,20 +151,14 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE):
   if (k.posts?.length) return k.status
   return needsLine(k) ? 'utan' : 'info'
 }
-/** What 'info' reads on every screen. The check step gives it to a row without a post of a kind that no post has to
- * take, most of them contract terms: insurance, penalties, payment, time. It says nothing of what such a row costs. */
+/** What 'info' reads on Översikt and in the Källpanel. The check step gives it to a row without a post of a kind that
+ * no post has to take, most of them contract terms: insurance, penalties, payment, time. It says nothing of what such a
+ * row costs. */
 export const INFO_LABEL = 'Bedöms för sig'
 /** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
 export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */
 export const kravOpen = (k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE) => { const s = kravKey(k, live); return s === 'utan' || s === 'fraga' }
-
-/**
- * Beside the count of the requirement list, until a later change removes it on purpose: what the list does not
- * promise. Measured since contract terms got a request of their own: 63 and 64 of 67 on the tender audited for it,
- * 84 of 96 on a second.
- */
-export const KRAV_LIST_NOTE = 'Listan har det som läsningen hittade i underlaget. Av avtalsvillkoren saknas ungefär vart tionde i listan.'
 
 /** The estimator's sign-offs, counted over the rows on the list: never a share of the tender. */
 export interface SignCount { rows: number; signed: number; wrong: number }

@@ -1,5 +1,6 @@
-"""The onboarding script waits while another operation, such as the daily backup, holds the database, and stops at once
-on any other refusal. Driven over real HTTP against a local server that answers as Cloud SQL's admin API does."""
+"""The onboarding script waits while another operation, such as the daily backup, holds the database, stops at once on
+any other refusal, and reports only its own job's rows. Driven over real HTTP against a local server that answers as
+Cloud SQL's admin API does."""
 import importlib.util
 import json
 import threading
@@ -70,3 +71,14 @@ def test_a_database_busy_too_long_stops(call):
     with server, pytest.raises(SystemExit, match="stayed busy"):
         call("POST", f"http://127.0.0.1:{server.server_port}/users", {"name": "estim_onboard"})
     assert len(seen) == 90
+
+
+def test_a_run_reads_only_its_own_answer():
+    """On 21 Dec a second run 25 seconds after the first printed the first run's rows as its own."""
+    def entry(execution, added):
+        return {"labels": {"run.googleapis.com/execution_name": execution},
+                "textPayload": "ONBOARD " + json.dumps({"firm": "f", "added": {"firms": added}})}
+
+    entries = [entry("estim-onboard-s2tmv", 1), entry("estim-onboard-jdt72", 0)]
+    assert onboard.own_lines(entries, "estim-onboard-jdt72") == [entries[1]["textPayload"]]
+    assert onboard.own_lines(entries, "") == []

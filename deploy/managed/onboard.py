@@ -185,6 +185,12 @@ def cleanup(call: Google) -> list[str]:
     return failed
 
 
+def own_lines(entries: list[dict], execution: str) -> list[str]:
+    """The log lines of this execution only, since an earlier run's lines can fall in the same minute."""
+    return [e["textPayload"] for e in entries
+            if execution and e.get("labels", {}).get("run.googleapis.com/execution_name") == execution]
+
+
 def write_rows(call: Google, target: Target, firm: str, suffix: str, members: list[tuple[str, str]]) -> dict:
     """The task's answer: the firm's ID and the rows it added per table."""
     password = secrets.token_urlsafe(32)
@@ -216,12 +222,13 @@ def write_rows(call: Google, target: Target, firm: str, suffix: str, members: li
         raise SystemExit(f"job not created: {created['error'].get('message')}")
     since = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     ran = wait_run(call, call("POST", f"{call.jobs}/{NAME}:run", {}))
+    execution = (ran.get("response") or ran.get("metadata") or {}).get("name", "").rsplit("/", 1)[-1]
     query = (f'resource.type="cloud_run_job" AND resource.labels.job_name="{NAME}" AND timestamp>="{since}" '
              'AND textPayload:"ONBOARD"')
     search = {"resourceNames": [f"projects/{call.project}"], "filter": query, "orderBy": "timestamp asc"}
     for _ in range(40):
         entries = call("POST", "https://logging.googleapis.com/v2/entries:list", search).get("entries", [])
-        lines = [e["textPayload"] for e in entries]
+        lines = own_lines(entries, execution)
         if lines:
             break
         time.sleep(3)

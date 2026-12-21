@@ -10,6 +10,10 @@ export interface Submission {
   state: 'open' | 'pending_verification' | 'queued' | 'reading' | 'stopped' | 'completed' | 'sealed'
 }
 export interface Transfers { firms: string[]; uploads: Submission[] }
+export interface Checked extends Submission {
+  ready?: { versions: string[]; paths: string[] }
+  uncertain?: boolean
+}
 interface Description { path: string; size: number; digests: string[] }
 interface Progress extends Submission {
   files: (Description & { version: string; accepted: number })[]
@@ -48,17 +52,26 @@ function summary({ tender, firm, name, state, run_id }: Progress): Submission {
   return { tender, firm, name, state, run_id }
 }
 
-async function seal(upload: Submission, versions: string[], write: ReturnType<typeof writer>) {
-  const receipt = await write(path(upload.tender) + '/seal', {
-    method: 'POST', body: JSON.stringify({ versions }),
-  })
-  const job: Pick<Submission, 'state' | 'tender' | 'run_id'> = await receipt.json()
-  if (job.tender !== upload.tender || !job.state || job.state === 'open' || !job.run_id) throw new Error('missing receipt')
-  return { ...upload, state: job.state, run_id: job.run_id }
+async function seal(upload: Submission, versions: string[], write: ReturnType<typeof writer>): Promise<Checked> {
+  const endpoint = path(upload.tender)
+  async function receipt(method: 'POST' | 'GET') {
+    try {
+      const response = method === 'POST'
+        ? await write(endpoint + '/seal', { method, body: JSON.stringify({ versions }) })
+        : await write(endpoint, { method })
+      const job: Partial<Submission> = await response.json()
+      if (job?.tender !== upload.tender || (method === 'GET' && job.firm !== upload.firm)) return
+      if (job.state && job.state !== 'open' && job.run_id)
+        return { ...upload, state: job.state, run_id: job.run_id }
+    } catch (e) {
+      if (e instanceof Rejected || (e instanceof DOMException && e.name === 'AbortError')) throw e
+    }
+  }
+  return await receipt('POST') ?? await receipt('GET') ?? { ...upload, uncertain: true }
 }
 
 // Opening recovers a missing part receipt. Only the submit button confirms the versions shown as ready.
-export async function resume(item: Submission, signal: AbortSignal, confirmed?: string[]): Promise<Submission & { versions?: string[] }> {
+export async function resume(item: Submission, signal: AbortSignal, confirmed?: string[]): Promise<Checked> {
   const write = writer(signal)
   const response = await write(path(item.tender) + '/resume', { method: 'POST' })
   const upload: Progress = await response.json()
@@ -71,7 +84,7 @@ export async function resume(item: Submission, signal: AbortSignal, confirmed?: 
     f.accepted < 0 || f.accepted > f.digests.length)) throw new Rejected(closed)
   if (files.some(f => f.accepted !== f.digests.length)) return current
   const versions = files.map(f => f.version)
-  if (!confirmed) return { ...current, versions }
+  if (!confirmed) return { ...current, ready: { versions, paths: files.map(f => f.path) } }
   if (confirmed.length !== versions.length || versions.some((v, i) => v !== confirmed[i])) throw new Rejected(closed)
   return seal(current, versions, write)
 }

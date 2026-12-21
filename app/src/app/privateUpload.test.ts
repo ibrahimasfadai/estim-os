@@ -23,12 +23,12 @@ test('only every accepted part makes an open upload ready, even when the last pa
   const signal = new AbortController().signal
   for (const files of [[first, { ...last, accepted: 1 }], [{ ...first, accepted: 0 }, last]]) {
     const calls = answer({ ...item, files })
-    expect((await resume(item, signal)).versions).toBeUndefined()
-    expect((await resume(item, signal, ['a', 'b'])).versions).toBeUndefined()
+    expect((await resume(item, signal)).ready).toBeUndefined()
+    expect((await resume(item, signal, ['a', 'b'])).ready).toBeUndefined()
     expect(calls).toEqual(['POST resume', 'POST resume'])
   }
   const calls = answer(complete)
-  expect((await resume(item, signal)).versions).toEqual(['a', 'b'])
+  expect((await resume(item, signal)).ready).toEqual({ versions: ['a', 'b'], paths: ['A.pdf', 'B.pdf'] })
   expect(calls).toEqual(['POST resume'])
 })
 

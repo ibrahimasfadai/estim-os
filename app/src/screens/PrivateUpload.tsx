@@ -3,15 +3,26 @@ import { useNavigate } from 'react-router'
 import { plural } from '../lib/format'
 import { refreshProjects } from '../app/readings'
 import { useMe } from '../app/me'
-import { cancel, closed, Rejected, resume, submit, transfers, type Selection, type Submission, type Transfers } from '../app/privateUpload'
+import { cancel, closed, Rejected, resume, submit, transfers, type Checked, type Selection, type Submission, type Transfers } from '../app/privateUpload'
 import DropZone from './DropZone'
+
+function fileList(paths: string[], name?: string) {
+  return (
+    <section className="glass" style={{ display: 'grid', gap: 10, padding: 18, overflowWrap: 'anywhere' }}>
+      <strong>{name && name !== 'Nytt projekt' && `${name} · `}{plural(paths.length, 'fil', 'filer')}</strong>
+      <div style={{ display: 'grid', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+        {paths.map((path, i) => <bdi key={i}>{path}</bdi>)}
+      </div>
+    </section>
+  )
+}
 
 export default function PrivateUpload() {
   const navigate = useNavigate()
   const firms = useMe(s => s.me?.firms) ?? []
   const [list, setList] = useState<Transfers>()
   const [firm, setFirm] = useState('')
-  const [current, setCurrent] = useState<Submission & { versions?: string[]; uncertain?: boolean }>()
+  const [current, setCurrent] = useState<Checked>()
   const [selection, setSelection] = useState<Selection>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState(() => new URLSearchParams(location.search).has('avslutad') ? closed : '')
@@ -34,7 +45,12 @@ export default function PrivateUpload() {
     setList(old => old && { ...old, uploads: [upload, ...old.uploads.filter(u => u.tender !== upload.tender)] })
   }
 
-  async function follow(upload: Submission, signal: AbortSignal) {
+  async function follow(upload: Checked, signal: AbortSignal) {
+    if (upload.state === 'open') {
+      setCurrent(upload)
+      if (upload.uncertain) setError('Det gick inte att bekräfta om underlaget skickades för läsning.')
+      return
+    }
     remember(upload)
     if (!upload.run_id) return
     setMessage('Öppnar läsningen …')
@@ -74,9 +90,7 @@ export default function PrivateUpload() {
     setMessage(confirmed ? 'Skickar filerna för kontroll …' : 'Kontrollerar uppladdningen …')
     try {
       const checked = await resume(item, signal, confirmed)
-      if (signal.aborted) return
-      if (checked.state === 'open') setCurrent(checked)
-      else await follow(checked, signal)
+      if (!signal.aborted) await follow(checked, signal)
     } catch (e) {
       if (signal.aborted) return
       if (e instanceof Rejected) {
@@ -154,21 +168,17 @@ export default function PrivateUpload() {
       </> : <>
         {!message && (current?.uncertain ? (
           <button className="btnp" onClick={() => void check(current)}>Kontrollera status igen</button>
-        ) : current?.versions ? <>
+        ) : current?.ready ? <>
           <div role="status">Alla filer är sparade.</div>
-          <button className="btnp" onClick={() => void check(current, current.versions)}>Skicka för läsning</button>
+          {fileList(current.ready.paths)}
+          <button className="btnp" onClick={() => void check(current, current.ready?.versions)}>Skicka för läsning</button>
           <span style={{ color: 'var(--ink-2)' }}>När filerna har kontrollerats ställs läsningen i kö.</span>
         </> : (current || company(firm)) && <>
           {current && !selection && <span>Välj samma mapp eller filer igen. Redan sparade delar skickas inte på nytt.</span>}
           <DropZone key={current?.tender ?? firm} onStart={clearSelection}
             onAccepted={drop => setSelection({ drop, firm: current?.firm ?? firm, tender: current?.tender, ticket: crypto.randomUUID() })} />
           {selection && <>
-            <section className="glass" style={{ display: 'grid', gap: 10, padding: 18, overflowWrap: 'anywhere' }}>
-              <strong>{selection.drop.name !== 'Nytt projekt' && `${selection.drop.name} · `}{plural(selection.drop.files.length, 'fil', 'filer')}</strong>
-              <div style={{ display: 'grid', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
-                {selection.drop.files.map(({ path }, i) => <bdi key={i}>{path}</bdi>)}
-              </div>
-            </section>
+            {fileList(selection.drop.files.map(f => f.path), selection.drop.name)}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button className="btn" onClick={clearSelection}>Avbryt</button>
               <button className="btnp" onClick={() => void send()}>{error ? 'Försök igen' : 'Skicka för läsning'}</button>

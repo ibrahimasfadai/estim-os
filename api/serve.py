@@ -50,6 +50,9 @@ from api.store import Invalid, Stale, Store, authors, fold, label_index  # noqa:
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
+# The files a private reading's review downloads, by action (api/review.py, decide): their type and name.
+FILES = {"export": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Kalkyl.xlsx"),
+         "purchases": ("text/csv; charset=utf-8", "Inkop.csv")}
 COOKIE = "estim_session"
 # behind the proxy (--public) the browser keeps this cookie only from https, for this host alone and every path, so no
 # other host of the site can set it; and it is told to reach the app by https only for a year
@@ -498,8 +501,8 @@ class Handler(BaseHTTPRequestHandler):
     def decision(self, slug: str, run_id: str, action: str):
         result = review.decide(self.private().db, slug, run_id, action, self.body(), self.who["email"])
         if isinstance(result, bytes):
-            return self.send(200, result, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers=[("Content-Disposition", 'attachment; filename="Kalkyl.xlsx"')])
+            kind, name = FILES[action]
+            return self.send(200, result, kind, headers=[("Content-Disposition", f'attachment; filename="{name}"')])
         self.reply(200, result)
 
     def cancel(self, slug: str, run_id: str):

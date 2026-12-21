@@ -1,12 +1,12 @@
 // Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
 import { useLocation, useNavigate } from 'react-router'
-import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
+import { PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { doneRun, useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
 import { isProjectId } from '../projects'
-import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
+import { SHOW, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
@@ -73,7 +73,7 @@ export default function Header() {
           )}
           {pid && canEdit && !summary && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
-              {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
+              <Plug size={15} strokeWidth={SW} />Integration
             </button>
           )}
           {showPanelBtn && (

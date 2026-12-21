@@ -28,7 +28,7 @@ from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from api import reading
-from api.review import excel, replay
+from api.review import excel, purchases, replay
 from pipeline import fast_extract
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -621,6 +621,36 @@ def test_a_proposal_blocks_nothing_and_the_file_names_it_as_moment_does():
     assert not proposed["blocked"] and proposed["hours"] == 0 and rows[1][5:] == (0, "D1 s. 1", "Förslag")
     saved, rows = at([{"nr": "1.1", "quantity": 5, "revision": proposed["revision"]}])
     assert saved["hours"] == 10 and rows[1][5:] == (10, "D1 s. 1", "Satt av dig")
+
+
+def test_the_purchase_list_holds_the_rows_and_columns_of_inkop():
+    """Swedish separators, so a spreadsheet in Sweden opens it in columns; a purchase with no count leaves it empty."""
+    rows = purchases({"products": [{"name": "Kabel", "q": 12.5, "unit": "m", "enr": "24 803 65"},
+                                   {"name": "Uttag; dubbelt", "q": None, "unit": "st"},
+                                   {"name": "Dosa", "q": 3, "unit": "st"}]})
+    assert rows.startswith(b"\xef\xbb\xbf") and rows.decode("utf-8-sig").splitlines() == [
+        "Artikel;Mängd;Enhet;E-nummer", "Kabel;12,5;m;24 803 65", '"Uttag; dubbelt";;st;', "Dosa;3;st;"]
+
+
+def test_the_purchase_list_follows_the_excel_files_rights(review, owner, site, google):
+    """The owner downloads it without approving, an editor only an approved version, and a viewer never."""
+    user, url = review
+    slug = url.split("/")[3]
+    company = next(p for p in status(user, "/api/projects") if p["id"] == slug)["firm"]
+    people = {role: member(owner, google, site[0], company, role) for role in ("editor", "viewer")}
+    for role, (pid, _) in people.items():
+        owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,%s)", (company, slug, pid, role))
+    editor, viewer = people["editor"][1], people["viewer"][1]
+    initial = status(user, url)
+    assert [action(c, url, "purchases", initial)[0] for c in (editor, viewer)] == [409, 403]
+    code, headers, body = action(user, url, "purchases", initial)
+    assert code == 200 and headers["Content-Type"] == "text/csv; charset=utf-8"
+    assert headers["Cache-Control"] == "no-store" and "attachment" in headers["Content-Disposition"]
+    assert body.decode("utf-8-sig").splitlines() == ["Artikel;Mängd;Enhet;E-nummer", "Uttag;1;st;", "Uttag;2;st;"]
+    assert not status(user, url)["approved"]
+    assert action(user, url, "export", initial)[0] == 200 and status(user, url)["approved"]
+    code, _, again = action(editor, url, "purchases", initial)
+    assert (code, again) == (200, body) and action(viewer, url, "purchases", initial)[0] == 403
 
 
 def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review, owner, site, google):

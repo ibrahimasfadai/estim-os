@@ -52,24 +52,50 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
   for (const t of ['Koncernöversikt', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
   for (const t of ['Nytt projekt', 'Leveranskrav', 'Inköpslista', 'Anbud']) await expect(menu.getByText(t, { exact: true }), t).toBeVisible()
   await expect(page.getByRole('button', { name: 'Sök', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Integration' })).toHaveCount(0)
   await expect(page.getByText('Justera')).toHaveCount(0)
   await page.keyboard.press('Control+k')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-
-  // the Excel download is all that is left of Integration
-  await page.getByTestId('export-btn').click()
-  const dialog = page.getByRole('dialog', { name: 'Ladda ner' })
-  await expect(dialog.getByText('Integrationer')).toHaveCount(0)
-  await expect(dialog.getByRole('img', { name: 'Symbrio' })).toHaveCount(0)
-  const file = page.waitForEvent('download')
-  await dialog.getByTestId('export-xlsx').click()
-  expect((await file).suggestedFilename()).toMatch(/\.xlsx$/)
 
   // no way into Inställningar from a post
   await page.goto(`${P}/moment?sel=p:1.1`)
   await expect(page.getByTestId('post-tiden')).toBeVisible()
   await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
+})
+
+test('Integration downloads the calculation and the purchase list, and says that no system connects yet', async ({ page }) => {
+  const bundle = JSON.parse(readFileSync(new URL('./runs/brf-lonnen/20260101-120000/bundle.json', import.meta.url), 'utf8'))
+  const name: string = bundle.meta.name
+  const toast = page.getByTestId('toast')
+  await page.goto(`${P}/oversikt`)
+  await page.getByRole('button', { name: 'Integration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Integration' })
+  await expect(dialog.getByText('Moment, timmar och priser. Går att läsa in i Wikells.')).toBeVisible()
+  let file = page.waitForEvent('download')
+  await dialog.getByTestId('export-xlsx').click()
+  expect((await file).suggestedFilename()).toBe(`${name}.xlsx`)
+  await expect(toast).toHaveText(`${name}.xlsx är nedladdad.`)
+  await expect(dialog.getByTestId('export-xlsx')).toHaveText('Nedladdad')
+
+  // the purchase list holds Inköpslista's rows, a count Inköpslista shows as missing left empty
+  await expect(dialog.getByText('5 artiklar med E-nummer och mängd. Läses in i Symbrio som inköpsförfrågan.')).toBeVisible()
+  file = page.waitForEvent('download')
+  await dialog.getByTestId('export-csv').click()
+  const csv = await file
+  expect(csv.suggestedFilename()).toBe(`${name}.csv`)
+  expect(readFileSync(await csv.path(), 'utf8').split('\r\n')).toEqual(['\ufeffArtikel;Mängd;Enhet;E-nummer',
+    'Laddbox Volta Home 11 kW med fast kabel;6;st;18 422 07', 'Vägghållare Volta VH 2;6;st;18 422 11',
+    'Jordfelsbrytare typ B;6;st;', 'Kabel till laddbox;;m;', 'Laddbox Volta Home 11 kW, option;1;st;', ''])
+  await expect(toast).toHaveText('Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.')
+  await expect(dialog.getByTestId('export-csv')).toHaveText('Nedladdad')
+
+  // no system is connected, and a click says so; no logo of theirs is shown
+  const apps = dialog.getByTestId('export-app')
+  await expect(apps).toHaveText(['Wikells Byggberäkningar', 'Hantverksdata', 'Projektportalen', 'Symbrio'].map((a) => `${a}Inte anslutenAnslut`))
+  await expect(apps.getByRole('img')).toHaveCount(0)
+  for (const app of ['Wikells Byggberäkningar', 'Symbrio']) {
+    await apps.filter({ hasText: app }).getByRole('button', { name: 'Anslut' }).click()
+    await expect(toast).toHaveText(`${app} går inte att ansluta än.`)
+  }
 })
 
 test('Start leads back to the project added last, with what is left to complete', async ({ page }) => {

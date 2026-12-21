@@ -1,5 +1,5 @@
-/** Save a Blob as a file and confirm with a toast "<filnamn> är nedladdad." */
-export function download(blob: Blob, name: string) {
+/** Save a Blob as a file and confirm with a toast, "<filnamn> är nedladdad." unless it says more. */
+export function download(blob: Blob, name: string, told = `${name} är nedladdad.`) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -9,7 +9,7 @@ export function download(blob: Blob, name: string) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 4000)
-  toast(`${name} är nedladdad.`)
+  toast(told)
 }
 
 let host: HTMLDivElement | null = null

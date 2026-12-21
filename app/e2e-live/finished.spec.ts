@@ -18,7 +18,7 @@ interface Correction { nr: string; quantity: number; who: string }
  * corrections `saved` already made and the reading's figures `read` in place of the tender's. A correction the page
  * sends is kept once `held` settles and answered as api/review.py does: a quantity back to the reading's is no
  * correction. A post the reading gave no quantity blocks the download until one is saved, and the download approves
- * only the current revision. Returns the corrections and the download revisions the page sent. */
+ * only the current revision. Returns the corrections and the download and purchase list revisions the page sent. */
 async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correction[] = [], read: Record<string, number> = {},
   held: Promise<void> = Promise.resolve()) {
   const res = await page.request.get(`/api/projects/${P}`)
@@ -29,6 +29,7 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
   const history = saved.map((c, i) => ({ seq: i + 1, at: '2026-12-21T12:00:00Z', revision: `r${i}`, before: null, ...c }))
   const sent: { nr: string; quantity: number }[] = []
   const exported: string[] = []
+  const listed: string[] = []
   let approved = ''
   const review = () => {
     const changes = new Map(history.map((e) => [e.nr, e.quantity]))
@@ -67,7 +68,14 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
     approved = revision
     return r.fulfill({ body: 'xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   })
-  return { sent, exported }
+  await page.route(path('/review/purchases'), (r) => {
+    const { revision } = r.request().postDataJSON()
+    listed.push(revision)
+    const now = review()
+    if (revision !== now.revision || now.blocked.length || (role !== 'owner' && !now.approved)) return r.fulfill({ status: 409, json: { error: 'stale revision' } })
+    return r.fulfill({ body: '\ufeffArtikel;Mängd;Enhet;E-nummer\r\n', contentType: 'text/csv; charset=utf-8' })
+  })
+  return { sent, exported, listed }
 }
 
 /** The first open shows what the reading read; "Öppna kalkylen" opens Översikt. */
@@ -158,4 +166,18 @@ test('"Ladda ner" waits for a quantity being saved and downloads the version tha
   expect((await download).suggestedFilename()).toBe(`${P}.xlsx`)
   expect(exported).toEqual(['r2'])
   await expect(page.getByTestId('export-xlsx')).toHaveText('Nedladdad')
+})
+
+test('the purchase list of a finished private reading comes from the server, and says where to read it in', async ({ page }) => {
+  const { listed } = await playFinished(page, 'owner', [{ nr: '1.4', quantity: 2, who: EMAIL }])
+  await open(page)
+  await page.getByRole('button', { name: 'Integration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Integration' })
+  await expect(dialog.getByText(`${(await (await page.request.get(`/api/projects/${P}`)).json()).products.length} artiklar med E-nummer och mängd.`, { exact: false })).toBeVisible()
+  const file = page.waitForEvent('download')
+  await dialog.getByTestId('export-csv').click()
+  expect((await file).suggestedFilename()).toBe(`${P}.csv`)
+  await expect(page.getByTestId('toast')).toHaveText('Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.')
+  await expect(dialog.getByTestId('export-csv')).toHaveText('Nedladdad')
+  expect(listed).toEqual(['r1'])
 })

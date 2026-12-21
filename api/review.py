@@ -1,4 +1,5 @@
 """The delivered reading is immutable. Replay its tender's decisions for both the screen and Excel."""
+import csv
 import hashlib
 import io
 import json
@@ -239,8 +240,9 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, finge
 
 
 def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> dict | bytes:
-    """The owner's download approves the revision on screen. Anyone else downloads only an approved revision."""
-    if action not in ("correct", "export"):
+    """The owner's Excel download approves the revision on screen, and the owner's purchase list approves nothing.
+    Anyone else downloads either file only of an approved revision."""
+    if action not in ("correct", "export", "purchases"):
         raise Refused(404, "unknown action")
     fields = {"revision", "nr", "quantity"} if action == "correct" else {"revision"}
     if not isinstance(body, dict) or set(body) != fields:
@@ -253,14 +255,15 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
         raise NoAccess
     if result["revision"] != body["revision"]:
         raise Refused(409, "stale revision")
-    if action == "export":
+    if action != "correct":
         if not result["approved"]:
             if result["role"] != "owner":
                 raise Refused(409, "approval required")
             if result["blocked"]:
                 raise Refused(409, "incomplete estimate")
-            _record(db, slug, run, result, who, None, None, None)
-        return excel(result, bundle["docs"])
+            if action == "export":
+                _record(db, slug, run, result, who, None, None, None)
+        return excel(result, bundle["docs"]) if action == "export" else purchases(result)
     p = next((p for p in result["posts"] if p["nr"] == body["nr"]), None)
     q = body["quantity"]
     if (not p or not p["included"] or p["unit"] == "%" or type(q) not in (int, float)
@@ -277,11 +280,22 @@ def _record(db: Connection, slug: str, run: str, result: dict, who: str, nr, bef
     """, (len(result["history"]) + 1, who, result["revision"], nr, before, quantity, slug, run))
 
 
-# The screen's words for where a quantity comes from. A corrected post is the estimator's own.
 # Where a quantity comes from, in the words a private reading's screen uses (app/src/lib/truth.ts, origin, and
 # Moment's legend for a proposal). Every level of a post the calculation includes has its word.
 LEVELS = {"B": "Mängd angiven", "R": "Mängd räknad", "A": "Mängd antagen", "SM": "Mängd okänd", "SP": "Förslag",
           "I": "Satt av dig"}
+
+
+def purchases(result: dict) -> bytes:
+    """The purchase list for Symbrio: the rows and the first four columns of Inköp in the Excel file. Swedish
+    separators, so a spreadsheet in Sweden opens it in columns, and a byte order mark, so it reads the letters."""
+    out = io.StringIO()
+    rows = csv.writer(out, delimiter=";", lineterminator="\r\n")
+    rows.writerow(["Artikel", "Mängd", "Enhet", "E-nummer"])
+    for p in result["products"]:
+        q = "" if p["q"] is None else format(p["q"], "f").rstrip("0").rstrip(".").replace(".", ",")
+        rows.writerow([p["name"], q, p["unit"], p.get("enr") or ""])
+    return ("\ufeff" + out.getvalue()).encode()
 
 
 def excel(result: dict, docs: list) -> bytes:

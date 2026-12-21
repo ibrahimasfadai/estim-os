@@ -31,8 +31,6 @@ export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.incl
 export function shown(live: boolean) {
   return {
     search: !live,
-    /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
-    connectors: !live,
     saveStatus: live,
     /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
     formHead: !live,
@@ -42,8 +40,6 @@ export function shown(live: boolean) {
 }
 export const SHOW = shown(LIVE)
 
-/** The header button that opens the Excel download. */
-export const exportLabel = (live = LIVE) => (live ? 'Ladda ner' : 'Integration')
 /** Where a post's time per unit comes from. A pipeline result carries the model's own estimate, not a standard time. */
 export const tSource = (live = LIVE) => (live ? 'preliminär bedömning' : 'estims schablon')
 /** Nothing marks a pipeline result ready to send. */

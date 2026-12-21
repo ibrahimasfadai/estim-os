@@ -3,6 +3,10 @@ mock_provider "google" {
     override_during = plan
     defaults        = { number = "123456789012" }
   }
+  mock_data "google_artifact_registry_docker_image" {
+    override_during = plan
+    defaults        = { self_link = "europe-north1-docker.pkg.dev/example-develop/estim/newest@sha256:0000000000000000000000000000000000000000000000000000000000000001" }
+  }
   override_resource {
     target          = google_sql_database_instance.postgres
     override_during = plan
@@ -11,27 +15,56 @@ mock_provider "google" {
   override_resource {
     target          = google_service_account.runtime["app"]
     override_during = plan
-    values          = { email = "app@example.invalid", member = "serviceAccount:app@example.invalid" }
+    values = {
+      email  = "app@example.invalid"
+      member = "serviceAccount:app@example.invalid"
+      name   = "projects/example-develop/serviceAccounts/app@example.invalid"
+    }
   }
   override_resource {
     target          = google_service_account.runtime["gateway"]
     override_during = plan
-    values          = { email = "gateway@example.invalid", member = "serviceAccount:gateway@example.invalid" }
+    values = {
+      email  = "gateway@example.invalid"
+      member = "serviceAccount:gateway@example.invalid"
+      name   = "projects/example-develop/serviceAccounts/gateway@example.invalid"
+    }
   }
   override_resource {
     target          = google_service_account.runtime["parts"]
     override_during = plan
-    values          = { email = "parts@example.invalid", member = "serviceAccount:parts@example.invalid" }
+    values = {
+      email  = "parts@example.invalid"
+      member = "serviceAccount:parts@example.invalid"
+      name   = "projects/example-develop/serviceAccounts/parts@example.invalid"
+    }
   }
   override_resource {
     target          = google_service_account.runtime["reader"]
     override_during = plan
-    values          = { email = "reader@example.invalid", member = "serviceAccount:reader@example.invalid" }
+    values = {
+      email  = "reader@example.invalid"
+      member = "serviceAccount:reader@example.invalid"
+      name   = "projects/example-develop/serviceAccounts/reader@example.invalid"
+    }
   }
   override_resource {
     target          = google_service_account.runtime["wake"]
     override_during = plan
-    values          = { email = "wake@example.invalid", member = "serviceAccount:wake@example.invalid" }
+    values = {
+      email  = "wake@example.invalid"
+      member = "serviceAccount:wake@example.invalid"
+      name   = "projects/example-develop/serviceAccounts/wake@example.invalid"
+    }
+  }
+  override_resource {
+    target          = google_service_account.deploy[0]
+    override_during = plan
+    values = {
+      email  = "deploy@example.invalid"
+      member = "serviceAccount:deploy@example.invalid"
+      name   = "projects/example-develop/serviceAccounts/deploy@example.invalid"
+    }
   }
   override_resource {
     target          = google_service_account.scheduler[0]
@@ -62,7 +95,7 @@ variables {
   domain      = "estim.example"
   release = {
     vm_image = "estim-reader-${sha1("host")}"
-    digests  = { for name in ["app", "parts", "gateway", "consumer", "proxy"] : name => "sha256:${sha256(name)}" }
+    proxy    = "sha256:${sha256("proxy")}"
     versions = {
       database-url          = 1
       identity-api-key      = 2
@@ -98,6 +131,7 @@ run "no_early_release" {
       length(google_cloud_run_v2_service_iam_member.wake) == 0 &&
       length(google_cloud_scheduler_job.wake) == 0 &&
       length(google_service_account.scheduler) == 0 &&
+      length(google_service_account.deploy) == 0 &&
       length(google_compute_instance_iam_member.wake) == 0 &&
       length(google_project_iam_custom_role.wake) == 0 &&
       !contains(keys(google_project_service.api), "cloudscheduler") &&
@@ -174,7 +208,7 @@ run "reject_production_browser_entry" {
 run "reject_image_tag" {
   command = plan
   variables {
-    release = merge(var.release, { digests = merge(var.release.digests, { consumer = "latest" }) })
+    release = merge(var.release, { proxy = "latest" })
   }
   expect_failures = [var.release]
 }
@@ -212,10 +246,8 @@ run "development" {
         s.project == "example-develop" && !s.invoker_iam_disabled && s.ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY" &&
         s.template[0].service_account == "${k}@example.invalid" &&
         one(s.template[0].vpc_access[0].network_interfaces).subnetwork == "estim-dev-services" &&
-        s.template[0].containers[0].image == (k == "wake"
-          ? "europe-north1-docker.pkg.dev/example-develop/estim/parts@${var.release.digests.parts}"
-        : "europe-north1-docker.pkg.dev/example-develop/estim/${k}@${var.release.digests[k]}") &&
-        s.template[0].containers[1].image == "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.digests.proxy}" &&
+        s.template[0].containers[0].image == data.google_artifact_registry_docker_image.newest[k == "wake" ? "parts" : k].self_link &&
+        s.template[0].containers[1].image == "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.proxy}" &&
         contains(s.template[0].containers[1].args, "--private-ip") &&
         contains(s.template[0].containers[1].args, "example-develop:europe-north1:estim-dev") &&
         alltrue([for c in s.template[0].containers : c.volume_mounts[0].mount_path == "/cloudsql"])
@@ -300,8 +332,8 @@ run "development" {
       ] : contains(split("\n", google_compute_instance.reader[0].metadata["startup-script"]), setting)]) &&
       alltrue([for part in [
         "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
-        "europe-north1-docker.pkg.dev/example-develop/estim/consumer@${var.release.digests.consumer}",
-        "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.digests.proxy}",
+        "instance/attributes/consumer-image", "europe-north1-docker.pkg.dev/example-develop/estim/consumer@sha256:*",
+        "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.proxy}",
         "versions access 9 --secret=consumer-database-url", "versions access 6 --secret=parts-token",
         "versions access 3 --secret=gateway-token", "/run/estim/secrets:/estim/secrets:ro"
       ] : strcontains(google_compute_instance.reader[0].metadata["startup-script"], part)]) &&
@@ -325,6 +357,28 @@ run "development" {
       ])
     )
     error_message = "Only app and broker may read originals. Only app may create them. No listing or deletion."
+  }
+  assert {
+    condition = (
+      google_service_account.deploy[0].account_id == "estim-dev-deploy" &&
+      toset([for g in google_cloud_run_v2_service_iam_member.deploy : g.name]) == toset([
+        "estim-dev", "estim-parts-dev", "ai-gateway-dev", "estim-wake-dev"
+      ]) &&
+      alltrue([for g in google_cloud_run_v2_service_iam_member.deploy : g.role == "roles/run.developer"]) &&
+      toset(keys(google_service_account_iam_member.deploy)) == toset(["app", "parts", "gateway", "wake", "reader"]) &&
+      alltrue([for g in google_service_account_iam_member.deploy : g.role == "roles/iam.serviceAccountUser"]) &&
+      google_artifact_registry_repository_iam_member.push[0].role == "roles/artifactregistry.writer" &&
+      google_project_iam_custom_role.deploy[0].permissions == toset(["compute.instances.get", "compute.instances.setMetadata"]) &&
+      google_compute_instance_iam_member.deploy[0].instance_name == "estim-dev-consumer" &&
+      toset(concat(
+        [for g in google_cloud_run_v2_service_iam_member.deploy : g.member],
+        [for g in google_service_account_iam_member.deploy : g.member],
+        google_artifact_registry_repository_iam_member.push[*].member, google_compute_instance_iam_member.deploy[*].member
+      )) == toset(["serviceAccount:deploy@example.invalid"]) &&
+      google_service_account_iam_member.github[0].role == "roles/iam.workloadIdentityUser" &&
+      google_service_account_iam_member.github[0].member == "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/estim-dev-github/attribute.repository/ibrahimasfadai/estim-os"
+    )
+    error_message = "The deploy may push images, move the four services and set the reader's next image, and nothing else."
   }
 }
 

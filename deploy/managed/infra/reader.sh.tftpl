@@ -48,7 +48,6 @@ LAUNCH
 cat > /run/systemd/system/estim-consumer.service <<'UNIT'
 ${unit}
 UNIT
-printf 'IMAGE=%s\n' '${consumer}' > /run/estim/image
 # Install supervision before any dependency on Docker, the registry or Secret Manager.
 cat > /run/estim/bootstrap <<'BOOT'
 #!/bin/bash
@@ -59,7 +58,18 @@ systemctl start docker.service
 export CLOUDSDK_CONFIG=/run/estim/gcloud DOCKER_CONFIG=/run/estim/docker
 install -d -m 700 "$CLOUDSDK_CONFIG" "$DOCKER_CONFIG"
 gcloud auth configure-docker ${registry} --quiet
-for image in ${consumer} ${proxy}; do
+# The deploy names the consumer's image in its own metadata key. A boot keeps the first one it reads.
+if [[ ! -s /run/estim/image ]]; then
+  consumer=$(curl -fsS --max-time 5 -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/attributes/consumer-image)
+  if [[ $consumer != ${registry}/${project}/estim/consumer@sha256:* ]]; then
+    echo "The consumer-image key names no consumer image by digest." >&2
+    false
+  fi
+  printf 'IMAGE=%s\n' "$consumer" > /run/estim/image
+fi
+. /run/estim/image
+for image in "$IMAGE" ${proxy}; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 done
 

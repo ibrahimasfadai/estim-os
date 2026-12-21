@@ -1,4 +1,4 @@
-"""Run the rendered boot commands with a local journal and failed Secret Manager reads."""
+"""Run the rendered boot commands with a local journal, failed Secret Manager reads and the deploy's consumer image."""
 import configparser
 import shlex
 import subprocess
@@ -17,7 +17,7 @@ def render():
     reads = "".join(body.replace("${name}", name).replace("${id}", key).replace("${versions[id]}", "2")
                     for name, key in SECRETS.items())
     script = (before + reads + after).replace("${unit}", (MANAGED / "estim-consumer.service").read_text())
-    for name in ("project", "number", "environment", "managed_limit", "registry", "consumer", "proxy", "connection"):
+    for name in ("project", "number", "environment", "managed_limit", "registry", "proxy", "connection"):
         script = script.replace("${" + name + "}", "demo-" + name)
     return script.replace("/run/", "./run/")
 
@@ -25,6 +25,11 @@ def render():
 STANDINS = r'''
 install() { mkdir -p "${!#}"; }
 chgrp() { :; }
+curl() {
+  [[ ${!#} == */instance/attributes/consumer-image ]] || return 1
+  if [[ $OUTAGE == tag ]]; then echo demo-registry/demo-project/estim/consumer:latest; return 0; fi
+  echo demo-registry/demo-project/estim/consumer@sha256:feed
+}
 docker() {
   [[ $1 == pull ]] || return 1
   echo "pull $2"
@@ -60,7 +65,7 @@ gcloud() {
 
 
 @pytest.mark.parametrize(("failures", "outage"), [
-    (7, "temporary"), (100, "denied"), (0, "empty"), (0, "docker"), (0, "registry"),
+    (7, "temporary"), (100, "denied"), (0, "empty"), (0, "docker"), (0, "registry"), (0, "tag"),
 ])
 def test_boot_waits_for_every_secret_and_recovers_without_a_reboot(tmp_path, failures, outage):
     units = tmp_path / "run/systemd/system"
@@ -91,6 +96,7 @@ def test_boot_waits_for_every_secret_and_recovers_without_a_reboot(tmp_path, fai
         if result.returncode == 0:
             assert outage == "temporary" and attempt == 8 and starts == 1
             assert result.stdout.count("pull demo-") == 2
+            assert "pull demo-registry/demo-project/estim/consumer@sha256:feed" in result.stdout
             return
         assert starts == 0 and not (tmp_path / "run/estim/secrets").exists()
         assert "bootstrap failed" in result.stderr

@@ -97,7 +97,7 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# The check, the review, the deploy, golive, and each workflow that starts on pull_request_target, as it must be.
+# The check, the review, the deploys, golive, and each workflow that starts on pull_request_target, as it must be.
 # Comments are left out of the comparison, and a prompt is compared by the expressions it holds, so its words can
 # change without a change here.
 # The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
@@ -113,6 +113,9 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # once the repository variable golive.sh sets is on, one of a kind at a time, deploys main's newest commit, takes the
 # project only from an Actions secret, and passes ai_gateway/deploy.sh nothing but one AI gateway's name, the
 # development one's for a push and the production one's by hand, the credentials and the project.
+# The development deploy runs on main for a push only, one at a time with none stopped halfway, waits in the
+# environment development, takes what is private only from its secrets, passes deploy/managed/deploy.sh nothing
+# but the four images, the project and the app's address, and only its second job writes, one issue.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -539,6 +542,86 @@ jobs:
       - run: ./setup
       - name: faults planted in the Python lines the pull request changed, and the ones no test caught
         run: .venv/bin/python .github/scripts/faults.py HEAD^1
+""", "development.yml": r"""
+name: development
+on:
+  push:
+    branches: [main]
+concurrency:
+  group: finland
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: development
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      why: ${{ steps.guard.outputs.why || steps.deploy.outputs.why }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: guard
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch -q --depth=1 origin "$BEFORE"
+          applied=$(git diff --name-only "$BEFORE" HEAD |
+            grep -E '\.sql$|^deploy/managed/(infra/|estim-consumer\.service$)' || true)
+          if [[ -n $applied ]]; then
+            why="It changes ${applied//$'\n'/, }, which Finland takes only by a reviewed manual apply"
+            echo "why=$why, so nothing was built or deployed." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.PROVIDER }}
+          service_account: ${{ secrets.ACCOUNT }}
+          export_environment_variables: false
+      - id: build
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.PROJECT }}
+        run: |
+          gcloud auth login --cred-file="$CREDENTIALS" --quiet 2>/dev/null
+          gcloud auth print-access-token |
+            docker login -u oauth2accesstoken --password-stdin https://europe-north1-docker.pkg.dev >/dev/null 2>&1
+          build() {
+            image=europe-north1-docker.pkg.dev/$PROJECT/estim/$1
+            docker build --platform linux/amd64 --provenance=false -t "$image:$GITHUB_SHA" "${@:2}" .
+            docker push -q "$image:$GITHUB_SHA" >/dev/null
+            digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" \
+              --format='value(image_summary.digest)' 2>/dev/null)
+            echo "$1=$image@$digest" >> "$GITHUB_OUTPUT"
+          }
+          build app -f deploy/managed/Dockerfile
+          for role in parts gateway consumer; do build $role -f deploy/managed/Reader.Dockerfile --target $role; done
+      - id: deploy
+        env:
+          PROJECT: ${{ secrets.PROJECT }}
+          APP_URL: ${{ secrets.APP_URL }}
+          IMAGES: >-
+            ${{ steps.build.outputs.app }} ${{ steps.build.outputs.parts }}
+            ${{ steps.build.outputs.gateway }} ${{ steps.build.outputs.consumer }}
+        run: deploy/managed/deploy.sh $IMAGES
+  tell:
+    needs: deploy
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WHY: ${{ needs.deploy.outputs.why || 'It stopped before it said why, so its log says.' }}
+        run: >-
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Finland did not take ${GITHUB_SHA::7}"
+          --body "@$OWNER The deploy of $GITHUB_SHA to Finland failed. $WHY $RUN"
 """}
 
 

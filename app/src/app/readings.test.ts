@@ -3,13 +3,14 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import type { Listed } from '../projects'
 import { PHASE, uploadPhase } from './reading'
-import { send, useReadings } from './readings'
+import { refreshProjects, send, useReadings } from './readings'
+import { useMe } from './me'
 import type { Drop } from './upload'
 
 const real = globalThis.fetch
 const realXhr = globalThis.XMLHttpRequest
 const wait = globalThis.setTimeout
-afterEach(() => { globalThis.fetch = real; globalThis.XMLHttpRequest = realXhr; globalThis.setTimeout = wait; setSystemTime(); useReadings.setState({ list: [], sending: {} }) })
+afterEach(() => { globalThis.fetch = real; globalThis.XMLHttpRequest = realXhr; globalThis.setTimeout = wait; setSystemTime(); useReadings.setState({ list: [], sending: {} }); useMe.setState({ me: null }) })
 
 const drop: Drop = { name: 'Brf Lönnen', files: [{ path: 'Beskrivning.pdf', file: new File(['%PDF'], 'Beskrivning.pdf') }] }
 const own = { name: drop.name, drop, failed: null, sent: 0 }
@@ -108,4 +109,19 @@ test('an upload whose reading could not start says so, and is sent again under t
   expect(PHASE[uploadPhase(failed)]).toMatchObject({ title: 'Läsningen kunde inte starta', note: 'Det beror inte på filerna, och inget är sparat. Försök igen om en stund.', act: 'upload' })
   await send('brf-lonnen', (s) => opened.push(s))
   expect({ sent, opened, reading: useReadings.getState().list.map((r) => r.id) }).toEqual({ sent: ['brf-lonnen', 'brf-lonnen'], opened: [], reading: ['brf-lonnen'] })
+})
+
+test('a person in two or more firms sees each project\'s firm by name, and a person in one firm sees none', async () => {
+  const p = (id: string, firm: string) => ({ id, firm, name: id, role: 'editor', removable: false, run_id: 'r1', addedAt: '2026-12-21T10:00:00', posts: 1, hours: 1, changes: 0 }) as Listed
+  const list = [p('brf-lonnen', 'f1'), p('kv-asken', 'f2')]
+  useMe.setState({ me: { email: 'a@b.se', firms: [{ id: 'f1', name: 'Norrel AB', role: 'member' }, { id: 'f2', name: 'Söderel AB', role: 'member' }] } })
+  api([], [list])
+  await refreshProjects()
+  expect(useReadings.getState().bolag).toEqual({ 'brf-lonnen': 'Norrel AB', 'kv-asken': 'Söderel AB' })
+  expect(useReadings.getState().names).toEqual({ 'brf-lonnen': 'brf-lonnen', 'kv-asken': 'kv-asken' })
+
+  useMe.setState({ me: { email: 'a@b.se', firms: [{ id: 'f1', name: 'Norrel AB', role: 'member' }] } })
+  api([], [list])
+  await refreshProjects()
+  expect(useReadings.getState().bolag).toEqual({})
 })

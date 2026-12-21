@@ -2,7 +2,9 @@
 // person logs in, a wrong password and an email with no account are refused, they sign a row of the invented tender and
 // see their own email on it, log out, and are refused the project's page and its files. A person without a password
 // asks Google for its email from the log-in screen, sets one on Google's page and logs in with it. A person the owner
-// blocks is out within a minute, and while Google does not answer the log-in screen says so and never "wrong password".
+// blocks is out within a minute, and while Google does not answer the log-in screen never says "wrong password". A page
+// shows only the still mark until the server says who is logged in, and one line that tries again when it cannot; a
+// page the server refuses a logged-in person sends them to the list, which says so.
 // Two invented people use one browser in turn, and neither sends or sees what the other left in it. Every route of the
 // server's own table answers 401 to a browser without a session but the ones a log-in needs, and the built app the
 // server gives anyone holds no project. The browser keeps pages for Back, as a person's browser does: the full
@@ -15,12 +17,13 @@ import { addAccount, google, routes } from './account'
 import { API, DIST } from './env'
 
 test.use({ storageState: { cookies: [], origins: [] }, channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] } })
+// The list refreshes on its own, so a played answer may still be fetching when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
 
 const P = '/p/brf-lonnen'
 const SHOTS = fileURLToPath(new URL('./out/screens/', import.meta.url))
 const SAMPLE: Record<string, string> = { '<firm>': crypto.randomUUID(), '<slug>': 'brf-lonnen', '<run_id>': '20260101-120000', '<*path>': 'manifest.json' }
 const WRONG = 'Fel e-post eller lösenord.'
-const NO_ANSWER = 'Googles inloggning svarar inte just nu'
 const RECHECK = 60_000 // api/identity.py RECHECK: Google confirms a session at most a minute before a request
 
 async function logIn(page: Page, email: string, password: string) {
@@ -44,6 +47,21 @@ async function signOff(page: Page, k: string) {
   await page.getByTestId(`krav-detail-${k}`).getByRole('button', { name: 'Stämmer', exact: true }).click()
 }
 
+/** The private server's answer to who is logged in carries the tab's session and the person's id; this server's
+ * does not, so it is played. Its list gives the person the owner's role. A project `refused` is left out of the list
+ * and its page refused, as the private server does a project the person has no assignment for. log-in() plays the next
+ * log-in. */
+async function playPrivate(page: Page, email: string, refused?: string) {
+  const id = crypto.randomUUID()
+  let session = crypto.randomUUID()
+  const me = () => ({ email, id, session, firms: [] })
+  await page.route('**/api/me', (r) => r.fulfill({ json: me() }))
+  await page.route('**/api/projects', async (r) => r.fulfill({ json: (await (await r.fetch()).json())
+    .filter((p: { id: string }) => p.id !== refused).map((p: object) => ({ ...p, role: 'owner' })) }))
+  if (refused) await page.route(`**/api/projects/${refused}`, (r) => r.fulfill({ status: 403, body: '' }))
+  return { id, logIn: () => page.route('**/api/login', (r) => { session = crypto.randomUUID(); return r.fulfill({ json: me() }) }) }
+}
+
 const stored = (page: Page, key: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null')?.state, key)
 const signoffs = async (page: Page, slug = 'brf-lonnen') => (await (await page.request.get(`/api/changes?slug=${slug}`)).text())
   .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === 'signoff').map((c) => [c.key, c.who])
@@ -65,18 +83,21 @@ test('every route answers 401 without a session but log-in, the email that sets 
   }
 })
 
-test('the log-in screen and its step that asks for Google\'s email, at desktop and phone width', async ({ page }) => {
+test('the log-in screen, at desktop and phone width', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/logga-in')
-  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Logga in' })).toBeVisible()
   await page.waitForTimeout(3_600) // the mark's intro, 3.4 s in public/brand/estim-icon.svg
-  for (const [heading, shot] of [['Logga in', 'logga-in'], ['Välj lösenord', 'valj-losenord']]) {
-    if (heading !== 'Logga in') await page.getByTestId('forgot').click()
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible()
-    await page.screenshot({ path: `${SHOTS}${shot}-desktop.png` })
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.screenshot({ path: `${SHOTS}${shot}-phone.png` })
+  await page.screenshot({ path: `${SHOTS}logga-in-desktop.png` })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: `${SHOTS}logga-in-phone.png` })
+})
+
+test('the log-in screen greets by the hour', async ({ page }) => {
+  for (const [hour, greeting] of [[8, 'God morgon'], [12, 'God eftermiddag'], [18, 'God kväll']] as const) {
+    await page.clock.setFixedTime(new Date(2026, 11, 21, hour))
+    await page.goto('/logga-in')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(greeting)
   }
 })
 
@@ -88,9 +109,9 @@ test('a person the owner added logs in, signs a row under their own email, logs 
   await page.goto(`${P}/krav`)
   await expect(page).toHaveURL(`/logga-in?till=${encodeURIComponent(`${P}/krav`)}`)
   await logIn(page, email, `${password}x`)
-  await expect(page.getByTestId('sign-error')).toHaveText(WRONG)
+  await expect(page.getByTestId('sign-note')).toHaveText(WRONG)
   await logIn(page, 'ingen@example.com', password)
-  await expect(page.getByTestId('sign-error')).toHaveText(WRONG)
+  await expect(page.getByTestId('sign-note')).toHaveText(WRONG)
   await logIn(page, email, password)
   await expect(page).toHaveURL(`${P}/krav`)
   await expect(page.getByTestId('me')).toHaveText(email)
@@ -121,21 +142,21 @@ test('a person without a password asks Google for its email on the log-in screen
   const email = 'forsta@example.com'
   await addAccount(email)                                 // the owner's own password, which no one is told
   const before = (await google()).sent.length
+  const asked: string[] = []
+  page.on('request', (r) => { if (r.url().endsWith('/api/reset')) asked.push(r.postDataJSON().email) })
   await page.goto('/logga-in')
-  await page.getByTestId('forgot').click()
-  await expect(page.getByRole('heading', { name: 'Välj lösenord' })).toBeVisible()
-  await expect(page.getByText('minst 8 tecken')).toBeVisible()
+  await page.getByRole('button', { name: 'Välj lösenord' }).click()   // no email: the browser asks for one, nothing is sent
   for (const asked of ['ingen@example.com', email]) {     // an email with no account is answered alike
     await page.getByLabel('E-post', { exact: true }).fill(asked)
-    await page.getByRole('button', { name: 'Skicka mejlet' }).click()
-    await expect(page.getByTestId('reset-sent')).toContainText(`Om ${asked} har ett konto har Google skickat mejlet dit.`)
+    await page.getByRole('button', { name: 'Välj lösenord' }).click()
+    await expect(page.getByTestId('sign-note')).toHaveText(`Mejlet är skickat till ${asked}.`)
+    await expect(page.getByRole('button', { name: 'Skicka igen' })).toBeVisible()
   }
   expect((await google()).sent.slice(before)).toEqual([{ email, locale: 'sv' }])
+  expect(asked).toEqual(['ingen@example.com', email])
 
   const chosen = crypto.randomUUID()
   await google({ follow: { email, password: chosen } })   // the person follows the link and sets a password there
-  await page.getByTestId('to-log-in').click()
-  await expect(page.getByLabel('E-post', { exact: true })).toHaveValue(email)
   await page.getByLabel('Lösenord', { exact: true }).fill(chosen)
   await page.getByRole('button', { name: 'Logga in' }).click()
   await expect(page.getByTestId('me')).toHaveText(email)
@@ -154,10 +175,10 @@ test('a person the owner blocks in Google\'s console is out within a minute, and
   }).toPass({ timeout: RECHECK + 15_000, intervals: [5_000] })
   expect(Date.now() - blocked).toBeLessThan(RECHECK + 10_000)
   await logIn(page, person.email, person.password)
-  await expect(page.getByTestId('sign-error')).toHaveText('Kontot är spärrat. Fråga den som gav dig kontot.')
+  await expect(page.getByTestId('sign-note')).toHaveText('Kontot saknar åtkomst.')
 })
 
-test('when Google does not answer, the log-in screen says so and never that the password is wrong', async ({ page }) => {
+test('when Google does not answer, the log-in screen asks to try again and never says that the password is wrong', async ({ page }) => {
   const email = 'avbrott@example.com'
   const password = await addAccount(email)
   await page.goto('/logga-in')
@@ -165,17 +186,43 @@ test('when Google does not answer, the log-in screen says so and never that the 
   try {
     for (const tried of [password, `${password}x`]) {
       await logIn(page, email, tried)
-      await expect(page.getByTestId('sign-error')).toContainText(NO_ANSWER)
+      await expect(page.getByTestId('sign-note')).toHaveText('Det gick inte att logga in. Försök igen.')
     }
-    await page.getByTestId('forgot').click()
-    await page.getByRole('button', { name: 'Skicka mejlet' }).click()
-    await expect(page.getByTestId('sign-error')).toContainText(`${NO_ANSWER}, så inget mejl skickades.`)
-    await page.getByTestId('to-log-in').click()
+    await page.getByRole('button', { name: 'Välj lösenord' }).click()
+    await expect(page.getByTestId('sign-note')).toHaveText('Det gick inte att skicka mejlet. Försök igen.')
   } finally {
     await google({ outage: false })
   }
   await logIn(page, email, password)
   await expect(page.getByTestId('me')).toHaveText(email)
+})
+
+test('an invitation link that cannot be used says so once tried, and leaves a way in with the person\'s own account', async ({ page }) => {
+  const email = 'lank@example.com'                        // this server takes no invitation: every code is refused
+  const password = await addAccount(email)
+  await page.goto('/logga-in#invitation=anvand')
+  await expect(page).toHaveURL('/logga-in')
+  await expect(page.getByTestId('sign-note')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Fortsätt utan inbjudan' })).toHaveCount(0)
+  await logIn(page, email, password)
+  await expect(page.getByTestId('sign-note')).toHaveText('Inbjudan gick inte att använda.')
+  await page.getByRole('button', { name: 'Fortsätt utan inbjudan' }).click()
+  await expect(page.getByTestId('sign-note')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Fortsätt utan inbjudan' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Logga in' }).click()
+  await expect(page.getByTestId('me')).toHaveText(email)
+})
+
+test('too many tries are told to wait 15 minutes, at log-in and for the email, and the line goes when the person types', async ({ page }) => {
+  await page.route('**/api/login', (r) => r.fulfill({ status: 429, body: '' }))
+  await page.route('**/api/reset', (r) => r.fulfill({ status: 429, body: '' }))
+  await page.goto('/logga-in')
+  await logIn(page, 'manga@example.com', 'fel')
+  await expect(page.getByTestId('sign-note')).toHaveText('För många försök. Vänta 15 minuter.')
+  await page.getByLabel('E-post', { exact: true }).fill('manga2@example.com')
+  await expect(page.getByTestId('sign-note')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Välj lösenord' }).click()
+  await expect(page.getByTestId('sign-note')).toHaveText('För många försök. Vänta 15 minuter.')
 })
 
 test('one browser, two people: a change that waits is sent only by who made it, and log-out leaves no project behind', async ({ page }) => {
@@ -187,7 +234,7 @@ test('one browser, two people: a change that waits is sent only by who made it, 
   await signOff(page, 'K4')
   await expect(page.getByTestId('save-status')).toContainText('Inte sparat')
   await page.getByTestId('log-out').click()
-  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Logga in' })).toBeVisible()
   expect(await stored(page, 'estim:live')).toEqual(expect.objectContaining({ added: [], proj: {} }))
   const waiting = (await stored(page, 'estim:sync')).outbox
   expect(waiting.map((x: { by: string; change: { key: string } }) => [x.change.key, x.by])).toEqual([['K4', one.email]])
@@ -206,7 +253,7 @@ test('one browser, two people: a change that waits is sent only by who made it, 
   expect((await signoffs(page)).filter(([k]) => k === 'K4' || k === 'K5')).toEqual([['K5', two.email]])
   expect((await stored(page, 'estim:sync')).outbox).toEqual(waiting)
   await page.getByTestId('log-out').click()
-  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Logga in' })).toBeVisible()
 
   // the first person logs in again, and their change is sent as theirs
   await page.goto(`${P}/krav`)
@@ -236,27 +283,94 @@ test('two tabs, two people: a change made in the tab that still shows the first 
   await other.close()
 })
 
-test('without a session, a project\'s address draws nothing of the app before the log-in screen', async ({ page }) => {
-  // in the project's page, note anything drawn; the log-in screen is held back, so the page has time to draw
+test('without a session, a project\'s address draws only the still mark before the log-in screen', async ({ page }) => {
+  // in the project's page, note the mark and anything else drawn; the log-in screen is held back, so the page has time to draw
   await page.addInitScript(() => {
     if (location.pathname === '/logga-in') return
     new MutationObserver(() => {
       const root = document.getElementById('root')
-      if (root?.childNodes.length) sessionStorage.setItem('drawn', root.textContent || root.innerHTML.slice(0, 200))
+      if (root?.querySelector('img[src="/brand/estim-icon.svg?r=0#still"]')) sessionStorage.setItem('mark', 'drawn')
+      const drawn = root?.querySelectorAll('*:not(main, main > div, img[src="/brand/estim-icon.svg?r=0#still"])')
+      if (root?.textContent || drawn?.length) sessionStorage.setItem('drawn', root!.textContent || root!.innerHTML.slice(0, 200))
     }).observe(document, { childList: true, subtree: true })
   })
   await page.route((url) => url.pathname === '/logga-in', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue() })
   await page.goto(`${P}/krav`)
-  await expect(page.getByRole('heading', { name: 'Logga in' })).toBeVisible()
-  expect(await page.evaluate(() => sessionStorage.getItem('drawn'))).toBeNull()
+  await expect(page.getByRole('button', { name: 'Logga in' })).toBeVisible()
+  expect(await page.evaluate(() => [sessionStorage.getItem('mark'), sessionStorage.getItem('drawn')])).toEqual(['drawn', null])
 })
 
-test('when the server does not end the session, the person stays logged in and is told to try again', async ({ page }) => {
+test('when the server cannot say who is logged in, the page says so in one line that tries again', async ({ page }) => {
+  await newPerson(page, 'oppna@example.com')
+  await page.route('**/api/me', (r) => r.fulfill({ status: 503, body: '' }))
+  await page.goto(`${P}/krav`)
+  await expect(page.getByText('Sidan kunde inte öppnas.')).toBeVisible()
+  await page.unroute('**/api/me')
+  await page.getByRole('button', { name: 'Försök igen' }).click()
+  await expect(page.getByTestId('me')).toHaveText('oppna@example.com')
+  await expect(page).toHaveURL(`${P}/krav`)
+})
+
+test('a project the server refuses a logged-in person sends them to the list, which says so once', async ({ page }) => {
+  const person = await newPerson(page, 'nekad@example.com')
+  await playPrivate(page, person.email, 'brf-lonnen')
+  await page.goto(`${P}/oversikt`)
+  await expect(page).toHaveURL('/projekt')
+  await expect(page.getByTestId('toast')).toContainText('Du har inte åtkomst till projektet.')
+  await page.reload()
+  await expect(page.getByTestId('me')).toHaveText(person.email)
+  await expect(page.getByTestId('toast')).toHaveCount(0)
+})
+
+test('a session that ends with nothing waiting logs in again on the page it was on', async ({ page }) => {
+  const person = await newPerson(page, 'tillbaka@example.com')
+  await playPrivate(page, person.email)
+  await page.goto(`${P}/krav`)
+  await expect(page.getByTestId('me')).toHaveText(person.email)
+  await page.unroute('**/api/me')
+  await page.route('**/api/me', (r) => r.fulfill({ status: 401, body: '' }), { times: 1 })
+  await page.evaluate(() => dispatchEvent(new Event('focus')))     // the tab asks who is logged in when it gets focus
+  await expect(page).toHaveURL(`/logga-in?till=${encodeURIComponent(`${P}/krav`)}`)
+  await logIn(page, person.email, person.password)
+  await expect(page).toHaveURL(`${P}/krav`)
+})
+
+test('a change that waits in a tab when another tab logs out is counted at the log-in, and sent once the same person is back', async ({ page }) => {
+  const person = await newPerson(page, 'vantar@example.com')
+  const played = await playPrivate(page, person.email)
+  await page.route('**/api/projects/brf-lonnen/changes', (r) => r.abort())
+  await page.goto(`${P}/krav`)
+  await signOff(page, 'K1')    // earlier tests leave the other rows signed; this sign-off never reaches the server
+  await expect(page.getByTestId('save-status')).toContainText('Inte sparat')
+
+  const other = await page.context().newPage()
+  await other.goto('/logga-in')
+  await other.evaluate(() => new BroadcastChannel('estim:session').postMessage('changed'))   // as its log-out does
+  await expect(page.getByTestId('sign-note')).toHaveText('1 ändring är inte sparad.')
+  await expect(page).toHaveURL('/logga-in')
+
+  const sent: string[] = []
+  await page.unroute('**/api/projects/brf-lonnen/changes')
+  await page.route('**/api/projects/brf-lonnen/changes', (r) => { sent.push(r.request().postDataJSON().by); return r.fulfill({ status: 201, json: {} }) })
+  await played.logIn()
+  await logIn(page, person.email, person.password)
+  await expect(page).toHaveURL(`${P}/krav?sel=k%3AK1`)
+  await expect.poll(() => sent).toEqual([played.id])
+  await other.close()
+})
+
+test('when the server does not end the session, the person stays logged in and is told so until they close the message', async ({ page }) => {
   const person = await newPerson(page, 'kvar@example.com')
+  await page.clock.install()
   await page.goto(`${P}/krav`)
   await page.route('**/api/logout', (r) => r.fulfill({ status: 503, body: '' }))
   await page.getByTestId('log-out').click()
-  await expect(page.getByTestId('toast')).toContainText('Det gick inte att logga ut. Försök igen.')
+  await expect(page.getByTestId('toast')).toHaveText('Du är fortfarande inloggad.')
+  // the toast stays until its × closes it
+  await page.clock.fastForward('00:30')
+  await expect(page.getByTestId('toast')).toBeVisible()
+  await page.getByRole('button', { name: 'Stäng' }).click()
+  await expect(page.getByTestId('toast')).toHaveCount(0)
   await expect(page).toHaveURL(`${P}/krav`)
   await expect(page.getByTestId('me')).toHaveText(person.email)
   await page.unroute('**/api/logout')

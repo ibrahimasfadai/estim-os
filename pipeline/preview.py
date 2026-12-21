@@ -204,8 +204,9 @@ def _tally(run: Path, attempt: str, tally: dict) -> dict | None:
 
 
 def publish(run: Path, rows: list[dict], processed: int, total: int,
-            tallies: list[dict] | None = None, *, group: int | None = None) -> dict | None:
-    """Atomically replace preview.json. A late group cannot overwrite a newer count. No preview error stops a run."""
+            tallies: list[dict] | None = None, *, group: tuple[int, dict[str, int]] | None = None) -> dict | None:
+    """Atomically replace preview.json. A late group cannot overwrite a newer count. No preview error stops a run.
+    A managed group is its number and how many of its pages each file gave, by the file's name in files.json."""
     with _writing, suppress(OSError, ValueError, KeyError, TypeError, IndexError):
         path = run / "preview.json"
         # run.py rewrites the lock under exclusive flock before each run start, including a retry of the same id.
@@ -230,7 +231,7 @@ def publish(run: Path, rows: list[dict], processed: int, total: int,
         snapshot = {"slug": run.parent.name, "run_id": run.name, "attempt": attempt, "version": uuid4().hex,
                     "processed": processed, "total": total, "rows": checked, "tallies": counts, "docs": docs}
         if group is not None:
-            snapshot["group"] = group
+            snapshot["group"], snapshot["read"] = group
         if cancelled.exists() or attempt != str((run / "lock").stat().st_mtime_ns):
             return
         save(path, json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")))

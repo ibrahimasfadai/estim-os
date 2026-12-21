@@ -20,11 +20,9 @@ export const LIVE = !!API
 /* ---------------------------------------------------------------- what exists */
 
 export type Screen = 'home' | 'list' | 'group' | 'upload' | 'project'
-/** With the backend the project list, the projects and Nytt projekt exist; there is no group and no start screen.
- * Without it there is nothing to read a tender with, so nothing is uploaded. */
-export const screenShown = (s: Screen, live = LIVE) => (s === 'upload' ? live : !live || s === 'list' || s === 'project')
-/** Where the brand leads and where a route that does not exist redirects. */
-export const homePath = (live = LIVE) => (live ? '/projekt' : '/')
+/** With the backend Start, the project list, the projects and Nytt projekt exist; there is no group. Without it there
+ * is nothing to read a tender with, so nothing is uploaded. */
+export const screenShown = (s: Screen, live = LIVE) => (s === 'upload' ? live : !live || s !== 'group')
 
 /** Project tabs a pipeline result has nothing true for: settings. */
 const NO_LIVE_TAB = ['installningar']
@@ -50,8 +48,13 @@ export const exportLabel = (live = LIVE) => (live ? 'Ladda ner' : 'Integration')
 export const tSource = (live = LIVE) => (live ? 'preliminär bedömning' : 'estims schablon')
 /** Nothing marks a pipeline result ready to send. */
 export const statusOf = (meta: Pick<Meta, 'status'>, live = LIVE) => (live ? 'Under kalkyl' : meta.status)
-/** The project list's word for a project with nothing open. A count of zero is not a finished calculation. */
-export const noOpenText = (live = LIVE) => (live ? 'Inga öppna punkter' : 'Klart')
+/** A project's next step in the list, and on Start after its name: what is left to complete before the tender
+ * (missing documents, conflicts and krav without a post), or, with nothing open, a word that is not a finished
+ * calculation with the backend. */
+export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE) {
+  const n = b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => kravOpen(k, live)).length
+  return { open: n > 0, text: n ? `${n} att komplettera` : live ? 'Inga öppna punkter' : 'Klart' }
+}
 
 /* ---------------------------------------------------------------- post facts */
 

@@ -11,7 +11,7 @@ import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
-import Invite from './Invite'
+import { useCanUpload } from './me'
 
 const SW = 1.6
 
@@ -27,6 +27,7 @@ export default function Header() {
   const loc = useLocation()
   const nav = useNavigate()
   const w = where(loc.pathname)
+  const canUpload = useCanUpload()
   const reading = useReadingOf(w.kind === 'project' ? w.id : undefined)
   // until the API's list is read, a slug may be a project still being read, which has no result to load
   const loaded = useReadings((s) => s.loaded)
@@ -45,7 +46,7 @@ export default function Header() {
   if (w.kind === 'project' && !pid && !reading) return null
   if (!screenShown(w.kind)) return null // a route that does not exist, on its way to one that does
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
+  const title = w.kind === 'list' ? 'Förfrågningar' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
   // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
@@ -56,12 +57,8 @@ export default function Header() {
   return (
     <header style={{ padding: '24px 28px 0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: w.kind === 'list' ? 'wrap' : undefined }}>
-        <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 6, minHeight: 40 }}>
-          {title ? (
-            <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
-          ) : (
-            <span aria-hidden style={{ display: 'block', width: 320, height: 26, borderRadius: 8, background: 'var(--chip)' }} />
-          )}
+        <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6, minHeight: 40 }}>
+          {title && <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>}
           {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
@@ -82,8 +79,7 @@ export default function Header() {
               <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
             </button>
           )}
-          {w.kind === 'list' && <Invite />}
-          {w.kind === 'list' && screenShown('upload') && (
+          {w.kind === 'list' && canUpload && (
             <button className="btnp" onClick={() => nav('/nytt')}>
               <Plus size={15} strokeWidth={2} />Nytt projekt
             </button>

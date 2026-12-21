@@ -14,9 +14,9 @@ test('on a sheet read from the picture, the line says that code could not count 
   await expect(page.getByTestId('drawn-1.1')).toHaveCount(0)
 })
 
-test('Underlag names the file whose drawing is a picture and what to ask the client for', async ({ page }) => {
+test('Underlag names the file whose drawing is a picture', async ({ page }) => {
   await page.goto(`${P}/underlag`)
   const file = page.locator('#ul-pictures').getByTestId('ul-picture-file')
-  await expect(file).toHaveText('E-20 Belysning.pdfPDF · 1 sida. 1 ritningssida har texten som bild. Be beställaren om den som PDF med text.')
+  await expect(file).toHaveText('E-20 Belysning.pdfPDF · 1 sida. 1 ritningssida har texten som bild')
   await expect(page.locator('#ul-unread')).toHaveCount(0)
 })

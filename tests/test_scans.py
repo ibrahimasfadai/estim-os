@@ -5,6 +5,8 @@ words and a quote from it is checked and boxed like any other. A quote that is n
 A page that draws its text as vector outlines and prints only a short title is read the same way, and its title stays
 as printed: it holds a §, which the Swedish model cannot write, and the reading of it is not added again.
 A page that prints its text keeps its printed lines and text even when it draws many paths, as a plan does.
+A label printed at a slant over a page read from its picture, as a staging plan prints one, leaves the picture's words
+beside it in the page's lines.
 An image file (PNG, JPEG, TIFF) is one such page: read by Tesseract, and sent to the model as the picture it is, its
 see-through parts laid on white. A file of several pictures gives its first, and the rest are listed as not read. A
 picture that PIL refuses, too large or broken, makes its file unread, and the rest of the tender is read.
@@ -15,6 +17,7 @@ import ctypes
 import hashlib
 import io
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -47,12 +50,14 @@ def drawn() -> tuple[Image.Image, list[list[float]]]:
     return page, boxes
 
 
-def printed(pdf, page, text: str, x: float, y: float) -> None:
-    """`text` printed on the page in Helvetica 14, its baseline at (x, y) points from the bottom left."""
-    obj = pdfium_c.FPDFPageObj_NewTextObj(pdf.raw, b"Helvetica", 14)
+def printed(pdf, page, text: str, x: float, y: float, size: float = 14, turn: float = 0) -> None:
+    """`text` printed on the page in Helvetica `size`, its baseline from (x, y) points from the bottom left, turned
+    `turn` degrees counterclockwise."""
+    obj = pdfium_c.FPDFPageObj_NewTextObj(pdf.raw, b"Helvetica", size)
     buf = ctypes.create_string_buffer((text + "\0").encode("utf-16-le"))
     pdfium_c.FPDFText_SetText(obj, ctypes.cast(buf, ctypes.POINTER(pdfium_c.FPDF_WCHAR)))
-    pdfium_c.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, y)
+    cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    pdfium_c.FPDFPageObj_Transform(obj, cos, sin, -sin, cos, x, y)
     pdfium_c.FPDFPage_InsertObject(page.raw, obj)
 
 
@@ -104,6 +109,23 @@ def plan(path: Path, legend: list[str], walls: int) -> None:
         pdfium_c.FPDFPage_InsertObject(page.raw, wall)
     for i, t in enumerate(legend):
         printed(pdf, page, t, 400, 220 - 20 * i)
+    page.gen_content()
+    pdf.save(str(path))
+
+
+def slanted(path: Path) -> None:
+    """A picture of a plan with the room name Verkstad, and "Omrade klart" printed at a slant beside it, so that the
+    box of the whole label would cover the name and the box of each word does not."""
+    img, font = Image.new("L", (W, H), 255), ImageFont.truetype(str(FONT), 36)
+    ink = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(ink).text((1000, 1300), "Verkstad", fill=255, font=font)
+    img.paste(0, mask=ink)
+    x0, _, _, y1 = ink.getbbox() or (0, 0, 0, 0)
+    raw = io.BytesIO()
+    img.save(raw, "PDF", resolution=200)
+    pdf = pdfium.PdfDocument(raw.getvalue())
+    page = pdf[0]
+    printed(pdf, page, "Omrade klart", x0 * PT - 80, (H - y1) * PT - 5, size=24, turn=30)
     page.gen_content()
     pdf.save(str(path))
 
@@ -160,6 +182,11 @@ def test_a_page_of_text_drawn_as_outlines_under_a_printed_title_is_read_from_its
     assert page["ocr"] is True and manifest["ocr"] == [1]
     assert _norm("".join(texts)) == _norm(page["text"]) == _norm(title + "".join(TEXT))
     assert [_norm(t) for t in texts[-len(TEXT):]] == [_norm(t) for t in TEXT]
+
+
+def test_a_label_printed_at_a_slant_over_a_picture_leaves_the_words_of_the_picture_beside_it(tmp_path):
+    page, lines, _ = read(tmp_path, slanted)
+    assert page["ocr"] and "Verkstad" in [ln[4] for ln in lines]
 
 
 def test_a_plan_that_prints_its_legend_keeps_its_printed_lines_and_is_not_read_from_its_picture(tmp_path):

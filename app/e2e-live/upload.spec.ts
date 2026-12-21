@@ -14,7 +14,7 @@ const now = (page: Page) => page.getByTestId('reading-now')
 /** A SIGTERM to the server's process alone, not the reading's, as a deploy stops the server */
 const stopServer = () => process.kill(Number(readFileSync(join(process.env.ESTIM_LIVE_STATE!, 'api.pid'), 'utf8')), 'SIGTERM')
 
-/** Choose files with a button of Nytt projekt, as the estimator does. */
+/** Choose files on Nytt projekt as the estimator does: the card opens the folder picker, "en zip" the files picker. */
 async function choose(page: Page, button: string, files: string | string[]) {
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: button }).click()
@@ -25,7 +25,7 @@ async function choose(page: Page, button: string, files: string | string[]) {
 async function drop(page: Page): Promise<string> {
   await page.goto('/nytt')
   const t0 = Date.now()
-  await choose(page, 'Välj mapp', TENDER)
+  await choose(page, 'Släpp förfrågningsunderlaget här', TENDER)
   await expect(page).toHaveURL(/\/p\/brf-lonnen-\d+\/oversikt$/, { timeout: 2_000 })
   await expect(page.getByTestId('reading')).toBeVisible({ timeout: 2_000 - (Date.now() - t0) })
   return /\/p\/([^/]+)\//.exec(page.url())![1]
@@ -51,9 +51,9 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await expect(record).toContainText('Listade 0 krav i underlaget')
   await expect(record).toContainText('Gick igenom 3 filer och läste in 2 sidor')
   const check = page.getByTestId('file-check')
-  await expect(check).toContainText('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
-  await expect(check.getByTestId('file-row').first()).toHaveText('Plan garage.dwgRitningen är i DWG, som inte läses. Be beställaren om den som PDF.')
-  await expect(check).toContainText('Samma fil som Beskrivning.pdf')
+  await expect(check).toContainText('3 filer, 2 sidor · 1 läses inte')
+  await expect(check.getByTestId('file-row').first()).toHaveText('Plan garage.dwgRitning · DWG läses inte')
+  await expect(check).toContainText('Kopia av Beskrivning.pdf')
   await expect(page.getByTestId('reading-cancel')).toHaveText('Avbryt läsningen')
   await noProgress(page)
 
@@ -62,10 +62,9 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
   await expect(page.getByTestId('reading-record')).toContainText('Listade 0 krav i underlaget')
 
-  // closed and come back: the list has it as being read and opens its wait screen
+  // closed and come back: the list has it as being read, with a mark for each fact not yet read, and opens its wait screen
   await page.goto('/projekt')
-  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Brf Lönnen')
-  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Läses')
+  await expect(page.getByTestId(`list-row-${slug}`)).toHaveText(/^Brf Lönnen\[ADRESS\]\[KUND\]Läses–\[DATUM\]/)
   await page.getByTestId(`list-row-${slug}`).click()
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
 
@@ -138,11 +137,25 @@ test('the wait screen says what each step found as the record grows, and how lon
 test('files chosen one by one make a new project, which is read to the result', async ({ page }) => {
   await standin({ hold: ['frame'] })
   await page.goto('/nytt')
-  await choose(page, 'Välj filer eller zip', [join(TENDER, 'Beskrivning.pdf'), join(TENDER, 'Plan garage.dwg')])
+  await choose(page, 'en zip', [join(TENDER, 'Beskrivning.pdf'), join(TENDER, 'Plan garage.dwg')])
   await expect(page).toHaveURL(/\/p\/nytt-projekt[^/]*\/oversikt$/, { timeout: 2_000 })
   await expect(page.getByTestId('file-check')).toContainText('2 filer, 2 sidor · 1 läses inte', { timeout: 20_000 })
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+})
+
+test('a tender dropped on Start opens as a new project, and Start then leads back to it', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  await page.goto('/')
+  await choose(page, 'Släpp förfrågningsunderlaget här', TENDER)
+  await expect(page).toHaveURL(/\/p\/brf-lonnen-\d+\/oversikt$/, { timeout: 2_000 })
+  const at = page.url()
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  await page.goBack()
+  await expect(page).toHaveURL(/:\d+\/$/)
+  await expect(page.getByTestId('continue')).toHaveText('Brf Lönnen · Läser →')
+  await page.getByTestId('continue').click()
+  await expect(page).toHaveURL(at)
 })
 
 test('a reading goes on while a deploy stops and starts the server, its screen says the same step throughout, and it ends on the result', async ({ page }) => {

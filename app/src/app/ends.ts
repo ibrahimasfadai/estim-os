@@ -1,14 +1,13 @@
-// The end of a reading, told to an estimator who is not looking at it. The tab's title says how an upload or a reading
-// stands while it runs, and how it ended until its project is open in the tab the estimator looks at. The browser
-// notifies of that end too, once the estimator allowed it at an upload. The shell asks how each reading it saw running
-// stands, so the end is learnt on any screen.
-import { useEffect, useRef } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+// The end of a reading, told to an estimator who is not looking at it. The tab's title says that a reading runs, and
+// how it ended until its project is open in the tab the estimator looks at. The shell asks how each reading it saw
+// running stands, so the end is learnt on any screen.
+import { useEffect } from 'react'
+import { useLocation } from 'react-router'
 import { create } from 'zustand'
 import type { Unfinished } from '../projects'
 import { useStore } from '../state/store'
 import { where } from './nav'
-import { PHASE, pending, phaseOf, runState, type Phase } from './reading'
+import { pending, phaseOf, runState, type Phase } from './reading'
 import { pollReading, refreshProjects, useReadings } from './readings'
 
 /** The wait screen asks each second; this asks for the readings no screen shows, lightly. */
@@ -40,10 +39,13 @@ export function settle(watched: Watched[], list: Unfinished[], added: string[], 
   return { watched: next, ended }
 }
 
-/** "Läses · Brf Lönnen": the latest end not seen, else the open project's upload or reading, else the first one. */
+/** "Inläst · Brf Lönnen" or "Stannade · Brf Lönnen" for the latest end not seen, else "Läser · {name}" for the open
+ * project's reading, else for the first one. */
 export function tabTitle(ended: Told[], running: Told[], open: string | null): string {
-  const shown = ended.at(-1) ?? running.find((r) => r.id === open) ?? running[0]
-  return shown ? `${PHASE[shown.phase].short} · ${shown.name}` : NORMAL
+  const end = ended.at(-1)
+  if (end) return `${end.phase === 'done' ? 'Inläst' : 'Stannade'} · ${end.name}`
+  const shown = running.find((r) => r.id === open) ?? running[0]
+  return shown ? `Läser · ${shown.name}` : NORMAL
 }
 
 /** The ends not seen yet, oldest first. */
@@ -60,23 +62,9 @@ const look = () => {
   if (ended.some((e) => seen(e.id))) useUnseen.setState({ ended: ended.filter((e) => !seen(e.id)) })
 }
 
-/** At an upload, which is a click: ask once whether the browser may tell of the end. Without leave the title tells it. */
-export function askToNotify() {
-  if (typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission()
-}
-
-function notify(e: Told, open: (id: string) => void) {
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-  try {
-    // one tag per project: each open tab tells the end, and the browser shows it once
-    const n = new Notification(e.name, { body: PHASE[e.phase].title, tag: `estim:${e.id}`, icon: '/brand/estim-icon.svg' })
-    n.onclick = () => { window.focus(); open(e.id); n.close() }
-  } catch { /* a browser that shows notifications only from a service worker: the title tells it */ }
-}
-
-/** Watch the readings until stopped: tell each end the estimator does not see, and ask every POLL how each reading
- * seen running stands. */
-function watch(open: (id: string) => void): () => void {
+/** Watch the readings until stopped: keep each end the estimator does not see for the title, and ask every POLL how
+ * each reading seen running stands. */
+function watch(): () => void {
   let watched: Watched[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let live = true
@@ -84,7 +72,6 @@ function watch(open: (id: string) => void): () => void {
     const now = settle(watched, useReadings.getState().list, useStore.getState().added, Date.now())
     watched = now.watched
     for (const e of now.ended.filter((x) => !seen(x.id))) {
-      notify(e, open)
       useUnseen.setState((s) => ({ ended: [...s.ended.filter((x) => x.id !== e.id), e] }))
     }
     if (watched.length && !timer) timer = setTimeout(poll, POLL)
@@ -115,10 +102,7 @@ function watch(open: (id: string) => void): () => void {
 
 /** The shell's part: watch the readings, and keep the tab's title. */
 export function useEnds() {
-  const navigate = useNavigate()
-  const go = useRef(navigate)
-  useEffect(() => { go.current = navigate }, [navigate])
-  useEffect(() => watch((id) => go.current(`/p/${id}/oversikt`)), [])
+  useEffect(() => watch(), [])
 
   const loc = useLocation()
   useEffect(() => look(), [loc.pathname])
@@ -130,16 +114,8 @@ export function useEnds() {
 
   const ended = useUnseen((s) => s.ended)
   const list = useReadings((s) => s.list)
-  const sending = useReadings((s) => s.sending)
   const w = where(loc.pathname)
-  const running: Told[] = [
-    ...Object.entries(sending).filter(([, s]) => s.failed === null).map(([id, s]) => ({ id, name: s.name, phase: 'uploading' as const })),
-    ...list.flatMap(({ id, name, reading }) => {
-      const phase = phaseOf(reading)
-      const openJob = reading.job && w.kind === 'project' && w.id === id
-      return !sending[id] && (openJob || pending(phase)) ? [{ id, name, phase }] : []
-    }),
-  ]
+  const running = list.flatMap(({ id, name, reading }) => { const phase = phaseOf(reading); return pending(phase) ? [{ id, name, phase }] : [] })
   const title = tabTitle(ended, running, w.kind === 'project' ? w.id : null)
   useEffect(() => { document.title = title }, [title])
 }

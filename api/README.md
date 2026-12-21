@@ -24,13 +24,14 @@ New private submissions use the job records below. Local folders and process IDs
 ### Invite a colleague
 
 The project owner still creates the account in Identity Platform and keeps the initial password private.
-The user can choose a password through **Första gången, eller glömt lösenordet?** on the login screen.
+The user can choose a password through **Välj lösenord** on the login screen.
 The account must be active and Google must report the email as verified before invitation and again at login.
 The app cannot create or verify an account.
 
-On **Aktiva projekt**, a firm admin chooses **Bjud in kollega**, selects the firm, enters the email and chooses
-**Skapa länk**. Copy the link before closing the dialog. Share it privately with the intended person.
-Only that account can use it, once within 24 hours. Creating a replacement invalidates the previous link for
+The app has no invite. A private tool outside this repository makes a colleague's account together with its firm
+membership before the first login (`deploy/managed/README.md`). A firm admin can still get a code from
+`POST /api/firms/<uuid>/members` (below) and share `/logga-in#invitation=<code>` privately with the intended person.
+Only that account can use it, once within 24 hours. Creating a replacement invalidates the previous code for
 that account and firm. Membership alone gives no access to a tender.
 
 The API checks the firm role before using the existing project account lookup and checks it again at issuance.
@@ -41,7 +42,7 @@ removes the link fragment on opening the login page. Reopen the original link af
 | --- | --- | --- |
 | Firm admin | `POST /api/firms/<uuid>/members` with `{email}` or `{uid}` | Returns the code once. An existing member gets 409. An unavailable or unverified account gets 422. |
 | Invitee | `POST /api/login` with `{email, password, invitation}` | A verified Google account matching the UID can redeem the code once within 24 hours. An existing member signs in without a code. |
-| Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles and a public session ID in `session`. |
+| Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles, `upload` per firm when the person may create tenders there, and a public session ID in `session`. |
 | Tender owner | `POST /api/projects/<uuid>/members` with `{uid, role}` | Assigns a current firm member as a `viewer` or `editor`. |
 | Tender owner | `DELETE /api/projects/<uuid>/members` with `{uid}` | Revokes a viewer or editor assignment. |
 | Firm admin | `DELETE /api/firms/<uuid>/members` with `{uid}` | Cancels pending admission and removes an ordinary member and their assignments in the firm. |
@@ -67,9 +68,11 @@ The migration owner maps each firm to one [bucket suffix](../deploy/managed/infr
 Removing creation rights cancels open transfers. Removing reading rights stops submitted work.
 Losing ownership or membership cancels both. Restoring a grant never restarts cancelled work.
 
-For 24 hours the creator can open a transfer from another desktop. Once all parts are stored,
-the creator can choose **Skicka för läsning** without selecting files again. Opening the transfer
-alone never submits it. If parts are missing, select the same files to send just the missing parts.
+For 24 hours the creator can open a transfer from another desktop. `GET /api/projects` lists it with
+`upload: "open"`, and the app opens it at `/nytt/<tender>`. Once all parts are stored, the creator can choose
+**Läs underlaget** without selecting files again. Opening the transfer alone never submits it. If parts are missing,
+select the same files to send just the missing parts. A submitted tender is listed under the folder's name until
+its reading completes, then under the name the reading found in the tender, which its export also carries.
 
 The browser sends the session cookie and `X-Estim-Session` on every request.
 Each file has a server-issued version UUID and an ordered list of SHA-256 digests, one per 4 MiB part.
@@ -77,14 +80,12 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 
 | Request | Result |
 | --- | --- |
-| `GET /api/uploads` | Lists permitted firms and the caller's transfers, run IDs and job states. |
 | `POST /api/firms/<firm>/uploads` | Takes `{request, name, files: [{path, size, digests}]}`. Reuse the request UUID and identical files to recover the new tender and owner assignment. |
 | `GET /api/projects/<tender>/upload` | Lists file versions and the number of accepted parts per file. |
 | `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. |
 | `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
-| `POST /api/projects/<tender>/upload/cancel` | Closes the transfer. Keeps the stored parts. |
 | `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
-| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes and completed provider steps. |
+| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes, completed provider steps, the file check, pages read by file, the named step and any failure. |
 | `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
 | `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
 
@@ -117,8 +118,10 @@ to the prompt and request settings. Each attachment position refers only to the 
 call. The worker checks the input or derived file against this attempt's inventory and binds its type,
 position and content to the request fingerprint. There is no shared file lookup.
 
-The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
-file check, checked sources, provisional counts and any failure step or section. An `unsupported` intake stop
+The project list gives the job ID as `run_id`. The reading status route gives the file check as `files`, the pages
+checked so far by file name as `read`, and any failure step or section. Once a reading's files are read, `step` names
+how far it has come: `facts`, `build` or `link`. The consumer reports it within a second of a pipeline step starting,
+and a new claim clears it. An `unsupported` intake stop
 identifies unread entries by their relative names and reason codes in `files`, including paths inside archives.
 The submitting owner can upload a corrected copy of the complete tender as a new project. An oversized
 single-page PDF is named in `failure.file`. A missing, changed or corrupt stored original gives
@@ -126,13 +129,10 @@ single-page PDF is named in `failure.file`. A missing, changed or corrupt stored
 for storage recovery. Only the submitting owner can see these details before sealing. After sealing, the
 current assignment controls access.
 
-A poll with the last version gets just the version in place of unchanged evidence.
-Each checkpoint commits cited page images and their references together. A replacement keeps all
-checked groups, reuses their original page images and
-invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
-Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
-IDs and a byte-for-byte rebuild precede publication. The reading screen shows original draft quantities on
-completion. The report, reader ledger and provider replies stay private.
+Each checkpoint commits cited page images and their references together. A replacement keeps all checked groups
+and reuses their original page images. While a reading runs and after it stops, no route serves its evidence or page
+images. A published result serves its cited pages through the review route. A successful end event, matching IDs
+and a byte-for-byte rebuild precede publication. The report, reader ledger and provider replies stay private.
 
 The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
@@ -154,7 +154,7 @@ every step and a remaining reading attempt.
 
 ### Review a completed reading
 
-Open **Granska kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
+Select **Öppna kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
 recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
 original quantity. The app and API require whole pieces for `st` in any letter case. Blank names or units,
 ambiguous purchases and missing scope block approval and Excel. Different names alone cannot distinguish
@@ -285,13 +285,13 @@ from the environment or `$ESTIM_DATA/.env`, and does not start without them:
    logs no one in here: 502.
 
 When Google says no for another reason, the reply is 502 and the server's log says what Google said; when it does not
-answer within 10 seconds, or answers with a server error, 503. The log-in screen says each in Swedish and never says the
-password is wrong for them.
+answer within 10 seconds, or answers with a server error, 503. For each the log-in screen asks the person to try again,
+and never says the password is wrong.
 
-`POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
-link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
-page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
-202 whatever Google says, also a no, such as that the email has no account, is blocked or has had too many of these
+`POST /api/reset`, from "Välj lösenord" on the log-in screen, asks Google to mail the person a link
+(`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's page,
+where the person sets a password; a person the owner has just added sets their first one the same way. It answers 202
+whatever Google says, also a no, such as that the email has no account, is blocked or has had too many of these
 emails, or that Google holds requests back; the server's log says what it said. Only when Google does not answer, 503.
 So it tells no one which emails have an account or which are blocked, and a person Google said no for learns it from
 no email arriving. It is held back as a log-in is, each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429
@@ -448,7 +448,7 @@ and can hold Google's whole answer, its project number among it; the app says wh
 
 ## Removal
 
-A person logged in removes a project from the list in the app, after typing its name; the owner does it with
+A person logged in removes a project from the list in the app, after one question; the owner does it with
 `serve.py project remove <slug>`, which also removes an upload that was never read. It deletes
 everything this server keeps of the project: `<projects>/<slug>` (the uploaded files), `<runs>/<slug>` (every run:
 page images, page text, the model's answers, events, logs), its rows in `changes` and its row in `pins`. Deleted rows

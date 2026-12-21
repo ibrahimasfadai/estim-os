@@ -28,8 +28,3 @@ export function fmtDate(iso: string, withYear = true): string {
   return `${d.getDate()} ${MON[d.getMonth()]}` + (withYear ? ` ${d.getFullYear()}` : '')
 }
 export const plural = (n: number, one: string, many: string) => `${fmtNum(n)} ${n === 1 ? one : many}`
-const DASHES = '‐‑‒–—―−'
-/** A name as a keyboard types it: any dash as -, and the spaces between words as one (NFKC makes a no-break space a space). */
-const typable = (s: string) => [...s.normalize('NFKC')].map((c) => (DASHES.includes(c) ? '-' : c)).join('').split(' ').filter(Boolean).join(' ')
-/** Whether what was typed is the name; case counts, so a careless guess does not pass. */
-export const sameName = (typed: string, name: string) => typable(name) !== '' && typable(typed) === typable(name)

@@ -132,8 +132,11 @@ class Tenders:
             raise NoAccess
 
     def member_of(self) -> list:
-        return [{"id": str(firm), "name": name, "role": role} for firm, name, role in self.db.execute(
-            "SELECT firm, name, role FROM memberships JOIN firms ON id = firm ORDER BY firm")]
+        return [{"id": str(firm), "name": name, "role": role, "upload": upload} for firm, name, role, upload in
+                self.db.execute("""
+            SELECT firm, name, role, firm IN (SELECT firm FROM firm_buckets)
+            FROM memberships JOIN firms ON id = firm ORDER BY firm
+        """)]
 
     def require(self, slug: str, method: str) -> bool:
         """Authorize and select the source of truth in one snapshot, even before a job becomes visible."""
@@ -181,9 +184,19 @@ class Tenders:
         out = [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": run,
                 "addedAt": at.isoformat(), "reading": {"job": state, "reason": reason, "running": running, "end": None}}
                for slug, firm, name, role, run, at, state, reason, running in self.db.execute("""
-            SELECT t.id::text, t.firm::text, t.name, a.role, j.id::text, j.submitted, j.state, j.reason, j.running
+            SELECT t.id::text, t.firm::text, coalesce(nullif(btrim(r.bundle->'meta'->>'name'), ''), t.name),
+                   a.role, j.id::text, j.submitted, j.state, j.reason, j.running
             FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
-            JOIN job_status j ON j.tender = t.id WHERE t.managed
+            JOIN job_status j ON j.tender = t.id
+            LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id WHERE t.managed
+        """)]
+        out += [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": None,
+                 "addedAt": at.isoformat(), "upload": "open"}
+                for slug, firm, name, role, at in self.db.execute("""
+            SELECT t.id::text, t.firm::text, t.name, a.role, u.expires - interval '24 hours'
+            FROM uploads u JOIN tenders t ON t.id = u.tender
+            JOIN assignments a ON a.firm = u.firm AND a.tender = u.tender AND a.person = u.person
+            WHERE u.person = actor() AND u.state = 'open' AND u.expires > now()
         """)]
         rows = self.db.execute("""
             SELECT t.id::text, t.firm::text, t.name, t.run_id, a.role,

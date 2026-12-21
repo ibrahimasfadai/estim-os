@@ -40,7 +40,7 @@ export function currentPreview(slug: string, run: string, s: RunStatus & { attem
   return checkedPreview(slug, run, s, previous)
 }
 
-export function checkedPreview(slug: string, run: string, s: { attempt?: string; preview?: Preview | string }, previous?: Preview): Preview | undefined {
+function checkedPreview(slug: string, run: string, s: { attempt?: string; preview?: Preview | string }, previous?: Preview): Preview | undefined {
   const p = typeof s.preview === 'string' ? (previous?.version === s.preview ? previous : undefined) : s.preview
   if (p?.slug !== slug || p.run_id !== run || (s.attempt && p.attempt !== s.attempt)) return
   if (p === previous || valid(p)) return p

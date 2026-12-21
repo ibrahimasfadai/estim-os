@@ -7,7 +7,7 @@ import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
-import { useReadingOf, useReadings } from '../app/readings'
+import { doneRun, useReadingOf, useReadings } from '../app/readings'
 import ManagedReading, { type Entry } from '../screens/ManagedReading'
 import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
@@ -19,8 +19,8 @@ import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
 import Kallpanel from './Kallpanel/Kallpanel'
-import { SHOW, tabShown } from '../lib/truth'
-import { DELIVERED_TABS } from '../app/nav'
+import { SHOW } from '../lib/truth'
+import { tabOpen } from '../app/nav'
 
 export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
 export type TabKey = keyof typeof TABS
@@ -30,17 +30,16 @@ export default function ProjectShell() {
   const loaded = useReadings((s) => s.loaded)
   const reading = useReadingOf(id)
   const job = useReadings(s => s.list.find(r => r.id === id && r.reading.job))
-  const delivered = useReadings(s => id ? s.delivered[id] : undefined)
+  const done = useReadings(s => id ? doneRun(s, id) : undefined)
   const setPeek = useShellUi((s) => s.setPanelPeek)
   // an empty panel opened from the header belongs to Moment and Mängdunderlag only
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
-  const done = delivered?.run_id ?? (job?.reading.job === 'completed' ? job.run_id : undefined)
   if (job && !done) return <ManagedReading key={job.run_id} entry={job} />
   if (done) {
     return <Summary key={`${id}:${done}`} entry={job ?? { id, run_id: done, reading: { job: 'completed', running: false, reason: null, end: null } }} tab={tab}>
-      {delivered && <Tab id={id} tab={tab} />}
+      <Tab id={id} tab={tab} />
     </Summary>
   }
   if (reading) return <Reading key={id} slug={id} />
@@ -55,7 +54,7 @@ function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefin
   const [closed, close] = useState(false)
   useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])
   if (first !== null && !closed && (tab ?? '') === first) return <ManagedReading entry={entry} onOpen={() => close(true)} />
-  return <>{children ?? <Skeleton />}</>
+  return children
 }
 
 function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
@@ -63,8 +62,8 @@ function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
   const setSearch = useShellUi((s) => s.setSearch)
   const exportOpen = useShellUi((s) => s.exportOpen)
   const setExport = useShellUi((s) => s.setExport)
-  const delivered = useReadings((s) => !!s.delivered[id])
-  if (!tab || !(tab in TABS) || !tabShown(tab) || (delivered && !DELIVERED_TABS.includes(tab as TabKey))) return <Navigate to={`/p/${id}/oversikt`} replace />
+  const delivered = useReadings((s) => !!doneRun(s, id))
+  if (!tab || !(tab in TABS) || !tabOpen(tab as TabKey, delivered)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>

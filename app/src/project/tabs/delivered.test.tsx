@@ -78,6 +78,12 @@ describe('a finished private reading', () => {
     expect(html).toContain('Påverkar hela anbudet')
     expect(html).toContain('Påverkar 21 h')
     expect(html).not.toContain('Markera som skickad')
+
+    // 1.4 has no quantity, so it is outside the total and its hours are unknown
+    const unknown = { ...b, flags: b.flags.map((f) => (f.id === 'F1' ? { ...f, posts: ['1.4'] } : f)) }
+    const figures = answer(unknown, { '1.1': 9, '1.2': 12, '1.4': 3 }, 21)
+    expect(questions(unknown, reviewCalc(unknown, figures), true)[0].h).toEqual(null)
+    expect(show(Fragor, unknown, figures)).not.toContain('Påverkar 0 h')
   })
 
   test('Inställningar shows the hours the server calculated, and no price list or rate to save', () => {

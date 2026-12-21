@@ -373,6 +373,8 @@ jobs:
           "$pg_bin/initdb" --version
           "$pg_bin/pg_ctl" --version
           PATH="$pg_bin:$PATH" .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider tests
+      - name: Upgrade rehearsal of each migration file the pull request adds or changes
+        run: PATH="$(pg_config --bindir):$PATH" .venv/bin/python -I deploy/managed/upgrade_check.py HEAD^1
       - run: bun run typecheck
         working-directory: app
       - run: bun run lint

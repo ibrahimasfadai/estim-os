@@ -1,9 +1,10 @@
 -- Adds the reading's named step and each file's pages read to the Finland development database, as schema.sql and
 -- services.sql define them since #226. The consumer reports the step with step_job, claim_job clears it for a new
 -- attempt, checkpoint_job keeps each checked group's pages by file, and the app reads the step through job_status.
--- authorized_jobs keeps its columns: no function reads the step through it. Take a backup first and run the
--- transaction as estim_owner before the consumer that calls step_job starts. A second run stops at ADD COLUMN and
--- changes nothing.
+-- ADD COLUMN puts step last in jobs, where schema.sql has it. authorized_jobs names its columns, without step, as the
+-- view stored on Finland already does, so it stays as it is. locked_attempt fills a row of it by those names, not
+-- by j.*, which would put step where expires belongs. Take a backup first and run the transaction as
+-- estim_owner before the consumer that calls step_job starts. A second run stops at ADD COLUMN and changes nothing.
 BEGIN;
 SET LOCAL search_path = estim, pg_catalog;
 ALTER TABLE jobs ADD COLUMN step text CHECK (step IN ('facts','build','link'));
@@ -32,6 +33,27 @@ CREATE OR REPLACE VIEW job_status WITH (security_invoker = true) AS
         j.step
     FROM jobs j JOIN uploads u USING (firm, tender);
 GRANT SELECT (step) ON jobs TO estim_app;
+CREATE OR REPLACE FUNCTION locked_attempt(claimant name, company uuid, run uuid, ticket uuid)
+RETURNS authorized_jobs LANGUAGE plpgsql SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item authorized_jobs; target uuid;
+BEGIN
+    -- Wait for any withdrawal without holding the job. Read the ticket again
+    -- after locking the upload, since cancellation can finish while we wait.
+    SELECT tender INTO target FROM job_rights JOIN jobs USING (firm, tender, person)
+        WHERE login = claimant AND firm = company AND id = run AND attempt = ticket
+        AND worker = claimant;
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    PERFORM FROM uploads WHERE tender = target FOR UPDATE;
+    SELECT j.firm, j.tender, j.id, j.submitted, j.sealed, j.requeued, j.progress, j.first_source, j.finished, j.refusal,
+           j.person, j.suffix, j.inputs, j.verified, j.verified_bytes, j.steps, j.dispatching, j.state, j.reason,
+           j.attempt, j.worker, j.lease_until, j.verified_files, j.files, j.preview, j.failure, j.draft,
+           j.checked_groups, j.recovered, j.trace_id, u.expires, u.state
+        INTO item FROM jobs j JOIN uploads u USING (firm, tender)
+        WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = claimant
+        FOR UPDATE OF j;
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    RETURN item;
+END $$;
 CREATE OR REPLACE FUNCTION claim_job(can_read boolean)
 RETURNS TABLE (company uuid, run uuid, ticket uuid, target uuid, phase text, bucket text, files jsonb, hashes jsonb)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$

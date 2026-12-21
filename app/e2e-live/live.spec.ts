@@ -249,10 +249,12 @@ test('Översikt counts the pages read and the drawing that was not read, and Und
   await expect(page.getByTestId('ov-total-unread')).toHaveText('utan 1 ritning som inte kunde läsas')
   await read.getByRole('button', { name: '1 fil inte läst (DWG)' }).click()
   await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
-  const file = page.locator('#ul-unread').getByTestId('ul-unread-file')
-  await expect(file).toHaveCount(1)
+  const file = page.locator('#ul-unread')
+  await expect(file).toHaveAttribute('data-testid', 'ul-unread-file')
+  await expect(page.getByTestId('ul-unread-file')).toHaveCount(1)
   await expect(file).toContainText('Plan garage.dwg')
   await expect(file).toContainText('Ritning · DWG läses inte')
+  await expect(file).toContainText('Kunde inte läsas')
 })
 
 test('a result built before the file check counts its unread file once, with the reading\'s file check beside it', async ({ page }) => {
@@ -275,7 +277,8 @@ test('a result built before the file check counts its unread file once, with the
     await page.goto('/p/brf-lonnen-fore/oversikt')
     await expect(page.getByRole('region', { name: 'Underlaget' }).getByRole('button', { name: '1 fil inte läst (DWG)' })).toBeVisible()
     await page.goto('/p/brf-lonnen-fore/underlag')
-    await expect(page.locator('#ul-unread')).toContainText('1 fil')
+    await expect(page.locator('#ul-unread')).toContainText('DWG')
+    await expect(page.locator('#ul-unread')).toContainText('Kunde inte läsas')
     await expect(page.getByTestId('ul-unread-row')).toHaveCount(1)
     await expect(page.getByTestId('ul-unread-file')).toHaveCount(0)
   } finally {
@@ -283,32 +286,31 @@ test('a result built before the file check counts its unread file once, with the
   }
 })
 
-test('Underlag lists the unread files, then every page with what it gave', async ({ page }) => {
+test('Underlag lists each document with what its pages gave, then the file that was not read, then what is missing', async ({ page }) => {
   await page.goto(`${P}/underlag`)
-  const order = page.locator('[data-testid="ul-unread-file"], [data-testid^="ul-doc-"], [data-testid^="ul-page-"]')
+  const order = page.locator('[data-testid^="ul-doc-"], [data-testid^="ul-unread-"], [data-testid^="flag-"]')
   await expect(order.first()).toBeVisible()
-  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-unread-file', 'ul-doc-D1', 'ul-page-D1-1', 'ul-page-D1-2'])
+  expect(await order.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-doc-D1', 'ul-unread-file', 'flag-F1'])
+  const d1 = page.getByTestId('ul-doc-D1')
+  await expect(d1).toContainText('PDF')
+  await expect(d1).toContainText('2 sidor')
+  await expect(d1).toContainText('6 poster')
+  // the page without text gave nothing, and the row counts it
+  await expect(d1).toContainText('1 sida rör inte el')
   await expect(page.getByTestId('ul-unread-file')).toContainText('Plan garage.dwg')
-  const p1 = page.getByTestId('ul-page-D1-1')
-  await expect(p1).toContainText('Sex laddplatser i garaget.')
-  await expect(p1).toContainText('13 av 14')
-  await expect(p1).toContainText('20 citat')
-  await expect(p1).toContainText('poster 7 · krav 4 · noteringar 4 · övrigt 5')
-  await expect(page.getByTestId('ul-page-D1-2')).toContainText('Ingen text på sidan')
-  await expect(page.getByTestId('ul-page-D1-2')).toContainText('Inga citat')
+  await expect(page.getByTestId('ul-unread-file')).toContainText('Kunde inte läsas')
+  await expect(page.getByTestId('flag-F1')).toContainText('Ritning E-01 saknas')
 
-  // the requirements no post takes are listed on the page of their quote, and nothing else is
-  await expect(p1).toContainText('2 leveranskrav utan post')
-  expect(await p1.locator('[data-testid^="ul-open-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-open-K3', 'ul-open-K4'])
-  await expect(page.getByRole('complementary', { name: 'Underlaget' })).toContainText('Leveranskrav utan post2')
+  const aside = page.getByRole('complementary', { name: 'Sidan' })
+  await expect(aside).toContainText('2 filer · 2 sidor')
+  await expect(aside).toContainText('Gav poster1')
+  await expect(aside).toContainText('Inget för el1')
+  await expect(aside).toContainText('Handlingar som saknas1')
+  await expect(aside).not.toContainText('Leveranskrav utan post')
 
-  // the open requirement opens in the Källpanel with its quote marked
-  await p1.getByTestId('ul-open-K3').click()
-  const panel = page.getByTestId('kallpanel')
-  await expect(panel).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
-  await expect(panel).toContainText('Utan post')
-  await expect(panel).toContainText('Sida 1 av 2')
-  await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(1)
+  // the document opens in the Källpanel on its page that gave posts
+  await d1.click()
+  await expect(page.getByTestId('kallpanel')).toContainText('Sida 1 av 2')
 })
 
 test('a requirement set aside says why, and not that another contractor does it', async ({ page }) => {
@@ -627,33 +629,7 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await fresh.close()
 })
 
-// After the edit test, which expects the log to hold its one change.
-test('"Något saknas" saves a report, from the tab or from a page, and it is listed after a reload', async ({ page }) => {
-  await page.goto(`${P}/underlag`)
-  await page.getByTestId('missing-open').click()
-  await page.getByLabel('Vad saknas?').fill('Ritning över elcentralen saknas')
-  await page.getByRole('button', { name: 'Spara' }).click()
-  await page.getByTestId('ul-page-D1-1').hover()
-  await page.getByTestId('ul-report-D1-1').click()
-  await page.getByLabel('Vad saknas på Beskr. s. 1?').fill('Kabelvägar till laddplatserna')
-  await page.getByRole('button', { name: 'Spara' }).click()
-  await expect(page.getByTestId('save-status')).toHaveText('Sparat')
-
-  const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
-  expect(log.filter((c) => c.kind === 'missing').map((c) => c.value)).toEqual([
-    { text: 'Ritning över elcentralen saknas' }, { text: 'Kabelvägar till laddplatserna', d: 'D1', p: 1 }])
-
-  await page.reload()
-  const reports = page.getByTestId('missing-report')
-  await expect(reports).toHaveCount(2)
-  await expect(reports.nth(0)).toContainText('Ritning över elcentralen saknas')
-  await expect(reports.nth(0)).toContainText('Hela underlaget')
-  await expect(reports.nth(1)).toContainText('Kabelvägar till laddplatserna')
-  await expect(reports.nth(1)).toContainText('Beskr. s. 1')
-})
-
-
-// After the edit and "Något saknas" tests, which expect the log to hold only their changes.
+// After the edit test, which expects the log to hold only its change.
 test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, and both survive cleared browser storage', async ({ browser }) => {
   const first = await browser.newContext()
   const page = await first.newPage()
@@ -698,11 +674,6 @@ test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, 
   await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
   await again.getByTestId('krav-K3').click()
   await expect(again.getByTestId('signoff-K3')).toContainText('Skyltning av de sex platserna')
-
-  // a row marked wrong is listed with the estimator's other reports of what is missing
-  await again.goto(`${P}/underlag`)
-  await expect(again.getByTestId('missing-krav-K3')).toContainText('Skyltning av de sex platserna')
-  await expect(again.getByTestId('missing-krav-K3')).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
   await fresh.close()
 })
 

@@ -26,19 +26,29 @@ const stored = (page: Page, key: string) => page.evaluate((k) => JSON.parse(loca
 const changesOf = async (page: Page, slug: string) =>
   (await (await page.request.get(`/api/changes?slug=${slug}`)).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
 
+/** A change to post 1.1's time on Moment, sent when Enter is pressed. */
+async function changeTime(page: Page, t: string) {
+  await page.getByTestId('post-1.1').click()
+  await page.getByTestId('time-1.1').fill(t)
+  await page.getByTestId('time-1.1').press('Enter')
+}
+
 test('a project is removed after one question, its result, files and changes are gone, and a change sent late is dropped', async ({ page }) => {
+  // the stand-in answers every other step with nothing; one post gives Moment a time to change
+  await standin({ answer: {
+    frame: { sections: [{ k: '1', name: 'Kraft' }], outline: [{ nr: '1.1', sec: '1', name: 'Laddbox', krav: [] }] },
+    'posts-1': { posts: [{ nr: '1.1', sec: '1', name: 'Laddbox', q: 4, unit: 'st', t: 0.5, lvl: 'A', refs: [], basis: 'Erfarenhet' }] },
+  } })
   const slug = await drop(page)
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
-  await page.goto(`/p/${slug}/underlag`)
-  await page.getByTestId('missing-open').click()
-  await page.getByLabel('Vad saknas?').fill('Ritning över elcentralen saknas')
-  await page.getByRole('button', { name: 'Spara' }).click()
+  await page.goto(`/p/${slug}/moment`)
+  await changeTime(page, '2')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
-  expect((await changesOf(page, slug)).map((c) => c.value)).toEqual([{ text: 'Ritning över elcentralen saknas' }])
+  expect((await changesOf(page, slug)).map((c) => c.value)).toEqual([{ t: 2 }])
   expect((await page.request.get(`/b/${slug}/manifest.json`)).status()).toBe(200)
   const other = await page.context().newPage()
-  await other.goto(`/p/${slug}/underlag`)
-  await expect(other.getByTestId('missing-open')).toBeVisible()
+  await other.goto(`/p/${slug}/moment`)
+  await expect(other.getByTestId('post-1.1')).toBeVisible()
 
   await askToRemove(page, slug)
   const dialog = page.getByRole('alertdialog', { name: `Ta bort ${NAME}?` })
@@ -63,9 +73,7 @@ test('a project is removed after one question, its result, files and changes are
   }
   expect(await changesOf(page, slug)).toEqual([])
 
-  await other.getByTestId('missing-open').click()
-  await other.getByLabel('Vad saknas?').fill('Skickat efter borttagningen')
-  await other.getByRole('button', { name: 'Spara' }).click()
+  await changeTime(other, '3')
   await expect.poll(async () => (await stored(other, 'estim:sync')).outbox.length).toBe(0)
   await expect(other.getByTestId('save-status')).not.toContainText('Inte sparat')
   expect(await changesOf(page, slug)).toEqual([])

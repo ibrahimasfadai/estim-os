@@ -230,22 +230,13 @@ export const fieldFill = (f: Pick<AnbudField, 'kind'>, live = LIVE): FieldFill |
 export const optionOnly = (p: Pick<Product, 'posts'>, posts: Pick<Post, 'nr' | 'outside'>[]) =>
   p.posts.length > 0 && p.posts.every((nr) => posts.find((x) => x.nr === nr)?.outside === true)
 
-/* ---------------------------------------------------------------- the reading receipt */
+/* ---------------------------------------------------------------- a page read from its picture */
 
 /** A page the pipeline read from its picture (the manifest's `ocr`): a quote from it shows Tesseract's reading, not
  * the print, and the check compared the quote with that reading, so a character can be wrong. Said under such a
- * quote wherever it is shown with its source, and on the page's row in Underlag when the page has text. null for a page
- * that prints its text. */
+ * quote wherever it is shown with its source. null for a page that prints its text. */
 export const machineRead = (m: Pick<Manifest, 'docs'>, d: string, p: number): string | null =>
   m.docs[d]?.ocr?.includes(p) ? 'Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.' : null
-
-/**
- * Underlag lists page by page what each page gave only on a result where code counted every page: each carries its
- * line count or names the page it duplicates. A result made before shows the document table and claims nothing
- * about coverage.
- */
-export const hasCoverage = (b: Pick<ProjectBundle, 'docs'>) =>
-  b.docs.length > 0 && b.docs.every((d) => d.pages.every((p) => p.lines != null || p.duplicateOf != null))
 
 /* ---------------------------------------------------------------- headline numbers */
 

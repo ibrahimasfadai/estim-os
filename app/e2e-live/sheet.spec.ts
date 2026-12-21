@@ -34,8 +34,11 @@ for (const [nr, { q, cell }] of Object.entries(ROWS)) {
   })
 }
 
-test('Underlag counts the spreadsheet as read, with its page', async ({ page }) => {
+test('Underlag counts the spreadsheet as a list that was read, with its page', async ({ page }) => {
   await page.goto(`${P}/underlag`)
-  await expect(page.getByTestId('ul-page-D1-1')).toBeVisible()
+  const sheet = page.getByTestId('ul-doc-D1')
+  await expect(sheet).toContainText('Lista')
+  await expect(sheet).toContainText('1 sida')
+  await expect(sheet).toContainText('Allt medräknat')
   await expect(page.locator('#ul-unread')).toHaveCount(0)
 })

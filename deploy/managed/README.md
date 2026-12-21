@@ -1,9 +1,8 @@
 # Managed services for Estim
 
-**Keep the pilot on its existing release.** This revision requires PostgreSQL. The [legacy installer](../machine.sh)
-stops before changing the machine outside its simulator rehearsal. Do not use the legacy deploy or setup workflows
-for this revision. The [pull request check](../../.github/workflows/check.yml) builds and tests the managed app,
-parts broker, gateway and consumer. It has no deployment step.
+This revision requires PostgreSQL. The [pull request check](../../.github/workflows/check.yml) builds and tests the
+managed app, parts broker, gateway and consumer. It has no deployment step: a merge to main deploys
+([Deploys](reader.md#deploys)).
 
 Run `deploy/managed/check.sh` from the repository root with Docker and OpenSSL. It downloads pinned images
 and dependencies. The test loads the [schema](../../api/schema.sql) and [service grants](services.sql) into
@@ -48,10 +47,10 @@ Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run'
 | [Runner](../../pipeline/run.py) writes `run.json`, `events.jsonl`, `lock` and `log.txt`. The API locks the runs directory. | PostgreSQL stores attempts, leases, cancellation and ordered progress. Keep process IDs and locks on one worker. Protect raw logs as tender content. Send only redacted events to Cloud Logging. |
 | [Intake](../../pipeline/intake.py) writes `intake/*.json`, `intake.json`, `files.json` and `b/` including pages, thumbnails, lines and manifest. | Each attempt uses private scratch space. PostgreSQL retains the file inventory, checked previews and cited page images. |
 | [Reader](../../pipeline/read.py) writes `calls/`, incomplete answers, `calls-*/` and `cuts/`. [Gateway](../../ai_gateway/serve.py) stores model copies and counts. | PostgreSQL holds saved answers, receipts, cuts and retry decisions. The gateway uses a separate seven-day staging bucket and Firestore counters. |
-| [Result and rebuild](../../pipeline/run.py) write `bundle.json`, `report.json`, `b/{labels,overlaps,guides,files}.json` and `replaced-*/`. | PostgreSQL publishes the result and verified sources under the current lease. Corrections and approvals remain tied to the reviewed revision. |
+| [Result](../../pipeline/run.py) writes `bundle.json`, `report.json` and `b/{labels,overlaps,guides,files}.json`. | PostgreSQL publishes the result and verified sources under the current lease. Corrections and approvals remain tied to the reviewed revision. |
 | [Temporary files](../../pipeline/__init__.py), `unzipped/`, archive parts, guard directories and `tmp/`. | Private scratch disk per worker attempt. Recreate from the manifest and checkpoints. Never mount a bucket over the run folder. |
-| [Backup and restore](../../api/backup.py) write `state/server.lock`, `backups/estim-*.db`, parts and `state/*-replaced.db`. [The VM](../golive.sh) also takes disk snapshots. | Cloud SQL backups and point-in-time recovery. Copy protected objects and manifests to a separate backup bucket. Reconcile revocations and deletions before reopening an isolated restore. |
-| [Machine setup](../machine.sh) writes `.env`, release folders, build caches, symlinks, Caddy and systemd configuration, journals and `/run/estim-*`. | Secret Manager, pinned images in Artifact Registry, Cloud Run revisions, managed TLS and redacted logs. Drop deployment scratch files. |
+| [Backup and restore](../../api/backup.py) write `state/server.lock`, `backups/estim-*.db`, parts and `state/*-replaced.db`. The pilot's VM also took disk snapshots. | Cloud SQL backups and point-in-time recovery. Copy protected objects and manifests to a separate backup bucket. Reconcile revocations and deletions before reopening an isolated restore. |
+| The pilot's machine setup wrote `.env`, release folders, build caches, symlinks, Caddy and systemd configuration, journals and `/run/estim-*`. | Secret Manager, pinned images in Artifact Registry, Cloud Run revisions, managed TLS and redacted logs. Drop deployment scratch files. |
 | [Browser state](../../app/src/state/sync.ts) and [exports](../../app/src/export/) write local changes and downloaded files. | Keep the outbox scoped to the current identity and firm. PostgreSQL owns accepted changes. Downloads stay on the user's device. Record the approved revision and export event. |
 
 ## Development cost
@@ -97,7 +96,8 @@ HTTP there answers 308 to HTTPS. Its Certificate Manager certificate is proven b
 the `public_address` output lets it become `ACTIVE` while the A record still points elsewhere. The balancer
 passes the `Host` on, so until the switch Estim refuses the domain with 403. To switch, set `public_host` to
 the domain, which Terraform refuses until the certificate is active, and point the A record at the output's
-IP. The run.app address stops answering when `PUBLIC_ORIGIN` changes.
+IP. The run.app address stops answering when `PUBLIC_ORIGIN` changes. Move the secret `APP_URL` of the GitHub
+environment `development` with `public_host`, also when switching back: each deploy checks the app at that address.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
 Firms and their estimators are added with a private tool outside this repository. Before inviting
@@ -124,9 +124,12 @@ an external browser. Closing ingress leaves existing sessions intact.
    sign-in, and disabled user signup and deletion.
    On every subsequent plan, pass only the six [verified_development_login](infra/main.tf) fields from
    a fresh config read. Never pass the full response or import the login resource.
-   Configure the [password policy](../golive.sh#L197) separately in each Identity Platform project. The provider
-   does not expose that policy. Verify forced upgrades and at least eight characters at sign-in. Populate secret
-   versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
+   Configure the password policy separately in each Identity Platform project, with Admin v2
+   `projects.updateConfig` and `updateMask=passwordPolicyConfig`: `{"passwordPolicyConfig":
+   {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": true, "passwordPolicyVersions":
+   [{"customStrengthOptions": {"minPasswordLength": 8}}]}}`. The [app](../../api/identity.py) checks it before
+   each sign-in. The provider does not expose that policy. Verify forced upgrades and at least eight characters at
+   sign-in. Populate secret versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
 3. Use the [service roles and connection settings](reader.md#development-release) for a fresh database.
    Only private IP and connector access are enabled. Test failover, pool recovery and production denial of
    every development identity.

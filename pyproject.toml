@@ -40,7 +40,7 @@ do_not_mutate = ["pipeline/docx_render/*", "ai_gateway/fake.py"]    # vendored, 
 # pipeline/check.py on the way: with them each fault there that survives runs 500 s of tests, and pipeline/ alone is
 # 318 test-hours instead of 69.
 pytest_add_cli_args_test_selection = [
-  "tests", "--ignore=tests/test_as_agent.py", "--ignore=tests/test_deploy.py", "--ignore=tests/test_patterns.py",
+  "tests", "--ignore=tests/test_as_agent.py", "--ignore=tests/test_patterns.py",
   "--ignore=tests/test_readme.py", "--ignore=tests/test_workflows.py", "--ignore=tests/test_scorecard.py",
   "--ignore=tests/test_label.py", "--ignore=tests/test_agree.py", "--ignore=tests/test_ai_gateway_deploy.py",
   "--ignore=tests/test_boundary.py",  # scans imports in the source tree, never calls a mutated function

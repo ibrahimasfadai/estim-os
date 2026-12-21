@@ -150,7 +150,8 @@ function ProjectNav({ id }: { id: ProjectId }) {
   const loc = useLocation()
   const w = where(loc.pathname)
   const bundles = useBundles([id])
-  const tabs = projectTabs(bundles[id] ?? null)
+  const delivered = useReadings((s) => !!s.delivered[id])
+  const tabs = projectTabs(bundles[id] ?? null, delivered)
   const cur = w.kind === 'project' ? w.tab : ''
   return (
     <div role="navigation" aria-label="Projektets delar" style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: '4px 0 10px' }}>

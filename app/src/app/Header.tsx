@@ -35,6 +35,7 @@ export default function Header() {
   const b = useBundle(pid)
   const name = useReadings((s) => pid ? s.names[pid] : undefined)
   const canEdit = useCanEdit(pid)
+  const delivered = useReadings((s) => !!pid && !!s.delivered[pid])
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -63,7 +64,7 @@ export default function Header() {
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {SHOW.saveStatus && pid && canEdit && <SaveStatus />}
+          {SHOW.saveStatus && pid && canEdit && !delivered && <SaveStatus />}
           {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök
@@ -88,7 +89,7 @@ export default function Header() {
       </div>
       {pid && collapsed && w.kind === 'project' && (
         <div role="tablist" className="tabs" style={{ display: 'flex', gap: 2, marginTop: 20, overflowX: 'auto', paddingBottom: 2 }}>
-          {projectTabs(b).map((t) => {
+          {projectTabs(b, delivered).map((t) => {
             const on = w.tab === t.key
             return (
               <button key={t.key} role="tab" aria-selected={on} data-testid={`ptab-${t.key}`} className={on ? 'b' : 'b hovp'} onClick={() => nav(`/p/${pid}/${t.key}`)}

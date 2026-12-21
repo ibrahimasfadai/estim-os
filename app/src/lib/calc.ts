@@ -13,6 +13,7 @@
 import type { ProjectBundle, Post, RuntimeLvl } from '../types/bundle'
 import type { CalcResult, PostCalc, QtySource, Seg } from '../types/calc'
 import type { ProjState } from '../state/store'
+import type { Review } from '../types/review'
 
 export const segOf = (lvl: string): Seg => (lvl === 'B' ? 'B' : lvl === 'R' ? 'R' : lvl === 'I' || lvl === 'SC' ? 'I' : lvl === 'SM' ? 'S' : 'A')
 const zero = (): Record<Seg, number> => ({ B: 0, R: 0, A: 0, I: 0, S: 0 })
@@ -161,7 +162,27 @@ export function computeCalc(b: ProjectBundle, st: ProjState, symCounts: Record<s
   // non-% posts first, then % posts in bundle order (they may depend on earlier % posts)
   for (const p of b.posts) if (!p.pctOf) add(p, one(p))
   for (const p of b.posts) if (p.pctOf) add(p, one(p))
+  return summarize(b, posts, settings)
+}
 
+/** A private reading's figures as the server calculated them (api/review.py, calculate): each post's quantity, its
+ * hours and whether they count, and the total. A corrected quantity is the estimator's, as an override is. */
+export function reviewCalc(b: ProjectBundle, review: Review): CalcResult {
+  const posts: Record<string, PostCalc> = {}
+  for (const r of review.posts) {
+    const counted = r.included && (r.corrected || (r.lvl !== 'SP' && r.lvl !== 'SM')) && r.q != null
+    posts[r.nr] = {
+      nr: r.nr, q: r.q, t: r.t, h: counted ? r.h : 0, lvl: r.corrected ? (r.lvl === 'SM' ? 'SC' : 'I') : r.lvl,
+      inTotal: counted, overridden: r.corrected, hRaw: (r.q ?? 0) * r.t,
+      qSrc: r.pctOf ? 'pct' : r.corrected ? 'override' : r.q == null ? 'none' : 'q',
+      qOverridden: r.corrected, tOverridden: false, base: r.pctOf ? r.q ?? 0 : undefined,
+    }
+  }
+  return { ...summarize(b, posts, settingValues(b, { settings: {} })), total: review.hours }
+}
+
+/** Sections, level segments, weeks and the posts outside the total, from each post's figures. */
+function summarize(b: ProjectBundle, posts: Record<string, PostCalc>, settings: Record<string, number>): CalcResult {
   const sections = b.sections.map((s) => {
     const ps = b.posts.filter((p) => p.sec === s.k)
     const seg = zero(); let h = 0

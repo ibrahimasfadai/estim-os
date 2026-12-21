@@ -88,13 +88,18 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects: a project with a finished run, one whose reading has not finished, or a private
- * upload whose files are not all sent. `removable`: the app uploaded it, so the server removes it. */
+/** One entry of GET /api/projects: a project with a finished run, a private reading that is done, one whose reading
+ * has not finished, or a private upload whose files are not all sent. `removable`: the app uploaded it, so the server
+ * removes it. */
 interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
+/** A private reading that is done opens as a finished run does. The server calculates its figures (api/review.py), and
+ * its client, place and tender date are the result's. */
+export interface Delivered extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; managed: true; client: string; place: string; deadline: string }
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export interface Unsent extends Access { id: ProjectId; name: string; run_id: null; addedAt: string; removable: boolean; upload: 'open' }
-export type Listed = Finished | Unfinished | Unsent
+export type Listed = Finished | Delivered | Unfinished | Unsent
+export const isDelivered = (p: Listed): p is Delivered => 'managed' in p
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const isUnsent = (p: Listed): p is Unsent => 'upload' in p
 // A stalled connection must retire live progress just as a failed request does.

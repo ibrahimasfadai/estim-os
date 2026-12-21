@@ -1,4 +1,4 @@
-// Komplettera (prototype §17): what holds a private reading's download back, each item settled where it is listed. Only
+// Komplettera: what holds a private reading's download back, each item settled where it is listed. Only
 // a quantity the reading did not give holds it back (api/review.py); requirements without a post block nothing and get
 // one link to Leveranskrav.
 import { Navigate } from 'react-router'

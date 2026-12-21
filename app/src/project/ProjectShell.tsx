@@ -1,13 +1,14 @@
 // Owner: U1. Layout: tab content (main) + Källpanel with splitter. Tabs are fixed file paths.
-import { useEffect } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
+import type { ProjectId } from '../types/bundle'
 import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
 import { useReadingOf, useReadings } from '../app/readings'
-import ManagedReading from '../screens/ManagedReading'
+import ManagedReading, { type Entry } from '../screens/ManagedReading'
 import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
 import Moment from './tabs/Moment'
@@ -20,6 +21,7 @@ import Anbud from './tabs/Anbud'
 import Komplettera from './tabs/Komplettera'
 import Kallpanel from './Kallpanel/Kallpanel'
 import { SHOW, tabShown } from '../lib/truth'
+import { DELIVERED_TABS } from '../app/nav'
 
 export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar, komplettera: Komplettera } as const
 export type TabKey = keyof typeof TABS
@@ -29,18 +31,41 @@ export default function ProjectShell() {
   const loaded = useReadings((s) => s.loaded)
   const reading = useReadingOf(id)
   const job = useReadings(s => s.list.find(r => r.id === id && r.reading.job))
-  const searchOpen = useShellUi((s) => s.searchOpen)
-  const setSearch = useShellUi((s) => s.setSearch)
-  const exportOpen = useShellUi((s) => s.exportOpen)
-  const setExport = useShellUi((s) => s.setExport)
+  const delivered = useReadings(s => id ? s.delivered[id] : undefined)
   const setPeek = useShellUi((s) => s.setPanelPeek)
   // an empty panel opened from the header belongs to Moment and Mängdunderlag only
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
-  if (job) return <ManagedReading key={job.run_id} entry={job} />
+  const done = delivered?.run_id ?? (job?.reading.job === 'completed' ? job.run_id : undefined)
+  if (job && !done) return <ManagedReading key={job.run_id} entry={job} />
+  if (done) {
+    return <Summary key={`${id}:${done}`} entry={job ?? { id, run_id: done, reading: { job: 'completed', running: false, reason: null, end: null } }} tab={tab}>
+      {delivered && <Tab id={id} tab={tab} />}
+    </Summary>
+  }
   if (reading) return <Reading key={id} slug={id} />
-  if (!tab || !(tab in TABS) || !tabShown(tab)) return <Navigate to={`/p/${id}/oversikt`} replace />
+  return <Tab id={id} tab={tab} />
+}
+
+/** A private reading shows what it read once, as it ends or on the first open after (D52); every later open lands on
+ * Översikt. This browser remembers that it was shown. */
+function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefined; children: ReactNode }) {
+  const key = `estim.summary.${entry.id}.${entry.run_id}`
+  const [first] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
+  const [closed, close] = useState(false)
+  useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])
+  if (first !== null && !closed && (tab ?? '') === first) return <ManagedReading entry={entry} onOpen={() => close(true)} />
+  return <>{children ?? <Skeleton />}</>
+}
+
+function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
+  const searchOpen = useShellUi((s) => s.searchOpen)
+  const setSearch = useShellUi((s) => s.setSearch)
+  const exportOpen = useShellUi((s) => s.exportOpen)
+  const setExport = useShellUi((s) => s.setExport)
+  const delivered = useReadings((s) => !!s.delivered[id])
+  if (!tab || !(tab in TABS) || !tabShown(tab) || (delivered && !DELIVERED_TABS.includes(tab as TabKey))) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>

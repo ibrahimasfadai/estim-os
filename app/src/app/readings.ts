@@ -1,7 +1,7 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
 // Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
 import { create } from 'zustand'
-import { API, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished, type Unsent } from '../projects'
+import { API, isDelivered, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Delivered, type Unfinished, type Unsent } from '../projects'
 import { useMe } from './me'
 import { useStore } from '../state/store'
 import { phaseOf, runState, uploadPhase, type Phase, type RunState, type RunStatus } from './reading'
@@ -29,8 +29,10 @@ interface Readings {
   editable: Record<string, boolean>
   /** Each project's firm by name, for a person in two or more firms; empty for one. */
   bolag: Record<string, string>
+  /** The private readings that are done, by project. Each opens as a finished run, on the reading it names. */
+  delivered: Record<string, Delivered>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {}, delivered: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
@@ -97,6 +99,7 @@ export async function refreshProjects() {
     loaded: true, reconnecting: false, list, unsent: ps.filter(isUnsent),
     editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])), bolag,
+    delivered: Object.fromEntries(ps.filter(isDelivered).map((p) => [p.id, p])),
   })
   return ps
 }
@@ -130,13 +133,18 @@ export async function pollJob(id: string, run: string, live: () => boolean) {
   const s = await jobStatus(id, run)
   const { list } = useReadings.getState()
   const old = list.find(r => r.id === id && r.run_id === run)
-  if (!live() || !old?.reading.job) return
+  const done = useReadings.getState().delivered[id]?.run_id === run
+  if (!live() || !(old?.reading.job || done)) return
   if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
+  // A reading that is done is listed as a project. Its summary reads the status it ended with.
+  if (!old) return s
   const reading = { job: s.state, running: s.running, reason: s.reason, end: null }
   if (staleJob(old, reading, order)) return
   if (!sameJobState(old.reading, reading)) {
     const updated = { ...old, order: request, reading }
     useReadings.setState({ list: list.map(r => r === old ? updated : r) })
+    // The list gives a finished reading as a project, with its sub-menu
+    if (reading.job === 'completed') void refreshProjects().catch(() => {})
   }
   return s
 }

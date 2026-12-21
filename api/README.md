@@ -154,13 +154,21 @@ every step and a remaining reading attempt.
 
 ### Review a completed reading
 
-A saved quantity recalculates the post and percentage bases. A purchase follows a single linked post with matching
-unit and original quantity. The API requires whole pieces for `st` in any letter case. Only a post whose quantity the
-reading did not give holds approval and Excel back, until a quantity is saved for it. Requirements without a priced
-post and purchases the reading could not confirm block nothing; such a purchase has no quantity. Different names
-alone cannot distinguish two purchases that claim the same material, work item, quantity, unit and source. Separate
-checked occurrences or distinct verified E-numbers can. The Excel file holds the sheets Kalkyl and Inköp, and names
-each source as the screen does.
+Select **Öppna kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity recalculates
+the post and percentage bases. A purchase follows a single linked post with matching unit and original quantity.
+The API requires whole pieces for `st` in any letter case. Only a post whose quantity the reading did not give
+holds approval and Excel back, until a quantity is saved for it. Requirements without a priced post and purchases
+the reading could not confirm block nothing; such a purchase has no quantity. Different names alone cannot
+distinguish two purchases that claim the same material, work item, quantity, unit and source. Separate checked
+occurrences or distinct verified E-numbers can. The Excel file holds the sheets Kalkyl and Inköp, and names each
+source as the screen does.
+
+A finished reading opens in the project tabs as a finished run does, at the same paths and with the tab session:
+`GET /api/projects/<tender>` gives its stored bundle with `X-Run-Id`, and `GET /b/<tender>/manifest.json`,
+`files.json` and `pages/<doc>-<page>.webp` its manifest, file check and cited pages. Any other file is 404. The list
+gives it as a finished project, with `managed`, `client`, `place` and `deadline` from the result. The app reads the
+calculation again on focus, when the browser is back online and after a refused or lost correction. It keeps no
+unsaved quantity.
 
 All routes below extend `/api/projects/<tender>/runs/<run_id>/review` and require the current tab session.
 The API checks tender assignment on each request. Responses use `no-store`.

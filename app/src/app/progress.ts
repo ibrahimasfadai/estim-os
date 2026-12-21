@@ -87,6 +87,18 @@ export function card(s: Progress): Card {
   return { heading, percent, unpack, rows, steps, done, paused }
 }
 
+/** What a reading that is done read (D52): the files it could not read, and "{R} av {N} filer lästa", then the pages
+ * of the files it read when there are any. */
+export function summary(s: Progress): { unread: string[]; line: string } {
+  const files = s.files ?? []
+  const unread = files.filter(f => f.kind === 'unread')
+  const pages = files.filter(f => f.kind !== 'unread' && f.kind !== 'duplicate').reduce((n, f) => n + f.pages, 0)
+  return {
+    unread: unread.map(f => base(f.name)),
+    line: `${files.length - unread.length} av ${files.length} filer lästa` + (pages > 0 ? ` · ${pages} sidor` : ''),
+  }
+}
+
 /** A reading that waits for its bill to be settled stays on the progress card; it goes on by itself. */
 export const isPaused = (s: Pick<Progress, 'state' | 'reason'>) => s.state === 'stopped' && s.reason === 'reconciliation'
 

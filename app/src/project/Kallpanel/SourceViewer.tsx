@@ -94,7 +94,7 @@ function Title({ name, title, sub, active, onClick }: { name: string; title: str
 
 /** One page with the boxes of everything that points at it; the selection is focused. */
 function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, thumbs }: { doc: Doc; p: number; pages: number; refs: Ref[]; shown: Ref; pulse: boolean; header: React.ReactNode; zoom: number; baseMax: number; thumbs: boolean }) {
-  const { id, b, m, sel, select, openRef } = useProject()
+  const { id, b, m, sel, select, openRef, review } = useProject()
   const md = m.docs[doc.id]
   const lines = useLines(id, doc.id, !!md?.lines)
   const labels = useLabels(id)
@@ -137,7 +137,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, zoom, baseMax, th
   return (
     <PageView id={id} b={b} doc={doc} p={p} pages={pages} ar={md?.ar?.[p - 1] ?? 1.414} arOf={(n) => md?.ar?.[n - 1] ?? 1.414}
       boxes={boxes} focusKey={fk} pulse={pulse} header={header} quote={shown.d === doc.id && shown.p === p ? shown.q : undefined} note={machineRead(m, doc.id, p)} defaultZoom={zoom} baseMax={baseMax}
-      onPage={(n) => openRef({ d: doc.id, p: n })} thumbs={thumbs} />
+      onPage={(n) => openRef({ d: doc.id, p: n })} thumbs={thumbs && !review} />
   )
 }
 

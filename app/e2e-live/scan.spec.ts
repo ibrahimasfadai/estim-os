@@ -5,7 +5,6 @@
 import { test, expect } from '@playwright/test'
 
 const P = '/p/kv-graniten'
-const NOTE = 'Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.'
 const SCANNED = 'Skannad, svårläst · tolkad ur bilden'
 const QUOTES = {
   '1.1': { q: 'Ny undercentral UC2 monteras i teknikrummet', ink: [9.85, 20.82, 50.97, 1.45] },
@@ -45,9 +44,9 @@ test('post 1.3: a quote on a page that prints its text is not called scanned', a
   await expect(panel.getByTestId('source-note')).toHaveCount(0)
 })
 
-test('Underlag marks the scanned page as machine-read and not the printed one', async ({ page }) => {
+test('Underlag counts the scanned page as scanned and not the printed one', async ({ page }) => {
   await page.goto(`${P}/underlag`)
-  await expect(page.getByTestId('ul-page-D1-1').getByTestId('ul-page-note')).toHaveText(NOTE)
-  await expect(page.getByTestId('ul-page-D2-1')).toBeVisible()
-  await expect(page.getByTestId('ul-page-D2-1').getByTestId('ul-page-note')).toHaveCount(0)
+  await expect(page.getByTestId('ul-doc-D1')).toContainText('1 sida skannad, svårläst')
+  await expect(page.getByTestId('ul-doc-D2')).toContainText('Allt medräknat')
+  await expect(page.getByTestId('ul-doc-D2')).not.toContainText('skannad')
 })

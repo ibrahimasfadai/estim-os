@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, anbudLists, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
@@ -9,8 +9,10 @@ import { anbudField, refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
+import { KR_ST } from '../tabs/parts/kr-status'
 import { chipNames, distinctPlaces, quoted, refKey, refLabel, samePlace } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
+import { useMe } from '../../app/me'
 import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { LV, type GlyphKind } from '../../ui/level'
@@ -21,7 +23,7 @@ import { itemsOn } from '../../viewers/pageIndex'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
 import { Comment, Quantity } from './Quantity'
 
-export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: INFO_LABEL, ej: 'Annan entreprenad' }
+export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: KR_ST.info, ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
@@ -53,8 +55,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
         const kk = kravKey(k)
-        const reason = reviewReason(b.qualityReview, k)
-        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={reason ? 'half' : kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} text={reason ?? undefined} chips={chips(k.refs)}>
+        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
           <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
           <MaterialLinks b={b} item={k} select={select} />
           <PostLinks nrs={k.posts ?? []} />
@@ -129,6 +130,7 @@ type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { id, calc, b, select, openRef, review, edits } = useProject()
+  const colleague = byColleague(review, p.nr, useMe((s) => s.me?.email))
   const refs = p.refs, qtyRefs = p.qtyRefs ?? []
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
@@ -138,7 +140,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const formula = postFormula(p, pc)
   const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
   const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
-  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q)?.label ?? LV[lvl].label
+  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? LV[lvl].label
   // a changed quantity says what estim had (D61)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
   const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined) : p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
@@ -154,7 +156,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Kind glyph="ring-dark" label={`Post ${p.nr}`} />
-        <LevelChip lvl={lvl} q={pc?.q} title={calculationHint(lvl, b.qualityReview, p.nr)} />
+        <LevelChip lvl={lvl} q={pc?.q} colleague={colleague} />
       </div>
       <h2 style={h2}>{p.name}</h2>
       {p.note && <p style={note}>{p.note}</p>}

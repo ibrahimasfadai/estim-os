@@ -213,11 +213,6 @@ patterns = [
 ]
 
 [[format]]
-file = "app/src/project/tabs/parts/ov-read.tsx"
-reason = "Counts Excel files by their extension."
-patterns = ['/\.xlsx?$/i']
-
-[[format]]
 file = "app/src/project/tabs/parts/ov-shared.tsx"
 reason = "Parses a typed percent or hours value."
 patterns = ['/\s|%|h/g']

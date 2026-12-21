@@ -1,14 +1,15 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
-import { assumedPosts, assumedTitle, leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { assumedPosts, sectionUnknown, tSource } from '../../lib/truth'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { sessionMap } from '../../projects'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
-import type { Lvl, Post, ProjectId } from '../../types/bundle'
+import type { Post, ProjectId } from '../../types/bundle'
 import { fmtH, plural } from '../../lib/format'
 import { toggleReviewed } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
+import { LV } from '../../ui/level'
 import { PostRow, gridRow } from './parts/mo-row'
 import { ONLY_ASSUMED, fmtH1, revWhen } from './parts/ov-shared'
 import { MoRooms, roomTable } from './parts/mo-rooms'
@@ -16,14 +17,9 @@ import { MoRooms, roomTable } from './parts/mo-rooms'
 // open sections survive tab switches (not reloads)
 const openMem = sessionMap<ProjectId, Set<string>>()
 
-type G = Parameters<typeof StatusGlyph>[0]['kind']
-const LEGEND: [G, string, Lvl][] = [
-  ['check', 'Står i underlaget', 'B'],
-  ['check-light', 'Räknat ur ritning', 'R'],
-  ['half', 'Inte i underlaget', 'A'],
-]
-const LEG_SM: [G, string, Lvl] = ['x', 'Saknar mängd', 'SM']
-const LEG_SP: [G, string, Lvl] = ['ring', 'Förslag', 'SP']
+const LEGEND = (['B', 'R', 'A', 'SM'] as const).map((l) => LV[l])
+/** The row of the posts outside the total, after the moments. */
+const OUT = '–'
 
 function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>['calc'] }) {
   const c = { B: 0, RI: 0, A: 0, S: 0 }
@@ -42,10 +38,8 @@ export default function Moment() {
   const [params, setParams] = useSearchParams()
   const onlyAssumed = params.get(ONLY_ASSUMED[0]) === ONLY_ASSUMED[1]
   const assumed = useMemo(() => new Set(assumedPosts(b, calc)), [b, calc])
-  const showAssumed = (on: boolean) => setParams((ps) => { const n = new URLSearchParams(ps); if (on) n.set(...ONLY_ASSUMED); else n.delete(ONLY_ASSUMED[0]); return n })
+  const showAll = () => setParams((ps) => { const n = new URLSearchParams(ps); n.delete(ONLY_ASSUMED[0]); return n })
   const rumT = roomTable(b.tables)
-  const legend = [...LEGEND, LEG_SM, ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : [])].map(([g, l, lvl]) => [g, origin(lvl)?.label ?? l] as const)
-  const leftOut = leftOutNote(b, calc)
   const [view, setView] = useState<'sec' | 'room'>('sec')
   const byRoom = !!rumT && view === 'room'
   const selNr = sel?.startsWith('p:') ? sel.slice(2) : null
@@ -64,7 +58,7 @@ export default function Moment() {
   useEffect(() => { openMem.set(id, open) }, [id, open])
   // the selected post or section is always open
   useEffect(() => {
-    const k = selPost && !selPost.outside ? selPost.sec : selSec
+    const k = selPost ? (selPost.outside ? OUT : selPost.sec) : selSec
     if (k && !open.has(k)) setOpen((o) => new Set(o).add(k))
   }, [selPost, selSec])
 
@@ -95,21 +89,23 @@ export default function Moment() {
   const visible = sections.map((s) => ({ ...s, rows: s.ps.filter(match) })).filter((s) => !filtering || s.rows.length)
   const optVisible = options.filter(match)
   const optH = options.reduce((a, p) => a + (calc.posts[p.nr]?.hRaw ?? 0), 0)
+  const outOpen = filtering || open.has(OUT)
+  const toggleOut = () => setOpen((o) => { const n = new Set(o); if (n.has(OUT)) n.delete(OUT); else n.add(OUT); return n })
 
   return (
     <main ref={root} style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'flex-end', marginBottom: 14 }}>
+        {onlyAssumed && !byRoom && (
+          <span data-testid="mo-set" style={{ display: 'inline-flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 12px', marginRight: 'auto', fontSize: 14 }}>
+            <span className="num">{LV.A.label} · {plural(assumed.size, 'post', 'poster')}</span>
+            <button className="b" onClick={showAll} style={{ fontSize: 13.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Visa alla</button>
+          </span>
+        )}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, height: 38, padding: '0 14px', borderRadius: 999, background: 'var(--chip)', color: 'var(--ink-2)' }}>
             <Search size={15} strokeWidth={1.6} />
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök post" aria-label="Sök post" data-testid="mo-search" style={{ border: 0, outline: 0, fontSize: 14, width: 150, background: 'transparent', color: 'var(--ink)' }} />
           </label>
-          {!byRoom && (assumed.size > 0 || onlyAssumed) && (
-            <button className="btn" data-testid="mo-assumed" aria-pressed={onlyAssumed} onClick={() => showAssumed(!onlyAssumed)}
-              style={{ height: 38, background: onlyAssumed ? 'var(--ink)' : undefined, color: onlyAssumed ? '#fff' : undefined }}>
-              <StatusGlyph kind="half" />{assumedTitle()} <span className="num">{assumed.size}</span>
-            </button>
-          )}
           {rumT && (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 3, height: 38, boxSizing: 'border-box', borderRadius: 999, background: 'var(--chip)' }}>
               {([['sec', 'Per moment'], ['room', 'Per rum']] as const).map(([k, l]) => (
@@ -122,10 +118,10 @@ export default function Moment() {
         </div>
       </div>
 
-      <div className="card" style={{ display: 'grid', gridTemplateColumns: `repeat(${legend.length},minmax(0,1fr)) auto`, margin: '0 0 12px', padding: '2px 4px', alignItems: 'center' }}>
-        {legend.map(([g, l]) => (
-          <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '11px 14px', fontSize: 13.5, fontWeight: 500, whiteSpace: 'nowrap' }}>
-            <span style={{ display: 'inline-flex', width: 12, justifyContent: 'center' }}><StatusGlyph kind={g} /></span>{l}
+      <div className="card" style={{ display: 'grid', gridTemplateColumns: `repeat(${LEGEND.length},minmax(0,1fr)) auto`, margin: '0 0 12px', padding: '2px 4px', alignItems: 'center' }}>
+        {LEGEND.map((l) => (
+          <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '11px 14px', fontSize: 13.5, fontWeight: 500, whiteSpace: 'nowrap' }}>
+            <span style={{ display: 'inline-flex', width: 12, justifyContent: 'center' }}><StatusGlyph kind={l.glyph} /></span>{l.label}
           </div>
         ))}
         <div style={{ padding: '9px 14px', borderLeft: '1px solid var(--head)', fontSize: 12.5, lineHeight: 1.35 }}>
@@ -136,7 +132,7 @@ export default function Moment() {
 
       {byRoom && rumT && <MoRooms t={rumT} />}
 
-      {!byRoom && <>
+      {!byRoom && (
       <div className="card" style={{ overflow: 'hidden' }}>
         <div style={gridRow({ padding: '10px 16px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)', alignItems: 'center' })}>
           <span>Nr</span><span>Post och källa</span><span style={{ textAlign: 'right' }}>Mängd</span><span style={{ textAlign: 'right' }}>Timmar</span><span style={{ paddingLeft: 6 }}>Säkerhet</span>
@@ -145,27 +141,13 @@ export default function Moment() {
         {visible.map((s) => {
           const isOpen = filtering ? true : open.has(s.k)
           const sc = calc.sections.find((x) => x.k === s.k)
-          const revd = st.reviewed[s.k]
-          const on = selSec === s.k
+          const revd = edits === 'all' ? st.reviewed[s.k] : undefined
           return (
             <div key={s.k}>
-              <button className="b hov" data-testid={`sec-${s.k}`} aria-expanded={isOpen} onClick={() => toggleSec(s.k)}
-                style={{ ...gridRow({ padding: '12px 16px', alignItems: 'center', borderBottom: '1px solid var(--head)' }), background: on ? 'var(--soft)' : 'var(--sechead)', boxShadow: on ? 'inset 3px 0 0 var(--ink)' : undefined }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="2" aria-hidden style={{ transition: 'transform .15s', transform: `rotate(${isOpen ? 90 : 0}deg)`, flex: 'none' }}><path d="M9 6l6 6-6 6" /></svg>
-                  <span className="mono" style={{ fontSize: 13, fontWeight: 500 }}>{s.k}</span>
-                </span>
-                <span style={{ gridColumn: 'span 2', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <span className="ell" style={{ fontSize: 14, fontWeight: 500 }}>{s.name}</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', flex: 'none' }}>{filtering ? `${s.rows.length} av ` : ''}{plural(s.ps.length, 'post', 'poster')}</span>
-                    {revd && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 20, padding: '0 8px', borderRadius: 999, background: 'var(--ink)', color: '#fff', fontSize: 11.5, flex: 'none' }}><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>Granskat</span>}
-                    <MiniBar ps={s.ps} calc={calc} />
-                  </span>
-                </span>
-                <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{sectionUnknown(s.ps, calc) ? '–' : `${fmtH(sc?.h ?? 0)} h`}</span>
-                <span />
-              </button>
+              <SecHead k={s.k} name={s.name} testId={`sec-${s.k}`} open={isOpen} on={selSec === s.k} onClick={() => toggleSec(s.k)} ps={s.ps}
+                meta={`${filtering ? `${s.rows.length} av ` : ''}${plural(s.ps.length, 'post', 'poster')}`} hours={sectionUnknown(s.ps, calc) ? '–' : `${fmtH(sc?.h ?? 0)} h`}>
+                {revd && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 20, padding: '0 8px', borderRadius: 999, background: 'var(--ink)', color: '#fff', fontSize: 11.5, flex: 'none' }}><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>Granskat</span>}
+              </SecHead>
               {isOpen && (
                 <>
                   {s.rows.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
@@ -189,36 +171,43 @@ export default function Moment() {
           )
         })}
 
-        {visible.length === 0 && optVisible.length === 0 && <div style={{ padding: '32px 16px', fontSize: 14, color: 'var(--ink-2)' }}>Inga poster matchar filtret.</div>}
-
-        {!filtering && (
-          <div style={gridRow({ padding: '16px', alignItems: 'center' })} data-testid="mo-total">
-            <span />
-            <span style={{ gridColumn: 'span 2', minWidth: 0 }}>
-              <span style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>Totalt</span>
-              {leftOut && <span className="num" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{leftOut}</span>}
-            </span>
-            <span className="num" style={{ textAlign: 'right', fontSize: 15, fontWeight: 500 }}>{fmtH(calc.total)} h</span>
-            <span />
+        {optVisible.length > 0 && (
+          <div>
+            <SecHead k={OUT} name="Utanför totalen" testId="mo-options" open={outOpen} on={false} onClick={toggleOut} ps={options}
+              meta={`Räknas inte in i totalen · ${filtering ? `${optVisible.length} av ` : ''}${plural(options.length, 'post', 'poster')}`} hours={`${fmtH1(optH)} h`} />
+            {outOpen && optVisible.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
           </div>
         )}
-      </div>
 
-      {optVisible.length > 0 && (
-        <div className="card" style={{ overflow: 'hidden', marginTop: 16 }} data-testid="mo-options">
-          <div style={{ ...gridRow({ padding: '14px 16px', alignItems: 'center', borderBottom: '1px solid var(--head)' }), background: 'var(--sechead)' }}>
-            <span style={{ display: 'flex', justifyContent: 'center' }}><StatusGlyph kind="ring" /></span>
-            <span style={{ gridColumn: 'span 2', minWidth: 0 }}>
-              <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>Optioner, utanför totalen</span>
-            </span>
-            <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{fmtH1(optH)} h</span>
-            <span />
-          </div>
-          {optVisible.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
-        </div>
+        {visible.length === 0 && optVisible.length === 0 && <div style={{ padding: '32px 16px', fontSize: 14, color: 'var(--ink-2)' }}>Inga poster matchar filtret.</div>}
+      </div>
       )}
-      </>}
     </main>
   )
 }
 
+/** A moment's row in the table, or the row of the posts outside the total: number, name, count, bar and hours. */
+function SecHead({ k, name, meta, hours, open, on, ps, testId, onClick, children }: {
+  k: string; name: string; meta: string; hours: string; open: boolean; on: boolean; ps: Post[]; testId: string; onClick: () => void; children?: ReactNode
+}) {
+  const { calc } = useProject()
+  return (
+    <button className="b hov" data-testid={testId} aria-expanded={open} onClick={onClick}
+      style={{ ...gridRow({ padding: '12px 16px', alignItems: 'center', borderBottom: '1px solid var(--head)' }), background: on ? 'var(--soft)' : 'var(--sechead)', boxShadow: on ? 'inset 3px 0 0 var(--ink)' : undefined }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="2" aria-hidden style={{ transition: 'transform .15s', transform: `rotate(${open ? 90 : 0}deg)`, flex: 'none' }}><path d="M9 6l6 6-6 6" /></svg>
+        <span className="mono" style={{ fontSize: 13, fontWeight: 500 }}>{k}</span>
+      </span>
+      <span style={{ gridColumn: 'span 2', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <span className="ell" style={{ fontSize: 14, fontWeight: 500 }}>{name}</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', flex: 'none' }}>{meta}</span>
+          {children}
+          <MiniBar ps={ps} calc={calc} />
+        </span>
+      </span>
+      <span className="num" style={{ textAlign: 'right', fontSize: 14, fontWeight: 500 }}>{hours}</span>
+      <span />
+    </button>
+  )
+}

@@ -4,10 +4,9 @@ import type { Post } from '../../types/bundle'
 import { useProject } from '../context'
 import { takes } from '../review'
 import { useMe } from '../../app/me'
-import { API } from '../../projects'
 import { clearOverride, setNote, setOverride } from '../../state/store'
 import { fmtT } from '../../lib/format'
-import { UNKNOWN, unknownQty } from '../../lib/truth'
+import { unknownQty } from '../../lib/truth'
 import { fmtQ } from '../tabs/parts/ov-shared'
 import { NumInput } from '../tabs/parts/mo-input'
 
@@ -32,7 +31,7 @@ export function Quantity({ p }: { p: Post }) {
   const changed = c.overridden && mine
   if (!counted && !p.ingar && !changed) return null
   const missing = c.q == null || c.lvl === 'SM'
-  const figure = unknownQty(c) ? UNKNOWN : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
+  const figure = unknownQty(c) || c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
   return (
     <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, fontSize: 13 }}>
       {counted && (
@@ -110,7 +109,6 @@ function NoteForm({ p, text: was, onDone }: { p: Post; text: string; onDone: () 
     <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { setNote(id, p.nr, text.trim()); onDone() } }} style={{ minWidth: 0 }}>
       <textarea id={`note-text-${p.nr}`} className="in" autoFocus rows={2} value={text} onChange={(e) => setText(e.target.value)}
         style={{ display: 'block', width: '100%', height: 'auto', padding: '8px 12px', fontSize: 14, lineHeight: 1.45, resize: 'vertical' }} />
-      {API && <span style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: 'var(--ink-2)' }}>Alla som öppnar projektet ser kommentaren.</span>}
       <span style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <button className="btnp" type="submit" disabled={!text.trim()} style={{ height: 34, fontSize: 13.5 }}>Spara</button>
         <button className="btn" type="button" onClick={onDone} style={{ height: 34, fontSize: 13.5 }}>Avbryt</button>

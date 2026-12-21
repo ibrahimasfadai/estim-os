@@ -22,14 +22,13 @@ test('a scanned page with nothing on it is read as a page without text, its file
 
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('ov-notext')).toHaveText('· 2 sidor utan text')
+  // every page of both files was read from its picture, so Översikt counts all three with the scanned pages, as Underlag does
+  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toContainText('3skannade, behöver granskas')
 
+  // every page of both files was read from its picture, the blank ones too
   await page.goto(`/p/${slug}/underlag`)
-  await expect(page.locator('#ul-empty').getByTestId('ul-empty-file')).toHaveText('Baksida.pdfPDF · 1 sida. Ingen text hittades på 1 sida')
+  await expect(page.getByTestId('ul-doc-D1')).toContainText('1 sida skannad, svårläst')
+  await expect(page.getByTestId('ul-doc-D2')).toContainText('2 sidor skannade, svårlästa')
   await expect(page.locator('#ul-unread')).toHaveCount(0)
-  for (const at of ['D1-1', 'D2-2']) {
-    await expect(page.getByTestId(`ul-page-${at}`)).toContainText('Ingen text på sidan')
-    await expect(page.getByTestId(`ul-page-${at}`).getByTestId('ul-page-note')).toHaveText('Sidan är en bild, och maskinläsningen hittade ingen text på den.')
-  }
-  await expect(page.getByTestId('ul-page-D2-1').getByTestId('ul-page-note')).toHaveText('Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.')
+  await expect(page.getByRole('complementary', { name: 'Sidan' })).toContainText('Skannad, svårläst3')
 })

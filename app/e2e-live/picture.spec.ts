@@ -11,12 +11,13 @@ test('on a sheet read from the picture, the line says that code could not count 
   const panel = page.getByTestId('kallpanel')
   await expect(panel.getByTestId('drawing-sheet')).toHaveText(/^E-20\s*Koden kunde inte räkna, bladets text är en bild$/)
   await expect(panel.getByTestId('drawing-total')).toHaveText('Koden kunde inte räkna · läsningen 3')
-  await expect(page.getByTestId('drawn-1.1')).toHaveCount(0)
 })
 
-test('Underlag names the file whose drawing is a picture', async ({ page }) => {
+test('Underlag counts the sheet read from the picture as scanned, though a post quotes it', async ({ page }) => {
   await page.goto(`${P}/underlag`)
-  const file = page.locator('#ul-pictures').getByTestId('ul-picture-file')
-  await expect(file).toHaveText('E-20 Belysning.pdfPDF · 1 sida. 1 ritningssida har texten som bild')
+  const sheet = page.getByTestId('ul-doc-D1')
+  await expect(sheet).toContainText('1 post')
+  await expect(sheet).toContainText('1 sida skannad, svårläst')
+  await expect(page.getByRole('complementary', { name: 'Sidan' })).toContainText('Skannad, svårläst1')
   await expect(page.locator('#ul-unread')).toHaveCount(0)
 })

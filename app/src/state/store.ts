@@ -19,17 +19,14 @@ export interface ProjState {
   accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
-  missing?: Record<string, Missing>                        // report id -> what the estimator says is missing
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
   ex?: { xl?: boolean; csv?: boolean } // Integration: what this browser downloaded
   by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
 }
-/** Something the estimator says the result misses, and the document and page it was reported from. */
-export interface Missing { text: string; d?: string; p?: number }
 /** "Stämmer": the lines that take the row cover it. "Stämmer inte": they do not, and text says what is missing. */
 export type Signoff = { ok: true } | { ok: false; text: string }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, missing: {}, signoff: {}, notes: {} })
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, signoff: {}, notes: {} })
 
 interface Store {
   added: ProjectId[]                 // projects in the list, newest first
@@ -103,8 +100,6 @@ export const clearOverride = (id: ProjectId, nr: string) => P(id, (s) => { delet
 /** Set a setting; undefined restores the bundle default. */
 export const setSetting = (id: ProjectId, key: string, v: number | undefined) => P(id, (s) => { if (v == null || !Number.isFinite(v)) delete s.settings[key]; else s.settings[key] = v })
 export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s.reviewed[k]) delete s.reviewed[k]; else s.reviewed[k] = new Date().toISOString() })
-/** Keep a report of something missing under a new id. */
-export const reportMissing = (id: ProjectId, m: Missing) => P(id, (s) => { s.missing = { ...s.missing, [crypto.randomUUID()]: m } })
 /** Note the person logged in as who set field's key last, as the backend will. */
 function byMe(s: ProjState, field: 'signoff' | 'notes', key: string) {
   const me = useMe.getState().me

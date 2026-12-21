@@ -15,7 +15,6 @@ import type { ProjectBundle, Ref } from '../../types/bundle'
 import type { Cited, Review } from '../../types/review'
 import { ProjectContext, type ProjectCtx } from '../context'
 import { ContextCard } from './ContextCard'
-import { Receipt } from '../tabs/parts/ul-pages'
 import Underlag from '../tabs/Underlag'
 import { PostRow } from '../tabs/parts/mo-row'
 import { GuideMark } from '../tabs/parts/an-ui'
@@ -37,8 +36,6 @@ function draw(node: ReactNode, b: ProjectBundle, own: Partial<ProjectCtx> = {}) 
   }
   return renderToString(<MemoryRouter><ProjectContext.Provider value={ctx}>{node}</ProjectContext.Provider></MemoryRouter>)
 }
-/** The HTML of the element with this test id, up to the next one of its kind. */
-const part = (html: string, id: string) => html.slice(html.indexOf(`data-testid="${id}"`), html.indexOf('data-testid="ul-page-', html.indexOf(`data-testid="${id}"`) + 1))
 
 test('a post with no time offers a time estimate only where the time can be changed', () => {
   const p = ekorren.posts.find((x) => x.unit === 'st' && x.t > 0)!
@@ -60,16 +57,6 @@ test('on a private reading the arrows move between the cited pages, and on a kep
   expect(at(5, {})).toEqual([true, true])
   expect([stepPage(CITED, 33, 2, 1), stepPage(CITED, 33, 5, -1), stepPage(CITED, 33, 5, 1)]).toEqual([5, 2, null])
   expect([stepPage(null, 33, 5, 1), stepPage(null, 33, 1, -1)]).toEqual([6, null])
-})
-
-test('on a private reading a page row of Underlag opens only a cited page; the others show as text', () => {
-  const el = ekorren.docs.find((d) => d.id === 'el')!
-  const html = (own: Partial<ProjectCtx>) => draw(<Receipt b={ekorren} docs={[{ d: el, n: 0, h: 0, first: CITED[0] }]} at={null} setAt={() => {}} onOpen={() => {}} onKrav={() => {}} />, ekorren, own)
-  const priv = html({ review, edits: 'quantity' })
-  expect(part(priv, 'ul-page-el-2')).toContain('<button')
-  expect(part(priv, 'ul-page-el-3')).not.toContain('<button')
-  expect(part(priv, 'ul-page-el-3')).toContain('s. <!-- -->3')
-  expect(part(html({}), 'ul-page-el-3')).toContain('<button')
 })
 
 test('on a private reading a document opens at a cited page, and one with none does not open', () => {

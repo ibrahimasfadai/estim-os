@@ -12,7 +12,7 @@ test('a line that rests on a count from a guide drawing reads "ca", with the pag
   await page.goto(`${P}/moment`)
   const row = page.getByTestId('post-1.2')
   await expect(row).toContainText('ca 2 st')
-  await expect(row).toContainText('Mängd räknad')
+  await expect(row).toContainText('Räknat ur ritning')
   await expect(page.getByTestId('post-1.1').getByTestId('guide')).toHaveCount(0)
   await row.getByTestId('guide').click()
   const panel = page.getByTestId('kallpanel')

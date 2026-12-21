@@ -5,7 +5,7 @@ export const LV: Record<RuntimeLvl, { label: string; hint: string; glyph: GlyphK
   R:   { label: 'Räknat ur ritning', hint: 'Räknat ur lägenhetslista eller ritning', glyph: 'check-light', seg: 'var(--seg-R)', v: 'R' },
   A:   { label: 'Inte i underlaget', hint: 'Antagen av estim', glyph: 'half', seg: 'var(--seg-A)', v: 'A' },
   SM:  { label: 'Saknar mängd', hint: 'Kan inte räknas ur underlaget, fyll i', glyph: 'x', seg: 'var(--seg-S)', v: 'S' },
-  SC:  { label: 'Mängd satt av dig', hint: 'Du har satt mängden', glyph: 'ring-dark', seg: 'var(--seg-I)', v: 'I' },
+  SC:  { label: 'Satt av dig', hint: 'Ändrad av dig', glyph: 'ring-dark', seg: 'var(--seg-I)', v: 'I' },
   SP:  { label: 'Förslag',     hint: 'Granska innan du använder det', glyph: 'ring', seg: 'var(--seg-A)', v: 'A' },
   EXT: { label: 'Utanför timmar', hint: 'Ingår inte i timmarna', glyph: 'ring', seg: 'var(--seg-A)', v: 'A' },
   I:   { label: 'Satt av dig', hint: 'Ändrad av dig', glyph: 'ring-dark', seg: 'var(--seg-I)', v: 'I' },

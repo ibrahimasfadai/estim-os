@@ -10,6 +10,7 @@ import type {
   AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl, Table,
 } from '../types/bundle'
 import type { CalcResult, PostCalc } from '../types/calc'
+import type { Review } from '../types/review'
 import { LV, type GlyphKind } from '../ui/level'
 import type { FileCheck } from '../app/reading'
 import type { Signoff } from '../state/store'
@@ -71,12 +72,19 @@ export type Origin = Pick<(typeof LV)[RuntimeLvl], 'label' | 'hint' | 'glyph'>
 /**
  * Where a quantity comes from, with the backend, in the reference design's words for B, R, A and SM (ui/level.ts). q is the
  * effective quantity; leave it out where there is none (a table row). A quantity that is not known reads as SM.
- * undefined keeps the level's own label: I, SC, SP and EXT, and without the backend.
+ * colleague: someone else made the post's last correction (byColleague). undefined keeps the level's own label: SP and
+ * EXT, and every level without the backend.
  */
-export function origin(lvl: RuntimeLvl, q?: number | null, live = LIVE): Origin | undefined {
+export function origin(lvl: RuntimeLvl, q?: number | null, live = LIVE, colleague = false): Origin | undefined {
   if (!live || lvl === 'EXT') return undefined
+  if (lvl === 'I' || lvl === 'SC') return colleague ? { ...LV[lvl], label: 'Satt av en kollega', hint: 'Ändrad av en kollega' } : LV[lvl]
   if (q === null || lvl === 'SM') return LV.SM
   return lvl === 'B' || lvl === 'R' || lvl === 'A' ? LV[lvl] : undefined
+}
+/** On a private reading: the post's last correction was made by someone other than the person logged in. */
+export function byColleague(review: Pick<Review, 'history'> | null | undefined, nr: string, me: string | undefined): boolean {
+  const last = review?.history.findLast((e) => e.nr === nr)
+  return !!last && last.who !== me
 }
 /** A sum can come from several lines of prose. A disputed total can itself appear in the documents. */
 export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: string) {

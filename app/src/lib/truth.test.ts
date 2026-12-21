@@ -5,8 +5,9 @@ declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unkno
 import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Flag, Krav, Post, ProjectBundle } from '../types/bundle'
+import type { Decision } from '../types/review'
 import {
-  FIELD_FILL, anbudLists, assumedPosts, basisText, fieldFill, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin,
+  FIELD_FILL, anbudLists, assumedPosts, basisText, byColleague, fieldFill, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin,
   nextStep, screenShown, sectionUnknown, shown, signCount, signText, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -61,6 +62,18 @@ describe('post facts', () => {
     expect(basisText(post({ nr: '1', basis: 'S1' }), [])).toBe('S1')
     expect(basisText(post({ nr: '1' }), tables)).toBeNull()
   })
+  test('a quantity set by you reads Satt av dig, one a colleague corrected last reads Satt av en kollega', () => {
+    const fix = (nr: string, who: string, seq: number): Decision => ({ seq, number: 1, at: '', who, revision: 'r', nr, before: 1, quantity: 2 })
+    const review = { history: [fix('1.1', 'a@firma.se', 1), fix('1.2', 'a@firma.se', 2), fix('1.2', 'b@firma.se', 3), fix('1.3', 'b@firma.se', 4), fix('1.3', 'a@firma.se', 5)] }
+    const chip = (lvl: 'I' | 'SC', nr: string) => origin(lvl, 2, true, byColleague(review, nr, 'a@firma.se'))
+    for (const lvl of ['I', 'SC'] as const) {
+      expect([chip(lvl, '1.1')?.label, chip(lvl, '1.1')?.hint]).toEqual(['Satt av dig', 'Ändrad av dig'])
+      expect([chip(lvl, '1.2')?.label, chip(lvl, '1.2')?.hint]).toEqual(['Satt av en kollega', 'Ändrad av en kollega'])
+      expect(chip(lvl, '1.3')?.label).toBe('Satt av dig')
+    }
+    expect(byColleague(review, '1.4', 'a@firma.se')).toBe(false)
+    expect(byColleague(null, '1.2', 'a@firma.se')).toBe(false)
+  })
   test('quantity origin in the words of the prototype, Saknar mängd when SM or without a quantity', () => {
     expect(origin('B', 3, true)?.label).toBe('Står i underlaget')
     expect(origin('R', 3, true)?.label).toBe('Räknat ur ritning')
@@ -70,7 +83,7 @@ describe('post facts', () => {
     expect(origin('SM', 4, true)?.label).toBe('Saknar mängd')
     expect(origin('A', null, true)?.label).toBe('Saknar mängd')
     expect(origin('A', undefined, true)?.label).toBe('Inte i underlaget')
-    for (const l of ['I', 'SC', 'SP', 'EXT'] as const) expect(origin(l, 2, true)).toBeUndefined()
+    for (const l of ['SP', 'EXT'] as const) expect(origin(l, 2, true)).toBeUndefined()
     expect(origin('EXT', null, true)).toBeUndefined()
     expect(origin('A', 3, false)).toBeUndefined()
   })

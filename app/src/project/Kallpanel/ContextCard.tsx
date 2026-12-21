@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, byColleague, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
@@ -11,6 +11,7 @@ import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
 import { chipNames, distinct, quoted, refKey, refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
+import { useMe } from '../../app/me'
 import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import type { GlyphKind } from '../../ui/level'
@@ -129,6 +130,7 @@ type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { id, calc, b, select, openRef, doc, review } = useProject()
+  const colleague = byColleague(review, p.nr, useMe((s) => s.me?.email))
   const { check, refs, qtyRefs } = postEvidence(p, b)
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
@@ -139,7 +141,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const rel = [
     ...b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ kind: FLAG_KIND[f.kind]?.[0] ?? 'Notering', color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) })),
   ]
-  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q)?.label ?? Q_SRC[lvl] ?? ''
+  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? Q_SRC[lvl] ?? ''
   const basis = p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
   const goTab = useGoTab()
@@ -153,7 +155,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Kind glyph="ring-dark" label={`Post ${p.nr}`} />
-        <LevelChip lvl={lvl} q={pc?.q} title={calculationHint(lvl, b.qualityReview, p.nr)} />
+        <LevelChip lvl={lvl} q={pc?.q} title={calculationHint(lvl, b.qualityReview, p.nr)} colleague={colleague} />
       </div>
       <h2 style={h2}>{p.name}</h2>
       {p.quantityReason && p.quantityReason !== check?.reason && <p style={note}>{p.quantityReason}</p>}

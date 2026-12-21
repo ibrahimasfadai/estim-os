@@ -9,7 +9,7 @@ import { fmtNum, fmtT } from '../../../lib/format'
 import { setOverride, clearOverride, setNote } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
 import { NormChip } from '../../../ui/NormChip'
-import { basisText, noSourceText, sourceLabel, unknownQty } from '../../../lib/truth'
+import { basisText, byColleague, noSourceText, sourceLabel, unknownQty } from '../../../lib/truth'
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { useGuides } from '../../../viewers/data'
@@ -41,7 +41,8 @@ export function useRefText() {
 }
 
 export function PostRow({ p, open }: { p: Post; open: boolean }) {
-  const { id, calc, st, select, fold, edits } = useProject()
+  const { id, calc, st, select, fold, edits, review } = useProject()
+  const me = useMe((s) => s.me?.email)
   const refText = useRefText()
   const c = calc.posts[p.nr]
   const note = st.notes?.[p.nr]
@@ -87,7 +88,7 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
             : <>{guide && c.q != null && !c.qOverridden && !unknown && <><GuideMark sel={'p:' + p.nr} why={guide} /> </>}{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
-        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} /></span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} colleague={byColleague(review, p.nr, me)} /></span>
       </div>
       {open && <PostDetail p={p} c={c} />}
     </div>

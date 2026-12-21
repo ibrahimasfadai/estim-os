@@ -248,10 +248,7 @@ each with `who`, `at` and that copy of the post. A `missing` change is the estim
 saying the result misses something: `key` is a new id, `value` is `{text, d?, p?}`, the text and the document and
 page it was reported from. A `signoff` change is the estimator's answer on one row of the requirement list: `key` is
 the row's `id` in the run's `krav`, and `value` is `{ok: true}` when the lines that take the row cover it, or
-`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400. A change sent
-while `deploy/rebuild.py` checks the keys of a run's changes and puts its new result in place waits for it; an
-override or a sign-off is then checked against the new result, and a change of another kind is stored as sent
-(README, Deploy).
+`{ok: false, text}` when they do not, with what is missing. A key that is no row of the run gets 400.
 
 `by` is there for one browser used by two people in turn: a tab that still shows the first person sends their change
 with the second person's cookie, and the server refuses it rather than store it as the second's. The app then goes to
@@ -267,7 +264,8 @@ line per removed project. The sessions are in the same file (see Accounts).
 The SQLite simulator shares all fixture projects. PostgreSQL uses the permissions above.
 
 The accounts are Google's: Firebase Authentication, which Google Cloud calls Identity Platform. The owner adds, blocks
-and deletes people in Google's console (README, Deploy), and no one can make an account through this server or the app.
+and deletes people in Google's console, and adds a firm's estimators with a private tool outside this repository
+(`deploy/managed/README.md`); no one can make an account through this server or the app.
 The server asks Google's Identity Toolkit REST API itself, so the app holds no Google code, project id or key. Google
 gets the email, the password at a log-in and what it needs to send its email; no tender content. It needs two settings,
 from the environment or `$ESTIM_DATA/.env`, and does not start without them:
@@ -275,14 +273,14 @@ from the environment or `$ESTIM_DATA/.env`, and does not start without them:
 | Setting | |
 | --- | --- |
 | `GOOGLE_CLOUD_PROJECT` | the project that holds the accounts |
-| `IDENTITY_API_KEY` | an API key of that project that reaches Google's log-in service only; `deploy/golive.sh` makes it |
+| `IDENTITY_API_KEY` | an API key of that project that reaches Google's log-in service only, kept in the secret `identity-api-key` |
 
 `IDENTITY_URL` and `GCE_METADATA_HOST` put a stand-in in Google's place, `tests/standin_identity.py`, which the tests,
-`e2e:live`, the rehearsal and `./dev` use. A log-in asks Google three things:
+`e2e:live` and `./dev` use. A log-in asks Google three things:
 
 1. The project's config (`admin/v2/projects/<project>/config`), with the machine's own token from its metadata server;
-   `deploy/golive.sh` gives the machine's identity the role Firebase Authentication Viewer for this and for 3, and sets
-   the config. Unless self sign-up is off and a password of at least 8 characters is required, also at sign-in, it
+   the app's identity holds the role Firebase Authentication Viewer for this and for 3 (`deploy/managed/infra/main.tf`),
+   and the config is set by hand (`deploy/managed/README.md`, Before live use). Unless self sign-up is off and a password of at least 8 characters is required, also at sign-in, it
    answers 502 and sends no password to Google. Google enforces the 8 characters at sign-in, whichever page set the password: its own page
    from the email, or its console when the owner adds a person.
 2. The email and password (`accounts:signInWithPassword`, with the API key). A wrong email or password gets 401, both
@@ -351,8 +349,7 @@ own limit, below. A request the server cannot read, or with a method it has not,
 A connection that sends nothing for 60 s is closed unanswered, so a request that stops before its end holds no thread.
 The 60 s run from the last piece, so an upload of any size on a slow line ends well while its pieces come. A reply is
 one write, which must end within the 60 s; the largest, the app's own script of 0.9 MB, came whole at 8 KB/s, which
-takes two minutes, as the system takes the reply in at once. Caddy in front gives a stalled request the same minute
-by default (its `read_header`, `read_body_idle` and `write_idle`, Caddy 2.11.5 on).
+takes two minutes, as the system takes the reply in at once.
 
 Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one address,
 a log-in is refused with 429 and Google is not asked, until the oldest is 15 minutes old. A try Google gives no verdict
@@ -516,11 +513,11 @@ always a whole, checked backup. A copy that fails the check is deleted. It never
   backup and made again keeps its new changes.
 - Changes made after the backup are gone from `estim.db`; they are in the replaced database.
 
-On the server a backup is made every day and before each deploy, and sent to a bucket that only the owner reaches, since
-a backup holds the firm's changes, and from a server that had accounts before Google's the scrypt hashes of their
-passwords (see Accounts); the server may add a file there and do nothing else. Each is deleted after 30 days, there
-and on the server, which is how long a removed project's changes outlive it in a backup (README, Deploy). A restore onto
-a copy is tried by `tests/test_backup.py` and by the rehearsal of the deploy.
+The pilot's server made a backup every day and before each deploy, and sent it to a bucket that only the owner
+reaches, since a backup holds the firm's changes, and from a server that had accounts before Google's the scrypt hashes
+of their passwords (see Accounts). Each was deleted after 30 days, there and on the server, which is how long a removed
+project's changes outlived it in a backup. Finland keeps its data in Cloud SQL, with Cloud SQL's backups
+(`deploy/managed/README.md`). A restore onto a copy is tried by `tests/test_backup.py`.
 
 ## Limits
 

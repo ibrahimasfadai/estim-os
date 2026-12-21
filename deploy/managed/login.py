@@ -49,7 +49,7 @@ def assign(uid: str):
     return firm, str(person), str(tender)
 
 
-# The legacy VM sets --public without a simulator or DATABASE_URL. It must fail before serving.
+# serve.py with --public and no DATABASE_URL, outside the identity simulator, must fail before serving.
 Path(os.environ["ESTIM_DATA"], "runs").mkdir(parents=True, exist_ok=True)
 legacy = subprocess.run([sys.executable, "-I", "api/serve.py", "--public", origin],
                         env={"ESTIM_DATA": os.environ["ESTIM_DATA"]}, capture_output=True, timeout=10)

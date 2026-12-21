@@ -6,7 +6,7 @@ Google grants the machine's identity a role in its own project. An error is {"er
 with the code in its message, as Google's documentation shows. Email enumeration protection is on unless turned off:
 then a wrong email and a wrong password get answers of their own, and a reset for an email with no account is refused
 EMAIL_NOT_FOUND, and for a blocked one USER_DISABLED. The project ids, keys and token are invented. tests/ drive it in
-Python, and app/e2e-live, deploy/rehearse.sh and ./dev over HTTP:
+Python, and app/e2e-live and ./dev over HTTP:
 
     .venv/bin/python -I tests/standin_identity.py <port>
     POST /standin {"add": {"email": e, "password": p}}      the owner adds a person in Google's console
@@ -40,8 +40,8 @@ LEAST = 8
 
 
 def config() -> dict:
-    """Our project's config as deploy/golive.sh sets it: no self sign-up, and a password of at least LEAST characters
-    required, also at sign-in."""
+    """Our project's config as the log-in needs it (deploy/managed/README.md, Before live use): no self sign-up, and a
+    password of at least LEAST characters required, also at sign-in."""
     least = {"customStrengthOptions": {"minPasswordLength": LEAST}}
     return {"client": {"permissions": {"disabledUserSignup": True}},
             "passwordPolicyConfig": {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": True,
@@ -96,8 +96,8 @@ class Identity:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def reset(self) -> None:
-        """No accounts, no email sent, no call noted or token issued, the config golive.sh sets, email enumeration
-        protection on, and no outage or refusal."""
+        """No accounts, no email sent, no call noted or token issued, the config above, email enumeration protection
+        on, and no outage or refusal."""
         with self.lock:
             self.users: dict[str, dict[str, dict]] = {PROJECT: {}, OTHER: {}}
             self.config, self.outage, self.hang, self.refuse, self.protection = config(), False, 0.0, None, True

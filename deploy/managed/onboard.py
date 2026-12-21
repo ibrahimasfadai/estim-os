@@ -67,22 +67,28 @@ class Google:
         self.token = out.stdout.strip()
 
     def __call__(self, method: str, url: str, body: dict | None = None, *, absent_ok=False) -> dict:
-        """Google's JSON answer, or {} for a 404 when absent_ok."""
+        """Google's JSON answer, or {} for a 404 when absent_ok. Waits up to 15 minutes while another operation,
+        such as the daily backup, holds the database."""
         headers = {"Authorization": f"Bearer {self.token}", "X-Goog-User-Project": self.project,
                    "Content-Type": "application/json"}
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(url, data, headers, method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=60) as answer:
-                return json.loads(answer.read() or b"{}")
-        except urllib.error.HTTPError as e:
-            if e.code == 404 and absent_ok:
-                return {}
+        for _ in range(90):
+            request = urllib.request.Request(url, data, headers, method=method)
             try:
-                said = json.load(e)["error"]["message"]
-            except (ValueError, KeyError, TypeError):
-                said = ""
-            raise SystemExit(f"{method} {url.split('?')[0]}: HTTP {e.code} {said}") from None
+                with urllib.request.urlopen(request, timeout=60) as answer:
+                    return json.loads(answer.read() or b"{}")
+            except urllib.error.HTTPError as e:
+                if e.code == 404 and absent_ok:
+                    return {}
+                try:
+                    error = json.load(e)["error"]
+                except (ValueError, KeyError, TypeError):
+                    error = {}
+                if e.code == 409 and any(x.get("reason") == "operationInProgress" for x in error.get("errors", [])):
+                    time.sleep(10)
+                    continue
+                raise SystemExit(f"{method} {url.split('?')[0]}: HTTP {e.code} {error.get('message', '')}") from None
+        raise SystemExit(f"{method} {url.split('?')[0]}: the database stayed busy for 15 minutes")
 
 
 def people(entries: list[list[str]], parser: argparse.ArgumentParser) -> list[Person]:

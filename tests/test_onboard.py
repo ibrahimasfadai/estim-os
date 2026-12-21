@@ -1,18 +1,16 @@
 """The onboarding script waits while another operation, such as the daily backup, holds the database, stops at once on
 any other refusal, and reports only its own job's rows. Driven over real HTTP against a local server that answers as
 Cloud SQL's admin API does."""
-import importlib.util
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("onboard", ROOT / "deploy" / "managed" / "onboard.py")
-onboard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(onboard)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploy.managed import onboard
 
 BUSY = {"error": {"code": 409, "message": "Operation failed because another operation was already in progress.",
                   "errors": [{"domain": "global", "reason": "operationInProgress"}]}}

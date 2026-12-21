@@ -6,6 +6,7 @@ import { useMe } from './me'
 import { useStore } from '../state/store'
 import { phaseOf, runState, uploadPhase, type Phase, type RunState, type RunStatus } from './reading'
 import { slugFor, type Drop } from './upload'
+import type { Bid } from './bid'
 
 /** An upload of this tab: `sent` is the whole percent of its bytes sent so far. */
 interface Sending { name: string; drop: Drop; failed: number | null; sent: number }
@@ -27,10 +28,13 @@ interface Readings {
   names: Record<string, string>
   removable: Record<string, boolean>
   editable: Record<string, boolean>
+  /** Each private project's bid status, null when none was set, and whether the person may set it: an editor or owner. */
+  bids: Record<string, Bid | null>
+  setsBid: Record<string, boolean>
   /** Each project's firm by name, for a person in two or more firms; empty for one. */
   bolag: Record<string, string>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bids: {}, setsBid: {}, bolag: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
@@ -96,6 +100,8 @@ export async function refreshProjects() {
   useReadings.setState({
     loaded: true, reconnecting: false, list, unsent: ps.filter(isUnsent),
     editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
+    bids: Object.fromEntries(ps.map((p) => [p.id, p.bid ?? null])),
+    setsBid: Object.fromEntries(ps.map((p) => [p.id, p.role === 'editor' || p.role === 'owner'])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])), bolag,
   })
   return ps

@@ -248,6 +248,34 @@ CREATE POLICY edit ON changes FOR INSERT WITH CHECK (
     ) AND (firm, tender, run_id) IN (SELECT firm, id, run_id FROM tenders)
 );
 
+-- The bid status set on a tender; the newest row stands. A tender with none is new until its reading has a result and
+-- calculating after. Only a submitted or won bid has an amount in kronor and a day, only a lost or declined one a reason.
+CREATE TABLE bid_status (
+    seq bigint GENERATED ALWAYS AS IDENTITY, firm uuid, tender uuid, status text NOT NULL,
+    amount bigint CHECK (amount BETWEEN 0 AND 999999999999), day date, reason text,
+    note text CHECK (char_length(note) BETWEEN 1 AND 2000),
+    author uuid NOT NULL REFERENCES people, at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK (CASE status
+        WHEN 'new' THEN num_nonnulls(amount, day, reason, note) = 0
+        WHEN 'calculating' THEN num_nonnulls(amount, day, reason, note) = 0
+        WHEN 'submitted' THEN reason IS NULL
+        WHEN 'won' THEN reason IS NULL
+        WHEN 'lost' THEN num_nonnulls(amount, day) = 0
+            AND coalesce(reason IN ('price', 'time', 'solution', 'relation', 'unknown'), true)
+        WHEN 'declined' THEN num_nonnulls(amount, day) = 0
+            AND coalesce(reason IN ('capacity', 'kind', 'deadline', 'terms'), true)
+        ELSE false END),
+    PRIMARY KEY (firm, tender, seq),
+    FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id) ON DELETE RESTRICT
+);
+ALTER TABLE bid_status ENABLE ROW LEVEL SECURITY;
+CREATE POLICY read_bid ON bid_status FOR SELECT USING ((firm, tender) IN (SELECT firm, tender FROM assignments));
+CREATE POLICY set_bid ON bid_status FOR INSERT WITH CHECK (
+    author = (SELECT actor()) AND (firm, tender) IN (
+        SELECT firm, tender FROM assignments WHERE role IN ('editor', 'owner')
+    )
+);
+
 -- A bucket suffix and the right to create a tender are provisioned separately from membership.
 CREATE TABLE firm_buckets (
     firm uuid PRIMARY KEY REFERENCES firms, suffix text UNIQUE NOT NULL CHECK (suffix ~ '^[0-9a-f]{20}$'),
@@ -1104,4 +1132,6 @@ GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, a
 GRANT SELECT ON firms, memberships, assignments, tenders, changes TO estim_app;
 GRANT SELECT ON legacy_runs, legacy_assets TO estim_app;
 GRANT INSERT (firm, tender, id, run_id, kind, key, value, author, who, post) ON changes TO estim_app;
+GRANT SELECT ON bid_status TO estim_app;
+GRANT INSERT (firm, tender, status, amount, day, reason, note, author) ON bid_status TO estim_app;
 COMMIT;

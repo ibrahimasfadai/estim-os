@@ -6,7 +6,8 @@ import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
 import { preloadKolven } from '../app/preload'
 import { useReadings } from '../app/readings'
-import { pending, phaseOf, type Phase } from '../app/reading'
+import { phaseOf } from '../app/reading'
+import { readingStep } from '../app/bid'
 import { handOver } from '../app/dropped'
 import { projectPath } from '../app/nav'
 import { nextStep } from '../lib/truth'
@@ -14,8 +15,6 @@ import { useCanUpload } from '../app/me'
 import DropZone from './DropZone'
 
 let visits = 0
-/** Decision D18's words for a tender whose reading has not given a result; a finished managed reading has none here. */
-const readingWord = (phase: Phase) => (pending(phase) ? 'Läser' : phase === 'cancelled' ? 'Läsningen är stoppad' : phase === 'done' ? '' : 'Läsningen stannade')
 
 export default function Home() {
   const nav = useNavigate()
@@ -33,7 +32,7 @@ export default function Home() {
   const greeting = hr < 10 ? 'God morgon' : hr < 17 ? 'God eftermiddag' : 'God kväll'
   const done = latest && bundle ? { id: latest, name: names[latest] || bundle.meta.name, meta: nextStep(bundle).text } : null
   // the newest tender without a result: one being read, or an upload whose files are not all sent (D28, D31)
-  const read = reading && { id: reading.id, name: reading.name, meta: readingWord(phaseOf(reading.reading)), addedAt: reading.addedAt }
+  const read = reading && { id: reading.id, name: reading.name, meta: readingStep(phaseOf(reading.reading))?.text ?? '', addedAt: reading.addedAt }
   const unsent = upload && { id: upload.id, name: upload.name, meta: 'Ladda upp underlaget', addedAt: upload.addedAt, upload: upload.upload }
   const begun = read && (!unsent || read.addedAt >= unsent.addedAt) ? read : unsent
   const cont = begun && (!latest || (bundle && begun.addedAt >= bundle.meta.addedAt)) ? begun : done

@@ -1,0 +1,67 @@
+// bun test src/app/bid.test.ts
+// @ts-ignore bun:test types are not installed for the app tsconfig
+import { expect, test } from 'bun:test'
+import { STATUS, TABS, amountOf, bidMeta, bidStatus, bidStep, inTab, kronor, readingStep, type Bid, type BidStatus } from './bid'
+import { fmtDate, parseDate } from '../lib/format'
+
+/** What the estimator reads, with the app's non-breaking spaces as plain ones. */
+const seen = (t: string | null) => t && t.replaceAll('\u00a0', ' ').replaceAll('\u202f', ' ')
+const bid = (b: Partial<Bid> & Pick<Bid, 'status'>): Bid => ({ amount: null, day: null, reason: null, note: null, ...b })
+
+test('a tender with no status set is Ny until its reading has a result, and Räknas after (D18)', () => {
+  expect(STATUS[bidStatus(null, false)].word).toBe('Ny')
+  expect(STATUS[bidStatus(undefined, true)].word).toBe('Räknas')
+  expect(STATUS[bidStatus(bid({ status: 'new' }), true)].word).toBe('Ny')
+  expect(STATUS[bidStatus(bid({ status: 'won' }), false)].word).toBe('Vunnen')
+})
+
+test('Nästa steg names the reading while there is no result, and nothing once it has finished', () => {
+  expect(readingStep('queued')?.text).toBe('Läser')
+  expect(readingStep('verifying')?.text).toBe('Läser')
+  expect(readingStep('reading')?.text).toBe('Läser')
+  expect(readingStep('cancelled')?.text).toBe('Läsningen är stoppad')
+  expect(readingStep('failed')?.text).toBe('Läsningen stannade')
+  expect(readingStep('down')?.text).toBe('Läsningen stannade')
+  expect(readingStep('done')).toBeNull()
+})
+
+test('Nästa steg of a bid that is no longer live: waiting for word, else the reason, the note or the status', () => {
+  expect(bidStep(bid({ status: 'submitted', amount: 7826738, day: '2026-12-21' }))?.text).toBe('Väntar besked')
+  expect(bidStep(bid({ status: 'lost', reason: 'price', note: 'sex procent över' }))?.text).toBe('Pris')
+  expect(bidStep(bid({ status: 'declined', note: 'Ingen kapacitet v. 2–8' }))?.text).toBe('Ingen kapacitet v. 2–8')
+  expect(bidStep(bid({ status: 'lost' }))?.text).toBe('Förlorat')
+  expect(bidStep(bid({ status: 'declined' }))?.text).toBe('Avstått')
+  expect(bidStep(bid({ status: 'won', amount: 1, day: '2026-12-21' }))).toBeNull()
+})
+
+test('the line after the status pill gives the day and sum of a sent bid, the day of a won one, the reason of a lost one', () => {
+  expect(seen(bidMeta(bid({ status: 'submitted', amount: 7826738, day: '2026-12-21' })))).toBe('Inskickat 21 dec 2026 · 7 826 738 kr')
+  expect(bidMeta(bid({ status: 'submitted', day: '2026-12-21' }))).toBe('Inskickat 21 dec 2026')
+  expect(bidMeta(bid({ status: 'won', amount: 5, day: '2026-12-01' }))).toBe('Vunnet 1 dec 2026')
+  expect(bidMeta(bid({ status: 'declined', reason: 'capacity' }))).toBe('Ingen kapacitet')
+  expect(bidMeta(bid({ status: 'calculating' }))).toBeNull()
+  expect(bidMeta(null)).toBeNull()
+})
+
+test('each filter pill counts the statuses it holds, and Alla counts every row', () => {
+  const rows: BidStatus[] = ['new', 'calculating', 'calculating', 'submitted', 'won', 'won', 'lost', 'declined']
+  expect(Object.fromEntries(TABS.map((t) => [t.label, rows.filter((s) => inTab(t.key, s)).length])))
+    .toEqual({ Alla: 8, Pågående: 3, Inskickade: 1, Vunna: 2, Arkiv: 2 })
+})
+
+test('Belopp is the typed sum in whole kronor, else a dash', () => {
+  expect(kronor('7 826 738')).toBe(7826738)
+  expect(kronor('3 310 000 kr')).toBe(3310000)
+  expect(kronor('  ')).toBeNull()
+  expect(seen(amountOf(bid({ status: 'submitted', amount: kronor('7 826 738') })))).toBe('7 826 738 kr')
+  expect(amountOf(bid({ status: 'calculating' }))).toBe('–')
+  expect(amountOf(undefined)).toBe('–')
+})
+
+test('the dialog reads a date as the app writes it, and refuses one that is no day', () => {
+  expect(parseDate(fmtDate('2026-12-21'))).toBe('2026-12-21')
+  expect(parseDate(' 1 Mar 2027 ')).toBe('2027-03-01')
+  expect(parseDate('')).toBeNull()
+  for (const wrong of ['31 feb 2026', '21 december 2026', '2026-12-21', '21 dec', '1.5 dec 2026', '21 dec 26'])
+    expect(parseDate(wrong)).toBeUndefined()
+})

@@ -1,6 +1,7 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import type { FileCheck, JobState, RunState, RunStatus } from '../app/reading'
 import type { Preview } from '../app/preview'
+import type { Bid } from '../app/bid'
 
 /**
  * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
@@ -89,8 +90,9 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
 /** One entry of GET /api/projects: a project with a finished run, one whose reading has not finished, or a private
- * upload whose files are not all sent. `removable`: the app uploaded it, so the server removes it. */
-interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
+ * upload whose files are not all sent. `removable`: the app uploaded it, so the server removes it. `bid`: the private
+ * API's bid status, null when none was set. */
+interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner'; bid?: Bid | null }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export interface Unsent extends Access { id: ProjectId; name: string; run_id: null; addedAt: string; removable: boolean; upload: 'open' }

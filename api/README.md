@@ -46,8 +46,9 @@ removes the link fragment on opening the login page. Reopen the original link af
 | Tender owner | `POST /api/projects/<uuid>/members` with `{uid, role}` | Assigns a current firm member as a `viewer` or `editor`. |
 | Tender owner | `DELETE /api/projects/<uuid>/members` with `{uid}` | Revokes a viewer or editor assignment. |
 | Firm admin | `DELETE /api/firms/<uuid>/members` with `{uid}` | Cancels pending admission and removes an ordinary member and their assignments in the firm. |
+| Tender editor or owner | `POST /api/projects/<uuid>/status` with `{status, amount, day, reason, note}` | Sets the bid status: `new`, `calculating`, `submitted` or `won` with an amount in whole kronor and an ISO day, `lost` or `declined` with a reason. Returns the stored status. A field the status does not take gets 400. `GET /api/projects` gives each tender's newest status in `bid`, `null` when none was set. |
 
-A viewer can read the tender and its sources. An editor can also save changes.
+A viewer can read the tender, its sources and its bid status. An editor can also save changes and set the bid status.
 A tender owner can manage assignments. Firm admins need an assignment to read a tender.
 The list and change history include only assigned tenders. Each database transaction uses the current session's
 digest. Removing a membership or changing an assignment invalidates that person's sessions across firms.

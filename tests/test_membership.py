@@ -21,6 +21,7 @@ from standin_identity import PROJECT  # noqa: E402
 from test_login import RUN, invent  # noqa: E402
 
 from api import serve  # noqa: E402
+from api.identity import NoAccess  # noqa: E402
 from api.postgres import Database  # noqa: E402
 
 
@@ -196,6 +197,44 @@ def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site,
     assert admin("POST", access, {"uid": uid, "role": "editor"})[0] == 403
     assert user("DELETE", access, {"uid": uid})[0] == 204
     assert admin("GET", path)[0] == 401
+
+
+def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_neither(site, owner, google, tmp_path):
+    port, data = site
+    a, b = firm(owner), firm(owner)
+    one = tender(owner, tmp_path, a)
+    pid, editor = member(owner, google, port, a, "editor")
+    view, viewer = member(owner, google, port, a, "viewer")
+    _, outsider = member(owner, google, port, b, "other")
+    assign(owner, a, one, pid)
+    assign(owner, a, one, view, "viewer")
+    status = f"/api/projects/{one}/status"
+
+    def bids(client):
+        return {p["id"]: p["bid"] for p in json.loads(client("GET", "/api/projects")[2])}
+
+    assert bids(editor) == {one: None}
+    sent = {"status": "submitted", "amount": 7826738, "day": "2026-12-21", "note": "Förbehåll om tidplanen"}
+    code, _, body = editor("POST", status, sent)
+    assert code == 200 and json.loads(body) == {**sent, "reason": None}
+    assert bids(viewer) == bids(editor) == {one: {**sent, "reason": None}}
+    assert viewer("POST", status, {"status": "won"})[0] == 403
+    assert outsider("POST", status, {"status": "won"})[0] == 403
+    assert bids(outsider) == {}
+    for wrong in ({"status": "new", "note": "Ny"}, {"status": "lost", "amount": 1},
+                  {"status": "declined", "reason": "price"}, {"status": "sold"},
+                  {"status": "won", "day": "21 dec 2026"}, {"status": "won", "amount": 1.5},
+                  {"status": "won", "note": ""}, {"status": "won", "who": "me"}, ["won"]):
+        assert editor("POST", status, wrong)[0] == 400, wrong
+    assert editor("POST", status, {"status": "lost", "reason": "price"})[0] == 200
+    assert bids(viewer)[one] == {"status": "lost", "amount": None, "day": None, "reason": "price", "note": None}
+    with data.request(outsider.cookie) as scoped:
+        assert scoped.db.execute("SELECT * FROM bid_status").fetchall() == []
+        with pytest.raises(NoAccess):
+            scoped.set_bid(one, {"status": "won"})
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), data.request(viewer.cookie) as scoped:
+        scoped.db.execute("INSERT INTO bid_status (firm, tender, status, author) VALUES (%s,%s,'won',actor())",
+                          (a, one))
 
 
 @contextmanager

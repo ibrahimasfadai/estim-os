@@ -3,10 +3,11 @@ import hashlib
 import json
 import secrets
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, errors
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -37,6 +38,7 @@ class Database:
                     AND row_security_active('estim.jobs')
                     AND row_security_active('estim.uploads') AND row_security_active('estim.file_versions')
                     AND row_security_active('estim.assignments') AND row_security_active('estim.memberships')
+                    AND row_security_active('estim.bid_status')
                 """).fetchone():
                     raise ValueError("the API needs a non-owner role with row security")
         except BaseException:
@@ -93,6 +95,26 @@ class Database:
 
 
 LOG = """SELECT id::text, tender::text, run_id, at, kind, key, value, who, post FROM changes"""
+# The bid status standing on each listed tender t as b.bid, null when none was set (schema.sql, bid_status).
+BID = """LEFT JOIN LATERAL (
+    SELECT jsonb_build_object('status', s.status, 'amount', s.amount, 'day', s.day, 'reason', s.reason, 'note', s.note)
+    FROM bid_status s WHERE s.firm = t.firm AND s.tender = t.id ORDER BY s.seq DESC LIMIT 1) b(bid) ON true"""
+
+
+def bid(body) -> tuple:
+    """A bid status from the app as bid_status takes it: the status, then the amount in whole kronor, the day, the
+    reason and the note, each null when left out. The schema refuses what the status does not take."""
+    if not (isinstance(body, dict) and body.keys() <= {"status", "amount", "day", "reason", "note"}
+            and isinstance(body.get("status"), str)):
+        raise reading.Refused(400, "expected a JSON object with status")
+    amount, day, reason, note = body.get("amount"), body.get("day"), body.get("reason"), body.get("note")
+    try:
+        if not (amount is None or type(amount) is int) or not all(
+                v is None or isinstance(v, str) for v in (day, reason, note)):
+            raise ValueError
+        return body["status"], amount, None if day is None else date.fromisoformat(day), reason, note
+    except ValueError:
+        raise reading.Refused(400, "amount is whole kronor, day an ISO date, reason and note text") from None
 
 
 def change(row: tuple) -> dict:
@@ -182,13 +204,14 @@ class Tenders:
 
     def listed(self, projects: Path) -> list[dict]:
         out = [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": run,
-                "addedAt": at.isoformat(), "reading": {"job": state, "reason": reason, "running": running, "end": None}}
-               for slug, firm, name, role, run, at, state, reason, running in self.db.execute("""
+                "addedAt": at.isoformat(), "reading": {"job": state, "reason": reason, "running": running, "end": None},
+                "bid": bid}
+               for slug, firm, name, role, run, at, state, reason, running, bid in self.db.execute("""
             SELECT t.id::text, t.firm::text, coalesce(nullif(btrim(r.bundle->'meta'->>'name'), ''), t.name),
-                   a.role, j.id::text, j.submitted, j.state, j.reason, j.running
+                   a.role, j.id::text, j.submitted, j.state, j.reason, j.running, b.bid
             FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
             JOIN job_status j ON j.tender = t.id
-            LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id WHERE t.managed
+            LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id """ + BID + """ WHERE t.managed
         """)]
         out += [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": None,
                  "addedAt": at.isoformat(), "upload": "open"}
@@ -201,13 +224,13 @@ class Tenders:
         rows = self.db.execute("""
             SELECT t.id::text, t.firm::text, t.name, t.run_id, a.role,
                    (SELECT count(*) FROM changes c WHERE c.tender = t.id AND c.run_id = t.run_id),
-                   t.imported, l.summary
+                   t.imported, l.summary, b.bid
             FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
-            LEFT JOIN legacy_runs l ON (l.firm,l.tender,l.run_id)=(t.firm,t.id,t.run_id)
+            LEFT JOIN legacy_runs l ON (l.firm,l.tender,l.run_id)=(t.firm,t.id,t.run_id) """ + BID + """
             WHERE NOT t.managed ORDER BY t.id
         """)
-        for slug, firm, name, run, role, count, imported, summary in rows:
-            info = {"id": slug, "firm": firm, "name": name, "role": role, "removable": False}
+        for slug, firm, name, run, role, count, imported, summary, bid in rows:
+            info = {"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "bid": bid}
             if imported:
                 if not summary:
                     raise reading.Refused(503, "imported estimate unavailable")
@@ -224,6 +247,24 @@ class Tenders:
             elif pending := reading.pending(folder, projects, private_name=name):
                 out.append({**pending, **info})
         return sorted(out, key=lambda p: p["addedAt"], reverse=True)
+
+    def set_bid(self, slug: str, body) -> dict:
+        """Set the bid status of a tender assigned to the caller as its editor or owner, and return it as the list
+        gives it."""
+        try:
+            row = self.db.execute("""
+                INSERT INTO bid_status (firm, tender, status, amount, day, reason, note, author)
+                SELECT firm, id, %s, %s, %s, %s, %s, actor() FROM tenders WHERE id::text = %s
+                RETURNING jsonb_build_object('status', status, 'amount', amount, 'day', day, 'reason', reason,
+                                             'note', note)
+            """, (*bid(body), slug)).fetchone()
+        except errors.CheckViolation:
+            raise reading.Refused(400, "no such status, or a field the status does not take") from None
+        except errors.InsufficientPrivilege:
+            raise NoAccess from None
+        if not row:
+            raise NoAccess
+        return row[0]
 
     def changes(self, slug: str | None = None, run_id: str | None = None) -> list[dict]:
         return [change(r) for r in self.db.execute(

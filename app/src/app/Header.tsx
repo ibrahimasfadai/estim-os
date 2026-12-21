@@ -5,13 +5,14 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
-import { isProjectId } from '../projects'
+import { isProjectId, privateSession } from '../projects'
 import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
 import { useCanUpload } from './me'
+import { StatusPill } from './Status'
 
 const SW = 1.6
 
@@ -59,8 +60,10 @@ export default function Header() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: w.kind === 'list' ? 'wrap' : undefined }}>
         <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6, minHeight: 40 }}>
           {title && <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>}
-          {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
-          {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
+          {privateSession() && w.kind === 'project' && (reading || b) ? <StatusPill id={w.id} name={title} result={!reading || reading.phase === 'done'} /> : <>
+            {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
+            {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
+          </>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
           {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && <SaveStatus />}

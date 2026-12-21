@@ -1,10 +1,17 @@
 // The tender form on Anbud. The run in runs/kv-linden is invented: an AF page and a form page. The reading listed eight
 // fields: one the form does not print, whose quote the check dropped, and a price it answered, which is never filled.
+import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
 
 const P = '/p/kv-linden'
 type Src = { d: string; p: number; q: string }
 type Field = { id: string; label: string; kind: string; value?: string; src: Src; valueSrc?: Src }
+type Line = [x: number, y: number, w: number, h: number, text: string]
+/** The top of the line that holds a quote, in percent of its page's height (the run's b/lines/<doc>.json). */
+const lineAt = (s: Src) => {
+  const pages = JSON.parse(readFileSync(new URL(`./runs/kv-linden/20260101-120000/b/lines/${s.d}.json`, import.meta.url), 'utf8')) as Line[][]
+  return pages[s.p - 1].find((l) => l[4].includes(s.q))![1]
+}
 
 test('each field of the form is filled with its source or marked as the estimator\'s to fill', async ({ page }) => {
   const b = (await (await page.request.get('/api/projects/kv-linden')).json()) as { docs: { id: string; name: string }[]; anbud: { sections: { fields: Field[] }[] } }
@@ -16,10 +23,14 @@ test('each field of the form is filled with its source or marked as the estimato
   await expect(page.getByTestId('anbud-doc')).toBeVisible()
   await expect(page.locator('[data-testid^="anbud-row-"]')).toHaveCount(fields.length)
   const panel = page.getByTestId('kallpanel')
-  // the source shown is its page, named, with the quote boxed on it
+  // the source shown is its page, named, with a dark box on the quote's own line
   const opened = async (s: Src, what: string) => {
-    await expect(panel.getByLabel(`${b.docs.find((d) => d.id === s.d)!.name}, sida ${s.p}`), what).toBeVisible()
-    await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), what).toBeVisible()
+    const sheet = panel.getByLabel(`${b.docs.find((d) => d.id === s.d)!.name}, sida ${s.p}`)
+    await expect(sheet, what).toBeVisible()
+    await expect.poll(() => sheet.evaluate((el, y) => {
+      const r = el.getBoundingClientRect()
+      return [...el.querySelectorAll('[data-focus="true"]')].some((x) => Math.abs((x.getBoundingClientRect().top - r.top) / r.height * 100 - y) < 1)
+    }, lineAt(s)), what).toBe(true)
   }
   for (const f of fields) {
     const row = page.getByTestId(`anbud-row-${f.id}`)

@@ -12,6 +12,11 @@ const darkAt = (page: Page, sheet: string, y: number) => page.getByTestId('kallp
   return [...s.querySelectorAll('[data-focus="true"]')].some((b) => Math.abs((b.getBoundingClientRect().top - r.top) / r.height * 100 - y) < 1)
 }, y)
 const SECOND = 10 // post 1.3's second quote, "6 st laddboxar monteras på vägg", on the line at 10 % of Beskrivning's page 1
+/** The top of the line that holds a quote, in percent of its page's height (the run's b/lines/<doc>.json). */
+const lineOf = (r: { d: string; p: number; q: string }) => {
+  const pages = JSON.parse(readFileSync(new URL(`./runs/brf-lonnen/20260101-120000/b/lines/${r.d}.json`, import.meta.url), 'utf8')) as [number, number, number, number, string][][]
+  return pages[r.p - 1].find((l) => r.q.startsWith(l[4]) || l[4].includes(r.q))![1]
+}
 /** What each remaining tab shows once its project has loaded. */
 const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['oversikt', (p) => p.getByTestId('ov-total')],
@@ -497,8 +502,9 @@ test.describe('Anbud', () => {
       await expect(links, it.sel).toHaveCount(it.refs.length)
       for (const [i, r] of it.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByLabel(`${b.docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`), `${it.sel} source ${i + 1}`).toBeVisible()
-        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), `${it.sel} source ${i + 1}`).toBeVisible()
+        const sheet = `${b.docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
+        await expect(panel.getByLabel(sheet), `${it.sel} source ${i + 1}`).toBeVisible()
+        await expect.poll(() => darkAt(page, sheet, lineOf(r)), `${it.sel} source ${i + 1} on its line`).toBe(true)
         await expect(panel).toContainText(it.title)
       }
     }
@@ -564,8 +570,9 @@ test.describe('Inköpslista', () => {
       await expect(links, p.id).toHaveCount(p.refs.length)
       for (const [i, r] of p.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByLabel(`${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`), `${p.id} source ${i + 1}`).toBeVisible()
-        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), `${p.id} source ${i + 1}`).toBeVisible()
+        const sheet = `${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
+        await expect(panel.getByLabel(sheet), `${p.id} source ${i + 1}`).toBeVisible()
+        await expect.poll(() => darkAt(page, sheet, lineOf(r)), `${p.id} source ${i + 1} on its line`).toBe(true)
         await expect(panel).toContainText(p.name)
       }
     }
@@ -629,19 +636,24 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
-  // a field left as it was stores nothing: the log below holds the one change
+  // a field left as it was stores nothing, and the same figure typed on purpose is stored
   await page.getByTestId('qty-1.1').focus()
   await page.getByTestId('qty-1.1').blur()
+  await expect(page.getByTestId('changed-1.1')).toHaveCount(0)
+  await page.getByTestId('qty-1.1').fill('6')
+  await page.getByTestId('qty-1.1').press('Enter')
+  await expect(page.getByTestId('changed-1.1')).toHaveText('Ändrad av dig')
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
   await expect(page.getByTestId('mo-total')).toContainText('33 h')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
   const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
-  expect(log).toEqual([expect.objectContaining({
-    slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL,
-    post: expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 }),
-  })])
+  const post = expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 })
+  expect(log).toEqual([
+    expect.objectContaining({ slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { q: 6 }, who: EMAIL, post }),
+    expect.objectContaining({ slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL, post }),
+  ])
   await first.close()
 
   // a browser with nothing stored: the edit comes from the backend

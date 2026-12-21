@@ -39,9 +39,9 @@ describe('what exists', () => {
     expect(tabShown('installningar', false)).toBe(true)
     for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud']) expect(tabShown(t, true)).toBe(true)
   })
-  test('with the backend no search or connectors; the save status and the card on reading a result show', () => {
-    expect(shown(true)).toEqual({ search: false, connectors: false, saveStatus: true, formHead: false, howTo: true })
-    expect(shown(false)).toEqual({ search: true, connectors: true, saveStatus: false, formHead: true, howTo: false })
+  test('with the backend no connectors; the save status and the card on reading a result show', () => {
+    expect(shown(true)).toEqual({ connectors: false, saveStatus: true, formHead: false, howTo: true })
+    expect(shown(false)).toEqual({ connectors: true, saveStatus: false, formHead: true, howTo: false })
   })
   test('a pipeline result is never ready to send', () => {
     expect(statusOf({ status: 'Klar att skicka' }, true)).toBe('Under kalkyl')

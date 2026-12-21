@@ -2,7 +2,7 @@
 // amount and tender date.
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { Trash2 } from 'lucide-react'
+import { Search, Trash2 } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { Confirm } from '../ui/Confirm'
 import { useStore } from '../state/store'
@@ -36,6 +36,7 @@ export default function ProjectList() {
   const [ask, setAsk] = useState<{ id: string; name: string } | null>(null)
   const [why, setWhy] = useState('')
   const [busy, setBusy] = useState(false)
+  const [lq, setLq] = useState('')
 
   // a reading may have ended or begun in another tab since the list was read
   useEffect(() => { if (API) refreshProjects().catch(() => {}) }, [])
@@ -70,6 +71,13 @@ export default function ProjectList() {
   const firms = Object.keys(bolag).length > 0
   const grid = { gridTemplateColumns: `minmax(170px,2fr) minmax(120px,1.2fr)${firms ? ' minmax(120px,1fr)' : ''} 112px 190px 120px 112px 32px` }
   const empty = added.length === 0 && readings.length === 0 && unsent.length === 0
+  // the list search, live on name, client and address (map §3)
+  const q = lq.trim().toLocaleLowerCase('sv')
+  const hit = (...texts: (string | undefined)[]) => !q || texts.some((t) => t?.toLocaleLowerCase('sv').includes(q))
+  const factsOf = (id: ProjectId) => delivered[id] ?? bundles[id]?.meta
+  const nameOf = (id: ProjectId) => names[id] || bundles[id]?.meta.name || ''
+  const shown = { unsent: unsent.filter((u) => hit(u.name)), readings: readings.filter((r) => hit(r.name)), added: added.filter((id) => hit(nameOf(id), factsOf(id)?.client, factsOf(id)?.place)) }
+  const none = !empty && !shown.unsent.length && !shown.readings.length && !shown.added.length
   const open = (to: string) => ({
     onClick: () => nav(to), role: 'link', tabIndex: 0, className: 'hov',
     onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') nav(to) },
@@ -94,28 +102,40 @@ export default function ProjectList() {
   )
 
   return (
-    <div style={{ padding: '20px 28px 64px', width: '100%' }}>
+    <div style={{ padding: '20px 28px 64px', width: '100%', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <label style={{ position: 'relative', display: 'flex', alignItems: 'center', width: 250, maxWidth: '100%', marginLeft: 'auto' }}>
+          <Search size={15} strokeWidth={1.6} style={{ position: 'absolute', left: 14, color: 'var(--ink-2)', pointerEvents: 'none' }} />
+          <input type="search" className="in" data-testid="list-search" value={lq} onChange={(e) => setLq(e.target.value)} placeholder="Sök projekt eller kund" aria-label="Sök projekt eller kund"
+            style={{ width: '100%', height: 38, borderRadius: 999, paddingLeft: 38, fontSize: 14 }} />
+        </label>
+      </div>
       <div className="card" style={{ overflow: 'hidden' }}><div style={{ overflowX: 'auto' }}><div style={{ minWidth: firms ? 980 : 860 }}>
         <div style={{ ...grid, display: 'grid', gap: 18, alignItems: 'center', padding: '11px 22px', fontSize: 12, fontWeight: 500, color: 'var(--ink-2)', borderBottom: '1px solid var(--head)' }}>
           <span>Projekt</span><span>Kund</span>{firms && <span>Bolag</span>}<span>Status</span><span>Nästa steg</span>
           <span style={{ textAlign: 'right' }}>Belopp</span><span>Anbudsdag</span><span />
         </div>
-        {unsent.map((u) => row(u, u.name, {}, <><StatusGlyph kind="ring" />Ny</>, <>{dot('var(--faint)')}<span className="ell">Ladda upp underlaget</span></>, <span />))}
-        {readings.map((r) => {
+        {shown.unsent.map((u) => row(u, u.name, {}, <><StatusGlyph kind="ring" />Ny</>, <>{dot('var(--faint)')}<span className="ell">Ladda upp underlaget</span></>, <span />))}
+        {shown.readings.map((r) => {
           const phase = phaseOf(r.reading)
           return row(r, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null,
             trash(r.id, r.name, r.removable))
         })}
-        {added.map((id) => {
+        {shown.added.map((id) => {
           const b = bundles[id]
-          const name = names[id] || b?.meta.name || ''
+          const name = nameOf(id)
           const next = b && nextStep(b)
-          return row({ id }, name, delivered[id] ?? b?.meta,
+          return row({ id }, name, factsOf(id),
             b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
             next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>,
             b ? trash(id, name || id, !!removable[id]) : <span />)
         })}
         {empty && <div style={{ padding: '40px 22px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>Inga förfrågningar här ännu.</div>}
+        {none && (
+          <div data-testid="list-no-match" style={{ padding: '40px 22px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>
+            Inget matchar sökningen. <button className="b" onClick={() => setLq('')} style={{ fontSize: 14, color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Rensa sökningen</button>
+          </div>
+        )}
       </div></div></div>
 
       {ask && (

@@ -30,7 +30,6 @@ export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.incl
 
 export function shown(live: boolean) {
   return {
-    search: !live,
     /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
     connectors: !live,
     saveStatus: live,

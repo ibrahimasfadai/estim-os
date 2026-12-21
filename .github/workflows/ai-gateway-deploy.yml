@@ -5,7 +5,7 @@ name: ai-gateway-deploy
 # builds an image and deploys it, naming no setting, as the account ai-gateway-deploy, which may deploy those two
 # services and nothing else. Google
 # gives the account's token only to a run on main of this repository, for a push or a start by hand, by the condition
-# deploy/golive.sh sets on the server's deploy's provider. Until ai_gateway/golive.sh has made the account and set the repository
+# on the provider estim-os-main (ai_gateway/README.md, Deploy). Until ai_gateway/golive.sh has made the account and set the repository
 # variable AI_GATEWAY_DEPLOY, the job is skipped. The log is public: the project is an Actions secret, and
 # deploy.sh shows nothing that Google or docker says. A red deploy opens an issue that mentions the owner.
 on:

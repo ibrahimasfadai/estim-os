@@ -1,6 +1,6 @@
 # known WORDS... runs the words, a grant in Google that names an account or a role made moments before, and runs them
-# again while Google says what they name does not exist. deploy/golive.sh and ai_gateway/golive.sh read it for each of
-# their grants. Google refused estim-dev-server's first grant so on 16 Dec 2026, the moment after it made the account,
+# again while Google says what they name does not exist. ai_gateway/golive.sh reads it for each of its grants. Google
+# refused estim-dev-server's first grant so on 16 Dec 2026, the moment after it made the account,
 # and says "you might need to wait for 60 seconds or more before you use the service account ... read operations are
 # eventually consistent" and to "retry the request" (https://cloud.google.com/iam/docs/service-accounts-create).
 # It asks again every KNOWN_EVERY s until it has waited KNOWN_WAIT s, then fails with a plain line; any other failure

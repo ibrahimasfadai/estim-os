@@ -101,13 +101,12 @@ def in_kronor(cloud: str) -> dict[str, str]:
 def project(settings: dict | None, development: dict | None = None, provider: bool = True, **gateway) -> dict:
     """The project for the stand-in: the service ai-gateway with the settings and its Firestore database, or neither
     when they are None, and the service ai-gateway-dev with the development settings and its database, or neither;
-    each on Google's sample container. GitHub's log-in to Google, which deploy/golive.sh makes, is there when provider
-    is true."""
+    each on Google's sample container. GitHub's log-in to Google, the provider estim-os-main, is there when provider is
+    true."""
     made = {"issuer": "https://token.actions.githubusercontent.com"} if provider else None
     services = {name: {"settings": given, "image": SAMPLE, "account": SA, "port": free_port(), "pid": None}
                 for name, given in zip(GATEWAYS, (settings, development), strict=True) if given is not None}
-    return {"made": True, "disks": {}, "machines": {}, "number": NUMBER, "github": REPOSITORY,
-            "deploy": {"pool": provider, "account": True, "role": None, "provider": made},
+    return {"made": True, "number": NUMBER, "github": REPOSITORY, "provider": made,
             "gateway": {"services": services, "databases": list(services), "images": {}, "pids": [],
                         "repository": True, "account": True, "access": ACCESS} | gateway}
 
@@ -649,7 +648,7 @@ def test_without_githubs_log_in_the_one_run_deploys_and_leaves_the_deploy_from_g
     (google / "project.json").write_text(json.dumps(project(live(cloud), provider=False)))
     run, made = golive(clone, google)
     assert run.returncode == 0, run.stderr
-    assert "Run this again after that, and the" in run.stdout
+    assert "make it as ai_gateway/README.md, Deploy, says. Run this again" in run.stdout
     assert [g for g in grants(made) if "workloadIdentityUser" in g[1]] == []
     assert "variables" not in state(google)
     assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))

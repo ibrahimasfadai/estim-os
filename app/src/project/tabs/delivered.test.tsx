@@ -11,12 +11,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import type { ProjectBundle } from '../../types/bundle'
 import type { Review } from '../../types/review'
-import { projectTabs } from '../../app/nav'
+import { projectTabs, tabOpen } from '../../app/nav'
 import { reviewCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
 import Anbud from './Anbud'
-import Fragor, { questions } from './Fragor'
+import Fragor, { frLists } from './Fragor'
 import Installningar from './Installningar'
 import Mangder from './Mangder'
 
@@ -32,22 +32,22 @@ function answer(b: ProjectBundle, hours: Record<string, number>, total: number):
   }
 }
 
-function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits: ProjectCtx['edits'] = 'quantity') {
+function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits: ProjectCtx['edits'] = 'quantity', sel: string | null = null) {
   const calc = reviewCalc(b, review ?? answer(b, {}, 0))
   const ctx: ProjectCtx = {
     id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st: emptyProj(), calc, sym: {}, symCounts: {},
-    doc: (d) => b.docs.find((x) => x.id === d), sel: null, select: () => {}, fold: () => {}, target: null, openRef: () => {},
+    doc: (d) => b.docs.find((x) => x.id === d), sel, select: () => {}, fold: () => {}, target: null, openRef: () => {},
     review, edits, correct: () => {}, reload: async () => {}, saved: async () => {},
   }
   return renderToStaticMarkup(<MemoryRouter><ProjectContext.Provider value={ctx}><Tab /></ProjectContext.Provider></MemoryRouter>)
 }
 
 describe('a finished private reading', () => {
-  test('opens with the prototype tabs', () => {
+  test('opens with the prototype tabs, and Frågor och risker in no navigation', () => {
     expect(projectTabs(true).map((t) => t.label)).toEqual([
-      'Översikt', 'Underlag', 'Leveranskrav', 'Moment', 'Inköpslista', 'Mängdunderlag', 'Anbud', 'Frågor och risker', 'Inställningar',
+      'Översikt', 'Underlag', 'Leveranskrav', 'Moment', 'Inköpslista', 'Mängdunderlag', 'Anbud', 'Inställningar',
     ])
-    expect(projectTabs(false).map((t) => t.key)).not.toContain('fragor')
+    expect([tabOpen('fragor', true), tabOpen('fragor', false)]).toEqual([true, false])
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {
@@ -56,35 +56,53 @@ describe('a finished private reading', () => {
     expect(html).toContain('Antal som kalkylen bygger på')
     expect(html).toContain('Armaturer A2')
     expect(html).not.toContain('Inga mängder')
+    // the pipeline's register of measures without a post is left out, and a run this browser keeps still shows it
+    const register = { id: 'observations', title: 'Mått utan kalkylpost', cols: [{ k: 'what', label: 'Uppgift' }, { k: 'use', label: 'Bedömning' }], rows: [{ id: 't1', cells: { what: 'Kabelstege', use: 'Kontrollera' } }] }
+    const withRegister = { ...b, tables: [...b.tables, register] }
+    expect(show(Mangder, withRegister, answer(withRegister, {}, 0))).not.toContain('Mått utan kalkylpost')
+    expect(show(Mangder, withRegister, null, 'all')).toContain('Mått utan kalkylpost')
   })
 
-  test('Anbud has no prices, so it says so in place of the form and the questions, and keeps the notes for the offer', () => {
-    const b = stored('brf-lonnen')
+  test('Anbud has no prices, so it shows the card that leads to them and nothing else', () => {
+    const stock = stored('brf-lonnen')
+    const b = { ...stock, flags: [...stock.flags, { id: 'checkbox-1', kind: 'notering' as const, internal: true, title: 'Kryssruta', desc: '', posts: [], refs: [] }] }
     const html = show(Anbud, b, answer(b, {}, 0))
     expect(html).toContain('Lägg på era priser innan anbudet kan skapas.')
-    expect(html).not.toContain('Frågor till beställaren')
-    expect(html).toContain('Förbehåll i anbudet')
-    expect(html).toContain('Arbete i garage i drift')
-    expect(show(Anbud, b, null, 'all')).toContain('Frågor till beställaren')
+    expect(html).toContain('Lägg på era priser</button>')
+    for (const gone of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(html).not.toContain(gone)
+    const kept = show(Anbud, b, null, 'all')
+    for (const list of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(kept).toContain(list)
   })
 
-  test('Frågor och risker asks what is missing or disagrees, and each question with posts, with their hours', () => {
+  test('Frågor och risker lists the questions, and the notes for the offer as risks, each with what it touches', () => {
     const b = stored('brf-lonnen')
     const calc = reviewCalc(b, answer(b, { '1.1': 9, '1.2': 12, '1.3': 4 }, 25))
-    expect(questions(b, calc, true).map((q) => [q.n, q.sel, q.h])).toEqual([[1, 'f:F1', 12], [2, 'f:F2', 21], [3, 'k:K2', 4]])
+    const lists = frLists(b, calc, true)
+    expect(lists.fragor.map((q) => [q.n, q.sel, q.effect])).toEqual([
+      [1, 'f:F1', { kind: 'hours', h: 12 }], [2, 'f:F2', { kind: 'hours', h: 21 }], [3, 'k:K2', { kind: 'hours', h: 4 }]])
+    expect(lists.risker.map((r) => [r.n, r.sel, r.effect])).toEqual([[1, 'f:F3', { kind: 'hours', h: 9 }]])
 
-    const none = { ...b, flags: b.flags.map((f) => (f.id === 'F1' ? { ...f, posts: [] } : f)) }
+    const none = { ...b, flags: b.flags.map((f) => (f.id === 'F1' || f.id === 'F3' ? { ...f, posts: [] } : f)) }
     const html = show(Fragor, none, answer(none, { '1.1': 9, '1.2': 12 }, 21))
     expect(html).toContain('Fråga 1')
     expect(html).toContain('Påverkar hela anbudet')
     expect(html).toContain('Påverkar 21 h')
+    expect(html).toContain('Risker')
+    expect(html).not.toContain('Arbete i garage i drift')
     expect(html).not.toContain('Markera som skickad')
+    // a link to a risk opens the risks
+    const risks = show(Fragor, none, answer(none, { '1.1': 9, '1.2': 12 }, 21), 'quantity', 'f:F3')
+    expect(risks).toContain('Risk 1')
+    expect(risks).toContain('Arbete i garage i drift')
+    expect(risks).toContain('Ingen post i kalkylen')
 
     // 1.4 has no quantity, so it is outside the total and its hours are unknown, alone or beside a post that counts
     const unknown = { ...b, flags: b.flags.map((f) => (f.id === 'F1' ? { ...f, posts: ['1.4'] } : f.id === 'F2' ? { ...f, posts: ['1.1', '1.4'] } : f)) }
     const figures = answer(unknown, { '1.1': 9, '1.2': 12, '1.3': 4, '1.4': 3 }, 25)
-    expect(questions(unknown, reviewCalc(unknown, figures), true).map((q) => q.h)).toEqual([null, null, 4])
+    expect(frLists(unknown, reviewCalc(unknown, figures), true).fragor.map((q) => q.effect)).toEqual([
+      { kind: 'unpriced', nrs: ['1.4'] }, { kind: 'unpriced', nrs: ['1.4'] }, { kind: 'hours', h: 4 }])
     const rows = show(Fragor, unknown, figures)
+    expect(rows).toContain('Påverkar 1.4 · pris saknas')
     expect(rows).not.toContain('Påverkar 0 h')
     expect(rows).not.toContain('Påverkar 9 h')
   })

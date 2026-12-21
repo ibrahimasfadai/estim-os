@@ -9,6 +9,7 @@ import { SHOW, anbudLists, formQuestions } from '../../lib/truth'
 import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
+import { useGoTab } from './parts/ov-shared'
 import { AnInput } from './parts/an-input'
 import { FormExport } from './parts/an-export'
 import { AnList } from './parts/an-lists'
@@ -96,25 +97,30 @@ function Section({ s, nr }: { s: AnbudSection; nr: number }) {
 
 export default function Anbud() {
   const { b, review } = useProject()
+  if (review) return <Unpriced />
   const lists = anbudLists(b)
   return (
     <div style={MAIN}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {review ? <Unpriced /> : <AnList id="fragor" title="Frågor till beställaren" items={lists.fragor} sub="Det som saknas eller går isär i underlaget." />}
+        <AnList id="fragor" title="Frågor till beställaren" items={lists.fragor} sub="Det som saknas eller går isär i underlaget." />
         <AnList id="forbehall" title="Förbehåll i anbudet" items={lists.forbehall} sub="Noteringar ur läsningen, att skriva in i anbudet." />
         <AnList id="internal" title="Kryssrutor att granska" items={formQuestions(b.flags)} />
       </div>
-      {!review && b.anbud.sections.length > 0 && <Form />}
+      {b.anbud.sections.length > 0 && <Form />}
     </div>
   )
 }
 
-/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off), and its form, which
- * saves what the estimator types, stays off. Its questions are on Frågor och risker. */
+/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off): the card alone. Its
+ * questions and notes are on Frågor och risker. */
 function Unpriced() {
+  const go = useGoTab()
   return (
-    <div className="card" data-testid="anbud-unpriced" style={{ padding: '30px 30px' }}>
-      <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
+    <div style={MAIN}>
+      <div className="card" data-testid="anbud-unpriced" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', padding: '22px 30px' }}>
+        <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
+        <button type="button" className="btnp" data-testid="anbud-prices" onClick={() => go('installningar')} style={{ height: 40, padding: '0 18px', fontSize: 14 }}>Lägg på era priser</button>
+      </div>
     </div>
   )
 }

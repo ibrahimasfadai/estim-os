@@ -1,13 +1,13 @@
 // Owner: U1. Project tab navigation (sidebar sub-menu and the collapsed-sidebar tab bar).
-import { Calculator, ShoppingCart, FilePenLine, LayoutGrid, MessageCircleQuestionMark, Ruler, ScanLine, Settings, Upload, type LucideIcon } from 'lucide-react'
+import { Calculator, ShoppingCart, FilePenLine, LayoutGrid, Ruler, ScanLine, Settings, Upload, type LucideIcon } from 'lucide-react'
 import { matchPath } from 'react-router'
 import type { TabKey } from '../project/ProjectShell'
 import { tabShown } from '../lib/truth'
 
 export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
-/** The tabs a private reading that is done opens with. Frågor och risker is its own: a run this browser keeps lists its
- * questions on Anbud. */
+/** The tabs a private reading that is done opens. Frågor och risker is its own, and in no navigation, as in the
+ * reference design (map §16): links lead there. A run this browser keeps lists its questions on Anbud. */
 export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud', 'fragor', 'installningar']
 /** Whether a project opens a tab: a private reading that is done, or a run this browser keeps. */
 export const tabOpen = (key: TabKey, delivered: boolean) => (delivered ? DELIVERED_TABS.includes(key) : key !== 'fragor' && tabShown(key))
@@ -23,7 +23,6 @@ export function projectTabs(delivered = false): TabDef[] {
     { key: 'inkop', label: 'Inköpslista', Icon: ShoppingCart },
     { key: 'mangder', label: 'Mängdunderlag', Icon: Ruler },
     { key: 'anbud', label: 'Anbud', Icon: FilePenLine },
-    { key: 'fragor', label: 'Frågor och risker', Icon: MessageCircleQuestionMark },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]
   return all.filter((t) => tabOpen(t.key, delivered))

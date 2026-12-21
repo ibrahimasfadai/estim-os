@@ -19,7 +19,7 @@ estimator's changes. The app shows the result and every source.
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
-| `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
+| `.github/workflows/check.yml` | the check on every pull request and every push to main; beside it, on pull requests, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/development.yml` | each merge to `main` puts its images on the Finland development deployment and moves it back on a failed check; a commit whose SQL, `deploy/managed/infra/` or consumer unit differs from the commit the last reviewed apply recorded in `APPLIED` stops before building; a red one opens an issue, see `deploy/managed/reader.md`, Deploys |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/dev-gateway.yml` | started by `tools/dev-gateway.sh`, seals the development AI gateway's address and token with that run's key |
@@ -107,8 +107,8 @@ quality pass adds. `eval/typecheck.py` checks bundles against the whole file wit
 
 ## Check
 
-Every pull request runs `.github/workflows/check.yml` with no private data and no Google login. The same commands,
-locally:
+Every pull request and every push to main runs `.github/workflows/check.yml` with no private data and no Google
+login. The same commands, locally:
 
 ```
 .venv/bin/ruff check . && .venv/bin/pyright && .venv/bin/vulture

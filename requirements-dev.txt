@@ -1,5 +1,6 @@
 # The check's tools, on the Mac and the runners, after requirements.txt; the server never installs them.
 pytest==9.2.0
+pytest-xdist==3.9.0
 ruff==0.17.7
 pyright==1.1.414
 vulture==2.16

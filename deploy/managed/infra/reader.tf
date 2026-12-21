@@ -37,9 +37,10 @@ resource "google_compute_instance" "reader" {
     scopes = ["cloud-platform"]
   }
   metadata = {
-    block-project-ssh-keys = "true"
-    enable-oslogin         = "TRUE"
-    serial-port-enable     = "FALSE"
+    block-project-ssh-keys  = "true"
+    enable-guest-attributes = "TRUE"
+    enable-oslogin          = "TRUE"
+    serial-port-enable      = "FALSE"
     startup-script = templatefile("${path.module}/reader.sh.tftpl", {
       project     = local.project
       number      = data.google_project.current.number

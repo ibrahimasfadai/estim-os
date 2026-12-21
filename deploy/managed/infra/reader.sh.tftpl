@@ -40,6 +40,8 @@ grep -qx 'ENVIRONMENT=development' /run/estim/runtime
 systemctl is-enabled --quiet estim-consumer.service || exit 1
 systemctl is-active --quiet docker.service || exit 1
 systemctl is-active --quiet estim-consumer.service || exit 1
+curl -fsS --max-time 5 -X PUT -H 'Metadata-Flavor: Google' --data "$IMAGE $(cat /proc/sys/kernel/random/boot_id)" \
+  http://metadata.google.internal/computeMetadata/v1/instance/guest-attributes/estim/idle || true
 systemctl --no-block poweroff || exit 1
 exit 42
 LAUNCH

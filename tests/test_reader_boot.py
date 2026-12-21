@@ -108,7 +108,7 @@ def test_only_deliberate_idle_exit_on_live_development_vm_requests_shutdown(tmp_
     tools.mkdir()
     for name in ("grep", "mkdir", "cat"):
         (tools / name).symlink_to("/usr/bin/" + name if name == "grep" else "/bin/" + name)
-    settings = {"PATH": str(tools), "BASH_ENV": str(env)}
+    settings = {"PATH": str(tools), "BASH_ENV": str(env), "IMAGE": "demo-consumer"}
     subprocess.run(["/bin/bash"], input=render().replace("demo-environment", "development"), env=settings,
                    cwd=tmp_path, check=True, text=True, timeout=5)
     unit = configparser.ConfigParser(interpolation=None)
@@ -118,6 +118,8 @@ def test_only_deliberate_idle_exit_on_live_development_vm_requests_shutdown(tmp_
     assert command == ["/bin/bash", "./run/estim/launch"]
     assert service["Restart"] == "always" and service["RestartPreventExitStatus"] == "42"
     env.write_text(r'''
+cat() { echo boot-id; }
+curl() { echo "$*"; }
 docker() { echo "$MARK"; return "$EXIT"; }
 systemctl() { echo "$*"; [[ "$*" != "$FAIL" ]]; }
 ''')
@@ -129,6 +131,7 @@ systemctl() { echo "$*"; [[ "$*" != "$FAIL" ]]; }
 
     request = "--no-block poweroff"
     stopped = attempt()
+    assert "--data demo-consumer boot-id" in stopped.stdout and "/guest-attributes/estim/idle" in stopped.stdout
     assert stopped.returncode == 42 and stopped.stdout.splitlines().count(request) == 1
     assert attempt(fail=request).returncode != 42
     for result in (attempt("137"), attempt("0"), attempt("1"), attempt(marker=""),

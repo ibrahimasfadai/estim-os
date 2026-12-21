@@ -16,7 +16,7 @@ test('a counted line marks every label on each sheet, with the sum per sheet and
   const viewer = panel.getByTestId('source-page')
   for (const [i, n] of [[0, 4], [1, 3]] as const) {
     await sheets.nth(i).getByRole('button').click()
-    await expect(panel.getByText(new RegExp(`^Sida ${i + 1} av 3`))).toBeVisible()
+    await expect(panel.getByText(new RegExp(`Sida ${i + 1} av 3$`))).toBeVisible() // after "Referens {i} av 2 · "
     await expect(viewer.locator('[data-mark]')).toHaveCount(n)
     // every mark lies inside the part of the viewer you can see
     await expect.poll(() => viewer.evaluate((v) => {

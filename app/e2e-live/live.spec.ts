@@ -211,8 +211,8 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await expect(page).toHaveURL(/sel=s%3A/)
   await expect(panel).toHaveCount(0)
   await page.getByTestId('post-1.3').click()
-  await expect(panel.getByTestId('source-quote')).toHaveText('”Lastbalansering ska ingå för samtliga laddplatser”')
-  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]')).toHaveCount(1)
+  await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
+  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
 
   await close()
   await page.goto(`${P}/oversikt`)
@@ -228,7 +228,8 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await expect(panel.getByTestId('source-page')).toBeVisible()
   await close()
   await page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3').getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
-  await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+  await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
+  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
 })
 
 test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
@@ -344,7 +345,7 @@ test('an open row shows each post that takes it, with its hours, and keeps the l
   await expect(page.locator('[data-testid^="krav-K"]')).toHaveCount(6)
   // the post's second source, not the row's own quote, opens in the Källpanel
   await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
-  await expect(page.getByTestId('kallpanel').getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+  await expect(page.getByTestId('kallpanel').getByLabel('Beskrivning, sida 1')).toBeVisible()
   await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
 })
 
@@ -392,7 +393,7 @@ test('every hours total names the post it leaves out', async ({ page }) => {
 
 })
 
-// A line's source on a small laptop screen: the quote as text, chips told apart, the page opened on the quote.
+// A line's source on a small laptop screen: the page named and opened on the quote's box, one chip per page (D63).
 test.describe('a line\'s source at 1280×720', () => {
   test.use({ viewport: { width: 1280, height: 720 } })
   const QUOTES = ['Lastbalansering ska ingå för samtliga laddplatser', '6 st laddboxar monteras på vägg']
@@ -403,34 +404,32 @@ test.describe('a line\'s source at 1280×720', () => {
     return page.getByTestId('kallpanel')
   }
 
-  test('the quote is visible text with its document and page, without hovering', async ({ page }) => {
-    const viewer = (await open(page)).getByTestId('source-viewer')
-    await expect(viewer.getByTestId('source-quote')).toBeVisible()
-    await expect(viewer.getByTestId('source-quote')).toHaveText(`”${QUOTES[0]}”`)
+  test('the source names its document and page, without hovering, and the panel prints no quote', async ({ page }) => {
+    const panel = await open(page)
+    const viewer = panel.getByTestId('source-viewer')
     await expect(viewer.getByText('Beskrivning', { exact: true })).toBeVisible()
     await expect(viewer.getByText(/^Sida 1 av 2/)).toBeVisible()
+    await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
+    for (const q of QUOTES) await expect(panel).not.toContainText(q)
   })
 
-  test('two sources of one line have chips with different names', async ({ page }) => {
+  test('two sources of one line on one page are one chip in the panel, pressed for either', async ({ page }) => {
     const panel = await open(page)
     const chips = panel.getByRole('button', { name: /^Beskr\. s\. 1/ })
-    await expect(chips).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
-    // the open row in Moment names them the same way
-    await expect(page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
-    await chips.nth(1).click()
-    await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'true')
-    await expect(panel.getByTestId('source-quote')).toHaveText(`”${QUOTES[1]}”`)
+    await expect(chips).toHaveText(['Beskr. s. 1'])
+    const row = page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })
+    await expect(row).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
+    await row.nth(1).click()
+    await expect(chips).toHaveAttribute('aria-pressed', 'true')
   })
 
-  test('the viewer is at least 300 px tall and the highlight is wholly inside it', async ({ page }) => {
+  test('the viewer is at least 300 px tall and it opens with the shown quote\'s box wholly inside it', async ({ page }) => {
     const panel = await open(page)
     const viewer = panel.getByTestId('source-page')
+    const row = page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })
     for (const i of [0, 1]) {
-      await panel.getByRole('button', { name: /^Beskr\. s\. 1/ }).nth(i).click()
-      await expect(panel.getByRole('button', { name: /^Beskr\. s\. 1/ }).nth(i)).toHaveAttribute('aria-pressed', 'true')
+      await row.nth(i).click()
       expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(300)
-      // the focused box is the shown quote alone, and it lies inside the part of the viewer you can see
-      await expect(viewer.locator('[data-focus="true"]')).toHaveCount(1)
       await expect.poll(() => viewer.evaluate((v) => {
         const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
         return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
@@ -439,11 +438,25 @@ test.describe('a line\'s source at 1280×720', () => {
   })
 })
 
+// A page refused or never sent stays a white sheet with its boxes, and the estimator stays in the project (D62).
+for (const status of [403, 404]) {
+  test(`a page answered ${status} is a white sheet with its boxes, and the project stays open`, async ({ page }) => {
+    await page.route('**/pages/*.webp', (r) => r.fulfill({ status }))
+    await page.goto(`${P}/moment`)
+    await page.getByTestId('post-1.3').click()
+    const panel = page.getByTestId('kallpanel')
+    await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
+    await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
+    await expect(panel.getByTestId('source-page').locator('img')).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`${P}/moment`))
+  })
+}
+
 // Anbud on a result without a tender form: the questions and the reservations, each with its source, ready to copy.
 test.describe('Anbud', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
-  type Item = { id: string; title: string; desc?: string; text?: string; refs: { q: string }[] }
-  const bundle = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
+  type Item = { id: string; title: string; desc?: string; text?: string; refs: { d: string; p: number; q: string }[] }
+  const bundle = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { docs: { id: string; name: string }[]; flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
 
   test('opens from the menu, and every flag is a question or a reservation with a source that opens', async ({ page }) => {
     const b = await bundle(page)
@@ -467,7 +480,8 @@ test.describe('Anbud', () => {
       await expect(links, it.sel).toHaveCount(it.refs.length)
       for (const [i, r] of it.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByTestId('source-quote'), `${it.sel} source ${i + 1}`).toHaveText(`”${r.q}”`)
+        await expect(panel.getByLabel(`${b.docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`), `${it.sel} source ${i + 1}`).toBeVisible()
+        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), `${it.sel} source ${i + 1}`).toBeVisible()
         await expect(panel).toContainText(it.title)
       }
     }
@@ -510,11 +524,11 @@ test.describe('Anbud', () => {
 // found on a real result: a product whose post reads as labour, a charger whose name says kabel, and labour that no
 // product names.
 test.describe('Inköpslista', () => {
-  type Product = { id: string; code: string; name: string; enr?: string; q: number | null; unit: string; lvl: string; refs: { q: string }[] }
-  const result = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { products: Product[]; posts: { nr: string; name: string }[] }
+  type Product = { id: string; code: string; name: string; enr?: string; q: number | null; unit: string; lvl: string; refs: { d: string; p: number; q: string }[] }
+  const result = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { docs: { id: string; name: string }[]; products: Product[]; posts: { nr: string; name: string }[] }
 
   test('opens from the menu, and every product is a row with its count, its E-nummer and sources that open on the quote', async ({ page }) => {
-    const { products } = await result(page)
+    const { products, docs } = await result(page)
     expect(products.map((p) => p.id)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5'])
     await page.goto(`${P}/oversikt`)
     await page.getByRole('navigation', { name: 'Projektets delar' }).getByTestId('ptab-inkop').click()
@@ -533,8 +547,8 @@ test.describe('Inköpslista', () => {
       await expect(links, p.id).toHaveCount(p.refs.length)
       for (const [i, r] of p.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByTestId('source-quote'), `${p.id} source ${i + 1}`).toHaveText(`”${r.q}”`)
-        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]'), `${p.id} source ${i + 1}`).toHaveCount(1)
+        await expect(panel.getByLabel(`${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`), `${p.id} source ${i + 1}`).toBeVisible()
+        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), `${p.id} source ${i + 1}`).toBeVisible()
         await expect(panel).toContainText(p.name)
       }
     }
@@ -542,10 +556,10 @@ test.describe('Inköpslista', () => {
     // a code shows only where a quote of the product prints it: in the row, on the page and on the card
     await expect(page.getByTestId('inkop-P1')).toContainText('Home 11 · Volta')
     await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
-    for (const [id, tag, onCard] of [['P1', 'Home 11', 1], ['P3', '·', 0]] as const) {
+    for (const [id, tag, onCard] of [['P1', 'Home 11', 1], ['P3', 'Träff', 0]] as const) {
       const { name, code } = products.find((p) => p.id === id) as Product
       await page.getByTestId(`inkop-${id}`).getByRole('button').first().click()
-      await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][title="${name}"]`), `${id} tag on the page`).toHaveText(tag)
+      await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][aria-label="${tag === 'Träff' ? 'Sökträff' : name}"]`).first(), `${id} tag on the page`).toHaveText(tag)
       const card = panel.locator('.card').filter({ has: page.getByText(name, { exact: true }) })
       await expect(card, `${id} card`).toHaveCount(1)
       await expect(card.getByText(code, { exact: true }), `${id} code on the card`).toHaveCount(onCard)

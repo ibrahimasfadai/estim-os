@@ -666,6 +666,8 @@ test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, 
   const fresh = await browser.newContext()
   const again = await fresh.newPage()
   await again.goto(`${P}/krav`)
+  // the list the tab opens on shows a signed row's sign-off too
+  await expect(again.getByTestId('krav-sign-K3')).toHaveText('Stämmer inte')
   await again.getByTestId('krav-flt-all').click()
   await expect(again.getByTestId('krav-signed')).toHaveText('Signerade 2 av 6 rader · 1 stämmer inte')
   await expect(again.getByTestId('krav-sign-K1')).toHaveText('Stämmer')

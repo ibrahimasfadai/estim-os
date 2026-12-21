@@ -116,9 +116,9 @@ export default function Krav() {
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
                     {uniqRefs(k.refs, short).slice(0, 3).map((r, j) => <RefLink key={j} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
                     {open && kk === 'utan' && <span style={{ color: 'var(--ink)' }}>Kan påverka priset</span>}
-                    {open && (
+                    {(open || v) && (
                       <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={kk} />{KR_ST[kk]}</span>
+                        {open && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={kk} />{KR_ST[kk]}</span>}
                         {v && <span data-testid={`krav-sign-${k.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink)' }}><StatusGlyph kind={v.ok ? 'check' : 'x'} />{v.ok ? 'Stämmer' : 'Stämmer inte'}</span>}
                       </span>
                     )}

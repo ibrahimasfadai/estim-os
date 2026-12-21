@@ -9,7 +9,7 @@ import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { pageKey, postsOnDoc } from '../../viewers/pageIndex'
 import { pageState } from '../../viewers/status'
-import { unreadFiles } from '../../lib/truth'
+import { kravKey, unreadFiles } from '../../lib/truth'
 import { unreadLine } from '../../app/reading'
 import { orderGroups, pageKind, type PageKind } from './parts/ul-docs'
 
@@ -29,7 +29,7 @@ export default function Underlag() {
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
   const rows = useMemo(() => {
-    const noPost = new Set(b.krav.filter((k) => !k.posts?.length).flatMap((k) => k.refs.map((r) => pageKey(r.d, r.p))))
+    const noPost = new Set(b.krav.filter((k) => kravKey(k) === 'utan').flatMap((k) => k.refs.map((r) => pageKey(r.d, r.p))))
     return docs.map((d) => {
       const c: Record<PageKind, number> = { link: 0, krav: 0, info: 0, scan: 0 }
       d.pages.forEach((_, i) => { const k = pageKind(b, m, d, i + 1); if (k) c[k]++ })
@@ -145,7 +145,7 @@ function Note({ glyph, t }: { glyph: GlyphKind; t: string }) {
 function DocRow({ d, c, open, n, h, first, on, onOpen }: { d: Doc; c: Record<PageKind, number>; open: number; n: number; h: number; first: number; on: boolean; onOpen: (r: Ref) => void }) {
   const notes: [GlyphKind, string][] = []
   if (c.scan) notes.push(['x', plural(c.scan, 'sida skannad, svårläst', 'sidor skannade, svårlästa')])
-  // a page that holds a requirement no post takes, whatever else the page gave
+  // a page that holds a requirement Leveranskrav lists under Utan post i kalkylen, whatever else the page gave
   if (open) notes.push(['half', plural(open, 'sida gav leveranskrav utan post', 'sidor gav leveranskrav utan post')])
   if (c.info && (n || c.krav || c.scan)) notes.push(['ring', plural(c.info, 'sida rör inte el', 'sidor rör inte el')])
   if (!notes.length) notes.push(n || c.krav ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])

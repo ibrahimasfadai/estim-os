@@ -12,6 +12,11 @@ const darkAt = (page: Page, sheet: string, y: number) => page.getByTestId('kallp
   return [...s.querySelectorAll('[data-focus="true"]')].some((b) => Math.abs((b.getBoundingClientRect().top - r.top) / r.height * 100 - y) < 1)
 }, y)
 const SECOND = 10 // post 1.3's second quote, "6 st laddboxar monteras på vägg", on the line at 10 % of Beskrivning's page 1
+/** The top of the line that holds a quote, in percent of its page's height (the run's b/lines/<doc>.json). */
+const lineOf = (r: { d: string; p: number; q: string }) => {
+  const pages = JSON.parse(readFileSync(new URL(`./runs/brf-lonnen/20260101-120000/b/lines/${r.d}.json`, import.meta.url), 'utf8')) as [number, number, number, number, string][][]
+  return pages[r.p - 1].find((l) => r.q.startsWith(l[4]) || l[4].includes(r.q))![1]
+}
 /** What each remaining tab shows once its project has loaded. */
 const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['oversikt', (p) => p.getByTestId('ov-total')],
@@ -498,8 +503,9 @@ test.describe('Anbud', () => {
       await expect(links, it.sel).toHaveCount(it.refs.length)
       for (const [i, r] of it.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByLabel(`${b.docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`), `${it.sel} source ${i + 1}`).toBeVisible()
-        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), `${it.sel} source ${i + 1}`).toBeVisible()
+        const sheet = `${b.docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
+        await expect(panel.getByLabel(sheet), `${it.sel} source ${i + 1}`).toBeVisible()
+        await expect.poll(() => darkAt(page, sheet, lineOf(r)), `${it.sel} source ${i + 1} on its line`).toBe(true)
         await expect(panel).toContainText(it.title)
       }
     }
@@ -565,8 +571,9 @@ test.describe('Inköpslista', () => {
       await expect(links, p.id).toHaveCount(p.refs.length)
       for (const [i, r] of p.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByLabel(`${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`), `${p.id} source ${i + 1}`).toBeVisible()
-        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first(), `${p.id} source ${i + 1}`).toBeVisible()
+        const sheet = `${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
+        await expect(panel.getByLabel(sheet), `${p.id} source ${i + 1}`).toBeVisible()
+        await expect.poll(() => darkAt(page, sheet, lineOf(r)), `${p.id} source ${i + 1} on its line`).toBe(true)
         await expect(panel).toContainText(p.name)
       }
     }

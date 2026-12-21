@@ -4,7 +4,8 @@ import { plural } from '../lib/format'
 import { refreshProjects } from '../app/readings'
 import { useMe } from '../app/me'
 import { cancel, closed, Rejected, resume, submit, transfers, type Checked, type Selection, type Submission, type Transfers } from '../app/privateUpload'
-import { takeDropped } from '../app/dropped'
+import { dropped, takeDropped } from '../app/dropped'
+import type { Drop } from '../app/upload'
 import DropZone from './DropZone'
 
 function fileList(paths: string[], name?: string) {
@@ -25,6 +26,8 @@ export default function PrivateUpload() {
   const [firm, setFirm] = useState('')
   const [current, setCurrent] = useState<Checked>()
   const [selection, setSelection] = useState<Selection>()
+  // a tender dropped on Start waits here until its firm is known, and goes when the page is left
+  const [held, setHeld] = useState(dropped)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(() => new URLSearchParams(location.search).has('avslutad') ? closed : '')
   const active = useRef<AbortController | null>(null)
@@ -32,21 +35,22 @@ export default function PrivateUpload() {
   function show(result: Transfers) {
     setList(result)
     setFirm(result.firms.length === 1 ? result.firms[0] : '')
-    if (result.firms.length === 1) take(result.firms[0])
+    if (result.firms.length === 1 && held) adopt(held, result.firms[0])
   }
 
-  /** A tender dropped on Start becomes the selection once its firm is known. */
-  function take(firm: string) {
-    const drop = takeDropped()
-    if (drop) setSelection({ drop, firm, ticket: crypto.randomUUID() })
-    return !!drop
+  function adopt(drop: Drop, firm: string) {
+    setSelection({ drop, firm, ticket: crypto.randomUUID() })
+    setHeld(null)
   }
 
   useEffect(() => {
+    takeDropped()
     let disposed = false
     transfers().then(result => { if (!disposed) show(result) })
       .catch(() => { if (!disposed) setError('Det gick inte att hämta uppladdningarna. Ladda om sidan.') })
     return () => { disposed = true; active.current?.abort() }
+    // runs once: show reads the drop held at the first render, and nothing can adopt it before the list arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function remember(upload: Submission) {
@@ -163,7 +167,7 @@ export default function PrivateUpload() {
       {current ? <h2 style={{ margin: 0, fontWeight: 500 }}>{title(current)}</h2>
         : list && (list.firms.length ? (
           <label style={{ display: 'grid', gap: 6 }}>Företag
-            <select className="in" value={firm} disabled={!!message} onChange={e => { setFirm(e.target.value); if (!take(e.target.value)) clearSelection() }}>
+            <select className="in" value={firm} disabled={!!message} onChange={e => { setFirm(e.target.value); clearSelection(); if (held) adopt(held, e.target.value) }}>
               <option value="" disabled>Välj företag</option>
               {list.firms.map(id => <option key={id} value={id}>{company(id)}</option>)}
             </select>
@@ -171,6 +175,7 @@ export default function PrivateUpload() {
         ) : <span>Du har inte behörighet att skapa projekt.</span>)}
       {error && <div role="alert" style={{ color: 'var(--danger)' }}>{error}</div>}
       {message && <div role="status">{message}</div>}
+      {!current && held && !!list?.firms.length && fileList(held.files.map(f => f.path), held.name)}
       {current && current.state !== 'open' ? !message && <>
         {readingLink(current)}
         <button className="btn" onClick={back}>Tillbaka till uppladdningar</button>

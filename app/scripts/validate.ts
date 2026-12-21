@@ -594,6 +594,7 @@ function selftest(): never {
     ["{b.meta.place || '[ADRESS]'}", 'code', true, 'src/screens/Home.tsx:40'],
     ["{p.contact || '[NAMN]'}", 'code', true, 'src/screens/ProjectList.tsx:90'],
     ["{p.date || '[DATUM] saknas'}", 'code', true, 'src/screens/ProjectList.tsx:91'],
+    ["{b.meta.client ?? '[KUND]'}", 'code', true, 'src/screens/ProjectList.tsx:92'],
   ]
   let bad = 0
   for (const [txt, mode, want, where = 'selftest'] of cases) {

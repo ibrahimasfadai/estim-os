@@ -65,7 +65,7 @@ function ReviewDownload({ onClose }: { onClose: () => void }) {
       if (!r.ok) throw new Error(`export ${r.status}`)
       download(await r.blob(), file)
       setGot(review.revision)
-      await reload()
+      void reload()
     } catch {
       toast(`${file} är inte nedladdad.`)
       await reload()

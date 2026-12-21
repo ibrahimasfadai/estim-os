@@ -7,9 +7,10 @@ import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
-  nextStep, screenShown, sectionUnknown, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
+  FIELD_FILL, anbudLists, assumedNote, assumedPosts, basisText, fieldFill, assumedPct, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
+  nextStep, screenShown, sectionUnknown, shown, signCount, signText, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
+import { LV } from '../ui/level'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
 const ref = { d: 'D1', p: 1, q: 'text' }
@@ -51,10 +52,26 @@ describe('what exists', () => {
 
 describe('post facts', () => {
   test('source: a ref in refs or qtyRefs, or none', () => {
-    expect(noSourceText(post({ nr: '1', refs: [] }), true)).toBe('Ingen källa kopplad')
-    expect(noSourceText(post({ nr: '1', refs: [ref] }), true)).toBeNull()
-    expect(noSourceText(post({ nr: '1', refs: [], qtyRefs: [ref] }), true)).toBeNull()
-    expect(noSourceText(post({ nr: '1', refs: [] }), false)).toBeNull()
+    expect(noSourceText(post({ nr: '1', refs: [] }))).toBe('Ingen källa kopplad')
+    expect(noSourceText(post({ nr: '1', refs: [ref] }))).toBeNull()
+    expect(noSourceText(post({ nr: '1', refs: [], qtyRefs: [ref] }))).toBeNull()
+  })
+  test('a basis that is only the id of a row of the shared table shows nothing; any other basis shows', () => {
+    const tables = [{ id: 'shared', rows: [{ id: 'S1', cells: {} }] }, { id: 'counts', rows: [{ id: 'S2', cells: {} }] }]
+    expect(basisText(post({ nr: '1', basis: 'S1' }), tables)).toBeNull()
+    expect(basisText(post({ nr: '1', basis: 'S2' }), tables)).toBe('S2')
+    expect(basisText(post({ nr: '1', basis: 'En styrenhet för alla platser' }), tables)).toBe('En styrenhet för alla platser')
+    expect(basisText(post({ nr: '1', basis: 'S1' }), [])).toBe('S1')
+    expect(basisText(post({ nr: '1' }), tables)).toBeNull()
+  })
+  test('a quantity the estimator set reads Satt av dig, whether it was missing or assumed', () => {
+    const b = bundle([post({ nr: '1', q: null, lvl: 'SM' }), post({ nr: '2', q: 3, lvl: 'A' })])
+    const c = computeCalc(b, { ...emptyProj(), overrides: { '1': { q: 2 }, '2': { q: 4 } } })
+    for (const nr of ['1', '2']) {
+      const { lvl, q } = c.posts[nr]
+      expect((origin(lvl, q, true) ?? LV[lvl]).label).toBe('Satt av dig')
+      expect((origin(lvl, q, true) ?? LV[lvl]).hint).toBe('Mängden är bekräftad eller ändrad av dig')
+    }
   })
   test('quantity origin in the words of the prototype, Saknar mängd when SM or without a quantity', () => {
     expect(origin('B', 3, true)?.label).toBe('Står i underlaget')
@@ -270,10 +287,6 @@ describe('words that would claim too much', () => {
     expect(nextStep({ flags: [], krav: [] }, false)).toEqual({ open: false, text: 'Klart' })
     const flags = (['saknas', 'motstrid', 'notering'] as const).map((kind) => ({ kind }) as Flag)
     expect(nextStep({ flags, krav: [] }, true)).toEqual({ open: true, text: '2 att komplettera' })
-  })
-  test('the row over a post\'s source chips is called a source with the backend', () => {
-    expect(sourceLabel(true)).toBe('Källa')
-    expect(sourceLabel(false)).toBe('Leveranskravet')
   })
 })
 

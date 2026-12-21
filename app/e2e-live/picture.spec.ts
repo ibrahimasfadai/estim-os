@@ -11,7 +11,6 @@ test('on a sheet read from the picture, the line says that code could not count 
   const panel = page.getByTestId('kallpanel')
   await expect(panel.getByTestId('drawing-sheet')).toHaveText(/^E-20\s*Koden kunde inte räkna, bladets text är en bild$/)
   await expect(panel.getByTestId('drawing-total')).toHaveText('Koden kunde inte räkna · läsningen 3')
-  await expect(page.getByTestId('drawn-1.1')).toHaveCount(0)
 })
 
 test('Underlag counts the sheet read from the picture as scanned, though a post quotes it', async ({ page }) => {

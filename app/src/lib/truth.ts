@@ -7,7 +7,7 @@
  */
 import { API } from '../projects'
 import type {
-  AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl,
+  AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl, Table,
 } from '../types/bundle'
 import type { CalcResult, PostCalc } from '../types/calc'
 import { LV, type GlyphKind } from '../ui/level'
@@ -44,7 +44,7 @@ export const SHOW = shown(LIVE)
 
 /** The header button that opens the Excel download. */
 export const exportLabel = (live = LIVE) => (live ? 'Ladda ner' : 'Integration')
-/** Where a post's time per unit comes from, in the prototype's words (map §8.2). */
+/** Where a post's time per unit comes from, in the reference design's words (map §8.2). */
 export const tSource = () => 'estims schablon'
 /** Nothing marks a pipeline result ready to send. */
 export const statusOf = (meta: Pick<Meta, 'status'>, live = LIVE) => (live ? 'Under kalkyl' : meta.status)
@@ -60,12 +60,18 @@ export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE) 
 
 /** A post has a source when it carries a ref. Code verifies every ref before it reaches the app. */
 export const hasSource = (p: Pick<Post, 'refs' | 'qtyRefs'>) => p.refs.length > 0 || (p.qtyRefs?.length ?? 0) > 0
-/** In place of source chips, with the backend, for a post without a source; null shows the chips. */
-export const noSourceText = (p: Pick<Post, 'refs' | 'qtyRefs'>, live = LIVE) => (live && !hasSource(p) ? 'Ingen källa kopplad' : null)
+/** In place of source chips, for a post without a source; null shows the chips. */
+export const noSourceText = (p: Pick<Post, 'refs' | 'qtyRefs'>) => (hasSource(p) ? null : 'Ingen källa kopplad')
+/** A post's basis as text, or null. A post that rests on a row of the 'shared' table has only that row's id there
+ * (pipeline/integrated.py), and the row's page is among the post's chips. */
+export function basisText(p: Pick<Post, 'basis'>, tables: Pick<Table, 'id' | 'rows'>[]): string | null {
+  if (!p.basis) return null
+  return tables.find((t) => t.id === 'shared')?.rows.some((r) => r.id === p.basis) ? null : p.basis
+}
 
 export type Origin = Pick<(typeof LV)[RuntimeLvl], 'label' | 'hint' | 'glyph'>
 /**
- * Where a quantity comes from, with the backend, in the prototype's words for B, R, A and SM (ui/level.ts). q is the
+ * Where a quantity comes from, with the backend, in the reference design's words for B, R, A and SM (ui/level.ts). q is the
  * effective quantity; leave it out where there is none (a table row). A quantity that is not known reads as SM.
  * undefined keeps the level's own label: I, SC, SP and EXT, and without the backend.
  */
@@ -85,7 +91,7 @@ export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: st
   }
 }
 
-/** With the backend: the quantity is unknown, so the post shows "Okänd" and no hours. Without it: always false. */
+/** With the backend: the quantity is unknown, so the post shows no quantity and no hours. Without it: always false. */
 export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')
 export const UNKNOWN = 'Okänd'
 /** With the backend: every post of the moment that could count has an unknown quantity, so the moment shows "–", not "0 h". */
@@ -93,8 +99,8 @@ export function sectionUnknown(ps: Pick<Post, 'nr' | 'outside' | 'lvl'>[], calc:
   const own = ps.filter((p) => !p.outside && p.lvl !== 'EXT')
   return live && own.length > 0 && own.every((p) => !!calc.posts[p.nr] && unknownQty(calc.posts[p.nr], live))
 }
-/** The label over a post's source chips. Without the backend the design's own word. */
-export const sourceLabel = (live = LIVE) => (live ? 'Källa' : 'Leveranskravet')
+/** The label over a post's source chips. */
+export const sourceLabel = () => 'Leveranskravet'
 
 /* ---------------------------------------------------------------- requirements */
 

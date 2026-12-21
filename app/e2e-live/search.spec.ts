@@ -9,8 +9,6 @@ test('Sök finds a word in the posts, the tender text and the questions, and a h
   await expect(page.getByTestId('ov-total')).toBeVisible()
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
-  await expect(dialog.getByText('Prova')).toBeVisible()
-
   const input = dialog.getByTestId('search-input')
   await input.fill('zzqx')
   await expect(dialog.getByTestId('search-summary')).toHaveText('Inga träffar. Prova ett annat ord.')
@@ -32,15 +30,41 @@ test('Sök finds a word in the posts, the tender text and the questions, and a h
   await expect(page.getByTestId('kallpanel').getByText('Träff', { exact: true })).toBeVisible()
 })
 
-test('Sök says when the project could not be fetched, and tries again on request', async ({ page }) => {
+test('a result with no words of its own offers no Prova row', async ({ page }) => {
+  // runs/brf-lonnen has search.suggest [], as every reading's result has
+  await page.goto(`${P}/oversikt`)
+  await page.getByTestId('search-btn').click()
+  const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
+  const input = dialog.getByTestId('search-input')
+  await input.fill('laddbox')
+  await expect(dialog.getByText('Poster i kalkylen')).toBeVisible()
+  await input.fill('')
+  await expect(dialog.getByText('Prova')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'laddbox', exact: true })).toHaveCount(0)
+})
+
+test('Sök opens on a screen with nothing to search, and a word finds nothing there', async ({ page }) => {
+  await page.route('**/api/projects', (route) => route.fulfill({ json: [] }))
+  await page.goto('/projekt')
+  await expect(page.getByTestId('search-btn')).toBeEnabled()
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
+  await dialog.getByTestId('search-input').fill('kabel')
+  await expect(dialog.getByTestId('search-summary')).toHaveText('Inga träffar. Prova ett annat ord.')
+  await expect(dialog).toHaveCount(1)
+})
+
+test('Sök says in one plain line when the project could not be fetched, and tries again on request', async ({ page }) => {
   await page.route('**/api/projects/brf-lonnen', (route) => route.fulfill({ status: 500 }))
   await page.goto(`${P}/oversikt`)
   await page.getByTestId('search-btn').click()
   const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
-  await expect(dialog.getByTestId('search-summary')).toHaveText('Kalkylen kunde inte hämtas. Försök igen')
+  await expect(dialog.getByTestId('search-failed')).toHaveText('Kalkylen kunde inte hämtas. Försök igen')
+  await expect(dialog.getByTestId('search-summary')).toHaveCount(0)
   await page.unroute('**/api/projects/brf-lonnen')
   await dialog.getByRole('button', { name: 'Försök igen' }).click()
-  await expect(dialog.getByText('Prova')).toBeVisible()
+  await dialog.getByTestId('search-input').fill('laddbox')
+  await expect(dialog.getByText('Poster i kalkylen')).toBeVisible()
 })
 
 test('the list finds a project by its name and says so when nothing matches', async ({ page }) => {

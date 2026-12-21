@@ -13,7 +13,6 @@ import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
 import { useCanUpload } from './me'
-import { useSearchTarget } from '../project/Search'
 
 const SW = 1.6
 
@@ -42,7 +41,6 @@ export default function Header() {
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const setSearch = useShellUi((s) => s.setSearch)
-  const searchable = !!useSearchTarget()
   const setExport = useShellUi((s) => s.setExport)
   const peek = useShellUi((s) => s.panelPeek)
   const setPeek = useShellUi((s) => s.setPanelPeek)
@@ -68,7 +66,7 @@ export default function Header() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
           {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && !delivered && <SaveStatus />}
-          <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} disabled={!searchable} aria-haspopup="dialog">
+          <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} aria-haspopup="dialog">
             <Search size={15} strokeWidth={SW} />Sök
           </button>
           {pid && canEdit && !delivered && w.kind === 'project' && (

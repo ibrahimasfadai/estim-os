@@ -15,15 +15,15 @@ import { useShellUi } from '../app/ui'
 import { where } from '../app/nav'
 import { computeCalc, reviewCalc } from '../lib/calc'
 import { fmtH, fmtNum } from '../lib/format'
-import { coverage, cut, linesCorpus, normQ, quotesCorpus, search, suggestions, type Corpus, type Cut, type Results } from '../lib/search'
+import { coverage, cut, linesCorpus, normQ, quotesCorpus, search, type Corpus, type Cut, type Results } from '../lib/search'
 import { loadLines } from '../viewers/data'
 import { LevelChip } from '../ui/LevelChip'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { requestOpen } from './Kallpanel/bus'
 
 /** The project Sök searches: the open one once its result is there, on a screen without one the newest of the list,
- * else none, and then Sök is off. */
-export function useSearchTarget(): ProjectId | null {
+ * else none, and then every word finds nothing (map §1.2: Sök opens on every screen). */
+function useSearchTarget(): ProjectId | null {
   const w = where(useLocation().pathname)
   const added = useStore((s) => s.added)
   const loaded = useReadings((s) => s.loaded)
@@ -38,18 +38,18 @@ export function useSearchTarget(): ProjectId | null {
 export function SearchModal() {
   const open = useShellUi((s) => s.searchOpen)
   const pid = useSearchTarget()
-  useEffect(() => { if (open && !pid) useShellUi.getState().setSearch(false) }, [open, pid])
-  if (!open || !pid) return null
-  return createPortal(<Dialog key={pid} pid={pid} />, document.body)
+  if (!open) return null
+  return createPortal(<Dialog key={pid ?? '-'} pid={pid} />, document.body)
 }
 
 type Searched = { b: ProjectBundle; corpus: Corpus; review: Review | null }
 
 /** What the search reads in one project: null while it loads, 'failed' when a part of it could not be fetched. */
-function useSearched(pid: ProjectId, attempt: number): Searched | 'failed' | null {
-  const run = useReadings((s) => doneRun(s, pid))
+function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed' | null {
+  const run = useReadings((s) => (pid ? doneRun(s, pid) : undefined))
   const [found, setFound] = useState<Searched | 'failed' | null>(null)
   useEffect(() => {
+    if (!pid) return
     let live = true
     setFound(null)
     const text = async (b: ProjectBundle): Promise<Searched> => {
@@ -72,8 +72,9 @@ function useSearched(pid: ProjectId, attempt: number): Searched | 'failed' | nul
 }
 
 type Row = { key: string; go: () => void }
+const NONE: Results = { posts: [], lines: [], asks: [], nLines: 0, pages: 0, linked: 0 }
 
-function Dialog({ pid }: { pid: ProjectId }) {
+function Dialog({ pid }: { pid: ProjectId | null }) {
   const nav = useNavigate()
   const loc = useLocation()
   const close = () => useShellUi.getState().setSearch(false)
@@ -87,13 +88,13 @@ function Dialog({ pid }: { pid: ProjectId }) {
   const [attempt, setAttempt] = useState(0)
   const got = useSearched(pid, attempt)
   const data = got === 'failed' ? null : got
-  const st = useProj(pid)
+  const st = useProj(pid ?? '')
   const b = data?.b ?? null
 
   useEffect(() => { input.current?.select() }, [])
   const calc = useMemo(() => (data ? (data.review ? reviewCalc(data.b, data.review) : computeCalc(data.b, st)) : null), [data, st])
-  const tries = useMemo(() => (data ? suggestions(data.b, data.corpus) : []), [data])
-  const res: Results | null = useMemo(() => (data ? search(data.b, q, data.corpus) : null), [data, q])
+  const tries = b?.search.suggest ?? []
+  const res: Results | null = useMemo(() => (data ? search(data.b, q, data.corpus) : pid ? null : NONE), [data, q, pid])
 
   const go = (tab: string, sel: string) => { close(); showPanel(); nav(`/p/${pid}/${tab}?sel=${encodeURIComponent(sel)}`) }
   const rows: Row[] = []
@@ -137,7 +138,7 @@ function Dialog({ pid }: { pid: ProjectId }) {
         </div>
         <div ref={list} data-testid="search-results" style={{ overflowY: 'auto', padding: '6px 8px 12px' }}>
           {got === 'failed' && (
-            <p data-testid="search-summary" style={{ margin: '8px 8px 4px', fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '10px 12px', background: 'var(--chip)' }}>
+            <p data-testid="search-failed" style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>
               Kalkylen kunde inte hämtas. <button className="b" onClick={() => setAttempt((n) => n + 1)} style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Försök igen</button>
             </p>
           )}
@@ -178,7 +179,7 @@ function Dialog({ pid }: { pid: ProjectId }) {
                     <span className="mono ell" style={{ ...tag, justifySelf: 'start', maxWidth: 120 }} title={d?.name}>{label}</span>
                     <span style={{ fontSize: 13.5, lineHeight: 1.45, minWidth: 0 }}><Mark c={l.cut} /></span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                      <StatusGlyph kind={l.link === 'post' ? 'check' : 'half'} />{l.link === 'post' ? 'I kalkylen' : 'Ingen koppling'}
+                      <StatusGlyph kind={l.linked ? 'check' : 'half'} />{l.linked ? 'I kalkylen' : 'Ingen koppling'}
                     </span>
                   </ResRow>
                 )

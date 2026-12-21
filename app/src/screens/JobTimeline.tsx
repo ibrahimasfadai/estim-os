@@ -28,8 +28,12 @@ export function guidance({ state, reason, processed, timeline: t }: Pick<Job, 's
     if (t.refusal && reason === 'reader_failed') return `${refusals[t.refusal]} Kontakta Estim. Skicka inte in igen.`
     return null
   }
-  if (t.expired) return 'Arbetet har avbrutits. Estim kontrollerar om det kan fortsätta säkert. Skicka inte in igen.'
-  if (t.queue_seconds !== null) return t.queue_seconds >= 120
+  const longWait = t.queue_seconds !== null && t.queue_seconds >= 120
+  if (t.expired) {
+    const action = longWait ? 'Kontakta Estim för att kontrollera' : 'Estim kontrollerar'
+    return `Arbetet har avbrutits. ${action} om det kan fortsätta säkert. Skicka inte in igen.`
+  }
+  if (t.queue_seconds !== null) return longWait
     ? 'Lång väntan i kön. Kontakta Estim för att kontrollera behörighet och kapacitet. Skicka inte in igen.'
     : 'Väntar på en ledig lästjänst. Du kan stänga fliken och följa arbetet under Aktiva projekt.'
   if (elapsed(t.now, t.progress ?? t.attempts.at(-1)?.started ?? t.submitted) >= 120)
@@ -72,7 +76,7 @@ export function JobTimeline({ job, inspect, onInspect }: { job: Omit<Job, 'previ
   const open = inspect && operations
   return (
     <section aria-label="Läsningens tidslinje" style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--line)', display: 'grid', gap: 6, fontSize: 14 }}>
-      {t.queue_seconds !== null && <span>Kötid för {t.sealed ? 'läsning' : 'filkontroll'} · {duration(t.queue_seconds)}</span>}
+      {t.queue_seconds !== null && <span>Kötid {t.expired ? 'sedan avbrottet' : t.sealed ? 'för läsning' : 'för filkontroll'} · {duration(t.queue_seconds)}</span>}
       <span>Senaste framsteg · {t.progress ? time(t.progress) : 'Inga ännu'}</span>
       {last && !last.ended && job.state !== 'stopped' && <span>Senaste livstecken · {last.heartbeat ? time(last.heartbeat) : 'Väntar'}{t.expired && ' · Tidsgränsen har passerat'}</span>}
       <span>Första kontrollerade källa · {t.first_source_ms !== null ? duration(t.first_source_ms / 1000) : 'Ingen visad'}</span>

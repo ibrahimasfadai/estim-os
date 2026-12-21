@@ -3,7 +3,7 @@ import math
 from collections import Counter, defaultdict
 from itertools import combinations, count
 
-from pipeline.check import PRICED, checked_enr, hours, quote_span, workbook_boxes
+from pipeline.check import PRICED, _cites_material, checked_enr, hours, quote_span, workbook_boxes
 from pipeline.intake import MASK
 from pipeline.operations import require
 
@@ -52,38 +52,30 @@ def _duplicate_purchases(products: list) -> list:
     return [items for items in groups.values() if len(items) > 1]
 
 
-def _cites_material(article: dict, requirement: dict) -> bool:
-    """Checked quotes retain printed line breaks. A longer quote must contain the same occurrence."""
-    if (article["d"], article["p"]) != (requirement["d"], requirement["p"]):
-        return False
-    start = requirement["line"] - article["line"]
-    stop = requirement["endLine"] - article["line"] + 1
-    lines = article["q"].split("\n")
-    return (0 <= start < stop <= len(lines) == article["endLine"] - article["line"] + 1
-            and lines[start:stop] == requirement["q"].split("\n"))
+def _positions(ref):
+    return ((ref["d"], ref["p"], n) for n in range(ref["line"], ref["endLine"] + 1))
 
 
-def _supported_materials(bundle: dict, duplicates: set) -> dict[str, set[str]]:
+def _supported_materials(bundle: dict, duplicates: set) -> dict[str, dict[str, set]]:
     """A shared heading can locate several obligations without identifying any of them."""
     material = {r["id"]: r["refs"] for r in bundle["krav"] if r["cat"] == "material"}
-
-    def positions(ref):
-        return ((ref["d"], ref["p"], n) for n in range(ref["line"], ref["endLine"] + 1))
 
     owners = defaultdict(set)
     for key, refs in material.items():
         for ref in refs:
-            for position in positions(ref):
+            for position in _positions(ref):
                 owners[position].add(key)
-    distinct = {k: [r for r in refs if any(len(owners[pos]) == 1 for pos in positions(r))]
+    distinct = {k: [r for r in refs if any(len(owners[pos]) == 1 for pos in _positions(r))]
                 for k, refs in material.items()}
     supported = {}
     for item in bundle["products"]:
-        keys = set()
+        sources = {}
         if item["id"] not in duplicates and (item["q"] or 0) > 0 and item["lvl"] != "SM":
-            keys = {k for k in item["materialIds"]
-                    if any(_cites_material(a, r) for a in item["refs"] for r in distinct[k])}
-        supported[item["id"]] = keys
+            for k in item["materialIds"]:
+                matches = {_source(a) for a in item["refs"] if any(_cites_material(a, r) for r in distinct[k])}
+                if matches:
+                    sources[k] = matches
+        supported[item["id"]] = sources
     return supported
 
 
@@ -319,16 +311,17 @@ def _quantity_issue(tally: dict, route: dict, posts: dict, uses: dict, planned: 
     return ""
 
 
-def _documented_purchase(item: dict, posts: dict, verified: bool) -> bool:
+def _documented_purchase(item: dict, posts: dict, verified: dict[str, set] | None) -> bool:
     """Only share a post's estimate when the purchase is for that same evidenced quantity."""
     if not item["refs"]:
         return False
     estimate = item.get("estimate")
     if estimate is None and verified and len(item["posts"]) == 1:
         post = posts[item["posts"][0]]
+        quantity_sources = set(map(_source, post.get("qtyRefs") or post["refs"]))
         if (post["lvl"] == "A" and not post.get("outside") and not post.get("option") and "%" not in post["unit"]
                 and (post["unit"], post["q"]) == (item["unit"], item["q"])
-                and set(map(_source, item["refs"])).intersection(map(_source, post.get("qtyRefs") or post["refs"]))):
+                and all(quantity_sources & sources for sources in verified.values())):
             estimate = post.get("estimate")
     return bool(estimate and estimate["basis"].strip() and estimate["q"] == item["q"]
                 and 0 <= estimate["lo"] <= item["q"] <= estimate["hi"] and estimate["lo"] < estimate["hi"])
@@ -377,11 +370,11 @@ def review_quality(bundle: dict, audit: dict) -> None:
     duplicates = _duplicate_purchases(bundle["products"])
     closing["duplicate_purchases"] = sorted(p["id"] for group in duplicates for p in group)
     supported = _supported_materials(bundle, set(closing["duplicate_purchases"]))
-    verified = {p["id"] for p in bundle["products"] if p["materialIds"]
+    verified = {p["id"]: supported[p["id"]] for p in bundle["products"] if p["materialIds"]
                 and len(supported[p["id"]]) == len(p["materialIds"])}
     closing["assumed_purchases"] = sorted(p["id"] for p in assumed)
     closing["undocumented_purchases"] = sorted(
-        p["id"] for p in assumed if not _documented_purchase(p, posts, p["id"] in verified))
+        p["id"] for p in assumed if not _documented_purchase(p, posts, verified.get(p["id"])))
     for item in bundle["products"]:
         linked = [posts[n] for n in item["posts"] if n in closing.get("calculations", {}) or item["id"] not in verified]
         if linked:

@@ -476,7 +476,11 @@ def test_health_thresholds_and_missing_backup(submission, cluster, owner):
         db.execute("SELECT estim.renew_job(%s,%s,%s,'pending_verification')", key)
     assert warnings() == {"idle_seconds", "source_wait_seconds"}
     expire(owner)
-    assert "expired_leases" in warnings()
+    assert warnings() == {"expired_leases", "source_wait_seconds"}
+    owner.execute("UPDATE jobs SET lease_until=clock_timestamp()-interval '120 seconds'")
+    assert warnings() == {"expired_leases", "queue_seconds", "source_wait_seconds"}
+    assert claim(cluster)
+    assert warnings() == {"source_wait_seconds"}
     samples = monitoring.system_health(workers=0, cpu=0.5, memory=0.8, scratch=0.9, api_failures=2,
                                        sql_ok=False, backup_age=86400, checked_ago=None, intact=False)
     assert {s["metric"] for s in samples if s["severity"] == "ERROR"} == {

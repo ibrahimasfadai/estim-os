@@ -464,6 +464,18 @@ def test_installation_only_cannot_document_a_purchase():
     assert not quantities.supply_reviews(d, {})
 
 
+@pytest.mark.parametrize(("shared", "undocumented"), [([1], ["3"]), ([1, 3], ["3"]), ([3, 4], [])])
+def test_inheriting_a_post_estimate_requires_quantity_sources_for_each_material(shared, undocumented):
+    d = material_delivery()
+    d["posts"][0].update(lvl="A", qtyRefs=[ref(i) for i in shared],
+                         estimate={"lo": 0, "q": 1, "hi": 2, "basis": "En sats per rum"})
+    d["products"][0].update(lvl="A", q=1, materialIds=["K3", "K4"], refs=[ref(1), ref(3), ref(4)])
+    del d["products"][1]
+    result = review_material_delivery(d)
+    assert not result["missing_materials"]
+    assert result["undocumented_purchases"] == quantities.purchase_evidence(d)["undocumented_purchases"] == undocumented
+
+
 def test_quality_material_links_allow_multiple_articles_and_shared_purchases_but_no_foreign_ids():
     d = material_delivery()
     items = d["products"]

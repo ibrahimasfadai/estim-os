@@ -22,6 +22,7 @@ test('fresh heartbeats never dismiss missing progress, queue wait or a missing s
 test('expired lease, cumulative refusal, and missing bill have different actions', () => {
   const timeline = { ...base.timeline, expired: true }
   expect(guidance({ ...base, state: 'queued', timeline })).toContain('avbrutits')
+  expect(guidance({ ...base, state: 'queued', timeline: { ...timeline, queue_seconds: 120 } })).toContain('Kontakta Estim')
   expect(guidance({ ...base, state: 'stopped', reason: 'reader_failed', timeline: { ...timeline, refusal: 'experiment' } })).toContain('totala')
   expect(guidance({ ...base, state: 'stopped', reason: 'reconciliation', timeline })).toContain('debitering')
 })

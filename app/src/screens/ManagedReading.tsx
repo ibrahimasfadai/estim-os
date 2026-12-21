@@ -23,7 +23,7 @@ const title = {
 
 const stops: Record<string, string> = {
   cancelled: 'Läsningen avbröts. Du kan fortfarande granska de källor som hann kontrolleras.',
-  expired: 'Tiden för filkontrollen gick ut. Kontakta Estim innan du skickar in filerna igen.',
+  expired: 'Tiden för filkontrollen gick ut. Kontakta Estim. Skicka inte in igen.',
   recovery_hold: 'Läsningen är spärrad efter återställning. Kontakta Estim.',
   invalid_input: 'Det gick inte att verifiera underlaget. Kontakta Estim. Skicka inte in igen.',
   revoked: 'Behörigheten att läsa underlaget har ändrats. Kontakta projektägaren.',

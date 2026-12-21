@@ -254,6 +254,19 @@ def test_purchases_before_and_after_correction(case, owner, site, google, bucket
     assert action(user, url, "approve", revised)[0] == action(user, url, "export", revised)[0] == 409
 
 
+def test_equal_counts_from_separate_clauses_do_not_link_a_purchase_to_a_correction(ready, owner):
+    from api.review import calculate
+
+    [(bundle,)] = owner.execute("SELECT bundle FROM reading_results").fetchall()
+    post, item = bundle["posts"][0], bundle["products"][0]
+    work = dict(item["refs"][0], line=2, endLine=2, q="Montera 1 uttag")
+    bundle["krav"].append(dict(id="K3", cat="arbete", status="kalkyl", posts=["1.1"], refs=[work]))
+    post["qtyRefs"] = [work, *item["refs"]]
+    assert not calculate(bundle, {})["blocked"]
+    revised = calculate(bundle, {"1.1": 3})
+    assert revised["blocked"] and revised["products"][0]["q"] is None
+
+
 def test_distinct_purchase_evidence_survives_count_corrections(ready, owner):
     from api.review import calculate
 

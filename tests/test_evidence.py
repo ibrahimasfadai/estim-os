@@ -399,6 +399,19 @@ def test_an_unknown_amount_still_cites_what_needs_counting_and_a_guide_is_not_th
     assert [(d["kind"], d["ref"]) for d in dropped] == [("tallies", None), ("tallies", WRONG), ("products", None)]
 
 
+@pytest.mark.parametrize("combined", [False, True])
+def test_installation_cannot_confirm_a_purchase_on_the_same_page(combined):
+    work = dict(REF, line=1, endLine=1, q="Montera 12 uttag")
+    supply = dict(REF, line=2, endLine=2, q="Leverera 3 uttag")
+    lines = {"D1": [page(work["q"], supply["q"])]}
+    refs = [dict(work, endLine=2, q=f"{work['q']}\n{supply['q']}")] if combined else [work, supply]
+    krav = [dict(id="K1", cat="arbete", refs=[work]), dict(id="K2", cat="material", refs=[supply])]
+    products = [dict(PRODUCT, id=str(q), lvl="B", q=q, materialIds=["K2"], refs=refs) for q in (12, 3)]
+    bundle, report, _ = build(dict(krav=krav, products=products), {"files": []}, lines, "test", "", {}, {})
+    assert not report["dropped"]
+    assert [(p["q"], p["lvl"]) for p in bundle["products"]] == [(12, "A"), (3, "B")]
+
+
 def test_a_numbered_product_needs_an_independent_count_or_a_link_to_the_same_count():
     post = {"nr": "1.1", "sec": "1", "name": "Lampa", "unit": "st", "q": 2, "t": 2,
             "refs": [TERM], "qtyRefs": [REF], "lvl": "R"}

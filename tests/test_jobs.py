@@ -175,6 +175,7 @@ def test_last_claim_is_exclusive_and_exhaustion_advances_the_queue(submission, c
         ticket = claim(cluster)
         assert ticket and ticket[4] == phase
         expire(owner)
+    assert status(user, url)["timeline"]["queue_seconds"] >= 1
     barrier = threading.Barrier(4)
     with ThreadPoolExecutor(4) as pool:
         [last] = [row for row in pool.map(lambda _: claim(cluster, barrier), range(4)) if row]

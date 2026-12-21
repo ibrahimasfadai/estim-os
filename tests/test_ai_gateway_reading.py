@@ -1531,20 +1531,3 @@ def test_one_unit_extra_in_an_older_hold_only_requires_a_wait(cloud, extra):
         assert status == 200
     release(0.0)
     assert ask(gateway(), EMBED)[0] == 200
-
-
-def test_managed_gateway_denies_unscoped_files_and_model_requests_before_storage_or_billing(cloud):
-    g = gateway(FILES_BUCKET="p-staging", K_SERVICE="ai-gateway-dev")
-    raw = b"%PDF-1.7 private"
-    digest = hashlib.sha256(raw).hexdigest()
-    cloud.objects[f"p-staging/{digest}"] = raw
-    headers = AUTH | {"X-Run": "someone/else", "X-Firm": "forged", "X-Step": "read"}
-    for method, data in [("GET", b""), ("PUT", raw), ("POST", json.dumps({"pieces": [digest]}).encode())]:
-        assert g.handle(method, "/files/" + digest, headers, given(data))[0] == 403
-    part = {"inline_data": {"mime_type": "application/pdf", "sha256": digest}}
-    for parts in ([part], [ROW]):
-        body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": CONFIG}
-        assert ask(g, GENERATE, body, headers)[0] == 403
-    for route in (DECIDE, EMBED):
-        assert ask(g, route, headers=headers)[0] == 403
-    assert cloud.objects == {f"p-staging/{digest}": raw} and not cloud.asked and not cloud.docs

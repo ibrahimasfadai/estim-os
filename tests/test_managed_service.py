@@ -601,12 +601,25 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
     code, headers, body = user("GET", paths[3])
     assert code == 200 and headers["Content-Type"] == "image/webp" and body[:4] == b"RIFF"
     # A file a finished run has and a private reading does not keep is missing, never refused: the app leaves on 403.
-    for path in (f"lines/{cited['d']}.json", f"pages/{cited['d']}-999.webp", "pages/x.webp", "guides.json"):
-        assert user("GET", f"/b/{slug}/{path}")[0] == 404
+    for path in (f"/b/{slug}/lines/{cited['d']}.json", f"/b/{slug}/pages/{cited['d']}-999.webp",
+                 f"/b/{slug}/pages/x.webp", f"/b/{slug}/guides.json", f"/api/projects/{slug}/labels"):
+        assert user("GET", path)[0] == 404
     colleague = member(owner, google, site[0], row["firm"], "colleague")[1]
     outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
     for other in (colleague, outsider, Client(site[0], user.cookie)):
         assert [other("GET", path)[0] for path in paths] == [403] * len(paths)
+
+
+def test_a_quantity_set_back_to_the_readings_is_no_correction(review):
+    user, url = review
+    initial = status(user, url)
+    code, _, data = action(user, url, "correct", initial, nr="1.1", quantity=4)
+    changed = json.loads(data)
+    assert code == 200 and next(p for p in changed["posts"] if p["nr"] == "1.1")["corrected"]
+    code, _, data = action(user, url, "correct", changed, nr="1.1", quantity=1)
+    restored = json.loads(data)
+    assert code == 200 and restored["posts"] == initial["posts"] and restored["hours"] == initial["hours"]
+    assert restored["products"] == initial["products"] and restored["revision"] != initial["revision"]
 
 
 def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_path):

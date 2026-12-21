@@ -14,6 +14,8 @@ import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { useGuides } from '../../../viewers/data'
 import { GuideMark } from './an-ui'
+import { useMe } from '../../../app/me'
+import { takes } from '../../review'
 
 export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
 export const gridRow = (extra: CSSProperties = {}): CSSProperties => ({ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'start', width: '100%', ...extra })
@@ -96,8 +98,14 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const { id, b, st, select, edits, review, correct } = useProject()
   const refText = useRefText()
   const note = st.notes?.[p.nr]
+  const me = useMe((s) => s.me?.email)
+  const rp = review?.posts.find((x) => x.nr === p.nr)
+  const original = rp?.original
   // A private reading takes a new quantity for a post that counts and is not a share (api/review.py, decide).
-  const quantity = edits === 'all' || (edits === 'quantity' && p.unit !== '%' && !!review?.posts.find((x) => x.nr === p.nr)?.included)
+  const quantity = edits === 'all' || (edits === 'quantity' && p.unit !== '%' && !!rp?.included)
+  // Its last correction of the post says who changed it; a change is "av dig" only when it is the person's own.
+  const mine = !review || review.history.findLast((e) => e.nr === p.nr)?.who === me
+  const undo = edits === 'all' ? () => clearOverride(id, p.nr) : edits === 'quantity' && rp && takes(rp, original) ? () => correct(p.nr, original) : null
   const [writing, setWriting] = useState(false)
   const counted = b.qualityReview?.calculations?.[p.nr] && new Set(p.qtyRefs?.map(refKey))
   const scopeRefs = p.refs.filter((r) => !r.sym && !counted?.has(refKey(r)))
@@ -168,12 +176,11 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
             </label>}
           </>
         )}
-        {c.overridden && edits !== 'all' && <span data-testid={`changed-${p.nr}`} style={{ fontSize: 13 }}>Ändrad av dig</span>}
-        {c.overridden && edits === 'all' && (
-          <button className="b" onClick={() => clearOverride(id, p.nr)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ink)' }}>
+        {c.overridden && mine && (undo ? (
+          <button className="b" data-testid={`changed-${p.nr}`} onClick={undo} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ink)' }}>
             <RotateCcw size={14} strokeWidth={1.6} />Ändrad av dig · Återställ
           </button>
-        )}
+        ) : <span data-testid={`changed-${p.nr}`} style={{ fontSize: 13 }}>Ändrad av dig</span>)}
         {!note && !writing && edits === 'all' && <button className="b" onClick={() => setWriting(true)} style={{ ...link, fontSize: 13 }}>Skriv kommentar</button>}
       </div>
     </div>

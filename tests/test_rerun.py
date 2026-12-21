@@ -15,6 +15,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -545,13 +546,16 @@ def test_a_token_refused_on_every_try_stops_the_run_and_it_continues(world):
 
 
 def test_a_vertex_busy_on_every_try_stops_the_run(world):
-    """Vertex AI answers 429 on all TRIES tries of each of the list's two requests. Each waits between tries and not
-    after the last, then the run stops with the plain message of any stop."""
+    """Vertex AI answers 429 on all TRIES tries of each of the list's requests. Each waits between tries and not after
+    the last, then the run stops with the plain message of any stop. The first request to stop cancels the second
+    when the second has not started yet, as on a busy machine, so one or both are sent."""
     world["fail"] = lambda n: http_error(429, BUSY)
     with pytest.raises(SystemExit) as stopped:
         run.main(world["args"])
     assert str(stopped.value).startswith(f"stopped: HTTP 429: {BUSY}\nrerun with --run-id ")
-    assert len(world["sent"]) == 2 * read.TRIES and len(world["slept"]) == 2 * (read.TRIES - 1)
+    tries = Counter(sha for _, _, sha in world["sent"])
+    assert list(tries.values()) in ([read.TRIES], [read.TRIES] * 2)
+    assert len(world["slept"]) == len(tries) * (read.TRIES - 1)
 
 
 @pytest.mark.parametrize(("env", "fail", "says"), [

@@ -601,8 +601,9 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
     code, headers, body = user("GET", paths[3])
     assert code == 200 and headers["Content-Type"] == "image/webp" and body[:4] == b"RIFF"
     # A file a finished run has and a private reading does not keep is missing, never refused: the app leaves on 403.
-    for path in (f"lines/{cited['d']}.json", f"pages/{cited['d']}-999.webp", "pages/x.webp", "guides.json"):
-        assert user("GET", f"/b/{slug}/{path}")[0] == 404
+    for path in (f"/b/{slug}/lines/{cited['d']}.json", f"/b/{slug}/pages/{cited['d']}-999.webp",
+                 f"/b/{slug}/pages/x.webp", f"/b/{slug}/guides.json", f"/api/projects/{slug}/labels"):
+        assert user("GET", path)[0] == 404
     colleague = member(owner, google, site[0], row["firm"], "colleague")[1]
     outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
     for other in (colleague, outsider, Client(site[0], user.cookie)):

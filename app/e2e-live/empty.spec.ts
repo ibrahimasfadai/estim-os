@@ -22,7 +22,8 @@ test('a scanned page with nothing on it is read as a page without text, its file
 
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('ov-notext')).toHaveText('· 2 sidor utan text')
+  // the two blank pages are in no el document, so Översikt counts them with the scanned pages, not as not concerning el
+  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toContainText('2skannade, behöver granskas')
 
   await page.goto(`/p/${slug}/underlag`)
   await expect(page.locator('#ul-empty').getByTestId('ul-empty-file')).toHaveText('Baksida.pdfPDF · 1 sida. Ingen text hittades på 1 sida')

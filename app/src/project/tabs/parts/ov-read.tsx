@@ -3,7 +3,8 @@
 import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { pageState, toReview } from '../../../viewers/status'
-import type { Krav } from '../../../types/bundle'
+import type { Krav, ProjectBundle } from '../../../types/bundle'
+import type { FileCheck } from '../../../app/reading'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 import { kravMotKalkyl } from './kr-mot'
@@ -22,6 +23,30 @@ const KRAV_ORDER: KravRow[] = ['linked', 'own', 'utan']
 /** Each row with its count, in the design's order. */
 export function kravRows(krav: Pick<Krav, 'status' | 'posts' | 'cat'>[], live = LIVE): [KravRow, number][] {
   return KRAV_ORDER.map((r) => [r, krav.filter((k) => ROW_OF[kravKey(k, live)] === r).length])
+}
+
+/** Every page once, in the same states as Underlag. An unlinked page is split by its document's discipline only: no
+ * judgement per page. A page without text that no el document holds is one nobody could read, so it counts with the
+ * scanned pages, not as a page that does not concern el. A file the file check names a copy counts through its
+ * original (D42 b). A file of the result that opens in no document, such as an Excel sheet, still counts by its pages. */
+export function pageRows(b: ProjectBundle, files: FileCheck[] | null) {
+  const n = { post: 0, krav: 0, el: 0, other: 0, image: 0 }
+  let docPages = 0
+  for (const d of b.docs) d.pages.forEach((pg, i) => {
+    docPages++
+    const s = pageState(b, d, i + 1)
+    if (s === 'link') n.post++
+    else if (s === 'krav') n.krav++
+    else if (s === 'image') n.image++
+    else if (toReview(b, d, i + 1, s)) n.el++
+    else if (pg.status === 'none') n.image++
+    else n.other++
+  })
+  const copies = new Set((files ?? []).filter((f) => f.kind === 'duplicate').map((f) => f.name))
+  const filePages = b.files.filter((f) => !copies.has(f.folder ? `${f.folder}/${f.name}` : f.name)).reduce((a, f) => a + (f.pages || 0), 0)
+  const total = Math.max(filePages, docPages)
+  n.other += total - docPages
+  return { total, ...n }
 }
 
 /** "A · B · +3" */
@@ -71,24 +96,7 @@ export function ReadCard() {
   const go = useGoTab()
   const toUnderlag = useGoUnderlag()
 
-  // Same page states as Underlag. Unlinked pages are split by the document's discipline only: no judgement per page.
-  const pages = useMemo(() => {
-    const n = { post: 0, krav: 0, el: 0, other: 0, image: 0 }
-    let docPages = 0
-    for (const d of b.docs) d.pages.forEach((_, i) => {
-      docPages++
-      const s = pageState(b, d, i + 1)
-      if (s === 'link') n.post++
-      else if (s === 'krav') n.krav++
-      else if (s === 'image') n.image++
-      else if (toReview(b, d, i + 1, s)) n.el++
-      else n.other++
-    })
-    const filePages = b.files.reduce((a, f) => a + (f.pages || 0), 0)
-    const total = Math.max(filePages, docPages)
-    n.other += total - docPages
-    return { total, ...n }
-  }, [b])
+  const pages = useMemo(() => pageRows(b, files), [b, files])
   const reviewed = Object.keys(st.pageReviewed).length
   const kravBy = kravRows(b.krav)
   const symBoxes = Object.values(sym).reduce((a, f) => a + f.boxes.length, 0)

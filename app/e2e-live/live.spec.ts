@@ -399,7 +399,7 @@ test('Bemanning och tidplan shows the weeks for the reading\'s crew, and the cre
   await page.goto(`${P}/oversikt`)
   const crew = page.getByRole('region', { name: 'Bemanning och tidplan' })
   await expect(crew.getByTestId('ov-mont')).toHaveText('1 montör')
-  await expect(crew.getByTestId('ov-weeks')).toHaveText('≈ 1vecka')
+  await expect(crew.getByTestId('ov-weeks')).toHaveText('≈ 1veckor')
   await expect(crew.getByRole('button', { name: 'Färre montörer' })).toBeDisabled()
   await expect(crew.getByRole('button', { pressed: true })).toHaveText('1 montör1 v')
   await expect(crew.getByRole('button', { name: '3 montörer' })).toHaveText('3 montörer1 v')

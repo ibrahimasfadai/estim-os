@@ -91,7 +91,7 @@ export function CrewCard() {
   return (
     <section aria-label="Bemanning och tidplan" className="card soft" style={{ padding: '26px 28px', height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-        <span data-testid="ov-weeks"><Big n={`≈ ${fmtNum(weeks)}`} unit={weeks === 1 ? 'vecka' : 'veckor'} size={96} unitSize={32} ls="-0.045em" /></span>
+        <span data-testid="ov-weeks"><Big n={`≈ ${fmtNum(weeks)}`} unit="veckor" size={96} unitSize={32} ls="-0.045em" /></span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderRadius: 999, background: '#fff', padding: 3 }}>
           <button className="b hovp" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={ib}>−</button>
           <span className="num" data-testid="ov-mont" style={{ padding: '0 6px', fontSize: 14.5, fontWeight: 400, whiteSpace: 'nowrap' }}>{plural(mont, 'montör', 'montörer')}</span>

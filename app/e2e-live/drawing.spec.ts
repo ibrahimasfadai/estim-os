@@ -48,8 +48,11 @@ test('a line where code counts another number shows code\'s number in its row', 
 
 test('a line where code counts another number is a conflict that names both counts, and no question for the client', async ({ page }) => {
   const title = '1.1 Armatur A1, infälld LED: koden räknar 7, läsningen har 8 st'
+  // Översikt lists only what disagrees between documents, and code's count against the reading's is not that
   await page.goto(`${P}/oversikt`)
-  await page.getByRole('region', { name: 'Underlaget' }).getByText('1 uppgift går isär', { exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toBeVisible()
+  await expect(page.getByTestId('ov-gap-motstrid')).toHaveCount(0)
+  await page.goto(`${P}/underlag`)
   const flag = page.getByTestId('flag-count-1.1')
   await expect(flag).toContainText(title)
   await expect(flag).toContainText('Påverkar 1 post')

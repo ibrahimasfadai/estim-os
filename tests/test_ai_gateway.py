@@ -784,7 +784,7 @@ def test_version_answers_anyone_the_commit_of_the_image_and_nothing_else(cloud):
 
 
 def test_name_answers_the_callers_token_alone_the_service_cloud_run_runs_it_as(cloud):
-    """The server's deploy and a developer's machine ask it with the token they hold, so a 200 says both that this AI
+    """A developer's machine (tools/dev-gateway.sh) asks it with the token it holds, so a 200 says both that this AI
     gateway takes the token and which one it is: each refuses the other's token. It asks and counts nothing."""
     d = serve.Gateway(settings() | {"K_SERVICE": "ai-gateway-dev"}, Clock())
     asked = d.handle("GET", "/name", {"Authorization": "Bearer caller-token"}, given(b""))

@@ -224,7 +224,8 @@ def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_n
     for wrong in ({"status": "new", "note": "Ny"}, {"status": "lost", "amount": 1},
                   {"status": "declined", "reason": "price"}, {"status": "sold"},
                   {"status": "won", "day": "21 dec 2026"}, {"status": "won", "amount": 1.5},
-                  {"status": "won", "note": ""}, {"status": "won", "who": "me"}, ["won"]):
+                  {"status": "won", "note": ""}, {"status": "won", "who": "me"}, ["won"],
+                  {"status": "won", "amount": 10**20}, {"status": "lost", "note": "a\x00b"}):
         assert editor("POST", status, wrong)[0] == 400, wrong
     assert editor("POST", status, {"status": "lost", "reason": "price"})[0] == 200
     assert bids(viewer)[one] == {"status": "lost", "amount": None, "day": None, "reason": "price", "note": None}

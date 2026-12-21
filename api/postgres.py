@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from uuid import UUID
 
-from psycopg import Connection, errors
+from psycopg import Connection, DataError, errors
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -258,7 +258,7 @@ class Tenders:
                 RETURNING jsonb_build_object('status', status, 'amount', amount, 'day', day, 'reason', reason,
                                              'note', note)
             """, (*bid(body), slug)).fetchone()
-        except errors.CheckViolation:
+        except (errors.CheckViolation, DataError):    # DataError: a value the column cannot hold, as past bigint
             raise reading.Refused(400, "no such status, or a field the status does not take") from None
         except errors.InsufficientPrivilege:
             raise NoAccess from None

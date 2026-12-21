@@ -101,13 +101,12 @@ def in_kronor(cloud: str) -> dict[str, str]:
 def project(settings: dict | None, development: dict | None = None, provider: bool = True, **gateway) -> dict:
     """The project for the stand-in: the service ai-gateway with the settings and its Firestore database, or neither
     when they are None, and the service ai-gateway-dev with the development settings and its database, or neither;
-    each on Google's sample container. GitHub's log-in to Google, which deploy/golive.sh makes, is there when provider
-    is true."""
+    each on Google's sample container. GitHub's log-in to Google, the provider estim-os-main, is there when provider is
+    true."""
     made = {"issuer": "https://token.actions.githubusercontent.com"} if provider else None
     services = {name: {"settings": given, "image": SAMPLE, "account": SA, "port": free_port(), "pid": None}
                 for name, given in zip(GATEWAYS, (settings, development), strict=True) if given is not None}
-    return {"made": True, "disks": {}, "machines": {}, "number": NUMBER, "github": REPOSITORY,
-            "deploy": {"pool": provider, "account": True, "role": None, "provider": made},
+    return {"made": True, "number": NUMBER, "github": REPOSITORY, "provider": made,
             "gateway": {"services": services, "databases": list(services), "images": {}, "pids": [],
                         "repository": True, "account": True, "access": ACCESS} | gateway}
 
@@ -433,8 +432,8 @@ def grants(made: list[list[str]]) -> list[tuple[str, str, str]]:
 
 
 AS_DEPLOYER = f"serviceAccount:{DEPLOYER}"
-# What a deploy of an image needs, each on its one resource, and the log-in of the server's deploy: a run on main of
-# the repository, by its id, through the provider estim-os-main and its condition.
+# What a deploy of an image needs, each on its one resource, and GitHub's log-in: a run on main of the repository, by
+# its id, through the provider estim-os-main and its condition.
 TO_DEPLOYER = sorted([
     ("run services ai-gateway", "roles/run.developer", AS_DEPLOYER),
     ("artifacts repositories ai-gateway", "roles/artifactregistry.writer", AS_DEPLOYER),
@@ -649,7 +648,7 @@ def test_without_githubs_log_in_the_one_run_deploys_and_leaves_the_deploy_from_g
     (google / "project.json").write_text(json.dumps(project(live(cloud), provider=False)))
     run, made = golive(clone, google)
     assert run.returncode == 0, run.stderr
-    assert "Run this again after that, and the" in run.stdout
+    assert "make it as ai_gateway/README.md, Deploy, says. Run this again" in run.stdout
     assert [g for g in grants(made) if "workloadIdentityUser" in g[1]] == []
     assert "variables" not in state(google)
     assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))
@@ -717,7 +716,7 @@ def test_a_first_go_live_makes_the_service_with_its_settings_and_then_deploys_wi
             } == {"DAY_LIMIT_USD": "5", "MONTH_LIMIT_USD": "50", "DAY_STEP_USD": "1", "PAGE_KEY": PAGE_KEY,
                   "GITHUB_TOKEN": GITHUB_TOKEN}
     assert not {"DAY_LIMIT", "MONTH_LIMIT", "DAY_STEP", "SEK_PER_USD"} & set(settings)
-    assert not (google / "data" / ".env").exists()    # production's token goes to the server alone, not to this machine
+    assert not (google / "data" / ".env").exists()    # production's token never goes to a developer's machine
     assert ask(google, "/version") == (200, git(clone[0], "rev-parse", "HEAD"))
     assert [options(c)["--image"] for c in made if c[:2] == ["run", "deploy"]] == [SAMPLE, gateway["image"]]
     assert [s for s in (PAGE_KEY, GITHUB_TOKEN, settings["AI_GATEWAY_TOKEN"]) if s in run.stdout + run.stderr] == []
@@ -740,6 +739,23 @@ def test_a_first_go_live_asks_again_for_a_grant_to_its_new_deploy_account_until_
     assert state(google)["accounts"] == {DEPLOYER: 0}
     first = next(c for c in made if "add-iam-policy-binding" in c and f"--member=serviceAccount:{DEPLOYER}" in c)
     assert made.count(first) == 3
+
+
+def test_a_new_account_google_never_sees_within_the_wait_stops_the_run_red(clone, google, tmp_path):
+    """Google does not see ai-gateway-deploy for all of deploy/known.sh's wait, which the run tells by the sleeps it
+    notes. The run stops red at that grant, says so in its last line, and deploys nothing."""
+    (google / "project.json").write_text(json.dumps(project(None, provider=False, repository=False, account=False)
+                                                    | {"lag": 1000}))
+    (tmp_path / "clock").mkdir()
+    (tmp_path / "clock" / "sleep").write_text('#!/bin/sh\necho "$1" >> "$STANDIN/slept"\n')
+    (tmp_path / "clock" / "sleep").chmod(0o755)
+    run, made = golive(clone, google, ANSWERS, PATH=f"{tmp_path / 'clock'}:{clone[1]}:/usr/bin:/bin")
+    [wait] = re.findall(r"^KNOWN_WAIT=(\d+) KNOWN_EVERY=\d+$", (ROOT / "deploy" / "known.sh").read_text(), re.M)
+    assert run.returncode == 1
+    assert run.stderr.splitlines()[-1] == (f"golive.sh: Google still says so after {wait} s, so the run stopped; "
+                                           "what it made stays: run it again later")
+    assert sum(map(int, (google / "slept").read_text().split())) == int(wait)
+    assert not [c for c in made if c[:2] == ["run", "deploy"] and options(c)["--image"] != SAMPLE]
 
 
 REAL_GCLOUD = shutil.which("gcloud")

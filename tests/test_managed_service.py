@@ -18,11 +18,10 @@ from pathlib import Path
 from typing import LiteralString, cast
 
 import openpyxl
-import psycopg
 import pytest
 from client import Client
 from standin_identity import PROJECT, TOKEN
-from test_membership import firm, member, replica
+from test_membership import UPGRADE, firm, member, replica
 from test_rerun import pdf
 from test_workers import a4_pdf
 
@@ -38,17 +37,10 @@ CHUNK = 4 << 20
 NOTE = "Villkor arbetet i hus ett"
 
 
-@pytest.fixture(scope="module")
-def roles(cluster):
-    with psycopg.connect(cluster, user="postgres") as db:
-        db.execute("CREATE ROLE estim_consumer LOGIN")
-        db.execute("CREATE ROLE estim_parts LOGIN")
-        db.execute("CREATE ROLE estim_gateway LOGIN")
-
-
 @pytest.fixture
-def services(owner, roles, cluster):
-    owner.execute(cast(LiteralString, (ROOT / "deploy/managed/services.sql").read_text()))
+def services(owner, cluster):
+    if not UPGRADE:    # an upgraded schema holds its services already
+        owner.execute(cast(LiteralString, (ROOT / "deploy/managed/services.sql").read_text()))
     return {name: cluster + " user=estim_" + name for name in ("parts", "gateway", "consumer")}
 
 
@@ -250,22 +242,13 @@ def submitted(owner, site, google, bucket, request):
 
 
 def snapshot(user, url, pages=2):
-    s = status(user, url + "?preview=latest")
-    preview = s["preview"]
-    assert s["processed"] == preview["processed"] == s["total"] == preview["total"] == pages
-    assert s["requirements"] == len(preview["rows"]) == 2
-    assert s["tallies"] == len(preview["tallies"]) == 1
-    assert s["verified_files"] == s["total_files"] == len(s["files"]) == 2
+    s = status(user, url)
+    assert s["processed"] == s["total"] == sum(s["read"].values()) == pages
+    assert s["read"] == {f["name"]: f["pages"] for f in s["files"]}
+    assert s["total_files"] == len(s["files"]) == 2
     assert s["verified_bytes"] == s["total_bytes"] == sum(f["bytes"] for f in s["files"])
-    assert "hours" not in s and "bundle" not in s and "report" not in s
-    assert "preview" not in status(user, url)
-    assert status(user, url + "?preview=" + preview["version"])["preview"] == preview["version"]
-    page = url + "/preview/page?attempt=" + preview["attempt"] + "&d=D1&p=1"
-    code, headers, image = user("GET", page)
-    assert code == 200 and image[8:12] == b"WEBP"
-    assert headers["Cache-Control"] == "no-store"
-    assert user("GET", page[:-1] + "2")[0] == 403
-    return s, page
+    assert not {"hours", "bundle", "report", "preview", "draft", "timeline"} & s.keys()
+    return s
 
 
 class Cloud(fake.Cloud):
@@ -412,19 +395,21 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     checked = []
 
     def observe(body):
-        if model_step(body) == "frame":
-            current, _ = snapshot(user, url)
-            checked.append(current["state"])
+        named = {"frame": "facts", "review": "build"}.get(model_step(body))
+        if named:
+            wait_for(lambda: status(user, url)["step"] == named)
+            checked.append(snapshot(user, url)["state"])
         return answer(body)
 
     cloud.model = observe
     once(env)
     assert status(user, url)["state"] == "queued"
     once(env)
-    current, first = snapshot(user, url)
+    current = snapshot(user, url)
     assert current["state"] == "completed", (current, len(cloud.asked))
-    assert checked == ["reading"] and current["steps"] == len(cloud.asked) == 8
-    assert len(current["draft"]) == 2 and not cloud.objects
+    assert checked == ["reading", "reading"] and current["steps"] == len(cloud.asked) == 8
+    assert not cloud.objects
+    assert user("GET", url + "/preview/page?attempt=" + str(uuid.uuid4()) + "&d=D1&p=1")[0] == 403
     assert {env["AI_GATEWAY_URL"], env["PARTS_URL"]} == set(cloud.identities)
     expected = [(len(doc), hashlib.sha256(doc).hexdigest()) for doc in docs]
     assert [(size, sha) for _, size, sha in cloud.seen[0]] == expected
@@ -441,14 +426,16 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
         for part, offset in enumerate(range(0, len(data), CHUNK)):
             assert send(other, upload, data[offset:offset + CHUNK], i, part) == 204
     second_url = submit(other, upload)
+    assert listed(other) == {upload["tender"]: (NAME, None)}
     owner.execute("DELETE FROM tender_creators WHERE person=%s", (pid,))
     assert other("POST", f"/api/firms/{second}/uploads", intent(b"new"))[0] == 403
     cloud.model = answer
     with process("consumer", env):
         wait_for(lambda: status(other, second_url)["state"] == "completed")
-    final, page = snapshot(other, second_url)
+    final = snapshot(other, second_url)
     assert final["steps"] == 8 and len(cloud.asked) == 16
-    assert other("GET", first)[0] == user("GET", page)[0] == 403
+    assert listed(other) == {upload["tender"]: ("Husen", None)}
+    assert other("GET", url)[0] == user("GET", second_url)[0] == 403
     chunks = sum((len(doc) + CHUNK - 1) // CHUNK for doc in docs)
     assert len({name for name, _, _ in cloud.reads}) == 2 and len(set(cloud.reads)) == 2 * chunks
     same = zip(cloud.seen[0], cloud.seen[before], strict=True)
@@ -461,13 +448,33 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     empty = tmp_path / "cold"
     empty.mkdir()
     with replica(cluster, empty) as port:
-        for account, own, foreign in ((user, url, page), (other, second_url, first)):
+        for account, own, foreign in ((user, url, second_url), (other, second_url, url)):
             fresh = Client(port, account.cookie, headers=account.headers)
             assert [p["id"] for p in status(fresh, "/api/projects")] == [own.split("/")[3]]
-            assert snapshot(fresh, own)[0]["state"] == "completed"
+            assert snapshot(fresh, own)["state"] == "completed"
             assert status(fresh, own + "/review")["sources"]
             assert fresh("GET", foreign)[0] == 403
     assert not list(empty.iterdir())
+
+
+def listed(client):
+    return {p["id"]: (p["name"], p.get("upload")) for p in status(client, "/api/projects")}
+
+
+def test_an_unsent_upload_is_listed_to_its_creator_until_it_expires(owner, site, google):
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "creator")
+    other, colleague = member(owner, google, site[0], company, "colleague")
+    assert [f["upload"] for f in status(user, "/api/me")["firms"]] == [False]
+    grant(owner, company, pid)
+    assert [f["upload"] for f in status(user, "/api/me")["firms"]] == [True]
+    assert [f["upload"] for f in status(colleague, "/api/me")["firms"]] == [False]
+    upload = start(user, company, intent(b"%PDF-1.4"))
+    assert listed(user) == {upload["tender"]: (NAME, "open")}
+    owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,'editor')", (company, upload["tender"], other))
+    assert listed(colleague) == {}
+    owner.execute("UPDATE uploads SET expires = now() - interval '1 second'")
+    assert listed(user) == {}
 
 
 def wait_for(predicate):
@@ -494,7 +501,7 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
     try:
         with process("consumer", env) as consumer:
             assert entered.wait(12)
-            _, old = snapshot(user, url)
+            wait_for(lambda: status(user, url)["step"] == "facts")
             consumer.terminate()
             assert consumer.wait(timeout=5) == 0
     finally:
@@ -503,9 +510,8 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
     assert not list(Path(env["TMPDIR"]).glob("estim-*"))
     expire(owner)
     once(env)
-    result, current = snapshot(user, url)
+    result = snapshot(user, url)
     assert result["state"] == "completed" and result["steps"] == len(cloud.asked) == 8
-    assert old != current and user("GET", old)[0] == 403
     assert owner.execute("SELECT count(*) FROM job_attempts").fetchone() == (3,)
     assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
 
@@ -567,7 +573,7 @@ def workbook(reply, quantity):
     assert book["Källor"]["D2"].alignment.wrap_text
     assert book["Kalkyl"]["F2"].data_type == "n"
     assert rows[1][2:6] == (quantity, "ST", 2, quantity * 2)
-    assert rows[-1][5] == quantity * 2 + 4
+    assert rows[-1][:2] == ("Totalt", "Husen") and rows[-1][5] == quantity * 2 + 4
     assert list(book["Inköp"].values)[1][2:4] == (quantity, "st")
     approval = list(book["Historik"].values)[-1]
     assert approval[2] == "Godkänd" and rows[-1][6] == f"Version {approval[6]}"

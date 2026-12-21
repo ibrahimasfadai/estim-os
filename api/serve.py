@@ -81,9 +81,8 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     # a connection that sends nothing for a minute is closed, so one that stops before its request's end holds no
-    # thread. The minute runs from the last piece, so an upload of any size on a slow line passes while its pieces come;
-    # it is the minute Caddy gives a stalled request in front of the server. A reply is one write, which the minute
-    # bounds whole (see Accounts in api/README.md).
+    # thread. The minute runs from the last piece, so an upload of any size on a slow line passes while its pieces come.
+    # A reply is one write, which the minute bounds whole (see Accounts in api/README.md).
     timeout = 60
     server: Server
     store: Store | Tenders
@@ -184,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "session changed"})
         if handle == Handler.logout:
             return self.logout()
-        if handle in (Handler.transfers, Handler.progress, Handler.part) and not tab:
+        if handle in (Handler.progress, Handler.part) and not tab:
             raise NoAccess
         if handle == Handler.upload:
             raise NoAccess  # the shared SQLite upload path cannot create a private tender
@@ -424,9 +423,6 @@ class Handler(BaseHTTPRequestHandler):
             raise reading.Refused(404, "no managed tender")
         return self.store
 
-    def transfers(self):
-        self.reply(200, uploads.available(self.private().db))
-
     def begin(self, firm: str):
         self.reply(201, uploads.create(self.private().db, firm, self.body()))
 
@@ -449,10 +445,6 @@ class Handler(BaseHTTPRequestHandler):
         receipt = uploads.submit(self.private().db, slug, self.body())
         self.reply(202 if receipt["state"] == "pending_verification" else 200, receipt)
 
-    def cancel_upload(self, slug: str):
-        uploads.record(self.private().db, slug, "cancelled")
-        self.send(204, b"")
-
     def upload(self, slug: str):
         store = self.store
         self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
@@ -461,9 +453,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders) and self.submission:
-            version = self.query.get("preview", [None])[0]
-            inspect = self.query.get("operations") == ["1"]
-            return self.reply(200, uploads.job(self.store.db, slug, run_id, version, inspect))
+            return self.reply(200, uploads.job(self.store.db, slug, run_id))
         if isinstance(self.store, Tenders) and self.store.imported:
             if run_id != self.store.pinned(slug):
                 raise reading.Refused(404, "no such run")
@@ -483,9 +473,7 @@ class Handler(BaseHTTPRequestHandler):
     def preview_page(self, slug: str, run_id: str):
         """Only pages cited by this reading, never an arbitrary path into an unfinished run."""
         if isinstance(self.store, Tenders):
-            if not self.submission:
-                raise NoAccess
-            return self.send(200, uploads.page(self.store.db, slug, run_id, self.query), "image/webp")
+            raise NoAccess
         if not (run := self.run(slug, run_id)):
             return
         snapshot = reading.preview(self.store, run, reading.events(run))
@@ -616,13 +604,11 @@ ROUTES = [
     ("GET", "/api/me", Handler.me),
     ("POST", "/api/firms/<firm>/members", Handler.membership),
     ("DELETE", "/api/firms/<firm>/members", Handler.membership),
-    ("GET", "/api/uploads", Handler.transfers),
     ("POST", "/api/firms/<firm>/uploads", Handler.begin),
     ("GET", "/api/projects/<slug>/upload", Handler.progress),
     ("POST", "/api/projects/<slug>/upload/resume", Handler.progress),
     ("PUT", "/api/projects/<slug>/upload", Handler.part),
     ("POST", "/api/projects/<slug>/upload/seal", Handler.seal),
-    ("POST", "/api/projects/<slug>/upload/cancel", Handler.cancel_upload),
     ("GET", "/api/projects/<slug>/files", Handler.part),
     ("GET", "/api/projects", Handler.projects),
     ("GET", "/api/changes", Handler.changes),

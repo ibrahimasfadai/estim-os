@@ -313,13 +313,13 @@ local run.
 
 ## Two AI gateways
 
-The same image runs as two Cloud Run services: `ai-gateway`, production, which the app on the server asks for an
+The same image runs as two Cloud Run services: `ai-gateway`, production, which the pilot's server asked for an
 estimator's reading, and `ai-gateway-dev`, development, for the work of agents and developers: a developer's machine,
-which `tools/dev-gateway.sh` gives its address and token (README, Commands), `/discuss`, and the development server
-(README, Deploy), which reads its token from the secret `ai-gateway-dev-token`. So development can use
-up its own limit and an estimator's upload is still read. `GET /name` answers a caller with the AI gateway's token the
-name Cloud Run runs it as, and anyone else 401: `tools/dev-gateway.sh` writes nothing unless it is `ai-gateway-dev`, and
-the server's deploy is red unless it is `ai-gateway` (README, Deploy). They differ in three settings and nothing else:
+which `tools/dev-gateway.sh` gives its address and token (README, Commands), and `/discuss`. So development can use
+up its own limit and an estimator's upload is still read. Finland's reader asks a gateway of its own
+(`deploy/managed/reader.md`). `GET /name` answers a caller with the AI gateway's token the name Cloud Run runs it as,
+and anyone else 401: `tools/dev-gateway.sh` writes nothing unless it is `ai-gateway-dev`. They differ in three settings
+and nothing else:
 `AI_GATEWAY_TOKEN`, so each refuses the other's callers; `PAGE_KEY`; and `FIRESTORE_DATABASE`, `ai-gateway` and
 `ai-gateway-dev`, so each keeps its own counts, pause and notices, and what one spends never fills the other's limit.
 Each holds its own `DAY_LIMIT_USD`, `MONTH_LIMIT_USD` and `DAY_STEP_USD`, changed as under Settings with its own name;
@@ -374,8 +374,8 @@ Merge first: the workflow must be on `main` before GitHub can start it. Stop eve
    makes the bucket of The files with its rule and its rights. It asks for the limits in US dollars and the keys and
    makes the service with them, on Google's sample container, with Cloud Run's invoker check switched off, since the
    organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It makes and
-   pins the issue. Then it makes the deploy from GitHub and puts this commit's code on the service (Deploy, below). Its
-   caller's token reaches the server alone, through `deploy/golive.sh`, and no developer's machine.
+   pins the issue. Then it makes the deploy from GitHub and puts this commit's code on the service (Deploy, below). No
+   developer's machine gets its caller's token.
 3. Open the printed address on your phone, sign in, add it to the home screen.
 4. Make the development AI gateway with `golive-dev.sh` in Cloud Shell, and give this machine its address and token
    with `tools/dev-gateway.sh` (Two AI gateways). Then check on it that a reading stops on the AI gateway's refusal.
@@ -430,7 +430,7 @@ which answers anyone the commit the image was built of, and is red at the first 
 The first build and start of a change is never a deploy. `try.sh` builds the image with `build.sh`, the same lines,
 starts it on the runner with made-up settings and no Google, as the AI gateway asks Google only for a request that needs
 it, and is red unless `GET /version` answers the commit. The job `check` runs it on each pull request, so a red image
-stops the merge, and `.github/workflows/ai-gateway-image.yml` runs it on each push to `main` and when started by hand.
+stops the merge, and on each push to `main`. `.github/workflows/ai-gateway-image.yml` runs it when started by hand.
 Start it by hand on `main` (Actions, **ai-gateway-image**, **Run workflow**) right before the one run below, so the
 base image of that day is tried too.
 
@@ -444,18 +444,33 @@ and buckets of the project, so the image is built on the runner instead. The acc
 delete a service by a command of its own, and it can read the settings, the tokens among them: Cloud Run Developer
 holds all three on each service. As code it deploys runs as the AI gateway, it can do all the AI gateway can.
 
-GitHub gets the account's token as the server's deploy does (README, Deploy): through the provider `estim-os-main` of
-the pool `github`, whose condition gives a token only to a push to `main` of this repository, or a start by hand on
-`main`. A run of another branch, a pull request, from a fork or not, or another event gets none. The workflow names the
-account by the Actions secret `DEPLOY_PROJECT`, which the server's deploy reads too, so it needs no secret of its own.
-Its log is public: `deploy.sh` shows nothing gcloud or docker says, as they name the project, the repository and the
+GitHub gets the account's token through the provider `estim-os-main` of the pool `github`, whose condition gives a
+token only to a push to `main` of this repository, or a start by hand on `main`. A run of another branch, a pull
+request, from a fork or not, or another event gets none. The workflow takes the provider from the Actions secret
+`DEPLOY_PROVIDER` and names the account by the Actions secret `DEPLOY_PROJECT`.
+
+The pilot's setup made the pool and the provider in the project once, and they stay. To make them again, as an owner of
+the project, with the repository's id from `gh api repos/<owner>/estim-os --jq .id`:
+
+```
+gcloud iam workload-identity-pools create github --location=global --display-name="GitHub Actions" --project=<project>
+gcloud iam workload-identity-pools providers create-oidc estim-os-main --location=global \
+  --workload-identity-pool=github --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository_id=assertion.repository_id \
+  --attribute-condition="assertion.repository_id == '<repository id>' && assertion.ref == 'refs/heads/main' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch')" \
+  --project=<project>
+```
+
+`DEPLOY_PROVIDER` is then `projects/<project number>/locations/global/workloadIdentityPools/github/providers/estim-os-main`.
+
+The workflow's log is public: `deploy.sh` shows nothing gcloud or docker says, as they name the project, the repository and the
 address, and says one line of its own. A red deploy opens an issue that mentions the owner. Cloud Run keeps the
 revision before when a new one does not start, so a red deploy leaves the AI gateway on the code before, unless its
 line says the new code was taken and does not answer: then Cloud Run's page of the service, **Revisions**, shows where
 the traffic goes.
 
 The one run that lets GitHub deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
-as the owner of the repository, after the server's `deploy/golive.sh` has made GitHub's log-in:
+as the owner of the repository, once GitHub's log-in is there (above):
 
 ```
 [ -d estim-os ] || git clone https://github.com/<owner>/estim-os.git
@@ -479,7 +494,8 @@ when it deploys, and "Cloud Run keeps this copy while a serving revision uses it
 ([deploying](https://cloud.google.com/run/docs/deploying)), so the AI gateway runs on when its image is deleted, and a
 revision of one of the newest 5 can take the traffic back. It makes the account, grants it the three rights above and
 its log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so
-it is not red. Without GitHub's log-in it says so and leaves the variable unset: run it again after `deploy/golive.sh`.
+it is not red. Without GitHub's log-in it says so and leaves the variable unset: make the log-in (above) and run it
+again.
 Last it puts this commit's code on the AI gateway with `deploy.sh`, as the owner. Run again, it changes nothing that is
 right. To see the AI gateway a developer's machine asks:
 

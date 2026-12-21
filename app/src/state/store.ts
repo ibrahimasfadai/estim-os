@@ -42,7 +42,6 @@ interface Store {
   /** The synced fields, and who set them, as the backend has them; pl and ex stay as they are here. Sends nothing. */
   setServer(id: ProjectId, st: Pick<ProjState, Synced | 'by'>): void
   setUi(p: Partial<Store['ui']>): void
-  reset(): void
 }
 
 const initial = () => ({
@@ -70,7 +69,6 @@ export const useStore = create<Store>()(persist((set, get) => ({
   },
   setServer: (id, st) => set((s) => ({ proj: { ...s.proj, [id]: { ...emptyProj(), ...s.proj[id], ...st } } })),
   setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
-  reset: () => set(initial()),
 }), {
   name: KEY,
   version: 2,
@@ -91,15 +89,6 @@ export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
 
 /** Opens the Källpanel after its X. A wide panel stays wide. */
 export function showPanel() { const { ui, setUi } = useStore.getState(); if (ui.panel === 'closed') setUi({ panel: 'open' }) }
-
-/** Hidden reset: Ctrl+Alt+Shift+0 or ?reset=1. Clears state and goes home. */
-export function installReset(go: (path: string) => void) {
-  const doReset = () => { useStore.getState().reset(); localStorage.removeItem(KEY); go('/') }
-  if (new URLSearchParams(location.search).get('reset') === '1') doReset()
-  const onKey = (e: KeyboardEvent) => { if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === '0' || e.code === 'Digit0')) { e.preventDefault(); doReset() } }
-  window.addEventListener('keydown', onKey)
-  return () => window.removeEventListener('keydown', onKey)
-}
 
 // ---- helpers (U2): thin wrappers over patch(), used by Moment, Översikt and Inställningar ----
 const P = (id: ProjectId, fn: (s: ProjState) => void) => useStore.getState().patch(id, fn)

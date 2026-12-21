@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 from ai_gateway import serve  # noqa: E402
 from eval import scorecard  # noqa: E402
 from pipeline import intake as intake_module  # noqa: E402
-from pipeline import read, run  # noqa: E402
+from pipeline import read, run, save  # noqa: E402
 
 POST = {"nr": "1.1", "sec": "1", "name": "Laddbox Witty Pro", "q": 14, "unit": "st", "t": 2.5, "lvl": "B",
         "refs": [{"d": "D1", "p": 1, "q": "14 st Hager Witty Pro laddboxar"},
@@ -1166,3 +1167,43 @@ def test_frame_and_posts_are_asked_from_a_stored_list_and_no_other_step(world, m
     assert sorted(s for s, _, _ in world["sent"]) == ["frame", "posts"] and steps == ["posts-1"]
     assert [k["id"] for k in draft["krav"]] == ["K1", "K2", "K3", "K4", "K5"] and draft["posts"] == [POST]
     assert [k["text"] for k in draft["krav"]] == [k["text"] for k in BATCHED]     # the requests' rows in their order
+
+
+def test_a_rebuild_asks_nothing_also_when_a_request_differs_and_builds_from_the_records(world, monkeypatch, capsys):
+    """After a merge that changes the wording of the section request and how check builds, a continued run would ask
+    that step again. run.rebuild, which eval/replay.py and the managed reader call, asks nothing and writes nothing:
+    its result carries the records' answers and the new check, with report.json and then bundle.json last."""
+    r = run.main(world["args"])
+    monkeypatch.setattr(read, "POSTS", (read.POSTS[0], read.POSTS[1] + " Skriv kort."))
+    built = run.build
+
+    def build(*args):
+        bundle, checked, guided = built(*args)
+        bundle["meta"]["name"] = "Byggd av den nya koden"
+        return bundle, checked, guided
+
+    monkeypatch.setattr(run, "build", build)
+    run.main([*world["args"], "--run-id", r.name, "--plan"])
+    assert "posts-1: asked, the closing instruction" in capsys.readouterr().out
+    before, asked = files(r), len(world["sent"])
+    rebuilt = run.rebuild(r)
+    assert (len(world["sent"]), files(r)) == (asked, before)
+    assert list(rebuilt)[-2:] == ["report.json", "bundle.json"]
+    bundle = json.loads(rebuilt["bundle.json"])
+    assert bundle["meta"]["name"] == "Byggd av den nya koden"
+    assert [(p["nr"], p["name"], p["q"]) for p in bundle["posts"]] == [("1.1", "Laddbox Witty Pro", 14)]
+
+
+def test_a_rebuild_stops_when_a_step_has_no_record_or_the_records_are_not_the_ones_of_the_result(world, tmp_path):
+    """A batch renamed to krav and villkor without a separate form leaves list-1 with no record; a record moved away
+    leaves calls/ unlike the report's list."""
+    r = run.main(world["args"])
+    older, moved = (shutil.copytree(r, r.parent / name) for name in ("20990101-000001", "20990101-000002"))
+    (older / "calls" / "001-list-1.json").rename(older / "calls" / "01-krav.json")
+    shutil.copy(older / "calls" / "01-krav.json", older / "calls" / "02-villkor.json")
+    save(older / "report.json", {**json.loads((older / "report.json").read_bytes()), "calls": read.records(older)})
+    (moved / "calls" / "007-antal.json").rename(tmp_path / "antal-2.json")
+    with pytest.raises(read.Stop, match="step list-1 has no record to give its answer"):
+        run.rebuild(older)
+    with pytest.raises(read.Stop, match="the records in calls/ are not the ones its result was built from"):
+        run.rebuild(moved)

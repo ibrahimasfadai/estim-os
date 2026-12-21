@@ -124,11 +124,12 @@ an external browser. Closing ingress leaves existing sessions intact.
    sign-in, and disabled user signup and deletion.
    On every subsequent plan, pass only the six [verified_development_login](infra/main.tf) fields from
    a fresh config read. Never pass the full response or import the login resource.
-   Configure the password policy separately in each Identity Platform project: in Admin v2
-   `passwordPolicyConfig`, `passwordPolicyEnforcementState` `ENFORCE`, `forceUpgradeOnSignin` true and
-   `minPasswordLength` 8, which the [app](../../api/identity.py) checks before each sign-in. The provider
-   does not expose that policy. Verify forced upgrades and at least eight characters at sign-in. Populate secret
-   versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
+   Configure the password policy separately in each Identity Platform project, with Admin v2
+   `projects.updateConfig` and `updateMask=passwordPolicyConfig`: `{"passwordPolicyConfig":
+   {"passwordPolicyEnforcementState": "ENFORCE", "forceUpgradeOnSignin": true, "passwordPolicyVersions":
+   [{"customStrengthOptions": {"minPasswordLength": 8}}]}}`. The [app](../../api/identity.py) checks it before
+   each sign-in. The provider does not expose that policy. Verify forced upgrades and at least eight characters at
+   sign-in. Populate secret versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
 3. Use the [service roles and connection settings](reader.md#development-release) for a fresh database.
    Only private IP and connector access are enabled. Test failover, pool recovery and production denial of
    every development identity.

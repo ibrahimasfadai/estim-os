@@ -462,7 +462,8 @@ gcloud iam workload-identity-pools providers create-oidc estim-os-main --locatio
 ```
 
 `DEPLOY_PROVIDER` is then `projects/<project number>/locations/global/workloadIdentityPools/github/providers/estim-os-main`.
-Its log is public: `deploy.sh` shows nothing gcloud or docker says, as they name the project, the repository and the
+
+The workflow's log is public: `deploy.sh` shows nothing gcloud or docker says, as they name the project, the repository and the
 address, and says one line of its own. A red deploy opens an issue that mentions the owner. Cloud Run keeps the
 revision before when a new one does not start, so a red deploy leaves the AI gateway on the code before, unless its
 line says the new code was taken and does not answer: then Cloud Run's page of the service, **Revisions**, shows where

@@ -510,8 +510,8 @@ def shape(text: str) -> list[str]:
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
 def test_the_check_the_review_the_deploy_the_nightly_and_a_workflow_on_pull_request_target_are_the_shape_written_here(
         flow):
-    """They run with the secrets and a token that writes, on what a pull request brings, or with Google's token for the
-    server or the project, or run what a pull request brings: a step that runs the head's code, a wider permission, a
+    """They run with the secrets and a token that writes, on what a pull request brings, or with Google's token for a
+    deploy, or run what a pull request brings: a step that runs the head's code, a wider permission, a
     secret in another step or the prompt, another model, another trigger, two deploys at once, a job out of its
     environment, or a private value written into the file is a change made here too."""
     text = flow.read_text()

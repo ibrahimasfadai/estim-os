@@ -259,7 +259,7 @@ line per removed project. The sessions are in the same file (see Accounts).
 The SQLite simulator shares all fixture projects. PostgreSQL uses the permissions above.
 
 The accounts are Google's: Firebase Authentication, which Google Cloud calls Identity Platform. The owner adds, blocks
-and deletes people in Google's console, and adds a firm's estimators with `deploy/managed/onboard.py`
+and deletes people in Google's console, and adds a firm's estimators with a private tool outside this repository
 (`deploy/managed/README.md`); no one can make an account through this server or the app.
 The server asks Google's Identity Toolkit REST API itself, so the app holds no Google code, project id or key. Google
 gets the email, the password at a log-in and what it needs to send its email; no tender content. It needs two settings,

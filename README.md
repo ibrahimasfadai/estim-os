@@ -237,8 +237,7 @@ machine that starts when a reading waits. A merge to `main` builds the four imag
 (`.github/workflows/development.yml`). A change to the SQL, `deploy/managed/infra/` or the consumer unit reaches
 Finland only by a reviewed apply, which the variable `APPLIED` records; until then the deploy stops before it builds.
 
-- `deploy/managed/README.md`: the check, what each service keeps, the cost, the login, and adding a firm and its
-  estimators
+- `deploy/managed/README.md`: the check, what each service keeps, the cost and the login
 - `deploy/managed/reader.md`: the reader, the release and the deploys
 - `deploy/recovery.md` and `deploy/historical-archive.md`: the recovery drills and the store of imported tenders
 

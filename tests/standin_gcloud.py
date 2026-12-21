@@ -1,8 +1,8 @@
 """A stand-in for gcloud, docker and gh, which tests/test_ai_gateway_deploy.py puts first on the PATH of real runs of
-ai_gateway/golive.sh, golive-dev.sh and deploy.sh and of tools/dev-gateway.sh. It keeps a project whose id is $STANDIN_PROJECT, PROJECT when that is
-not set, in $STANDIN/project.json, and notes the words of each call in $STANDIN/calls.jsonl; only a call that changes
-the project writes it, as two calls of a pipeline run at once. Like Google, it refuses a grant that names an account it
-does not see yet. The project:
+ai_gateway/golive.sh, golive-dev.sh, deploy.sh and try.sh and of tools/dev-gateway.sh. It keeps a project whose id is
+$STANDIN_PROJECT, PROJECT when that is not set, in $STANDIN/project.json, and notes the words of each call in
+$STANDIN/calls.jsonl; only a call that changes the project writes it, as two calls of a pipeline run at once. Like
+Google, it refuses a grant that names an account it does not see yet. The project:
 
 made      the identities and whatever else a describe asks for are there
 accounts  {account: how many grants that name it Google still refuses}, for each account a create made (optional)
@@ -10,7 +10,7 @@ lag       how many of the first grants that name a new account Google refuses as
           refused estim-dev-server's first grant on 16 Dec 2026, made the moment before (optional, 0 when not set)
 number    the project's number
 github    the id GitHub gives the repository example/estim-os
-provider  GitHub's log-in to Google, the provider estim-os-main, as its issuer, mapping and condition, or null
+provider  GitHub's log-in to Google, the provider estim-os-main, when it is there, else null
 gateway   the AI gateway's part (see gateway() below)"""
 import base64
 import contextlib

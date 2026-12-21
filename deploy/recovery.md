@@ -6,20 +6,11 @@ compatible **PostgreSQL** API with the same access checks. Normal startup on the
 
 ## Local drill
 
-Use synthetic inputs, Python 3.12, Node 24+ and PostgreSQL 17 on a private Unix socket. From the repository
-root with `initdb` and `pg_ctl` on PATH, run the [recovery drill](../tests/test_recovery.py) and the
-[two-firm bucket drill](../tests/test_original_mirror.py).
-
-```sh
-ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q -s tests/test_recovery.py tests/test_original_mirror.py
-```
-
-The drill creates disposable databases and uses loopback identity, private file and model stand-ins.
-Only the [operator tool](../tools/recover.py)'s explicit `mirror` command makes storage requests.
-The tests intercept those requests and the machine identity lookup. For manual drills use a dedicated
-socket-only cluster, a mode 0700 socket directory and the local postgres user. Use a fresh database for
-each output, with [the schema](../api/schema.sql) and [service roles](managed/services.sql) installed
-as in the tests. Keep all clients off each target. All directories must be private and frozen.
+Use synthetic inputs, Python 3.12, Node 24+ and PostgreSQL 17 on a private Unix socket, with `initdb` and
+`pg_ctl` on PATH. Only the [operator tool](../tools/recover.py)'s explicit `mirror` command makes storage requests.
+Use a dedicated socket-only cluster, a mode 0700 socket directory and the local postgres user. Use a fresh
+database for each output, with [the schema](../api/schema.sql) and [service roles](managed/services.sql)
+installed. Keep all clients off each target. All directories must be private and frozen.
 Protect the archive as tender data. Keep its returned digest separately in trusted storage.
 
 ## Pilot inventory and map

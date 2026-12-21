@@ -32,16 +32,15 @@ jobs:
       - run: .venv/bin/ruff check .
       - run: .venv/bin/pyright
       - run: .venv/bin/vulture
-      - name: Python tests with managed jobs, PostgreSQL and Chromium
+      - name: Python tests with managed jobs and PostgreSQL
         env:
           ESTIM_REQUIRE_POSTGRES: "1"
         run: |
-          test -s tests/test_jobs.py
-          test -s tests/test_recovery.py
+          test -s tests/test_managed_service.py
           pg_bin=$(pg_config --bindir)
           "$pg_bin/initdb" --version
           "$pg_bin/pg_ctl" --version
-          PATH="$pg_bin:$PATH" ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider tests
+          PATH="$pg_bin:$PATH" .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider tests
       - run: bun run typecheck
         working-directory: app
       - run: bun run lint

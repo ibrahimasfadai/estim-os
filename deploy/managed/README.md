@@ -17,9 +17,9 @@ consumer handles [three synthetic jobs](job_check.py) on bounded scratch. Two ex
 third reaches the closed gateway. The check rejects any provider request, charge record or lingering lease.
 Terraform checks formatting, validates the configuration and runs [mock plans](infra/isolation.tftest.hcl).
 
-The existing Python test step also runs [membership tests](../../tests/test_membership.py) with local PostgreSQL
-and Chromium. It checks `initdb` and `pg_ctl` in the directory reported by `pg_config --bindir` and sets
-`ESTIM_TEST_BROWSER=1`. No shared database or Google credentials are needed.
+The existing Python test step also runs the [membership](../../tests/test_membership.py) and
+[managed service](../../tests/test_managed_service.py) tests with local PostgreSQL. It checks `initdb` and
+`pg_ctl` in the directory reported by `pg_config --bindir`. No shared database or Google credentials are needed.
 
 See [private reading services](reader.md) for the offline consumer, parts broker and gateway proof.
 
@@ -32,8 +32,7 @@ needs the original computer. Uploading a file leaves the user's own source copy 
 
 Within 24 hours, a creator can also submit a fully stored upload from another desktop.
 An incomplete upload needs the source files for its missing parts.
-Test this with [desktop transfers](../../tests/test_private_upload.py) and
-[two firms and an empty API disk](../../tests/test_managed_service.py).
+Test this with [two firms and an empty API disk](../../tests/test_managed_service.py).
 For backup, [reconstruct the originals](../recovery.md#fetch-new-managed-originals) on an
 isolated recovery host. [Historical tenders](../historical-archive.md) use a separate
 operator-only path in each firm's bucket. The model staging bucket expires and cannot serve as a backup.

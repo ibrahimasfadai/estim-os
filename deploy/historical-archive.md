@@ -1,11 +1,6 @@
 # Rehearse storage for imported tenders
 
-Run the [synthetic rehearsal](../tests/test_historical_archive.py) with the
-[local recovery prerequisites](recovery.md#local-drill). It uses disposable PostgreSQL and a storage stand-in.
-
-```sh
-ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q tests/test_historical_archive.py
-```
+Rehearse on synthetic tenders with the [local recovery prerequisites](recovery.md#local-drill).
 
 The [operator adapter](../tools/historical_archive.py) takes an injected storage client and a dedicated
 owner connection to a frozen, socket-only database using `READ COMMITTED`. It has no credential loader

@@ -4,7 +4,7 @@
 import type { Product, Ref } from '../../types/bundle'
 import { chipNames, distinct, quoted, refKey, refLabel } from '../../lib/refs'
 import { plural } from '../../lib/format'
-import { noSourceText, optionOnly } from '../../lib/truth'
+import { noSourceText, optionOnly, origin } from '../../lib/truth'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { useProject } from '../context'
 import { CardHead, MAIN, RefLink, SEL_BG, rowKeys } from './parts/an-ui'
@@ -35,7 +35,7 @@ function Row({ p }: { p: Product }) {
       </span>
       <span style={{ textAlign: 'right' }}>
         <span className="num" data-testid="inkop-q" style={{ display: 'block', color: 'var(--ink)' }}>{missing ? '–' : fmtQ(p.q!)}</span>
-        {(missing || p.lvl === 'A') && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>{missing ? 'Mängd saknas' : 'Inte i underlaget'}</span>}
+        {(missing || p.lvl === 'A') && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>{missing ? 'Mängd saknas' : origin('A')?.label ?? 'Inte i underlaget'}</span>}
       </span>
       <span style={{ color: 'var(--ink-2)' }}>{p.unit}</span>
       <span style={{ minWidth: 0 }}>

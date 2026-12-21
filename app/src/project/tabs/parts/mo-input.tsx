@@ -15,14 +15,19 @@ export function NumInput({ value, onCommit, format, width = 84, testId, label, p
   style?: CSSProperties
 }) {
   const shown = value == null ? '' : format(value)
-  const [draft, setDraft] = useState<string | null>(null)
+  const [draft, show] = useState<string | null>(null)
   const ref = useRef<HTMLInputElement>(null)
-  useEffect(() => { if (document.activeElement !== ref.current) setDraft(null) }, [shown])
+  // Enter and Escape blur the field, and its blur handler runs before React renders the cleared draft: the typed text
+  // lives in a ref, so Enter saves once and Escape saves nothing.
+  const typed = useRef<string | null>(null)
+  const setDraft = (text: string | null) => { typed.current = text; show(text) }
+  useEffect(() => { if (document.activeElement !== ref.current) { typed.current = null; show(null) } }, [shown])
   const commit = () => {
-    if (draft == null) return
-    const v = parseNum(draft)
+    const text = typed.current
+    if (text == null) return
     setDraft(null)
-    if (draft.trim() === '') onCommit(null)
+    const v = parseNum(text)
+    if (text.trim() === '') onCommit(null)
     else if (v != null) onCommit(v)
   }
   return (

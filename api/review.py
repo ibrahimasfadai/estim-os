@@ -276,8 +276,8 @@ def _record(db: Connection, slug: str, run: str, result: dict, who: str, nr, bef
 
 
 # The screen's words for where a quantity comes from. A corrected post is the estimator's own.
-LEVELS = {"B": "Står i underlaget", "R": "Räknat ur ritning", "A": "Inte i underlaget", "SM": "Saknar mängd",
-          "SC": "Saknar mängd", "SP": "Saknar pris", "EXT": "Offert från konstruktör", "I": "Satt av dig"}
+# Where a quantity comes from, in the words a private reading's screen uses (app/src/lib/truth.ts, origin).
+LEVELS = {"B": "Mängd angiven", "R": "Mängd räknad", "A": "Mängd antagen", "SM": "Mängd okänd", "I": "Satt av dig"}
 
 
 def excel(result: dict, docs: list) -> bytes:

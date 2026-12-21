@@ -463,7 +463,7 @@ test.describe('Anbud', () => {
     for (const it of items) {
       const row = page.getByTestId(`anbud-${it.sel}`)
       await expect(row).toContainText(it.title)
-      const links = row.getByTestId('inkop-src').getByRole('button')
+      const links = row.getByRole('button')
       await expect(links, it.sel).toHaveCount(it.refs.length)
       for (const [i, r] of it.refs.entries()) {
         await links.nth(i).click()
@@ -540,7 +540,7 @@ test.describe('Inköpslista', () => {
         await expect(panel).toContainText(p.name)
       }
     }
-    await expect(page.getByTestId('inkop-P2')).toContainText('Inte i underlaget')
+    await expect(page.getByTestId('inkop-P2')).toContainText('Mängd antagen')
     // a code shows only where a quote of the product prints it: in the row, on the page and on the card
     await expect(page.getByTestId('inkop-P1')).toContainText('Home 11')
     await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
@@ -599,6 +599,10 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
+  // Escape puts the figure back and stores nothing, and Enter stores once: the log below holds one change
+  await page.getByTestId('time-1.1').fill('9')
+  await page.getByTestId('time-1.1').press('Escape')
+  await expect(page.getByTestId('time-1.1')).toHaveValue('1,5')
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
   await expect(page.getByTestId('mo-total')).toContainText('33 h')

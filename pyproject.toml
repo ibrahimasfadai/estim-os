@@ -21,6 +21,7 @@ ignore_names = [
   "request_queue_size",    # socketserver reads it as the listen backlog
   "_covered_lines",    # mutmut plants only in the lines it holds, .github/scripts/faults.py
   "cost_breakdown", "rehearse", "job_health", "system_health",    # an operator calls them by hand, api/monitoring.md
+  "missing_materials", "drawing_trace",    # eval/ is unchanged in #218; only deleted tests called these
 ]
 
 [tool.pyright]

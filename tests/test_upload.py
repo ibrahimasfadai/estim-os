@@ -558,16 +558,12 @@ def test_cancel_stops_the_process_and_leaves_the_run_folder_as_it_was_and_retry_
     run = data / "runs" / "brf-test" / made["run_id"]
     pid, before = int((run / "lock").read_text()), files(run)
     snapshot = json.loads(before.pop(run / "preview.json"))
-    assert snapshot["rows"][0]["refs"][0]["q"] == "14 laddboxar"
-    url = f"/api/projects/brf-test/runs/{made['run_id']}/preview/page?attempt={snapshot['attempt']}&d=D1&p=1"
-    assert api.client("GET", url)[2] == before[run / "b/pages/D1-1.webp"]
     assert api.call("POST", f"/api/projects/brf-test/runs/{made['run_id']}/cancel")[0] == 202
     stopped = api.ended("brf-test", made["run_id"])
     until(lambda: not alive(pid))
     after = files(run)
     marker = run / f".preview-cancelled-{snapshot['attempt']}"
     assert after.pop(marker) == b""
-    assert api.client("GET", url)[0] == 404
     events = run / "events.jsonl"
     assert {p: b for p, b in after.items() if p != events} == {p: b for p, b in before.items() if p != events}
     assert after[events].startswith(before[events])

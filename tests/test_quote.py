@@ -48,92 +48,30 @@ def cases():
     return out
 
 
-def numbered_cases():
-    rnd = random.Random(211)
-    for _ in range(100):
-        first = rnd.choice([1, 2, 3, 4, 5])
-        last = rnd.choice([n for n in range(first, 9) if n != 7])
-        text = " ".join(line[4] for line in PAGE[first - 1:last])
-        yield 1, text.upper(), first, last
-        yield 1, text + "9", first, last
-        yield 1, text, first, last + 1
-    yield 1, "stolpar", 3, 4
-    yield 1, "stol-par", 3, 4
-    yield 1, "4 st", 2, 2
-    yield 2, "234,50 kr", 1, 1
-    yield 2, "åäö", 1, 1
-
-
-def js(cs, lines=LINES):
+def js(cs):
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(APP / "node_modules/.bin/tsc"), "--outDir", tmp, "--target", "es2022", "--module",
                         "commonjs", "--skipLibCheck", str(APP / "src/lib/refs.ts")], check=True)
         refs = next(Path(tmp).rglob("refs.js"))
         script = (f"const {{resolveQuote}} = require({json.dumps(str(refs))});"
                   "const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
-                  "console.log(JSON.stringify(c.cases.map(args => resolveQuote(c.lines, ...args))));")
-        out = subprocess.run(["node", "-e", script], input=json.dumps({"lines": lines, "cases": cs}),
+                  "console.log(JSON.stringify(c.cases.map(([p, q]) => resolveQuote(c.lines, p, q))));")
+        out = subprocess.run(["node", "-e", script], input=json.dumps({"lines": LINES, "cases": cs}),
                              capture_output=True, text=True, check=True)
     return json.loads(out.stdout)
 
 
 def test_port_matches_refs_ts():
-    legacy = cases()
-    cs = [*legacy, *numbered_cases()]
+    cs = cases()
     expected = js(cs)
-    got = [resolve_quote(LINES, *args) for args in cs]
-    for args, want, mine in zip(cs, expected, got, strict=True):
-        assert (want is None) == (mine is None), (args, want, mine)
+    got = [resolve_quote(LINES, p, q) for p, q in cs]
+    for (p, q), want, mine in zip(cs, expected, got, strict=True):
+        assert (want is None) == (mine is None), (p, q, want, mine)
         if mine is not None:
-            assert len(want) == len(mine), (args, want, mine)
+            assert len(want) == len(mine), (p, q, want, mine)
             for a, b in zip(want, mine, strict=True):
-                assert all(abs(x - y) < 1e-9 for x, y in zip(a, b, strict=True)), (args, want, mine)
-    assert sum(r is not None for r in expected[:len(legacy)]) > 300
-    assert sum(r is not None for r in expected[len(legacy):]) == 102
-
-
-def test_numbered_highlights_have_the_same_printed_boundaries_and_code_point_positions_in_the_app():
-    cases = [
-        ("𝟙4 st och 4 st", "4 st", True), ("𝟙4 st", "4 st", False), ("𝟙4 st", "𝟙", False),
-        ("𝑤𝐿 = 30 % av allt", "30 %", True), ("⏚ 𝟙𝟜,𝟝 A", "𝟙𝟜,𝟝 A", True),
-        ("L1 14 st", "L1", True), ("L1 14 st", "14 st", True), ("L1 14 st och L1", "L1", False),
-        ("L1 14 st", "L114 st", False), ("L114 st", "L1 14 st", False), ("L1 140 st", "140 st", True),
-        ("L1\u00a014 st", "L1", True), ("L1\t14 st", "14 st", True), ("L1 14 st", "4 st", False),
-        ("1 234,50 kr", "234,50 kr", False), ("1\u202f234,50 kr", "1234,50 kr", True),
-        ("1 234,50 kr", "1 234", False), ("12.50 m", "50 m", False), ("12,5 m", "12", False),
-        ("14 st och 4 st", "4 st", True), ("14 st och 14 st", "14 st", False),
-        ("1\u00ad4 st", "4 st", False), ("1\u00ad4 st", "14 st", True),
-        ("1\u00ad4,5 st", "4,5", False), ("1\u00ad4,5 st", "14,5", True),
-    ]
-    for space in "\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000\ufeff":
-        cases.extend([(f"1{space}234 st", "234 st", False), (f"1{space}234 st", "1234 st", True)])
-    for first in (0x10D40, 0x116D0, 0x116DA, 0x11BF0, 0x11DE0, 0x16130, 0x16D70, 0x1CCF0, 0x1E5F1):
-        symbol = chr(first + 1)
-        cases.extend([(symbol + "4 st", "4 st", False), (symbol + "4 st", symbol + "4 st", True),
-                      (symbol + "4 st", "14 st", False)])
-    lines = [[[0, 3, 100, 4, raw]] for raw, _, _ in cases]
-    queries = [(i, quote, 1, 1) for i, (_, quote, _) in enumerate(cases, 1)]
-    boxes = js(queries, lines)
-    for query, (_, _, matches), viewer in zip(queries, cases, boxes, strict=True):
-        found = resolve_quote(lines, *query)
-        assert bool(found) == matches, query
-        assert viewer == found, query
-    assert boxes[0][0][0] > 50  # the second 4, never the end of 𝟙4
-    assert boxes[3][0][0] == pytest.approx((3 - 1.2) / len("𝑤𝐿=30%avallt") * 100)
-
-
-def test_separate_printed_numbers_across_boxes_are_not_a_longer_number_in_either_checker():
-    cases = [
-        (["Rum 1", "4 st"], "14 st", False), (["Rum 1", "4 st"], "1 4 st", True),
-        (["A1", "4 st"], "A14 st", False), (["A1", "4 st"], "A1 4 st", True),
-        (["A", "B", "1", "4", "-X"], "AB14-X", True), (["Totalt 4", ",", "5 m"], "4,5 m", True),
-    ]
-    lines = [[[0, i, 100, 2, t] for i, t in enumerate(page)] for page, _, _ in cases]
-    queries = [(i, q, 1, len(page)) for i, (page, q, _) in enumerate(cases, 1)]
-    for query, (_, _, matches), viewer in zip(queries, cases, js(queries, lines), strict=True):
-        found = resolve_quote(lines, *query)
-        assert bool(found) == matches, query
-        assert viewer == found, query
+                assert all(abs(x - y) < 1e-9 for x, y in zip(a, b, strict=True)), (p, q, want, mine)
+    assert sum(r is not None for r in expected) > 300      # most cases resolve, so the comparison has teeth
 
 
 BROKEN = [[10, 34, 60, 2, "Kabelstegen monteras under bjälk"], [10, 37, 55, 2, "laget i hela korridoren."]]

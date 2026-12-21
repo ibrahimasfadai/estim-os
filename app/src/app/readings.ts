@@ -26,8 +26,10 @@ interface Readings {
   names: Record<string, string>
   removable: Record<string, boolean>
   editable: Record<string, boolean>
+  /** Each project's firm by name, for a person in two or more firms; empty for one. */
+  bolag: Record<string, string>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], sending: {}, names: {}, removable: {}, editable: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
@@ -68,12 +70,8 @@ export async function loadProjects(): Promise<void> {
 export async function refreshProjects() {
   const order = ++request
   const firms = useMe.getState().me?.firms ?? []
-  const ps = (await listProjects()).map((p) => {
-    const firm = firms.length > 1 && firms.find((f) => f.id === p.firm)
-    if (!firm) return p
-    const name = firms.some(f => f.id !== firm.id && f.name === firm.name) ? `${firm.name} · ${firm.id.slice(0, 8)}` : firm.name
-    return { ...p, name: `${name} · ${p.name}` }
-  })
+  const ps = await listProjects()
+  const bolag = Object.fromEntries(firms.length > 1 ? ps.flatMap((p) => firms.filter((f) => f.id === p.firm).map((f) => [p.id, f.name])) : [])
   const late = order < lastList
   const current = useReadings.getState().list
   const incoming = ps.filter(isUnfinished)
@@ -97,7 +95,7 @@ export async function refreshProjects() {
   useReadings.setState({
     loaded: true, reconnecting: false, list,
     editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
-    names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
+    names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])), bolag,
   })
   return ps
 }

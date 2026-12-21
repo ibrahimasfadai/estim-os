@@ -35,7 +35,7 @@ export function guidance({ state, reason, processed, timeline: t }: Pick<Job, 's
   }
   if (t.queue_seconds !== null) return longWait
     ? 'Lång väntan i kön. Kontakta Estim för att kontrollera behörighet och kapacitet. Skicka inte in igen.'
-    : 'Väntar på en ledig lästjänst. Du kan stänga fliken och följa arbetet under Aktiva projekt.'
+    : 'Väntar på en ledig lästjänst. Du kan stänga fliken och följa arbetet under Förfrågningar.'
   if (elapsed(t.now, t.progress ?? t.attempts.at(-1)?.started ?? t.submitted) >= 120)
     return 'Inga nya framsteg på två minuter. Kontakta Estim om arbetet står still. Skicka inte in igen.'
   if (t.first_source_ms === null && elapsed(t.now, t.submitted) >= 120)

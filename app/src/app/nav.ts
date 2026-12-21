@@ -21,6 +21,9 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
   return all.filter((t) => tabShown(t.key))
 }
 
+/** Where a project of the list, the sidebar or Start's continue link opens. */
+export const projectPath = (p: { id: string }) => `/p/${p.id}/oversikt`
+
 export type Where =
   | { kind: 'home' }
   | { kind: 'list' }

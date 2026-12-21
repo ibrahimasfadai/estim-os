@@ -14,7 +14,7 @@ const now = (page: Page) => page.getByTestId('reading-now')
 
 test.afterEach(async () => { await standin({}) })
 
-test('an upload says how much of it is sent, the tab says the reading and its end with the project\'s name on another screen, and the browser tells the end', async ({ page, context }) => {
+test('an upload says how much of it is sent, the tab says the reading and its unseen end with the project\'s name on another screen, and the browser tells the end', async ({ page, context }) => {
   await context.grantPermissions(['notifications'])
   // what the app asks the browser to show
   await page.addInitScript(() => {
@@ -33,17 +33,17 @@ test('an upload says how much of it is sent, the tab says the reading and its en
   await page.getByTestId('drop-input').setInputFiles(TENDER)
   await expect(now(page)).toHaveText(/^Laddar upp 3 filer, 100\s%$/)
   await page.screenshot({ path: test.info().outputPath('upload-1440.png'), animations: 'disabled' })
-  await expect(page).toHaveTitle('Laddas upp · Brf Lönnen')
+  await expect(page).toHaveTitle('estim')
   await line(-1)
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
-  await expect(page).toHaveTitle('Läses · Brf Lönnen')
+  await expect(page).toHaveTitle('Läser · Brf Lönnen')
   const slug = /\/p\/([^/]+)\//.exec(page.url())![1]
 
   await page.getByTestId('nav-projekt').click()
   await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Läses')
-  await expect(page).toHaveTitle('Läses · Brf Lönnen')
+  await expect(page).toHaveTitle('Läser · Brf Lönnen')
   await standin({ go: true })
-  await expect(page).toHaveTitle('Läst · Brf Lönnen', { timeout: 30_000 })
+  await expect(page).toHaveTitle('Inläst · Brf Lönnen', { timeout: 30_000 })
   expect(await page.evaluate(() => (window as unknown as { told: string[] }).told)).toEqual(['Brf Lönnen: Underlaget är läst'])
   await page.screenshot({ path: test.info().outputPath('ended-list-1440.png'), animations: 'disabled' })
   // opened, the project shows its result and the tab has its own name again

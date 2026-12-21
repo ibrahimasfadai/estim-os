@@ -40,7 +40,7 @@ async function noFalseText(page: Page, where: string) {
 test('what pretends is gone, and its routes lead to a page that exists', async ({ page }) => {
   for (const path of ['/', '/koncern', '/nytt/las', '/finns-inte']) {
     await page.goto(path)
-    await expect(page, path).toHaveURL(/\/projekt$/)
+    await expect(page, path).toHaveURL(/:\d+\/$/)
     await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
   }
   await page.goto(`${P}/installningar`)
@@ -72,18 +72,41 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
   await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
 })
 
-test('with no projects the list says what Estim does and leads to the upload, and says nothing of it before the list is read', async ({ page }) => {
+test('Start leads back to the project added last, with what is left to complete', async ({ page }) => {
+  const [last] = (await (await page.request.get('/api/projects')).json()) as { id: string; name: string; reading?: object }[]
+  await page.goto('/')
+  const link = page.getByTestId('continue')
+  await expect(link).toContainText(last.name)
+  if (!last.reading) await expect(link).toHaveText(/ · (\d+ att komplettera|Inga öppna punkter) →$/)
+  await link.click()
+  await expect(page).toHaveURL(new RegExp(`/p/${last.id}/oversikt$`))
+})
+
+test('the list shows nothing below the header before the list is read, then says it has no projects and leads to a new one', async ({ page }) => {
   let answer = () => {}
   const read = new Promise<void>((r) => { answer = r })
   await page.route('**/api/projects', async (route) => { await read; await route.fulfill({ json: [] }) })
   await page.goto('/projekt')
-  await expect(page.getByText('Sista anbudsdag')).toBeVisible()
-  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Förfrågningar' })).toBeVisible()
+  await expect(page.getByText('Anbudsdag')).toHaveCount(0)
+  await expect(page.getByText('Inga förfrågningar här ännu.')).toHaveCount(0)
   answer()
-  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toBeVisible()
-  await expect(page.getByText('Sista anbudsdag')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Ladda upp ett underlag' }).click()
+  await expect(page.getByText('Inga förfrågningar här ännu.')).toBeVisible()
+  await expect(page.getByText('Estim läser förfrågningsunderlaget', { exact: false })).toHaveCount(0)
+  await page.getByRole('banner').getByRole('button', { name: 'Nytt projekt' }).click()
   await expect(page).toHaveURL(/\/nytt$/)
+})
+
+test('while the list cannot be read, the list and a project link say so in one sentence, count nothing, and show the list once it can', async ({ page }) => {
+  await page.route('**/api/projects', (route) => route.fulfill({ status: 503, body: '' }))
+  for (const path of ['/projekt', `${P}/oversikt`]) {
+    await page.goto(path)
+    await expect(page.getByTestId('projects-reconnecting'), path).toHaveText('Projekten kunde inte hämtas.')
+    await expect(page.getByTestId('nav-projekt'), path).toHaveText('Förfrågningar')
+  }
+  await page.unroute('**/api/projects')
+  await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('projects-reconnecting')).toHaveCount(0)
 })
 
 test('no tab shows a false claim', async ({ page }) => {
@@ -367,9 +390,6 @@ test('every hours total names the post it leaves out', async ({ page }) => {
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('mo-total')).toContainText(note)
 
-  await page.goto('/projekt')
-  await expect(page.getByTestId('list-row-brf-lonnen')).toContainText('30 h')
-  await expect(page.getByTestId('list-row-brf-lonnen')).toContainText(note)
 })
 
 // A line's source on a small laptop screen: the quote as text, chips told apart, the page opened on the quote.

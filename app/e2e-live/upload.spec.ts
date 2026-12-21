@@ -62,10 +62,9 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
   await expect(page.getByTestId('reading-record')).toContainText('Listade 0 krav i underlaget')
 
-  // closed and come back: the list has it as being read and opens its wait screen
+  // closed and come back: the list has it as being read, with a mark for each fact not yet read, and opens its wait screen
   await page.goto('/projekt')
-  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Brf Lönnen')
-  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Läses')
+  await expect(page.getByTestId(`list-row-${slug}`)).toHaveText(/^Brf Lönnen\[ADRESS\]\[KUND\]Läses–\[DATUM\]/)
   await page.getByTestId(`list-row-${slug}`).click()
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
 
@@ -143,6 +142,20 @@ test('files chosen one by one make a new project, which is read to the result', 
   await expect(page.getByTestId('file-check')).toContainText('2 filer, 2 sidor · 1 läses inte', { timeout: 20_000 })
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
+})
+
+test('a tender dropped on Start opens as a new project, and Start then leads back to it', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  await page.goto('/')
+  await choose(page, 'Välj mapp', TENDER)
+  await expect(page).toHaveURL(/\/p\/brf-lonnen-\d+\/oversikt$/, { timeout: 2_000 })
+  const at = page.url()
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  await page.goBack()
+  await expect(page).toHaveURL(/:\d+\/$/)
+  await expect(page.getByTestId('continue')).toHaveText('Brf Lönnen · Läser →')
+  await page.getByTestId('continue').click()
+  await expect(page).toHaveURL(at)
 })
 
 test('a reading goes on while a deploy stops and starts the server, its screen says the same step throughout, and it ends on the result', async ({ page }) => {

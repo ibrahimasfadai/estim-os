@@ -69,7 +69,7 @@ export function fileStop(s: Pick<Progress, 'state' | 'reason' | 'failure' | 'fil
 
 export function managedNote(s: Pick<Progress, 'state' | 'reason' | 'failure' | 'total' | 'steps'>) {
   if (s.state === 'completed') return 'Öppna kalkylen för att se aktuella mängder, källor och godkännande.'
-  if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Aktiva projekt.'
+  if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Förfrågningar.'
   // fail_job uses different generic reasons for verification and reading. A billing stop still wins.
   if (s.failure?.reason === 'worker-capacity' && (s.reason === 'invalid_input' || s.reason === 'reader_failed')) {
     return 'Lästjänstens tillfälliga lagringsutrymme tog slut. Kontakta Estim för hjälp med den här läsningen.'

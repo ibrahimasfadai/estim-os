@@ -106,7 +106,7 @@ export function phaseOf({ running, end, job, reason: jobReason }: RunState): Pha
 
 export const pending = (phase: Phase | null) => phase === 'verification-queue' || phase === 'verifying' || phase === 'queued' || phase === 'reading'
 
-const active = { note: 'Du kan stänga fliken och följa läsningen under Aktiva projekt.', act: 'cancel', actText: 'Avbryt läsningen' } as const
+const active = { note: 'Du kan stänga fliken och följa läsningen under Förfrågningar.', act: 'cancel', actText: 'Avbryt läsningen' } as const
 
 /** What each phase is called and offers. `title` of a reading is the step that runs; see view(). */
 export const PHASE: Record<Phase, { title: string; note: string; short: string; act: Action | null; actText: string }> = {
@@ -116,7 +116,7 @@ export const PHASE: Record<Phase, { title: string; note: string; short: string; 
   'verification-queue': { ...active, title: 'Filkontrollen står i kö', short: 'Filkontroll i kö' },
   verifying: { ...active, title: 'Kontrollerar filerna', short: 'Kontrolleras' },
   queued: { ...active, title: 'Läsningen står i kö', short: 'Läsning i kö' },
-  reading: { ...active, title: 'Läser underlaget', note: 'Du kan stänga fliken. Läsningen fortsätter, och projektet finns under Aktiva projekt.', short: 'Läses' },
+  reading: { ...active, title: 'Läser underlaget', note: 'Du kan stänga fliken. Läsningen fortsätter, och projektet finns under Förfrågningar.', short: 'Läses' },
   done: { title: 'Underlaget är läst', note: 'Öppnar resultatet.', short: 'Läst', act: null, actText: '' },
   cancelled: { title: 'Läsningen är avbruten', note: 'Det som redan är läst finns kvar. Du kan fortsätta där den slutade.', short: 'Avbruten', act: 'retry', actText: 'Fortsätt läsa' },
   paused: { title: 'Läsningen är pausad', note: 'Den kan fortsätta senare. Det som redan är läst finns kvar.', short: 'Pausad', act: 'retry', actText: 'Fortsätt läsa' },

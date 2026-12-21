@@ -28,9 +28,10 @@ The user can choose a password through **Välj lösenord** on the login screen.
 The account must be active and Google must report the email as verified before invitation and again at login.
 The app cannot create or verify an account.
 
-On **Aktiva projekt**, a firm admin chooses **Bjud in kollega**, selects the firm, enters the email and chooses
-**Skapa länk**. Copy the link before closing the dialog. Share it privately with the intended person.
-Only that account can use it, once within 24 hours. Creating a replacement invalidates the previous link for
+The app has no invite. `deploy/managed/onboard.py` makes a colleague's account together with its firm membership
+before the first login (`deploy/managed/README.md`). A firm admin can still get a code from
+`POST /api/firms/<uuid>/members` (below) and share `/logga-in#invitation=<code>` privately with the intended person.
+Only that account can use it, once within 24 hours. Creating a replacement invalidates the previous code for
 that account and firm. Membership alone gives no access to a tender.
 
 The API checks the firm role before using the existing project account lookup and checks it again at issuance.
@@ -451,7 +452,7 @@ and can hold Google's whole answer, its project number among it; the app says wh
 
 ## Removal
 
-A person logged in removes a project from the list in the app, after typing its name; the owner does it with
+A person logged in removes a project from the list in the app, after one question; the owner does it with
 `serve.py project remove <slug>`, which also removes an upload that was never read. It deletes
 everything this server keeps of the project: `<projects>/<slug>` (the uploaded files), `<runs>/<slug>` (every run:
 page images, page text, the model's answers, events, logs), its rows in `changes` and its row in `pins`. Deleted rows

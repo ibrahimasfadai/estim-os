@@ -27,7 +27,7 @@ export function toast(msg: string) {
     Object.assign(host.style, {
       position: 'fixed', left: '50%', bottom: '24px', transform: 'translateX(-50%)', zIndex: '60',
       width: 'max-content', maxWidth: 'min(560px, calc(100% - 32px))',
-      display: 'flex', alignItems: 'center', gap: '14px',
+      display: 'flex', alignItems: 'flex-start', gap: '14px',
       background: '#17162B', color: '#fff', borderRadius: '14px', padding: '12px 14px 12px 18px',
       fontFamily: 'var(--font)', fontSize: '13.5px', lineHeight: '1.5', boxShadow: 'var(--sh-toast)',
       animation: 'fadeIn .18s ease both',
@@ -36,12 +36,13 @@ export function toast(msg: string) {
   const h = host
   h.replaceChildren()
   const t = document.createElement('span')
+  t.style.flex = '1'
   t.textContent = msg
   const x = document.createElement('button')
   x.type = 'button'
   x.setAttribute('aria-label', 'Stäng')
-  x.textContent = '×'
-  Object.assign(x.style, { border: '0', background: 'none', color: '#D4D4D8', fontSize: '18px', lineHeight: '1', cursor: 'pointer', padding: '0 2px' })
+  x.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+  Object.assign(x.style, { border: '0', background: 'none', color: '#D4D4D8', cursor: 'pointer', padding: '2px', flex: 'none', display: 'flex' })
   x.onclick = () => h.remove()
   h.append(t, x)
   document.body.appendChild(h)

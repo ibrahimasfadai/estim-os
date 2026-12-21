@@ -6,7 +6,7 @@ Use the [offline recovery drill](../deploy/recovery.md) for pilot migration, man
 The SQLite commands below cover only the pilot database. Never reopen the shared pilot for invited users.
 
 Set `DATABASE_URL` in the API environment to a PostgreSQL connection URI or libpq connection string.
-A Unix socket uses the socket directory as `host`. Provision separate `estim_app` and `estim_worker` roles first. Apply
+A Unix socket uses the socket directory as `host`. Provision the `estim_app` role first. Apply
 [`schema.sql`](schema.sql) once as a separate migration owner. The API login inherits `estim_app` and must have
 no ownership, superuser or row security bypass rights. The API checks the role at startup. It never runs migrations
 or falls back to SQLite after a connection error.
@@ -96,13 +96,14 @@ The worker seals the upload and queues its one reading in the same transaction.
 ### Managed jobs
 
 The migration owner authorizes a worker login per firm through `worker_firms(login, firm)`. The login inherits
-only `estim_worker`. Its functions check current membership, owner assignment, reading grant, firm, frozen
-versions and attempt. The app cannot claim work, supply file hashes, read model replies or publish results.
+only `estim_consumer` ([services.sql](../deploy/managed/services.sql)). Its functions check current membership,
+owner assignment, reading grant, firm, frozen versions and attempt. The app cannot claim work, supply file hashes,
+read model replies or publish results.
 
-[`worker.work`](worker.py) claims one phase per call with a 60-second lease. Pass the worker connection string,
-a generation-bound part fetcher and a private scratch root. Verification checkpoints whole files. An interrupted
-file starts again from its first part to compute its SHA-256. A changed part stops the job. The 24-hour upload
-deadline applies through sealing. After sealing, closing the browser has no effect on a reading.
+The [consumer](../tools/managed_service.py) claims one phase at a time with a 60-second lease and reads each
+generation-bound part through the parts broker into private scratch. Verification checkpoints whole files. An
+interrupted file starts again from its first part to compute its SHA-256. A changed part stops the job. The 24-hour
+upload deadline applies through sealing. After sealing, closing the browser has no effect on a reading.
 
 `claim_job` counts committed tickets in `job_attempts` while holding the job lock. Verification and
 reading each have a provisional limit of three claims across all workers. After the last lease expires,
@@ -110,12 +111,10 @@ the next eligible claim stops the job as `attempts_exhausted`, clears the lease 
 next tender. Checked progress and receipts remain available. Resubmission and reconciliation do not
 reset the count. Input, access and provider failures take precedence.
 
-Without a reader and managed gateway the worker leaves readings queued. For the local managed proof, pass
-[`read` and `SyntheticGateway(cloud)`](../tools/managed_reader.py) together. The adapter runs the integrated
-fast quality reader on a private tender and `runs/<tender>/<run_id>`, with the gateway and a synthetic cloud
-in the same process. It accepts no live gateway or pilot settings. The 4 MiB JSON limit applies to the
-prompt and request settings. Each attachment position refers only to the verified bytes supplied alongside
-that call. The worker checks the input or derived file against this attempt's inventory and binds its type,
+The consumer's [reader](../tools/managed_reader.py) runs the integrated fast quality reader on a private tender
+and `runs/<tender>/<run_id>`, and sends every model call through the private gateway. The 4 MiB JSON limit applies
+to the prompt and request settings. Each attachment position refers only to the verified bytes staged for that
+call. The worker checks the input or derived file against this attempt's inventory and binds its type,
 position and content to the request fingerprint. There is no shared file lookup.
 
 The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the

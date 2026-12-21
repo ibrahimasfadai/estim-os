@@ -87,11 +87,10 @@ NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DA
 
 Reply = tuple[int, dict[str, str], bytes]
 Snapshot = tuple[dict, dict]            # period fields and Firestore precondition
-Attachments = tuple[tuple[str, bytes], ...]
 
 
 def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
-         timeout: float = 30, *, opener=None, attachments: Attachments = (), bounded=False) -> tuple[int, str, bytes]:
+         timeout: float = 30, *, bounded=False) -> tuple[int, str, bytes]:
     """One request; an HTTP error is an answer like any other. Status, content type and body."""
     def read(response):
         if not bounded:
@@ -103,13 +102,7 @@ def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str,
 
     req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
     try:
-        if attachments:
-            if opener is None:
-                raise ValueError("attachments require an in-process provider")
-            response = opener(req, timeout=timeout, attachments=attachments)
-        else:
-            response = (urllib.request.urlopen if opener is None else opener)(req, timeout=timeout)
-        with response as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.headers.get("Content-Type", ""), read(r)
     except urllib.error.HTTPError as e:
         with e:
@@ -645,8 +638,6 @@ class Staged:
 class Dispatch(Protocol):
     """Only a verified attempt may provide these callbacks. Never derive them from headers."""
 
-    attachments: Attachments
-
     def reserve(self, model: str, hold: float) -> None: ...
     def receive(self, receipt: str, status: int, usd: float | None, answer: bytes | None,
                 prompt: int | None, output: int | None) -> None: ...
@@ -654,10 +645,9 @@ class Dispatch(Protocol):
 
 class Gateway:
     def __init__(self, env: Mapping[str, str], clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-                 *, opener=None, staged_media: bool = False):
+                 *, staged_media: bool = False):
         self.staged_media = staged_media
-        self.request = partial(http, opener=opener, bounded=staged_media)
-        self.in_process = opener is not None
+        self.request = partial(http, bounded=staged_media)
         if missing := [k for k in NEEDS if not env.get(k)]:
             raise SystemExit(f"the AI gateway needs {', '.join(missing)}")
         if env["AI_GATEWAY_TOKEN"] == env["PAGE_KEY"]:
@@ -686,7 +676,7 @@ class Gateway:
         database = env.get("FIRESTORE_DATABASE") or "ai-gateway"
         # Only the original pilot bucket supports the unscoped reader protocol.
         self.pilot = env["FILES_BUCKET"] == f"{project}-ai-gateway-files"
-        if staged_media and (self.pilot or self.in_process):
+        if staged_media and self.pilot:
             raise ValueError("private media requires an isolated gateway")
         self.experiment_name = EXPERIMENT if self.pilot else MANAGED
         cap = None
@@ -743,20 +733,17 @@ class Gateway:
             return text(400, "The model does not support this operation.")
         try:
             req = json.loads(body, object_pairs_hook=unique)
-            attachments = scope.attachments if scope is not None else ()
             staged = scope.files if self.staged_media and isinstance(scope, Staged) else ()
-            if (attachments and not self.in_process) or ((attachments or staged) and route != "generate"):
+            if staged and route != "generate":
                 return text(403, "Attachments require a scoped generation provider.")
             if route != "generate":
                 req = text_request(model, req)
-            elif why := unlike_reader(req, scoped=(self.in_process or self.staged_media) and scope is not None):
+            elif why := unlike_reader(req, scoped=self.staged_media and scope is not None):
                 return text(400, why)
             else:
                 # A position is meaningful only within this paid call. There is no file lookup API.
                 slots = [p["attachment"] for p in req["contents"][0]["parts"] if "attachment" in p]
-                if slots != list(range(len(attachments) + len(staged))) or any(
-                        mime not in ("application/pdf", "image/webp") or not isinstance(data, bytes) or not data
-                        for mime, data in attachments):
+                if slots != list(range(len(staged))):
                     return text(403, "Wrong attachment scope.")
                 thinking = req["generationConfig"].get("thinkingConfig", {})
                 if "thinkingLevel" in thinking:
@@ -821,7 +808,6 @@ class Gateway:
 
     def dispatch(self, line: dict, prompt: int, url: str, req: dict, scope: Dispatch | None = None) -> Reply:
         self.lapse(self.clock())
-        attachments = scope.attachments if scope else ()
         if self.staged_media and isinstance(scope, Staged) and scope.files:
             for part in req["contents"][0]["parts"]:
                 if "attachment" in part:
@@ -896,8 +882,7 @@ class Gateway:
             except Exception:
                 self.finish(name, hold, 0.0, snapshots)
                 raise
-        reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line,
-                                         attachments)
+        reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line)
         status = reply[0]
         settled = self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
         if scope is not None:
@@ -911,11 +896,10 @@ class Gateway:
         return reply
 
     def invoke(self, url: str, payload: bytes, headers: dict, req: dict, p: dict, worst: float,
-               pilot: bool, attachments: Attachments = ()) -> tuple[Reply, dict, float]:
+               pilot: bool) -> tuple[Reply, dict, float]:
         """Only explicit free failures release a reservation without usage. Transport failures have no receipt."""
         try:
-            send = partial(self.request, attachments=attachments) if attachments else self.request
-            status, kind, got = send("POST", url, payload, headers, 900)
+            status, kind, got = self.request("POST", url, payload, headers, 900)
         except (OSError, HTTPException) as e:
             return (text(502, f"The AI gateway got no answer from Vertex AI ({type(e).__name__}). Try again."),
                     {"unknown": True}, worst)

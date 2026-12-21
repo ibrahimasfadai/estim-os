@@ -24,8 +24,6 @@ def test_scoped_requests_keep_every_guard_without_experiment_headers(monkeypatch
         g.store.put(g.store.counter, {"spent": paid, "held": 0})
 
     class Denied:
-        attachments: serve.Attachments = ()
-
         def reserve(self, model, hold):
             pytest.fail("closed budget admitted a dispatch")
 

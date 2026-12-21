@@ -1,4 +1,4 @@
--- Apply once as the migration owner. Provision estim_app and estim_worker separately, without ownership or BYPASSRLS.
+-- Apply once as the migration owner. Provision estim_app separately, without ownership or BYPASSRLS.
 BEGIN;
 CREATE SCHEMA estim;
 SET LOCAL search_path = estim, pg_catalog;
@@ -922,21 +922,6 @@ BEGIN
     RETURN usable;
 END $$;
 
--- Keep the in-process worker interface. Private service logins never receive these privileges.
-CREATE FUNCTION paid_step(company uuid, run uuid, ticket uuid, label text, key uuid, hash bytea,
-                          reserve boolean, part text DEFAULT NULL, engine text DEFAULT NULL, hold numeric DEFAULT NULL)
-RETURNS TABLE (request_key uuid, answer bytea)
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-    SELECT * FROM dispatch_for(session_user, company, run, ticket, label, key, hash, reserve, part, engine, hold)
-$$;
-
-CREATE FUNCTION receive_step(company uuid, run uuid, ticket uuid, key uuid, bill text,
-                             code integer, cost numeric, result bytea, prompt integer DEFAULT NULL,
-                             output_count integer DEFAULT NULL)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-    SELECT settle_for(session_user, company, run, ticket, key, bill, code, cost, result, prompt, output_count)
-$$;
-
 -- Migration owner only. Supply the actual recovered answer and bill. Never erase a
 -- dispatch or turn a missing reply into permission to pay again.
 CREATE FUNCTION reconcile_step(key uuid, bill text, cost numeric, result bytea) RETURNS void
@@ -1086,9 +1071,6 @@ GRANT EXECUTE ON FUNCTION review_fingerprint TO estim_app;
 GRANT SELECT ON reading_pages, review_events TO estim_app;
 GRANT SELECT (firm, job, attempt, bundle, sources, fingerprint) ON reading_results TO estim_app;
 GRANT INSERT (firm, job, seq, author, who, revision, nr, before, quantity) ON review_events TO estim_app;
-GRANT USAGE ON SCHEMA estim TO estim_worker;
-GRANT EXECUTE ON FUNCTION claim_job, renew_job, fail_job, verify_file, seal_job,
-    paid_step, receive_step, publish_job, checkpoint_job, job_cuts, save_cut TO estim_worker;
 GRANT SELECT ON job_status, firm_buckets, tender_creators, uploads, file_versions, manifests TO estim_app;
 GRANT EXECUTE ON FUNCTION reserve_attempt, release_attempt TO estim_app;
 GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, actor, invite, revoke_member, assign

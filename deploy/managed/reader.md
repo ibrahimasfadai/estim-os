@@ -91,8 +91,8 @@ After separate approval, a development bundle would need the following inputs.
   The amd64 guest must support Secure Boot, the Compute Engine startup agent, systemd, Docker at
   `/usr/bin/docker`, gcloud with its Docker credential helper, tmpfs at `/run` and no swap or saved credentials.
   Building and attesting that guest is a separate prerequisite.
-- Create the five NOLOGIN roles below plus an unassigned `estim_worker` on a fresh PostgreSQL 17
-  database. Use a distinct inheriting non-owner login per service. Name the consumer login `reader`.
+- Create the five NOLOGIN roles below on a fresh PostgreSQL 17 database. Use a distinct inheriting
+  non-owner login per service. Name the consumer login `reader`.
   Load [schema.sql](../../api/schema.sql), [services.sql](services.sql) and [wake.sql](wake.sql) as
   the migration owner, in that order. Assign only approved firms to `reader` in `estim.worker_firms`.
 - Populate the ten [secrets](infra/main.tf) outside Terraform. Supply `versions` keyed by secret ID

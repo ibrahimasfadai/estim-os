@@ -24,7 +24,7 @@ class Cloud(fake.Cloud):
             self.writes.append(urlsplit(url).path)
         return super().refusal(method, url, headers)
 
-    def handle(self, method, url, body, *, attachments=()):
+    def handle(self, method, url, body):
         location = urlsplit(url)
         path = unquote(location.path)
         if path.endswith("/identity"):

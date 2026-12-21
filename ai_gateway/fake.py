@@ -24,19 +24,12 @@ import urllib.parse
 import urllib.request
 import urllib.response
 from collections.abc import Callable, Mapping
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-
-def binary_digest(data: bytes) -> str:
-    """Identify in-memory media in fixture counts and continuation checks without serializing the bytes."""
-    return hashlib.sha256(data).hexdigest()
 
 
 def prompt_tokens(body: dict) -> int:
     schema = body.get("generationConfig", {}).get("responseSchema")
-    contents = json.dumps(body.get("contents"), default=binary_digest)
-    return (len(contents) + (len(json.dumps(schema)) if schema else 0)) // 4
+    return (len(json.dumps(body.get("contents"))) + (len(json.dumps(schema)) if schema else 0)) // 4
 
 
 def example(node: dict):
@@ -114,7 +107,7 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
     def segment(body: dict) -> tuple[int, dict]:
         body = body.copy()
         token = body.pop("continuationToken", None)
-        same = hashlib.sha256(json.dumps(body, sort_keys=True, default=binary_digest).encode()).hexdigest()
+        same = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
         if token not in (None, same):
             return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Invalid continuation token."}}
         status, out = model(body)
@@ -182,8 +175,7 @@ class Cloud:
                                "authentication credentials. Expected OAuth 2 access token, login cookie or other valid "
                                "authentication credential."}}
 
-    def handle(self, method: str, url: str, body: bytes | None, *,
-               attachments: tuple[tuple[str, bytes], ...] = ()) -> tuple[int, dict | list | bytes]:
+    def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict | list | bytes]:
         path = urllib.parse.urlsplit(url).path
         if "/computeMetadata/" in path:
             with self.lock:
@@ -200,11 +192,6 @@ class Cloud:
         if path.endswith((":countTokens", ":generateContent")):
             req = json.loads(body or b"{}")
             if path.endswith(":generateContent"):
-                # Only a synthetic in-process dispatch supplies binary parts. Never put them in the bucket.
-                for part in req["contents"][0]["parts"]:
-                    if "attachment" in part:
-                        mime, data = attachments[part.pop("attachment")]
-                        part["inlineData"] = {"mimeType": mime, "data": data}
                 self.asked.append(json.loads(body or b"{}"))
                 thinking = req.get("generationConfig", {}).get("thinkingConfig", {})
                 levels = ["LOW", "MEDIUM", "HIGH"]
@@ -315,12 +302,11 @@ class Cloud:
             results.append({"updateTime": self.times[name]} | ({"transformResults": done} if done else {}))
         return 200, {"writeResults": results}
 
-    def urlopen(self, req: urllib.request.Request, timeout: float | None = None, *, attachments=()):
+    def urlopen(self, req: urllib.request.Request, timeout: float | None = None):
         """urllib.request.urlopen, answered by this cloud."""
         data = req.data if isinstance(req.data, bytes) else None
-        handle = partial(self.handle, attachments=attachments) if attachments else self.handle
         status, out = (self.refusal(req.get_method(), req.full_url, dict(req.header_items()))
-                       or handle(req.get_method(), req.full_url, data))
+                       or self.handle(req.get_method(), req.full_url, data))
         raw = out if isinstance(out, bytes) else json.dumps(out).encode()
         headers = email.message.Message()
         headers["Content-Type"] = "application/json"

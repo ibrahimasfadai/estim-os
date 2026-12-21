@@ -64,7 +64,6 @@ consumer_password=$(openssl rand -hex 24)
 wake_password=$(openssl rand -hex 24)
 {
   cat <<SQL
-CREATE ROLE estim_worker NOLOGIN;
 CREATE ROLE estim_app NOLOGIN;
 CREATE ROLE estim_parts NOLOGIN;
 CREATE ROLE estim_gateway NOLOGIN;

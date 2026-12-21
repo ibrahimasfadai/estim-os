@@ -329,7 +329,7 @@ class Cloud(fake.Cloud):
         self.seen.append(files)
         return ""
 
-    def handle(self, method, url, body, *, attachments=()):
+    def handle(self, method, url, body):
         location = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qs(location.query)
         if location.path.endswith("/identity"):

@@ -26,6 +26,7 @@ export default function Sidebar() {
   const readings = useReadings((s) => s.list)
   const names = useReadings((s) => s.names)
   const bolag = useReadings((s) => s.bolag)
+  const loaded = useReadings((s) => s.loaded)
   const sending = useReadings((s) => s.sending)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -73,7 +74,7 @@ export default function Sidebar() {
       )}
       <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Förfrågningar" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Förfrågningar'}>
         <FileText size={17} strokeWidth={SW} />
-        {full && <><span style={{ flex: 1 }}>Förfrågningar</span><span className="num" style={{ fontSize: 12, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + waiting.length}</span></>}
+        {full && <><span style={{ flex: 1 }}>Förfrågningar</span>{loaded && <span className="num" style={{ fontSize: 12, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + waiting.length}</span>}</>}
       </button>
       {screenShown('upload') && (
         <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>

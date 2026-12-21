@@ -87,11 +87,12 @@ test('the list shows nothing below the header before the list is read, then says
   await expect(page).toHaveURL(/\/nytt$/)
 })
 
-test('while the list cannot be read, the list and a project link say so in one sentence, and show the list once it can', async ({ page }) => {
+test('while the list cannot be read, the list and a project link say so in one sentence, count nothing, and show the list once it can', async ({ page }) => {
   await page.route('**/api/projects', (route) => route.fulfill({ status: 503, body: '' }))
   for (const path of ['/projekt', `${P}/oversikt`]) {
     await page.goto(path)
     await expect(page.getByTestId('projects-reconnecting'), path).toHaveText('Projekten kunde inte hämtas.')
+    await expect(page.getByTestId('nav-projekt'), path).toHaveText('Förfrågningar')
   }
   await page.unroute('**/api/projects')
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 10_000 })

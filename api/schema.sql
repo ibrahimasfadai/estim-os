@@ -335,6 +335,8 @@ CREATE TABLE jobs (
     reason text, attempt uuid, worker name, lease_until timestamptz,
     verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
     checked_groups jsonb NOT NULL DEFAULT '{}',
+    -- The named step the reading has reached once its files are read, as the worker last reported it.
+    step text CHECK (step IN ('facts','build','link')),
     recovered boolean NOT NULL DEFAULT false,
     -- Private from submission, including jobs that never dispatch. No runtime SELECT grant.
     trace_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
@@ -448,7 +450,8 @@ CREATE VIEW job_status WITH (security_invoker = true) AS
              THEN 'reconciliation' ELSE j.reason END AS reason,
         coalesce(j.lease_until > statement_timestamp() AND
             (j.state = 'reading' OR (j.state = 'pending_verification' AND u.expires > statement_timestamp())),
-            false) AS running
+            false) AS running,
+        j.step
     FROM jobs j JOIN uploads u USING (firm, tender);
 
 -- Close a ticket once. A later receipt, stop or replacement must not rewrite its history.
@@ -677,7 +680,7 @@ BEGIN
             IF item.preview IS NOT NULL THEN
                 UPDATE reading_pages SET attempt = ticket WHERE firm = item.firm AND job = item.id;
             END IF;
-            UPDATE jobs SET attempt = ticket, worker = session_user, state = phase, failure = NULL,
+            UPDATE jobs SET attempt = ticket, worker = session_user, state = phase, failure = NULL, step = NULL,
                 preview = preview || jsonb_build_object('attempt', ticket, 'version', gen_random_uuid()),
                 lease_until = clock_timestamp() + interval '60 seconds' WHERE id = item.id;
             RETURN QUERY SELECT item.firm, item.id, ticket, item.tender, phase, item.suffix, item.inputs, item.verified;
@@ -729,10 +732,18 @@ BEGIN
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
 END $$;
 
+CREATE FUNCTION step_job(company uuid, run uuid, ticket uuid, named text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    PERFORM live_job(company, run, ticket, 'reading');
+    UPDATE jobs SET step = named WHERE id = run AND lease_until > clock_timestamp();
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+END $$;
+
 CREATE FUNCTION checkpoint_job(company uuid, run uuid, ticket uuid, inventory jsonb, snapshot jsonb,
                                paths text[], images bytea[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE item authorized_jobs; idx text; part jsonb; ordered jsonb; processed integer;
+DECLARE item authorized_jobs; idx text; part jsonb; ordered jsonb; processed integer; read jsonb;
 BEGIN
     item := live_job(company, run, ticket, 'reading');
     IF snapshot IS NOT NULL THEN
@@ -740,20 +751,34 @@ BEGIN
         IF snapshot->>'attempt' IS DISTINCT FROM ticket::text OR snapshot->>'slug' IS DISTINCT FROM item.tender::text
             OR snapshot->>'run_id' IS DISTINCT FROM run::text OR idx IS NULL OR idx::int <= 0
             THEN RAISE insufficient_privilege; END IF;
+        -- A consumer from before the step sends no pages by file; its groups add none.
         part := jsonb_build_object('processed', snapshot->'processed', 'rows', snapshot->'rows',
-                                  'tallies', snapshot->'tallies');
+                                  'tallies', snapshot->'tallies')
+            || CASE WHEN snapshot ? 'read' THEN jsonb_build_object('read', snapshot->'read') ELSE '{}' END;
+        IF snapshot ? 'read' AND (jsonb_typeof(snapshot->'read') IS DISTINCT FROM 'object'
+            OR (SELECT coalesce(sum(value::int), 0) FROM jsonb_each_text(snapshot->'read'))
+                IS DISTINCT FROM (snapshot->>'processed')::int
+            OR EXISTS (SELECT FROM jsonb_object_keys(snapshot->'read') name WHERE NOT EXISTS (
+                SELECT FROM jsonb_array_elements(item.files) f WHERE f->>'name' = name)))
+            THEN RAISE check_violation; END IF;
         IF item.preview IS NOT NULL AND (item.preview->'docs' IS DISTINCT FROM snapshot->'docs'
                 OR item.preview->'total' IS DISTINCT FROM snapshot->'total')
             THEN RAISE check_violation; END IF;
         IF item.checked_groups ? idx THEN
-            IF item.checked_groups->idx IS DISTINCT FROM part THEN RAISE check_violation; END IF;
+            -- A group the consumer from before the step stored has no pages by file, and a replay keeps it so.
+            IF item.checked_groups->idx IS DISTINCT FROM
+                (CASE WHEN item.checked_groups->idx ? 'read' THEN part ELSE part - 'read' END)
+                THEN RAISE check_violation; END IF;
             RETURN;
         END IF;
         item.checked_groups := item.checked_groups || jsonb_build_object(idx, part);
         SELECT sum((value->>'processed')::int), jsonb_agg(value ORDER BY key::int)
             INTO processed, ordered FROM jsonb_each(item.checked_groups);
         IF processed > (snapshot->>'total')::int THEN RAISE check_violation; END IF;
-        snapshot := (snapshot - 'group') || jsonb_build_object('processed', processed,
+        SELECT jsonb_object_agg(name, pages) INTO read FROM (
+            SELECT r.key AS name, sum(r.value::int) AS pages
+            FROM jsonb_each(item.checked_groups) g, jsonb_each_text(g.value->'read') r GROUP BY r.key) t;
+        snapshot := (snapshot - 'group') || jsonb_build_object('processed', processed, 'read', coalesce(read, '{}'),
             'rows', jsonb_path_query_array(ordered, '$[*].rows[*]'),
             'tallies', jsonb_path_query_array(ordered, '$[*].tallies[*]'));
         INSERT INTO reading_pages SELECT company, run, ticket, path, image FROM unnest(paths, images) AS p(path,image)
@@ -1064,7 +1089,7 @@ END $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
 GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job, operator_report TO estim_app;
-GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps,
+GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps, step,
               attempt, dispatching, files, preview, failure, draft,
               sealed, requeued, progress, first_source, finished, refusal) ON jobs TO estim_app;
 GRANT SELECT (firm, job, phase, queued, started, heartbeat, ended, outcome) ON job_attempts TO estim_app;

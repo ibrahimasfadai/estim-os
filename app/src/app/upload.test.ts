@@ -47,3 +47,12 @@ test('a folder with an unreadable entry cannot become a partial tender', async (
   const items = [good, bad].map(entry => ({ kind: 'file', webkitGetAsEntry: () => entry }))
   await expect(filesFromDrop({ items } as unknown as DataTransfer)).rejects.toThrow()
 })
+
+test('a hidden folder the browser cannot list, such as .Trashes on a USB stick, does not stop the drop', async () => {
+  const batches = (...all: object[][]) => () => ({ readEntries: (ok: (e: object[]) => void) => ok(all.shift() ?? []) })
+  const file = { isFile: true, fullPath: '/Brf Lönnen/AF.pdf', file: (ok: (file: File) => void) => ok(new File(['x'], 'AF.pdf')) }
+  const trash = { isDirectory: true, fullPath: '/Brf Lönnen/.Trashes', createReader: () => ({ readEntries: (_: unknown, fail: () => void) => fail() }) }
+  const folder = { isDirectory: true, fullPath: '/Brf Lönnen', createReader: batches([file, trash]) }
+  const d = await filesFromDrop({ items: [{ kind: 'file', webkitGetAsEntry: () => folder }] } as unknown as DataTransfer)
+  expect([d.name, d.files.map((f) => f.path)]).toEqual(['Brf Lönnen', ['AF.pdf']])
+})

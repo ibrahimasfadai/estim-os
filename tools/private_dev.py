@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -67,9 +68,10 @@ class Stored:
         from api import reading
         from pipeline import preview
 
-        order = [(f["id"], p["p"]) for f in json.loads((self.run / "intake.json").read_bytes())["files"]
-                 for p in f["pages"]]
+        files = json.loads((self.run / "intake.json").read_bytes())["files"]
+        order = [(f["id"], p["p"]) for f in files for p in f["pages"]]
         allowed = set(order[:processed])
+        names = {f["id"]: f["name"] for f in files if "id" in f}
 
         def inside(*refs) -> bool:
             return all((r["d"], r["p"]) in allowed for r in refs if r)
@@ -79,7 +81,8 @@ class Stored:
         if limit is not None:
             tallies = tallies[:limit // 3]
         (self.run / "preview.json").unlink(missing_ok=True)
-        if not preview.publish(self.run, rows, processed, len(order), tallies, group=1):
+        read = dict(Counter(names[d] for d, _ in order[:processed]))
+        if not preview.publish(self.run, rows, processed, len(order), tallies, group=(1, read)):
             raise ValueError("no preview")
         _, snapshot, pages = reading.checkpoint(self.run, set())
         assert snapshot is not None
@@ -144,12 +147,13 @@ class State:
     read: tuple[int, int | None] | None = None
     steps: int = 41
     files: str | None = "check"    # the file check: check, duplicate, unread or None before intake
+    step: str | None = None    # the step the worker names once the files are read: facts, build or link
     extra: list[tuple[str, int]] = field(default_factory=list)    # uploaded files beyond the tender's own
 
 
 def states(stored: Stored) -> list[State]:
-    """Each state the reading screens tell apart (app/src/screens/ManagedReading.tsx, JobTimeline.tsx and
-    app/src/app/reading.ts), from the job states and stop reasons of api/schema.sql."""
+    """Each state the reading screens tell apart (app/src/app/progress.ts and app/src/app/reading.ts), from the job
+    states and stop reasons of api/schema.sql."""
     total = sum(f["pages"] for f in stored.files)
 
     def upto(pages: int, rows: int) -> tuple[int, int]:
@@ -177,6 +181,7 @@ def states(stored: Stored) -> list[State]:
         State("Filkontroll pågår", "checking", files=None),
         State("Läsning i kö", "queued", files=None),
         State("Läsning pågår", "reading", read=upto(180, 150)),
+        State("Läsning efter sista sidan", "reading", read=(total, 150), step="build"),
         State("Dubblett i underlaget", "reading", read=upto(60, 40), files="duplicate",
               extra=[(copy["name"], copy["bytes"])]),
         stop("Avbruten", "cancelled", read=upto(140, 60)),
@@ -239,7 +244,7 @@ def seed(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: 
         if state.read and state.read not in previews:
             previews[state.read] = stored.preview(*state.read)
         tender = add(db, person, firm, suffix, stored, state, submitted, previews.get(state.read, (None, {})))
-        out.append((state.name, "/nytt" if state.stage == "open" else f"/p/{tender}/oversikt"))
+        out.append((state.name, f"/nytt/{tender}" if state.stage == "open" else f"/p/{tender}/oversikt"))
     return out
 
 
@@ -306,8 +311,8 @@ def add(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: S
     db.execute("""
         INSERT INTO jobs (firm, tender, id, submitted, sealed, progress, first_source, finished, refusal, person,
                           suffix, inputs, verified, verified_bytes, steps, state, reason, attempt, worker,
-                          lease_until, verified_files, files, preview, failure, draft)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,upload_inputs(%s),%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                          lease_until, verified_files, files, preview, failure, draft, step)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,upload_inputs(%s),%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
     """, (firm, tender, run, submitted, sealed_at, min(last, datetime.now(UTC)) if attempts else None,
           read_start + timedelta(seconds=50) if preview and read_start else None, finished, state.refusal, person,
           suffix, tender, Jsonb(verified), sum(f["size"] for f in manifest if str(versions[f["path"]]) in verified),
@@ -315,7 +320,7 @@ def add(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: S
           WORKER if ticket else None, datetime.now(UTC) + timedelta(days=365) if running else None, len(verified),
           Jsonb(file_check(stored, state.files)) if stage in ("reading", "stopped", "completed") and state.files
           else None, Jsonb(preview) if preview else None, Jsonb(state.failure) if state.failure else None,
-          Jsonb(draft) if stage == "completed" else None))
+          Jsonb(draft) if stage == "completed" else None, state.step))
     for (phase, queued, started, ended, outcome), number in zip(attempts, tickets, strict=True):
         db.execute("INSERT INTO job_attempts (firm, job, id, worker, phase, queued, started, heartbeat, ended, outcome)"
                    " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",

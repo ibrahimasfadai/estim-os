@@ -21,6 +21,11 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
   return all.filter((t) => tabShown(t.key))
 }
 
+/** A project of the list, the sidebar or Start's continue link; `upload` marks one whose files are not all sent. */
+export interface Openable { id: string; upload?: 'open' }
+/** Where it opens: an unsent upload continues on Nytt projekt, any other project opens on Översikt. */
+export const projectPath = (p: Openable) => (p.upload ? `/nytt/${p.id}` : `/p/${p.id}/oversikt`)
+
 export type Where =
   | { kind: 'home' }
   | { kind: 'list' }

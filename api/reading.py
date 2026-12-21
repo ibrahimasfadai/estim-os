@@ -247,6 +247,18 @@ def events(run: Path) -> list[dict]:
     return [{k: v for k, v in json.loads(line).items() if k != "why"} for line in lines]
 
 
+# The steps a reading names once its files are read, in order, by the pipeline steps that do each of them.
+STEPS = ("facts", "build", "link")
+STEP_OF = {"advice": "facts", "frame": "facts", "review": "build", "posts": "build", "reconcile": "build",
+           "check": "link"}
+
+
+def step(run: Path) -> str | None:
+    """The last of STEPS that a pipeline step of run has started. A step asked again never takes the reading back."""
+    started = {STEP_OF.get(e["step"].partition("-")[0]) for e in events(run) if e["event"] == "start"}
+    return next((s for s in reversed(STEPS) if s in started), None)
+
+
 def status(run: Path) -> dict:
     """Whether a process reads run now, its file check (null before intake wrote it), its events, oldest first, and the
     server's time, against which the app counts how long a step has run."""
@@ -289,7 +301,9 @@ def _valid(data: dict) -> bool:
     """An unreadable optional snapshot must never break progress or expose extra fields."""
     fields = {"slug", "run_id", "attempt", "version", "processed", "total", "rows", "docs"}
     tallies = data.get("tallies", [])  # Older snapshots held only requirements.
-    if not (fields <= data.keys() <= fields | {"tallies"} and isinstance(tallies, list)
+    read = data.get("read", {})  # A managed group's pages by file name.
+    if not (fields <= data.keys() <= fields | {"tallies", "read"} and isinstance(tallies, list)
+            and isinstance(read, dict) and all(_text(k) and type(n) is int and n > 0 for k, n in read.items())
             and _text(data["version"]) and type(data["processed"]) is int and type(data["total"]) is int
             and 0 <= data["processed"] <= data["total"] and isinstance(data["docs"], list)
             and isinstance(data["rows"], list)):

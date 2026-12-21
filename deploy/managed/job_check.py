@@ -56,7 +56,7 @@ def exercise(db, cloud, firm, suffix, client, tab, name, data, expected):
     run = json.loads(body)["run_id"]
     deadline = time.monotonic() + 60
     while True:
-        code, _, body = client("GET", f"{project}/runs/{run}?preview=latest", headers=tab)
+        code, _, body = client("GET", f"{project}/runs/{run}", headers=tab)
         assert code == 200, code
         job = json.loads(body)
         if job["state"] in ("stopped", "completed"):
@@ -65,7 +65,7 @@ def exercise(db, cloud, firm, suffix, client, tab, name, data, expected):
         time.sleep(0.2)
     assert job["state"] == "stopped" and not job["running"] and job["reason"] == "reader_failed", job
     assert job["failure"] and job["failure"]["reason"] == expected, job
-    assert job["verified_files"] == 1 and job["verified_bytes"] == len(data) and job["steps"] == 0
+    assert job["total_files"] == 1 and job["verified_bytes"] == len(data) and job["steps"] == 0
     assert cloud.reads.count(key) == 2  # verification and reading, both via the parts broker
     assert db.execute("SELECT phase FROM estim.job_attempts WHERE job = %s AND worker = 'reader' ORDER BY phase",
                       (run,)).fetchall() == [("pending_verification",), ("reading",)]

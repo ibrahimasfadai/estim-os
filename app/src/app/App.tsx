@@ -8,7 +8,7 @@ import Upload from '../screens/Upload'
 import ProjectShell from '../project/ProjectShell'
 import LogIn from '../screens/LogIn'
 import { API } from '../projects'
-import { homePath, screenShown } from '../lib/truth'
+import { screenShown } from '../lib/truth'
 
 export default function App() {
   return (
@@ -16,13 +16,13 @@ export default function App() {
       <Routes>
         {API && <Route path="/logga-in" element={<LogIn />} />}
         <Route element={<Shell />}>
-          {screenShown('home') && <Route path="/" element={<Home />} />}
+          <Route path="/" element={<Home />} />
           {screenShown('group') && <Route path="/koncern" element={<Group />} />}
           <Route path="/projekt" element={<ProjectList />} />
-          {screenShown('upload') && <Route path="/nytt" element={<Upload />} />}
+          {screenShown('upload') && <Route path="/nytt/:tender?" element={<Upload />} />}
           <Route path="/p/:id" element={<Navigate to="oversikt" replace />} />
           <Route path="/p/:id/:tab" element={<ProjectShell />} />
-          <Route path="*" element={<Navigate to={homePath()} replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

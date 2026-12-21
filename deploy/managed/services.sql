@@ -140,7 +140,7 @@ END $$;
 REVOKE ALL ON FUNCTION stage_piece, seal_media, discard_media FROM PUBLIC;
 REVOKE ALL ON FUNCTION issue_part, resolve_part, replay_step, issue_call, resolve_call, settle_call FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_consumer, estim_parts, estim_gateway;
-GRANT EXECUTE ON FUNCTION claim_job, renew_job, fail_job, verify_file, seal_job, publish_job,
+GRANT EXECUTE ON FUNCTION claim_job, renew_job, step_job, fail_job, verify_file, seal_job, publish_job,
     checkpoint_job, job_cuts, save_cut, issue_part, replay_step, issue_call TO estim_consumer;
 GRANT EXECUTE ON FUNCTION resolve_part TO estim_parts;
 GRANT EXECUTE ON FUNCTION resolve_call, stage_piece, seal_media, discard_media, settle_call TO estim_gateway;

@@ -78,7 +78,7 @@ const BRACKET = { label: '[PLATSHÅLLARE]', re: /\[(?:[A-ZÅÄÖ]{3,}(?:[ ._/-]?
 
 type Mode = 'code' | 'text' | 'doc' | 'name'
 /** Allowed technical uses that are never shown as text. */
-function exempt(label: string, line: string, at: number, len: number, mode: Mode): boolean {
+function exempt(label: string, line: string, at: number, len: number, mode: Mode, where = ''): boolean {
   const before = line.slice(Math.max(0, at - 3), at)
   const after = line.slice(at + len, at + len + 3)
   if (mode === 'code') {
@@ -95,6 +95,10 @@ function exempt(label: string, line: string, at: number, len: number, mode: Mode
   // a forbidden-word list written as regexes (/a|b|c/ or [/a/i, /b/i]) in a self-check script, never shown
   if (mode === 'code' && (line.match(/\||\/[gimsuy]*,/g)?.length ?? 0) >= 4 && /(?:[|/(]|\\b)$/.test(line.slice(Math.max(0, at - 2), at)) && /^(?:[|/)]|\\b)/.test(line.slice(at + len))) return true
   if (label === '[PLATSHÅLLARE]' && mode === 'code' && !inString(line, at)) return true // array of constants: [EJLGH], [LEG_SM]
+  // reference design copy (map §25): the list shows a missing client, address or date as `fact || '[KUND]'`; only these
+  // three marks, only in the list's source and in the bundle built from it (minified `fact||`[KUND]``)
+  if (label === '[PLATSHÅLLARE]' && mode === 'code' && /^(?:src\/screens\/ProjectList\.tsx|dist\/assets\/[^/]+\.js):/.test(where)
+    && /\|\|\s?(['"`])\[(?:KUND|ADRESS|DATUM)\]\1$/.test(line.slice(Math.max(0, at - 4), at + len + 1))) return true
   if (label === 'placeholder' && mode === 'code' && !inString(line, at)) return true // identifier or prop name, never shown
   if (label === 'placeholder' && (mode === 'code')) {
     // attribute or property name: placeholder=, placeholder:, ::placeholder, "placeholder"
@@ -134,7 +138,7 @@ function scanWords(text: string, where: string, mode: Mode) {
     re.lastIndex = 0
     let m: RegExpExecArray | null
     while ((m = re.exec(line))) {
-      if (!exempt(label, line, m.index, m[0].length, mode)) {
+      if (!exempt(label, line, m.index, m[0].length, mode, where)) {
         const s = Math.max(0, m.index - 25)
         const note = mode === 'code' && inComment(line, m.index) ? ' (comment)' : ''
         err(note ? 'comments' : 'words', where, `"${label}"${note} in …${clip(line.slice(s, m.index + m[0].length + 25).replace(/\s+/g, ' '), 80)}…`)
@@ -567,7 +571,7 @@ function checkSources() {
 
 /* ------------------------------------------------------------------ self-test (bun scripts/validate.ts --selftest) */
 function selftest(): never {
-  const cases: [string, Mode, boolean][] = [
+  const cases: [string, Mode, boolean, string?][] = [
     ["label: 'Ange namn [NAMN]'", 'code', true],
     ['<span>Det här är en prototyp</span>', 'code', true],
     ["const t = 'Offert från Volt'", 'code', true],
@@ -585,11 +589,17 @@ function selftest(): never {
     ['Matning 400 Volt till laddbox', 'doc', false],
     ['Fotodokumentation av befintligt', 'text', false],
     ['Sektionsdata El · 4.010 WC/Dusch', 'text', false],
+    ["{b.meta.place || '[ADRESS]'}", 'code', false, 'src/screens/ProjectList.tsx:102'],
+    ['children:t.meta.client||`[KUND]`', 'code', false, 'dist/assets/index-x.js:10:1'],
+    ["{b.meta.place || '[ADRESS]'}", 'code', true, 'src/screens/Home.tsx:40'],
+    ["{p.contact || '[NAMN]'}", 'code', true, 'src/screens/ProjectList.tsx:90'],
+    ["{p.date || '[DATUM] saknas'}", 'code', true, 'src/screens/ProjectList.tsx:91'],
+    ["{b.meta.client ?? '[KUND]'}", 'code', true, 'src/screens/ProjectList.tsx:92'],
   ]
   let bad = 0
-  for (const [txt, mode, want] of cases) {
+  for (const [txt, mode, want, where = 'selftest'] of cases) {
     const before = errors.length
-    scanWords(txt, 'selftest', mode)
+    scanWords(txt, where, mode)
     const got = errors.length > before
     errors.length = before
     if (got !== want) { bad++; console.log(`selftest FAIL: ${JSON.stringify(txt)} (${mode}) expected ${want ? 'hit' : 'clean'}`) }

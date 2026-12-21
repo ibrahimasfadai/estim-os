@@ -70,8 +70,8 @@ export function search(b: ProjectBundle, query: string, corpus: Corpus): Results
   }
   const lists = anbudLists(b)
   const asks: AskHit[] = [
-    ...lists.fragor.map((x, i) => ({ x, tag: `Fråga ${i + 1}`, glyph: 'half' as const })),
-    ...lists.forbehall.map((x) => ({ x, tag: 'Risk', glyph: 'x' as const })),
+    ...lists.fragor.map((x) => ({ x, tag: `Fråga ${x.n}`, glyph: 'half' as const })),
+    ...lists.forbehall.map((x) => ({ x, tag: x.label, glyph: x.glyph })),
   ].filter(({ x }) => has(`${x.title} ${x.desc ?? ''}`, q)).map(({ x, tag, glyph }) => ({ sel: x.sel, tag, glyph, cut: cut(has(x.title, q) ? x.title : flat(`${x.title} ${x.desc ?? ''}`), q) }))
   out.asks = asks.slice(0, 5)
 

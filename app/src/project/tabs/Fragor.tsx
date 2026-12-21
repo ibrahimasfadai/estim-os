@@ -14,7 +14,6 @@ import { fmtH1 } from './parts/ov-shared'
  * which some are outside the total, named, since their hours are unknown. */
 export type Effect = { kind: 'none' } | { kind: 'hours'; h: number } | { kind: 'unpriced'; nrs: string[] }
 export interface Item extends AnbudItem {
-  n: number
   /** The posts it touches that the calculation holds. */
   posts: string[]
   effect: Effect
@@ -23,12 +22,12 @@ export type FrList = 'fragor' | 'risker'
 
 export function frLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, calc: Pick<CalcResult, 'posts'>, live = LIVE): Record<FrList, Item[]> {
   const touched = new Map<string, string[]>([...b.flags.map((f) => [`f:${f.id}`, f.posts] as const), ...b.krav.map((k) => [`k:${k.id}`, k.posts ?? []] as const)])
-  const item = (it: AnbudItem, i: number): Item => {
+  const item = (it: AnbudItem): Item => {
     const posts = (touched.get(it.sel) ?? []).filter((nr) => calc.posts[nr])
     const nrs = posts.filter((nr) => !calc.posts[nr].inTotal)
     const effect: Effect = !posts.length ? { kind: 'none' }
       : nrs.length ? { kind: 'unpriced', nrs } : { kind: 'hours', h: posts.reduce((a, nr) => a + calc.posts[nr].h, 0) }
-    return { ...it, posts, n: i + 1, effect }
+    return { ...it, posts, effect }
   }
   const lists = anbudLists(b, live)
   return { fragor: lists.fragor.map(item), risker: lists.forbehall.map(item) }

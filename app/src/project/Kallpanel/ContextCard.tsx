@@ -119,9 +119,10 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
  * (reference design §19). An internal check is in neither list (listed false) and keeps its kind. */
 function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; listed: boolean } {
   const lists = anbudLists(b)
-  const n = lists.fragor.findIndex((x) => x.sel === `f:${f.id}`) + 1
-  if (n) return { label: `Fråga ${n}`, glyph: 'half', listed: true }
-  if (lists.forbehall.some((x) => x.sel === `f:${f.id}`)) return { label: 'Risk', glyph: 'x', listed: true }
+  const asked = lists.fragor.find((x) => x.sel === `f:${f.id}`)
+  if (asked) return { label: `Fråga ${asked.n}`, glyph: 'half', listed: true }
+  const risk = lists.forbehall.find((x) => x.sel === `f:${f.id}`)
+  if (risk) return { label: risk.label, glyph: risk.glyph, listed: true }
   const [label, glyph] = FLAG_KIND[f.kind]
   return { label, glyph, listed: false }
 }
@@ -217,7 +218,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       <Comment key={p.nr} p={p} />
       {!refsOf(b, 'p:' + p.nr).length && !p.qFrom && <NoPage />}
       {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
-      {checks.length > 0 && <Related items={checks} title="Noteringar" />}
+      {!review && checks.length > 0 && <Related items={checks} title="Noteringar" />}
     </div>
   )
 }

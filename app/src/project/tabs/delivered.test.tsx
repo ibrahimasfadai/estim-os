@@ -63,11 +63,11 @@ describe('a finished private reading', () => {
     expect(html).toContain('Antal som kalkylen bygger på')
     expect(html).toContain('Armaturer A2')
     expect(html).not.toContain('Inga mängder')
-    // the pipeline's register of measures without a post stays, since the reading's own check on Översikt sends the
-    // estimator to it (closing.py)
+    // the pipeline's register of measures without a post is left out, and a run this browser keeps still shows it
     const register = { id: 'observations', title: 'Mått utan kalkylpost', cols: [{ k: 'what', label: 'Uppgift' }, { k: 'use', label: 'Bedömning' }], rows: [{ id: 't1', cells: { what: 'Kabelstege', use: 'Kontrollera' } }] }
     const withRegister = { ...b, tables: [...b.tables, register] }
-    expect(show(Mangder, withRegister, answer(withRegister, {}, 0))).toContain('Mått utan kalkylpost')
+    expect(show(Mangder, withRegister, answer(withRegister, {}, 0))).not.toContain('Mått utan kalkylpost')
+    expect(show(Mangder, withRegister, null, 'all')).toContain('Mått utan kalkylpost')
   })
 
   test('Anbud has no prices and none can be set, so it says so and offers nothing to press', () => {

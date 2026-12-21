@@ -135,6 +135,10 @@ test('the Källpanel tags a question by its number in Frågor och risker and an 
   const b = { ...ekorren, flags: ekorren.flags.map((f) => (f.id === 'f8' ? { ...f, internal: true } : f)) }
   expect(card('f:f8', b)).toMatch(/>Notering</)
   expect(card('p:5.1', b)).toMatch(/Frågor och risker som rör posten<.*>Fråga \d+<.*Noteringar<.*>Notering</)
+  // a private reading shows only what the reference design has: no heading for internal checks
+  const priv = card('p:5.1', b, { review, edits: 'quantity' })
+  expect(priv).toContain('Frågor och risker som rör posten')
+  expect(priv).not.toContain('Noteringar')
 })
 
 test('a post outside the hours has no time box', () => {

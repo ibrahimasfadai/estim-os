@@ -218,3 +218,15 @@ test('a viewer of a finished private reading sees a post\'s quantity in the Käl
   await expect(panel.getByTestId('qty-1.1')).toHaveText('6')
   await expect(panel.locator('input')).toHaveCount(0)
 })
+
+test('a question or risk found by Sök opens in Frågor och risker with the Källpanel on it', async ({ page }) => {
+  await playFinished(page, 'owner')
+  await open(page)
+  for (const [word, tag, sel] of [['E-01', 'Fråga 1', 'f%3AF1'], ['garage i drift', 'Risk', 'f%3AF3']]) {
+    await page.getByTestId('search-btn').click()
+    await page.getByTestId('search-input').fill(word)
+    await page.getByTestId('search-results').getByText(tag, { exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/p/${P}/fragor\\?sel=${sel}$`))
+    await expect(page.getByTestId('kallpanel')).toBeVisible()
+  }
+})

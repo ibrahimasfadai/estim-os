@@ -145,6 +145,10 @@ describe('Anbud', () => {
     // the words say the opposite of the kind: the kind decides
     const flags = [flag('F1', 'saknas', 'Förbehåll: ritning saknas'), flag('F2', 'motstrid', 'Vi förutsätter 11 kW'), flag('F3', 'notering', 'Fråga beställaren om skyltning?')]
     expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: ['f:F1', 'f:F2'], forbehall: ['f:F3'] })
+    // each list numbers its items from 1, and a note is a risk
+    const lists = anbudLists({ flags, krav: [] }, true)
+    expect(lists.fragor.map((x) => x.n)).toEqual([1, 2])
+    expect(lists.forbehall.map((x) => [x.label, x.glyph, x.n])).toEqual([['Risk', 'x', 1]])
   })
   test('code\'s count beside the reading\'s is no question for the client: the estimator settles it on the drawing', () => {
     const flags = [flag('count-4.12', 'motstrid', '4.12 Armatur: koden räknar 5, läsningen har 6 st'), flag('F2', 'motstrid', 'Två typer')]
@@ -154,7 +158,7 @@ describe('Anbud', () => {
     const k = (id: string, status: Krav['status'], posts?: string[]): Krav => ({ ...krav(status, posts), id })
     const b = { flags: [], krav: [k('K1', 'fraga', ['1.1']), k('K2', 'fraga'), k('K3', 'kalkyl', ['1.1']), k('K4', 'info')] }
     expect(sels(b, true)).toEqual({ fragor: ['k:K1'], forbehall: [] })
-    expect(anbudLists(b, true).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [] })
+    expect(anbudLists(b, true).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [], n: 1 })
   })
   test('a form field is filled from the tender only as the pipeline filled it, and every other field is yours', () => {
     expect(fieldFill({ kind: 'readonly' }, true)).toBe('tender')

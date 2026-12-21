@@ -110,7 +110,9 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
       requestOpen({ d: l.d, p: l.p, q: l.q, line: l.line, endLine: l.endLine, r: l.boxes, label: 'Träff' }, null)
       if (loc.pathname !== `/p/${pid}/underlag`) nav(`/p/${pid}/underlag`)
     } }))
-    res.asks.forEach((x) => rows.push({ key: x.sel, go: () => go(x.sel.startsWith('k:') ? 'krav' : 'underlag', x.sel) }))
+    // on a private reading Frågor och risker opens with the panel on the item (map §20); a run this browser keeps has
+    // no such tab (app/nav.ts)
+    res.asks.forEach((x) => rows.push({ key: x.sel, go: () => go(data?.review ? 'fragor' : x.sel.startsWith('k:') ? 'krav' : 'underlag', x.sel) }))
   }
   const idxOf = (key: string) => rows.findIndex((r) => r.key === key)
   const active = picked ?? Math.max(0, rows.findIndex((r) => r.key.startsWith('l:')))

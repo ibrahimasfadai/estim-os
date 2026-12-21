@@ -155,12 +155,13 @@ export const FLAG_KIND: Record<FlagKind, [label: string, glyph: GlyphKind]> = { 
  */
 export type AnbudList = 'fragor' | 'forbehall'
 const FLAG_LIST: Record<FlagKind, AnbudList> = { saknas: 'fragor', motstrid: 'fragor', notering: 'forbehall' }
-export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[] }
+/** `n` is the item's number in its list, from 1, the one numbering of `Fråga {n}` and `Risk {n}` (map §10, §16). */
+export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[]; n: number }
 
 /** The checker assigns checkbox IDs to questions that have a source but no input cell. */
 export function formQuestions(flags: Flag[]): AnbudItem[] {
-  return flags.filter((f) => f.internal && f.id.startsWith('checkbox-')).map((f) => ({
-    sel: `f:${f.id}`, label: 'Internt', glyph: 'ring', title: f.title, desc: f.desc, refs: f.refs,
+  return flags.filter((f) => f.internal && f.id.startsWith('checkbox-')).map((f, i) => ({
+    sel: `f:${f.id}`, label: 'Internt', glyph: 'ring', title: f.title, desc: f.desc, refs: f.refs, n: i + 1,
   }))
 }
 
@@ -171,10 +172,12 @@ const isCountFlag = (f: Pick<Flag, 'id'>) => f.id.startsWith('count-')
 export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE): Record<AnbudList, AnbudItem[]> {
   const out: Record<AnbudList, AnbudItem[]> = { fragor: [], forbehall: [] }
   for (const f of b.flags.filter((x) => !x.internal && !isCountFlag(x))) {
-    const [label, glyph] = FLAG_KIND[f.kind]
-    out[FLAG_LIST[f.kind]].push({ sel: `f:${f.id}`, label, glyph, title: f.title, desc: f.desc, refs: f.refs })
+    const list = FLAG_LIST[f.kind]
+    // a note for the offer is a risk wherever it shows (map §16, §19, §20)
+    const [label, glyph] = list === 'forbehall' ? ['Risk', 'x' as const] : FLAG_KIND[f.kind]
+    out[list].push({ sel: `f:${f.id}`, label, glyph, title: f.title, desc: f.desc, refs: f.refs, n: out[list].length + 1 })
   }
-  for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs })
+  for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs, n: out.fragor.length + 1 })
   return out
 }
 

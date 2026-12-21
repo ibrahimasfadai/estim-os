@@ -2,7 +2,7 @@
 // that the reading wrote, the notes as its risks, each with what it touches in the calculation and its sources. The
 // reading gives a risk no level, so a risk row has none.
 import { useState } from 'react'
-import type { ProjectBundle } from '../../types/bundle'
+import type { Krav, ProjectBundle, Ref } from '../../types/bundle'
 import type { CalcResult } from '../../types/calc'
 import { LIVE, anbudLists, type AnbudItem } from '../../lib/truth'
 import { chipNames, distinct, refKey, refLabel } from '../../lib/refs'
@@ -35,6 +35,19 @@ export function frLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, calc: Pick<Cal
 }
 
 const TAG: Record<FrList, string> = { fragor: 'Fråga', risker: 'Risk' }
+
+/** Two quotes on one page that share a line. */
+const overlap = (a: Ref, b: Ref) => a.d === b.d && a.p === b.p && a.line != null && b.line != null
+  && a.line <= (b.endLine ?? b.line) && b.line <= (a.endLine ?? a.line)
+
+/** The questions and risks a requirement leads to (reference design §10, Linked, where a source box overlaps the row):
+ * itself when it is a question, and each whose quote shares a line with one of its own. */
+export function asksOf(k: Krav, lists: Record<FrList, Item[]>) {
+  return (['fragor', 'risker'] as const).flatMap((l) => lists[l]
+    .filter((it) => it.sel === `k:${k.id}` || it.refs.some((r) => k.refs.some((q) => overlap(r, q))))
+    .map((it) => ({ sel: it.sel, label: `${TAG[l]} ${it.n}` })))
+}
+
 /** A question without posts touches the whole offer; a risk without posts has none in the calculation. */
 const NONE: Record<FrList, string> = { fragor: 'Påverkar hela anbudet', risker: 'Ingen post i kalkylen' }
 const effectText = (e: Effect, list: FrList) =>

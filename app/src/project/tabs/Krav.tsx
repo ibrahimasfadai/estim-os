@@ -2,9 +2,11 @@
 // from the rows judged by themselves, each with its sources, the posts that take it and the estimator's sign-off. The
 // open row shows its posts in full (parts/kr-row.tsx) and the Källpanel shows its quote, so the list stays in view.
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useProject } from '../context'
-import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
+import { showPanel } from '../../state/store'
+import { asksOf, frLists } from './Fragor'
+import { CHIP, FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
 import { KravDetail } from './parts/kr-row'
@@ -25,8 +27,10 @@ const GROUPS = [
 const matches = (f: Filter, k: KravRow, v: Signoff | undefined) => (f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : kravKey(k) === f)
 
 export default function Krav() {
-  const { b, calc, st, sel, select, doc, edits } = useProject()
+  const { id, b, calc, st, sel, select, doc, edits, review: reading } = useProject()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
+  // Frågor och risker is open on a private reading alone (app/nav.ts)
+  const asks = useMemo(() => (reading ? frLists(b, calc) : null), [b, calc, reading])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
   const signoff = st.signoff ?? {}
@@ -129,6 +133,7 @@ export default function Krav() {
               const reason = reviewReason(review, k)
               const status = k.why ? SET_ASIDE : KR_ST[kk]
               const v = signoff[k.id]
+              const linked = asks ? asksOf(k, asks) : []
               return (
                 <div key={k.id} style={{ borderTop: i ? '1px solid var(--row)' : undefined, ...(on ? SEL_BG : null) }}>
                   <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" aria-expanded={on} style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
@@ -143,14 +148,18 @@ export default function Krav() {
                     <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
                     {reason && <div data-testid={`krav-review-${k.id}`} style={{ marginTop: 5, fontSize: 13, lineHeight: 1.5, color: '#874736' }}>{k.id} · {reason}</div>}
                     {k.why && <div data-testid={`krav-why-${k.id}`} style={{ marginTop: 4, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{k.why}</div>}
-                    {!on && k.posts && k.posts.length > 0 && (
+                    {!on && ((k.posts?.length ?? 0) > 0 || linked.length > 0) && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 9, alignItems: 'center' }}>
                         <span style={{ fontSize: 13, color: 'var(--ink-2)', marginRight: 2 }}>Finns i</span>
-                        {k.posts.slice(0, 6).map((nr) => {
+                        {k.posts?.slice(0, 6).map((nr) => {
                           const p = b.posts.find((x) => x.nr === nr)
                           return <PostChip key={nr} nr={nr} stop label={p ? `${p.nr} ${p.name}` : nr} />
                         })}
-                        {k.posts.length > 6 && <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>+{k.posts.length - 6}</span>}
+                        {k.posts && k.posts.length > 6 && <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>+{k.posts.length - 6}</span>}
+                        {linked.map((a) => (
+                          <Link key={a.sel} data-testid={`krav-${k.id}-${a.sel}`} className="num" to={`/p/${id}/fragor?${new URLSearchParams({ sel: a.sel })}`}
+                            onClick={(e) => { e.stopPropagation(); showPanel() }} style={{ ...CHIP, textDecoration: 'none' }}>{a.label}</Link>
+                        ))}
                       </div>
                     )}
                   </div>

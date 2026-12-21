@@ -1,5 +1,5 @@
-// What a finished private reading shows on Mängdunderlag, Anbud, Frågor och risker and Inställningar, from a stored
-// bundle and the figures the server calculated for it.
+// What a finished private reading shows on Mängdunderlag, Anbud, Frågor och risker and Inställningar, and the links
+// from Leveranskrav into Frågor och risker, from a stored bundle and the figures the server calculated for it.
 // bun test injects describe/test/expect as globals; declared here so the app tsconfig (no bun types) stays clean.
 interface Expect { toEqual(x: unknown): void; toContain(x: unknown): void }
 declare const describe: (name: string, fn: () => void) => void
@@ -16,8 +16,9 @@ import { reviewCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
 import Anbud from './Anbud'
-import Fragor, { frLists } from './Fragor'
+import Fragor, { asksOf, frLists } from './Fragor'
 import Installningar from './Installningar'
+import Krav from './Krav'
 import Mangder from './Mangder'
 
 const stored = (slug: string): ProjectBundle =>
@@ -42,6 +43,12 @@ function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits
   return renderToStaticMarkup(<MemoryRouter><ProjectContext.Provider value={ctx}><Tab /></ProjectContext.Provider></MemoryRouter>)
 }
 
+/** The element a test id marks, from its opening tag to the end of its first text. */
+function tag(html: string, id: string) {
+  const at = html.indexOf(`data-testid="${id}"`)
+  return at < 0 ? '' : html.slice(html.lastIndexOf('<', at), html.indexOf('</', at))
+}
+
 describe('a finished private reading', () => {
   test('opens with the prototype tabs, and Frågor och risker in no navigation', () => {
     expect(projectTabs(true).map((t) => t.label)).toEqual([
@@ -63,15 +70,49 @@ describe('a finished private reading', () => {
     expect(show(Mangder, withRegister, null, 'all')).toContain('Mått utan kalkylpost')
   })
 
-  test('Anbud has no prices, so it shows the card that leads to them and nothing else', () => {
+  test('Anbud has no prices and none can be set, so it says so and offers nothing to press', () => {
     const stock = stored('brf-lonnen')
     const b = { ...stock, flags: [...stock.flags, { id: 'checkbox-1', kind: 'notering' as const, internal: true, title: 'Kryssruta', desc: '', posts: [], refs: [] }] }
     const html = show(Anbud, b, answer(b, {}, 0))
     expect(html).toContain('Lägg på era priser innan anbudet kan skapas.')
-    expect(html).toContain('Lägg på era priser</button>')
+    expect(html).not.toContain('<button')
     for (const gone of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(html).not.toContain(gone)
+    // a run this browser keeps has its prices, so its offer is made here
     const kept = show(Anbud, b, null, 'all')
     for (const list of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(kept).toContain(list)
+    expect(kept).not.toContain('Lägg på era priser')
+  })
+
+  test('a requirement leads to each question and risk its quote shares lines with, and each opens Frågor och risker on it', () => {
+    const stock = stored('brf-lonnen')
+    const at = (line: number, endLine: number) => ({ d: 'D1', p: 1, line, endLine })
+    const flagLines: Record<string, [number, number]> = { F1: [4, 6], F2: [30, 31], F3: [20, 20] }
+    const kravLines: Record<string, [number, number]> = { K1: [6, 8], K2: [40, 40], K4: [19, 22] }
+    const b = {
+      ...stock,
+      flags: stock.flags.map((f) => ({ ...f, refs: [at(...flagLines[f.id])] })),
+      krav: stock.krav.map((k) => ({ ...k, refs: k.refs.map(() => at(...(kravLines[k.id] ?? [50, 50]))) })),
+    }
+    // K1 shares line 6 with the first question, and K4 line 20 with the first risk. Without the server a question reads as
+    // a row without a post and the list opens on those alone, so here every row is linked to the calculation.
+    const linked = { ...b, krav: b.krav.map((k) => (k.status === 'fraga' ? { ...k, status: 'kalkyl' as const } : k)) }
+    const html = show(Krav, linked, answer(linked, {}, 0))
+    expect(tag(html, 'krav-K1-f:F1')).toContain('href="/p/brf-lonnen/fragor?sel=f%3AF1"')
+    expect(tag(html, 'krav-K1-f:F1')).toContain('>Fråga 1')
+    expect(tag(html, 'krav-K4-f:F3')).toContain('href="/p/brf-lonnen/fragor?sel=f%3AF3"')
+    expect(tag(html, 'krav-K4-f:F3')).toContain('>Risk 1')
+    expect(html.split('/fragor?sel=').length).toEqual(3)
+    // a requirement that is itself a question leads to it
+    const lists = frLists(b, reviewCalc(b, answer(b, {}, 0)), true)
+    expect(asksOf(b.krav.find((k) => k.id === 'K2')!, lists)).toEqual([{ sel: 'k:K2', label: 'Fråga 3' }])
+    // the link lands on the item chosen, among the risks for a risk
+    const chosen = 'box-shadow:inset 2px 0 0 #17162B'
+    expect(tag(show(Fragor, b, answer(b, {}, 0), 'quantity', 'f:F1'), 'fr-f:F1')).toContain(chosen)
+    const risk = show(Fragor, b, answer(b, {}, 0), 'quantity', 'f:F3')
+    expect(tag(risk, 'fr-f:F3')).toContain(chosen)
+    expect(risk).toContain('Risk 1')
+    // a run this browser keeps has no Frågor och risker, so nothing leads there
+    expect(show(Krav, b, null, 'all')).not.toContain('/fragor')
   })
 
   test('Frågor och risker lists the questions, and the notes for the offer as risks, each with what it touches', () => {

@@ -9,7 +9,6 @@ import { SHOW, anbudLists, formQuestions } from '../../lib/truth'
 import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
-import { useGoTab } from './parts/ov-shared'
 import { AnInput } from './parts/an-input'
 import { FormExport } from './parts/an-export'
 import { AnList } from './parts/an-lists'
@@ -111,15 +110,13 @@ export default function Anbud() {
   )
 }
 
-/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off): the card alone. Its
- * questions and notes are on Frågor och risker. */
+/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off): the card alone,
+ * without its button, since no price can be set on one. Its questions and notes are on Frågor och risker. */
 function Unpriced() {
-  const go = useGoTab()
   return (
     <div style={MAIN}>
-      <div className="card" data-testid="anbud-unpriced" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', padding: '22px 30px' }}>
+      <div className="card" data-testid="anbud-unpriced" style={{ padding: '22px 30px' }}>
         <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
-        <button type="button" className="btnp" data-testid="anbud-prices" onClick={() => go('installningar')} style={{ height: 40, padding: '0 18px', fontSize: 14 }}>Lägg på era priser</button>
       </div>
     </div>
   )

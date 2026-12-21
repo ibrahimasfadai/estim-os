@@ -17,6 +17,9 @@ export function FilterChip({ on, label, n, onClick, testId }: { on: boolean; lab
   )
 }
 
+/** A chip that leads to a post, a question or a risk (reference design §10, Linked). */
+export const CHIP: CSSProperties = { fontSize: 13, color: 'var(--ink-2)', background: 'var(--chip)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.07)', borderRadius: 6, padding: '2px 8px', maxWidth: 260 }
+
 /** Post number chip (radius 6, inset ring). Selects the post. */
 export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop?: boolean }) {
   const { select, b } = useProject()
@@ -25,7 +28,7 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
   return (
     <button type="button" className="b num" title={`${p.nr} ${p.name}`}
       onClick={(e) => { if (stop) e.stopPropagation(); select('p:' + nr) }}
-      style={{ fontSize: 13, color: 'var(--ink-2)', background: 'var(--chip)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.07)', borderRadius: 6, padding: '2px 8px', maxWidth: 260 }}>
+      style={CHIP}>
       <span className="ell" style={{ display: 'block' }}>{label ?? nr}</span>
     </button>
   )

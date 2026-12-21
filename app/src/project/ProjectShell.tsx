@@ -1,5 +1,5 @@
 // Owner: U1. Layout: tab content (main) + Källpanel with splitter. Tabs are fixed file paths.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import type { ProjectId } from '../types/bundle'
@@ -18,11 +18,12 @@ import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
+import Komplettera from './tabs/Komplettera'
 import Kallpanel from './Kallpanel/Kallpanel'
 import { SHOW } from '../lib/truth'
 import { tabOpen } from '../app/nav'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar, komplettera: Komplettera } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
@@ -54,7 +55,14 @@ function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefin
   const [on, setOn] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
   useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])
   if (on !== null && on !== (tab ?? '')) setOn(null)
-  return on === null ? children : <ManagedReading entry={entry} onOpen={() => setOn(null)} />
+  const shown = on !== null
+  // The download belongs to the calculation (D50 b), so the header offers none over the summary.
+  useLayoutEffect(() => {
+    if (!shown) return
+    useShellUi.setState({ summary: true })
+    return () => useShellUi.setState({ summary: false })
+  }, [shown])
+  return shown ? <ManagedReading entry={entry} onOpen={() => setOn(null)} /> : children
 }
 
 function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {

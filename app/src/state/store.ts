@@ -23,7 +23,7 @@ export interface ProjState {
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
   pl?: boolean                                             // Inställningar: price list uploaded
-  ex?: { xl?: boolean; conn?: Record<string, boolean>; sent?: Record<string, boolean> } // Exportera dialog
+  ex?: { xl?: boolean; csv?: boolean } // Integration: what this browser downloaded
   by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
 }
 /** Something the estimator says the result misses, and the document and page it was reported from. */

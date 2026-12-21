@@ -8,7 +8,7 @@ import { tabShown } from '../lib/truth'
 export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
 /** The tabs a private reading that is done opens with. */
-export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop']
+export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'komplettera']
 export const tabOpen = (key: TabKey, delivered: boolean) => tabShown(key) && (!delivered || DELIVERED_TABS.includes(key))
 
 export function projectTabs(b: ProjectBundle | null, delivered = false): TabDef[] {

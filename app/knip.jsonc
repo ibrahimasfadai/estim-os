@@ -3,8 +3,7 @@
   "entry": [
     "scripts/patterns.ts", // tests/test_patterns.py runs it
     "scripts/el-ord.ts", // run by hand: it writes src/projects/*/gen/el-ord.json
-    "src/projects/*/check.ts", // run by hand: it checks a compiled-in project's quotes and totals
-    "src/project/ManagedReview.tsx" // no longer opened since a finished private reading opens in the project tabs; #226 deletes it
+    "src/projects/*/check.ts" // run by hand: it checks a compiled-in project's quotes and totals
   ],
   "playwright": {
     "config": ["e2e-live/playwright.config.ts"],

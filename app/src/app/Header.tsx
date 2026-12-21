@@ -1,12 +1,12 @@
 // Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
 import { useLocation, useNavigate } from 'react-router'
-import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
+import { PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { doneRun, useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
 import { isProjectId } from '../projects'
-import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
+import { SHOW, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
@@ -41,6 +41,7 @@ export default function Header() {
   const setUi = useStore((s) => s.setUi)
   const setSearch = useShellUi((s) => s.setSearch)
   const setExport = useShellUi((s) => s.setExport)
+  const summary = useShellUi((s) => s.summary)
   const peek = useShellUi((s) => s.panelPeek)
   const setPeek = useShellUi((s) => s.setPanelPeek)
 
@@ -64,15 +65,15 @@ export default function Header() {
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && !delivered && <SaveStatus />}
+          {SHOW.saveStatus && pid && canEdit && !delivered && <SaveStatus />}
           {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
-          {pid && canEdit && !delivered && w.kind === 'project' && (
+          {pid && canEdit && !summary && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
-              {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
+              <Plug size={15} strokeWidth={SW} />Integration
             </button>
           )}
           {showPanelBtn && (

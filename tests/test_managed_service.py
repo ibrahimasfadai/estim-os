@@ -28,6 +28,7 @@ from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from api import reading
+from api.review import excel, purchases, replay
 from pipeline import fast_extract
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -576,15 +577,87 @@ def workbook(reply, quantity):
     assert code == 200 and headers["Cache-Control"] == "no-store"
     assert "attachment" in headers["Content-Disposition"]
     book = openpyxl.load_workbook(io.BytesIO(body), data_only=True)
+    assert book.sheetnames == ["Kalkyl", "Inköp"]
     rows = list(book["Kalkyl"].values)
     assert book["Kalkyl"].freeze_panes == "C2"
-    assert book["Källor"]["D2"].alignment.wrap_text
+    assert book["Kalkyl"]["G2"].alignment.wrap_text
     assert book["Kalkyl"]["F2"].data_type == "n"
-    assert rows[1][2:6] == (quantity, "ST", 2, quantity * 2)
-    assert rows[-1][:2] == ("Totalt", "Husen") and rows[-1][5] == quantity * 2 + 4
-    assert list(book["Inköp"].values)[1][2:4] == (quantity, "st")
-    approval = list(book["Historik"].values)[-1]
-    assert approval[2] == "Godkänd" and rows[-1][6] == f"Version {approval[6]}"
+    assert rows[1][2:8] == (quantity, "ST", 2, quantity * 2, "H1 s. 1, H1 s. 2", "Satt av dig")
+    assert rows[-1] == ("Totalt", "Husen", None, None, None, quantity * 2 + 4, None, None)
+    assert list(book["Inköp"].values)[1][:3] == ("Uttag", quantity, "st")
+
+
+def test_only_a_quantity_the_reading_did_not_give_blocks():
+    """Nothing in the app links a requirement to a post or confirms a purchase, so neither holds the download."""
+    ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
+    posts = [{"nr": nr, "sec": "1", "name": "Uttag", "unit": "st", "q": q, "t": 2, "lvl": lvl, "refs": [ref]}
+             for nr, q, lvl in (("1.1", 3, "B"), ("1.2", None, "SM"))]
+    bundle = {"posts": posts, "checklist": [], "flags": [{"id": "F1", "kind": "fraga", "internal": True}],
+              "krav": [{"id": "K1", "status": "fraga", "cat": "arbete", "posts": [], "refs": [ref]}],
+              "products": [{"id": "P1", "name": "Uttag", "posts": ["1.1"], "materialIds": [], "q": 3, "unit": "st",
+                            "refs": [ref], "lvl": "A"}]}
+
+    def at(history):
+        return replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", history)
+
+    first = at([])
+    assert first["blocked"] == ["1.2"] and [p["missing"] for p in first["posts"]] == [False, True]
+    assert first["products"][0]["q"] is None and first["hours"] == 6
+    filled = at([{"nr": "1.2", "quantity": 5, "revision": first["revision"]}])
+    assert not filled["blocked"] and filled["posts"][1]["missing"] and filled["hours"] == 16
+
+
+def test_a_proposal_blocks_nothing_and_the_file_names_it_as_moment_does():
+    """A proposal's hours stay out of the total, as on Moment, until a quantity is saved for it."""
+    ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
+    post = {"nr": "1.1", "sec": "1", "name": "Uttag", "unit": "st", "q": 4, "t": 2, "lvl": "SP", "refs": [ref]}
+    bundle = {"posts": [post], "checklist": [], "flags": [], "krav": [], "products": []}
+
+    def at(history):
+        result = replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", history)
+        return result, list(openpyxl.load_workbook(io.BytesIO(excel(result, [])), data_only=True)["Kalkyl"].values)
+
+    proposed, rows = at([])
+    assert not proposed["blocked"] and proposed["hours"] == 0 and rows[1][5:] == (0, "D1 s. 1", "Förslag")
+    saved, rows = at([{"nr": "1.1", "quantity": 5, "revision": proposed["revision"]}])
+    assert saved["hours"] == 10 and rows[1][5:] == (10, "D1 s. 1", "Satt av dig")
+
+
+def test_the_purchase_list_holds_the_rows_and_columns_of_inkop():
+    """Swedish separators, so a spreadsheet in Sweden opens it in columns; a purchase with no count leaves it empty."""
+    rows = purchases({"products": [{"name": "Kabel", "q": 12.5, "unit": "m", "enr": "24 803 65"},
+                                   {"name": "Uttag; dubbelt", "q": None, "unit": "st"},
+                                   {"name": "Dosa", "q": 3, "unit": "st"}]})
+    assert rows.startswith(b"\xef\xbb\xbf") and rows.decode("utf-8-sig").splitlines() == [
+        "Artikel;Mängd;Enhet;E-nummer", "Kabel;12,5;m;24 803 65", '"Uttag; dubbelt";;st;', "Dosa;3;st;"]
+
+
+def test_the_purchase_list_writes_tender_text_that_looks_like_a_formula_as_text():
+    """A spreadsheet runs a cell that starts with =, +, - or @. Tender text keeps its letters and is never run."""
+    rows = purchases({"products": [{"name": "=1+1", "q": 2, "unit": "@st", "enr": "+46"},
+                                   {"name": "-Kabel", "q": 1, "unit": "m", "enr": "\t24"}]})
+    assert rows.decode("utf-8-sig").splitlines()[1:] == ["'=1+1;2;'@st;'+46", "'-Kabel;1;m;'\t24"]
+
+
+def test_the_purchase_list_follows_the_excel_files_rights(review, owner, site, google):
+    """The owner downloads it without approving, an editor only an approved version, and a viewer never."""
+    user, url = review
+    slug = url.split("/")[3]
+    company = next(p for p in status(user, "/api/projects") if p["id"] == slug)["firm"]
+    people = {role: member(owner, google, site[0], company, role) for role in ("editor", "viewer")}
+    for role, (pid, _) in people.items():
+        owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,%s)", (company, slug, pid, role))
+    editor, viewer = people["editor"][1], people["viewer"][1]
+    initial = status(user, url)
+    assert [action(c, url, "purchases", initial)[0] for c in (editor, viewer)] == [409, 403]
+    code, headers, body = action(user, url, "purchases", initial)
+    assert code == 200 and headers["Content-Type"] == "text/csv; charset=utf-8"
+    assert headers["Cache-Control"] == "no-store" and "attachment" in headers["Content-Disposition"]
+    assert body.decode("utf-8-sig").splitlines() == ["Artikel;Mängd;Enhet;E-nummer", "Uttag;1;st;", "Uttag;2;st;"]
+    assert not status(user, url)["approved"]
+    assert action(user, url, "export", initial)[0] == 200 and status(user, url)["approved"]
+    code, _, again = action(editor, url, "purchases", initial)
+    assert (code, again) == (200, body) and action(viewer, url, "purchases", initial)[0] == 403
 
 
 def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review, owner, site, google):
@@ -626,7 +699,6 @@ def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_
     user, url = review
     initial = status(user, url)
     assert not initial["blocked"] and initial["hours"] == 6 and not initial["approved"]
-    assert action(user, url, "export", initial)[0] == 409
     current = initial
     empty = tmp_path / "cold"
     empty.mkdir()
@@ -638,12 +710,13 @@ def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_
             assert code == 200 and updated["hours"] == 2 * q + 4
             assert updated["products"][0]["q"] == q
             assert not updated["approved"] and updated == status(user, url)
-            assert action(user, url, "approve", current)[0] == 409
+            assert action(user, url, "approve", updated)[0] == 404
             assert action(user, url, "export", current)[0] == 409
-            assert action(user, url, "export", updated)[0] == 409
-            assert action(user, url, "approve", updated)[0] == 200
+            # The owner's download approves the version on screen, and a second one records nothing.
+            workbook(action(user, url, "export", updated), q)
             current = status(other, url)
             assert current["approved"] and current["revision"] == updated["revision"]
             workbook(action(other, url, "export", current), q)
     assert status(user, url) == current
+    assert [e["nr"] for e in current["history"]] == ["1.1", None] * 3
     assert [(e["before"], e["quantity"]) for e in current["history"] if e["nr"]] == [(1, 4), (4, 8), (8, 3)]

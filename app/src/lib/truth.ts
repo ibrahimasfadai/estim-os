@@ -31,8 +31,6 @@ export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.incl
 export function shown(live: boolean) {
   return {
     search: !live,
-    /** The systems in Integration: none is connected. With the backend the dialog keeps the Excel download. */
-    connectors: !live,
     saveStatus: live,
     /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
     formHead: !live,
@@ -42,8 +40,6 @@ export function shown(live: boolean) {
 }
 export const SHOW = shown(LIVE)
 
-/** The header button that opens the Excel download. */
-export const exportLabel = (live = LIVE) => (live ? 'Ladda ner' : 'Integration')
 /** Where a post's time per unit comes from. A pipeline result carries the model's own estimate, not a standard time. */
 export const tSource = (live = LIVE) => (live ? 'preliminär bedömning' : 'estims schablon')
 /** Nothing marks a pipeline result ready to send. */
@@ -151,7 +147,7 @@ export function reviewReason(review: QualityReview | undefined, k: Krav): string
  * With the backend: a row of work or material without a linked post is "utan" whatever the model said; a question
  * with linked posts is a question. A row of another kind is never "utan": no post has to take it. The check step
  * (pipeline/check.py take) gives such a row 'kalkyl' only with a post and never 'fraga'.
- * Without it every 'fraga' reads "Utan post", as designed.
+ * Without it every 'fraga' reads "Ingen egen post", as designed.
  */
 export type KravKey = 'utan' | 'fraga' | 'kalkyl' | 'info' | 'ej'
 export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE): KravKey {

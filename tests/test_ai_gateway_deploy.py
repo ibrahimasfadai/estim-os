@@ -202,7 +202,7 @@ def from_github(clone: tuple[Path, Path], google: Path, event: str = "",
 
 
 def tried(clone: tuple[Path, Path], google: Path) -> tuple[subprocess.CompletedProcess, list]:
-    """The step of the workflow ai-gateway-image, which the job check runs too, in the clone."""
+    """The step of the workflow ai-gateway-image, which the workflow check runs too, in the clone."""
     [step] = re.findall(r"^\s+- run: (ai_gateway/\S+)$", TRY.read_text(), re.M)
     assert f"      - run: {step}    #" in (ROOT / ".github" / "workflows" / "check.yml").read_text()
     before = len(calls(google))

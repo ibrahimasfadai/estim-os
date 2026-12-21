@@ -429,7 +429,7 @@ which answers anyone the commit the image was built of, and is red at the first 
 
 The first build and start of a change is never a deploy. `try.sh` builds the image with `build.sh`, the same lines,
 starts it on the runner with made-up settings and no Google, as the AI gateway asks Google only for a request that needs
-it, and is red unless `GET /version` answers the commit. The job `check` runs it on each pull request, so a red image
+it, and is red unless `GET /version` answers the commit. The workflow `check` runs it on each pull request, so a red image
 stops the merge, and `.github/workflows/ai-gateway-image.yml` runs it on each push to `main` and when started by hand.
 Start it by hand on `main` (Actions, **ai-gateway-image**, **Run workflow**) right before the one run below, so the
 base image of that day is tried too.

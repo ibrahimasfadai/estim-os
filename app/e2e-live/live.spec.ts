@@ -637,19 +637,24 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
-  // a field left as it was stores nothing: the log below holds the one change
+  // a field left as it was stores nothing, and the same figure typed on purpose is stored
   await page.getByTestId('qty-1.1').focus()
   await page.getByTestId('qty-1.1').blur()
+  await expect(page.getByTestId('changed-1.1')).toHaveCount(0)
+  await page.getByTestId('qty-1.1').fill('6')
+  await page.getByTestId('qty-1.1').press('Enter')
+  await expect(page.getByTestId('changed-1.1')).toHaveText('Ändrad av dig')
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
   await expect(page.getByTestId('mo-total')).toContainText('33 h')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
   const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
-  expect(log).toEqual([expect.objectContaining({
-    slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL,
-    post: expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 }),
-  })])
+  const post = expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 })
+  expect(log).toEqual([
+    expect.objectContaining({ slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { q: 6 }, who: EMAIL, post }),
+    expect.objectContaining({ slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL, post }),
+  ])
   await first.close()
 
   // a browser with nothing stored: the edit comes from the backend

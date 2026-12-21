@@ -66,6 +66,16 @@ test('a reading that waits for its bill pauses without a spinner', () => {
   expect(isPaused({ state: 'stopped', reason: 'cancelled' })).toBe(false)
 })
 
+test('a reading whose lease ran out waits under the waiting heading and keeps what it read', () => {
+  const mid = card(job({ state: 'queued', running: false, processed: 20, read: { 'A/Rambeskrivning.pdf': 20 } }))
+  expect([mid.heading, mid.percent, subs(mid).map(r => r[2]), steps(mid)])
+    .toEqual(['Packar upp', 42, ['wait', 'wait', 'wait', 'wait'], ['wait', 'wait', 'wait']])
+  const read = { 'A/Rambeskrivning.pdf': 33, 'A/Plan 5.pdf': 1, 'Lista.xlsx': 2 }
+  const after = card(job({ state: 'queued', running: false, processed: 36, read, step: 'build' }))
+  expect([after.heading, after.percent, subs(after).map(r => r[2]), steps(after)])
+    .toEqual(['Packar upp', 80, ['done', 'done', 'done', 'done'], ['done', 'wait', 'wait']])
+})
+
 const stop = (over: Partial<Progress>) => stopped(job({ state: 'stopped', running: false, ...over }))
 
 test('a stopped reading says only what the estimator can fix', () => {

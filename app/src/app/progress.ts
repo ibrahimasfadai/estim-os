@@ -49,6 +49,8 @@ function line(f: FileCheck, mark: Mark, read: number): FileLine {
 export function card(s: Progress): Card {
   const done = s.state === 'completed'
   const paused = s.state === 'stopped'
+  // A lease that ran out leaves the reading queued until the next claim: what it read stays, nothing is under way.
+  const running = s.state === 'reading'
   const files = s.files
   const count = files ? files.length : s.total_files
   const unpack = { text: `${plural(count, 'fil', 'filer')} i uppladdningen`, done: done || !!files }
@@ -57,7 +59,7 @@ export function card(s: Progress): Card {
   const left = readable.filter(f => !finished(f))
   // The worker reports a file once a group of its pages is checked: a file part read is active, else the first one left.
   const partly = left.filter(f => (s.read[f.name] ?? 0) > 0)
-  const active = new Set(paused || s.state !== 'reading' ? [] : partly.length ? partly : left.slice(0, 1))
+  const active = new Set(!running ? [] : partly.length ? partly : left.slice(0, 1))
   const marks = new Map<string, FileLine>()
   for (const f of files ?? []) {
     if (f.kind === 'duplicate' || f.kind === 'unread') continue
@@ -74,10 +76,10 @@ export function card(s: Progress): Card {
   })
   const reached = done ? STEPS.length : STEPS.findIndex(([id]) => id === s.step)
   const steps = STEPS.map(([, label], i): StepLine => ({
-    label, mark: i < reached ? 'done' : i === reached && !paused ? 'active' : 'wait',
+    label, mark: i < reached ? 'done' : i === reached && running ? 'active' : 'wait',
   }))
   const filesRead = !!files && !left.length
-  const heading = done ? 'Underlaget är inläst' : paused ? 'Läsningen är pausad' : !files ? 'Packar upp'
+  const heading = done ? 'Underlaget är inläst' : paused ? 'Läsningen är pausad' : !files || !running ? 'Packar upp'
     : !filesRead ? `Läser fil ${Math.min(readable.length, readable.length - left.length + 1)} av ${readable.length}` : 'Bygger kalkylen'
   const percent = done ? 100 : !files ? Math.floor(BAR.unpacked * (s.total_bytes ? s.verified_bytes / s.total_bytes : 0))
     : !filesRead ? BAR.unpacked + Math.floor((BAR.read - BAR.unpacked) * (s.total ? s.processed / s.total : 0))

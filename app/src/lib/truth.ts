@@ -7,7 +7,7 @@
  */
 import { API } from '../projects'
 import type {
-  AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl, Table,
+  AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl, Table,
 } from '../types/bundle'
 import type { CalcResult, PostCalc } from '../types/calc'
 import type { Review } from '../types/review'
@@ -86,16 +86,6 @@ export function byColleague(review: Pick<Review, 'history'> | null | undefined, 
   const last = review?.history.findLast((e) => e.nr === nr)
   return !!last && last.who !== me
 }
-/** A sum can come from several lines of prose. A disputed total can itself appear in the documents. */
-export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: string) {
-  const checks = review?.calculations
-  if (!checks || !(nr ? checks[nr] : Object.keys(checks).length)) return
-  if (lvl === 'A') return 'Mängden är en bedömning. Kontrollera om underlaget styrker den.'
-  if (lvl === 'R') {
-    if (!nr) return 'Mängden är räknad från ritningar, tabeller eller angivna delmängder.'
-    return checks[nr].status === 'supported' ? 'Mängden är summan av angivna delmängder i underlaget.' : 'Kontrollera delmängderna mot underlaget.'
-  }
-}
 
 /** With the backend: the quantity is unknown, so the post shows no quantity and no hours. Without it: always false. */
 export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')
@@ -130,24 +120,6 @@ export const needsLine = (k: Pick<Krav, 'cat'>) => kindOf(k)?.line ?? true
 /** The row's kind as the screen names it. */
 export const kindLabel = (k: Pick<Krav, 'cat'>) => kindOf(k)?.label ?? k.cat
 
-const REASONS: Record<ReviewReason, string> = {
-  unassigned: 'Kravet saknar både kalkylpost och motiverat undantag.',
-  purchase: 'Postens inköp behöver kontrolleras. Arbetstid kan redan ingå.',
-  outside: 'Posten ligger utanför totalen. Kontrollera om den ska ingå.',
-  missing: 'Mängden är okänd. Timmar för posten saknas i totalen.',
-  zero: 'Mängden eller enhetstiden är noll.',
-  base: 'Underlaget för procentpåslaget är ofullständigt.',
-}
-
-/** Reading-time finding only. A link to a post does not prove that the linked work has been priced. */
-export function reviewReason(review: QualityReview | undefined, k: Krav): string | null {
-  if (!review || !Object.hasOwn(review.unresolved, k.id)) return null
-  const reason = review.unresolved[k.id]
-  if (reason === 'purchase' && k.posts?.some((nr) => review.missingMaterials[nr]?.includes(k.id))) {
-    return 'Materialkravet saknar en styrkt koppling till en inköpsrad med mängd.'
-  }
-  return REASONS[reason]
-}
 
 /**
  * How a requirement reads, one answer for the Leveranskrav tab, its filter, Översikt and the Källpanel.
@@ -163,10 +135,6 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE):
   if (k.posts?.length) return k.status
   return needsLine(k) ? 'utan' : 'info'
 }
-/** What 'info' reads on Översikt and in the Källpanel. The check step gives it to a row without a post of a kind that
- * no post has to take, most of them contract terms: insurance, penalties, payment, time. It says nothing of what such a
- * row costs. */
-export const INFO_LABEL = 'Bedöms för sig'
 /** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
 export const SET_ASIDE = 'Inte i kalkylen'
 /** Krav still open before the tender: without a post, or a question to the client. */

@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, byColleague, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, type KravKey, SET_ASIDE, byColleague, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
@@ -9,6 +9,7 @@ import { anbudField, refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
+import { KR_ST } from '../tabs/parts/kr-status'
 import { chipNames, distinct, quoted, refKey, refLabel, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { useMe } from '../../app/me'
@@ -24,7 +25,7 @@ import { Calculation, postEvidence } from './Calculation'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
 import { TableContext } from './TableContext'
 
-export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Utan post', fraga: 'Fråga till beställaren', info: INFO_LABEL, ej: 'Annan entreprenad' }
+export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Utan post', fraga: 'Fråga till beställaren', info: KR_ST.info, ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', SM: 'Saknar mängd', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
 
@@ -64,8 +65,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
         const kk = kravKey(k)
-        const reason = reviewReason(b.qualityReview, k)
-        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={reason ? 'half' : kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} text={reason ?? undefined} chips={chips(k.refs)}>
+        return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} chips={chips(k.refs)}>
           <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
           {b.qualityReview && <TableContext rows={[k]} open={openRef} short={short} />}
           <MaterialLinks b={b} item={k} select={select} />
@@ -155,7 +155,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Kind glyph="ring-dark" label={`Post ${p.nr}`} />
-        <LevelChip lvl={lvl} q={pc?.q} title={calculationHint(lvl, b.qualityReview, p.nr)} colleague={colleague} />
+        <LevelChip lvl={lvl} q={pc?.q} colleague={colleague} />
       </div>
       <h2 style={h2}>{p.name}</h2>
       {p.quantityReason && p.quantityReason !== check?.reason && <p style={note}>{p.quantityReason}</p>}

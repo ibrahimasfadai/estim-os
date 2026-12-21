@@ -339,7 +339,7 @@ test('a condition comes after work and material, has no post of its own and is n
   await expect(k6).not.toContainText('Utan post')
   await k6.click()
   await expect(page.getByTestId('kallpanel')).toContainText('Leveranskrav · Villkor')
-  await expect(page.getByTestId('kallpanel')).toContainText('Bedöms för sig')
+  await expect(page.getByTestId('kallpanel')).toContainText('Ingen egen post')
   await expect(page.getByTestId('kallpanel')).not.toContainText('Utan post')
 
   await page.goto(`${P}/oversikt`)

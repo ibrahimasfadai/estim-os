@@ -153,7 +153,7 @@ every step and a remaining reading attempt.
 
 ### Review a completed reading
 
-Open **Granska kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
+Select **Öppna kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
 recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
 original quantity. The app and API require whole pieces for `st` in any letter case. Blank names or units,
 ambiguous purchases and missing scope block approval and Excel. Different names alone cannot distinguish

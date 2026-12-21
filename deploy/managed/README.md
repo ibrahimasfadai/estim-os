@@ -100,8 +100,7 @@ the domain, which Terraform refuses until the certificate is active, and point t
 IP. The run.app address stops answering when `PUBLIC_ORIGIN` changes.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
-Add a firm and its estimators with `.venv/bin/python deploy/managed/onboard.py --project <id> --firm <name>
---suffix <bucket-id> --person <email> member <password-file> --dry-run`, then without `--dry-run`. Before inviting
+Firms and their estimators are added with a private tool outside this repository. Before inviting
 estimators, test the exact URL from a desktop with a test account. Check secure cookies, logout, denial
 of anonymous file requests and login throttling from separate networks. The app trusts forwarded
 addresses only from loopback, so check that users do not share one proxy limit.

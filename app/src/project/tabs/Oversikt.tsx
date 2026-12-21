@@ -1,24 +1,22 @@
-// Owner: U2. Översikt in the reference design's order (Main.dc.html tabOv 440–620), after how to read a result with
-// the backend: tid och underlag, underlaget, timmar, inte i underlaget + mängdberäkning, moment, ingår.
-import { HoursCard, TimeCard } from './parts/ov-hours'
+// Owner: U2. Översikt in the design's order (map §8): what estim has read, Timmar beside Bemanning och tidplan,
+// Inte i underlaget beside Mängdberäkning, Moment, and Ingår och ingår inte.
+import { CrewCard, HoursCard } from './parts/ov-hours'
 import { ReadCard } from './parts/ov-read'
-import { ReviewCard } from './parts/ov-review'
 import { BeforeCard, GrundCard, ScopeCard } from './parts/ov-before'
 import { MomentsCard } from './parts/ov-moments'
-import { HowToCard } from './parts/ov-howto'
-import { SHOW } from '../../lib/truth'
 
-const GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(380px,1fr))', gap: 16, alignItems: 'stretch' } as const
+/** Two columns when wide, stacked when narrow; never wider than the page. */
+const GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(380px,100%),1fr))', gap: 16, alignItems: 'stretch' } as const
 
 export default function Oversikt() {
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1200 }}>
-        <ReviewCard />
-        {SHOW.howTo && <HowToCard />}
-        <TimeCard />
         <ReadCard />
-        <HoursCard />
+        <div style={GRID}>
+          <HoursCard />
+          <CrewCard />
+        </div>
         <div style={GRID}>
           <BeforeCard />
           <GrundCard />

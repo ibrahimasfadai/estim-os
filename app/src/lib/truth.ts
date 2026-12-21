@@ -36,8 +36,6 @@ export function shown(live: boolean) {
     saveStatus: live,
     /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
     formHead: !live,
-    /** Översikt's card on how to read a result. It names the marks of a quantity that only a pipeline result carries. */
-    howTo: live,
   }
 }
 export const SHOW = shown(LIVE)
@@ -189,16 +187,6 @@ export type AnbudList = 'fragor' | 'forbehall'
 const FLAG_LIST: Record<FlagKind, AnbudList> = { saknas: 'fragor', motstrid: 'fragor', notering: 'forbehall' }
 export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[] }
 
-/** Keep workbook questions and local corrections ahead of long lists of individual tally observations. */
-export function internalChecks(flags: Flag[]) {
-  const priority = (f: Flag) => {
-    if (f.id.startsWith('form-review-')) return 0
-    if (f.id.startsWith('review-')) return 1
-    return f.id.startsWith('tally-') ? 3 : 2
-  }
-  return flags.filter((f) => f.internal).sort((a, b) => priority(a) - priority(b))
-}
-
 /** The checker assigns checkbox IDs to questions that have a source but no input cell. */
 export function formQuestions(flags: Flag[]): AnbudItem[] {
   return flags.filter((f) => f.internal && f.id.startsWith('checkbox-')).map((f) => ({
@@ -248,38 +236,6 @@ export const machineRead = (m: Pick<Manifest, 'docs'>, d: string, p: number): st
 
 /** The files of the result's file check that were not read; none without one. */
 export const unreadFiles = (files: FileCheck[] | null) => (files ?? []).filter((f) => f.kind === 'unread')
-/** "DWG" for "Ritningar/Plan.dwg"; empty for a name without an extension. */
-const extension = (name: string) => {
-  const base = name.slice(name.lastIndexOf('/') + 1)
-  return base.includes('.') ? base.slice(base.lastIndexOf('.') + 1).toUpperCase() : ''
-}
-
-export interface ReadFacts { read: number; noText: number; unreadFiles: number; unreadKinds: string }
-/** Pages read and pages without text (status 'none') of the documents, and the files not read: those of the file
- * check, and the result's own groups (unrendered). */
-export function readFacts(b: Pick<ProjectBundle, 'docs' | 'unrendered'>, files: FileCheck[] | null): ReadFacts {
-  const pages = b.docs.flatMap((d) => d.pages)
-  const noText = pages.filter((p) => p.status === 'none').length
-  const unread = unreadFiles(files), groups = b.unrendered ?? []
-  return {
-    read: pages.length - noText, noText,
-    unreadFiles: unread.length + groups.reduce((a, u) => a + u.files, 0),
-    unreadKinds: [...new Set([...unread.map((f) => extension(f.name)), ...groups.map((u) => u.label)].filter(Boolean))].join(', '),
-  }
-}
-export interface ReadHeadline { n: number; unit: string; noText: string | null; unread: string | null }
-/** Översikt's reading headline with the backend; null keeps the card's own. */
-export function readHeadline(b: Pick<ProjectBundle, 'docs' | 'unrendered'>, files: FileCheck[] | null, live = LIVE): ReadHeadline | null {
-  if (!live) return null
-  const f = readFacts(b, files)
-  const m = f.unreadFiles
-  return {
-    n: f.read,
-    unit: f.read === 1 ? 'sida läst' : 'sidor lästa',
-    noText: f.noText ? `${plural(f.noText, 'sida', 'sidor')} utan text` : null,
-    unread: m ? `${plural(m, 'fil inte läst', 'filer inte lästa')}${f.unreadKinds ? ` (${f.unreadKinds})` : ''}` : null,
-  }
-}
 
 /** Posts the hours total leaves out for want of a quantity (not options, not EXT). Without the backend: the SM
  * posts, as calc.missing has always listed them. */
@@ -287,34 +243,17 @@ export function unknownPosts(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, 
   if (!live) return calc.missing
   return b.posts.filter((p) => !p.outside && p.lvl !== 'EXT' && calc.posts[p.nr] && unknownQty(calc.posts[p.nr], live)).map((p) => p.nr)
 }
-/** "1 post med okänd mängd". */
-export const unknownText = (n: number, live = LIVE) => (live ? `${plural(n, 'post', 'poster')} med okänd mängd` : `${plural(n, 'post saknar', 'poster saknar')} mängd`)
-/** Beside every hours total with the backend: what it leaves out. null when nothing is left out, or without it. */
+/** Översikt's flag for the posts the hours total leaves out, in the design's words (map §8.2): "1 post saknar
+ * mängd". */
+export const unknownText = (n: number) => `${plural(n, 'post saknar', 'poster saknar')} mängd`
+/** Beside Moment's total and in the Excel with the backend: what the total leaves out. null when nothing is left out,
+ * or without it. */
 export function leftOutNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, live = LIVE): string | null {
   if (!live) return null
   const n = unknownPosts(b, calc, live).length
-  return n ? `utan ${unknownText(n, live)}` : null
-}
-/** Beside the hours total with the backend, when files were not read: the total has nothing that is only in them. */
-export function unreadNote(files: FileCheck[] | null, live = LIVE): string | null {
-  const unread = live ? unreadFiles(files) : []
-  if (!unread.length) return null
-  const drawings = unread.every((f) => f.reason === 'dwg')
-  return `utan ${drawings ? plural(unread.length, 'ritning', 'ritningar') : plural(unread.length, 'fil', 'filer')} som inte kunde läsas`
+  return n ? `utan ${plural(n, 'post', 'poster')} med okänd mängd` : null
 }
 /** The posts whose hours count in the total and rest on an assumed quantity (level A), in bundle order: the hours
  * the bar shows as assumed. A quantity the estimator set is level I; a time alone leaves the level. */
 export const assumedPosts = (b: Pick<ProjectBundle, 'posts'>, calc: CalcResult) =>
   b.posts.filter((p) => { const c = calc.posts[p.nr]; return !!c && c.inTotal && c.lvl === 'A' && c.h > 0 }).map((p) => p.nr)
-/** Share of the total's hours on assumed quantities, in whole percent and at least 1; null when none. */
-export function assumedPct(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult): number | null {
-  const a = assumedPosts(b, calc).reduce((s, nr) => s + calc.posts[nr].h, 0)
-  return a > 0 && calc.total > 0 ? Math.max(1, Math.round((a / calc.total) * 100)) : null
-}
-/** Beside the hours total with the backend, when hours rest on assumed quantities: "79 % av timmarna bygger på antagna
- * mängder · 20 poster". null when none do, or without it. */
-export function assumedNote(b: Pick<ProjectBundle, 'posts' | 'qualityReview'>, calc: CalcResult, live = LIVE): string | null {
-  const pct = live ? assumedPct(b, calc) : null
-  if (b.qualityReview && pct != null) return `${fmtNum(pct)} % av timmarna ligger på ${plural(assumedPosts(b, calc).length, 'post', 'poster')} med antagen mängd eller procentsats`
-  return pct == null ? null : `${fmtNum(pct)} % av timmarna bygger på antagna mängder · ${plural(assumedPosts(b, calc).length, 'post', 'poster')}`
-}

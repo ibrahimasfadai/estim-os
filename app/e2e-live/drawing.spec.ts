@@ -41,6 +41,10 @@ test('on a sheet where code finds no label, the line says code could not count',
 
 test('a line where code counts another number is a conflict that names both counts, and no question for the client', async ({ page }) => {
   const title = '1.1 Armatur A1, infälld LED: koden räknar 7, läsningen har 8 st'
+  // Översikt lists only what disagrees between documents, and code's count against the reading's is not that
+  await page.goto(`${P}/oversikt`)
+  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toBeVisible()
+  await expect(page.getByTestId('ov-gap-motstrid')).toHaveCount(0)
   await page.goto(`${P}/moment`)
   await page.getByTestId('post-1.1').click()
   await expect(page.getByTestId('kallpanel')).toContainText(title)

@@ -35,7 +35,7 @@ export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string,
 }
 
 export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBundle; docs: DocTotals[]; at: At | null; setAt: (a: At | null) => void; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void }) {
-  const { id, files, st, doc } = useProject()
+  const { id, files, st, doc, edits } = useProject()
   const unread = fileRows(unreadFiles(files)), pictures = fileRows((files ?? []).filter((f) => f.ocr_drawings)), groups = b.unrendered ?? []
   const empty = fileRows((files ?? []).filter(allEmpty))
   const nUnread = unread.length + groups.reduce((a, u) => a + u.files, 0)
@@ -100,7 +100,7 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
             <span className="num" style={quiet}>{plural(t.d.pages.length, 'sida', 'sidor')} · {plural(t.n, 'post', 'poster')}{t.n ? ` · ${fmtH(t.h)} h` : ''}</span>
           </button>
           {t.d.pages.map((pg, i) => (
-            <Page key={i} d={t.d} p={i + 1} pg={pg} open={open.get(`${t.d.id}:${i + 1}`) ?? []} onOpen={onOpen} onKrav={onKrav} onReport={() => setAt({ d: t.d.id, p: i + 1 })}
+            <Page key={i} d={t.d} p={i + 1} pg={pg} open={open.get(`${t.d.id}:${i + 1}`) ?? []} onOpen={onOpen} onKrav={onKrav} onReport={edits === 'all' ? () => setAt({ d: t.d.id, p: i + 1 }) : undefined}
               form={at?.d === t.d.id && at.p === i + 1 ? <MissingForm at={at} onSave={save} onCancel={() => setAt(null)} /> : null} />
           ))}
         </div>
@@ -109,7 +109,7 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
   )
 }
 
-function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport: () => void; form: React.ReactNode }) {
+function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport?: () => void; form: React.ReactNode }) {
   const { doc, m, target } = useProject()
   const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
   const on = target?.d === d.id && target.p === p
@@ -158,7 +158,7 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
         <span style={{ fontSize: 13, lineHeight: '20px' }}>
           <span className="num" style={{ display: 'block', ...(quotes ? {} : quiet) }}>{quotes ? plural(quotes, 'citat', 'citat') : 'Inga citat'}</span>
           {by.length > 0 && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', fontVariantNumeric: 'tabular-nums' }}>{by.map(([k, l]) => `${l} ${fmtNum(pg.by![k])}`).join(' · ')}</span>}
-          <button className="b hov-show" data-testid={`ul-report-${d.id}-${p}`} onClick={onReport} style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Något saknas</button>
+          {onReport && <button className="b hov-show" data-testid={`ul-report-${d.id}-${p}`} onClick={onReport} style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Något saknas</button>}
         </span>
       </div>
       {form}

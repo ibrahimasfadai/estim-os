@@ -162,8 +162,12 @@ ambiguous purchases and missing scope block approval and Excel. Different names 
 two purchases that claim the same material, work item, quantity, unit and source. Separate checked
 occurrences or distinct verified E-numbers can. **Historik** shows who changed or approved each version.
 
-On reconnect, focus, a conflict or a lost reply, the app reads the current version before offering approval
-or export. It keeps an unsaved quantity in the tab and asks before applying it to a newer version.
+A finished reading opens in the project tabs as a finished run does, at the same paths and with the tab session:
+`GET /api/projects/<tender>` gives its stored bundle with `X-Run-Id`, and `GET /b/<tender>/manifest.json`,
+`files.json` and `pages/<doc>-<page>.webp` its manifest, file check and cited pages. Any other file is 404. The list
+gives it as a finished project, with `managed`, `client`, `place` and `deadline` from the result. The app reads the
+calculation again on focus, when the browser is back online and after a refused or lost correction. It keeps no
+unsaved quantity.
 
 All routes below extend `/api/projects/<tender>/runs/<run_id>/review` and require the current tab session.
 The API checks tender assignment on each request. Responses use `no-store`.

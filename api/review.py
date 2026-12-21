@@ -193,6 +193,53 @@ def events(db: Connection, run: str) -> list:
     """, (run,))]
 
 
+A4 = 2 ** 0.5  # height over width of a page no citation gives the shape of
+
+
+def delivered(db: Connection, slug: str) -> tuple[str, dict, dict, list | None]:
+    """A private tender's finished reading while it is as published: its job, bundle, final sources and file check.
+    The bundle is the project's, so it carries the tender's id."""
+    row = db.execute("""
+        SELECT j.id::text, r.bundle, r.sources, j.files FROM jobs j
+        JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
+        WHERE j.tender = %s AND r.bundle ? 'qualityReview'
+        AND r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files)
+    """, (slug,)).fetchone()
+    if not row:
+        raise Refused(404, "no completed estimate")
+    run, bundle, sources, files = row
+    return run, {**bundle, "meta": {**bundle["meta"], "id": slug}}, sources, files
+
+
+def manifest(slug: str, bundle: dict, sources: dict) -> dict:
+    """Every page of each document, with the shape and machine reading of each page a final citation names. No other
+    page has an image: a private reading keeps only the cited pages."""
+    cited = {(r["d"], r["p"]): r for r in sources["refs"]}
+    docs = {}
+    for doc in bundle["docs"]:
+        pages = [cited.get((doc["id"], n)) for n in range(1, len(doc["pages"]) + 1)]
+        docs[doc["id"]] = {"pages": len(pages), "ar": [r["ar"] if r else A4 for r in pages], "lines": False,
+                           "ocr": [n for n, r in enumerate(pages, 1) if r and r["ocr"]]}
+    return {"id": slug, "docs": docs}
+
+
+def cited(db: Connection, slug: str, name: str) -> bytes:
+    """The image of a page a final citation of the finished reading names, while reading and page are as published."""
+    stem, _, kind = name.rpartition(".")
+    doc, _, number = stem.rpartition("-")
+    if kind != "webp" or not doc.isalnum() or not number.isdecimal():
+        raise Refused(404, "no such file")
+    row = db.execute("""
+        SELECT p.image FROM jobs j JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
+        JOIN reading_pages p ON (p.firm, p.job, p.attempt, p.path) = (r.firm, r.job, r.attempt, %s)
+        WHERE j.tender = %s AND r.bundle ? 'qualityReview' AND r.sources->'pages'->>p.path = encode(p.digest, 'hex')
+        AND r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files)
+    """, (name, slug)).fetchone()
+    if not row:
+        raise Refused(404, "no such file")
+    return row[0]
+
+
 def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, files, fingerprint: bytes,
            history: list) -> dict:
     edits = []

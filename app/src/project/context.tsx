@@ -8,15 +8,18 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useSearchParams } from 'react-router'
 import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
+import type { Review } from '../types/review'
 import { API, api, asset, loadBundle, loadManifest } from '../projects'
 import { useNamedBundle } from '../app/data'
 import type { FileCheck } from '../app/reading'
-import { computeCalc } from '../lib/calc'
+import { useReadings } from '../app/readings'
+import { computeCalc, reviewCalc } from '../lib/calc'
 import { nameDocs } from '../lib/docnames'
 import { distinct } from '../lib/refs'
-import { showPanel, useProj, useStore, type ProjState } from '../state/store'
+import { setOverride, showPanel, useProj, useStore, type ProjState } from '../state/store'
 import { serverState } from '../state/sync'
 import { loadLines } from '../viewers/data'
+import { useReview } from './review'
 
 export interface ProjectCtx {
   id: ProjectId
@@ -37,6 +40,16 @@ export interface ProjectCtx {
   /** The ref currently shown in the Källpanel (first ref of the selection unless one was chosen). */
   target: Ref | null
   openRef: (ref: Ref) => void
+  /** A private reading's figures and decisions (project/review.ts), null on a run this browser keeps. */
+  review: Review | null
+  /** What the estimator can change: all of a run this browser keeps; a post's quantity of a private reading, and
+   * nothing for a viewer. */
+  edits: 'all' | 'quantity' | 'none'
+  /** Saves a post's quantity: an override on a run this browser keeps, a correction on a private reading. */
+  correct: (nr: string, quantity: number | null) => void
+  reload: () => Promise<void>
+  /** Settles once no quantity is being saved. */
+  saved: () => Promise<void>
 }
 const Ctx = createContext<ProjectCtx | null>(null)
 export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
@@ -66,6 +79,22 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
   }
 }
 
+const citation = (r: Ref) => JSON.stringify([r.d, r.p, r.line, r.endLine, r.q])
+
+/** A private reading's result as the screens read it: its purchases and checklist as the server calculated them, and
+ * every citation with the boxes of its quote, found as the reader found them (pipeline/preview.py, final_sources). */
+function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
+  const boxes = new Map(review.sources.map((r) => [citation(r), r.boxes]))
+  const box = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(box)
+    if (!node || typeof node !== 'object') return node
+    const o = node as Record<string, unknown>
+    if ('d' in o && 'p' in o && 'q' in o) { const r = boxes.get(citation(o as unknown as Ref)); return r ? { ...o, r } : o }
+    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k === 'cells' ? v : box(v)]))
+  }
+  return box({ ...b, products: review.products, checklist: review.checklist }) as ProjectBundle
+}
+
 /** The tender's page text, every line of every document, or null when a document's lines could not be read. */
 async function tenderText(id: ProjectId, b: ProjectBundle, m: Manifest): Promise<string | null> {
   const files = await Promise.all(b.docs.map((d) => (!m.docs[d.id] ? null : m.docs[d.id].lines ? loadLines(id, d.id) : [])))
@@ -74,8 +103,12 @@ async function tenderText(id: ProjectId, b: ProjectBundle, m: Manifest): Promise
 
 export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
   const [result, setB] = useState<ProjectBundle | null>(null)
-  const b = useNamedBundle(result)
+  const named = useNamedBundle(result)
+  const run = useReadings((s) => s.delivered[id]?.run_id)
+  const { review, failed, reload, correct, saved } = useReview(id, run)
+  const b = useMemo(() => (named && review ? reviewed(named, review) : named), [named, review])
   const [unavailable, setUnavailable] = useState<ProjectId>()
+  const [attempt, setAttempt] = useState(0)
   const [m, setM] = useState<Manifest | null>(null)
   const [files, setFiles] = useState<FileCheck[] | null>(null)
   const [sym, setSym] = useState<Record<string, SymFile>>({})
@@ -86,6 +119,13 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
   useEffect(() => {
     let live = true
     setB(null); setM(null); setFiles(null); setSym({}); setUnavailable(undefined)
+    if (run) {
+      // A private reading's result is kept as it was delivered: its figures are the server's (project/review.ts).
+      Promise.all([loadBundle(id), loadManifest(id), api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null))])
+        .then(([bb, mm, ff]) => { if (live) { setB(bb); setM(mm); setFiles(ff) } })
+        .catch(() => { if (live) setUnavailable(id) })
+      return () => { live = false }
+    }
     const check = API ? api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null)).catch(() => null) : null
     // with the backend, the estimator's state is the server's (this browser's copy only while it is out of reach)
     Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), API ? serverState(id) : null, check]).then(async ([bb, mm, server, ff]) => {
@@ -101,7 +141,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
       if (live) setSym(Object.fromEntries(entries.filter(Boolean) as (readonly [string, SymFile])[]))
     }).catch(() => { if (live) setUnavailable(id) })
     return () => { live = false }
-  }, [id])
+  }, [id, run, attempt])
 
   const symCounts = useMemo(() => {
     const out: Record<string, Record<string, number>> = {}
@@ -115,8 +155,8 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
 
   const sel = params.get('sel')
   const value = useMemo<ProjectCtx | null>(() => {
-    if (!b || !m) return null
-    const calc = computeCalc(b, st, symCounts)
+    if (!b || !m || (run && !review)) return null
+    const calc = review ? reviewCalc(b, review) : computeCalc(b, st, symCounts)
     const first = refsOf(b, sel)[0] ?? null
     const pick = (s: string | null, ref?: Ref) => {
       setChosen(ref ?? null)
@@ -130,9 +170,19 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
       fold: (s) => pick(s),
       target: chosen ?? first,
       openRef: (ref) => { setChosen(ref); showPanel() },
+      review,
+      edits: !review ? 'all' : review.role === 'viewer' ? 'none' : 'quantity',
+      correct: review ? correct : (nr, q) => setOverride(id, nr, { q: q ?? undefined }),
+      reload, saved,
     }
-  }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams])
+  }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams, run, review, correct, reload, saved])
 
+  if (run && (unavailable === id || failed)) return (
+    <p style={{ margin: 0, padding: '40px 28px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>
+      Kalkylen kunde inte hämtas. <button className="b" onClick={() => { setAttempt((n) => n + 1); void reload() }}
+        style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Försök igen</button>
+    </p>
+  )
   if (unavailable === id) return (
     <section className="card" role="alert" style={{ margin: 24, padding: 24, maxWidth: 700 }}>
       <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500 }}>Det gick inte att öppna resultatet</h2>

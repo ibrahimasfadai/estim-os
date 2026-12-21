@@ -36,6 +36,7 @@ export default function Header() {
   const b = useBundle(pid)
   const name = useReadings((s) => pid ? s.names[pid] : undefined)
   const canEdit = useCanEdit(pid)
+  const delivered = useReadings((s) => !!pid && !!s.delivered[pid])
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -66,13 +67,13 @@ export default function Header() {
           </>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && <SaveStatus />}
+          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && !delivered && <SaveStatus />}
           {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
-          {pid && canEdit && w.kind === 'project' && (
+          {pid && canEdit && !delivered && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
               {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
             </button>
@@ -91,7 +92,7 @@ export default function Header() {
       </div>
       {pid && collapsed && w.kind === 'project' && (
         <div role="tablist" className="tabs" style={{ display: 'flex', gap: 2, marginTop: 20, overflowX: 'auto', paddingBottom: 2 }}>
-          {projectTabs(b).map((t) => {
+          {projectTabs(b, delivered).map((t) => {
             const on = w.tab === t.key
             return (
               <button key={t.key} role="tab" aria-selected={on} data-testid={`ptab-${t.key}`} className={on ? 'b' : 'b hovp'} onClick={() => nav(`/p/${pid}/${t.key}`)}

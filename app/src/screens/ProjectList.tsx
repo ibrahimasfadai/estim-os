@@ -38,6 +38,7 @@ export default function ProjectList() {
   const bids = useReadings((s) => s.bids)
   const tab = useShellUi((s) => s.listTab)
   const setTab = useShellUi((s) => s.setListTab)
+  const delivered = useReadings((s) => s.delivered)
   const removeProject = useStore((s) => s.removeProject)
   const bundles = useBundles(added)
   const [ask, setAsk] = useState<{ id: string; name: string } | null>(null)
@@ -139,7 +140,7 @@ export default function ProjectList() {
           const next = b && nextStep(b)
           const bid = bids[id], s = bidStatus(bid, true)
           if (!shown(s)) return null
-          return row({ id }, name, b?.meta,
+          return row({ id }, name, delivered[id] ?? b?.meta,
             priv ? word(s) : b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
             bid && !live(s) ? step(bidStep(bid)) : next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>,
             b ? trash(id, name || id, !!removable[id]) : <span />, bid)

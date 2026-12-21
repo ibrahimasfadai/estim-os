@@ -90,7 +90,7 @@ export function HoursCard() {
 
 /** First card on Översikt: time on site with the crew stepper, and what is missing in the documents. */
 export function TimeCard() {
-  const { b, calc, id } = useProject()
+  const { b, calc, id, edits } = useProject()
   const setting = b.settings.flatMap((g) => g.items).find((x) => x.id === 'mont')
   const min = setting?.min ?? 1, max = setting?.max ?? 40
   const mont = calc.mont
@@ -110,9 +110,9 @@ export function TimeCard() {
             <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>{span.unit}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
-            <button className="b hovp" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={ib}>−</button>
+            {edits === 'all' && <button className="b hovp" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={ib}>−</button>}
             <span className="num" data-testid="ov-mont" style={{ fontSize: 13.5 }}>{plural(mont, 'montör', 'montörer')} · {fmtH(calc.total)} h</span>
-            <button className="b hovp" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={ib}>+</button>
+            {edits === 'all' && <button className="b hovp" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={ib}>+</button>}
           </div>
           {leftOut && <div data-testid="ov-mont-note" className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 8 }}>{leftOut}</div>}
         </div>

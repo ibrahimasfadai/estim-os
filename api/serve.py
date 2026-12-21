@@ -215,7 +215,8 @@ class Handler(BaseHTTPRequestHandler):
             if slug := params.get("slug"):
                 self.submission = self.store.require(slug, self.command)
                 if self.submission and not tab and handle in (
-                        Handler.status, Handler.preview_page, Handler.review, Handler.source):
+                        Handler.status, Handler.preview_page, Handler.review, Handler.source, Handler.bundle,
+                        Handler.asset):
                     raise NoAccess
             handle(self, **params)
             # Do not publish a result if access ended during a file read, or before a write commits.
@@ -414,6 +415,9 @@ class Handler(BaseHTTPRequestHandler):
                   "application/x-ndjson; charset=utf-8")
 
     def bundle(self, slug: str):
+        if isinstance(self.store, Tenders) and self.submission:
+            run, bundle, _, _ = review.delivered(self.store.db, slug)
+            return self.send(200, json.dumps(bundle, ensure_ascii=False).encode(), headers=[("X-Run-Id", run)])
         if run := self.pinned(slug):
             if isinstance(self.store, Tenders) and self.store.imported:
                 bundle = self.store.asset(slug, run, "bundle.json")
@@ -563,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, b"")
 
     def asset(self, slug: str, path: list[str]):
+        if isinstance(self.store, Tenders) and self.submission:
+            return self.delivered(slug, path)
         if run := self.pinned(slug):
             if isinstance(self.store, Tenders) and self.store.imported:
                 if any(p in ("", ".", "..") or "/" in p or "\\" in p or "\x00" in p for p in path):
@@ -570,6 +576,16 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.store.asset(slug, run, "b/" + "/".join(path))
                 return self.send(200, data, mimetypes.guess_type(path[-1])[0] or "application/octet-stream")
             self.file((self.store.runs / slug / run / "b").resolve(), path, None, kept=False)
+
+    def delivered(self, slug: str, path: list[str]):
+        """A finished private reading's manifest, file check and cited pages, at the paths of a finished run's."""
+        db = self.private().db
+        if path == ["manifest.json"] or path == ["files.json"]:
+            _, bundle, sources, files = review.delivered(db, slug)
+            return self.reply(200, review.manifest(slug, bundle, sources) if path[0] == "manifest.json" else files)
+        if len(path) == 2 and path[0] == "pages":
+            return self.send(200, review.cited(db, slug, path[1]), "image/webp")
+        raise reading.Refused(404, "no such file")
 
     def app(self, path: list[str]):
         """A file of the built app, or its index.html for any other path, which the app's router reads."""

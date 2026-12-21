@@ -37,7 +37,7 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 }
 
 export default function Moment() {
-  const { id, b, calc, st, sel, fold } = useProject()
+  const { id, b, calc, st, sel, fold, edits } = useProject()
   const [q, setQ] = useState('')
   const [params, setParams] = useSearchParams()
   const onlyAssumed = params.get(ONLY_ASSUMED[0]) === ONLY_ASSUMED[1]
@@ -169,7 +169,7 @@ export default function Moment() {
               {isOpen && (
                 <>
                   {s.rows.map((p) => <PostRow key={p.nr} p={p} open={selNr === p.nr} />)}
-                  {!filtering && (
+                  {!filtering && edits === 'all' && (
                     <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '12px 16px', borderBottom: '1px solid var(--head)', background: 'var(--sechead)' }}>
                       <button className="b" data-testid={`review-${s.k}`} aria-pressed={!!revd} onClick={() => toggleReviewed(id, s.k)}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minHeight: 40, padding: '0 18px 0 12px', borderRadius: 999, background: '#fff', boxShadow: 'inset 0 0 0 1px var(--ring)' }}>

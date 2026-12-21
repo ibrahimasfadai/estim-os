@@ -203,16 +203,25 @@ class Tenders:
         return row[1]
 
     def listed(self, projects: Path) -> list[dict]:
-        out = [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": run,
-                "addedAt": at.isoformat(), "reading": {"job": state, "reason": reason, "running": running, "end": None},
-                "bid": bid}
-               for slug, firm, name, role, run, at, state, reason, running, bid in self.db.execute("""
+        out = []
+        managed = self.db.execute("""
             SELECT t.id::text, t.firm::text, coalesce(nullif(btrim(r.bundle->'meta'->>'name'), ''), t.name),
-                   a.role, j.id::text, j.submitted, j.state, j.reason, j.running, b.bid
+                   a.role, j.id::text, j.submitted, j.state, j.reason, j.running,
+                   j.state = 'completed' AND coalesce(r.bundle ? 'qualityReview', false),
+                   r.bundle->'meta'->>'client', r.bundle->'meta'->>'place', r.bundle->'meta'->>'deadline', b.bid
             FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
             JOIN job_status j ON j.tender = t.id
             LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id """ + BID + """ WHERE t.managed
-        """)]
+        """)
+        for slug, firm, name, role, run, at, state, reason, running, done, client, place, deadline, bid in managed:
+            row = {"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": run,
+                   "addedAt": at.isoformat(), "bid": bid}
+            if done:
+                # A finished reading opens as a finished run does, from its stored result (review.delivered).
+                out.append({**row, "managed": True, "client": client or "", "place": place or "",
+                            "deadline": deadline or ""})
+            else:
+                out.append({**row, "reading": {"job": state, "reason": reason, "running": running, "end": None}})
         out += [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": None,
                  "addedAt": at.isoformat(), "upload": "open"}
                 for slug, firm, name, role, at in self.db.execute("""

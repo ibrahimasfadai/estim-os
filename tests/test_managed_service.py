@@ -587,6 +587,28 @@ def workbook(reply, quantity):
     assert approval[2] == "Godkänd" and rows[-1][6] == f"Version {approval[6]}"
 
 
+def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review, owner, site, google):
+    user, url = review
+    slug = url.split("/")[3]
+    row = next(p for p in status(user, "/api/projects") if p["id"] == slug)
+    assert row["managed"] and "reading" not in row and {"client", "place", "deadline"} <= row.keys()
+    cited = status(user, url)["sources"][0]
+    paths = [f"/api/projects/{slug}", f"/b/{slug}/manifest.json", f"/b/{slug}/files.json",
+             f"/b/{slug}/pages/{cited['d']}-{cited['p']}.webp"]
+    code, headers, body = user("GET", paths[0])
+    assert code == 200 and json.loads(body)["meta"]["id"] == slug and headers["X-Run-Id"] == row["run_id"]
+    assert status(user, paths[1])["docs"][cited["d"]]["pages"] >= cited["p"] and status(user, paths[2])
+    code, headers, body = user("GET", paths[3])
+    assert code == 200 and headers["Content-Type"] == "image/webp" and body[:4] == b"RIFF"
+    # A file a finished run has and a private reading does not keep is missing, never refused: the app leaves on 403.
+    for path in (f"lines/{cited['d']}.json", f"pages/{cited['d']}-999.webp", "pages/x.webp", "guides.json"):
+        assert user("GET", f"/b/{slug}/{path}")[0] == 404
+    colleague = member(owner, google, site[0], row["firm"], "colleague")[1]
+    outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
+    for other in (colleague, outsider, Client(site[0], user.cookie)):
+        assert [other("GET", path)[0] for path in paths] == [403] * len(paths)
+
+
 def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_path):
     user, url = review
     initial = status(user, url)

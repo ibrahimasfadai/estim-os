@@ -45,13 +45,15 @@ resource "google_compute_instance" "reader" {
       project     = local.project
       number      = data.google_project.current.number
       environment = var.environment
-      registry    = local.registry
-      consumer    = local.images.consumer
-      proxy       = local.images.proxy
-      connection  = google_sql_database_instance.postgres.connection_name
-      secrets     = local.settings.reader
-      versions    = var.release.versions
-      unit        = file("${path.module}/../estim-consumer.service")
+      # The reader and its gateway must name the same running total, or every reading stops.
+      managed_limit = local.services.gateway.env.MANAGED_LIMIT_USD
+      registry      = local.registry
+      consumer      = local.images.consumer
+      proxy         = local.images.proxy
+      connection    = google_sql_database_instance.postgres.connection_name
+      secrets       = local.settings.reader
+      versions      = var.release.versions
+      unit          = file("${path.module}/../estim-consumer.service")
     })
   }
   lifecycle {

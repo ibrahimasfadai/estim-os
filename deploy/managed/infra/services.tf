@@ -66,10 +66,10 @@ locals {
         FIRESTORE_DATABASE = google_firestore_database.limits.name
         VERTEX_LOCATION    = "eu"
         GITHUB_REPO        = "ibrahimasfadai/estim-os"
-        DAY_LIMIT_USD      = "0"
-        MONTH_LIMIT_USD    = "0"
-        DAY_STEP_USD       = "0"
-        MANAGED_LIMIT_USD  = "0"
+        DAY_LIMIT_USD      = "45"
+        MONTH_LIMIT_USD    = "900"
+        DAY_STEP_USD       = "20"
+        MANAGED_LIMIT_USD  = "900"
       }
     }
   }

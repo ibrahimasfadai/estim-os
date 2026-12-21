@@ -97,9 +97,12 @@ run "no_early_release" {
       length(google_project_iam_member.sql) == 0 &&
       length(google_secret_manager_secret_iam_member.runtime) == 0 &&
       length(google_storage_bucket_iam_member.originals) == 0 &&
-      length(google_storage_bucket_iam_member.staging) == 0
+      length(google_storage_bucket_iam_member.staging) == 0 &&
+      length(google_storage_bucket_iam_member.vertex) == 0 &&
+      length(google_project_iam_member.model) == 0 &&
+      !contains(keys(google_project_service.api), "aiplatform")
     )
-    error_message = "The initial plan must leave the runtimes and their access disabled."
+    error_message = "The initial plan must leave the runtimes, their access and the model disabled."
   }
 }
 
@@ -253,17 +256,22 @@ run "development" {
         ESTIM_PROVIDER       = "vertex-eu"
         VERTEX_LOCATION      = "eu"
         GITHUB_REPO          = "ibrahimasfadai/estim-os"
-        DAY_LIMIT_USD        = "0"
-        MONTH_LIMIT_USD      = "0"
-        DAY_STEP_USD         = "0"
-        MANAGED_LIMIT_USD    = "0"
+        DAY_LIMIT_USD        = "45"
+        MONTH_LIMIT_USD      = "900"
+        DAY_STEP_USD         = "20"
+        MANAGED_LIMIT_USD    = "900"
       } &&
-      !contains(keys(google_project_service.api), "aiplatform") &&
+      contains(keys(google_project_service.api), "aiplatform") &&
+      google_project_iam_member.model[0].role == "roles/aiplatform.user" &&
+      google_project_iam_member.model[0].member == "serviceAccount:gateway@example.invalid" &&
+      google_storage_bucket_iam_member.vertex[0].bucket == "example-develop-staging" &&
+      google_storage_bucket_iam_member.vertex[0].role == "roles/storage.objectViewer" &&
+      google_storage_bucket_iam_member.vertex[0].member == "serviceAccount:service-123456789012@gcp-sa-aiplatform.iam.gserviceaccount.com" &&
       google_project_iam_member.limits[0].member == "serviceAccount:gateway@example.invalid" &&
       google_storage_bucket_iam_member.staging[0].member == "serviceAccount:gateway@example.invalid" &&
       google_storage_bucket_iam_member.staging[0].bucket == "example-develop-staging"
     )
-    error_message = "Only the isolated gateway may stage media and use counters. All budgets stay closed."
+    error_message = "Only the isolated gateway may call the model, stage media and use counters, within the pilot's limits."
   }
   assert {
     condition = (
@@ -275,7 +283,7 @@ run "development" {
       # The launcher also quotes the expected values in grep commands.
       alltrue([for setting in [
         "PROJECT_NUMBER=123456789012", "ENVIRONMENT=development", "GOOGLE_CLOUD_PROJECT=example-develop",
-        "ESTIM_SERVICES=cloud-run", "ESTIM_ON_DEMAND=1", "MANAGED_LIMIT_USD=0"
+        "ESTIM_SERVICES=cloud-run", "ESTIM_ON_DEMAND=1", "MANAGED_LIMIT_USD=900"
       ] : contains(split("\n", google_compute_instance.reader[0].metadata["startup-script"]), setting)]) &&
       alltrue([for part in [
         "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
@@ -350,10 +358,9 @@ run "development_browser_entry" {
     condition = (
       alltrue([for bucket in google_storage_bucket.files :
         bucket.public_access_prevention == "enforced" && bucket.uniform_bucket_level_access
-      ]) &&
-      !contains(keys(google_project_service.api), "aiplatform")
+      ])
     )
-    error_message = "Browser access must leave all buckets private and model access closed."
+    error_message = "Browser access must leave all buckets private."
   }
 }
 
@@ -532,6 +539,7 @@ run "production" {
       length(google_cloud_scheduler_job.wake) == 0 && length(google_service_account.scheduler) == 0 &&
       !contains(keys(google_project_service.api), "cloudscheduler") &&
       !contains(keys(google_project_service.api), "monitoring") &&
+      !contains(keys(google_project_service.api), "aiplatform") &&
       length(google_monitoring_alert_policy.reader_uptime) == 0 &&
       length(google_monitoring_alert_policy.wake_failure) == 0 &&
       length(google_monitoring_alert_policy.service_health) == 0 &&

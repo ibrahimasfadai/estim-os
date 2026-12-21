@@ -60,7 +60,7 @@ resource "google_project_service" "api" {
   for_each = toset(concat([
     "artifactregistry", "compute", "dns", "firestore", "iam", "identitytoolkit", "run",
     "secretmanager", "servicenetworking", "sqladmin", "storage"
-  ], local.enabled ? ["cloudscheduler", "monitoring"] : []))
+  ], local.enabled ? ["aiplatform", "cloudscheduler", "monitoring"] : []))
   project            = local.project
   service            = "${each.key}.googleapis.com"
   disable_on_destroy = false
@@ -145,6 +145,13 @@ resource "google_project_iam_member" "app" {
   project = local.project
   role    = "roles/firebaseauth.viewer"
   member  = google_service_account.runtime["app"].member
+}
+
+resource "google_project_iam_member" "model" {
+  count   = local.enabled ? 1 : 0
+  project = local.project
+  role    = "roles/aiplatform.user"
+  member  = google_service_account.runtime["gateway"].member
 }
 
 resource "google_project_iam_member" "sql" {

@@ -17,7 +17,7 @@ def render():
     reads = "".join(body.replace("${name}", name).replace("${id}", key).replace("${versions[id]}", "2")
                     for name, key in SECRETS.items())
     script = (before + reads + after).replace("${unit}", (MANAGED / "estim-consumer.service").read_text())
-    for name in ("project", "number", "environment", "registry", "consumer", "proxy", "connection"):
+    for name in ("project", "number", "environment", "managed_limit", "registry", "consumer", "proxy", "connection"):
         script = script.replace("${" + name + "}", "demo-" + name)
     return script.replace("/run/", "./run/")
 

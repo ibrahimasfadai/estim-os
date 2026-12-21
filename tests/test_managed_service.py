@@ -28,7 +28,7 @@ from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from api import reading
-from api.review import replay
+from api.review import excel, replay
 from pipeline import fast_extract
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -605,6 +605,22 @@ def test_only_a_quantity_the_reading_did_not_give_blocks():
     assert first["products"][0]["q"] is None and first["hours"] == 6
     filled = at([{"nr": "1.2", "quantity": 5, "revision": first["revision"]}])
     assert not filled["blocked"] and filled["posts"][1]["missing"] and filled["hours"] == 16
+
+
+def test_a_proposal_blocks_nothing_and_the_file_names_it_as_moment_does():
+    """A proposal's hours stay out of the total, as on Moment, until a quantity is saved for it."""
+    ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
+    post = {"nr": "1.1", "sec": "1", "name": "Uttag", "unit": "st", "q": 4, "t": 2, "lvl": "SP", "refs": [ref]}
+    bundle = {"posts": [post], "checklist": [], "flags": [], "krav": [], "products": []}
+
+    def at(history):
+        result = replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", history)
+        return result, list(openpyxl.load_workbook(io.BytesIO(excel(result, [])), data_only=True)["Kalkyl"].values)
+
+    proposed, rows = at([])
+    assert not proposed["blocked"] and proposed["hours"] == 0 and rows[1][5:] == (0, "D1 s. 1", "Förslag")
+    saved, rows = at([{"nr": "1.1", "quantity": 5, "revision": proposed["revision"]}])
+    assert saved["hours"] == 10 and rows[1][5:] == (10, "D1 s. 1", "Satt av dig")
 
 
 def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review, owner, site, google):

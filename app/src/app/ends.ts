@@ -8,7 +8,7 @@ import { create } from 'zustand'
 import type { Unfinished } from '../projects'
 import { useStore } from '../state/store'
 import { where } from './nav'
-import { PHASE, phaseOf, runState, type Phase } from './reading'
+import { PHASE, pending, phaseOf, runState, type Phase } from './reading'
 import { pollReading, refreshProjects, useReadings } from './readings'
 
 /** The wait screen asks each second; this asks for the readings no screen shows, lightly. */
@@ -33,10 +33,10 @@ export function settle(watched: Watched[], list: Unfinished[], added: string[], 
     const entry = list.find((r) => r.id === w.id)
     const phase = entry ? phaseOf(entry.reading) : added.includes(w.id) ? 'done' : null
     const gone = phase === 'gone' ? w.gone ?? now : undefined
-    if (entry && (phase === 'reading' || (gone !== undefined && now - gone < GONE))) next.push({ ...w, run: entry.run_id, gone })
+    if (entry && (pending(phase) || (gone !== undefined && now - gone < GONE))) next.push({ ...w, run: entry.run_id, gone })
     else if (phase) ended.push({ id: w.id, name: w.name, phase })
   }
-  for (const r of list) if (phaseOf(r.reading) === 'reading' && !next.some((w) => w.id === r.id)) next.push({ id: r.id, name: r.name, run: r.run_id })
+  for (const r of list) if (pending(phaseOf(r.reading)) && !next.some((w) => w.id === r.id)) next.push({ id: r.id, name: r.name, run: r.run_id })
   return { watched: next, ended }
 }
 
@@ -134,7 +134,11 @@ export function useEnds() {
   const w = where(loc.pathname)
   const running: Told[] = [
     ...Object.entries(sending).filter(([, s]) => s.failed === null).map(([id, s]) => ({ id, name: s.name, phase: 'uploading' as const })),
-    ...list.filter((r) => !sending[r.id] && phaseOf(r.reading) === 'reading').map((r) => ({ id: r.id, name: r.name, phase: 'reading' as const })),
+    ...list.flatMap(({ id, name, reading }) => {
+      const phase = phaseOf(reading)
+      const openJob = reading.job && w.kind === 'project' && w.id === id
+      return !sending[id] && (openJob || pending(phase)) ? [{ id, name, phase }] : []
+    }),
   ]
   const title = tabTitle(ended, running, w.kind === 'project' ? w.id : null)
   useEffect(() => { document.title = title }, [title])

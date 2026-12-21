@@ -1,8 +1,9 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
 // Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
 import { create } from 'zustand'
-import { API, isUnfinished, listProjects, privateSession, runStatus, uploadTender, type Unfinished } from '../projects'
+import { API, isUnfinished, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished } from '../projects'
 import { useMe } from './me'
+import { checkedPreview, type Preview } from './preview'
 import { useStore } from '../state/store'
 import { phaseOf, runState, uploadPhase, type Phase, type RunStatus } from './reading'
 import { slugFor, type Drop } from './upload'
@@ -97,6 +98,25 @@ export async function pollReading(slug: string, run: string, live: () => boolean
   const updated = { ...old, order, status, files: status.files, reading: runState(status) }
   useReadings.setState({ list: list.map((r) => (r === old ? updated : r)) })
   return { ...status, preview }
+}
+
+export async function pollJob(id: string, run: string, prior: Preview | undefined, inspect: boolean, live: () => boolean) {
+  const order = ++request
+  const s = await jobStatus(id, run, prior?.version, inspect)
+  const { list } = useReadings.getState()
+  const old = list.find(r => r.id === id && r.run_id === run)
+  if (!live() || !old?.reading.job || order < (old.order ?? 0)) return
+  if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
+  const preview = checkedPreview(id, run, s, prior)
+  if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
+      s.tallies !== (preview?.tallies?.length ?? 0) ||
+      (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
+  const reading = { job: s.state, running: s.running, reason: s.reason, end: null }
+  if (phaseOf(reading) !== phaseOf(old.reading)) {
+    const updated = { ...old, order, reading }
+    useReadings.setState({ list: list.map(r => r === old ? updated : r) })
+  }
+  return { ...s, preview }
 }
 
 const taken = () => {

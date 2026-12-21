@@ -60,7 +60,7 @@ try {
       const page = await session(account, viewport)
       await page.goto('/nytt')
       await page.getByTestId('drop-files').setInputFiles(files)
-      await page.getByRole('link', { name: 'Följ läsningen' }).click()
+      await page.getByRole('button', { name: 'Skicka för läsning' }).click()
       await expect(page.getByText('Filkontrollen står i kö')).toBeVisible()
       const path = new URL(page.url()).pathname
       const slug = path.split('/')[2]

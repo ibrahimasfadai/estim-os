@@ -4,7 +4,6 @@ import { useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import type { ProjectId } from '../types/bundle'
 import { ProjectProvider } from './context'
-import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
 import { doneRun, openedKey, useReadingOf, useReadings } from '../app/readings'
@@ -21,7 +20,6 @@ import Anbud from './tabs/Anbud'
 import Komplettera from './tabs/Komplettera'
 import Fragor from './tabs/Fragor'
 import Kallpanel from './Kallpanel/Kallpanel'
-import { SHOW } from '../lib/truth'
 import { PANEL_TABS, tabOpen } from '../app/nav'
 
 export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, fragor: Fragor, installningar: Installningar, komplettera: Komplettera } as const
@@ -67,8 +65,6 @@ function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefin
 }
 
 function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
-  const searchOpen = useShellUi((s) => s.searchOpen)
-  const setSearch = useShellUi((s) => s.setSearch)
   const exportOpen = useShellUi((s) => s.exportOpen)
   const setExport = useShellUi((s) => s.setExport)
   const delivered = useReadings((s) => !!doneRun(s, id))
@@ -80,7 +76,6 @@ function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
         <div key={tab} style={{ flex: '999 1 760px', minWidth: 0, animation: 'fadeIn .18s ease both' }}><T /></div>
         <Kallpanel />
       </div>
-      {SHOW.search && <SearchModal open={searchOpen} onClose={() => setSearch(false)} />}
       <ExportDialog open={exportOpen} onClose={() => setExport(false)} />
     </ProjectProvider>
   )

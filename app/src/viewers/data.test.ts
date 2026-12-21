@@ -19,3 +19,14 @@ test('a file the server does not have is the value given for it, and a failed fe
   status['/b/x/none.json'] = 404
   expect(await getJson('/b/x/none.json')).toBeNull()
 })
+
+test('a failed fetch is asked for again on the next call, and a file once read is not', async () => {
+  let calls = 0
+  let up = false
+  globalThis.fetch = (async () => { calls++; return up ? new Response('[1]') : new Response('nej', { status: 500 }) }) as typeof fetch
+  expect(await getJson('/b/y/lines.json')).toBeNull()
+  up = true
+  expect(await getJson('/b/y/lines.json')).toEqual([1])
+  expect(await getJson('/b/y/lines.json')).toEqual([1])
+  expect(calls).toBe(2)
+})

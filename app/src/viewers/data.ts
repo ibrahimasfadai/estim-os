@@ -7,11 +7,12 @@ import { API, api, asset, sessionMap } from '../projects'
 const cache = sessionMap<string, Promise<unknown>>()
 const done = sessionMap<string, unknown>()
 
-/** The file at url, missing when the server has no such file (404), or null when the fetch fails. */
+/** The file at url, missing when the server has no such file (404), or null when the fetch fails, which the next call
+ * asks for again. */
 export function getJson<T>(url: string, missing: T | null = null): Promise<T | null> {
   if (!cache.has(url)) {
-    const pending = api(url).then((r) => (r.ok ? r.json() : r.status === 404 ? missing : null)).catch(() => null)
-      .then((v) => { if (cache.get(url) === pending) done.set(url, v); return v })
+    const pending: Promise<T | null> = api(url).then((r) => (r.ok ? r.json() : r.status === 404 ? missing : Promise.reject(new Error(`${r.status}`))))
+      .then((v) => { if (cache.get(url) === pending) done.set(url, v); return v }, () => { if (cache.get(url) === pending) cache.delete(url); return null })
     cache.set(url, pending)
   }
   return cache.get(url) as Promise<T | null>

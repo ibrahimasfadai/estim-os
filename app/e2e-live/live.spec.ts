@@ -51,10 +51,7 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
   await expect(menu.getByRole('img', { name: 'Estim' })).toBeVisible()
   for (const t of ['Koncernöversikt', 'Inställningar']) await expect(menu.getByText(t, { exact: true }), t).toHaveCount(0)
   for (const t of ['Nytt projekt', 'Leveranskrav', 'Inköpslista', 'Anbud']) await expect(menu.getByText(t, { exact: true }), t).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Sök', exact: true })).toHaveCount(0)
   await expect(page.getByText('Justera')).toHaveCount(0)
-  await page.keyboard.press('Control+k')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // no way into Inställningar from a post
   await page.goto(`${P}/moment?sel=p:1.1`)

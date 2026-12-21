@@ -30,7 +30,6 @@ export const tabShown = (tab: string, live = LIVE) => !live || !NO_LIVE_TAB.incl
 
 export function shown(live: boolean) {
   return {
-    search: !live,
     saveStatus: live,
     /** The head of the designed offer on Anbud: today's date and the project facts. A tender's form prints neither. */
     formHead: !live,

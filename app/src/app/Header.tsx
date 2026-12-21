@@ -1,4 +1,5 @@
-// Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
+// Owner: U1. Page header: H1, status pill, Sök on every screen, Integration, Källpanel toggle; tab bar when the sidebar is
+// collapsed.
 import { useLocation, useNavigate } from 'react-router'
 import { PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
@@ -70,11 +71,9 @@ export default function Header() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
           {SHOW.saveStatus && pid && canEdit && !delivered && <SaveStatus />}
-          {pid && SHOW.search && (
-            <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
-              <Search size={15} strokeWidth={SW} />Sök
-            </button>
-          )}
+          <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} aria-haspopup="dialog">
+            <Search size={15} strokeWidth={SW} />Sök
+          </button>
           {pid && canEdit && !summary && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
               <Plug size={15} strokeWidth={SW} />Integration

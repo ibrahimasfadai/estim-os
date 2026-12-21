@@ -250,22 +250,13 @@ def submitted(owner, site, google, bucket, request):
 
 
 def snapshot(user, url, pages=2):
-    s = status(user, url + "?preview=latest")
-    preview = s["preview"]
-    assert s["processed"] == preview["processed"] == s["total"] == preview["total"] == pages
-    assert s["requirements"] == len(preview["rows"]) == 2
-    assert s["tallies"] == len(preview["tallies"]) == 1
-    assert s["verified_files"] == s["total_files"] == len(s["files"]) == 2
+    s = status(user, url)
+    assert s["processed"] == s["total"] == sum(s["read"].values()) == pages
+    assert s["read"] == {f["name"]: f["pages"] for f in s["files"]}
+    assert s["total_files"] == len(s["files"]) == 2
     assert s["verified_bytes"] == s["total_bytes"] == sum(f["bytes"] for f in s["files"])
-    assert "hours" not in s and "bundle" not in s and "report" not in s
-    assert "preview" not in status(user, url)
-    assert status(user, url + "?preview=" + preview["version"])["preview"] == preview["version"]
-    page = url + "/preview/page?attempt=" + preview["attempt"] + "&d=D1&p=1"
-    code, headers, image = user("GET", page)
-    assert code == 200 and image[8:12] == b"WEBP"
-    assert headers["Cache-Control"] == "no-store"
-    assert user("GET", page[:-1] + "2")[0] == 403
-    return s, page
+    assert not {"hours", "bundle", "report", "preview", "draft", "timeline"} & s.keys()
+    return s
 
 
 class Cloud(fake.Cloud):
@@ -412,19 +403,21 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     checked = []
 
     def observe(body):
-        if model_step(body) == "frame":
-            current, _ = snapshot(user, url)
-            checked.append(current["state"])
+        named = {"frame": "facts", "review": "build"}.get(model_step(body))
+        if named:
+            wait_for(lambda: status(user, url)["step"] == named)
+            checked.append(snapshot(user, url)["state"])
         return answer(body)
 
     cloud.model = observe
     once(env)
     assert status(user, url)["state"] == "queued"
     once(env)
-    current, first = snapshot(user, url)
+    current = snapshot(user, url)
     assert current["state"] == "completed", (current, len(cloud.asked))
-    assert checked == ["reading"] and current["steps"] == len(cloud.asked) == 8
-    assert len(current["draft"]) == 2 and not cloud.objects
+    assert checked == ["reading", "reading"] and current["steps"] == len(cloud.asked) == 8
+    assert not cloud.objects
+    assert user("GET", url + "/preview/page?attempt=" + str(uuid.uuid4()) + "&d=D1&p=1")[0] == 403
     assert {env["AI_GATEWAY_URL"], env["PARTS_URL"]} == set(cloud.identities)
     expected = [(len(doc), hashlib.sha256(doc).hexdigest()) for doc in docs]
     assert [(size, sha) for _, size, sha in cloud.seen[0]] == expected
@@ -446,9 +439,9 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     cloud.model = answer
     with process("consumer", env):
         wait_for(lambda: status(other, second_url)["state"] == "completed")
-    final, page = snapshot(other, second_url)
+    final = snapshot(other, second_url)
     assert final["steps"] == 8 and len(cloud.asked) == 16
-    assert other("GET", first)[0] == user("GET", page)[0] == 403
+    assert other("GET", url)[0] == user("GET", second_url)[0] == 403
     chunks = sum((len(doc) + CHUNK - 1) // CHUNK for doc in docs)
     assert len({name for name, _, _ in cloud.reads}) == 2 and len(set(cloud.reads)) == 2 * chunks
     same = zip(cloud.seen[0], cloud.seen[before], strict=True)
@@ -461,10 +454,10 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     empty = tmp_path / "cold"
     empty.mkdir()
     with replica(cluster, empty) as port:
-        for account, own, foreign in ((user, url, page), (other, second_url, first)):
+        for account, own, foreign in ((user, url, second_url), (other, second_url, url)):
             fresh = Client(port, account.cookie, headers=account.headers)
             assert [p["id"] for p in status(fresh, "/api/projects")] == [own.split("/")[3]]
-            assert snapshot(fresh, own)[0]["state"] == "completed"
+            assert snapshot(fresh, own)["state"] == "completed"
             assert status(fresh, own + "/review")["sources"]
             assert fresh("GET", foreign)[0] == 403
     assert not list(empty.iterdir())
@@ -494,7 +487,7 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
     try:
         with process("consumer", env) as consumer:
             assert entered.wait(12)
-            _, old = snapshot(user, url)
+            wait_for(lambda: status(user, url)["step"] == "facts")
             consumer.terminate()
             assert consumer.wait(timeout=5) == 0
     finally:
@@ -503,9 +496,8 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
     assert not list(Path(env["TMPDIR"]).glob("estim-*"))
     expire(owner)
     once(env)
-    result, current = snapshot(user, url)
+    result = snapshot(user, url)
     assert result["state"] == "completed" and result["steps"] == len(cloud.asked) == 8
-    assert old != current and user("GET", old)[0] == 403
     assert owner.execute("SELECT count(*) FROM job_attempts").fetchone() == (3,)
     assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
 

@@ -117,41 +117,9 @@ export async function runStatus(slug: string, run: string, version?: string) {
   const s = await getJson<RunStatus & { preview?: Preview | string }>(url, (r) => { attempt = r.headers.get('X-Reading-Attempt') ?? undefined }, statusTimeout())
   return { ...s, attempt }
 }
-interface Bills {
-  jobs: number
-  usd: string
-  known: number
-  late: number
-  failed: number
-  held: number
-  reserved_usd: string | null
-  unknown: number
-  missing: number
-  denied: number
-}
-
-interface Progress {
-  timeline: {
-    now: string
-    submitted: string
-    sealed: string | null
-    progress: string | null
-    finished: string | null
-    expired: boolean
-    queue_seconds: number | null
-    first_source_ms: number | null
-    refusal: 'paused' | 'day' | 'month' | 'experiment' | 'busy' | null
-    attempts: {
-      phase: 'pending_verification' | 'reading'
-      started: string
-      heartbeat: string | null
-      wait_seconds: number
-      ended: string | null
-      outcome: 'sealed' | 'expired' | 'stopped' | 'completed' | null
-    }[]
-  }
-  operator?: boolean
-  operations?: { job: Bills; firm: Bills; expires: string }
+/** A private reading as GET /api/projects/<slug>/runs/<run_id> answers it (api/uploads.py, job). `read` is the pages read
+ * so far by file name; `step` the named step the reading has reached once its files are read. */
+export interface Progress {
   state: JobState
   running: boolean
   run_id: string
@@ -159,22 +127,19 @@ interface Progress {
   own: boolean
   reason: string | null
   steps: number
+  step: 'facts' | 'build' | 'link' | null
+  refusal: 'paused' | 'day' | 'month' | 'experiment' | 'busy' | null
   failure: { step?: string; section?: string; reason?: string; file?: string } | null
   total_bytes: number
   verified_bytes: number
   total_files: number
-  verified_files: number
   processed: number
   total: number | null
-  requirements: number
-  tallies: number
+  read: Record<string, number>
   files: FileCheck[] | null
-  draft: { nr: string; name: string; q: number | null; unit: string }[] | null
-  preview?: Preview | string
 }
 
-export const jobStatus = (slug: string, run: string, version = 'latest', inspect = false) =>
-  getJson<Progress>(`${runPath(slug, run)}?preview=${encodeURIComponent(version)}${inspect ? '&operations=1' : ''}`, undefined, statusTimeout())
+export const jobStatus = (slug: string, run: string) => getJson<Progress>(runPath(slug, run), undefined, statusTimeout())
 
 export const previewPage = (preview: Preview, d: string, p: number) =>
   `${runPath(preview.slug, preview.run_id)}/preview/page?${new URLSearchParams({ attempt: preview.attempt, d, p: String(p) })}`

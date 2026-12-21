@@ -84,7 +84,7 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 | `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
 | `POST /api/projects/<tender>/upload/cancel` | Closes the transfer. Keeps the stored parts. |
 | `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
-| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes and completed provider steps. |
+| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes, completed provider steps, the file check, pages read by file, the named step and any failure. |
 | `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
 | `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
 
@@ -117,8 +117,10 @@ to the prompt and request settings. Each attachment position refers only to the 
 call. The worker checks the input or derived file against this attempt's inventory and binds its type,
 position and content to the request fingerprint. There is no shared file lookup.
 
-The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
-file check, checked sources, provisional counts and any failure step or section. An `unsupported` intake stop
+The project list gives the job ID as `run_id`. The reading status route gives the file check as `files`, the pages
+checked so far by file name as `read`, and any failure step or section. Once a reading's files are read, `step` names
+how far it has come: `facts`, `build` or `link`. The consumer reports it within a second of a pipeline step starting,
+and a new claim clears it. An `unsupported` intake stop
 identifies unread entries by their relative names and reason codes in `files`, including paths inside archives.
 The submitting owner can upload a corrected copy of the complete tender as a new project. An oversized
 single-page PDF is named in `failure.file`. A missing, changed or corrupt stored original gives

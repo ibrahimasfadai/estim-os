@@ -1,9 +1,8 @@
 // The end of a reading, told to an estimator who is not looking at it. The tab's title says how an upload or a reading
-// stands while it runs, and how it ended until its project is open in the tab the estimator looks at. The browser
-// notifies of that end too, once the estimator allowed it at an upload. The shell asks how each reading it saw running
-// stands, so the end is learnt on any screen.
-import { useEffect, useRef } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+// stands while it runs, and how it ended until its project is open in the tab the estimator looks at. The shell asks how
+// each reading it saw running stands, so the end is learnt on any screen.
+import { useEffect } from 'react'
+import { useLocation } from 'react-router'
 import { create } from 'zustand'
 import type { Unfinished } from '../projects'
 import { useStore } from '../state/store'
@@ -60,23 +59,9 @@ const look = () => {
   if (ended.some((e) => seen(e.id))) useUnseen.setState({ ended: ended.filter((e) => !seen(e.id)) })
 }
 
-/** At an upload, which is a click: ask once whether the browser may tell of the end. Without leave the title tells it. */
-export function askToNotify() {
-  if (typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission()
-}
-
-function notify(e: Told, open: (id: string) => void) {
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-  try {
-    // one tag per project: each open tab tells the end, and the browser shows it once
-    const n = new Notification(e.name, { body: PHASE[e.phase].title, tag: `estim:${e.id}`, icon: '/brand/estim-icon.svg' })
-    n.onclick = () => { window.focus(); open(e.id); n.close() }
-  } catch { /* a browser that shows notifications only from a service worker: the title tells it */ }
-}
-
-/** Watch the readings until stopped: tell each end the estimator does not see, and ask every POLL how each reading
- * seen running stands. */
-function watch(open: (id: string) => void): () => void {
+/** Watch the readings until stopped: keep each end the estimator does not see for the title, and ask every POLL how
+ * each reading seen running stands. */
+function watch(): () => void {
   let watched: Watched[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let live = true
@@ -84,7 +69,6 @@ function watch(open: (id: string) => void): () => void {
     const now = settle(watched, useReadings.getState().list, useStore.getState().added, Date.now())
     watched = now.watched
     for (const e of now.ended.filter((x) => !seen(x.id))) {
-      notify(e, open)
       useUnseen.setState((s) => ({ ended: [...s.ended.filter((x) => x.id !== e.id), e] }))
     }
     if (watched.length && !timer) timer = setTimeout(poll, POLL)
@@ -115,10 +99,7 @@ function watch(open: (id: string) => void): () => void {
 
 /** The shell's part: watch the readings, and keep the tab's title. */
 export function useEnds() {
-  const navigate = useNavigate()
-  const go = useRef(navigate)
-  useEffect(() => { go.current = navigate }, [navigate])
-  useEffect(() => watch((id) => go.current(`/p/${id}/oversikt`)), [])
+  useEffect(() => watch(), [])
 
   const loc = useLocation()
   useEffect(() => look(), [loc.pathname])

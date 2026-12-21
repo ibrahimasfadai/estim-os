@@ -220,7 +220,7 @@ test('Översikt counts the pages read and the drawing that was not read, and Und
   const file = page.locator('#ul-unread').getByTestId('ul-unread-file')
   await expect(file).toHaveCount(1)
   await expect(file).toContainText('Plan garage.dwg')
-  await expect(file).toContainText('Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.')
+  await expect(file).toContainText('Ritning · DWG läses inte')
 })
 
 test('a result built before the file check counts its unread file once, with the reading\'s file check beside it', async ({ page }) => {

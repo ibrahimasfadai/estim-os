@@ -1,7 +1,6 @@
 // Owner: U1. New project: drop the tender folder, or choose it, and the project opens at once on its wait screen.
 import { useNavigate } from 'react-router'
 import { upload } from '../app/readings'
-import { askToNotify } from '../app/ends'
 import type { Drop } from '../app/upload'
 import { privateSession } from '../projects'
 import PrivateUpload from './PrivateUpload'
@@ -12,7 +11,6 @@ export default function Upload() {
   if (privateSession()) return <PrivateUpload />
   // the first slug opens the project; one the API had taken is replaced by the next, in place
   const start = (d: Drop) => {
-    askToNotify()
     let first = true
     upload(d, (slug) => { nav(`/p/${slug}/oversikt`, { replace: !first }); first = false })
   }

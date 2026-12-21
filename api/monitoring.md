@@ -2,7 +2,7 @@
 
 ## Where to look
 
-Open the reading in Estim. PostgreSQL measures verification wait from submission, reading wait from sealing, and replacement wait from lease expiry or return to the queue. A ticket or heartbeat alone never advances progress. First source measures time to the first saved checked citation with its page, in milliseconds from submission. Browser and network time are separate.
+PostgreSQL measures verification wait from submission, reading wait from sealing, and replacement wait from lease expiry or return to the queue. A ticket or heartbeat alone never advances progress. First source measures time to the first saved checked citation with its page, in milliseconds from submission. Browser and network time are separate.
 
 - After two minutes in queue, check assignment and worker capacity. For a live worker without progress, check the last saved file, page group or settled answer. If pages advance without a source, inspect evidence coverage. Keep incomplete totals blocked.
 - After lease loss check worker exit, storage and SQL. Leave reclaim to the existing scheduler. Each phase allows three tickets. Contact support after exhaustion or scratch failure. Another submission can incur fresh charges.
@@ -11,9 +11,7 @@ Open the reading in Estim. PostgreSQL measures verification wait from submission
 
 ## Private operator view
 
-For the local rehearsal only, the schema owner records a separate firm admin's approval in `operator_grants` for one tender and login session, a finite expiry and a reason (`billing`, `recovery` or `progress`). No runtime role can provision this. The operator also needs ordinary assignment and visibility. Open **Visa driftvy** to request `operations=1` on that run. Each inspection reaching the authorized tender records actor, approver, reason when available, time, action and outcome privately. Earlier session and assignment denials return no tender data. Reassignment, logout or loss of the approving role removes the grant. Recovery retains tender audit rows and omits grants.
-
-The firm subtotal covers only this session's visible, individually approved tenders. Each logical step contributes its known USD once, including failures and late receipts. A live reservation shows the amount at dispatch. Missing usage stays unknown. No cancellation or retry permissions are added.
+The app shows no operator view. Check a reading's cost at the AI gateway's count and with `cost_breakdown` below. `operator_grants`, `operator_audit` and `operator_report` stay in the schema, and the API no longer calls `operator_report`, until a reviewed migration removes them.
 
 ## Offline reading trace and cost
 

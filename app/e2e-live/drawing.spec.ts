@@ -49,3 +49,12 @@ test('a line where code counts another number is a conflict that names both coun
   await expect(page.getByTestId('anbud-fragor')).toBeVisible()
   await expect(page.getByText(title)).toHaveCount(0)
 })
+
+test('a quantity row counted on the drawing opens its sheet in Underlag with the post it drives, and the pill leads back', async ({ page }) => {
+  await page.goto(`${P}/mangder`)
+  await page.locator('[data-testid^="ma-row-counts-"]').first().click()
+  await expect(page).toHaveURL(/\/underlag\?doc=D1&page=1&sel=p%3A1\.2$/)
+  await expect(page.getByTestId('ul-view').locator('[data-focus="true"]', { hasText: '1.2' }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Tillbaka till Mängdunderlag' }).click()
+  await expect(page).toHaveURL(new RegExp(`${P}/mangder$`))
+})

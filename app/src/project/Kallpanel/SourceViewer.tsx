@@ -6,7 +6,7 @@ import { useProject } from '../context'
 import { distinctPlaces, refKey, refRects, samePlace, sameRef } from '../../lib/refs'
 import { useLabels, useLines, useOverlaps } from '../../viewers/data'
 import { drawingCount, markRect } from '../../lib/marks'
-import { hitOn, itemsOn, keptPages, stepPage } from '../../viewers/pageIndex'
+import { hitOn, itemsOn, keptPages, onDrawing, stepPage } from '../../viewers/pageIndex'
 import { PageView, rectBoxes, stacked, type ViewBox } from '../../viewers/PageView'
 import { DeepZoomView } from '../../viewers/DeepZoomView'
 import { TableView } from '../../viewers/TableView'
@@ -14,9 +14,6 @@ import { StatusGlyph } from '../../ui/StatusGlyph'
 import { useOpenInUnderlag } from '../underlag'
 
 export type ViewMode = 'narrow' | 'wide'
-
-/** A page wider than it is tall is a drawing: it opens larger. */
-export const isDrawing = (ar: number | undefined) => (ar ?? 1.414) < 1
 
 /** Where a page sits in its document. */
 export const pageLabel = (doc: Pick<Doc, 'view' | 'sheet'>, p: number, pages: number) =>
@@ -38,7 +35,7 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
   const steps = distinctPlaces(refs)
   const ri = steps.findIndex((r) => samePlace(r, shown))
   const byRef = ri >= 0 && steps.length > 1
-  const drawing = doc.view === 'deepzoom' || isDrawing(md?.ar?.[p - 1])
+  const drawing = onDrawing(doc, m, p)
   const label = byRef ? `Referens ${ri + 1} av ${steps.length} · ${pageLabel(doc, p, pages)}` : pageLabel(doc, p, pages)
   const kept = keptPages(review, doc.id)
   const page = (dir: -1 | 1) => { const n = stepPage(kept, pages, p, dir); return n ? () => openRef({ d: doc.id, p: n }) : null }

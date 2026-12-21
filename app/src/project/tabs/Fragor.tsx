@@ -55,7 +55,15 @@ const effectText = (e: Effect, list: FrList) =>
 export default function Fragor() {
   const { b, calc, sel } = useProject()
   const lists = frLists(b, calc)
-  const [list, setList] = useState<FrList>(() => (lists.risker.some((r) => r.sel === sel) ? 'risker' : 'fragor'))
+  const own = (s: string | null): FrList | null => (lists.risker.some((r) => r.sel === s) ? 'risker' : lists.fragor.some((r) => r.sel === s) ? 'fragor' : null)
+  const [list, setList] = useState<FrList>(() => own(sel) ?? 'fragor')
+  // the tab stays mounted from one item to the next, so an item chosen elsewhere (Sök) brings its own list up
+  const [seen, setSeen] = useState(sel)
+  if (sel !== seen) {
+    setSeen(sel)
+    const l = own(sel)
+    if (l) setList(l)
+  }
   const items = lists[list]
   return (
     <div style={MAIN}>
@@ -77,7 +85,7 @@ function Row({ it, list, first }: { it: Item; list: FrList; first: boolean }) {
   const refs = distinct(it.refs)
   const names = chipNames(refs, (r) => refLabel(r, (d) => doc(d)?.short ?? d))
   return (
-    <div data-testid={`fr-${it.sel}`} {...rowKeys(() => select(it.sel))} className="hov"
+    <div data-testid={`fr-${it.sel}`} {...rowKeys(() => select(it.sel))} aria-current={sel === it.sel ? 'true' : undefined} className="hov"
       style={{ padding: '18px 20px', borderTop: first ? undefined : '1px solid var(--row)', cursor: 'pointer', ...(sel === it.sel ? SEL_BG : null) }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}>
         <span className="num" style={{ flex: 'none', fontSize: 13.5, color: 'var(--ink-2)' }}>{TAG[list]} {it.n}</span>

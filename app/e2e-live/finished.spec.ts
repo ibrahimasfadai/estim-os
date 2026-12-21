@@ -228,5 +228,9 @@ test('a question or risk found by Sök opens in Frågor och risker with the Käl
     await page.getByTestId('search-results').getByText(tag, { exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/p/${P}/fragor\\?sel=${sel}$`))
     await expect(page.getByTestId('kallpanel')).toBeVisible()
+    // the second hit lands in the other list while the tab stays open: its row is shown and chosen
+    const row = page.getByTestId(`fr-${decodeURIComponent(sel)}`)
+    await expect(row).toBeVisible()
+    await expect(row).toHaveAttribute('aria-current', 'true')
   }
 })

@@ -1,6 +1,6 @@
 /** Underlag's one-file view lives in the address, `?doc=&page=&sel=`, so a tab click opens the list of files (reference
  * design §7.4). A link from another tab opens a page there with a way back (§7.5), kept on that history entry. */
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import type { ProjectBundle, Ref } from '../types/bundle'
 import { useProject } from './context'
 
@@ -29,17 +29,20 @@ export function backLabel(b: Pick<ProjectBundle, 'posts' | 'krav'>, tab: string,
 const search = (at: FileAt | null, sel: string | null) =>
   new URLSearchParams({ ...(at ? { doc: at.d, page: String(at.p) } : {}), ...(at && sel ? { sel } : {}) })
 
-/** Opens a source's page in Underlag from another tab, with the item of `sel` dark and the source itself a hit. The way
- * back names that item. */
+/** The address and history state that open a source's page in Underlag from the tab at `from`, with the item of `sel`
+ * dark, the source itself a hit, and a way back that names that item. */
+export function underlagLink(id: string, b: Pick<ProjectBundle, 'posts' | 'krav'>, from: { pathname: string; search: string }, at: Ref, sel: string | null) {
+  const tab = from.pathname.split('/')[3] ?? ''
+  const back: Back = { label: backLabel(b, tab, sel), to: from.pathname + from.search, y: window.scrollY }
+  return [`/p/${id}/underlag?${search(at, sel)}`, { state: { back, hit: at } satisfies Opened }] as const
+}
+
+/** Opens a source's page in Underlag from another tab (underlagLink). */
 export function useOpenInUnderlag(): (at: Ref, sel: string | null) => void {
   const { id, b } = useProject()
-  const { tab = '' } = useParams()
   const loc = useLocation()
   const navigate = useNavigate()
-  return (at, sel) => {
-    const back: Back = { label: backLabel(b, tab, sel), to: loc.pathname + loc.search, y: window.scrollY }
-    navigate(`/p/${id}/underlag?${search(at, sel)}`, { state: { back, hit: at } satisfies Opened })
-  }
+  return (at, sel) => navigate(...underlagLink(id, b, loc, at, sel))
 }
 
 /** The page Underlag shows, null for the list of files, and moves within the tab that keep the way back. */

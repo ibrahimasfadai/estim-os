@@ -20,6 +20,7 @@ import { loadLines } from '../viewers/data'
 import { LevelChip } from '../ui/LevelChip'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { requestOpen } from './Kallpanel/bus'
+import { underlagLink } from './underlag'
 
 /** The project Sök searches: the open one once its result is there, on a screen without one the newest of the list,
  * else none, and then every word finds nothing (map §1.2: Sök opens on every screen). */
@@ -105,10 +106,12 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
   const rows: Row[] = []
   if (res) {
     res.posts.forEach((p) => rows.push({ key: `p:${p.nr}`, go: () => go('moment', `p:${p.nr}`) }))
+    // a text hit opens its page in Underlag with a way back; on Underlag the Källpanel hands it to the open file
     res.lines.forEach((l, i) => rows.push({ key: `l:${i}`, go: () => {
       close()
-      requestOpen({ d: l.d, p: l.p, q: l.q, line: l.line, endLine: l.endLine, r: l.boxes, label: 'Träff' }, null)
-      if (loc.pathname !== `/p/${pid}/underlag`) nav(`/p/${pid}/underlag`)
+      const hit = { d: l.d, p: l.p, q: l.q, line: l.line, endLine: l.endLine, r: l.boxes, label: 'Träff' }
+      if (loc.pathname === `/p/${pid}/underlag`) requestOpen(hit, null)
+      else nav(...underlagLink(pid!, data!.b, loc, hit, null))
     } }))
     // on a private reading Frågor och risker opens with the panel on the item (map §20); a run this browser keeps has
     // no such tab (app/nav.ts)

@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test'
 
 const P = '/p/brf-lonnen'
 
-test('Sök finds a word in the posts, the tender text and the questions, and a hit opens its line in a Träff box', async ({ page }) => {
+test('Sök finds a word in the posts, the tender text and the questions, and a hit opens its page in Underlag in a Träff box', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
   await expect(page.getByTestId('ov-total')).toBeVisible()
   await page.keyboard.press('Control+k')
@@ -26,8 +26,11 @@ test('Sök finds a word in the posts, the tender text and the questions, and a h
   await expect(input).toHaveValue('laddbox')
   await expect(dialog.getByText('Frågor och risker')).toBeVisible()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
-  await expect(page.getByTestId('kallpanel').getByText('Träff', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`${P}/underlag\\?doc=D1&page=1$`))
+  await expect(page.getByTestId('ul-view').locator('[data-focus="true"]', { hasText: 'Träff' }).first()).toBeVisible()
+  // the pill leads back to where Sök was opened
+  await page.getByRole('button', { name: 'Tillbaka till Översikt' }).click()
+  await expect(page).toHaveURL(new RegExp(`${P}/oversikt$`))
 })
 
 test('a result with no words of its own offers no Prova row', async ({ page }) => {

@@ -242,7 +242,7 @@ test('a requirement says "Ingen egen post" only when no post is linked', async (
   await expect(read).toContainText('2utan post, kan påverka priset')
 })
 
-test('after its X the Källpanel opens again on a click on a post, a requirement or a source, and not on a fold', async ({ page }) => {
+test('after its X the Källpanel opens again on a click on a post or a requirement, and not on a fold; a page link opens Underlag', async ({ page }) => {
   const panel = page.getByTestId('kallpanel')
   const close = async () => {
     await panel.getByRole('button', { name: 'Dölj källpanelen' }).click()
@@ -274,9 +274,11 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await expect(page).toHaveURL(/sel=k%3AK2/)
   await expect(panel.getByTestId('source-page')).toBeVisible()
   await close()
+  // a page link opens its page in Underlag, which shows it without the Källpanel
   await page.getByTestId('krav-K2').getByRole('button', { name: 'Beskr. s. 1', exact: true }).click()
-  await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
-  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
+  await expect(page).toHaveURL(/\/underlag\?doc=D1&page=1&sel=k%3AK2$/)
+  await expect(page.getByTestId('ul-view').locator('[data-focus="true"]').first()).toBeVisible()
+  await expect(panel).toHaveCount(0)
 })
 
 test('Översikt counts the pages and names the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {

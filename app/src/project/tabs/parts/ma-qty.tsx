@@ -6,12 +6,14 @@ import { fmtH, fmtT } from '../../../lib/format'
 import { refLabel } from '../../../lib/refs'
 import { CardHead, SEL_BG, rowKeys } from './an-ui'
 import { fmtQ, useGoTab } from './ov-shared'
+import { useOpenRow } from './ma-table'
 
 const G = 'minmax(150px,1.2fr) 56px minmax(170px,1.4fr) minmax(130px,1.1fr) 90px'
 const SEG = { R: '#5E8A70', A: '#D6BFA0' }
 
 export function MaQty({ t }: { t: Table }) {
-  const { calc, sel, select } = useProject()
+  const { calc, sel } = useProject()
+  const openRow = useOpenRow()
   const go = useGoTab()
   const rows = t.rows.map((r) => {
     const ps = (r.posts ?? []).filter((nr) => calc.posts[nr])
@@ -29,7 +31,7 @@ export function MaQty({ t }: { t: Table }) {
         {rows.map(({ r, n, ps, h }) => {
           const key = `row:${t.id}:${r.id}`
           return (
-            <div key={r.id} data-testid={`ma-row-${t.id}-${r.id}`} {...rowKeys(() => select(key))} className="hov"
+            <div key={r.id} data-testid={`ma-row-${t.id}-${r.id}`} {...rowKeys(() => openRow(key, ps))} className="hov"
               style={{ display: 'grid', gridTemplateColumns: G, gap: 12, alignItems: 'start', padding: '11px 18px', borderBottom: '1px solid var(--row)', fontSize: 13.5, cursor: 'pointer', ...(sel === key ? SEL_BG : null) }}>
               <span style={{ lineHeight: 1.4 }}>{String(r.cells.what)}</span>
               <span className="num" style={{ textAlign: 'right', lineHeight: 1.4 }}>{fmtQ(n)}</span>

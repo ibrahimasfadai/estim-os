@@ -7,7 +7,7 @@ import { emptyProj } from '../state/store'
 import type { Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { Decision } from '../types/review'
 import {
-  FIELD_FILL, anbudLists, assumedPosts, basisText, byColleague, fieldFill, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin,
+  FIELD_FILL, anbudLists, assumedPosts, basisText, byColleague, fieldFill, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, optionOnly, origin,
   nextStep, screenShown, sectionUnknown, shown, signCount, signText, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -166,16 +166,6 @@ describe('Anbud', () => {
     expect([FIELD_FILL.tender, FIELD_FILL.you]).toEqual(['Ifyllt ur underlaget', 'Du fyller i'])
     // without the backend the designed form claims nothing about who fills it
     expect(fieldFill({ kind: 'readonly' }, false)).toBeNull()
-  })
-})
-
-describe('a page read from its picture', () => {
-  const m = { docs: { D1: { pages: 3, ar: [1.4, 1.4, 1.4], lines: true, ocr: [2] }, D2: { pages: 1, ar: [1.4], lines: true } } }
-  test('says its text is machine-read, only on that page', () => {
-    expect(machineRead(m, 'D1', 2)).toBe('Sidan är en bild och texten är maskinläst, så ett tecken kan vara fel.')
-    expect(machineRead(m, 'D1', 1)).toBeNull()
-    expect(machineRead(m, 'D2', 1)).toBeNull()
-    expect(machineRead(m, 'D9', 2)).toBeNull()
   })
 })
 

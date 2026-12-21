@@ -145,3 +145,25 @@ test('a post outside the hours has no time box', () => {
   expect(ekorren.posts.find((x) => x.nr === '7.2')).toMatchObject({ lvl: 'EXT', t: 0 })
   expect(card('p:7.2')).not.toContain('Ej beräknad')
 })
+
+test("a post's basis that is only a row of the shared table shows nowhere on its card; other text shows", () => {
+  const shared = { id: 'shared', title: 'Delat', cols: [{ k: 'what', label: 'Vad' }], rows: [{ id: 'S3', cells: { what: 'En styrenhet' } }] }
+  const b = { ...ekorren, tables: [...ekorren.tables, shared], posts: ekorren.posts.map((x) => (x.nr === '1.1' ? { ...x, basis: 'S3' } : x)) }
+  expect(card('p:1.1', b)).not.toMatch(/>S3</)
+  expect(card('p:1.2', b)).toContain('Bedömt: sex timmar per lägenhet.')
+})
+
+test('an assumed quantity says what estim counted with and why (reference design §19)', () => {
+  const html = card('p:6.3')
+  expect(html).toContain('estim har räknat med 60 st. Cirka 15 armaturer per trapphus.')
+  expect(html).not.toContain('30–100')
+})
+
+test('a count from a drawing shows the drawing as a page chip under Antalet, with no count line or button of its own', () => {
+  const b = { ...ekorren, posts: ekorren.posts.map((x) => (x.nr === '6.3' ? { ...x, lvl: 'R' as const, estimate: undefined, qFrom: { doc: 'el', codes: ['L6'] } } : x)) }
+  const html = card('p:6.3', b)
+  const antalet = html.slice(html.indexOf('>Antalet<'))
+  expect(antalet).toMatch(/<button[^>]*>El s\. 1</)
+  expect(html).not.toContain('Visa på ritningen')
+  expect(html).not.toContain('Räknat ur ritningen')
+})

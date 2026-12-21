@@ -10,13 +10,13 @@ import { useFileAt, useGoBack, type Back, type FileAt } from '../../underlag'
 import { anbudLists } from '../../../lib/truth'
 import { plural } from '../../../lib/format'
 import { distinct, refRects, sameRef } from '../../../lib/refs'
-import { hitOn, keptPages, stepPage } from '../../../viewers/pageIndex'
+import { hitOn, keptPages, onDrawing, stepPage } from '../../../viewers/pageIndex'
 import { pageKind, type PageKind } from './ul-docs'
 import { useLines } from '../../../viewers/data'
 import { PageSheet, rectBoxes, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
 import { TableView } from '../../../viewers/TableView'
 import { DeepZoomView } from '../../../viewers/DeepZoomView'
-import { isDrawing, pageLabel } from '../../Kallpanel/SourceViewer'
+import { pageLabel } from '../../Kallpanel/SourceViewer'
 import { SEL_BG } from './an-ui'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { asset } from '../../../projects'
@@ -91,7 +91,6 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
   const { id, b, m, sel, review } = useProject()
   const { hit, go } = useFileAt()
   const doc = b.docs.find((d) => d.id === at.d)!
-  const md = m.docs[doc.id]
   const pages = pagesOf(m, doc)
   // a private reading keeps only its cited pages: a page it does not keep opens the next one it keeps
   const kept = keptPages(review, doc.id)
@@ -102,7 +101,7 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
   const pick = (key: string) => go({ d: doc.id, p }, key)
 
   // a drawing opens at 150 %, a text page at 100 %; the zoom chosen holds until a page of the other kind
-  const fit = doc.view === 'deepzoom' || isDrawing(md?.ar?.[p - 1]) ? 1.5 : 1
+  const fit = onDrawing(doc, m, p) ? 1.5 : 1
   const [zoomed, setZoomed] = useState<{ fit: number; z: number } | null>(null)
   const zoom = zoomed?.fit === fit ? zoomed.z : fit
   const zoomBy = (f: number) => setZoomed({ fit, z: Math.min(ZMAX, Math.max(ZMIN, Math.round(zoom * f * 100) / 100)) })

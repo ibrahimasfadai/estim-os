@@ -1,6 +1,6 @@
 /** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
 import { quoted } from '../lib/refs'
-import type { ProjectBundle, Ref } from '../types/bundle'
+import type { Doc, Manifest, ProjectBundle, Ref } from '../types/bundle'
 import type { Review } from '../types/review'
 
 export type ItemKind = 'p' | 'f' | 'k' | 'c' | 'row' | 'prod'
@@ -64,3 +64,6 @@ export function stepPage(kept: number[] | null, n: number, p: number, dir: -1 | 
   if (!kept) return p + dir >= 1 && p + dir <= n ? p + dir : null
   return (dir > 0 ? kept.find((x) => x > p) : kept.findLast((x) => x < p)) ?? null
 }
+
+/** A sheet of drawings: a deep-zoom drawing, or a page wider than it is tall. */
+export const onDrawing = (doc: Pick<Doc, 'id' | 'view'>, m: Manifest, p: number) => doc.view === 'deepzoom' || (m.docs[doc.id]?.ar?.[p - 1] ?? 1.414) < 1

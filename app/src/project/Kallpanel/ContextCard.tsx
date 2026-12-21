@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
@@ -130,9 +130,11 @@ function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; 
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, openRef, review, edits } = useProject()
+  const { id, calc, b, select, review, edits } = useProject()
   const colleague = byColleague(review, p.nr, useMe((s) => s.me?.email))
-  const refs = p.refs, qtyRefs = p.qtyRefs ?? []
+  const refs = p.refs
+  // The drawing a count is taken from is a chip like any page: a click shows it with the counted symbols marked.
+  const qtyRefs = [...(p.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : []), ...(p.qtyRefs ?? [])]
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
@@ -141,10 +143,10 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const formula = postFormula(p, pc)
   const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
   const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
-  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? LV[lvl].label
-  // a changed quantity says what estim had (D61)
+  const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? LV[lvl].label
+  // a changed quantity says what estim had (D61); an assumed one what estim counted with (reference design §19)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
-  const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined) : p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
+  const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined) : p.estimate ? `estim har räknat med ${fmtQ(p.estimate.q)} ${p.unit}. ${p.estimate.basis}` : basisText(p, b.tables)
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
   const goTab = useGoTab()
   const t = pc?.t ?? p.t
@@ -183,14 +185,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
               {basis && <span style={{ display: 'block', color: 'var(--ink-2)', fontSize: 12.5, marginTop: 2 }}>{basis}</span>}
             </span>
           </span>
-          {(qtyRefs.length || p.qFrom) ? (
-            <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {p.qFrom && !p.qtyRefs?.some((r) => r.sym) && (
-                <button className="b" onClick={() => openRef({ d: p.qFrom!.doc, p: 1, sym: { codes: p.qFrom!.codes } })} style={{ ...chipS(false, true) }}>Visa på ritningen</button>
-              )}
-              {chips(qtyRefs, true)}
-            </span>
-          ) : null}
+          {qtyRefs.length > 0 && <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips(qtyRefs, true)}</span>}
         </span>
         {guide && pc?.q != null && !pc.qOverridden && !unknown && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Vägledande ritning</span>

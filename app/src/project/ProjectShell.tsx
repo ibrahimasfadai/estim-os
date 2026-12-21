@@ -44,15 +44,15 @@ export default function ProjectShell() {
   return <Tab id={id} tab={tab} />
 }
 
-/** A private reading shows what it read once, as it ends or on the first open after (D52); every later open lands on
- * Översikt. This browser remembers that it was shown. */
+/** A private reading shows what it read once, as it ends or on the first open after (D52), until the estimator opens
+ * the estimate or another tab; every later open and every return lands on the tab. This browser remembers that it was
+ * shown. */
 function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefined; children: ReactNode }) {
   const key = `estim.summary.${entry.id}.${entry.run_id}`
-  const [first] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
-  const [closed, close] = useState(false)
+  const [on, setOn] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
   useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])
-  if (first !== null && !closed && (tab ?? '') === first) return <ManagedReading entry={entry} onOpen={() => close(true)} />
-  return children
+  if (on !== null && on !== (tab ?? '')) setOn(null)
+  return on === null ? children : <ManagedReading entry={entry} onOpen={() => setOn(null)} />
 }
 
 function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {

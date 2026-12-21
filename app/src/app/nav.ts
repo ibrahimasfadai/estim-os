@@ -9,6 +9,7 @@ export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
 /** The tabs a private reading that is done opens with. */
 export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop']
+export const tabOpen = (key: TabKey, delivered: boolean) => tabShown(key) && (!delivered || DELIVERED_TABS.includes(key))
 
 export function projectTabs(b: ProjectBundle | null, delivered = false): TabDef[] {
   const all: TabDef[] = [
@@ -21,7 +22,7 @@ export function projectTabs(b: ProjectBundle | null, delivered = false): TabDef[
     { key: 'anbud', label: b?.anbud.title || 'Anbud', Icon: FilePenLine },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]
-  return all.filter((t) => tabShown(t.key) && (!delivered || DELIVERED_TABS.includes(t.key)))
+  return all.filter((t) => tabOpen(t.key, delivered))
 }
 
 /** A project of the list, the sidebar or Start's continue link; `upload` marks one whose files are not all sent. */

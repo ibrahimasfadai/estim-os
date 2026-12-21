@@ -10,7 +10,7 @@ import type { Review } from '../types/review'
 import { api, isProjectId, loadManifest, runPath } from '../projects'
 import { showPanel, useProj, useStore } from '../state/store'
 import { useBundle } from '../app/data'
-import { useReadingOf, useReadings } from '../app/readings'
+import { doneRun, useReadingOf, useReadings } from '../app/readings'
 import { useShellUi } from '../app/ui'
 import { where } from '../app/nav'
 import { computeCalc, reviewCalc } from '../lib/calc'
@@ -27,8 +27,10 @@ export function SearchModal() {
   const w = where(loc.pathname)
   const added = useStore((s) => s.added)
   const loaded = useReadings((s) => s.loaded)
-  const reading = useReadingOf(w.kind === 'project' ? w.id : undefined)
-  const pid = !loaded ? null : w.kind === 'project' ? (isProjectId(w.id) && !reading ? w.id : null) : added[0] ?? null
+  const here = w.kind === 'project' && isProjectId(w.id) ? w.id : undefined
+  const reading = useReadingOf(here)
+  const done = useReadings((s) => (here ? doneRun(s, here) : undefined))
+  const pid = !loaded ? null : w.kind === 'project' ? (here && (done || !reading) ? here : null) : added[0] ?? null
   if (!open) return null
   return createPortal(<Dialog key={pid ?? '-'} pid={pid} />, document.body)
 }
@@ -36,7 +38,7 @@ export function SearchModal() {
 /** What the search reads in one project, null until it has loaded. */
 function useSearched(pid: ProjectId | null): { b: ProjectBundle; corpus: Corpus; review: Review | null } | null {
   const b = useBundle(pid)
-  const run = useReadings((s) => (pid ? s.delivered[pid]?.run_id : undefined))
+  const run = useReadings((s) => (pid ? doneRun(s, pid) : undefined))
   const [found, setFound] = useState<{ corpus: Corpus; review: Review | null } | null>(null)
   useEffect(() => {
     if (!pid || !b) return

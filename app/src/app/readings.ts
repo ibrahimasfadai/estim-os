@@ -37,6 +37,10 @@ export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting:
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
 
+/** The run of a private reading that is done: listed as one, or seen to end in this tab before the list says so. */
+export const doneRun = (s: Readings, id: string) =>
+  s.delivered[id]?.run_id ?? s.list.find((r) => r.id === id && r.reading.job === 'completed')?.run_id
+
 let request = 0
 let lastList = 0
 

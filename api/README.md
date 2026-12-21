@@ -128,13 +128,10 @@ single-page PDF is named in `failure.file`. A missing, changed or corrupt stored
 for storage recovery. Only the submitting owner can see these details before sealing. After sealing, the
 current assignment controls access.
 
-A poll with the last version gets just the version in place of unchanged evidence.
-Each checkpoint commits cited page images and their references together. A replacement keeps all
-checked groups, reuses their original page images and
-invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
-Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
-IDs and a byte-for-byte rebuild precede publication. The reading screen shows original draft quantities on
-completion. The report, reader ledger and provider replies stay private.
+Each checkpoint commits cited page images and their references together. A replacement keeps all checked groups
+and reuses their original page images. While a reading runs and after it stops, no route serves its evidence or page
+images. A published result serves its cited pages through the review route. A successful end event, matching IDs
+and a byte-for-byte rebuild precede publication. The report, reader ledger and provider replies stay private.
 
 The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so

@@ -41,6 +41,7 @@ resource "google_compute_instance" "reader" {
     enable-guest-attributes = "TRUE"
     enable-oslogin          = "TRUE"
     serial-port-enable      = "FALSE"
+    consumer-image          = data.google_artifact_registry_docker_image.newest["consumer"].self_link
     startup-script = templatefile("${path.module}/reader.sh.tftpl", {
       project     = local.project
       number      = data.google_project.current.number
@@ -48,8 +49,7 @@ resource "google_compute_instance" "reader" {
       # The reader and its gateway must name the same running total, or every reading stops.
       managed_limit = local.services.gateway.env.MANAGED_LIMIT_USD
       registry      = local.registry
-      consumer      = local.images.consumer
-      proxy         = local.images.proxy
+      proxy         = local.proxy
       connection    = google_sql_database_instance.postgres.connection_name
       secrets       = local.settings.reader
       versions      = var.release.versions
@@ -58,6 +58,8 @@ resource "google_compute_instance" "reader" {
   }
   lifecycle {
     prevent_destroy = true
+    # The deploy sets the consumer's image, which the next boot reads.
+    ignore_changes = [metadata["consumer-image"]]
   }
   depends_on = [
     google_artifact_registry_repository_iam_member.pull, google_cloud_run_v2_service_iam_member.invoke,

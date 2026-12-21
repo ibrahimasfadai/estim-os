@@ -7,9 +7,9 @@ import { useLocation, useNavigate } from 'react-router'
 import { Search as SearchIcon } from 'lucide-react'
 import type { LinesFile, ProjectBundle, ProjectId } from '../types/bundle'
 import type { Review } from '../types/review'
-import { api, isProjectId, loadManifest, runPath } from '../projects'
+import { api, isProjectId, loadBundle, loadManifest, runPath } from '../projects'
 import { showPanel, useProj, useStore } from '../state/store'
-import { useBundle } from '../app/data'
+import { useNamedBundle } from '../app/data'
 import { doneRun, useReadingOf, useReadings } from '../app/readings'
 import { useShellUi } from '../app/ui'
 import { where } from '../app/nav'
@@ -21,49 +21,59 @@ import { LevelChip } from '../ui/LevelChip'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { requestOpen } from './Kallpanel/bus'
 
-export function SearchModal() {
-  const open = useShellUi((s) => s.searchOpen)
-  const loc = useLocation()
-  const w = where(loc.pathname)
+/** The project Sök searches: the open one once its result is there, on a screen without one the newest of the list,
+ * else none, and then Sök is off. */
+export function useSearchTarget(): ProjectId | null {
+  const w = where(useLocation().pathname)
   const added = useStore((s) => s.added)
   const loaded = useReadings((s) => s.loaded)
   const here = w.kind === 'project' && isProjectId(w.id) ? w.id : undefined
   const reading = useReadingOf(here)
   const done = useReadings((s) => (here ? doneRun(s, here) : undefined))
-  const pid = !loaded ? null : w.kind === 'project' ? (here && (done || !reading) ? here : null) : added[0] ?? null
-  if (!open) return null
-  return createPortal(<Dialog key={pid ?? '-'} pid={pid} />, document.body)
+  if (!loaded) return null
+  if (w.kind !== 'project') return added[0] ?? null
+  return here && (done || !reading) ? here : null
 }
 
-/** What the search reads in one project, null until it has loaded. */
-function useSearched(pid: ProjectId | null): { b: ProjectBundle; corpus: Corpus; review: Review | null } | null {
-  const b = useBundle(pid)
-  const run = useReadings((s) => (pid ? doneRun(s, pid) : undefined))
-  const [found, setFound] = useState<{ corpus: Corpus; review: Review | null } | null>(null)
+export function SearchModal() {
+  const open = useShellUi((s) => s.searchOpen)
+  const pid = useSearchTarget()
+  useEffect(() => { if (open && !pid) useShellUi.getState().setSearch(false) }, [open, pid])
+  if (!open || !pid) return null
+  return createPortal(<Dialog key={pid} pid={pid} />, document.body)
+}
+
+type Searched = { b: ProjectBundle; corpus: Corpus; review: Review | null }
+
+/** What the search reads in one project: null while it loads, 'failed' when a part of it could not be fetched. */
+function useSearched(pid: ProjectId, attempt: number): Searched | 'failed' | null {
+  const run = useReadings((s) => doneRun(s, pid))
+  const [found, setFound] = useState<Searched | 'failed' | null>(null)
   useEffect(() => {
-    if (!pid || !b) return
     let live = true
-    if (run) {
-      api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
-        .then((r) => (r.ok ? (r.json() as Promise<Review>) : null))
-        .then((review) => { if (live && review) setFound({ corpus: quotesCorpus(review.sources), review }) })
-        .catch(() => {})
-    } else {
-      loadManifest(pid).then(async (m) => {
-        const files: Record<string, LinesFile> = {}
-        await Promise.all(Object.entries(m.docs).filter(([, d]) => d.lines).map(async ([d]) => { const lf = await loadLines(pid, d); if (lf) files[d] = lf }))
-        if (live) setFound({ corpus: linesCorpus(b, files), review: null })
-      }).catch(() => {})
+    setFound(null)
+    const text = async (b: ProjectBundle): Promise<Searched> => {
+      if (run) {
+        const r = await api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
+        if (!r.ok) throw new Error(`${r.status}`)
+        const review = (await r.json()) as Review
+        return { b, corpus: quotesCorpus(review.sources), review }
+      }
+      const m = await loadManifest(pid)
+      const files: Record<string, LinesFile | null> = {}
+      await Promise.all(Object.entries(m.docs).filter(([, d]) => d.lines).map(async ([d]) => { files[d] = await loadLines(pid, d) }))
+      return { b, corpus: linesCorpus(b, files), review: null }
     }
+    loadBundle(pid).then(text).then((x) => { if (live) setFound(x) }, () => { if (live) setFound('failed') })
     return () => { live = false }
-  }, [pid, b, run])
-  return b && found ? { b, ...found } : null
+  }, [pid, run, attempt])
+  const b = useNamedBundle(found && found !== 'failed' ? found.b : null)
+  return found === 'failed' ? found : found && b ? { ...found, b } : null
 }
 
 type Row = { key: string; go: () => void }
-const NONE: Results = { posts: [], lines: [], asks: [], nLines: 0, pages: 0, linked: 0, whole: true }
 
-function Dialog({ pid }: { pid: ProjectId | null }) {
+function Dialog({ pid }: { pid: ProjectId }) {
   const nav = useNavigate()
   const loc = useLocation()
   const close = () => useShellUi.getState().setSearch(false)
@@ -74,18 +84,20 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
   const setQ = (v: string) => { setQuery(v); setPicked(null) }
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const data = useSearched(pid)
-  const st = useProj(pid ?? '')
+  const [attempt, setAttempt] = useState(0)
+  const got = useSearched(pid, attempt)
+  const data = got === 'failed' ? null : got
+  const st = useProj(pid)
   const b = data?.b ?? null
 
   useEffect(() => { input.current?.select() }, [])
   const calc = useMemo(() => (data ? (data.review ? reviewCalc(data.b, data.review) : computeCalc(data.b, st)) : null), [data, st])
   const tries = useMemo(() => (data ? suggestions(data.b, data.corpus) : []), [data])
-  const res: Results | null = useMemo(() => (data ? search(data.b, q, data.corpus) : pid ? null : NONE), [data, q, pid])
+  const res: Results | null = useMemo(() => (data ? search(data.b, q, data.corpus) : null), [data, q])
 
   const go = (tab: string, sel: string) => { close(); showPanel(); nav(`/p/${pid}/${tab}?sel=${encodeURIComponent(sel)}`) }
   const rows: Row[] = []
-  if (res && pid) {
+  if (res) {
     res.posts.forEach((p) => rows.push({ key: `p:${p.nr}`, go: () => go('moment', `p:${p.nr}`) }))
     res.lines.forEach((l, i) => rows.push({ key: `l:${i}`, go: () => {
       close()
@@ -124,6 +136,11 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
           <button className="b mono" onClick={close} style={{ fontSize: 11, border: '1px solid var(--head)', borderRadius: 6, padding: '2px 7px', color: 'var(--ink-2)' }}>Esc</button>
         </div>
         <div ref={list} data-testid="search-results" style={{ overflowY: 'auto', padding: '6px 8px 12px' }}>
+          {got === 'failed' && (
+            <p data-testid="search-summary" style={{ margin: '8px 8px 4px', fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '10px 12px', background: 'var(--chip)' }}>
+              Kalkylen kunde inte hämtas. <button className="b" onClick={() => setAttempt((n) => n + 1)} style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Försök igen</button>
+            </p>
+          )}
           {empty && tries.length > 0 && (
             <>
               <div className="lbl" style={{ padding: '12px 10px 8px' }}>Prova</div>

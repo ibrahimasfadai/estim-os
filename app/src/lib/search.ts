@@ -25,8 +25,9 @@ export interface TextLine { d: string; p: number; t: string; boxes: Rect[]; q?: 
 /** The text a search reads. whole: every printed line of the tender, so a count of its pages is true. */
 export interface Corpus { lines: TextLine[]; whole: boolean }
 
-/** Every printed line of a run this browser keeps; a short line takes the next one as context. */
-export function linesCorpus(b: ProjectBundle, files: Record<string, LinesFile>): Corpus {
+/** Every printed line of a run this browser keeps; a short line takes the next one as context. A file that did not
+ * load (null) leaves the text short of whole. */
+export function linesCorpus(b: ProjectBundle, files: Record<string, LinesFile | null>): Corpus {
   const lines: TextLine[] = []
   for (const d of b.docs) files[d.id]?.forEach((pg, pi) => pg.forEach((ln, li) => {
     const next = pg[li + 1]?.[4]
@@ -34,7 +35,7 @@ export function linesCorpus(b: ProjectBundle, files: Record<string, LinesFile>):
     const left = Math.max(0, x - 0.6)
     lines.push({ d: d.id, p: pi + 1, t: t.length < 70 && next ? `${t} ${next}` : t, boxes: [[left, Math.max(0, y - 0.35), Math.min(100 - left, w + 1.2), h + 0.7]] })
   }))
-  return { lines, whole: true }
+  return { lines, whole: Object.values(files).every(Boolean) }
 }
 
 /** A private reading keeps the quotes of its final citations and no other text of the tender. */

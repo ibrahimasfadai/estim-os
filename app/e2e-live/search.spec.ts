@@ -32,6 +32,17 @@ test('Sök finds a word in the posts, the tender text and the questions, and a h
   await expect(page.getByTestId('kallpanel').getByText('Träff', { exact: true })).toBeVisible()
 })
 
+test('Sök says when the project could not be fetched, and tries again on request', async ({ page }) => {
+  await page.route('**/api/projects/brf-lonnen', (route) => route.fulfill({ status: 500 }))
+  await page.goto(`${P}/oversikt`)
+  await page.getByTestId('search-btn').click()
+  const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
+  await expect(dialog.getByTestId('search-summary')).toHaveText('Kalkylen kunde inte hämtas. Försök igen')
+  await page.unroute('**/api/projects/brf-lonnen')
+  await dialog.getByRole('button', { name: 'Försök igen' }).click()
+  await expect(dialog.getByText('Prova')).toBeVisible()
+})
+
 test('the list finds a project by its name and says so when nothing matches', async ({ page }) => {
   await page.goto('/projekt')
   const rows = page.locator('[data-testid^="list-row-"]')

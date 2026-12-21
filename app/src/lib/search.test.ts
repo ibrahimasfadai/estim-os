@@ -58,6 +58,12 @@ describe('a run with every printed line', () => {
     expect(r.posts.map((p) => p.nr)).toEqual(['1.1'])
     expect(coverage(r, 'stege')).toBe('Ingen träff i underlagets text.')
   })
+
+  test('a lines file that did not load leaves no sentence that counts pages', () => {
+    const short = linesCorpus(b, { D1: [[line('Kabel EKK 3G1,5')]], D2: null })
+    expect(coverage(search(b, 'kabel', short), 'kabel')).toBeNull()
+    expect(coverage(search(b, 'stege', short), 'stege')).toBeNull()
+  })
 })
 
 describe('questions and risks', () => {

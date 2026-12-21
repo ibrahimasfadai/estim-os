@@ -109,7 +109,10 @@ BEGIN
                 OR item.preview->'total' IS DISTINCT FROM snapshot->'total')
             THEN RAISE check_violation; END IF;
         IF item.checked_groups ? idx THEN
-            IF item.checked_groups->idx IS DISTINCT FROM part THEN RAISE check_violation; END IF;
+            -- A group the consumer from before the step stored has no pages by file, and a replay keeps it so.
+            IF item.checked_groups->idx IS DISTINCT FROM
+                (CASE WHEN item.checked_groups->idx ? 'read' THEN part ELSE part - 'read' END)
+                THEN RAISE check_violation; END IF;
             RETURN;
         END IF;
         item.checked_groups := item.checked_groups || jsonb_build_object(idx, part);

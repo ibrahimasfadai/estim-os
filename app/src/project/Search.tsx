@@ -21,6 +21,7 @@ import { LevelChip } from '../ui/LevelChip'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { requestOpen } from './Kallpanel/bus'
 import { underlagLink } from './underlag'
+import { reviewed } from './context'
 
 /** The project Sök searches: the open one once its result is there, on a screen without one the newest of the list,
  * else none, and then every word finds nothing (map §1.2: Sök opens on every screen). */
@@ -63,7 +64,7 @@ function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed
         const r = await api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
         if (!r.ok) throw new Error(`${r.status}`)
         const review = (await r.json()) as Review
-        return { b, corpus: quotesCorpus(review.sources), review }
+        return { b: reviewed(b, review), corpus: quotesCorpus(review.sources), review }
       }
       const m = await loadManifest(pid)
       const files: Record<string, LinesFile> = {}

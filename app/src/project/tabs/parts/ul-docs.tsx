@@ -1,6 +1,8 @@
 // Owner: U3. Document order for the Underlag tab, and what a page gave as Underlag and Översikt count it.
 import type { Doc, Manifest, ProjectBundle } from '../../../types/bundle'
 import { pageState } from '../../../viewers/status'
+import { itemsOn } from '../../../viewers/pageIndex'
+import { anbudLists } from '../../../lib/truth'
 
 const ORDER = ['EL', 'Beskrivning', 'AF', 'Produktblad', 'Övriga', 'Bygg', 'K', 'A', 'Original']
 
@@ -11,13 +13,23 @@ export function orderGroups(docs: Doc[]): [string, Doc[]][] {
   return [...m.entries()].sort((a, z) => rank(a[0]) - rank(z[0]))
 }
 
-/** What a page gave. A page read from its picture is scanned whatever it gave. A copy of an earlier page counts there,
- * so it gives null. */
+const asked = new WeakMap<ProjectBundle, Set<string>>()
+/** The items Frågor och risker lists, its questions and its risks, by selection key. */
+function listed(b: ProjectBundle): Set<string> {
+  let s = asked.get(b)
+  if (!s) { const l = anbudLists(b); s = new Set([...l.fragor, ...l.forbehall].map((x) => x.sel)); asked.set(b, s) }
+  return s
+}
+
+/** What a page gave. A page read from its picture is scanned whatever it gave. A page a post, a question or a risk quotes
+ * gave posts (reference design §9: the one-file legend names it Gav poster with its parts). A copy of an earlier page
+ * counts there, so it gives null. */
 export type PageKind = 'link' | 'krav' | 'info' | 'scan'
 export function pageKind(b: ProjectBundle, m: Manifest, d: Doc, p: number): PageKind | null {
   const pg = d.pages[p - 1]
   if (pg.duplicateOf) return null
   if (m.docs[d.id]?.ocr?.includes(p) || pg.status === 'image') return 'scan'
   const s = pageState(b, d, p)
-  return s === 'link' || s === 'krav' ? s : 'info'
+  if (s === 'link' || itemsOn(b, d.id, p).some((x) => listed(b).has(x.key))) return 'link'
+  return s === 'krav' ? 'krav' : 'info'
 }

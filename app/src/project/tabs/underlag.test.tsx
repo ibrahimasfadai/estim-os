@@ -79,14 +79,17 @@ test('a link from another tab opens the file at its page with the item dark and 
   expect(tags(draw(<Underlag />, both, '/p/ekorren/underlag?doc=el&page=11'), false).filter((t) => t.startsWith('2.'))).toEqual(['2.1'])
 })
 
-test('a page with only a question is named as the list of files counts it, and a link tags the question as a flag where a pick here keeps its number', () => {
+test('a page with only a question gave posts, in its legend and on the list of files, and a link tags the question as a flag where a pick here keeps its number', () => {
   const at: Ref = { d: 'el', p: 2, r: [[20, 40, 30, 2]] }
   const b = { ...ekorren, flags: ekorren.flags.map((f) => (f.id === 'f1' ? { ...f, refs: [at] } : f)) }
   const search = '?doc=el&page=2&sel=f%3Af1'
   const picked = draw(<Underlag />, b, `/p/ekorren/underlag${search}`, { sel: 'f:f1' })
-  // pageKind counts a page whose only item is a question with the requirements, on the list, the totals and Översikt
-  expect(picked).toContain('Den här sidan: Gav leveranskrav · 1 fråga')
-  expect(picked).toContain('Gav leveranskrav · leveranskraven finns under Leveranskrav')
+  expect(picked).toContain('Den här sidan: Gav poster · 1 fråga')
+  expect(picked).toContain('Gav poster · 1 sak i kalkylen')
+  // the list's totals count the page with the pages that gave posts, as the legend names it
+  const gave = (bb: ProjectBundle) => draw(<Underlag />, bb, '/p/ekorren/underlag').match(/Gav poster<\/span><span class="num">([^<]+)</)?.[1]
+  const none = { ...ekorren, flags: ekorren.flags.map((f) => (f.id === 'f1' ? { ...f, refs: [] } : f)) }
+  expect(Number(gave(b))).toBe(Number(gave(none)) + 1)
   expect(dark(picked)).toEqual(['F1'])
   const back = { label: 'Översikt', to: '/p/ekorren/oversikt', y: 0 }
   expect(dark(draw(<Underlag />, b, { pathname: '/p/ekorren/underlag', search, state: { back, hit: at } }, { sel: 'f:f1' }))).toEqual(['!'])

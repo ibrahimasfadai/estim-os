@@ -18,7 +18,7 @@ interface Correction { nr: string; quantity: number; who: string }
 /** Plays the private server for a finished reading of the invented tender, to a person with `role`, with the
  * corrections `saved` already made and the reading's figures `read` in place of the tender's. A correction the page
  * sends is kept once `held` settles and answered as api/review.py does: a quantity back to the reading's is no
- * correction. A post the reading gave no quantity blocks the download until one is saved, and the download approves
+ * correction, and an assumed one confirmed as it stands is. A post the reading gave no quantity blocks the download until one is saved, and the download approves
  * only the current revision. Returns the corrections and the download and purchase list revisions the page sent. */
 async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correction[] = [], read: Record<string, number> = {},
   held: Promise<void> = Promise.resolve()) {
@@ -33,10 +33,11 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
   const listed: string[] = []
   let approved = ''
   const review = () => {
-    const changes = new Map(history.map((e) => [e.nr, e.quantity]))
+    const last = new Map(history.map((e) => [e.nr, e]))
     const posts = b.posts.map((p: Post) => {
-      const corrected = changes.has(p.nr) && changes.get(p.nr) !== p.q
-      const q = corrected ? changes.get(p.nr)! : p.q
+      const e = last.get(p.nr)
+      const corrected = !!e && (e.quantity !== p.q || e.before === e.quantity)
+      const q = e && corrected ? e.quantity : p.q
       const included = !p.outside && p.lvl !== 'EXT'
       const h = included && q != null && (corrected || !['SP', 'SM'].includes(p.lvl)) ? q * p.t : 0
       return { ...p, q, h, included, corrected, whole: p.unit === 'st', original: p.q, missing: p.q == null }
@@ -58,7 +59,8 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
     const { nr, quantity } = r.request().postDataJSON()
     await held
     sent.push({ nr, quantity })
-    history.push({ seq: history.length + 1, at: '2026-12-21T12:00:00Z', revision: `r${history.length}`, before: null, nr, quantity, who: EMAIL })
+    const before = review().posts.find((p: Post) => p.nr === nr)?.q ?? null
+    history.push({ seq: history.length + 1, at: '2026-12-21T12:00:00Z', revision: `r${history.length}`, before, nr, quantity, who: EMAIL })
     return r.fulfill({ json: review() })
   })
   await page.route(path('/review/export'), (r) => {
@@ -76,7 +78,7 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
     if (revision !== now.revision || now.blocked.length || (role !== 'owner' && !now.approved)) return r.fulfill({ status: 409, json: { error: 'stale revision' } })
     return r.fulfill({ body: '\ufeffArtikel;Mängd;Enhet;E-nummer\r\n', contentType: 'text/csv; charset=utf-8' })
   })
-  return { sent, exported, listed }
+  return { sent, exported, listed, history }
 }
 
 /** The first open shows what the reading read; "Öppna kalkylen" opens Översikt. */
@@ -207,6 +209,40 @@ test('a post row opens the post in the Källpanel, whose Mängd saves on Enter, 
   await expect(page.getByText('Post 1.1 är inte sparad.')).toBeVisible()
   await expect(qty).toHaveValue('9')
   expect(sent).toEqual([{ nr: '1.1', quantity: 9 }])
+})
+
+test('an assumed quantity becomes the person\'s when they confirm it as it stands with Bekräfta', async ({ page }) => {
+  const { sent } = await playFinished(page, 'owner')
+  await open(page)
+  await page.goto(`/p/${P}/moment?sel=p:1.2`)
+  const panel = page.getByTestId('kallpanel')
+  await expect(panel.getByText('eller ändra mängden nedan')).toBeVisible()
+  await panel.getByRole('button', { name: 'Bekräfta 120 m' }).click()
+  await expect(page.getByTestId('toast')).toHaveText('Post 1.2 är bekräftad av dig.')
+  expect(sent).toEqual([{ nr: '1.2', quantity: 120 }])
+  await expect(panel.getByText('Satt av dig').first()).toBeVisible()
+  await expect(panel.getByRole('button', { name: /^Bekräfta/ })).toHaveCount(0)
+})
+
+test('a confirmation that does not stand says so, and a colleague\'s that came first is not told as the person\'s', async ({ page }) => {
+  const { history } = await playFinished(page, 'owner')
+  await open(page)
+  await page.goto(`/p/${P}/moment?sel=p:1.2`)
+  const panel = page.getByTestId('kallpanel'), toast = page.getByTestId('toast')
+  const correct = `**/api/projects/${P}/runs/*/review/correct`
+  await page.route(correct, (r) => r.fulfill({ status: 500 }))
+  await panel.getByRole('button', { name: 'Bekräfta 120 m' }).click()
+  await expect(toast).toHaveText('Post 1.2 är inte sparad.')
+  await expect(panel.getByRole('button', { name: 'Bekräfta 120 m' })).toBeVisible()
+  await toast.getByRole('button', { name: 'Stäng' }).click()
+  // a colleague confirms the same figure first, so the person's save comes on a stale revision
+  await page.route(correct, (r) => {
+    history.push({ seq: history.length + 1, at: '2026-12-21T12:00:00Z', revision: `r${history.length}`, before: 120, nr: '1.2', quantity: 120, who: 'kollega@example.com' })
+    return r.fulfill({ status: 409, json: { error: 'stale revision' } })
+  })
+  await panel.getByRole('button', { name: 'Bekräfta 120 m' }).click()
+  await expect(panel.getByText('Satt av en kollega').first()).toBeVisible()
+  await expect(toast).toHaveCount(0)
 })
 
 test('a viewer of a finished private reading sees a post\'s quantity in the Källpanel without a field', async ({ page }) => {

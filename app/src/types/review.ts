@@ -22,6 +22,9 @@ export interface Review {
   /** A purchase the reading could not confirm has no count. */
   products: Product[]
   sources: Cited[]
+  /** The document codes the tender's page text prints as words, which a private reading keeps in place of that text;
+   * null for a reading with no checkpoint. */
+  printed: string[] | null
   history: Decision[]
   name: string
   krav: Krav[]

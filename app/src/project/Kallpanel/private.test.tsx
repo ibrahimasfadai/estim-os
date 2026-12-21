@@ -22,6 +22,7 @@ import { GuideMark } from '../tabs/parts/an-ui'
 mock.module('openseadragon', () => ({ default: {} }))
 const { SourceViewer } = await import('./SourceViewer')
 const { default: Underlag } = await import('../tabs/Underlag')
+const { default: Inkop } = await import('../tabs/Inkop')
 
 /** A private reading that cites pages 2 and 5 of El. */
 const CITED = [2, 5]
@@ -166,4 +167,43 @@ test('a count from a drawing shows the drawing as a page chip under Antalet, wit
   expect(antalet).toMatch(/<button[^>]*>El s\. 1</)
   expect(html).not.toContain('Visa på ritningen')
   expect(html).not.toContain('Räknat ur ritningen')
+})
+
+test('an assumed quantity nobody changed offers Bekräfta to whoever may change it, and to nobody else (reference design §19)', () => {
+  const p = ekorren.posts.find((x) => x.nr === '6.3')!
+  const at = (own: Partial<Review['posts'][number]>) => ({ ...review, posts: [{ ...p, included: true, corrected: false, whole: true, original: p.q, missing: false, h: 0, ...own }] }) as unknown as Review
+  const BUTTON = 'Bekräfta 60 st', AFTER = 'eller ändra mängden nedan'
+  expect(card('p:6.3', ekorren, { review: at({}), edits: 'quantity' })).toContain(BUTTON)
+  expect(card('p:6.3', ekorren, { review: at({}), edits: 'quantity' })).toContain(AFTER)
+  expect(card('p:6.3')).toContain(BUTTON) // a run this browser keeps
+  expect(card('p:6.3', ekorren, { review: at({}), edits: 'none' })).not.toContain(BUTTON)
+  expect(card('p:6.3', ekorren, { review: at({ corrected: true }), edits: 'quantity' })).not.toContain('Bekräfta')
+  expect(card('p:1.3', ekorren, { review: at({ nr: '1.3', lvl: 'B' }), edits: 'quantity' })).not.toContain('Bekräfta')
+  // a share has no Mängd to confirm: its figure is the base it is a share of
+  for (const nr of ['2.8', '10.1']) expect(card(`p:${nr}`)).not.toContain('Bekräfta')
+  // a figure the server takes for no post, zero or a decimal on a whole unit, offers nothing to confirm
+  expect(card('p:2.6', ekorren, { review: at({ nr: '2.6', q: 0, unit: 'rum' }), edits: 'quantity' })).not.toContain('Bekräfta')
+  expect(card('p:6.3', ekorren, { review: at({ q: 2.5 }), edits: 'quantity' })).not.toContain('Bekräfta')
+})
+
+test("a private reading's product card links to no internal check of the reading; a run this browser keeps still does", () => {
+  const prod = ekorren.products.find((x) => x.id === 'L1')!
+  const supply = { id: 'supply-L1', kind: 'saknas', internal: true, title: 'Inköpsrad L1. Leveransansvaret är oklart.', desc: '', refs: [], posts: prod.posts }
+  const b = { ...ekorren, qualityReview: {}, flags: [...ekorren.flags, supply] } as unknown as ProjectBundle
+  const LINK = 'Kontrollera leveransansvaret'
+  expect(card('prod:L1', b)).toContain(LINK)
+  expect(card('prod:L1', b, { review, edits: 'quantity' })).not.toContain(LINK)
+})
+
+test('a requirement of no post of its own reads in the Källpanel as the list says it', () => {
+  const k = ekorren.krav.find((x) => x.status === 'ej' && !x.why)!
+  const html = card(`k:${k.id}`)
+  expect(html).toContain('Ingen egen post')
+  expect(html).not.toContain('Annan entreprenad')
+})
+
+test('an empty purchase list shows its card head and no sentence of its own', () => {
+  const html = draw(<Inkop />, { ...ekorren, products: [] })
+  expect(html).toContain('Vad behöver köpas in')
+  expect(html).not.toContain('Läsningen tog inte fram några produkter.')
 })

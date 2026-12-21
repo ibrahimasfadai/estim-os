@@ -145,8 +145,8 @@ function DocRow({ d, c, open, n, h, first, onOpen }: { d: Doc; c: Record<PageKin
   if (c.scan) notes.push(['x', plural(c.scan, 'sida skannad, svårläst', 'sidor skannade, svårlästa')])
   // a page that holds a requirement Leveranskrav lists under Utan post i kalkylen, whatever else the page gave
   if (open) notes.push(['half', plural(open, 'sida gav leveranskrav utan post', 'sidor gav leveranskrav utan post')])
-  if (c.info && (n || c.krav || c.scan)) notes.push(['ring', plural(c.info, 'sida rör inte el', 'sidor rör inte el')])
-  if (!notes.length) notes.push(n || c.krav ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
+  if (c.info && (n || c.link || c.krav || c.scan)) notes.push(['ring', plural(c.info, 'sida rör inte el', 'sidor rör inte el')])
+  if (!notes.length) notes.push(n || c.link || c.krav ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
   return (
     <button className={first ? 'b hov' : 'b'} data-testid={`ul-doc-${d.id}`} disabled={!first} onClick={() => first && onOpen({ d: d.id, p: first })}
       style={row}>

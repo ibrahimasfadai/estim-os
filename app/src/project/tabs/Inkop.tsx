@@ -56,7 +56,6 @@ export default function Inkop() {
     <div style={MAIN}>
       <section className="card" data-testid="inkop-list" aria-label="Inköpslista" style={{ overflow: 'hidden' }}>
         <CardHead title="Vad behöver köpas in" count={ps.length ? plural(ps.length, 'produkt', 'produkter') : undefined} />
-        {!ps.length && <div style={{ padding: '0 18px 12px', marginTop: -4, fontSize: 13.5, color: 'var(--ink-2)' }}>Läsningen tog inte fram några produkter.</div>}
         {ps.length > 0 && (
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 640 }}>
             <div style={{ ...GRID, padding: '8px 18px', ...QUIET, borderTop: '1px solid var(--row)' }}>

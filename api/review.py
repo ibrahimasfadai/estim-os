@@ -143,7 +143,7 @@ def _review(db: Connection, slug: str, run: str) -> tuple[dict, dict]:
             r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files) AND NOT EXISTS (
                 SELECT FROM jsonb_each_text(r.sources->'pages') s
                 LEFT JOIN reading_pages p ON (p.firm,p.job,p.attempt,p.path) = (r.firm,r.job,r.attempt,s.key)
-                WHERE encode(p.digest,'hex') IS DISTINCT FROM s.value)
+                WHERE encode(p.digest,'hex') IS DISTINCT FROM s.value), j.preview->'docs'
         FROM jobs j JOIN assignments a USING (firm, tender)
         JOIN tenders t ON (t.firm, t.id) = (j.firm, j.tender)
         JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
@@ -151,13 +151,16 @@ def _review(db: Connection, slug: str, run: str) -> tuple[dict, dict]:
     """, (slug, run)).fetchone()
     if not row:
         raise Refused(404, "no completed estimate")
-    role, name, attempt, bundle, sources, fingerprint, intact = row
+    role, name, attempt, bundle, sources, fingerprint, intact, docs = row
     if not intact:
         raise Refused(409, "source changed")
     found = ((bundle.get("meta") or {}).get("name") or "").strip() or name
+    # The document codes the tender's page text prints as words, as the reading's checkpoint found them
+    # (pipeline/preview.py, _sources). The app names a document in prose only where none could be the tender's own.
+    printed = [d["id"] for d in docs if d["printed"]] if docs else None
     # The revision keeps the name the tender was opened under, so an approval given before stays valid.
     return {"role": role, **replay(run, name, attempt, bundle, sources, fingerprint, events(db, run)),
-            "name": found}, bundle
+            "name": found, "printed": printed}, bundle
 
 
 def events(db: Connection, run: str) -> list:
@@ -218,9 +221,11 @@ def cited(db: Connection, slug: str, name: str) -> bytes:
 def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, fingerprint: bytes,
            history: list) -> dict:
     edits = [event for event in history if event["nr"] is not None]
-    # A quantity set back to the reading's is no correction.
+    # A quantity set back to the reading's is no correction; an assumed one confirmed as it stands is (confirms).
     read = {p["nr"]: p["q"] for p in bundle["posts"]}
-    changes = {nr: q for nr, q in {e["nr"]: e["quantity"] for e in edits}.items() if q != read.get(nr)}
+    last = {e["nr"]: e for e in edits}
+    changes = {nr: e["quantity"] for nr, e in last.items()
+               if e["quantity"] != read.get(nr) or e.get("before") == e["quantity"]}
     gaps = sources.get("quantityGaps", {})
     missing = set(gaps.get("posts", []))
     filled = frozenset(p["nr"] for p in bundle["posts"] if p["nr"] in missing and p["nr"] in changes
@@ -237,6 +242,19 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, finge
     return {**calc, "attempt": attempt, "revision": revision, "approved": approved, "history": history,
             "sources": sources["refs"], "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
             "checklist": bundle["checklist"]}
+
+
+def confirms(p: dict) -> bool:
+    """An assumed quantity nobody has changed, which the person may take as theirs as it stands (reference design §19,
+    Bekräfta): the one correction that keeps the figure."""
+    return p["lvl"] == "A" and not p["corrected"] and p["q"] is not None
+
+
+def takes(p: dict, q) -> bool:
+    """Whether a post of the result takes q as a correction (app/src/project/review.ts, takes): a counted post, a
+    number above zero, whole on a whole unit, and another figure than the post has unless it confirms an assumed one."""
+    return bool(p["included"] and p["unit"] != "%" and type(q) in (int, float) and 0 < q <= 1_000_000_000
+                and (q != p["q"] or confirms(p)) and not (p["whole"] and q % 1))
 
 
 def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> dict | bytes:
@@ -266,8 +284,7 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
         return excel(result, bundle["docs"], who) if action == "export" else purchases(result)
     p = next((p for p in result["posts"] if p["nr"] == body["nr"]), None)
     q = body["quantity"]
-    if (not p or not p["included"] or p["unit"] == "%" or type(q) not in (int, float)
-            or not 0 < q <= 1_000_000_000 or q == p["q"] or (p["whole"] and q % 1)):
+    if not p or not takes(p, q):
         raise Refused(400, "invalid correction")
     _record(db, slug, run, result, who, body["nr"], p["q"], q)
     return _review(db, slug, run)[0]

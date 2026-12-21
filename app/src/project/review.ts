@@ -6,10 +6,14 @@ import type { ProjectId } from '../types/bundle'
 import { toast } from '../export/download'
 import type { Review, ReviewPost } from '../types/review'
 
-/** Whether the server takes this quantity for the post (api/review.py, decide): above zero, not the figure it has, and
- * whole on a whole unit. */
+/** An assumed quantity nobody has changed, which the person may take as theirs as it stands (reference design §19,
+ * Bekräfta; api/review.py, confirms). */
+const confirms = (post: ReviewPost) => post.lvl === 'A' && !post.corrected && post.q != null
+
+/** Whether the server takes this quantity for the post (api/review.py, takes): above zero, whole on a whole unit, and
+ * another figure than it has unless it confirms an assumed one. */
 export const takes = (post: ReviewPost, quantity: number | null | undefined): quantity is number =>
-  quantity != null && quantity > 0 && quantity !== post.q && !(post.whole && quantity % 1)
+  quantity != null && quantity > 0 && (quantity !== post.q || confirms(post)) && !(post.whole && quantity % 1)
 
 export interface Reviewed {
   /** The figures, null until they load and on a run this browser keeps. */
@@ -61,6 +65,8 @@ export function useReview(id: ProjectId, run: string | undefined): Reviewed {
   const correct = useCallback((nr: string, quantity: number | null) => {
     const post = latest.current.review?.posts.find((p) => p.nr === nr)
     if (!url || !post || !takes(post, quantity)) return
+    // a confirmation keeps the figure, so only the post's being corrected shows that it stood
+    const confirming = quantity === post.q
     void enqueue(async () => {
       const shown = latest.current.review
       if (latest.current.url !== url || !shown) return
@@ -72,7 +78,8 @@ export function useReview(id: ProjectId, run: string | undefined): Reviewed {
         if (r.ok) return show(url, await r.json())
       } catch { /* a lost answer: what the server keeps decides */ }
       await load(url)
-      if (latest.current.url === url && latest.current.review?.posts.find((p) => p.nr === nr)?.q !== quantity) toast(`Post ${nr} är inte sparad.`)
+      const kept = latest.current.review?.posts.find((p) => p.nr === nr)
+      if (latest.current.url === url && (kept?.q !== quantity || (confirming && !kept.corrected))) toast(`Post ${nr} är inte sparad.`)
     })
   }, [url, enqueue, load, show])
 

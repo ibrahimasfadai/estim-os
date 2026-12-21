@@ -21,15 +21,17 @@ import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
 import { COUNTS, drawingCount, noCountWhy, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
+import { takes } from '../review'
+import { toast } from '../../export/download'
 import { Comment, Quantity } from './Quantity'
 
-export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: KR_ST.info, ej: 'Annan entreprenad' }
+export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: KR_ST.info, ej: KR_ST.ej }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
 
 export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
-  const { id, b, openRef, select, doc: docOf } = useProject()
+  const { id, b, openRef, select, review, doc: docOf } = useProject()
   const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
@@ -97,7 +99,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
               {p.data && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3, lineHeight: 1.45 }}>{p.data}</span>}
             </span>
           </div>
-          <PurchaseFacts p={p} b={b} select={select} />
+          <PurchaseFacts p={p} b={b} select={select} checks={!review} />
           <MaterialLinks b={b} item={p} select={select} />
           <PostLinks nrs={p.posts} />
         </Card>
@@ -130,8 +132,9 @@ function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; 
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, review, edits } = useProject()
-  const colleague = byColleague(review, p.nr, useMe((s) => s.me?.email))
+  const { id, calc, b, select, review, edits, correct, saved } = useProject()
+  const me = useMe((s) => s.me?.email)
+  const colleague = byColleague(review, p.nr, me)
   const refs = p.refs
   // The drawing a count is taken from is a chip like any page: a click shows it with the counted symbols marked.
   const qtyRefs = [...(p.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : []), ...(p.qtyRefs ?? [])]
@@ -147,6 +150,17 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   // a changed quantity says what estim had (D61); an assumed one what estim counted with (reference design §19)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
   const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined) : p.estimate ? `estim har räknat med ${fmtQ(p.estimate.q)} ${p.unit}. ${p.estimate.basis}` : basisText(p, b.tables)
+  // an assumed quantity nobody changed is taken as it stands by whoever may change it (reference design §19, Bekräfta):
+  // a post with a Mängd field, and on a private reading a figure the server takes
+  const rp = review?.posts.find((x) => x.nr === p.nr)
+  const asIs = lvl === 'A' && !pc?.qOverridden && !pct && !p.pctOf && (edits === 'all' || (edits === 'quantity' && !!rp?.included && takes(rp, rp.q))) ? pc?.q ?? null : null
+  const confirm = (q: number) => {
+    const done = () => toast(`Post ${p.nr} är bekräftad av dig.`)
+    correct(p.nr, q)
+    // a refused save says so itself (review.ts); a colleague's confirmation that came first is not the person's
+    if (review) void saved().then((r) => { if (r?.posts.find((x) => x.nr === p.nr)?.corrected && !byColleague(r, p.nr, me)) done() })
+    else done()
+  }
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
   const goTab = useGoTab()
   const t = pc?.t ?? p.t
@@ -186,6 +200,12 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
             </span>
           </span>
           {qtyRefs.length > 0 && <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips(qtyRefs, true)}</span>}
+          {asIs != null && (
+            <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 10px' }}>
+              <button className="btnp" data-testid={`confirm-${p.nr}`} onClick={() => confirm(asIs)} style={{ height: 32, fontSize: 13 }}>{`Bekräfta ${fmtQ(asIs)} ${p.unit}`}</button>
+              <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>eller ändra mängden nedan</span>
+            </span>
+          )}
         </span>
         {guide && pc?.q != null && !pc.qOverridden && !unknown && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Vägledande ritning</span>

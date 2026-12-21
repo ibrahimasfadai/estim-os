@@ -142,6 +142,21 @@ test('while the list cannot be read, the list and a project link say so in one s
   await expect(page.getByTestId('projects-reconnecting')).toHaveCount(0)
 })
 
+test('a result that cannot be fetched says so in one grey line, and Försök igen reads the list again before it retries', async ({ page }) => {
+  let down = true, lists = 0
+  await page.route('**/api/projects', (route) => { lists++; return route.continue() })
+  await page.route(`**/api${P.replace('/p/', '/projects/')}`, (route) => (down ? route.fulfill({ status: 503, body: '' }) : route.continue()))
+  await page.goto(`${P}/oversikt`)
+  await expect(page.getByText('Kalkylen kunde inte hämtas.')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('Det gick inte att öppna resultatet')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Ladda om sidan' })).toHaveCount(0)
+  down = false
+  const seen = lists
+  await page.getByRole('button', { name: 'Försök igen' }).click()
+  await expect(page.getByTestId('ov-total')).toBeVisible()
+  expect(lists).toBeGreaterThan(seen)
+})
+
 test('no tab shows a false claim', async ({ page }) => {
   await page.goto('/projekt')
   await expect(page.getByTestId('list-row-brf-lonnen')).toContainText('Under kalkyl')

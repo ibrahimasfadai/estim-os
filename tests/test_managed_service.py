@@ -27,7 +27,7 @@ from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from api import reading
-from api.review import excel, purchases, replay
+from api.review import excel, purchases, replay, takes
 from pipeline import fast_extract
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -546,7 +546,7 @@ def review(owner, site, google, environment):
     pid, user = member(owner, google, site[0], company, "owner")
     grant(owner, company, pid)
     authorize(owner, company)
-    docs = [a4_pdf([["Leverera och montera 1 uttag", "Angebud", "Pris kr"], [NOTE]]),
+    docs = [a4_pdf([["Leverera och montera 1 uttag", "Angebud", "Pris kr"], [NOTE, "Dorrtyp D2"]]),
             a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])]
     upload = start(user, company, intent(*docs))
     for i, data in enumerate(docs):
@@ -633,6 +633,31 @@ def test_the_file_names_a_level_as_the_screen_does_and_a_colleagues_quantity_as_
     assert column("kollega@firma.se")[2] == "Satt av dig"
 
 
+def test_an_assumed_quantity_confirmed_as_it_stands_is_the_persons():
+    """Bekräfta (reference design §19) saves the figure an assumed post shows while nobody has changed it, and the file
+    then names it as the person's. A stated figure, or one confirmed already, takes no such correction, and a quantity
+    set back to the reading's is still none."""
+    ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
+    posts = [{"nr": f"1.{i}", "sec": "1", "name": "Uttag", "unit": "st", "q": 4, "t": 1, "lvl": lvl, "refs": [ref]}
+             for i, lvl in enumerate(["A", "B"], 1)]
+    bundle = {"posts": posts, "checklist": [], "flags": [], "krav": [], "products": []}
+
+    def at(*edits):
+        history = [{"nr": "1.1", "before": before, "quantity": q, "revision": "r", "who": "du@firma.se"}
+                   for before, q in edits]
+        return replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", history)
+
+    first = at()
+    assumed, stated = first["posts"]
+    assert takes(assumed, 4) and not takes(stated, 4) and takes(stated, 5)
+    confirmed = at((4, 4))
+    post = confirmed["posts"][0]
+    assert post["corrected"] and post["q"] == 4 and confirmed["revision"] != first["revision"] and not takes(post, 4)
+    book = openpyxl.load_workbook(io.BytesIO(excel(confirmed, [], "du@firma.se")), data_only=True)
+    assert list(book["Kalkyl"].values)[1][7] == "Satt av dig"
+    assert not at((4, 6), (6, 4))["posts"][0]["corrected"]
+
+
 def test_the_purchase_list_holds_the_rows_and_columns_of_inkop():
     """Swedish separators, so a spreadsheet in Sweden opens it in columns; a purchase with no count leaves it empty."""
     rows = purchases({"products": [{"name": "Kabel", "q": 12.5, "unit": "m", "enr": "24 803 65"},
@@ -675,7 +700,10 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
     slug = url.split("/")[3]
     row = next(p for p in status(user, "/api/projects") if p["id"] == slug)
     assert row["managed"] and "reading" not in row and {"client", "place", "deadline"} <= row.keys()
-    cited = status(user, url)["sources"][0]
+    shown = status(user, url)
+    cited = shown["sources"][0]
+    # A private reading keeps no page text: the app checks its codes against those the tender prints, here D2 on D1.
+    assert shown["printed"] == ["D2"]
     paths = [f"/api/projects/{slug}", f"/b/{slug}/manifest.json", f"/b/{slug}/files.json",
              f"/b/{slug}/pages/{cited['d']}-{cited['p']}.webp"]
     code, headers, body = user("GET", paths[0])

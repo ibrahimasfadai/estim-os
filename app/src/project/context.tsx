@@ -12,7 +12,7 @@ import type { Review } from '../types/review'
 import { API, api, asset, loadBundle, loadManifest } from '../projects'
 import { useNamedBundle } from '../app/data'
 import type { FileCheck } from '../app/reading'
-import { doneRun, useReadings } from '../app/readings'
+import { doneRun, refreshProjects, useReadings } from '../app/readings'
 import { computeCalc, reviewCalc } from '../lib/calc'
 import { nameDocs } from '../lib/docnames'
 import { distinct } from '../lib/refs'
@@ -81,9 +81,11 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
 
 const citation = (r: Ref) => JSON.stringify([r.d, r.p, r.line, r.endLine, r.q])
 
-/** A private reading's result as the screens read it: its purchases and checklist as the server calculated them, and
- * every citation with the boxes of its quote, found as the reader found them (pipeline/preview.py, final_sources). */
-function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
+/** A private reading's result as the screens read it: its purchases and checklist as the server calculated them, each
+ * document's code in its prose as the document's name (lib/docnames.ts, against the codes its page text prints, which
+ * the server sends in place of that text; with none known nothing is named), and every citation with the boxes of its
+ * quote, found as the reader found them (pipeline/preview.py, final_sources). */
+export function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
   const boxes = new Map(review.sources.map((r) => [citation(r), r.boxes]))
   const box = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(box)
@@ -92,7 +94,8 @@ function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
     if ('d' in o && 'p' in o && 'q' in o) { const r = boxes.get(citation(o as unknown as Ref)); return r ? { ...o, r } : o }
     return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k === 'cells' ? v : box(v)]))
   }
-  return box({ ...b, products: review.products, checklist: review.checklist }) as ProjectBundle
+  const own = { ...b, products: review.products, checklist: review.checklist }
+  return box(review.printed ? nameDocs(own, review.printed.join(' ')) : own) as ProjectBundle
 }
 
 /** The tender's page text, every line of every document, or null when a document's lines could not be read. */
@@ -120,7 +123,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     let live = true
     setB(null); setM(null); setFiles(null); setSym({}); setUnavailable(undefined)
     if (run) {
-      // A private reading's result is kept as it was delivered: its figures are the server's (project/review.ts).
+      // A private reading's figures are the server's (project/review.ts); reviewed() names its documents.
       Promise.all([loadBundle(id), loadManifest(id), api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null))])
         .then(([bb, mm, ff]) => { if (live) { setB(bb); setM(mm); setFiles(ff) } })
         .catch(() => { if (live) setUnavailable(id) })
@@ -177,18 +180,18 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     }
   }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams, run, review, correct, reload, saved])
 
-  if (run && (unavailable === id || failed)) return (
+  // D53 b: one grey line. Without a finished run the list may be out of date (an upload just sealed), so it is read
+  // again first, or every retry asks for a result the shell does not know yet.
+  const retry = () => {
+    if (!run) return void refreshProjects().catch(() => {}).finally(() => setAttempt((n) => n + 1))
+    setAttempt((n) => n + 1)
+    void reload()
+  }
+  if (unavailable === id || (run && failed)) return (
     <p style={{ margin: 0, padding: '40px 28px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>
-      Kalkylen kunde inte hämtas. <button className="b" onClick={() => { setAttempt((n) => n + 1); void reload() }}
+      Kalkylen kunde inte hämtas. <button className="b" onClick={retry}
         style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Försök igen</button>
     </p>
-  )
-  if (unavailable === id) return (
-    <section className="card" role="alert" style={{ margin: 24, padding: 24, maxWidth: 700 }}>
-      <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500 }}>Det gick inte att öppna resultatet</h2>
-      <p style={{ margin: '8px 0 16px', color: 'var(--ink-2)' }}>Ladda om sidan för att försöka igen.</p>
-      <button className="btn" onClick={() => location.reload()}>Ladda om sidan</button>
-    </section>
   )
   if (!value) return <>{fallback ?? null}</>
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the development AI gateway's address and caller's token in $ESTIM_DATA/.env, default ~/estim-os-data/.env, where
-# pipeline/read.py finds them (README, Commands). A developer's machine asks that AI gateway, ai-gateway-dev; only the
-# app on the server asks the production one.
+# pipeline/read.py finds them (README, Commands). A developer's machine asks that AI gateway, ai-gateway-dev, and
+# Finland's reader a gateway of its own.
 #
 # Neither value is shown anywhere. The script makes a key pair for this run alone, in a folder only this user reads,
 # deleted at the end, and starts .github/workflows/dev-gateway.yml on main with the public key. That run seals the

@@ -36,6 +36,7 @@ estimator's changes. The app shows the result and every source.
 ./setup                                                   # once, and after a dependency changes
 tools/dev-gateway.sh                                      # once: the development AI gateway in $ESTIM_DATA/.env
 ./dev                                                     # the API on your data and the app, until Ctrl-C
+.venv/bin/python -I tools/private_dev.py                  # private mode with a finished reading and every state
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
 
@@ -54,6 +55,17 @@ the token is never shown. It writes nothing unless that AI gateway names itself 
 log-in service, `tests/standin_identity.py`, which holds the accounts; then it prints the address to open and how to add
 an account to the stand-in (Accounts in `api/README.md`). Ctrl-C stops all three. `API_PORT` (default 8787), `APP_PORT`
 (default 5173) and `ID_PORT` (default 8785) change the ports.
+
+`tools/private_dev.py` shows private mode as Finland runs it, with no model request. It starts PostgreSQL in a
+temporary folder (`initdb` and `pg_ctl` on PATH), the API on it, the stand-in and the app, makes one invented firm
+with one account, and prints how to log in and a link to each tender. One tender is a finished reading: today's code
+builds it again from the answers of a stored run of the integrated reader, and it holds what a managed run keeps, the
+bundle, the final citations and the cited pages. The default run is the reading of 19 Dec of the 402-page tender that
+Finland read on 21 Dec; `--run` names another. The other tenders hold one reading each in every state the reading
+screens tell apart: a file check or reading in the queue or running, a duplicate file, an upload not yet sent, a
+cancelled reading and each kind of stop. No worker runs, the AI gateway's address is a closed local port, and the
+process may reach only 127.0.0.1. Ctrl-C stops it and deletes everything it made. `--app-port` (default 5175),
+`--api-port` (8777) and `--id-port` (8775) change the ports.
 
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 

@@ -11,7 +11,7 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['oversikt', (p) => p.getByTestId('ov-total')],
   ['underlag', (p) => p.getByTestId('ul-doc-D1')],
   ['krav', (p) => p.getByTestId('krav-flt-all')],
-  ['moment', (p) => p.getByTestId('mo-total')],
+  ['moment', (p) => p.getByTestId('sec-1')],
   ['inkop', (p) => p.getByTestId('inkop-list')],
   ['mangder', (p) => p.getByText('Inga mängder')],
   ['anbud', (p) => p.getByTestId('anbud-fragor')],
@@ -160,7 +160,8 @@ test('each post states where its quantity comes from and whether it has a source
   await expect(page.getByTestId('post-1.3')).toContainText('Beskr.')
   await expect(page.getByTestId('post-1.3')).not.toContainText('Ingen källa')
   await expect(page.getByTestId('post-1.4')).toContainText('Saknar mängd')
-  await expect(page.getByTestId('post-1.4')).toContainText('Okänd st')
+  await expect(page.getByTestId('post-1.4')).toContainText('Mängd saknas i underlaget')
+  await expect(page.getByTestId('post-1.4')).toContainText('– st')
   await expect(page.getByTestId('post-1.4')).not.toContainText(' h')
 
   await page.getByTestId('post-1.2').click()
@@ -354,14 +355,13 @@ test('the hours say how much rests on assumed quantities and lead to those posts
   await expect(assumed).toHaveText('53 % av timmarna bygger på antagna mängder · 2 poster→')
   await assumed.click()
   await expect(page).toHaveURL(new RegExp(`${P}/moment\\?mangd=antagen$`))
-  const only = page.getByTestId('mo-assumed')
-  await expect(only).toHaveAttribute('aria-pressed', 'true')
-  await expect(only).toHaveText('Antagna mängder 2')
+  const set = page.getByTestId('mo-set')
+  await expect(set).toContainText('Inte i underlaget · 2 poster')
   for (const nr of ['1.2', '1.3']) await expect(page.getByTestId(`post-${nr}`), nr).toBeVisible()
   for (const nr of ['1.1', '1.4', '1.5', '1.6', '1.7']) await expect(page.getByTestId(`post-${nr}`), nr).toHaveCount(0)
-  await only.click()
+  await set.getByRole('button', { name: 'Visa alla' }).click()
   await expect(page).toHaveURL(new RegExp(`${P}/moment$`))
-  await expect(only).toHaveAttribute('aria-pressed', 'false')
+  await expect(set).toHaveCount(0)
   await expect(page.getByTestId('post-1.1')).toBeVisible()
 
   // every quantity of this result is stated
@@ -371,7 +371,7 @@ test('the hours say how much rests on assumed quantities and lead to those posts
   await expect(page.locator('main')).not.toContainText('antagna mängder')
   await page.goto('/p/kv-asken/moment')
   await expect(page.getByTestId('post-1.1')).toBeVisible()
-  await expect(page.getByTestId('mo-assumed')).toHaveCount(0)
+  await expect(page.getByTestId('mo-set')).toHaveCount(0)
 })
 
 test('every hours total names the post it leaves out', async ({ page }) => {
@@ -385,11 +385,6 @@ test('every hours total names the post it leaves out', async ({ page }) => {
   await expect(time).toContainText('30 h')
   await expect(time).toContainText(note)
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
-
-  await page.goto(`${P}/moment`)
-  await expect(page.getByTestId('mo-total')).toContainText('30 h')
-  await expect(page.getByTestId('mo-total')).toContainText(note)
-
 })
 
 // A line's source on a small laptop screen: the quote as text, chips told apart, the page opened on the quote.
@@ -595,12 +590,12 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByText('Brf Lönnen – Laddplatser').first()).toBeVisible()
 
   await page.goto(`${P}/moment`)
-  await expect(page.getByTestId('mo-total')).toContainText('30 h')
+  await expect(page.getByTestId('sec-1')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
-  await expect(page.getByTestId('mo-total')).toContainText('33 h')
+  await expect(page.getByTestId('sec-1')).toContainText('33 h')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
   const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
@@ -614,7 +609,7 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   const fresh = await browser.newContext()
   const again = await fresh.newPage()
   await again.goto(`${P}/moment`)
-  await expect(again.getByTestId('mo-total')).toContainText('33 h')
+  await expect(again.getByTestId('sec-1')).toContainText('33 h')
   await expect(again.getByTestId('post-1.1')).toContainText('6 st × 2 h = 12 h')
   await fresh.close()
 })

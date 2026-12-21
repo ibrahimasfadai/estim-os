@@ -9,12 +9,10 @@ import { fmtNum, fmtT } from '../../../lib/format'
 import { setOverride, clearOverride, setNote } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
 import { NormChip } from '../../../ui/NormChip'
-import { UNKNOWN, calculationHint, noSourceText, origin, sourceLabel, unknownQty } from '../../../lib/truth'
+import { basisText, noSourceText, sourceLabel, unknownQty } from '../../../lib/truth'
 import { MiniChip, fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
-import { drawingCount } from '../../../lib/marks'
-import { API } from '../../../projects'
-import { useGuides, useLabels, useOverlaps } from '../../../viewers/data'
+import { useGuides } from '../../../viewers/data'
 import { GuideMark } from './an-ui'
 
 export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
@@ -27,8 +25,7 @@ const qUnit = (q: number, unit: string) => `${fmtQ(q)} ${unit}`
 export function formulaText(p: Post, c: PostCalc): string {
   if (p.lvl === 'EXT') return p.note || 'Ingår inte i timmarna'
   if (p.pctOf) return `${fmtRate(c.t)} % av ${fmtH1(c.q ?? 0)} h = ${fmtH1(c.hRaw)} h`
-  if (unknownQty(c)) return origin(c.lvl, c.q)?.label ?? UNKNOWN
-  if (c.q == null) return 'Mängd saknas i underlaget'
+  if (c.q == null || unknownQty(c)) return 'Mängd saknas i underlaget'
   const approx = c.lvl === 'SM' ? '≈ ' : ''
   const tail = c.lvl === 'SM' ? ', utanför totalen' : ''
   if (p.unit === 'h' && c.t === 1) return `${approx}${fmtH1(c.q)} h${tail}`
@@ -53,16 +50,13 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
   const refText = useRefText()
   const c = calc.posts[p.nr]
   const note = st.notes?.[p.nr]
-  const labels = useLabels(id)
-  const overlaps = useOverlaps(id)
   const guide = useGuides(id)?.posts[p.nr]?.[0]
   if (!c) return null
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
-  const code = labels && overlaps && c.q != null ? drawingCount(p, labels, b.docs, overlaps)?.code ?? null : null
   const toggle = () => (open ? fold('s:' + p.sec) : select('p:' + p.nr))
   const unknown = unknownQty(c)
   const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
-  const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown ? UNKNOWN : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
+  const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown || c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
   const srcRefs = [...(p.qtyRefs ?? []), ...p.refs].filter((r) => !(p.qFrom && r.sym && r.d === p.qFrom.doc))
   const srcTxt = srcRefs.length ? [...new Set(srcRefs.map(refText))].slice(0, 3).join(' · ') : ''
   const noSrc = noSourceText(p)
@@ -102,10 +96,9 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
                   onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v / 100 })} style={{ height: 28, marginTop: -5 }} />
               : `${fmtRate(c.t)} %`)
             : <>{guide && c.q != null && !c.qOverridden && !unknown && <><GuideMark sel={'p:' + p.nr} why={guide} /> </>}{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
-          {code !== null && code !== c.q && <span data-testid={`drawn-${p.nr}`} title={`Koden räknar ${fmtQ(code)} på ritningen`} style={{ display: 'block', fontSize: 12, lineHeight: 1.45, marginTop: 3, color: 'var(--S-fg)' }}>ritningen {fmtQ(code)}</span>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
-        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} title={calculationHint(c.lvl, b.qualityReview, p.nr)} /></span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} /></span>
       </div>
       {open && <PostDetail p={p} c={c} />}
     </div>
@@ -125,36 +118,39 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const scopeRefs = p.refs.filter((r) => !r.sym && !counted?.has(refKey(r)))
   const noSrc = noSourceText(p)
   const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
+  const basis = basisText(p, b.tables)
+  const missing = c.q == null || c.lvl === 'SM'
+  const set = c.lvl === 'I' || c.lvl === 'SC' // a quantity the estimator set or confirmed
   const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }
   const names = chipNames(refsOf(b, 'p:' + p.nr), refText) // the same names as in the Källpanel
   const chipRow = (rs: Ref[]) => (
     <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-      {distinct(rs).map((r, i) => <MiniChip key={i} onClick={() => select('p:' + p.nr, r)} title={r.q}>{names.get(refKey(r)) ?? refText(r)}</MiniChip>)}
+      {distinct(rs).map((r, i) => <MiniChip key={i} onClick={() => select('p:' + p.nr, r)}>{names.get(refKey(r)) ?? refText(r)}</MiniChip>)}
     </span>
   )
   return (
     <div style={{ padding: '4px 16px 18px 66px', background: 'var(--soft)', boxShadow: 'inset 3px 0 0 var(--ink)' }} onClick={(e) => e.stopPropagation()}>
       <div className="num" style={{ fontSize: 15, fontWeight: 500, lineHeight: 1.4 }}>{formulaText(p, c)}</div>
+      {p.note && p.lvl !== 'EXT' && <div style={{ marginTop: 4, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }}>{p.note}</div>}
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
         {scopeRefs.length > 0 && <><span style={lab}>{sourceLabel()}</span>{chipRow(scopeRefs)}</>}
-        {noSrc && <><span style={lab}>Källa</span><span style={{ lineHeight: '24px' }}>{noSrc}</span></>}
-        {(p.qFrom || qtyRefs.length > 0 || p.formula || p.estimate) && (
+        {noSrc && <><span style={lab}>{sourceLabel()}</span><span style={{ lineHeight: '24px' }}>Ingen sida kopplad</span></>}
+        {(p.qFrom || qtyRefs.length > 0 || p.formula || p.estimate || basis) && (
           <>
             <span style={lab}>Antalet</span>
             <span style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
               {p.qFrom && <span style={{ lineHeight: '24px' }}>{c.qSrc === 'qFrom' ? `${qUnit(c.q ?? 0, p.unit)} räknade ur ${short(p.qFrom.doc)}` : `Räknas ur ${short(p.qFrom.doc)}`} · {p.qFrom.codes.join(', ')}</span>}
               {p.formula && <span style={{ lineHeight: '24px' }}>{p.formula.label}{c.formulaQ != null ? ` = ${qUnit(c.formulaQ, p.unit)}` : ''}</span>}
-              {p.estimate && <span style={{ lineHeight: 1.45 }}>Uppskattat {fmtQ(p.estimate.lo)}–{fmtQ(p.estimate.hi)} {p.unit}. {p.estimate.basis}</span>}
+              {p.estimate && <span style={{ lineHeight: 1.45 }}>{set && c.q != null ? `${qUnit(c.q, p.unit)}. estim räknade ${qUnit(p.estimate.q, p.unit)}` : `estim har räknat med ${qUnit(p.estimate.q, p.unit)}. ${p.estimate.basis}`}</span>}
+              {basis && <span style={{ lineHeight: 1.45 }}>{basis}</span>}
               {qtyRefs.length > 0 && chipRow(qtyRefs)}
             </span>
           </>
         )}
         {p.pctOf && <><span style={lab}>Räknas på</span><span style={{ lineHeight: '24px' }}>{p.pctOf.label}</span></>}
-        {p.basis && <><span style={lab}>Bedömning</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.basis}</span></>}
         {p.ingar && <><span style={lab}>Ingår</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.ingar}</span></>}
-        {p.note && p.lvl !== 'EXT' && <><span style={lab}>Notering</span><span style={{ lineHeight: 1.5, paddingTop: 2, color: 'var(--ink-2)' }}>{p.note}</span></>}
         {writing && <><label htmlFor={`note-text-${p.nr}`} style={lab}>Kommentar</label><NoteForm p={p} text={note ?? ''} onDone={() => setWriting(false)} /></>}
         {note && !writing && (
           <>
@@ -176,7 +172,7 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
           <>
             {quantity && <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
               <span style={{ color: 'var(--ink-2)' }}>Mängd</span>
-              <NumInput value={c.q} format={fmtQ} width={88} suffix={p.unit} testId={`qty-${p.nr}`} label={`Mängd för ${p.nr}`} placeholder="Fyll i" missing={c.q == null || c.lvl === 'SM'}
+              <NumInput value={c.q} format={fmtQ} width={88} suffix={p.unit} testId={`qty-${p.nr}`} label={`Mängd för ${p.nr}`} placeholder={missing ? 'Saknas' : 'Fyll i'} missing={missing}
                 onCommit={(v) => correct(p.nr, v)} />
             </label>}
             {edits === 'all' && <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
@@ -213,7 +209,6 @@ function NoteForm({ p, text: was, onDone }: { p: Post; text: string; onDone: () 
     <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { setNote(id, p.nr, text.trim()); onDone() } }} style={{ minWidth: 0 }}>
       <textarea id={`note-text-${p.nr}`} className="in" autoFocus rows={2} value={text} onChange={(e) => setText(e.target.value)}
         style={{ display: 'block', width: '100%', maxWidth: 560, height: 'auto', padding: '8px 12px', fontSize: 14, lineHeight: 1.45, resize: 'vertical' }} />
-      {API && <span style={{ display: 'block', marginTop: 4, fontSize: 12.5, color: 'var(--ink-2)' }}>Alla som öppnar projektet ser kommentaren.</span>}
       <span style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <button className="btnp" type="submit" disabled={!text.trim()} style={{ height: 34, fontSize: 13.5 }}>Spara</button>
         <button className="btn" type="button" onClick={onDone} style={{ height: 34, fontSize: 13.5 }}>Avbryt</button>

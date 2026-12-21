@@ -70,7 +70,7 @@ export default function Header() {
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
-          {pid && canEdit && w.kind === 'project' && (
+          {pid && canEdit && !delivered && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
               {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
             </button>

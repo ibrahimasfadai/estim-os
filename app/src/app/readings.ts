@@ -5,13 +5,14 @@ import { API, isUnfinished, jobStatus, listProjects, privateSession, runStatus, 
 import { useMe } from './me'
 import { checkedPreview, type Preview } from './preview'
 import { useStore } from '../state/store'
-import { phaseOf, runState, uploadPhase, type Phase, type RunStatus } from './reading'
+import { phaseOf, runState, uploadPhase, type Phase, type RunState, type RunStatus } from './reading'
 import { slugFor, type Drop } from './upload'
 
 /** An upload of this tab: `sent` is the whole percent of its bytes sent so far. */
 interface Sending { name: string; drop: Drop; failed: number | null; sent: number }
-interface Observed extends Unfinished {
+export interface Observed extends Unfinished {
   order?: number
+  listChange?: number
   status?: RunStatus & { attempt?: string }
   /** Intake belongs to the run. Keep it when the list sees a retry before its first status arrives. */
   files?: RunStatus['files']
@@ -33,6 +34,20 @@ export const useCanEdit = (id: string | null) => useReadings((s) => !privateSess
 
 let request = 0
 let lastList = 0
+
+function staleJob(old: Observed, next: RunState, order: number) {
+  const { job, reason, running } = old.reading
+  const overlap = order <= (old.order ?? 0)
+  if (next.job === 'completed') return false
+  if (job === 'completed') return true
+  if (next.job === 'stopped') return job === 'stopped' && reason !== next.reason &&
+    (next.reason === 'reconciliation' || next.reason === 'expired')
+  if (next.job === 'pending_verification') return job !== next.job || (overlap && running && !next.running)
+  if (job === 'stopped') return reason !== 'reconciliation' || overlap
+  return overlap && job === 'reading' && next.job === 'queued'
+}
+
+const sameJobState = (a: RunState, b: RunState) => a.job === b.job && a.running === b.running && a.reason === b.reason
 
 /** A direct project link has no reading to poll until the first list arrives. Another screen can get it first. */
 export async function loadProjects(): Promise<void> {
@@ -59,14 +74,25 @@ export async function refreshProjects() {
     const name = firms.some(f => f.id !== firm.id && f.name === firm.name) ? `${firm.name} · ${firm.id.slice(0, 8)}` : firm.name
     return { ...p, name: `${name} · ${p.name}` }
   })
-  if (order < lastList) return
-  lastList = order
-  const list = ps.filter(isUnfinished).map((p) => {
-    const was = useReadings.getState().list.find((r) => r.id === p.id && r.run_id === p.run_id)
+  const late = order < lastList
+  const current = useReadings.getState().list
+  const incoming = ps.filter(isUnfinished)
+  const list = (late ? current : incoming).map((p) => {
+    const matches = (r: Unfinished) => r.id === p.id && r.run_id === p.run_id
+    const was = current.find(matches)
+    const next = late ? incoming.find(matches)?.reading : p.reading
+    if (was?.reading.job && next?.job) {
+      if (staleJob(was, next, order) || sameJobState(was.reading, next))
+        return { ...p, reading: was.reading, order: was.order, listChange: was.listChange }
+      return { ...p, reading: next, order: request, listChange: order }
+    }
+    if (late) return p
     if (was?.order && was.order > order) return was
     const same = was && JSON.stringify(was.reading) === JSON.stringify(p.reading)
     return { ...p, order, files: was?.files, status: same ? was.status : undefined }
   })
+  if (late) return useReadings.setState({ list })
+  lastList = order
   useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
   useReadings.setState({
     loaded: true, reconnecting: false, list,
@@ -105,15 +131,16 @@ export async function pollJob(id: string, run: string, prior: Preview | undefine
   const s = await jobStatus(id, run, prior?.version, inspect)
   const { list } = useReadings.getState()
   const old = list.find(r => r.id === id && r.run_id === run)
-  if (!live() || !old?.reading.job || order < (old.order ?? 0)) return
+  if (!live() || !old?.reading.job) return
   if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
+  const reading = { job: s.state, running: s.running, reason: s.reason, end: null }
+  if (staleJob(old, reading, order)) return
   const preview = checkedPreview(id, run, s, prior)
   if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
       s.tallies !== (preview?.tallies?.length ?? 0) ||
       (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
-  const reading = { job: s.state, running: s.running, reason: s.reason, end: null }
-  if (phaseOf(reading) !== phaseOf(old.reading)) {
-    const updated = { ...old, order, reading }
+  if (!sameJobState(old.reading, reading)) {
+    const updated = { ...old, order: request, reading }
     useReadings.setState({ list: list.map(r => r === old ? updated : r) })
   }
   return { ...s, preview }

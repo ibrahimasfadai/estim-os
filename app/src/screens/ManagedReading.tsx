@@ -3,9 +3,9 @@ import { Link } from 'react-router'
 import { CheckCircle2, CirclePause, WifiOff } from 'lucide-react'
 import type { Preview } from '../app/preview'
 import { PHASE, phaseOf, UNREAD } from '../app/reading'
-import { pollJob } from '../app/readings'
+import { pollJob, type Observed } from '../app/readings'
 import { fmtNum, plural } from '../lib/format'
-import { jobStatus, runAction, type Unfinished } from '../projects'
+import { jobStatus, runAction } from '../projects'
 import { JobTimeline, guidance } from './JobTimeline'
 import { FileCheck } from './Reading'
 import { ReadingPreview } from './ReadingPreview'
@@ -94,8 +94,8 @@ export function managedNote(s: Pick<Progress, 'state' | 'reason' | 'failure' | '
 
 const card = { width: '100%', maxWidth: 700, padding: '22px clamp(16px, 4vw, 28px)' }
 
-export default function ManagedReading({ entry }: { entry: Unfinished }) {
-  const { id, run_id: run, reading } = entry
+export default function ManagedReading({ entry }: { entry: Observed }) {
+  const { id, run_id: run, reading, listChange } = entry
   const [shown, show] = useState<Progress>()
   const [offline, setOffline] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -146,7 +146,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
     }
     void poll()
     return () => { live = false; clearTimeout(timer); clearTimeout(expiry) }
-  }, [id, run, check, inspect])
+  }, [id, run, check, inspect, listChange])
 
   const stop = async () => {
     setStopping(true)
@@ -157,7 +157,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
     setStopping(false)
   }
 
-  const s = shown?.state === reading.job && shown?.running === reading.running ? shown : undefined
+  const s = shown?.state === reading.job && shown?.running === reading.running && shown?.reason === reading.reason ? shown : undefined
   const note = s && guidance(s)
   const diagnosis = s && !note ? fileStop(s) : undefined
   const affected = new Set(diagnosis?.issues.map(i => i.name))
@@ -169,7 +169,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
   return (
     <main data-testid="managed-reading" style={{ width: '100%', padding: '22px clamp(10px, 3vw, 28px) 64px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, overflowWrap: 'anywhere' }}>
       <section className="card" style={card}>
-        {!s ? <div role="status">{offline ? <><WifiOff size={16} /> Kontakten bröts. Vi försöker igen automatiskt.</> : 'Hämtar läsningen …'}</div> : <>
+        {!s ? <div role="status">{offline ? <><WifiOff size={16} /> Kontakten bröts. Vi försöker igen automatiskt.</> : heading}</div> : <>
           <div aria-live="polite">
             <h2 style={{ margin: 0, display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500, fontSize: 19 }}>
               {done && <CheckCircle2 size={20} color="var(--B-fg)" />}

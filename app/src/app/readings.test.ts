@@ -3,7 +3,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import type { Listed } from '../projects'
 import { PHASE, uploadPhase } from './reading'
-import { loadProjects, send, useReadings } from './readings'
+import { loadProjects, pollJob, refreshProjects, send, useReadings } from './readings'
 import type { Drop } from './upload'
 
 const real = globalThis.fetch
@@ -81,6 +81,20 @@ test('a late empty first list cannot erase an upload accepted while reconnecting
   expect(requests).toBe(2)
   expect(sent).toEqual([slug])
   expect(useReadings.getState()).toMatchObject({ loaded: true, reconnecting: false, list: [accepted], names: { [slug]: own.name } })
+})
+
+test('a late list updates access without reopening a cancelled job', async () => {
+  const project: Listed = { id: 'a', name: 'A', run_id: 'r1', addedAt: '', removable: false, role: 'owner',
+    reading: { job: 'pending_verification', running: false, end: null } }
+  useReadings.setState({ list: [project] })
+  const cancelled = { tender: 'a', run_id: 'r1', state: 'stopped', reason: 'cancelled', running: false, requirements: 0, tallies: 0 }
+  globalThis.fetch = (async () => Response.json(cancelled)) as typeof fetch
+  const detail = pollJob('a', 'r1', undefined, false, () => true)
+  api([], [[{ ...project, role: 'viewer' }], [{ ...project, run_id: 'r2' }]])
+  await Promise.all([detail, refreshProjects()])
+  expect(useReadings.getState().list).toMatchObject([{ role: 'viewer', reading: { job: 'stopped', reason: 'cancelled' } }])
+  await refreshProjects()
+  expect(useReadings.getState().list).toMatchObject([{ run_id: 'r2', reading: project.reading }])
 })
 
 test('an upload says the whole percent of it sent, from none, as the browser tells it', async () => {

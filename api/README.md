@@ -42,7 +42,7 @@ removes the link fragment on opening the login page. Reopen the original link af
 | --- | --- | --- |
 | Firm admin | `POST /api/firms/<uuid>/members` with `{email}` or `{uid}` | Returns the code once. An existing member gets 409. An unavailable or unverified account gets 422. |
 | Invitee | `POST /api/login` with `{email, password, invitation}` | A verified Google account matching the UID can redeem the code once within 24 hours. An existing member signs in without a code. |
-| Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles and a public session ID in `session`. |
+| Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles, `upload` per firm when the person may create tenders there, and a public session ID in `session`. |
 | Tender owner | `POST /api/projects/<uuid>/members` with `{uid, role}` | Assigns a current firm member as a `viewer` or `editor`. |
 | Tender owner | `DELETE /api/projects/<uuid>/members` with `{uid}` | Revokes a viewer or editor assignment. |
 | Firm admin | `DELETE /api/firms/<uuid>/members` with `{uid}` | Cancels pending admission and removes an ordinary member and their assignments in the firm. |
@@ -68,9 +68,11 @@ The migration owner maps each firm to one [bucket suffix](../deploy/managed/infr
 Removing creation rights cancels open transfers. Removing reading rights stops submitted work.
 Losing ownership or membership cancels both. Restoring a grant never restarts cancelled work.
 
-For 24 hours the creator can open a transfer from another desktop. Once all parts are stored,
-the creator can choose **Skicka för läsning** without selecting files again. Opening the transfer
-alone never submits it. If parts are missing, select the same files to send just the missing parts.
+For 24 hours the creator can open a transfer from another desktop. `GET /api/projects` lists it with
+`upload: "open"`, and the app opens it at `/nytt/<tender>`. Once all parts are stored, the creator can choose
+**Läs underlaget** without selecting files again. Opening the transfer alone never submits it. If parts are missing,
+select the same files to send just the missing parts. A submitted tender is listed under the folder's name until
+its reading completes, then under the name the reading found in the tender, which its export also carries.
 
 The browser sends the session cookie and `X-Estim-Session` on every request.
 Each file has a server-issued version UUID and an ordered list of SHA-256 digests, one per 4 MiB part.
@@ -78,12 +80,10 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 
 | Request | Result |
 | --- | --- |
-| `GET /api/uploads` | Lists permitted firms and the caller's transfers, run IDs and job states. |
 | `POST /api/firms/<firm>/uploads` | Takes `{request, name, files: [{path, size, digests}]}`. Reuse the request UUID and identical files to recover the new tender and owner assignment. |
 | `GET /api/projects/<tender>/upload` | Lists file versions and the number of accepted parts per file. |
 | `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. |
 | `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
-| `POST /api/projects/<tender>/upload/cancel` | Closes the transfer. Keeps the stored parts. |
 | `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
 | `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes and completed provider steps. |
 | `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |

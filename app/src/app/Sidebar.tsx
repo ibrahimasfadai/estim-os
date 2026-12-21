@@ -12,7 +12,7 @@ import { projectPath, projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
 import { screenShown } from '../lib/truth'
-import { logOut, unsaved, useMe } from './me'
+import { logOut, unsaved, useCanUpload, useMe } from './me'
 import { toast } from '../export/download'
 import { Confirm } from '../ui/Confirm'
 
@@ -23,11 +23,13 @@ export default function Sidebar() {
   const loc = useLocation()
   const w = where(loc.pathname)
   const added = useStore((s) => s.added)
+  const canUpload = useCanUpload()
   const readings = useReadings((s) => s.list)
   const names = useReadings((s) => s.names)
   const bolag = useReadings((s) => s.bolag)
   const loaded = useReadings((s) => s.loaded)
   const sending = useReadings((s) => s.sending)
+  const unsent = useReadings((s) => s.unsent)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const bundles = useBundles(added)
@@ -43,7 +45,8 @@ export default function Sidebar() {
   const row: CSSProperties = { display: 'flex', alignItems: 'center', width: '100%', minHeight: 40, padding: '0 10px', borderRadius: 999, color: 'var(--ink)', flex: 'none' }
   const newProject = () => nav('/nytt')
   const onNew = w.kind === 'upload'
-  const waiting = [...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short })),
+  const waiting = [...unsent.map((u) => ({ id: u.id, name: u.name, short: 'Ny', upload: u.upload })),
+    ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short })),
     ...readings.filter((r) => !sending[r.id]).map((r) => ({ id: r.id, name: r.name, short: PHASE[phaseOf(r.reading)].short }))]
 
   return (
@@ -76,7 +79,7 @@ export default function Sidebar() {
         <FileText size={17} strokeWidth={SW} />
         {full && <><span style={{ flex: 1 }}>Förfrågningar</span>{loaded && <span className="num" style={{ fontSize: 12, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + waiting.length}</span>}</>}
       </button>
-      {screenShown('upload') && (
+      {canUpload && (
         <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
           <FilePlus size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Nytt projekt</span>}
         </button>

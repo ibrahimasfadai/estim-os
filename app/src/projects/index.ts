@@ -88,13 +88,15 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. `removable`:
- * the app uploaded it, so the server removes it. */
+/** One entry of GET /api/projects: a project with a finished run, one whose reading has not finished, or a private
+ * upload whose files are not all sent. `removable`: the app uploaded it, so the server removes it. */
 interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
-export type Listed = Finished | Unfinished
+export interface Unsent extends Access { id: ProjectId; name: string; run_id: null; addedAt: string; removable: boolean; upload: 'open' }
+export type Listed = Finished | Unfinished | Unsent
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
+export const isUnsent = (p: Listed): p is Unsent => 'upload' in p
 // A stalled connection must retire live progress just as a failed request does.
 const statusTimeout = () => AbortSignal.timeout(15_000)
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`, undefined, statusTimeout())

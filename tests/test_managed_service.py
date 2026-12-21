@@ -441,6 +441,7 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
         for part, offset in enumerate(range(0, len(data), CHUNK)):
             assert send(other, upload, data[offset:offset + CHUNK], i, part) == 204
     second_url = submit(other, upload)
+    assert listed(other) == {upload["tender"]: (NAME, None)}
     owner.execute("DELETE FROM tender_creators WHERE person=%s", (pid,))
     assert other("POST", f"/api/firms/{second}/uploads", intent(b"new"))[0] == 403
     cloud.model = answer
@@ -448,6 +449,7 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
         wait_for(lambda: status(other, second_url)["state"] == "completed")
     final, page = snapshot(other, second_url)
     assert final["steps"] == 8 and len(cloud.asked) == 16
+    assert listed(other) == {upload["tender"]: ("Husen", None)}
     assert other("GET", first)[0] == user("GET", page)[0] == 403
     chunks = sum((len(doc) + CHUNK - 1) // CHUNK for doc in docs)
     assert len({name for name, _, _ in cloud.reads}) == 2 and len(set(cloud.reads)) == 2 * chunks
@@ -468,6 +470,26 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
             assert status(fresh, own + "/review")["sources"]
             assert fresh("GET", foreign)[0] == 403
     assert not list(empty.iterdir())
+
+
+def listed(client):
+    return {p["id"]: (p["name"], p.get("upload")) for p in status(client, "/api/projects")}
+
+
+def test_an_unsent_upload_is_listed_to_its_creator_until_it_expires(owner, site, google):
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "creator")
+    other, colleague = member(owner, google, site[0], company, "colleague")
+    assert [f["upload"] for f in status(user, "/api/me")["firms"]] == [False]
+    grant(owner, company, pid)
+    assert [f["upload"] for f in status(user, "/api/me")["firms"]] == [True]
+    assert [f["upload"] for f in status(colleague, "/api/me")["firms"]] == [False]
+    upload = start(user, company, intent(b"%PDF-1.4"))
+    assert listed(user) == {upload["tender"]: (NAME, "open")}
+    owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,'editor')", (company, upload["tender"], other))
+    assert listed(colleague) == {}
+    owner.execute("UPDATE uploads SET expires = now() - interval '1 second'")
+    assert listed(user) == {}
 
 
 def wait_for(predicate):
@@ -567,7 +589,7 @@ def workbook(reply, quantity):
     assert book["Källor"]["D2"].alignment.wrap_text
     assert book["Kalkyl"]["F2"].data_type == "n"
     assert rows[1][2:6] == (quantity, "ST", 2, quantity * 2)
-    assert rows[-1][5] == quantity * 2 + 4
+    assert rows[-1][:2] == ("Totalt", "Husen") and rows[-1][5] == quantity * 2 + 4
     assert list(book["Inköp"].values)[1][2:4] == (quantity, "st")
     approval = list(book["Historik"].values)[-1]
     assert approval[2] == "Godkänd" and rows[-1][6] == f"Version {approval[6]}"

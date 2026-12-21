@@ -1,8 +1,9 @@
 // New project: drop the tender folder, or choose it, and the project opens at once on its wait screen. A tender
 // dropped on Start arrives here and is sent the same way.
 import { useEffect } from 'react'
-import { useNavigate } from 'react-router'
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { upload } from '../app/readings'
+import { useCanUpload } from '../app/me'
 import { askToNotify } from '../app/ends'
 import { takeDropped } from '../app/dropped'
 import type { Drop } from '../app/upload'
@@ -11,7 +12,13 @@ import PrivateUpload from './PrivateUpload'
 import DropZone from './DropZone'
 
 export default function Upload() {
-  return privateSession() ? <PrivateUpload /> : <LocalUpload />
+  const { tender } = useParams()
+  const { key } = useLocation()
+  const can = useCanUpload()
+  if (!can) return <Navigate to="/projekt" replace />
+  // each way in starts the screen anew, with nothing chosen
+  if (privateSession()) return <PrivateUpload key={key} tender={tender} />
+  return tender ? <Navigate to="/" replace /> : <LocalUpload />
 }
 
 function LocalUpload() {

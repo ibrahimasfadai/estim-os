@@ -1,7 +1,7 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
 // Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
 import { create } from 'zustand'
-import { API, isUnfinished, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished } from '../projects'
+import { API, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished, type Unsent } from '../projects'
 import { useMe } from './me'
 import { checkedPreview, type Preview } from './preview'
 import { useStore } from '../state/store'
@@ -22,6 +22,8 @@ interface Readings {
   loaded: boolean
   reconnecting: boolean
   list: Observed[]
+  /** Private uploads whose files are not all sent, each continued at /nytt/<id>. */
+  unsent: Unsent[]
   sending: Record<string, Sending>
   names: Record<string, string>
   removable: Record<string, boolean>
@@ -29,7 +31,7 @@ interface Readings {
   /** Each project's firm by name, for a person in two or more firms; empty for one. */
   bolag: Record<string, string>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
@@ -91,9 +93,9 @@ export async function refreshProjects() {
   })
   if (late) return useReadings.setState({ list })
   lastList = order
-  useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
+  useStore.setState({ added: ps.filter((p) => !isUnfinished(p) && !isUnsent(p)).map((p) => p.id) })
   useReadings.setState({
-    loaded: true, reconnecting: false, list,
+    loaded: true, reconnecting: false, list, unsent: ps.filter(isUnsent),
     editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
     names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])), bolag,
   })

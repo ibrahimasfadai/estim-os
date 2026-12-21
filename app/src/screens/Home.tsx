@@ -9,7 +9,8 @@ import { useReadings } from '../app/readings'
 import { pending, phaseOf, type Phase } from '../app/reading'
 import { handOver } from '../app/dropped'
 import { projectPath } from '../app/nav'
-import { nextStep, screenShown } from '../lib/truth'
+import { nextStep } from '../lib/truth'
+import { useCanUpload } from '../app/me'
 import DropZone from './DropZone'
 
 let visits = 0
@@ -20,6 +21,8 @@ export default function Home() {
   const nav = useNavigate()
   const [play] = useState(() => ++visits)
   const reading = useReadings((s) => s.list[0])
+  const upload = useReadings((s) => s.unsent[0])
+  const canUpload = useCanUpload()
   const names = useReadings((s) => s.names)
   const latest = useStore((s) => s.added[0])
   const bundles = useBundles(latest ? [latest] : [])
@@ -29,8 +32,11 @@ export default function Home() {
   const hr = new Date().getHours()
   const greeting = hr < 10 ? 'God morgon' : hr < 17 ? 'God eftermiddag' : 'God kväll'
   const done = latest && bundle ? { id: latest, name: names[latest] || bundle.meta.name, meta: nextStep(bundle).text } : null
-  const cont = reading && (!latest || (bundle && reading.addedAt >= bundle.meta.addedAt))
-    ? { id: reading.id, name: reading.name, meta: readingWord(phaseOf(reading.reading)) } : done
+  // the newest tender without a result: one being read, or an upload whose files are not all sent (D28, D31)
+  const read = reading && { id: reading.id, name: reading.name, meta: readingWord(phaseOf(reading.reading)), addedAt: reading.addedAt }
+  const unsent = upload && { id: upload.id, name: upload.name, meta: 'Ladda upp underlaget', addedAt: upload.addedAt, upload: upload.upload }
+  const begun = read && (!unsent || read.addedAt >= unsent.addedAt) ? read : unsent
+  const cont = begun && (!latest || (bundle && begun.addedAt >= bundle.meta.addedAt)) ? begun : done
 
   return (
     <div style={{ padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
@@ -39,7 +45,7 @@ export default function Home() {
           <EstimIcon size={30} play={play} />
           <span>{greeting}</span>
         </h1>
-        {screenShown('upload') && (
+        {canUpload && (
           <div style={{ width: '100%', marginTop: 36 }}>
             <DropZone onAccepted={(drop) => { handOver(drop); nav('/nytt') }} />
           </div>

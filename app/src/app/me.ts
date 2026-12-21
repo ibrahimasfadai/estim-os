@@ -1,14 +1,22 @@
 // The person logged in to the backend, and log-out.
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { API, api, bindSession, endSession, leave, privateSession } from '../projects'
+import { screenShown } from '../lib/truth'
 import { flush, useSync } from '../state/sync'
 
-export interface Firm { id: string; name: string; role: 'admin' | 'member' }
+/** `upload`: the person may create tenders in the firm. */
+export interface Firm { id: string; name: string; role: 'admin' | 'member'; upload?: boolean }
 export interface Me { email: string; id?: string; session?: string; firms?: Firm[] }
 export interface Draft { slug: string; run: string; nr: string; value: string; revision: string }
 export const useMe = create<{ me: Me | null; draft?: Draft }>(() => ({ me: null }))
 
 export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email
+
+const uploadable = (me: Me | null) => me?.firms?.filter((f) => f.upload) ?? []
+export const useUploadFirms = () => useMe(useShallow((s) => uploadable(s.me)))
+/** Whether this person may start a new project: always on a local server, with a firm to upload to in private mode. */
+export const useCanUpload = () => useMe((s) => screenShown('upload') && (!privateSession() || uploadable(s.me).length > 0))
 
 let channel: BroadcastChannel | undefined
 export function sessionChanged() {

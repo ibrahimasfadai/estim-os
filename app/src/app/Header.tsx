@@ -11,6 +11,7 @@ import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
+import { useCanUpload } from './me'
 
 const SW = 1.6
 
@@ -26,6 +27,7 @@ export default function Header() {
   const loc = useLocation()
   const nav = useNavigate()
   const w = where(loc.pathname)
+  const canUpload = useCanUpload()
   const reading = useReadingOf(w.kind === 'project' ? w.id : undefined)
   // until the API's list is read, a slug may be a project still being read, which has no result to load
   const loaded = useReadings((s) => s.loaded)
@@ -77,7 +79,7 @@ export default function Header() {
               <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
             </button>
           )}
-          {w.kind === 'list' && screenShown('upload') && (
+          {w.kind === 'list' && canUpload && (
             <button className="btnp" onClick={() => nav('/nytt')}>
               <Plus size={15} strokeWidth={2} />Nytt projekt
             </button>

@@ -9,7 +9,7 @@ import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
 import { refreshProjects, useReadings } from '../app/readings'
 import { PHASE, pending, phaseOf } from '../app/reading'
-import { projectPath } from '../app/nav'
+import { projectPath, type Openable } from '../app/nav'
 import { toast } from '../export/download'
 import { API, deleteProject, forgetLoaded } from '../projects'
 import { dropProject } from '../state/sync'
@@ -25,6 +25,7 @@ export default function ProjectList() {
   const nav = useNavigate()
   const added = useStore((s) => s.added)
   const readings = useReadings((s) => s.list)
+  const unsent = useReadings((s) => s.unsent)
   const loaded = useReadings((s) => s.loaded)
   const names = useReadings((s) => s.names)
   const removable = useReadings((s) => s.removable)
@@ -67,22 +68,22 @@ export default function ProjectList() {
   if (!loaded) return null
   const firms = Object.keys(bolag).length > 0
   const grid = { gridTemplateColumns: `minmax(170px,2fr) minmax(120px,1.2fr)${firms ? ' minmax(120px,1fr)' : ''} 112px 190px 120px 112px 32px` }
-  const empty = added.length === 0 && readings.length === 0
-  const open = (id: string) => ({
-    onClick: () => nav(projectPath({ id })), role: 'link', tabIndex: 0, className: 'hov',
-    onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') nav(projectPath({ id })) },
+  const empty = added.length === 0 && readings.length === 0 && unsent.length === 0
+  const open = (to: string) => ({
+    onClick: () => nav(to), role: 'link', tabIndex: 0, className: 'hov',
+    onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') nav(to) },
   })
 
   // One row. A project being read has no facts yet, and a fact its result lacks shows its mark (map §3, §25); while a
   // finished project's result loads, its cells stay empty.
-  const row = (id: string, name: string, facts: Facts | undefined, status: ReactNode, next: ReactNode, del: ReactNode) => (
-    <div key={id} data-testid={`list-row-${id}`} {...open(id)} style={{ ...ROW, ...grid }}>
+  const row = (p: Openable, name: string, facts: Facts | undefined, status: ReactNode, next: ReactNode, del: ReactNode) => (
+    <div key={p.id} data-testid={`list-row-${p.id}`} {...open(projectPath(p))} style={{ ...ROW, ...grid }}>
       <span style={{ minWidth: 0 }}>
         <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>{name}</span>
         {facts && <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }}>{facts.place || '[ADRESS]'}</span>}
       </span>
       <span className="ell" style={{ fontSize: 14 }}>{facts && (facts.client || '[KUND]')}</span>
-      {firms && <span className="ell" style={{ fontSize: 14 }}>{bolag[id]}</span>}
+      {firms && <span className="ell" style={{ fontSize: 14 }}>{bolag[p.id]}</span>}
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{status}</span>
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ink-2)', minWidth: 0 }}>{next}</span>
       <span className="num" style={{ fontSize: 14, textAlign: 'right' }}>–</span>
@@ -98,16 +99,17 @@ export default function ProjectList() {
           <span>Projekt</span><span>Kund</span>{firms && <span>Bolag</span>}<span>Status</span><span>Nästa steg</span>
           <span style={{ textAlign: 'right' }}>Belopp</span><span>Anbudsdag</span><span />
         </div>
+        {unsent.map((u) => row(u, u.name, {}, <><StatusGlyph kind="ring" />Ny</>, <>{dot('var(--faint)')}<span className="ell">Ladda upp underlaget</span></>, <span />))}
         {readings.map((r) => {
           const phase = phaseOf(r.reading)
-          return row(r.id, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null,
+          return row(r, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null,
             trash(r.id, r.name, r.removable))
         })}
         {added.map((id) => {
           const b = bundles[id]
           const name = names[id] || b?.meta.name || ''
           const next = b && nextStep(b)
-          return row(id, name, b?.meta,
+          return row({ id }, name, b?.meta,
             b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
             next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>,
             b ? trash(id, name || id, !!removable[id]) : <span />)

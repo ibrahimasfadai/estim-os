@@ -179,7 +179,10 @@ def _review(db: Connection, slug: str, run: str) -> dict:
     role, name, attempt, bundle, sources, files, fingerprint, intact = row
     if not intact:
         raise Refused(409, "source changed")
-    return {"role": role, **replay(run, name, attempt, bundle, sources, files, fingerprint, events(db, run))}
+    found = ((bundle.get("meta") or {}).get("name") or "").strip() or name
+    # The revision keeps the name the tender was opened under, so an approval given before stays valid.
+    return {"role": role, **replay(run, name, attempt, bundle, sources, files, fingerprint, events(db, run)),
+            "name": found}
 
 
 def events(db: Connection, run: str) -> list:

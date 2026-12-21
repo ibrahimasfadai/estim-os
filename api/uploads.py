@@ -50,19 +50,6 @@ def validate(body) -> tuple[UUID, str, list[dict]]:
     return ticket, name.strip(), sorted(files, key=lambda f: f["path"])
 
 
-def available(db: Connection) -> dict:
-    firms = [str(r[0]) for r in db.execute("SELECT firm FROM firm_buckets ORDER BY firm")]
-    uploads = [{"tender": str(t), "firm": str(f), "name": n, "state": state, "run_id": run}
-               for t, f, n, state, run in db.execute("""
-        SELECT u.tender, u.firm, t.name, coalesce(j.state,u.state), j.id::text
-        FROM uploads u JOIN tenders t ON t.id = u.tender LEFT JOIN job_status j ON j.tender = u.tender
-        WHERE u.person = actor()
-        AND (j.id IS NOT NULL OR u.state = 'sealed' OR (u.state = 'open' AND u.expires > now()))
-        ORDER BY u.expires DESC
-    """)]
-    return {"firms": firms, "uploads": uploads}
-
-
 def status(db: Connection, slug: str, objects: Objects | None = None) -> dict:
     row = db.execute("""
         SELECT u.firm, t.name, coalesce(j.state,u.state), u.suffix, j.id::text
@@ -93,7 +80,7 @@ def status(db: Connection, slug: str, objects: Objects | None = None) -> dict:
                     """, (slug,)).fetchone():
                         raise NoAccess
                     objects.read(part, generation)
-                    record(db, slug, "accept", part.version, index, generation)
+                    record(db, slug, part.version, index, generation)
                     f["accepted"] += 1
                 break
     return {"tender": slug, "firm": str(firm), "name": name, "state": state, "run_id": run, "files": files}
@@ -115,9 +102,8 @@ def create(db: Connection, firm: str, body) -> dict:
     return result
 
 
-def record(db: Connection, slug: str, operation: str, version=None, number=None, generation=None):
-    row = db.execute("SELECT record_upload(%s,%s,%s,%s,%s)",
-                     (slug, operation, version, number, generation)).fetchone()
+def record(db: Connection, slug: str, version, number: int, generation: int):
+    row = db.execute("SELECT record_upload(%s,'accept',%s,%s,%s)", (slug, version, number, generation)).fetchone()
     if not row or row[0] is None:
         raise NoAccess
     if not row[0]:
@@ -150,7 +136,7 @@ def transfer(db: Connection, objects: Objects, slug: str, version: str, number: 
         raise Refused(409, "upload state changed")
     part.check(data, 400)
     generation = objects.write(part, data)
-    record(db, slug, "accept", vid, index, generation)
+    record(db, slug, vid, index, generation)
 
 
 def submit(db: Connection, slug: str, body) -> dict:

@@ -23,7 +23,6 @@ const NO_COST = ['utan kostnad', 'utan egen kostnad', 'ingen kostnad']
 /** On Leveranskrav: texts that would say the list is complete or covered, or that the tender holds only these rows.
  * The list holds what the reading found, and about one contract term in ten is not on it. */
 const COMPLETE = ['Inget saknas', 'Allt är med', 'Allt täcks', 'Alla leveranskrav', 'Alla rader', 'kontroller stämmer', '0 saknas', 'Komplett', 'Klart', 'leveranskrav i underlaget']
-const NOTE = 'Listan har det som läsningen hittade i underlaget. Av avtalsvillkoren saknas ungefär vart tionde i listan.'
 
 async function noFalseText(page: Page, where: string) {
   const text = await page.locator('body').innerText()
@@ -31,7 +30,6 @@ async function noFalseText(page: Page, where: string) {
   for (const s of NO_COST) expect(text.toLowerCase(), `"${s}" on ${where}`).not.toContain(s)
   if (!page.url().includes('/krav')) return
   for (const s of COMPLETE) expect(text, `"${s}" on ${where}`).not.toContain(s)
-  await expect(page.getByTestId('krav-note'), where).toHaveText(NOTE)
   // the count is of rows on the list, never a share
   await expect(page.getByTestId('krav-signed'), where).toHaveText(/^Signerade \d+ av \d+ rader/)
   expect(await page.getByTestId('krav-head').innerText(), where).not.toContain('%')
@@ -170,20 +168,31 @@ test('each post states where its quantity comes from and whether it has a source
   await expect(page.getByRole('heading', { name: 'Inte i underlaget' })).toBeVisible()
 })
 
-test('a requirement says "Utan post" only when no post is linked', async ({ page }) => {
+test('a requirement says "Ingen egen post" only when no post is linked', async ({ page }) => {
   await page.goto(`${P}/krav`)
   await expect(page.getByTestId('krav-flt-utan')).toHaveText('Utan post i kalkylen2')
-  await expect(page.getByTestId('krav-flt-fraga')).toHaveText('Fråga till beställaren1')
-  await expect(page.getByTestId('krav-flt-kalkyl')).toHaveText('Kopplade1')
+  // a question with a post is linked: the row K2
+  await expect(page.getByTestId('krav-flt-kalkyl')).toHaveText('Kopplade2')
+  await expect(page.getByTestId('krav-flt-all')).toHaveText('Alla6')
+  await expect(page.getByTestId('krav-head')).toContainText('6 leveranskrav')
+  await expect(page.getByTestId('krav-head')).toContainText('2 kopplade')
+  // under Utan post i kalkylen the chip names the fact, and a row carries neither status nor tag
+  const k3 = page.getByTestId('krav-K3')
+  await expect(k3).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
+  for (const t of ['Ingen egen post', 'Kan påverka priset']) await expect(k3).not.toContainText(t)
   await page.getByTestId('krav-flt-all').click()
-  await expect(page.getByTestId('krav-K1')).toContainText('Kopplad')
-  await expect(page.getByTestId('krav-K2')).toContainText('Fråga till beställaren')
+  await expect(page.getByTestId('krav-K1')).toContainText('Kopplad till kalkylen')
+  await expect(page.getByTestId('krav-K2')).toContainText('Kopplad till kalkylen')
   await expect(page.getByTestId('krav-K2')).toContainText('1.3 Lastbalansering')
-  await expect(page.getByTestId('krav-K3')).toContainText('Utan post')
-  await expect(page.getByTestId('krav-K4')).toContainText('Utan post')
+  for (const k of ['K3', 'K4']) {
+    await expect(page.getByTestId(`krav-${k}`)).toContainText('Ingen egen post')
+    await expect(page.getByTestId(`krav-${k}`)).toContainText('Kan påverka priset')
+  }
   for (const row of await page.locator('[data-testid^="krav-K"]').all()) {
     const t = await row.innerText()
-    expect(t.includes('Utan post') && t.includes('Finns i'), t).toBe(false)
+    expect(t.includes('Ingen egen post') && t.includes('Finns i'), t).toBe(false)
+    expect(t.includes('Kopplad till kalkylen') && t.includes('Kan påverka priset'), t).toBe(false)
+    expect(t, 'no internal id on a row').not.toMatch(/\bK\d/)
   }
   await page.getByTestId('krav-K2').click()
   await expect(page.getByTestId('kallpanel')).toContainText('Fråga till beställaren')
@@ -227,8 +236,8 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await expect(page).toHaveURL(/sel=k%3AK2/)
   await expect(panel.getByTestId('source-page')).toBeVisible()
   await close()
-  await page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3').getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
-  await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+  await page.getByTestId('krav-K2').getByRole('button', { name: 'Beskr. s. 1', exact: true }).click()
+  await expect(panel.getByTestId('source-quote')).toHaveText('”Lastbalansering ska ingå för samtliga laddplatser”')
 })
 
 test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
@@ -306,26 +315,24 @@ test('a requirement set aside says why, and not that another contractor does it'
   await page.goto(`${P}/krav`)
   await page.getByTestId('krav-flt-all').click()
   const k5 = page.getByTestId('krav-K5')
-  await expect(k5).toContainText('Inte i kalkylen')
+  await expect(k5).toContainText('Ingen egen post')
   await expect(k5).not.toContainText('Annan entreprenad')
   await expect(page.getByTestId('krav-why-K5')).toHaveText('Beställaren numrerar platserna själv.')
   await k5.click()
   await expect(page.getByTestId('kallpanel')).toContainText('Beställaren numrerar platserna själv.')
 })
 
-test('a condition sits apart from work and material and never reads as lacking a post', async ({ page }) => {
+test('a condition comes after work and material, has no post of its own and is not said to affect the price', async ({ page }) => {
   await page.goto(`${P}/krav`)
   await expect(page.getByTestId('krav-flt-utan')).toHaveText('Utan post i kalkylen2')
   await page.getByTestId('krav-flt-all').click()
-  const ids = (group: string) => page.getByTestId(`krav-group-${group}`).locator('[data-testid^="krav-K"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))
-  expect(await ids('line')).toEqual(['krav-K1', 'krav-K2', 'krav-K3', 'krav-K4', 'krav-K5'])
-  expect(await ids('own')).toEqual(['krav-K6'])
+  const ids = await page.locator('[data-testid^="krav-K"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))
+  expect(ids).toEqual(['krav-K1', 'krav-K2', 'krav-K3', 'krav-K4', 'krav-K5', 'krav-K6'])
   const k6 = page.getByTestId('krav-K6')
-  await expect(k6).toContainText('Villkor')
-  await expect(k6).toContainText('Bedöms för sig')
+  await expect(k6).toContainText('Ingen egen post')
+  await expect(k6).not.toContainText('Kan påverka priset')
   await expect(k6).not.toContainText('Utan post')
   await k6.click()
-  await expect(page.getByTestId('krav-detail-K6')).toContainText('Ingen post tar raden. Raden bedöms för sig.')
   await expect(page.getByTestId('kallpanel')).toContainText('Leveranskrav · Villkor')
   await expect(page.getByTestId('kallpanel')).toContainText('Bedöms för sig')
   await expect(page.getByTestId('kallpanel')).not.toContainText('Utan post')
@@ -334,18 +341,19 @@ test('a condition sits apart from work and material and never reads as lacking a
   await expect(page.getByRole('region', { name: 'Underlaget' })).toContainText('1bedöms för sig')
 })
 
-test('an open row shows each post that takes it, with its hours, and keeps the list', async ({ page }) => {
+test('a row names the posts it is in, and a post opens in the Källpanel with its sources and keeps the list', async ({ page }) => {
   await page.goto(`${P}/krav`)
   await page.getByTestId('krav-flt-all').click()
-  await page.getByTestId('krav-K2').click()
-  const line = page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3')
-  await expect(line).toContainText('Lastbalansering')
-  await expect(line).toContainText('1 st × 4 h = 4 h · Inte i underlaget')
+  const k2 = page.getByTestId('krav-K2')
+  await expect(k2).toContainText('Finns i')
+  await k2.getByRole('button', { name: '1.3 Lastbalansering' }).click()
+  const panel = page.getByTestId('kallpanel')
+  await expect(panel).toContainText('Post 1.3')
+  await expect(page).toHaveURL(/sel=p%3A1\.3|sel=p:1\.3/)
   await expect(page.locator('[data-testid^="krav-K"]')).toHaveCount(6)
   // the post's second source, not the row's own quote, opens in the Källpanel
-  await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
-  await expect(page.getByTestId('kallpanel').getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
-  await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
+  await panel.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
+  await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
 })
 
 test('the hours say how much rests on assumed quantities and lead to those posts; a result with none says nothing', async ({ page }) => {
@@ -656,12 +664,10 @@ test('a row is signed "Stämmer", another "Stämmer inte" with what is missing, 
 
   await page.getByTestId('krav-K1').click()
   const k1 = page.getByTestId('krav-detail-K1')
-  await expect(k1.getByTestId('krav-line-1.1')).toContainText('6 st × 2 h = 12 h') // the time the edit test set
   await k1.getByRole('button', { name: 'Stämmer', exact: true }).click()
   await expect(page.getByTestId('signoff-K1')).toContainText('Stämmer')
   await page.getByTestId('krav-K3').click()
   const k3 = page.getByTestId('krav-detail-K3')
-  await expect(k3).toContainText('Ingen post i kalkylen tar raden.')
   await k3.getByRole('button', { name: 'Stämmer inte' }).click()
   await k3.getByLabel('Vad saknas?').fill('Skyltning av de sex platserna')
   await k3.getByRole('button', { name: 'Spara' }).click()

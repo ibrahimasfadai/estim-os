@@ -1,13 +1,8 @@
-import { INFO_LABEL, type KravKey } from '../../../lib/truth'
+import type { KravKey } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
-export const KR_ST: Record<KravKey, string> = { kalkyl: 'Kopplad', utan: 'Utan post', fraga: 'Fråga till beställaren', ej: 'Annan entreprenad', info: INFO_LABEL }
+/** A requirement's status on Leveranskrav, in the reference design's words (map §10): linked to a post or a
+ * question, or no post of its own, whoever's the row is and whether the reading set it aside. */
+export const KR_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', fraga: 'Kopplad till kalkylen', utan: 'Ingen egen post', ej: 'Ingen egen post', info: 'Ingen egen post' }
 
-export function KravGlyph({ s }: { s: KravKey }) {
-  switch (s) {
-    case 'kalkyl': return <StatusGlyph kind="check" />
-    case 'utan': case 'fraga': return <StatusGlyph kind="half" />
-    case 'info': return <StatusGlyph kind="ring" />
-    case 'ej': return <span aria-hidden style={{ display: 'inline-block', width: 9, height: 1.6, background: '#6E6D79', borderRadius: 1, flex: 'none' }} />
-  }
-}
+export const KravGlyph = ({ s }: { s: KravKey }) => <StatusGlyph kind={s === 'kalkyl' || s === 'fraga' ? 'check' : 'half'} />

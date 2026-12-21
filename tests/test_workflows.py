@@ -11,7 +11,8 @@ pull request; its last step writes the review of the head into the job's summary
 discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here. The nightly is the
 shape written here too, as it runs Claude with a secret and holds the address of the app; its plain steps
 (.github/scripts/nightly.py) are tested with mutmut on a part made here and an app on this machine with a certificate
-made here, and the probe never names the host."""
+made here, and the probe never names the host. The development deploy's guard runs over commits pushed to an origin
+made here."""
 import datetime
 import http.server
 import importlib.util
@@ -114,8 +115,9 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # project only from an Actions secret, and passes ai_gateway/deploy.sh nothing but one AI gateway's name, the
 # development one's for a push and the production one's by hand, the credentials and the project.
 # The development deploy runs on main for a push only, one at a time with none stopped halfway, waits in the
-# environment development, takes what is private only from its secrets, passes deploy/managed/deploy.sh nothing
-# but the four images, the project and the app's address, and only its second job writes, one issue.
+# environment development, stops before building when its infrastructure or SQL differs from the commit APPLIED
+# names, takes what is private only from its secrets, passes deploy/managed/deploy.sh nothing but the four images, the
+# project and the app's address, and only its second job writes, one issue.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -564,16 +566,16 @@ jobs:
           persist-credentials: false
       - id: guard
         env:
-          BEFORE: ${{ github.event.before }}
+          APPLIED: ${{ vars.APPLIED }}
         run: |
-          git fetch -q --depth=1 origin "$BEFORE"
-          applied=$(git diff --name-only "$BEFORE" HEAD |
-            grep -E '\.sql$|^deploy/managed/(infra/|estim-consumer\.service$)' || true)
-          if [[ -n $applied ]]; then
-            why="It changes ${applied//$'\n'/, }, which Finland takes only by a reviewed manual apply"
-            echo "why=$why, so nothing was built or deployed." >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
+          stop() { echo "why=$1, so nothing was built or deployed." >> "$GITHUB_OUTPUT"; exit 1; }
+          [[ $APPLIED =~ ^[0-9a-f]{40}$ ]] ||
+            stop "APPLIED in the environment development names no commit whose infrastructure and SQL are live"
+          git fetch -q --depth=1 origin "$APPLIED" || stop "GitHub has no commit $APPLIED, which APPLIED names"
+          changed=$(git diff --name-only "$APPLIED" HEAD -- '*.sql' deploy/managed/infra \
+            deploy/managed/estim-consumer.service)
+          why="It differs from ${APPLIED::7}, whose infrastructure and SQL are live, in ${changed//$'\n'/, }"
+          [[ -z $changed ]] || stop "$why, which Finland takes only by a reviewed manual apply that then sets APPLIED"
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         id: google
         with:
@@ -712,6 +714,80 @@ def test_the_review_of_the_head_goes_to_the_jobs_summary_and_is_red_without_one(
         assert job.read_text() == f"Reviewed {'b' * 40}\n\n{summary}"
     else:
         assert not job.exists() and "wrote no summary" in done.stdout
+
+
+DEVELOPMENT = ROOT / ".github" / "workflows" / "development.yml"
+
+
+def guard_step() -> str:
+    """The shell of the development deploy's first step, the guard, which runs before Google's token is asked for."""
+    text = DEVELOPMENT.read_text()
+    first = runs(text)[0]
+    assert text.index(first) < text.index("google-github-actions/auth@")
+    return re.sub(r"^\|\n", "", first)
+
+
+@pytest.fixture
+def pushes(tmp_path):
+    """Pushes one commit per change, a file's new text or None to remove it, to an origin made here and returns their
+    hashes. Runs the guard at the last one, checked out as GitHub checks out a push, with APPLIED as given, and returns
+    its exit code and its why."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    work, origin = tmp_path / "work", tmp_path / "origin.git"
+
+    def git(*args: str, cwd: Path = tmp_path) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout
+
+    def push(*changes: dict[str, str | None]) -> list[str]:
+        git("init", "-q", "-b", "main", str(work))
+        for change in changes:
+            for name, text in change.items():
+                (work / name).parent.mkdir(parents=True, exist_ok=True)
+                (work / name).write_text(text) if text is not None else (work / name).unlink()
+            git("add", "-A", cwd=work)
+            git("commit", "-qm", "a push", cwd=work)
+        git("clone", "-q", "--bare", str(work), str(origin))
+        return git("rev-list", "--reverse", "HEAD", cwd=work).split()
+
+    def run(applied: str) -> tuple[int, str]:
+        checkout = tmp_path / f"run-{applied}"
+        git("clone", "-q", "--depth=1", f"file://{origin}", str(checkout))
+        output = tmp_path / f"output-{applied}"
+        done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", guard_step()], cwd=checkout,
+                              env=env | {"APPLIED": applied, "GITHUB_OUTPUT": str(output)}, capture_output=True)
+        return done.returncode, output.read_text() if output.exists() else ""
+
+    return push, run
+
+
+FIRST = {"app/main.py": "one", "deploy/managed/infra/services.tf": "one", "api/schema.sql": "one"}
+
+
+@pytest.mark.parametrize("change, named", [
+    ({"deploy/managed/infra/reader.sh.tftpl": "two"}, "deploy/managed/infra/reader.sh.tftpl"),
+    ({"api/schema.sql": "two"}, "api/schema.sql"),
+    ({"deploy/managed/services.sql": "two"}, "deploy/managed/services.sql"),
+    ({"deploy/managed/estim-consumer.service": "two"}, "deploy/managed/estim-consumer.service"),
+    ({"deploy/managed/infra/services.tf": None, "deploy/old/services.tf": "one"}, "deploy/managed/infra/services.tf"),
+], ids=["infrastructure", "sql", "sql-elsewhere", "consumer-unit", "moved-out-of-infrastructure"])
+def test_a_push_after_one_that_changed_what_only_an_apply_takes_stops_until_applied_names_it(pushes, change, named):
+    """Push B changes what only an apply takes and push C only the app. B's run was dropped from the queue, or stopped
+    at the guard, so C's run is the first to see B's change. C deploys once APPLIED names a commit whose infrastructure
+    and SQL equal C's: B, after B's apply, or C."""
+    push, run = pushes
+    a, b, c = push(FIRST, change, {"app/main.py": "two"})
+    code, why = run(applied=a)
+    assert code == 1 and named in why and "app/main.py" not in why and "nothing was built" in why
+    assert run(applied=b) == run(applied=c) == (0, "")
+
+
+@pytest.mark.parametrize("applied", ["", "0" * 40, "main"], ids=["missing", "not-on-github", "a-branch"])
+def test_without_a_commit_in_applied_the_guard_stops(pushes, applied):
+    push, run = pushes
+    push(FIRST)
+    code, why = run(applied)
+    assert code == 1 and why.startswith("why=") and why.endswith("nothing was built or deployed.\n")
 
 
 ISSUE = {"title": "Where do uploads go", "body": "A bucket or the disk?", "user": {"login": "owner"}}

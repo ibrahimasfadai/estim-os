@@ -152,7 +152,8 @@ def states(stored: Stored) -> list[State]:
     app/src/app/reading.ts), from the job states and stop reasons of api/schema.sql."""
     total = sum(f["pages"] for f in stored.files)
     some = (120, 40)
-    pdf = max((f for f in stored.files if f["kind"] == "pdf" and f["pages"] == 1), key=lambda f: f["bytes"])
+    # The file the storage and size stops name: the largest one-page PDF, else the largest PDF, else the largest file.
+    pdf = max(stored.files, key=lambda f: (f["kind"] == "pdf", f["pages"] == 1, f["bytes"]))
     first = stored.files[0]
     section = stored.bundle["sections"][min(4, len(stored.bundle["sections"]) - 1)]["name"]
     copy = {"name": f"Kopior/{first['name'].rsplit('/', 1)[-1]}", "bytes": first["bytes"]}

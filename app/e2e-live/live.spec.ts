@@ -300,13 +300,12 @@ test('Underlag lists the unread files, then every page with what it gave', async
   expect(await p1.locator('[data-testid^="ul-open-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(['ul-open-K3', 'ul-open-K4'])
   await expect(page.getByRole('complementary', { name: 'Underlaget' })).toContainText('Leveranskrav utan post2')
 
-  // the open requirement opens in the Källpanel with its quote marked
+  // the open requirement opens its page in Underlag with its quote marked
   await p1.getByTestId('ul-open-K3').click()
-  const panel = page.getByTestId('kallpanel')
-  await expect(panel).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
-  await expect(panel).toContainText('Utan post')
-  await expect(panel).toContainText('Sida 1 av 2')
-  await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(1)
+  const file = page.getByTestId('ul-view')
+  await expect(file).toContainText('Sida 1 av 2')
+  await expect(file.locator('[data-box="1"][data-focus="true"]')).toHaveCount(1)
+  await expect(file.locator('[data-box="1"][data-focus="true"]')).toHaveText('Träff')
 })
 
 test('a requirement set aside says why, and not that another contractor does it', async ({ page }) => {

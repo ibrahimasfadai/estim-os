@@ -217,7 +217,6 @@ export function forgetLoaded(id: ProjectId) {
 /** Asset URLs by convention (pipeline output). Pages are 1-based. */
 export const asset = {
   page: (id: ProjectId, doc: string, p: number) => `${B}/b/${id}/pages/${doc}-${p}.webp`,
-  thumb: (id: ProjectId, doc: string, p: number) => `${B}/b/${id}/thumbs/${doc}-${p}.webp`,
   lines: (id: ProjectId, doc: string) => `${B}/b/${id}/lines/${doc}.json`,
   dzi: (id: ProjectId, doc: string) => `${B}/b/${id}/tiles/${doc}.dzi`,
   sym: (id: ProjectId, doc: string) => `${B}/b/${id}/sym/${doc}.json`,

@@ -18,6 +18,8 @@ interface Props {
   id: ProjectId
   doc: Doc
   header: ReactNode
+  /** Buttons after the zoom. */
+  tail?: ReactNode
   codes?: string[]          // codes to highlight (from the target ref)
   preset?: string
   focusKey: string          // changes when the target changes: fly again
@@ -26,7 +28,7 @@ interface Props {
 type Box = { x: number; y: number; w: number; h: number; code: string; ci: number; sp: boolean }
 const saved = sessionMap<string, { focusKey: string; b: OpenSeadragon.Rect }>()
 
-export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props) {
+export function DeepZoomView({ id, doc, header, tail, codes, preset, focusKey }: Props) {
   const { m, sym, b, st, select, calc, openRef } = useProject()
   const patch = useStore((s) => s.patch)
   const md = m.docs[doc.id]
@@ -389,6 +391,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
         <span style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 'none' }}>
           <button className="ib" style={ib} onClick={() => zoomBy(0.8)} aria-label="Zooma ut"><Minus size={14} strokeWidth={1.6} /></button>
           <button className="ib" style={ib} onClick={() => zoomBy(1.25)} aria-label="Zooma in"><Plus size={14} strokeWidth={1.6} /></button>
+          {tail}
         </span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderBottom: '1px solid var(--row)', flex: 'none', overflowX: 'auto', scrollbarWidth: 'none', maskImage: 'linear-gradient(90deg, #000 calc(100% - 28px), transparent)', WebkitMaskImage: 'linear-gradient(90deg, #000 calc(100% - 28px), transparent)' }}>

@@ -1,6 +1,6 @@
 // Owner: U3. Underlag (reference design tabDoc, "Allt underlag"): one card with a file picker, the document table
 // (Dokument · Sidor · Medräknat · Inte medräknat), what is missing and what disagrees, and the totals on the right.
-// Every document and flag opens in the Källpanel.
+// Every document and flag opens its page here, in the one-file view (parts/ul-file.tsx).
 import { useEffect, useMemo, useState } from 'react'
 import type { Doc, Flag, Krav, Ref } from '../../types/bundle'
 import { useProject } from '../context'
@@ -11,6 +11,8 @@ import { elWordsOn, isElDoc, pageState, toReview, type PState } from '../../view
 import { hasCoverage, kravKey } from '../../lib/truth'
 import { orderGroups } from './parts/ul-docs'
 import { Receipt, SubHead, type At } from './parts/ul-pages'
+import { BackPill, FileSelect, OneFile } from './parts/ul-file'
+import { useFileAt } from '../underlag'
 
 type Kind = 'link' | 'krav' | 'info' | 'scan'
 const KIND_OF: Record<PState, Kind> = { link: 'link', krav: 'krav', read: 'info', info: 'info', none: 'info', image: 'scan' }
@@ -19,10 +21,13 @@ const GRID = 'minmax(0,1fr) 120px 150px minmax(150px,.8fr)'
 const ROW_LIMIT = 14
 
 export default function Underlag() {
-  const { b, calc, select, target, sel, edits, review } = useProject()
-  const openDoc = (ref: Ref) => select(null, ref)
-  const openFlag = (f: Flag) => select(`f:${f.id}`, f.refs[0])
-  const openKrav = (k: Krav) => select(`k:${k.id}`, k.refs[0])
+  const { b, calc, sel, edits, review } = useProject()
+  const { at: file, back, go } = useFileAt()
+  // a private reading keeps only its cited pages: an item opens at its first kept one, and one with none opens nothing
+  const keptRef = (refs: Ref[]) => refs.find((r) => keptPages(review, r.d)?.includes(r.p) ?? true)
+  const openDoc = (ref: Ref) => go(ref)
+  const openAt = (key: string, refs: Ref[]) => { const r = keptRef(refs); return r ? () => go(r, key) : undefined }
+  const openKrav = (k: Krav) => openAt(`k:${k.id}`, k.refs)?.()
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
   const rows = useMemo(() => docs.map((d) => {
@@ -65,22 +70,14 @@ export default function Underlag() {
     ['Leveranskrav utan post', open, 'half'],
   ]
 
+  const shownFile = file && rows.some((r) => r.d.id === file.d && r.first) ? file : null
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
-      <section className="card" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
+      {back && <BackPill back={back} />}
+      {shownFile ? <OneFile key={shownFile.d} at={shownFile} files={rows} /> : <section className="card" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
         <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
-            <label style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '0 1 440px', minWidth: 0 }}>
-              <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Fil</span>
-              <select className="in" data-testid="ul-file" value={target?.d ?? '__all'} onChange={(e) => {
-                const r = rows.find((x) => x.d.id === e.target.value)
-                if (r?.first) openDoc({ d: r.d.id, p: r.first }); else select(null)
-              }} style={{ width: '100%', height: 38, paddingRight: 34, fontSize: 14, fontWeight: 500, appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}>
-                <option value="__all">Allt underlag · {plural(b.files.length, 'fil', 'filer')}</option>
-                {rows.map((r) => <option key={r.d.id} value={r.d.id} disabled={!r.first}>{r.d.name}</option>)}
-              </select>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
-            </label>
+            <FileSelect files={rows} />
             {receipt && edits === 'all' && <button className="btn" data-testid="missing-open" onClick={() => setAt({})} style={{ height: 38, fontSize: 14 }}>Något saknas</button>}
           </div>
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 620 }}>
@@ -88,7 +85,7 @@ export default function Underlag() {
             <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, padding: '10px 18px', fontSize: 12.5, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)' }}>
               <span>Dokument</span><span>Sidor</span><span>Medräknat</span><span>Inte medräknat</span>
             </div>
-            {shown.map((r) => <DocRow key={r.d.id} {...r} on={target?.d === r.d.id} onOpen={openDoc} />)}
+            {shown.map((r) => <DocRow key={r.d.id} {...r} onOpen={openDoc} />)}
             {rows.length > ROW_LIMIT && !(rows.length <= ROW_LIMIT + 4) && (
               <button className="b hov" onClick={() => setAll((x) => !x)} style={{ display: 'block', width: '100%', padding: '12px 18px', fontSize: 13, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)', textAlign: 'left' }}>
                 {all ? 'Visa färre' : `Visa alla ${fmtNum(rows.length)}`}
@@ -106,11 +103,11 @@ export default function Underlag() {
 
             {saknas.length > 0 && <>
               <SubHead id="ul-saknas" title="Saknas i underlaget" count={plural(saknas.length, 'handling', 'handlingar')} />
-              {saknas.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={() => openFlag(f)} />)}
+              {saknas.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={openAt(`f:${f.id}`, f.refs)} />)}
             </>}
             {motstrid.length > 0 && <>
               <SubHead id="ul-motstrid" title="Uppgifter som går isär" count={plural(motstrid.length, 'uppgift', 'uppgifter')} />
-              {motstrid.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={() => openFlag(f)} />)}
+              {motstrid.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={openAt(`f:${f.id}`, f.refs)} />)}
             </>}
           </div></div>
         </div>
@@ -129,7 +126,7 @@ export default function Underlag() {
             ))}
           </div>
         </aside>
-      </section>
+      </section>}
     </main>
   )
 }
@@ -142,7 +139,7 @@ function Note({ glyph, t }: { glyph: 'check' | 'half' | 'ring' | 'x'; t: string 
   )
 }
 
-function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Record<Kind, number>; n: number; h: number; first: number | null; rev: number; words: string[]; on: boolean; onOpen: (r: Ref) => void }) {
+function DocRow({ d, c, n, h, first, rev, words, onOpen }: { d: Doc; c: Record<Kind, number>; n: number; h: number; first: number | null; rev: number; words: string[]; onOpen: (r: Ref) => void }) {
   const pagesTxt = d.view === 'table' ? 'Lista' : d.view === 'deepzoom' ? 'Ritning' : plural(d.pages.length, 'sida', 'sidor')
   const notes: [('check' | 'half' | 'ring' | 'x'), string][] = []
   if (c.scan) notes.push(['x', c.scan === 1 ? '1 sida skannad, svårläst' : `${c.scan} sidor skannade, svårlästa`])
@@ -154,7 +151,7 @@ function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Reco
   if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : [el ? 'half' : 'ring', 'Inte kopplad'])
   return (
     <button className={first ? 'b hov' : 'b'} data-testid={`ul-doc-${d.id}`} disabled={!first} onClick={() => first && onOpen({ d: d.id, p: first })}
-      style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
+      style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left' }}>
       <span style={{ minWidth: 0 }}>
         <span className="ell" style={{ display: 'block', fontSize: 14, lineHeight: 1.4 }} title={d.name}>{d.name}</span>
         <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{d.type}</span>
@@ -174,14 +171,14 @@ function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Reco
   )
 }
 
-function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen: () => void }) {
+function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen?: () => void }) {
   const { calc } = useProject()
   const ps = f.posts.filter((nr) => calc.posts[nr])
   const h = ps.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
   const nrs = ps.length > 8 ? ps.slice(0, 8).join(', ') + ' …' : ps.join(', ')
   const red = f.kind === 'saknas'
   return (
-    <button className="b hov" data-testid={`flag-${f.id}`} onClick={onOpen}
+    <button className={onOpen ? 'b hov' : 'b'} data-testid={`flag-${f.id}`} disabled={!onOpen} onClick={onOpen}
       style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '6px 24px', alignItems: 'start', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
       <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 10, alignItems: 'start', minWidth: 0 }}>
         <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 20 }}>

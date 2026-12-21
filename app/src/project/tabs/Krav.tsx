@@ -1,9 +1,11 @@
 // Owner: U4. Leveranskrav (reference design tabKrav 817–869): the requirement list, rows of work and material apart
 // from the rows judged by themselves, each with its sources, the posts that take it and the estimator's sign-off. The
-// open row shows its posts in full (parts/kr-row.tsx) and the Källpanel shows its quote, so the list stays in view.
+// open row shows its posts in full (parts/kr-row.tsx) and the Källpanel shows its quote, so the list stays in view. A
+// page link opens the page in Underlag with the row's quote as a hit.
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useProject } from '../context'
+import { useOpenInUnderlag } from '../underlag'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
@@ -26,6 +28,7 @@ const matches = (f: Filter, k: KravRow, v: Signoff | undefined) => (f === 'all' 
 
 export default function Krav() {
   const { b, calc, st, sel, select, doc } = useProject()
+  const toUnderlag = useOpenInUnderlag()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
@@ -64,7 +67,7 @@ export default function Krav() {
               <span style={{ minWidth: 0 }}>
                 <span style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 10px', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-2)' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--chip)', color: 'var(--ink)' }}>{r.kind}</span>
-                  {r.ref && <button className="b num" onClick={() => select('k:' + r.kravId, r.ref!)} style={{ color: 'var(--ink-2)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{refLabel(r.ref, (d) => doc(d)?.short ?? d)}</button>}
+                  {r.ref && <button className="b num" onClick={() => toUnderlag(r.ref!, 'k:' + r.kravId)} style={{ color: 'var(--ink-2)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{refLabel(r.ref, (d) => doc(d)?.short ?? d)}</button>}
                 </span>
                 <button className="b" onClick={() => select('k:' + r.kravId)} style={{ display: 'block', width: '100%', marginTop: 6, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink)', textAlign: 'left' }}>{r.krav}</button>
               </span>
@@ -134,7 +137,7 @@ export default function Krav() {
                   <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" aria-expanded={on} style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
                       <span style={{ color: 'var(--ink-2)' }}>{kindLabel(k)}</span>
-                      {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
+                      {uniqRefs(k.refs, short).slice(0, 3).map((r, i) => <RefLink key={i} r={r} stop onClick={() => toUnderlag(r, 'k:' + k.id)} />)}
                       <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={reason ? 'utan' : kk} />{status}</span>
                         {v && <span data-testid={`krav-sign-${k.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink)' }}><StatusGlyph kind={v.ok ? 'check' : 'x'} />{v.ok ? 'Stämmer' : 'Stämmer inte'}</span>}

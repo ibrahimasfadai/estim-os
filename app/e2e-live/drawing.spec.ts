@@ -50,8 +50,9 @@ test('a line where code counts another number is a conflict that names both coun
   const flag = page.getByTestId('flag-count-1.1')
   await expect(flag).toContainText(title)
   await expect(flag).toContainText('Påverkar 1 post')
+  // it opens its sheet in Underlag with its box as a flag
   await flag.click()
-  await expect(page.getByTestId('kallpanel')).toContainText(title)
+  await expect(page.getByTestId('ul-view').getByLabel('Flagga').first()).toBeVisible()
   await page.goto(`${P}/anbud`)
   await expect(page.getByText('Läsningen gav inga frågor till beställaren.')).toBeVisible()
   await expect(page.getByText(title)).toHaveCount(0)

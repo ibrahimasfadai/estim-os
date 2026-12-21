@@ -184,12 +184,10 @@ The worker commits the final sources with the result before deleting its private
 ### Local proof
 
 Put `initdb` and `pg_ctl` on PATH. The test starts its own PostgreSQL cluster on a private Unix socket.
-The browser check uses the app dependencies and Chromium. It uses synthetic accounts and a fixture run.
+It uses synthetic accounts and a fixture run.
 
 ```
-ESTIM_REQUIRE_POSTGRES=1 ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q \
-  tests/test_membership.py tests/test_private_upload.py tests/test_jobs.py tests/test_managed_reader.py \
-  tests/test_final_citation.py tests/test_review.py
+ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q tests/test_membership.py tests/test_managed_service.py
 ```
 
 ## Local simulator and pilot file format

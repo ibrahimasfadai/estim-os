@@ -1,7 +1,5 @@
 # Reading progress and cost checks
 
-Run `ESTIM_REQUIRE_POSTGRES=1 ESTIM_TEST_BROWSER=1 .venv/bin/python -I -m pytest -q tests/test_operations.py tests/test_jobs.py tests/test_managed_reader.py tests/test_managed_service.py` with PostgreSQL tools and Chromium installed. Use synthetic fixtures only.
-
 ## Where to look
 
 Open the reading in Estim. PostgreSQL measures verification wait from submission, reading wait from sealing, and replacement wait from lease expiry or return to the queue. A ticket or heartbeat alone never advances progress. First source measures time to the first saved checked citation with its page, in milliseconds from submission. Browser and network time are separate.
@@ -19,7 +17,7 @@ The firm subtotal covers only this session's visible, individually approved tend
 
 ## Offline reading trace and cost
 
-Run `ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q tests/test_operations.py -k 'not browser'` with PostgreSQL 17 tools on PATH. The fixtures use a disposable socket-only cluster and synthetic submissions. The [rehearsal](../tools/monitoring.py) runs separately from deliveries. Use an idle autocommit connection as the local schema owner and a synthetic job UUID.
+The [rehearsal](../tools/monitoring.py) runs separately from deliveries. Use an idle autocommit connection as the local schema owner and a synthetic job UUID.
 
 ```python
 from tools.monitoring import MemoryReceiver, cost_breakdown, rehearse

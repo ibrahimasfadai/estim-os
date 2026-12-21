@@ -452,7 +452,7 @@ and can hold Google's whole answer, its project number among it; the app says wh
 
 ## Removal
 
-A person logged in removes a project from the list in the app, after typing its name; the owner does it with
+A person logged in removes a project from the list in the app, after one question; the owner does it with
 `serve.py project remove <slug>`, which also removes an upload that was never read. It deletes
 everything this server keeps of the project: `<projects>/<slug>` (the uploaded files), `<runs>/<slug>` (every run:
 page images, page text, the model's answers, events, logs), its rows in `changes` and its row in `pins`. Deleted rows

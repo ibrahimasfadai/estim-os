@@ -5,11 +5,12 @@ import { API, api } from '../projects'
 import { pending, type Phase } from './reading'
 import { useReadings } from './readings'
 import { toast } from '../export/download'
-import { fmtDate, fmtNum } from '../lib/format'
+import { fmtDate, fmtNum, parseDate } from '../lib/format'
 
 export type BidStatus = 'new' | 'calculating' | 'submitted' | 'won' | 'lost' | 'declined'
-/** The status set on a tender. Only a submitted or won bid has an amount in whole kronor and a day (ISO), only a lost
- * or declined one a reason. */
+/** The status set on a tender. Ny and Räknas have nothing more. The others may have an amount in whole kronor and a day
+ * (ISO), which a lost or declined bid keeps from the bid before, else today's day (map §3, §7.3). Only a lost or declined
+ * bid has a reason. */
 export interface Bid { status: BidStatus; amount: number | null; day: string | null; reason: string | null; note: string | null }
 /** A dot and the words beside it. */
 export interface Step { text: string; color: string }
@@ -59,13 +60,20 @@ export const bidStatus = (bid: Bid | null | undefined, result: boolean): BidStat
 export const live = (s: BidStatus) => s === 'new' || s === 'calculating'
 
 const ROSE = '#D39484'
-/** D18's words for a reading that has given no result, under Nästa steg, on Start and in the sidebar: Läser through every
- * queue, check and reading step, else how it stopped. A finished reading has none. */
-export function readingStep(phase: Phase): Step | null {
+const NOT_OPENED: Step = { text: 'Ej öppnat', color: ROSE }
+/** D18's words for a reading, under Nästa steg, on Start and in the sidebar: Läser through every queue, check and
+ * reading step, else how it stopped. A finished one reads Ej öppnat until this browser `opened` it, then nothing here:
+ * its result's step is resultStep's. */
+export function readingStep(phase: Phase, opened: boolean): Step | null {
   if (pending(phase)) return { text: 'Läser', color: 'var(--faint)' }
-  if (phase === 'done') return null
+  if (phase === 'done') return opened ? null : NOT_OPENED
   return { text: phase === 'cancelled' ? 'Läsningen är stoppad' : 'Läsningen stannade', color: ROSE }
 }
+
+/** Nästa steg of a tender with a result (D18, map §3): Ej öppnat until this browser `opened` it, then what the result
+ * leaves to complete, `next`, once it has loaded. */
+export const resultStep = (next: { open: boolean; text: string } | undefined, opened: boolean): Step | null =>
+  !opened ? NOT_OPENED : next ? { text: next.text, color: next.open ? ROSE : '#5E8A70' } : null
 
 /** Nästa steg of a bid that is no longer live (map §3): a submitted one waits for word, a lost or declined one names its
  * reason, else its note, else its status. A won one has none: map §3's step there is Hantverksdata. */
@@ -86,7 +94,7 @@ export function bidMeta(bid: Bid | null | undefined): string | null {
   return null
 }
 
-/** Belopp in the list: the amount a bid was submitted or won for, else none. */
+/** Belopp in the list: the amount the bid keeps, else none. */
 export const amountOf = (bid: Bid | null | undefined) => (bid?.amount == null ? '–' : `${fmtNum(bid.amount)} kr`)
 
 /** The whole kronor the estimator typed, digits and spaces with or without kr after them: null for nothing, undefined
@@ -98,6 +106,22 @@ export function kronor(typed: string): number | null | undefined {
   const digits = chars.filter((c) => c >= '0' && c <= '9').join('')
   if (!digits) return null
   return Number(digits) <= 999_999_999_999 ? Number(digits) : undefined
+}
+
+/** What a status dialog holds, as typed. */
+export interface Held { sum: string; day: string; reason: string | null; note: string }
+/** What the dialog of status `s` opens with (map §7.3): the standing bid's sum, day, note and a reason of its kind, else
+ * no sum and `today` (an ISO day). */
+export function held(s: Asked, bid: Bid | null, today: string): Held {
+  const reasons: Record<string, string> = DIALOG[s].why ? REASONS[s as 'lost' | 'declined'] : {}
+  return { sum: bid?.amount == null ? '' : fmtNum(bid.amount), day: fmtDate(bid?.day ?? today), reason: bid?.reason && bid.reason in reasons ? bid.reason : null, note: bid?.note ?? '' }
+}
+/** The bid the dialog of status `s` saves, or undefined while its sum or day is not one. Every status saves the sum and
+ * day (map §3): a lost or declined bid, whose dialog shows neither, keeps what it opened with. */
+export function dialogBid(s: Asked, h: Held): Bid | undefined {
+  const amount = kronor(h.sum), day = parseDate(h.day)
+  if (amount === undefined || day === undefined) return undefined
+  return { status: s, amount, day, reason: DIALOG[s].why ? h.reason : null, note: h.note.trim() || null }
 }
 
 /** Set a tender's bid status (POST /api/projects/<slug>/status). It stands once the API stored it, and the toast says

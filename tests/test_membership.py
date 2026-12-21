@@ -221,14 +221,20 @@ def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_n
     assert viewer("POST", status, {"status": "won"})[0] == 403
     assert outsider("POST", status, {"status": "won"})[0] == 403
     assert bids(outsider) == {}
-    for wrong in ({"status": "new", "note": "Ny"}, {"status": "lost", "amount": 1},
+    for wrong in ({"status": "new", "note": "Ny"}, {"status": "calculating", "amount": 1},
                   {"status": "declined", "reason": "price"}, {"status": "sold"},
                   {"status": "won", "day": "21 dec 2026"}, {"status": "won", "amount": 1.5},
                   {"status": "won", "note": ""}, {"status": "won", "who": "me"}, ["won"],
-                  {"status": "won", "amount": 10**20}, {"status": "lost", "note": "a\x00b"}):
+                  {"status": "won", "amount": 10**20}, {"status": "lost", "note": "a\x00b"},
+                  {"status": "lost", "reason": "capacity"}):
         assert editor("POST", status, wrong)[0] == 400, wrong
-    assert editor("POST", status, {"status": "lost", "reason": "price"})[0] == 200
-    assert bids(viewer)[one] == {"status": "lost", "amount": None, "day": None, "reason": "price", "note": None}
+    # A lost or declined bid keeps the sum and day it was submitted with (map §3, §7.3).
+    lost = {"status": "lost", "amount": 7826738, "day": "2026-12-21", "reason": "price", "note": None}
+    assert editor("POST", status, lost)[0] == 200
+    assert bids(viewer)[one] == lost
+    declined = {**lost, "status": "declined", "reason": "capacity"}
+    assert editor("POST", status, declined)[0] == 200
+    assert bids(viewer)[one] == declined
     with data.request(outsider.cookie) as scoped:
         assert scoped.db.execute("SELECT * FROM bid_status").fetchall() == []
         with pytest.raises(NoAccess):

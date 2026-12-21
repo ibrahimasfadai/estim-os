@@ -7,7 +7,7 @@ import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
-import { doneRun, useReadingOf, useReadings } from '../app/readings'
+import { doneRun, openedKey, useReadingOf, useReadings } from '../app/readings'
 import ManagedReading, { type Entry } from '../screens/ManagedReading'
 import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
@@ -49,7 +49,7 @@ export default function ProjectShell() {
 /** A private reading shows what it read once, as it ends or on the first open after (D52); every later open lands on
  * Översikt. This browser remembers that it was shown. */
 function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefined; children: ReactNode }) {
-  const key = `estim.summary.${entry.id}.${entry.run_id}`
+  const key = openedKey(entry.id, entry.run_id)
   const [first] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
   const [closed, close] = useState(false)
   useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])

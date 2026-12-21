@@ -7,7 +7,7 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { Confirm } from '../ui/Confirm'
 import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
-import { refreshProjects, useReadings } from '../app/readings'
+import { opened, refreshProjects, useReadings } from '../app/readings'
 import { PHASE, pending, phaseOf } from '../app/reading'
 import { projectPath, type Openable } from '../app/nav'
 import { toast } from '../export/download'
@@ -16,7 +16,7 @@ import { dropProject } from '../state/sync'
 import { fmtDate } from '../lib/format'
 import type { ProjectId } from '../types/bundle'
 import { nextStep, statusOf } from '../lib/truth'
-import { STATUS, TABS, amountOf, bidStatus, bidStep, inTab, live, readingStep, type Bid, type BidStatus, type Step } from '../app/bid'
+import { STATUS, TABS, amountOf, bidStatus, bidStep, inTab, live, readingStep, resultStep, type Bid, type BidStatus, type Step } from '../app/bid'
 import { StatusDot } from '../app/Status'
 import { useShellUi } from '../app/ui'
 
@@ -132,7 +132,7 @@ export default function ProjectList() {
           const phase = phaseOf(r.reading)
           if (!priv) return row(r, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null, trash(r.id, r.name, r.removable))
           const bid = bids[r.id], s = bidStatus(bid, done(r))
-          return shown(s) && row(r, r.name, {}, word(s), step(bid && !live(s) ? bidStep(bid) : readingStep(phase)), trash(r.id, r.name, r.removable), bid)
+          return shown(s) && row(r, r.name, {}, word(s), step(bid && !live(s) ? bidStep(bid) : readingStep(phase, opened(r.id, r.run_id))), trash(r.id, r.name, r.removable), bid)
         })}
         {added.map((id) => {
           const b = bundles[id]
@@ -142,7 +142,7 @@ export default function ProjectList() {
           if (!shown(s)) return null
           return row({ id }, name, delivered[id] ?? b?.meta,
             priv ? word(s) : b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
-            bid && !live(s) ? step(bidStep(bid)) : next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>,
+            step(bid && !live(s) ? bidStep(bid) : resultStep(next, !priv || opened(id, delivered[id]?.run_id))),
             b ? trash(id, name || id, !!removable[id]) : <span />, bid)
         })}
         {(empty || none) && (

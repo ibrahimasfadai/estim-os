@@ -1,5 +1,6 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
-// Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
+// Nothing here is kept in the browser but whether a finished reading was opened: a reading is found again from the API
+// after the tab is closed.
 import { create } from 'zustand'
 import { API, isDelivered, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Delivered, type Unfinished, type Unsent } from '../projects'
 import { useMe } from './me'
@@ -44,6 +45,16 @@ export const useCanEdit = (id: string | null) => useReadings((s) => !privateSess
 /** The run of a private reading that is done: listed as one, or seen to end in this tab before the list says so. */
 export const doneRun = (s: Readings, id: string) =>
   s.delivered[id]?.run_id ?? s.list.find((r) => r.id === id && r.reading.job === 'completed')?.run_id
+/** Where this browser remembers that it opened the finished private reading `run` of tender `id`. Set on the first
+ * open, which shows the reading's summary once (D52, project/ProjectShell.tsx); until then Nästa steg says Ej öppnat
+ * (D18). */
+export const openedKey = (id: string, run: string) => `estim.summary.${id}.${run}`
+/** Whether this browser opened the finished reading `run` of tender `id`; with no run, or storage that cannot be read,
+ * as opened. */
+export function opened(id: string, run: string | null | undefined): boolean {
+  if (!run) return true
+  try { return localStorage.getItem(openedKey(id, run)) !== null } catch { return true }
+}
 
 let request = 0
 let lastList = 0

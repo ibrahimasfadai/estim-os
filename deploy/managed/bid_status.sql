@@ -5,7 +5,8 @@
 BEGIN;
 SET LOCAL search_path = estim, pg_catalog;
 -- The bid status set on a tender; the newest row stands. A tender with none is new until its reading has a result and
--- calculating after. Only a submitted or won bid has an amount in kronor and a day, only a lost or declined one a reason.
+-- calculating after. New and calculating take nothing more. The others may take an amount in kronor and a day, which
+-- the app carries over when a bid is lost or declined, and only a lost or declined one takes a reason.
 CREATE TABLE bid_status (
     seq bigint GENERATED ALWAYS AS IDENTITY, firm uuid, tender uuid, status text NOT NULL,
     amount bigint CHECK (amount BETWEEN 0 AND 999999999999), day date, reason text,
@@ -16,10 +17,8 @@ CREATE TABLE bid_status (
         WHEN 'calculating' THEN num_nonnulls(amount, day, reason, note) = 0
         WHEN 'submitted' THEN reason IS NULL
         WHEN 'won' THEN reason IS NULL
-        WHEN 'lost' THEN num_nonnulls(amount, day) = 0
-            AND coalesce(reason IN ('price', 'time', 'solution', 'relation', 'unknown'), true)
-        WHEN 'declined' THEN num_nonnulls(amount, day) = 0
-            AND coalesce(reason IN ('capacity', 'kind', 'deadline', 'terms'), true)
+        WHEN 'lost' THEN coalesce(reason IN ('price', 'time', 'solution', 'relation', 'unknown'), true)
+        WHEN 'declined' THEN coalesce(reason IN ('capacity', 'kind', 'deadline', 'terms'), true)
         ELSE false END),
     PRIMARY KEY (firm, tender, seq),
     FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id) ON DELETE RESTRICT

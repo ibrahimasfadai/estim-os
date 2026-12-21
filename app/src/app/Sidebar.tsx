@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Building2, FilePlus, FileText, LogOut, PanelLeft } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { doneRun, useReadings } from './readings'
+import { doneRun, opened, useReadings } from './readings'
 import { useNarrow } from './ui'
 import { PHASE, phaseOf, uploadPhase } from './reading'
 import { bidStatus, live, readingStep, type Step } from './bid'
@@ -55,7 +55,7 @@ export default function Sidebar() {
     ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short, live: true })),
     ...readings.filter((r) => !sending[r.id]).map((r) => {
       const phase = phaseOf(r.reading)
-      return { id: r.id, name: r.name, ...(priv ? { step: readingStep(phase) } : { short: PHASE[phase].short }), live: live(bidStatus(bids[r.id], phase === 'done')) }
+      return { id: r.id, name: r.name, ...(priv ? { step: readingStep(phase, r.id === openId || opened(r.id, r.run_id)) } : { short: PHASE[phase].short }), live: live(bidStatus(bids[r.id], phase === 'done')) }
     })]
   const count = priv ? waiting.filter((q) => q.live).length + added.filter((id) => live(bidStatus(bids[id], true))).length : added.length + waiting.length
 

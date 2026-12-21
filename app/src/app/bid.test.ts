@@ -1,11 +1,11 @@
 // bun test src/app/bid.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { afterEach, expect, test } from 'bun:test'
-import { DIALOG, STATUS, TABS, amountOf, bidMeta, bidStatus, bidStep, inTab, kronor, markedAs, readingStep, saveBid, type Bid, type BidStatus } from './bid'
-import { useReadings } from './readings'
+import { DIALOG, STATUS, TABS, amountOf, bidMeta, bidStatus, bidStep, dialogBid, held, inTab, kronor, markedAs, readingStep, resultStep, saveBid, type Bid, type BidStatus } from './bid'
+import { opened, openedKey, useReadings } from './readings'
 import { fmtDate, parseDate } from '../lib/format'
 
-const real = { fetch: globalThis.fetch, document: globalThis.document }
+const real = { fetch: globalThis.fetch, document: globalThis.document, localStorage: globalThis.localStorage }
 afterEach(() => { Object.assign(globalThis, real); useReadings.setState({ bids: {} }) })
 
 /** What the estimator reads, with the app's non-breaking spaces as plain ones. */
@@ -19,14 +19,31 @@ test('a tender with no status set is Ny until its reading has a result, and Räk
   expect(STATUS[bidStatus(bid({ status: 'won' }), false)].word).toBe('Vunnen')
 })
 
-test('Nästa steg names the reading while there is no result, and nothing once it has finished', () => {
-  expect(readingStep('queued')?.text).toBe('Läser')
-  expect(readingStep('verifying')?.text).toBe('Läser')
-  expect(readingStep('reading')?.text).toBe('Läser')
-  expect(readingStep('cancelled')?.text).toBe('Läsningen är stoppad')
-  expect(readingStep('failed')?.text).toBe('Läsningen stannade')
-  expect(readingStep('down')?.text).toBe('Läsningen stannade')
-  expect(readingStep('done')).toBeNull()
+test('Nästa steg names the reading while there is no result, and Ej öppnat once it has one, until it is opened (D18)', () => {
+  expect(readingStep('queued', false)?.text).toBe('Läser')
+  expect(readingStep('verifying', false)?.text).toBe('Läser')
+  expect(readingStep('reading', false)?.text).toBe('Läser')
+  expect(readingStep('cancelled', false)?.text).toBe('Läsningen är stoppad')
+  expect(readingStep('failed', false)?.text).toBe('Läsningen stannade')
+  expect(readingStep('down', false)?.text).toBe('Läsningen stannade')
+  expect(readingStep('done', false)).toEqual({ text: 'Ej öppnat', color: '#D39484' })
+  expect(readingStep('done', true)).toBeNull()
+  expect(resultStep({ open: true, text: '32 att komplettera' }, false)).toEqual({ text: 'Ej öppnat', color: '#D39484' })
+  expect(resultStep({ open: true, text: '32 att komplettera' }, true)).toEqual({ text: '32 att komplettera', color: '#D39484' })
+  expect(resultStep({ open: false, text: 'Klart' }, true)).toEqual({ text: 'Klart', color: '#5E8A70' })
+  expect(resultStep(undefined, false)?.text).toBe('Ej öppnat')
+  expect(resultStep(undefined, true)).toBeNull()
+})
+
+test('a finished reading is opened once this browser has shown it, as the summary of D52 records', () => {
+  const kept: Record<string, string> = { [openedKey('x', '20261221-120000')]: '1' }
+  Object.assign(globalThis, { localStorage: { getItem: (key: string) => kept[key] ?? null } })
+  expect(opened('x', '20261221-120000')).toBe(true)
+  expect(opened('x', '20261222-090000')).toBe(false)
+  expect(opened('y', '20261221-120000')).toBe(false)
+  expect(opened('x', null)).toBe(true)
+  Object.assign(globalThis, { localStorage: { getItem: () => { throw new Error('denied') } } })
+  expect(opened('x', '20261222-090000')).toBe(true)
 })
 
 test('Nästa steg of a bid that is no longer live: waiting for word, else the reason, the note or the status', () => {
@@ -65,6 +82,18 @@ test('Belopp is the typed sum in whole kronor, else a dash', () => {
   expect(seen(amountOf(bid({ status: 'submitted', amount: kronor('7 826 738') })))).toBe('7 826 738 kr')
   expect(amountOf(bid({ status: 'calculating' }))).toBe('–')
   expect(amountOf(undefined)).toBe('–')
+})
+
+test('a lost or declined bid keeps the sum and day it stood with, else today, and every dialog saves what it holds (map §3, §7.3)', () => {
+  const sent = bid({ status: 'submitted', amount: 1420000, day: '2026-11-07', note: 'Förbehåll om tidplanen' })
+  expect(dialogBid('lost', { ...held('lost', sent, '2026-12-21'), reason: 'price' }))
+    .toEqual({ status: 'lost', amount: 1420000, day: '2026-11-07', reason: 'price', note: 'Förbehåll om tidplanen' })
+  expect(dialogBid('declined', held('declined', null, '2026-12-21'))).toEqual({ status: 'declined', amount: null, day: '2026-12-21', reason: null, note: null })
+  expect(dialogBid('won', { ...held('won', sent, '2026-12-21'), sum: '2 890 000 kr', day: '14 nov 2026', note: ' ' }))
+    .toEqual({ status: 'won', amount: 2890000, day: '2026-11-14', reason: null, note: null })
+  expect(held('lost', bid({ status: 'declined', reason: 'capacity' }), '2026-12-21').reason).toBeNull()
+  expect(dialogBid('won', { ...held('won', null, '2026-12-21'), sum: '7 826 738,50' })).toBeUndefined()
+  expect(dialogBid('submitted', { ...held('submitted', null, '2026-12-21'), day: '31 feb 2026' })).toBeUndefined()
 })
 
 test('the dialog reads a date as the app writes it, and refuses one that is no day', () => {

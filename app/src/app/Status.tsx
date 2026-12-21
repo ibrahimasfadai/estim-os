@@ -3,9 +3,9 @@
 import { useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
-import { DIALOG, REASONS, STATUS, STATUSES, asked, bidMeta, kronor, markedAs, saveBid, bidStatus, type Asked, type Bid, type BidStatus } from './bid'
+import { DIALOG, REASONS, STATUS, STATUSES, asked, bidMeta, bidStatus, dialogBid, held, kronor, markedAs, saveBid, type Asked, type Bid, type BidStatus, type Held } from './bid'
 import { useReadings } from './readings'
-import { fmtDate, fmtNum, parseDate } from '../lib/format'
+import { parseDate } from '../lib/format'
 
 /** A status's 7 px dot; Ny's is a ring. */
 export function Dot({ color, ring }: { color: string; ring?: boolean }) {
@@ -70,17 +70,14 @@ const today = (t = new Date()) => new Date(t.getTime() - t.getTimezoneOffset() *
 function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bid: Bid | null; onCancel: () => void; onSave: (b: Bid) => Promise<void> }) {
   const d = DIALOG[s]
   const reasons = d.why ? REASONS[s as 'lost' | 'declined'] : {}
-  const [sum, setSum] = useState(bid?.amount == null ? '' : fmtNum(bid.amount))
-  const [day, setDay] = useState(fmtDate(bid?.day ?? today()))
-  const [reason, setReason] = useState(bid?.reason && bid.reason in reasons ? bid.reason : null)
-  const [note, setNote] = useState(bid?.note ?? '')
+  const [h, setH] = useState(() => held(s, bid, today()))
+  const set = (part: Partial<Held>) => setH((x) => ({ ...x, ...part }))
   const [busy, setBusy] = useState(false)
-  const iso = d.sum ? parseDate(day) : null
-  const amount = d.sum ? kronor(sum) : null
+  const next = dialogBid(s, h)
   const save = async () => {
-    if (busy || iso === undefined || amount === undefined) return
+    if (busy || !next) return
     setBusy(true)
-    await onSave({ status: s, amount, day: iso, reason: d.why ? reason : null, note: note.trim() || null })
+    await onSave(next)
     setBusy(false)
   }
   const field = { display: 'flex', flexDirection: 'column', gap: 6 } as const
@@ -100,12 +97,12 @@ function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bi
             <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 12 }}>
               <label style={field}><span className="lbl">{d.sum}</span>
                 <span style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <input className="in num" data-testid="status-sum" inputMode="numeric" value={sum} onChange={(e) => setSum(e.target.value)} aria-invalid={amount === undefined} style={{ width: '100%', paddingRight: 36 }} />
+                  <input className="in num" data-testid="status-sum" inputMode="numeric" value={h.sum} onChange={(e) => set({ sum: e.target.value })} aria-invalid={kronor(h.sum) === undefined} style={{ width: '100%', paddingRight: 36 }} />
                   <span style={{ position: 'absolute', right: 12, fontSize: 13, color: 'var(--ink-2)' }}>kr</span>
                 </span>
               </label>
               <label style={field}><span className="lbl">Datum</span>
-                <input className="in" data-testid="status-day" value={day} onChange={(e) => setDay(e.target.value)} aria-invalid={iso === undefined} style={{ width: '100%' }} />
+                <input className="in" data-testid="status-day" value={h.day} onChange={(e) => set({ day: e.target.value })} aria-invalid={parseDate(h.day) === undefined} style={{ width: '100%' }} />
               </label>
             </div>
           )}
@@ -113,20 +110,20 @@ function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bi
             <div style={{ ...field, gap: 8 }}><span className="lbl">{d.why}</span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {Object.entries(reasons).map(([key, label]) => (
-                  <button key={key} type="button" className="b" aria-pressed={reason === key} onClick={() => setReason(reason === key ? null : key)}
-                    style={{ height: 32, padding: '0 12px', borderRadius: 999, fontSize: 13, whiteSpace: 'nowrap', ...(reason === key ? { background: 'var(--primary)', color: '#fff' } : { color: 'var(--ink-2)', boxShadow: 'inset 0 0 0 1px var(--border)' }) }}>{label}</button>
+                  <button key={key} type="button" className="b" aria-pressed={h.reason === key} onClick={() => set({ reason: h.reason === key ? null : key })}
+                    style={{ height: 32, padding: '0 12px', borderRadius: 999, fontSize: 13, whiteSpace: 'nowrap', ...(h.reason === key ? { background: 'var(--primary)', color: '#fff' } : { color: 'var(--ink-2)', boxShadow: 'inset 0 0 0 1px var(--border)' }) }}>{label}</button>
                 ))}
               </div>
             </div>
           )}
           <label style={field}><span className="lbl">Anteckning <span style={{ color: '#9A99A3' }}>(valfritt)</span></span>
-            <textarea className="in" data-testid="status-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={d.note} rows={3} maxLength={2000}
+            <textarea className="in" data-testid="status-note" value={h.note} onChange={(e) => set({ note: e.target.value })} placeholder={d.note} rows={3} maxLength={2000}
               style={{ width: '100%', height: 'auto', padding: '10px 12px', resize: 'vertical', lineHeight: 1.5 }} />
           </label>
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '16px 24px 22px' }}>
           <button type="button" className="btn" onClick={onCancel}>Avbryt</button>
-          <button type="submit" className="btnp" data-testid="status-save" disabled={busy || iso === undefined || amount === undefined}>{d.save}</button>
+          <button type="submit" className="btnp" data-testid="status-save" disabled={busy || !next}>{d.save}</button>
         </div>
       </form>
     </div>,

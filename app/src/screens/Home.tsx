@@ -32,7 +32,7 @@ export default function Home() {
   const greeting = hr < 10 ? 'God morgon' : hr < 17 ? 'God eftermiddag' : 'God kväll'
   const done = latest && bundle ? { id: latest, name: names[latest] || bundle.meta.name, meta: nextStep(bundle).text } : null
   // the newest tender without a result: one being read, or an upload whose files are not all sent (D28, D31)
-  const read = reading && { id: reading.id, name: reading.name, meta: readingStep(phaseOf(reading.reading))?.text ?? '', addedAt: reading.addedAt }
+  const read = reading && { id: reading.id, name: reading.name, meta: readingStep(phaseOf(reading.reading), true)?.text ?? '', addedAt: reading.addedAt }
   const unsent = upload && { id: upload.id, name: upload.name, meta: 'Ladda upp underlaget', addedAt: upload.addedAt, upload: upload.upload }
   const begun = read && (!unsent || read.addedAt >= unsent.addedAt) ? read : unsent
   const cont = begun && (!latest || (bundle && begun.addedAt >= bundle.meta.addedAt)) ? begun : done

@@ -1,6 +1,6 @@
 name: ai-gateway-image
 # A start by hand builds the AI gateway's image of main with the lines ai_gateway/deploy.sh builds with, starts it
-# with made-up settings and asks GET /version (ai_gateway/try.sh); the workflow check does the same for each pull
+# with made-up settings and asks GET /version (ai_gateway/try.sh); the job check does the same for each pull
 # request and each push to main. Start it by hand right before the owner's one run of ai_gateway/golive.sh, so the
 # base image of that day is tried too. No Google, no secret.
 on:

@@ -337,7 +337,7 @@ on:
     branches: [main]
 
 jobs:
-  python:
+  check:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -352,6 +352,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false    # the job only reads; a finding fails the step and is in its log
+      - run: ai_gateway/try.sh
+      - run: deploy/managed/check.sh
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
         with:
           python-version: "3.12"
@@ -360,6 +362,8 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
       - run: ./setup
+      - run: bunx playwright install-deps chromium
+        working-directory: app
       - run: .venv/bin/ruff check .
       - run: .venv/bin/pyright
       - run: .venv/bin/vulture
@@ -372,26 +376,6 @@ jobs:
           "$pg_bin/initdb" --version
           "$pg_bin/pg_ctl" --version
           PATH="$pg_bin:$PATH" .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider -n 4 --dist worksteal tests
-  app:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      ESTIM_DATA: /tmp/estim-data-empty    # as in the job above: no private data and no key here
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
-      - run: ai_gateway/try.sh    # the AI gateway's image builds as a deploy builds it, starts and answers its commit
-      - run: deploy/managed/check.sh
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020    # v4
-        with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
-      - run: ./setup
-      - run: bunx playwright install-deps chromium
-        working-directory: app
       - run: bun run typecheck
         working-directory: app
       - run: bun run lint
@@ -404,15 +388,6 @@ jobs:
         working-directory: app
       - run: bun run e2e:live
         working-directory: app
-  check:    # the status main requires: it waits for both jobs above and is green only when both are
-    needs: [python, app]
-    if: always()    # by default a failure above skips this job, and main takes a skipped check as passed
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: for result in $RESULTS; do echo "$result"; [ "$result" = success ] || exit 1; done
   faults:
     if: github.event_name == 'pull_request'    # its list is for whoever reviews the pull request
     runs-on: ubuntu-latest

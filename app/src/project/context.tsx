@@ -51,8 +51,8 @@ export interface ProjectCtx {
   /** Settles once no quantity is being saved. */
   saved: () => Promise<void>
 }
-const Ctx = createContext<ProjectCtx | null>(null)
-export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
+export const ProjectContext = createContext<ProjectCtx | null>(null)
+export const useProject = () => { const c = useContext(ProjectContext); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
 
 /** A field of the tender form by id. */
 export const anbudField = (b: ProjectBundle, id: string) => b.anbud.sections.flatMap((s) => s.fields ?? []).find((f) => f.id === id)
@@ -191,5 +191,5 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     </section>
   )
   if (!value) return <>{fallback ?? null}</>
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>
 }

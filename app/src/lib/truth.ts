@@ -196,7 +196,7 @@ export const FLAG_KIND: Record<FlagKind, [label: string, glyph: GlyphKind]> = { 
  */
 export type AnbudList = 'fragor' | 'forbehall'
 const FLAG_LIST: Record<FlagKind, AnbudList> = { saknas: 'fragor', motstrid: 'fragor', notering: 'forbehall' }
-export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[] }
+export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[]; posts: string[] }
 
 /** Keep workbook questions and local corrections ahead of long lists of individual tally observations. */
 export function internalChecks(flags: Flag[]) {
@@ -211,7 +211,7 @@ export function internalChecks(flags: Flag[]) {
 /** The checker assigns checkbox IDs to questions that have a source but no input cell. */
 export function formQuestions(flags: Flag[]): AnbudItem[] {
   return flags.filter((f) => f.internal && f.id.startsWith('checkbox-')).map((f) => ({
-    sel: `f:${f.id}`, label: 'Internt', glyph: 'ring', title: f.title, desc: f.desc, refs: f.refs,
+    sel: `f:${f.id}`, label: 'Internt', glyph: 'ring', title: f.title, desc: f.desc, refs: f.refs, posts: f.posts,
   }))
 }
 
@@ -223,9 +223,9 @@ export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE
   const out: Record<AnbudList, AnbudItem[]> = { fragor: [], forbehall: [] }
   for (const f of b.flags.filter((x) => !x.internal && !isCountFlag(x))) {
     const [label, glyph] = FLAG_KIND[f.kind]
-    out[FLAG_LIST[f.kind]].push({ sel: `f:${f.id}`, label, glyph, title: f.title, desc: f.desc, refs: f.refs })
+    out[FLAG_LIST[f.kind]].push({ sel: `f:${f.id}`, label, glyph, title: f.title, desc: f.desc, refs: f.refs, posts: f.posts })
   }
-  for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs })
+  for (const k of b.krav) if (kravKey(k, live) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs, posts: k.posts ?? [] })
   return out
 }
 

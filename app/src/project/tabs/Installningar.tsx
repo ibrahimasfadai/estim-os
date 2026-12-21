@@ -25,9 +25,10 @@ function Stepper({ value, step, min, max, onSet, testId, label, unit, dec }: { v
 
 
 export default function Installningar() {
-  const { id, b, calc, st } = useProject()
+  const { id, b, calc, st, edits } = useProject()
   const patch = useStore((s) => s.patch)
-  const rates = b.posts.filter((p) => p.pctOf && p.editableRate)
+  // a private reading saves only quantities, so neither a price list nor a rate
+  const rates = edits === 'all' ? b.posts.filter((p) => p.pctOf && p.editableRate) : []
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <div>
@@ -36,20 +37,22 @@ export default function Installningar() {
           <span className="num" data-testid="in-total" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em' }}>{fmtH(calc.total)} h</span>
         </div>
 
-        <h2 style={{ margin: '24px 2px 8px', fontSize: 15, fontWeight: 500 }}>Prislista</h2>
-        <div className="card" style={{ padding: '0 18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0' }}>
-            <span style={{ width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><img src="/brand/export/excel.webp" alt="" style={{ display: 'block', width: 34, height: 'auto' }} /></span>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>Ladda upp prislista</span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>
-                {st.pl && <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#5E8A70', flex: 'none' }} />}
-                {st.pl ? 'Prislista_grossist.xlsx · inläst' : 'Excel eller CSV från din grossist'}
+        {edits === 'all' && (<>
+          <h2 style={{ margin: '24px 2px 8px', fontSize: 15, fontWeight: 500 }}>Prislista</h2>
+          <div className="card" style={{ padding: '0 18px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0' }}>
+              <span style={{ width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><img src="/brand/export/excel.webp" alt="" style={{ display: 'block', width: 34, height: 'auto' }} /></span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>Ladda upp prislista</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>
+                  {st.pl && <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#5E8A70', flex: 'none' }} />}
+                  {st.pl ? 'Prislista_grossist.xlsx · inläst' : 'Excel eller CSV från din grossist'}
+                </span>
               </span>
-            </span>
-            <button className={st.pl ? 'btn' : 'btnp'} data-testid="pl-upload" onClick={() => { patch(id, (s) => { s.pl = true }); toast('Prislistan är inläst. Priserna används i kalkylen.') }} style={{ height: 34, padding: '0 14px', fontSize: 13, flex: 'none' }}>{st.pl ? 'Byt fil' : 'Ladda upp'}</button>
+              <button className={st.pl ? 'btn' : 'btnp'} data-testid="pl-upload" onClick={() => { patch(id, (s) => { s.pl = true }); toast('Prislistan är inläst. Priserna används i kalkylen.') }} style={{ height: 34, padding: '0 14px', fontSize: 13, flex: 'none' }}>{st.pl ? 'Byt fil' : 'Ladda upp'}</button>
+            </div>
           </div>
-        </div>
+        </>)}
 
         {/* The setting groups (Bemanning, …) show only with prices on in the reference design; montörer are set on Översikt. */}
         {rates.length > 0 && (

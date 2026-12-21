@@ -8,7 +8,7 @@ import { PHASE } from './reading'
 import { isProjectId } from '../projects'
 import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
-import { projectTabs, where } from './nav'
+import { PANEL_TABS, projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
 import { useCanUpload } from './me'
@@ -50,8 +50,9 @@ export default function Header() {
   const title = w.kind === 'list' ? 'Förfrågningar' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
-  // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
-  const panelTab = w.kind === 'project' && (w.tab === 'moment' || w.tab === 'mangder')
+  // Moment, Mängdunderlag and Frågor och risker offer the panel from the header (as the reference design); elsewhere only to
+  // bring back a closed pick
+  const panelTab = w.kind === 'project' && PANEL_TABS.includes(w.tab)
   const showPanelBtn = !!pid && w.kind === 'project' && (panelTab || (panel === 'closed' && picked))
   const togglePanel = () => { if (panelShown) { setUi({ panel: 'closed' }); setPeek(false) } else { setUi({ panel: 'open' }); setPeek(true) } }
 

@@ -18,11 +18,12 @@ import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
+import Fragor from './tabs/Fragor'
 import Kallpanel from './Kallpanel/Kallpanel'
-import { SHOW, tabShown } from '../lib/truth'
-import { DELIVERED_TABS } from '../app/nav'
+import { SHOW } from '../lib/truth'
+import { PANEL_TABS, hasTab } from '../app/nav'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, fragor: Fragor, installningar: Installningar } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
@@ -32,8 +33,8 @@ export default function ProjectShell() {
   const job = useReadings(s => s.list.find(r => r.id === id && r.reading.job))
   const delivered = useReadings(s => id ? s.delivered[id] : undefined)
   const setPeek = useShellUi((s) => s.setPanelPeek)
-  // an empty panel opened from the header belongs to Moment and Mängdunderlag only
-  useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
+  // an empty panel opened from the header belongs to the tabs that offer it
+  useEffect(() => { if (!PANEL_TABS.includes(tab ?? '')) setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
   const done = delivered?.run_id ?? (job?.reading.job === 'completed' ? job.run_id : undefined)
@@ -64,7 +65,7 @@ function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
   const exportOpen = useShellUi((s) => s.exportOpen)
   const setExport = useShellUi((s) => s.setExport)
   const delivered = useReadings((s) => !!s.delivered[id])
-  if (!tab || !(tab in TABS) || !tabShown(tab) || (delivered && !DELIVERED_TABS.includes(tab as TabKey))) return <Navigate to={`/p/${id}/oversikt`} replace />
+  if (!tab || !(tab in TABS) || !hasTab(tab as TabKey, delivered)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>

@@ -141,7 +141,7 @@ describe('Anbud', () => {
     const k = (id: string, status: Krav['status'], posts?: string[]): Krav => ({ ...krav(status, posts), id })
     const b = { flags: [], krav: [k('K1', 'fraga', ['1.1']), k('K2', 'fraga'), k('K3', 'kalkyl', ['1.1']), k('K4', 'info')] }
     expect(sels(b, true)).toEqual({ fragor: ['k:K1'], forbehall: [] })
-    expect(anbudLists(b, true).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [] })
+    expect(anbudLists(b, true).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [], posts: ['1.1'] })
   })
   test('a form field is filled from the tender only as the pipeline filled it, and every other field is yours', () => {
     expect(fieldFill({ kind: 'readonly' }, true)).toBe('tender')

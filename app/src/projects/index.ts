@@ -48,7 +48,8 @@ export function endSession() {
   for (const cache of caches) cache.clear()
 }
 
-/** sessionStorage: this tab was sent to the list because the server refused it a project; the list says so. */
+/** sessionStorage: this tab was sent to the list because the server refused to show it a project; the list says so.
+ * A refused change or delete of a project the person can open moves without it. */
 export const REFUSED = 'estim:refused'
 
 /** A 401 from the backend takes the person to log in, and back to this page after. */
@@ -70,7 +71,8 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
   if (session && r.status === 403) {
-    if (denied === '/projekt' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))) sessionStorage.setItem(REFUSED, '1')
+    const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))
+    if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
     leave(denied)
   }
   signIn(r.status)

@@ -1,0 +1,97 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+# The reviewed host image supplies Docker, gcloud and the guest agent. /run is tmpfs.
+install -d -m 700 /run/estim
+install -d -m 700 -o 65534 /run/estim/sql
+cat > /run/estim/runtime <<'ENV'
+GOOGLE_CLOUD_PROJECT=${project}
+PROJECT_NUMBER=${number}
+ENVIRONMENT=${environment}
+ESTIM_SERVICES=cloud-run
+ESTIM_ON_DEMAND=1
+MANAGED_LIMIT_USD=${managed_limit}
+ENV
+cat > /run/systemd/system/estim-sql.service <<'UNIT'
+[Unit]
+Description=Private PostgreSQL socket for Estim
+Requires=docker.service
+After=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStart=/usr/bin/docker run --rm --name estim-sql --pull=never --read-only --user 65534:65534 \
+  --cap-drop=ALL --security-opt=no-new-privileges -v /run/estim/sql:/cloudsql \
+  ${proxy} --private-ip --unix-socket=/cloudsql ${connection}
+ExecStop=/usr/bin/docker stop estim-sql
+UNIT
+# The unprivileged container can request idle shutdown only after exiting. All
+# other outcomes, including a failed power request, retain normal restart policy.
+cat > /run/estim/launch <<'LAUNCH'
+#!/bin/bash
+set -eu
+status=0
+marker=$("$@") || status=$?
+if (( status != 42 )); then exit "$status"; fi
+[[ "$marker" == estim-consumer-idle ]] || exit 1
+grep -qx 'ESTIM_ON_DEMAND=1' /run/estim/runtime
+grep -qx 'ENVIRONMENT=development' /run/estim/runtime
+systemctl is-enabled --quiet estim-consumer.service || exit 1
+systemctl is-active --quiet docker.service || exit 1
+systemctl is-active --quiet estim-consumer.service || exit 1
+curl -fsS --max-time 5 -X PUT -H 'Metadata-Flavor: Google' --data "$IMAGE $(cat /proc/sys/kernel/random/boot_id)" \
+  http://metadata.google.internal/computeMetadata/v1/instance/guest-attributes/estim/idle || true
+systemctl --no-block poweroff || exit 1
+exit 42
+LAUNCH
+cat > /run/systemd/system/estim-consumer.service <<'UNIT'
+${unit}
+UNIT
+printf 'IMAGE=%s\n' '${consumer}' > /run/estim/image
+# Install supervision before any dependency on Docker, the registry or Secret Manager.
+cat > /run/estim/bootstrap <<'BOOT'
+#!/bin/bash
+set -euo pipefail
+umask 077
+trap 'echo "Estim reader bootstrap failed. systemd will retry." >&2' ERR
+systemctl start docker.service
+export CLOUDSDK_CONFIG=/run/estim/gcloud DOCKER_CONFIG=/run/estim/docker
+install -d -m 700 "$CLOUDSDK_CONFIG" "$DOCKER_CONFIG"
+gcloud auth configure-docker ${registry} --quiet
+for image in ${consumer} ${proxy}; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+done
+
+# Pins are immutable for this VM. Publish a complete set once per boot, even if
+# starting the consumer fails and systemd has to run this script again.
+if [[ ! -d /run/estim/secrets ]]; then
+  stage=/run/estim/pending
+  install -d -m 750 -g 65534 "$stage"
+%{ for name, id in secrets ~}
+  rm -f "$stage/${name}"
+  gcloud secrets versions access ${versions[id]} --secret=${id} --project=${project} --out-file="$stage/${name}"
+  test -s "$stage/${name}"
+%{ endfor ~}
+  chgrp 65534 "$stage"/*
+  chmod 440 "$stage"/*
+  mv "$stage" /run/estim/secrets
+fi
+# Only a prepared reader may follow Docker back up. The link expires on reboot with its secrets.
+systemctl enable --runtime --now estim-consumer.service
+BOOT
+cat > /run/systemd/system/estim-bootstrap.service <<'UNIT'
+[Unit]
+Description=Prepare the Estim reader and start its services
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /run/estim/bootstrap
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=60
+RemainAfterExit=yes
+UNIT
+systemctl daemon-reload
+systemctl start --no-block estim-bootstrap.service

@@ -31,6 +31,7 @@ from ai_gateway import fake, serve  # noqa: E402
 from ai_gateway.fake import Cloud  # noqa: E402
 from pipeline import read  # noqa: E402
 
+BUCKET = "p-ai-gateway-files"
 MODEL = "gemini-4-neon"
 NOON = datetime(2026, 12, 12, 11, 0, tzinfo=UTC)
 PRICE: dict = serve.price(json.loads((ROOT / "ai_gateway" / "model_prices.json").read_text())["prices"], MODEL,
@@ -114,7 +115,7 @@ class Clock:
 
 def settings(day: float = 10.0, month: float = 100.0, step: float = 1.0) -> dict[str, str]:
     return {"AI_GATEWAY_TOKEN": "caller-token", "PAGE_KEY": "owner-key", "GOOGLE_CLOUD_PROJECT": "p",
-            "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token", "FILES_BUCKET": "b",
+            "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token", "FILES_BUCKET": BUCKET,
             "DAY_LIMIT_USD": str(day * WORST), "MONTH_LIMIT_USD": str(month * WORST), "DAY_STEP_USD": str(step * WORST)}
 
 
@@ -871,7 +872,7 @@ def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):
     vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
     assert len(side_by_side_posts(vertex, naming(files), 4)) == 4
     assert sorted(s for s in sent if s.startswith("PUT")) == sorted(f"PUT /files/{s}" for s in files)
-    assert {k: v for k, v in cloud.objects.items()} == {f"b/{s}": p.read_bytes() for s, p in files.items()}
+    assert {k: v for k, v in cloud.objects.items()} == {f"{BUCKET}/{s}": p.read_bytes() for s, p in files.items()}
     sent.clear()
     vertex.post(naming(files), "review-a", MODEL)
     assert sent == ["review-a"]
@@ -886,10 +887,11 @@ def test_bytes_that_do_not_hash_to_their_name_are_refused(cloud):
     assert status == 400 and sha(other) in said.decode() and cloud.objects == {}
     assert [file_route(d, "PUT", sha(raw), raw)[0] for raw in (one, other)] == [201, 201]
     swapped = json.dumps({"pieces": [sha(other), sha(one)]}).encode()
-    assert file_route(d, "POST", sha(one + other), swapped)[0] == 400 and f"b/{sha(one + other)}" not in cloud.objects
+    assert file_route(d, "POST", sha(one + other), swapped)[0] == 400
+    assert f"{BUCKET}/{sha(one + other)}" not in cloud.objects
     joined = json.dumps({"pieces": [sha(one), sha(other)]}).encode()
     assert file_route(d, "POST", sha(one + other), joined)[0] == 201
-    assert cloud.objects[f"b/{sha(one + other)}"] == one + other
+    assert cloud.objects[f"{BUCKET}/{sha(one + other)}"] == one + other
 
 
 def test_a_name_that_is_not_a_sha256_is_refused_and_reaches_neither_the_bucket_nor_the_model(cloud, monkeypatch):
@@ -921,7 +923,7 @@ def test_a_caller_without_the_token_can_neither_hand_over_nor_ask(cloud):
         assert [file_route(d, "GET", sha(raw), token=token)[0], file_route(d, "PUT", sha(b"x"), b"x", token)[0],
                 file_route(d, "POST", sha(raw + raw), json.dumps({"pieces": [sha(raw)] * 2}).encode(), token)[0],
                 ask(d, token=token, body=naming({sha(raw): Path()}))[0]] == [401, 401, 401, 401]
-    assert list(cloud.objects) == [f"b/{sha(raw)}"] and kept(cloud) == {} and cloud.asked == []
+    assert list(cloud.objects) == [f"{BUCKET}/{sha(raw)}"] and kept(cloud) == {} and cloud.asked == []
 
 
 def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_bytes(cloud, monkeypatch, tmp_path):
@@ -932,7 +934,7 @@ def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_byt
     vertex.post(naming(files, types), "krav", MODEL)
     [asked] = cloud.asked
     assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
-        {"fileData": {"mimeType": t, "fileUri": f"gs://b/{s}"}} for s, t in zip(files, types, strict=True)]
+        {"fileData": {"mimeType": t, "fileUri": f"gs://{BUCKET}/{s}"}} for s, t in zip(files, types, strict=True)]
     assert not any(base64.b64encode(p.read_bytes()).decode()[:100] in json.dumps(asked) for p in files.values())
 
 
@@ -999,12 +1001,12 @@ def test_a_cut_of_chosen_pages_is_handed_over_like_any_other_file(cloud, monkeyp
     cloud.model = listing()
     reader(cloud, gateway(day=1e6, month=1e6), monkeypatch, PAUSE)
     run, seen = tmp_path / "runs" / "brf-test" / "r1", frozenset({("D1", 2), ("D1", 3)})
-    read.Reader(run, intake, MODEL, "high").ask(1, "krav", [], read.LIST, tender=read.Choice(seen, seen))
+    read.Reader(run, intake, MODEL, "high").ask(1, "list-1", [], read.BATCH, tender=read.Choice(seen, seen))
     [kept_cut] = (run / "cuts").iterdir()
     name = sha(kept_cut.read_bytes())
-    assert cloud.objects == {f"b/{name}": kept_cut.read_bytes()}
+    assert cloud.objects == {f"{BUCKET}/{name}": kept_cut.read_bytes()}
     assert [p for p in cloud.asked[0]["contents"][0]["parts"] if "fileData" in p] == [
-        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{name}"}}]
+        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://{BUCKET}/{name}"}}]
 
 
 def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, monkeypatch, tmp_path):
@@ -1031,13 +1033,13 @@ def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, m
 
     monkeypatch.setattr(d, "handle", watched)
     reader(cloud, d, monkeypatch, PAUSE)
-    read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "krav", [], read.LIST)
+    read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "list-1", [], read.BATCH)
     asked = [n for m, path, n in seen if path.startswith("/generate/")]
     assert len(asked) == 2 and max(asked) < 2 ** 20
     assert max(n for _, _, n in seen) <= read.PIECE <= 32 * 2 ** 20 // 2
     assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
     assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
-    assert cloud.objects[f"b/{sha(big)}"] == big
+    assert cloud.objects[f"{BUCKET}/{sha(big)}"] == big
 
 
 LISTED = {"krav": [{"text": "Installera 14 laddboxar", "cat": "arbete", "refs": []}]}
@@ -1064,19 +1066,19 @@ def test_an_answer_in_two_segments_is_read_as_one(cloud, monkeypatch, tmp_path):
     sends the same request again with the token through the AI gateway, which passes it on, and the two segments'
     text joined is the step's answer. The answer may be 131,072 tokens long, both segments together."""
     run = tmp_path / "runs" / "brf-test" / "r1"
-    assert asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "krav", [], read.LIST) == LISTED
+    assert asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH) == LISTED
     first, second = cloud.asked
     assert second.pop("continuationToken") and first == second
     assert first["generationConfig"]["maxOutputTokens"] == 131072
-    record = json.loads((run / "calls" / "01-krav.json").read_text())
+    record = json.loads((run / "calls" / "001-list-1.json").read_text())
     assert (record["finish"], record["segments"], record["answer"]) == ("STOP", 2, json.dumps(LISTED))
 
 
 def test_the_record_of_an_answer_in_two_segments_counts_the_tokens_of_both(cloud, monkeypatch, tmp_path):
     """The second prompt includes the whole first segment. The step records both prompts, answers and thinking."""
     run = tmp_path / "runs" / "brf-test" / "r1"
-    asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "krav", [], read.LIST)
-    assert json.loads((run / "calls" / "01-krav.json").read_text())["usage"] == {
+    asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH)
+    assert json.loads((run / "calls" / "001-list-1.json").read_text())["usage"] == {
         "prompt": 2 * PROMPT + 65536, "cached": 400, "output": 65536 + 80, "thoughts": 65536 - 50 + 30}
 
 
@@ -1087,33 +1089,36 @@ def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkey
     reader = asking(cloud, monkeypatch, tmp_path / "runs" / "brf-test" / "r1", fake.in_two(listing()))
     held, model = [], cloud.model
     cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or model(body)
-    reader.ask(1, "krav", [], read.LIST)
+    reader.ask(1, "list-1", [], read.BATCH)
     assert held == pytest.approx([(n * PRICE["input"] + 65536 * PRICE["output"]) / 1e6
                                   for n in (PROMPT, serve.CONTEXT - 65536)])
     counts = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
     assert [(x["step"], x["status"], x["input"], x["cached"], x["answer"], x["thinking"]) for x in counts] == [
-        ("krav", 200, PROMPT - 200, 200, 50, 65536 - 50),
-        ("krav", 200, PROMPT + 65536 - 200, 200, 50, 30)]
+        ("list-1", 200, PROMPT - 200, 200, 50, 65536 - 50),
+        ("list-1", 200, PROMPT + 65536 - 200, 200, 50, 30)]
     first = serve.cost(PRICE, usage(50, cached=200, thinking=65536 - 50))[1]
     second = serve.cost(PRICE, usage(50, prompt=PROMPT + 65536, cached=200, thinking=30))[1]
     assert kept(cloud)["spent_usd"] == pytest.approx(first + second) and kept(cloud)["held_usd"] == pytest.approx(0)
 
 
-@pytest.mark.parametrize(("model", "why"), [
-    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON"),
-    (listing(2 * json.dumps(LISTED)), "the answer is not JSON")], ids=["two segments", "one segment"])
-def test_an_answer_whose_text_is_not_json_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path, model,
-                                                                                why):
-    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reading stops with
-    the reason incomplete, says that the answer joined from two segments is not JSON, and keeps the joined text beside
-    the records. An answer of one segment that is not JSON says only that."""
+@pytest.mark.parametrize(("model", "why", "segments"), [
+    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON", 2),
+    (listing(2 * json.dumps(LISTED)), "the answer is not JSON", 1)], ids=["two segments", "one segment"])
+def test_an_answer_whose_text_is_not_json_twice_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path,
+                                                                                      model, why, segments):
+    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reader asks the
+    same request once more, through the AI gateway, which counts each segment of both. When that answer is not JSON
+    either, the reading stops with the reason incomplete, says that the answer joined from two segments is not JSON,
+    and keeps the joined text beside the records. An answer of one segment that is not JSON says only that."""
     run = tmp_path / "runs" / "brf-test" / "r1"
     with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, model).ask(1, "krav", [], read.LIST)
-    kept_at = run / "calls" / "01-krav.incomplete.json"
+        asking(cloud, monkeypatch, run, model).ask(1, "list-1", [], read.BATCH)
+    kept_at = run / "calls" / "001-list-1.incomplete.json"
     assert stopped.value.reason == "incomplete" and str(stopped.value) == (
-        f"krav: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
+        f"list-1: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == 2 * json.dumps(LISTED)
+    assert len(cloud.asked) == 2 * segments
+    assert len([n for n in cloud.docs if "/lines/" in n]) == 2 * segments
 
 
 def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_reading_as_cut(cloud, monkeypatch,
@@ -1124,10 +1129,10 @@ def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_readi
     run = tmp_path / "runs" / "brf-test" / "r1"
     with pytest.raises(read.Stop) as stopped:
         asking(cloud, monkeypatch, run, fake.in_two(listing(json.dumps(LISTED)[:-10], "MAX_TOKENS"))).ask(
-            1, "krav", [], read.LIST)
-    kept_at = run / "calls" / "01-krav.incomplete.json"
+            1, "list-1", [], read.BATCH)
+    kept_at = run / "calls" / "001-list-1.incomplete.json"
     assert stopped.value.reason == "cut" and str(stopped.value) == (
-        f"krav: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
+        f"list-1: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
     assert json.loads(kept_at.read_text())["answer"] == json.dumps(LISTED)[:-10] and len(cloud.asked) == 2
 
 
@@ -1140,9 +1145,9 @@ def test_a_model_that_never_ends_its_answer_is_asked_no_more_once_the_answer_rea
     endless = (200, {"candidates": [{"content": {"parts": [{"text": "{"}]}, "finishReason": "CONTINUATION",
                                      "continuationToken": "again"}], "usageMetadata": usage(10_000, thinking=30_000)})
     with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "krav", [], read.LIST)
+        asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "list-1", [], read.BATCH)
     assert len(cloud.asked) == 4 and stopped.value.reason == "cut"
-    assert json.loads((run / "calls" / "01-krav.incomplete.json").read_text())["usage"]["output"] == 160_000
+    assert json.loads((run / "calls" / "001-list-1.incomplete.json").read_text())["usage"]["output"] == 160_000
 
 
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():
@@ -1442,7 +1447,7 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
                                    caller | {"X-Run": "brf-test/r1", "X-Step": "krav"})
         assert (status, json.loads(got)) == (200, cloud.model(asked)[1])
         assert cloud.asked[0]["contents"][0]["parts"][-1] == {"fileData": {"mimeType": "application/pdf",
-                                                                            "fileUri": f"gs://b/{whole}"}}
+                                                                            "fileUri": f"gs://{BUCKET}/{whole}"}}
         assert cloud.told == notices("day-80")
         assert over_http(port, "POST", "/pause", b"", signed_in)[0] == 303
         status, headers, _ = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(),
@@ -1505,4 +1510,4 @@ def test_the_token_is_checked_before_the_body_is_read_and_no_body_longer_than_it
         assert [declared(port, "POST", f"/generate/{MODEL}", n) for n in ("-1", "abc", "1.5", "0x10")] == [400] * 4
         assert declared(port, "POST", "/login", str(2 ** 20)) == 303
         assert over_http(port, "PUT", f"/files/{sha(piece)}", piece, caller)[0] == 201
-    assert list(cloud.objects) == [f"b/{sha(piece)}"] and cloud.docs == {}
+    assert list(cloud.objects) == [f"{BUCKET}/{sha(piece)}"] and cloud.docs == {}

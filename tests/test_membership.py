@@ -1,0 +1,211 @@
+"""Private, disposable PostgreSQL cluster. No external URL, uploaded tender or email service."""
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import LiteralString, cast
+
+import psycopg
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from client import Client  # noqa: E402
+from standin_identity import PROJECT  # noqa: E402
+from test_login import RUN, invent  # noqa: E402
+
+from api import serve  # noqa: E402
+from api.postgres import Database  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def cluster(tmp_path_factory):
+    if not shutil.which("initdb") or not shutil.which("pg_ctl"):
+        if os.getenv("ESTIM_REQUIRE_POSTGRES"):
+            pytest.fail("the managed job and isolation tests require PostgreSQL")
+        pytest.skip("put PostgreSQL initdb and pg_ctl on PATH")
+    root = tmp_path_factory.mktemp("postgres")
+    # Keep the socket name below the macOS 103-byte limit even in a long worktree.
+    sock = ROOT / ("." + secrets.token_hex(2))
+    sock.mkdir(mode=0o700)
+    try:
+        subprocess.run(["initdb", "-D", root, "--no-locale", "-E", "UTF8", "-U", "postgres", "-A", "trust"],
+                       check=True, capture_output=True)
+        subprocess.run(["pg_ctl", "-D", root, "-l", root / "log", "-o", f"-h '' -k '{sock}'", "-w", "start"],
+                       check=True)
+        try:
+            url = f"host='{sock}' dbname=postgres"
+            with psycopg.connect(url, user="postgres") as owner:
+                owner.execute("CREATE ROLE estim_app LOGIN")
+            yield url
+        finally:
+            subprocess.run(["pg_ctl", "-D", root, "-w", "stop"], check=True)
+    finally:
+        sock.rmdir()
+
+
+@pytest.fixture
+def owner(cluster):
+    with psycopg.connect(cluster, user="postgres", autocommit=True) as db:
+        db.execute(cast(LiteralString, (ROOT / "api/schema.sql").read_text()))
+        db.execute("SET search_path = estim, pg_catalog")
+        yield db
+        db.execute("DROP SCHEMA estim CASCADE")
+
+
+def firm(db):
+    return db.execute("INSERT INTO firms (name) VALUES ('Firma') RETURNING id").fetchone()[0]
+
+
+def tender(db, root, company, *, finished=True):
+    slug = str(db.execute("INSERT INTO tenders (firm, name, run_id) VALUES (%s,'Demo',%s) RETURNING id",
+                          (company, RUN if finished else None)).fetchone()[0])
+    invent(root)
+    (root / "runs/demo").rename(root / "runs" / slug)
+    run = root / "runs" / slug / RUN
+    if not finished:
+        (run / "bundle.json").unlink()
+        (run / "report.json").unlink()
+    return slug
+
+
+def assign(db, company, slug, account, role="editor"):
+    db.execute("INSERT INTO assignments VALUES (%s,%s,%s,%s)", (company, slug, account, role))
+
+
+@pytest.fixture
+def site(cluster, owner, tmp_path, google, request):
+    data = Database(cluster + " user=estim_app", tmp_path / "runs", size=getattr(request, "param", 1))
+    srv = serve.server(data, tmp_path / "projects", app=tmp_path / "app", google=google.google())
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield srv.server_address[1], data
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def account(google, name):
+    email, password = f"{name}@example.test", secrets.token_urlsafe(24)
+    uid = google.add(email, password, verified=True)
+    return uid, {"email": email, "password": password}
+
+
+def sign_in(port, credentials):
+    client = Client(port)
+    status, headers, body = client("POST", "/api/login", credentials)
+    client.take(status, headers)
+    if status == 200:
+        client.headers["X-Estim-Session"] = json.loads(body)["session"]
+    return status, client
+
+
+def member(db, google, port, company, name, role="member"):
+    uid, credentials = account(google, name)
+    pid = db.execute("INSERT INTO people (issuer,uid) VALUES (%s,%s) RETURNING id", (PROJECT, uid)).fetchone()[0]
+    db.execute("INSERT INTO memberships VALUES (%s,%s,%s)", (company, pid, role))
+    status, client = sign_in(port, credentials)
+    assert status == 200
+    return pid, client
+
+
+def edit(pid, value):
+    return {"by": str(pid), "id": str(uuid.uuid4()), "kind": "note", "key": "1.1", "run_id": RUN, "value": value}
+
+
+def test_identical_tenders_restrict_every_route_and_retry_to_the_assignment(site, owner, google, tmp_path):
+    port, data = site
+    a, b = firm(owner), firm(owner)
+    one, two = tender(owner, tmp_path, a), tender(owner, tmp_path, b)
+    pending = tender(owner, tmp_path, a, finished=False)
+    pid, user = member(owner, google, port, a, "estimator")
+    other, outsider = member(owner, google, port, b, "other")
+    _, admin = member(owner, google, port, a, "admin", "admin")
+    view, viewer = member(owner, google, port, a, "viewer")
+    assign(owner, a, one, pid)
+    assign(owner, a, pending, pid)
+    assign(owner, a, one, view, "viewer")
+    assign(owner, b, two, other)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        assign(owner, b, one, other)
+    base = f"/api/projects/{one}"
+    log = base + "/changes"
+    note = edit(pid, "Private A")
+    assert user("POST", log, note)[0] == 201
+    assert user("POST", log, note)[0] == 200
+    assert outsider("POST", f"/api/projects/{two}/changes",
+                    {**edit(other, "Private B"), "id": note["id"]})[0] == 201
+    for client, expected in [(user, {one, pending}), (admin, set()), (outsider, {two}), (viewer, {one})]:
+        assert {p["id"] for p in json.loads(client("GET", "/api/projects")[2])} == expected
+        assert (b"Private A" in client("GET", "/api/changes")[2]) == (one in expected)
+        assert (b"Private B" in client("GET", "/api/changes")[2]) == (two in expected)
+        assert (b"Private A" in client("GET", f"/api/changes?slug={one}")[2]) == (one in expected)
+        for path in [base, base + "/state", base + "/labels", f"/b/{one}/pages/D1-1.webp", base + "/runs/" + RUN]:
+            assert client("GET", path)[0] == (200 if one in expected else 403), path
+        if client != user:
+            assert client("POST", log, edit(view, "forbidden"))[0] == 403
+            assert client("DELETE", base)[0] == 403
+            assert client("GET", f"/api/projects/{pending}/runs/{RUN}")[0] == 403
+            for action in ("cancel", "retry"):
+                assert client("POST", f"{base}/runs/{RUN}/{action}")[0] == 403
+    assert user("POST", f"{base}/runs/{RUN}/cancel")[0] == 409
+    assert json.loads(viewer("GET", base + "/state")[2])["state"]["notes"]["1.1"] == "Private A"
+    assert user("GET", f"/b/{one}/../../{two}/{RUN}/bundle.json")[0] == 403
+    assert user("GET", f"/api/projects/{one}/runs/..%2F{two}%2F{RUN}")[0] == 404
+    assert user("POST", log, edit(other, "wrong account"))[0] == 401
+    assert Client(port, user.cookie)("POST", log, note)[0] == 401
+    assert user("POST", base, {})[0] == 403
+    assert user("GET", f"/api/projects/{pending}/runs/{RUN}")[0] == 200
+    (tmp_path / "runs" / one / "linked").symlink_to(tmp_path / "runs" / two / RUN)
+    assert user("GET", base + "/runs/linked")[0] == 404
+    # The same physical connection also denies reads with no context after a rollback.
+    with pytest.raises(RuntimeError), data.request(user.cookie) as scoped:
+        assert len(scoped.changes()) == 1
+        raise RuntimeError
+    with data.pool.connection() as db:
+        for table in ("memberships", "assignments", "tenders", "changes"):
+            assert db.execute(f"SELECT * FROM {table}").fetchall() == []
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), data.request(viewer.cookie) as scoped:
+        scoped.add(one, RUN, edit(view, "forbidden"), "viewer@example.test")
+
+
+def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site, owner, google, tmp_path):
+    port, _ = site
+    a, b = firm(owner), firm(owner)
+    slug = tender(owner, tmp_path, a)
+    pid, user = member(owner, google, port, a, "owner")
+    _, admin = member(owner, google, port, a, "admin", "admin")
+    _, outsider = member(owner, google, port, b, "other")
+    assign(owner, a, slug, pid, "owner")
+    path = f"/api/projects/{slug}"
+    access = path + "/members"
+    uid = google.account("admin@example.test")["localId"]
+    foreign = google.account("other@example.test")["localId"]
+    assert admin("POST", access, {"uid": uid, "role": "editor"})[0] == 403
+    assert user("POST", access, {"uid": foreign, "role": "viewer"})[0] == 403
+    assert outsider("GET", path)[0] == 403
+    assert user("POST", access, {"uid": uid, "role": "owner"})[0] == 403
+    assert user("POST", access, {"uid": uid, "role": "editor"})[0] == 204
+    assert admin("GET", path)[0] == 200
+    assert admin("POST", access, {"uid": uid, "role": "editor"})[0] == 403
+    assert user("DELETE", access, {"uid": uid})[0] == 204
+    assert admin("GET", path)[0] == 401
+
+
+@contextmanager
+def replica(cluster, root):
+    env = {**os.environ, "DATABASE_URL": cluster + " user=estim_app", "ESTIM_DATA": str(root)}
+    with subprocess.Popen([sys.executable, "-I", str(ROOT / "tests/replica.py"), "--port", "0"],
+                          stdout=subprocess.PIPE, text=True, env=env) as process:
+        try:
+            assert process.stdout
+            origin = process.stdout.readline().split(" on ")[1].split(",")[0]
+            yield int(origin.split(":")[-1])
+        finally:
+            process.terminate()

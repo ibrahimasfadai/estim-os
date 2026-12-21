@@ -14,15 +14,15 @@ interface FsDir extends FsEntry { createReader(): { readEntries(ok: (e: FsEntry[
 
 async function walk(entry: FsEntry, out: Picked[]): Promise<void> {
   if (entry.isFile) {
-    const f = await new Promise<File | null>((res) => (entry as FsFile).file(res, () => res(null)))
-    if (f) out.push({ path: entry.fullPath.replace(/^\//, ''), file: f })
+    const f = await new Promise<File>((res, reject) => (entry as FsFile).file(res, () => reject(new Error('unreadable file'))))
+    out.push({ path: entry.fullPath.replace(/^\//, ''), file: f })
     return
   }
   if (entry.isDirectory) {
     const reader = (entry as FsDir).createReader()
     // readEntries returns batches (Chrome: 100 at a time) until an empty batch.
     for (;;) {
-      const batch = await new Promise<FsEntry[]>((res) => reader.readEntries(res, () => res([])))
+      const batch = await new Promise<FsEntry[]>((res, reject) => reader.readEntries(res, () => reject(new Error('unreadable folder'))))
       if (!batch.length) break
       for (const e of batch) await walk(e, out)
     }
@@ -39,7 +39,11 @@ export async function filesFromDrop(dt: DataTransfer): Promise<Drop> {
     if (item.kind !== 'file') continue
     const e = (item as DataTransferItem & { webkitGetAsEntry?: () => FsEntry | null }).webkitGetAsEntry?.()
     if (e) entries.push(e)
-    else { const f = item.getAsFile(); if (f) loose.push(f) }
+    else {
+      const f = item.getAsFile()
+      if (!f) throw new Error('unreadable file')
+      loose.push(f)
+    }
   }
   if (!entries.length && !loose.length) loose.push(...all)
   for (const e of entries) await walk(e, out)

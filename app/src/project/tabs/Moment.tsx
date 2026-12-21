@@ -2,6 +2,7 @@
 import { assumedPosts, assumedTitle, leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
+import { sessionMap } from '../../projects'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
 import type { Lvl, Post, ProjectId } from '../../types/bundle'
@@ -13,7 +14,7 @@ import { ONLY_ASSUMED, fmtH1, revWhen } from './parts/ov-shared'
 import { MoRooms, roomTable } from './parts/mo-rooms'
 
 // open sections survive tab switches (not reloads)
-const openMem = new Map<ProjectId, Set<string>>()
+const openMem = sessionMap<ProjectId, Set<string>>()
 
 type G = Parameters<typeof StatusGlyph>[0]['kind']
 const LEGEND: [G, string, Lvl][] = [

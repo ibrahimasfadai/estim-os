@@ -1,14 +1,15 @@
 /**
- * App state, persisted in localStorage under "estim:v1", or "estim:live" with the backend (then the backend holds
- * the synced fields of ProjState, see sync.ts). Owner after phase 0: U2.
+ * With a backend only layout preferences persist. Project state belongs to this tab.
  * Other agents use these selectors/actions; they do not add top-level keys without U2.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { CheckItem, ProjectId } from '../types/bundle'
-import { API } from '../projects'
+import { API, privateSession } from '../projects'
 import { record, type Synced } from './sync'
 import { useMe } from '../app/me'
+import { useReadings } from '../app/readings'
+import { toast } from '../export/download'
 
 export interface ProjState {
   overrides: Record<string, { q?: number; t?: number }>   // per post nr (t = rate for % posts)
@@ -60,6 +61,7 @@ export const useStore = create<Store>()(persist((set, get) => ({
     return { added: s.added.filter((x) => x !== id), proj }
   }),
   patch: (id, fn) => {
+    if (privateSession() && !useReadings.getState().editable[id]) return toast('Du har bara läsbehörighet.')
     const prev = get().proj[id] ?? emptyProj()
     const cur: ProjState = structuredClone(prev)
     fn(cur)
@@ -72,6 +74,11 @@ export const useStore = create<Store>()(persist((set, get) => ({
 }), {
   name: KEY,
   version: 2,
+  partialize: (s) => API ? { ...initial(), ui: s.ui } : s,
+  merge: (saved, current) => {
+    const data = saved as Partial<Store> | undefined
+    return API ? { ...current, ui: data?.ui ?? current.ui } : { ...current, ...data }
+  },
   // version 1 stored the old default split, 0.55, as if it were chosen: start from the default again
   migrate: (s, v) => (v < 2 ? { ...(s as Store), ui: { ...(s as Store).ui, split: 0 } } : s) as Store,
 }))

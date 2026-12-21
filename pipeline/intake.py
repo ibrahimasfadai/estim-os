@@ -41,9 +41,11 @@ import shutil
 import tempfile
 import threading
 import time
+import unicodedata
 import warnings
 import zipfile
 import zlib
+from collections import Counter, defaultdict
 from collections.abc import Collection
 from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from decimal import ROUND_HALF_UP, Decimal
@@ -58,7 +60,7 @@ from docx.oxml.exceptions import InvalidXmlError
 from openpyxl.utils import get_column_letter
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-from pipeline import Refused, load, save
+from pipeline import Refused, load, save, workbook
 
 A3_LONG_SIDE_PT = 1191   # a page larger than this is a drawing in the request; requests made so far carry it
 INDEX_FROM_PT = 1190     # code counts labels on each page of A3 or larger; A3, 1190.55 pt, is stored as 1190 or 1191
@@ -72,7 +74,13 @@ FONT = Path(__file__).parent / "docx_render" / "fonts" / "dejavu" / "DejaVuSans.
 OCR_BELOW, OCR_PATHS, OCR_DPI = 20, 100, 300     # see the docstring; the page is read drawn at OCR_DPI
 TESSDATA = Path(__file__).parent / "tessdata"
 PLAIN, PLAIN_LINES = (1241, 1754), 44     # a plain page in pixels, and the lines it holds
-NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|.')   # a token of an Excel number format
+NUMBER_FORMAT = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|[0#?,.]+|General|.', re.I)
+# A currency affix can contain whitespace, punctuation, signs and filename separators, never a word or
+# another number. Keep the same affixes with the amount when wrapping cells and when masking prices.
+SHEET_UNIT = re.compile(r"(?<=\d)[\W_]*(?=(?:kr|sek)(?![^\W_]))"
+                        r"|(?P<prefix>(?<![^\W_])(?:kr|sek)[\W_]*(?=\d))", re.I)
+SHEET_GROUP = re.compile(r"(?<=\d)\s+(?=\d{3}(?!\d))")
+SHEET_ADDRESS = re.compile(r"^[A-Z]{1,3}[1-9][0-9]{0,6}:(?= |$)", re.M)
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 ZIP_ROOM = 4 << 30     # what a tender's zips unpack to at most, together: what an upload may hold (api/reading.py)
 PAGES_PER_TASK = 4     # a worker reads or draws this many pages of a PDF at a time
@@ -316,7 +324,74 @@ def _legend(runs) -> set[int]:
             if any(j != k and abs(lx - mx) <= h and abs(tx - nx) <= h for j, (mx, nx, _) in rows.items())}
 
 
-def labels(data: dict) -> dict:
+def _column_labels(boxes, page):
+    """Three distinct stacked labels followed by aligned long descriptions. Work in physical points.
+
+    The label and its description can differ in size and baseline. Require vertical overlap
+    and inspect the nearest run so a smaller continuation of a tag blocks a match.
+    """
+    sx, sy = page["w"] / 100, page["h"] / 100
+    runs = sorted((x * sx, y * sy, w * sx, h * sy, text, (round(x, 1), round(y, 1)))
+                  for x, y, w, h, text in boxes)
+    rows = []
+    for x, y, w, h, token, at in runs:
+        if h <= 0 or w < h or not LABEL.fullmatch(token):
+            continue
+        left = x + w
+        start = bisect.bisect_left(runs, (left - h / 2,))
+        end = bisect.bisect_left(runs, (left + 4 * h,))
+        for a, b, _, height, text, _ in runs[start:end]:
+            if min(y + h, b + height) - max(y, b) < h / 2:
+                continue
+            if len(text) >= LEGEND_TEXT and not LABEL.fullmatch(text):
+                rows.append((x, y, h, a, token, at))
+            break
+    # Insist on a middle row with neighbours both above and below, at comparable spacing.
+    legend = set()
+    for x, y, h, a, token, at in rows:
+        peers = [(v, t, p) for u, v, height, b, t, p in rows
+                 if abs(x - u) <= h / 2 and abs(a - b) <= h / 2 and abs(h - height) <= h / 4
+                 and h < abs(y - v) <= 8 * h and t != token]
+        above = max((z for z in peers if z[0] < y), default=None)
+        below = min((z for z in peers if z[0] > y), default=None)
+        if above and below and above[1] != below[1] and abs(above[0] + below[0] - 2 * y) <= h:
+            legend.update(((token, at), above[1:], below[1:]))
+    return legend
+
+
+def quality_labels(page: dict, lines: list, found: dict) -> dict:
+    """Correct the same two native PDF layouts in the input list and the post-check index.
+
+    The bounded PDF text can concatenate two coincident prints or omit both. A shared
+    rounded marker alone proves nothing. Require two identical whole native boxes,
+    no other text at the marker and an independently indexed occurrence on this sheet.
+    """
+    if page.get("ocr") or not found or max(page.get("w", 0), page.get("h", 0)) < INDEX_FROM_PT:
+        return found
+    boxes = Counter((*line[:4], line[4].strip()) for line in lines)
+    occupied = Counter((round(x, 1), round(y, 1)) for x, y, *_ in boxes)
+    marks = defaultdict(list)
+    for token, points in found.items():
+        for point in points:
+            marks[tuple(point)].append(token)
+    legend = {(token, at) for token, at in _column_labels(boxes, page) if occupied[at] == 1}
+    singles = {token for (x, y, _, _, token), n in boxes.items() if n == 1
+               and token in marks[at := (round(x, 1), round(y, 1))] and (token, at) not in legend}
+    out = {t: [p for p in points if (t, tuple(p)) not in legend] for t, points in found.items()}
+    for (x, y, w, h, token), n in boxes.items():
+        at = round(x, 1), round(y, 1)
+        if (n != 2 or min(w, h) <= 0 or token not in singles or occupied[at] != 1 or not LABEL.fullmatch(token)):
+            continue
+        if marks[at] == [token * 2] * 2:
+            out[token * 2] = [p for p in out[token * 2] if tuple(p) != at]
+        elif marks[at]:
+            continue
+        if (token, at) not in legend:
+            out[token].append(list(at))
+    return {t: points for t, points in out.items() if points}
+
+
+def labels(data: dict, *, quality_lines: dict | None = None) -> dict:
     """Code's label index, {doc: {page: {label: [[x, y], ...]}}}, as b/labels.json holds it: on each page of A3 or
     larger, the runs _labels finds but the rows of a legend, with a label printed over other text in place of its run
     (_overprinted). A page of A3 or larger that is no PDF page has none. It reads each PDF again at the path intake.json
@@ -337,6 +412,8 @@ def labels(data: dict) -> dict:
                 tp = page.get_textpage()
                 runs = _runs(tp, frame)
                 found = _labels(_overprinted(page, tp, frame, runs), frame, _legend(runs))
+                if quality_lines is not None:
+                    found = quality_labels(pg, quality_lines[f["id"]][pg["p"] - 1], found)
             doc[str(pg["p"])] = found
         if pdf:
             pdf.close()
@@ -376,7 +453,7 @@ def workers() -> Executor:
 
 class _Here(Executor):
     """The process that asks for a result as its one worker: each call runs when its result is asked for, so a PDF is
-    read when intake keeps it, as before there were workers, and a picture is drawn when run.py waits for it."""
+    read when intake keeps it and a picture is drawn when a preview or the final check needs it."""
 
     def submit(self, fn, /, *args, **kwargs):
         return _Later(lambda: fn(*args, **kwargs))
@@ -386,6 +463,14 @@ class _Later(Future):
     def __init__(self, call):
         super().__init__()
         self.call = call
+
+    def start(self):
+        """A single-worker preview can advance this task. Report any drawing error at the normal check."""
+        if not self.done():
+            try:
+                self.result()
+            except Exception as e:
+                self.set_exception(e)
 
     def result(self, timeout=None):
         if not self.done():
@@ -454,15 +539,25 @@ def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
     pdf.close()
 
 
-def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]]) -> list[Future]:
+def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]], deferred=None,
+                  cited=None) -> list[Future]:
     """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, handed to the workers PAGES_PER_TASK
     pages at a time: each future ends when its pages are drawn. A picture in b is of the file whose text is kept: intake
     removes the pictures of a PDF before it keeps the text it read again."""
     missing = {doc: (path, [p for p in pages if not all((b / folder / f"{doc}-{p}.webp").is_file()
                                                         for folder in ("pages", "thumbs"))])
                for doc, (path, pages) in pdfs.items()}
-    return [pool.submit(_pdf_pictures, path, doc, pages[k:k + PAGES_PER_TASK], b)
-            for doc, (path, pages) in missing.items() for k in range(0, len(pages), PAGES_PER_TASK)]
+    tasks = []
+    for doc, (path, pages) in missing.items():
+        for k in range(0, len(pages), PAGES_PER_TASK):
+            group = pages[k:k + PAGES_PER_TASK]
+            task = pool.submit(_pdf_pictures, path, doc, group, b)
+            if deferred is not None and isinstance(task, _Later):
+                deferred.update({(doc, p): task.start for p in group})
+            if cited is not None:
+                cited.update({(doc, p): task.result for p in group})
+            tasks.append(task)
+    return tasks
 
 
 def _pdfs(files: list[dict]) -> dict[str, tuple[Path, list[int]]]:
@@ -470,11 +565,11 @@ def _pdfs(files: list[dict]) -> dict[str, tuple[Path, list[int]]]:
     return {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
 
 
-def pictures(pool: Executor, run: Path, data: dict) -> list[Future]:
+def pictures(pool: Executor, run: Path, data: dict, deferred=None, *, cited=None) -> list[Future]:
     """The pictures of the PDF pages that run/b lacks, handed to the workers to be drawn while the model reads: each
     future ends when its pages are drawn, or raises why one cannot be. Intake drew those the duplicate check compares;
     a cut or a cancel may have left others undrawn, so a continued run draws those too."""
-    return _draw_missing(pool, run / "b", _pdfs(data["files"]))
+    return _draw_missing(pool, run / "b", _pdfs(data["files"]), deferred, cited)
 
 
 class Unreadable(Exception):
@@ -541,6 +636,10 @@ def _draw(lines, doc: str, b: Path) -> None:
 
 # ---- spreadsheets ----
 
+# For each printed box, keep the offset of a sensitive value and the address only for a complete cell.
+SheetRow = list[tuple[str, int | None, str | None]]
+
+
 def _number(v: float, fmt: str) -> str:
     """A number as Swedish Excel shows it in the format's first section: its decimals, rounded half away from zero on
     the number as written, the thousands grouped by a space when the format groups them, times 100 with % for a
@@ -548,18 +647,23 @@ def _number(v: float, fmt: str) -> str:
     with every digit and any other with up to ten significant digits, never as a power of ten."""
     head, tail, spec, percent = [], [], "", False
     for tok in NUMBER_FORMAT.findall(fmt.split(";")[0]):
-        if tok[0] in "0#?,.":
+        if tok.lower() == "general":
+            spec = "General"
+        elif tok[0] in "0#?,.":
             spec += tok
         elif tok == "%":
             percent = True
             (tail if spec else head).append(tok)
+        elif tok.startswith("[$"):
+            # [$kr-41D] prints kr. The locale after the dash and locale-only tokens like [$-409] print nothing.
+            (tail if spec else head).append(tok[2:-1].partition("-")[0])
         elif tok[0] not in "_*[":
             (tail if spec else head).append(tok[1:-1] if tok[0] == '"' else tok[-1])
     written = Decimal(repr(v))                    # 2.675 as written, not the binary float just under it
-    if fmt == "General" or not spec.strip(",."):
-        if written == written.to_integral_value():
-            return str(int(written))
-        return f"{Decimal(f'{v:.10g}'):f}".replace(".", ",")
+    if spec == "General" or not spec.strip(",."):
+        digits = str(int(written)) if written == written.to_integral_value() else f"{Decimal(f'{v:.10g}'):f}"
+        digits = digits.replace(".", ",")
+        return "".join(head) + digits + "".join(tail) if spec == "General" else digits
     whole, _, part = spec.partition(".")
     decimals = sum(1 for c in part if c in "0#?")
     x = (abs(written) * (100 if percent else 1)).quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_UP)
@@ -580,22 +684,42 @@ def _shown(v, fmt: str) -> str:
     return "" if v is None else " ".join(str(v).split())
 
 
-def _workbook(path: Path):
-    """(name, hidden, rows) of each sheet with content, a row as (hidden, [(cell address, text)]) of its cells with
+def _private_format(fmt: str) -> bool:
+    """Include inherited currency formats even when the data-only cell displays a bare number."""
+    shown = []
+    for token in NUMBER_FORMAT.findall(fmt):
+        if token.startswith("[$"):
+            if token[2:-1].partition("-")[0]:
+                return True
+        elif token[0] in "_*[":
+            continue
+        elif "%" in token or any(unicodedata.category(c) == "Sc" for c in token):
+            return True
+        elif token[0] in "0#?,." or token.lower() == "general":
+            shown.append("0")
+        else:
+            shown.append(token[1:-1] if token[0] == '"' else token[-1])
+    # Apply the same kr/SEK boundaries to quoted, escaped and plain format text as to printed cells.
+    return SHEET_UNIT.search("".join(shown)) is not None
+
+
+def _workbook(raw: bytes, typed: bool):
+    """(name, hidden, rows) of each sheet with content, a row as (hidden, [(address, text, private)]) of cells with
     text. Read from the bytes, so that a workbook saved under the old .xls name opens too."""
-    raw = path.read_bytes()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")       # openpyxl warns about the styles and extensions it does not read
         try:
             wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+            private = workbook.private_cells(raw, _private_format) if typed else [set() for _ in wb.worksheets]
         except MemoryError:
             raise                           # this machine's fault, not the file's
         except Exception as e:
             raise Unreadable(str(e)) from None
     out = []
-    for ws in wb.worksheets:
+    for ws, sensitive in zip(wb.worksheets, private, strict=True):
         rows = [(bool(ws.row_dimensions[r].hidden), cells) for r, row in enumerate(ws.iter_rows(), 1)
-                if (cells := [(c.coordinate, t) for c in row if (t := _shown(c.value, c.number_format))])]
+                if (cells := [(c.coordinate, t, (r, c.column) in sensitive)
+                              for c in row if (t := _shown(c.value, c.number_format))])]
         if rows:
             out.append((ws.title, ws.sheet_state != "visible", rows))
     return out
@@ -613,47 +737,91 @@ def _csv(path: Path):
     except csv.Error as e:                    # a field longer than the csv module reads
         raise Unreadable(str(e)) from None
     rows = [(False, cells) for n, record in enumerate(records, 1)
-            if (cells := [(f"{get_column_letter(i + 1)}{n}", t) for i, v in enumerate(record)
+            if (cells := [(f"{get_column_letter(i + 1)}{n}", t, False) for i, v in enumerate(record)
                           if (t := " ".join(v.split()))])]
     return [(None, False, rows)] if rows else []
 
 
-def _fit(text: str, font, room: float) -> list[str]:
+def sheet_body(text: str):
+    """Keep offsets, but never treat a generated coordinate like KR5 or A1: as part of a price."""
+    return SHEET_ADDRESS.sub(lambda m: "X" * len(m[0]), text)
+
+
+def _sheet_words(text: str):
+    """Keep the original spaces within a number and its unit in one box, including when the row spans pages."""
+    breaks = {i for i, char in enumerate(text) if char == " "}
+    for group in SHEET_GROUP.finditer(text):
+        breaks.difference_update(range(*group.span()))
+    # Pair a unit only once. In "10 kr 20 kr", the first kr belongs to 10 and the space after it can wrap.
+    end = -1
+    for unit in SHEET_UNIT.finditer(sheet_body(text)):
+        if unit.start() <= end:
+            continue
+        breaks.difference_update(range(*unit.span()))
+        end = unit.end()
+        while end < len(text) and end not in breaks:
+            end += 1
+    start = 0
+    for i in sorted(breaks):
+        yield text[start:i]
+        start = i + 1
+    yield text[start:]
+
+
+def _fit(text: str, font, room: float, *, workbook: bool = True) -> list[str]:
     """The text in pieces no wider than room, broken between words, and inside a word only when it alone is wider."""
+    if font.getlength(text) <= room:
+        return [text]
     out, cur = [], ""
-    for word in text.split(" "):
+    joins = workbook and SHEET_UNIT.search(text) is not None
+    for word in _sheet_words(text) if joins else text.split(" "):
         if font.getlength(f"{cur} {word}" if cur else word) <= room:
             cur = f"{cur} {word}" if cur else word
             continue
         if cur:
             out.append(cur)
         while font.getlength(word) > room:
+            if joins and SHEET_UNIT.search(word):
+                raise Unreadable("a number with its currency unit is wider than a spreadsheet page")
             k = max(1, int(len(word) * room / font.getlength(word)))
             out, word = [*out, word[:k]], word[k:]
         cur = word
     return out + ([cur] if cur else [])
 
 
-def sheet_pages(path: Path, doc: str, b: Path):
+def sheet_pages(path: Path, doc: str, b: Path, *, typed: bool = False):
     """A spreadsheet drawn on plain pages: each sheet from a new page, and each page starts with the sheet's name.
     Then the sheet's rows with text in order, each cell as its address and the text Excel shows, so the sheet, the row
     and the column of every text can be read on the page and in its text. A row too wide for the page goes on over
     the next lines. A hidden sheet or row is read like the rest and says that it is hidden. An empty cell draws
     nothing. The page text holds a line per drawn line, its cells apart by a tab."""
+    sheets = _csv(path) if path.suffix.lower() == ".csv" else _workbook(path.read_bytes(), typed)
+    entries, lines = _sheet_boxes(sheets, typed)
+    _draw(lines, doc, b)
+    return entries, lines, False
+
+
+def _sheet_boxes(sheets, typed: bool):
     font = ImageFont.truetype(str(FONT), 18)
     room, gap = 0.84 * PLAIN[0], font.getlength("    ")
-    pages: list[list[list[str]]] = []
-    for name, hidden, rows in (_csv(path) if path.suffix.lower() == ".csv" else _workbook(path)):
-        head = [[f"Blad: {name}" + (" (dolt)" if hidden else "")]] if name is not None else []
+    # Keep the boundary of the generated address beside each private value until its final page and box are known.
+    pages: list[list[SheetRow]] = []
+    for name, hidden, rows in sheets:
+        head: list[SheetRow] = []
+        if name is not None:
+            head.append([(f"Blad: {name}" + (" (dolt)" if hidden else ""), None, None)])
         page = None
         for row_hidden, cells in rows:
-            drawn: list[list[str]] = [[]]
-            for piece in (["(dold rad)"] if row_hidden else []) + [f"{a}: {t}" for a, t in cells]:
-                for part in _fit(piece, font, room):
-                    used = sum(font.getlength(t) + gap for t in drawn[-1])
+            drawn: list[SheetRow] = [[("(dold rad)", None, None)] if row_hidden else []]
+            for address, value, private in cells:
+                prefix = address + ": "
+                parts = _fit(prefix + value, font, room, workbook=name is not None)
+                for n, part in enumerate(parts):
+                    used = sum(font.getlength(t) + gap for t, _, _ in drawn[-1])
                     if drawn[-1] and used + font.getlength(part) > room:
                         drawn.append([])
-                    drawn[-1].append(part)
+                    offset = (0 if n else len(prefix)) if private else None
+                    drawn[-1].append((part, offset, address if len(parts) == 1 else None))
             if page is not None and len(page) + len(drawn) > PLAIN_LINES and len(page) > len(head):
                 page = None                   # the row starts the next page
             for texts in drawn:
@@ -661,18 +829,41 @@ def sheet_pages(path: Path, doc: str, b: Path):
                     page = [*head]
                     pages.append(page)
                 page.append(texts)
-    lines = []
+    lines, entries = [], []
     for page in pages:
         lines.append([])
+        spans, cells = [], []
         for k, texts in enumerate(page):
             x = 8.0
-            for t in texts:
+            for t, offset, address in texts:
+                cells.append(address)
+                if offset is not None:
+                    digits = [i for i in range(offset, len(t)) if t[i].isdecimal()]
+                    if digits:
+                        spans.append([len(lines[-1]), digits[0], digits[-1] + 1])
                 w = 100 * font.getlength(t) / PLAIN[0]
                 lines[-1].append([round(x, 3), float(6 + 2 * k), round(w, 3), 1.6, t])
                 x += w + 100 * gap / PLAIN[0]
-    _draw(lines, doc, b)
-    return [{"p": n, "w": 595, "h": 842, "text": "\n".join("\t".join(t) for t in page)}
-            for n, page in enumerate(pages, 1)], lines, False
+        text = "\n".join("\t".join(t for t, _, _ in row) for row in page)
+        entries.append({"p": len(lines), "w": 595, "h": 842, "text": text,
+                        **({"private_numbers": spans, "whole_cells": cells} if typed else {})})
+    return entries, lines
+
+
+def whole_cells(file: dict, boxes: list) -> list:
+    """Return original addresses for single-box labels. Older intakes need the unchanged workbook as proof."""
+    pages = file["pages"]
+    if not any("whole_cells" in p for p in pages):
+        try:
+            pages, original = _sheet_boxes(_workbook(workbook.verified_bytes(file), True), True)
+        except (OSError, Unreadable) as error:
+            raise ValueError("cannot verify original workbook cell boundaries") from error
+        if original != boxes:
+            raise ValueError("workbook boxes differ from intake")
+    for page, lines in zip(pages, boxes, strict=True):
+        if not isinstance(page.get("whole_cells"), list) or len(page["whole_cells"]) != len(lines):
+            raise ValueError("incomplete workbook cell index")
+    return [p["whole_cells"] for p in pages]
 
 
 def docx_pages(path: Path, doc: str, b: Path):
@@ -801,7 +992,7 @@ def _unread(path: Path) -> tuple[str, str]:
                                   + "; intake reads PDF, DOCX, XLSX, CSV and pictures")
 
 
-def intake(root: Path, run: Path, mask: bool, pool: Executor) -> dict:
+def intake(root: Path, run: Path, mask: bool, pool: Executor, *, integrated: bool = False) -> dict:
     """The tender read in passes, with the workers of pool. The text: each PDF's pages in the workers, side by side,
     and each other file whole in this process, pictures and all. Then the pictures of the PDF pages the duplicate check
     compares, and the duplicate check. The pictures of the other PDF pages are left to pictures. What is made of each
@@ -833,11 +1024,16 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor) -> dict:
                 f["reason"], f["why"] = unread or _unread(path)
                 continue
             f["kind"] = kind
+            # Never stamp an interrupted older workbook read as having the new typed positions.
             record = kept / f"{f['id']}.json"
-            if record.is_file() and (old := load(record))["sha256"] == sha:
+            old = load(record) if record.is_file() else {}
+            typed = integrated and kind == "xlsx"
+            reusable = (old.get("workbook_version") == workbook.WORKBOOK_VERSION if typed
+                        else kind != "xlsx" or old.get("xlsx_currency"))
+            if old.get("sha256") == sha and reusable:
                 made[f["id"]] = old
             elif kind != "pdf":
-                made[f["id"]] = _read(reader, path, f["id"], sha, b, record)
+                made[f["id"]] = _read(reader, path, f["id"], sha, b, record, typed)
             else:
                 try:
                     reading[f["id"]] = (path, sha, pdf_pages(path, pool))
@@ -895,6 +1091,8 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor) -> dict:
         else:
             earlier.append(page)
     data = {"root": str(root), "masked": mask, "files": files}
+    if integrated and any(f["kind"] == "xlsx" for f in files):
+        data["workbook_version"] = workbook.WORKBOOK_VERSION
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
     save(run / "files.json", file_check(data))
     save(run / "intake.json", data)
@@ -902,15 +1100,19 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor) -> dict:
     return data
 
 
-def _read(reader, path: Path, doc: str, sha: str, b: Path, record: Path) -> dict:
+def _read(reader, path: Path, doc: str, sha: str, b: Path, record: Path, typed: bool) -> dict:
     """What the reader made of a whole file in this process: its pages and whether they are approximate, or why it
     cannot be opened, kept in record once the file's lines and images are written."""
     try:
-        pages, lines, approx = reader(path, doc, b)
+        pages, lines, approx = reader(path, doc, b, typed=True) if typed else reader(path, doc, b)
         save(b / "lines" / f"{doc}.json", lines)
         made = {"sha256": sha, "pages": pages, "approx": approx}
     except Unreadable as e:
         made = {"sha256": sha, "why": _why(e, path)}
+    if typed:
+        made = {**made, "workbook_version": workbook.WORKBOOK_VERSION}
+    elif reader is sheet_pages and path.suffix.lower() != ".csv":
+        made = {**made, "xlsx_currency": True}
     save(record, made)
     return made
 

@@ -1,8 +1,10 @@
-"""How two readings of the same tender differ on the list of what the tender asks. For each job in
-$ESTIM_DATA/eval/jobs.json it takes the stored answers of the krav step under runs/ and slices/ to one request, byte for
-byte, each distinct answer once: the request of the newest record under runs/<slug>/ among those with two or more
-distinct answers. With --runs DIR it takes the answers under DIR alone, to the request of the newest of them by the
-time each was asked, as a trial keeps its answers outside runs/. Every two of them are a pair.
+"""How two readings of the same tender differ on the list of what the tender asks. A reading is a run's list: the rows
+its list-1, list-2 ... records in calls/ give, as pipeline/read.py's listing gives them to the frame and in its order,
+or the answer of its krav step, as runs kept the list before it was asked in requests side by side. For each job in
+$ESTIM_DATA/eval/jobs.json it takes the readings under runs/ and slices/ of one request, byte for byte (of a list, all
+its requests), each distinct answer once: the request of the newest run under runs/<slug>/ among those with two or
+more distinct answers. With --runs DIR it takes the readings under DIR alone, to the request of the newest of them by
+the time each was asked, as a trial keeps its answers outside runs/. Every two of them are a pair.
 
 A fresh Claude session sees both lists of a pair and names, for every row, each row of the other reading that asks
 any of what it asks, copies their texts, and says whether together they ask all of it; a copy that is not the named
@@ -15,7 +17,9 @@ duplicate page counting as its original, and with other quotes otherwise; split 
 
 The answers are kept in $ESTIM_DATA/eval/agree/<slug>/<answer>-<answer>.json with the sha256 of what was sent and the
 model; a pair whose file holds the model's answer to what would be sent now, judging every row, is not asked again, so
-a second run counts the same. A pair whose answer leaves a row not judged is asked again, up to twice a run.
+a second run counts the same. A pair whose answer leaves a row not judged is asked again, up to twice a run. The
+session has WAIT seconds to answer. A try with no answer of one entry per row says why on stderr, as the session ran
+out of time, and what it printed is kept beside the answers as <answer>-<answer>.no-answer.json.
 
 It prints per job and in all the rows of each kind and their share of all rows of the pairs, for a part or a row in
 one reading only also those of work or material, the rows that change what an estimator prices (another party in one,
@@ -40,7 +44,13 @@ from label import ask_claude  # noqa: E402
 from scorecard import DATA, EVAL, duplicates  # noqa: E402
 
 from pipeline.check import PRICED, cited_lines, verify_refs  # noqa: E402
+from pipeline.read import Reader, Stop, batches, listing  # noqa: E402
 
+# Seconds the session has to judge a pair. On 18 Dec a pair of 888 rows (a list of 718 against one of 170) ran out of
+# 1800 s twice and answered in 2,509 s when it had 3600: 2.83 s a row (measured). Two readings of the list in requests
+# side by side on that tender's 402 pages hold about 1,540 rows, so about 4,400 s (inferred), and one of them against
+# that list of 170 about 2,700 s (inferred).
+WAIT = 7200
 KINDS = {"same": "same row, quoted alike", "quotes": "same row, other quotes",
          "split": "split or joined differently", "party": "another party in one",
          "priced": "priced in one, info in the other", "part": "a part in one reading only",
@@ -59,27 +69,54 @@ def status(cat) -> str:
     return "priced" if cat in PRICED else "party" if cat == "annans" else "info"
 
 
+def sha256(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def stored(path: Path) -> tuple[str, dict]:
+    """(the request, the reading) of a record of the krav step."""
+    record = json.loads(path.read_text())
+    return sha256([record.get("model"), record["request"]]), {
+        "sha": hashlib.sha256(record["answer"].encode()).hexdigest()[:12], "path": path,
+        "started": record.get("started", ""), "run": path.parent.parent,
+        "krav": [k for k in json.loads(record["answer"]).get("krav") or [] if isinstance(k, dict)]}
+
+
+def listed(run: Path) -> tuple[str, dict] | None:
+    """(the request, the reading) of the list that run's list-1, list-2 ... records in calls/ hold: the rows listing
+    gives the frame, in its order, each quote removed that is on no page of its document. The request is all of the
+    list's requests, and the reading was asked when its last request was. None when a request of the list has no
+    record."""
+    reader = Reader(run, json.loads((run / "intake.json").read_text()), "", "", stored=True)
+    try:
+        krav, _ = listing(reader)
+    except Stop:
+        return None
+    records = [json.loads(reader.found[f"list-{n}"].read_text()) for n in range(1, len(batches(reader.intake)) + 1)]
+    return sha256([[r.get("model"), r["request"]] for r in records]), {
+        "sha": sha256([r["answer"] for r in records])[:12], "path": run / "calls",
+        "started": max(r.get("started", "") for r in records), "run": run, "krav": krav}
+
+
 def readings(slug: str, root: Path | None = None) -> list[dict]:
-    """The distinct answers to the request of slug's newest record under runs/ among requests with two or more
-    distinct answers, oldest first, each {sha, path, started, krav, run}. With root, of the answers under root alone,
-    the newest by the time it was asked."""
+    """The distinct answers to the request of slug's newest run under runs/ among requests with two or more distinct
+    answers, oldest first, each {sha, path, started, krav, run}. With root, of the answers under root alone, the newest
+    by the time it was asked."""
     answers: dict[str, dict[str, dict]] = {}
     newest: dict[str, str] = {}
-    paths = root.glob(f"**/{slug}/*/calls*/*-krav.json") if root else [
-        *DATA.glob(f"runs/{slug}/*/calls*/*-krav.json"), *DATA.glob(f"slices/**/{slug}/*/calls*/*-krav.json")]
+    base, runs = (root, [f"**/{slug}/*"]) if root else (DATA, [f"runs/{slug}/*", f"slices/**/{slug}/*"])
+    paths = {p for r in runs for records in ("calls*/*-krav.json", "calls/*-list-1.json") for p in base.glob(
+        f"{r}/{records}")}
     for path in sorted(paths):
         run = path.parent.parent
-        if not (run / "b" / "lines").is_dir():
+        found = None if not (run / "b" / "lines").is_dir() else \
+            stored(path) if path.name.endswith("-krav.json") else listed(run)
+        if found is None:
             continue
-        record = json.loads(path.read_text())
-        request = hashlib.sha256(json.dumps([record.get("model"), record["request"]], sort_keys=True).encode())
-        request = request.hexdigest()
+        request, reading = found
         if root or path.is_relative_to(DATA / "runs"):
-            newest[request] = max(newest.get(request, ""), record.get("started", "") if root else run.name)
-        sha = hashlib.sha256(record["answer"].encode()).hexdigest()[:12]
-        answers.setdefault(request, {}).setdefault(sha, {
-            "sha": sha, "path": path, "started": record.get("started", ""), "run": run,
-            "krav": [k for k in json.loads(record["answer"]).get("krav") or [] if isinstance(k, dict)]})
+            newest[request] = max(newest.get(request, ""), reading["started"] if root else run.name)
+        answers.setdefault(request, {}).setdefault(reading["sha"], reading)
     kept = sorted((newest[r], r) for r in newest if len(answers[r]) > 1)
     return sorted(answers[kept[-1][1]].values(), key=lambda x: (x["started"], x["sha"])) if kept else []
 
@@ -139,6 +176,17 @@ def answered(printed: str, ids: list[str]) -> list[dict] | None:
     return got if sorted(str(x.get("id")) for x in got) == sorted(ids) else None
 
 
+def no_answer(printed: str) -> str:
+    """Why what `claude -p` printed is no answer, in plain words."""
+    try:
+        out = json.loads(printed)
+    except ValueError:
+        return "the session printed no JSON"
+    if isinstance(out, dict) and out.get("is_error"):
+        return str(out.get("result"))
+    return "the answer has no entry of its own for every row"
+
+
 def matches(entries: list[dict], a: list[dict], b: list[dict]) -> dict[str, list | None]:
     """{row id: the ids it names, or None when its entry is no answer}: a reason, whole true or false, and as match the
     rows of the other reading, each once, whose texts text copies in the same order."""
@@ -167,14 +215,20 @@ def pair(slug: str, one: dict, two: dict, ask, model: str) -> dict:
     kept = json.loads(path.read_text()) if path.is_file() else {}
     entries = kept.get("rows") if (kept.get("sent_sha256"), kept.get("model")) == (sha, model) else None
     for _ in range(0 if entries and None not in matches(entries, a, b).values() else 2):
-        got = answered(ask(text), ids)
-        if got:
-            entries = got
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"sent_sha256": sha, "model": model, "rows": got}, ensure_ascii=False,
+        printed = ask(text)
+        got = answered(printed, ids)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not got:
+            lost = path.with_name(f"{path.stem}.no-answer.json")
+            lost.write_text(json.dumps({"sent_sha256": sha, "model": model, "printed": printed}, ensure_ascii=False,
                                        indent=1))
-            if None not in matches(got, a, b).values():
-                break
+            print(f"{slug}, pair {path.stem}: {no_answer(printed)}; what the session printed is in {lost}",
+                  file=sys.stderr)
+            continue
+        entries = got
+        path.write_text(json.dumps({"sent_sha256": sha, "model": model, "rows": got}, ensure_ascii=False, indent=1))
+        if None not in matches(got, a, b).values():
+            break
     named = matches(entries or [], a, b)
     whole = {str(x["id"]): x.get("whole") is True for x in entries or []}
     cats = {r["id"]: r["cat"] for r in a + b}
@@ -242,7 +296,7 @@ def main(argv=None):
     canned = iter(json.loads(a.answers.read_text())) if a.answers else None
 
     def ask(text: str) -> str:
-        return next(canned) if canned else ask_claude(text, SCHEMA, a.model)
+        return next(canned) if canned else ask_claude(text, SCHEMA, a.model, WAIT)
 
     table, lines, priced = {}, {}, {}
     for job in json.loads((EVAL / "jobs.json").read_text()):

@@ -23,7 +23,9 @@ for (const [nr, { q, ink }] of Object.entries(QUOTES)) {
     const sheet = panel.getByLabel('Teknisk beskrivning el, sida 1')
     // the box in percent of the page: it starts on the first word, covers the last, and lies on the line
     await expect.poll(async () => {
-      const s = (await sheet.boundingBox())!, f = (await focus.boundingBox())!
+      // a box not laid out yet has no bounding box, and the poll asks again
+      const s = await sheet.boundingBox(), f = await focus.boundingBox()
+      if (!s || !f) return false
       const [x0, y0] = [(f.x - s.x) / s.width * 100, (f.y - s.y) / s.height * 100]
       const [x1, y1] = [x0 + f.width / s.width * 100, y0 + f.height / s.height * 100]
       const [ix, iy, iw, ih] = ink

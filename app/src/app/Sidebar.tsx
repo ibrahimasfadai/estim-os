@@ -23,6 +23,7 @@ export default function Sidebar() {
   const w = where(loc.pathname)
   const added = useStore((s) => s.added)
   const readings = useReadings((s) => s.list)
+  const names = useReadings((s) => s.names)
   const sending = useReadings((s) => s.sending)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -101,7 +102,7 @@ export default function Sidebar() {
                   style={{ display: 'flex', alignItems: 'center', width: '100%', minHeight: 46, padding: '4px 12px', borderRadius: 14, color: 'var(--ink)' }}>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     {b ? <>
-                      <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{b.meta.name}</span>
+                      <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{names[id] || b.meta.name}</span>
                       <span className="ell" style={{ display: 'block', fontSize: 12, color: 'var(--ink-2)', marginTop: 1 }}>{b.meta.client}</span>
                     </> : <SkelLines />}
                   </span>

@@ -1,12 +1,13 @@
 """The API's store: one pinned run per project and an append-only log of the estimator's changes in SQLite.
 See api/README.md."""
+import fcntl
 import json
 import math
 import re
 import sqlite3
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -139,10 +140,37 @@ def load(path: Path):
     return json.loads(path.read_text())
 
 
+def label_index(run: Path) -> dict:
+    """The label index the run's result was built with, {doc: {page: {label: [[x, y], ...]}}}: b/labels.json, code's
+    index of each page of A3 or larger without its legend's rows. A result built before it was built with the labels
+    intake stored for each drawing page, legend and all. A page whose text is drawn as curves has no label."""
+    if (run / "b" / "labels.json").is_file():
+        return json.loads((run / "b" / "labels.json").read_text())
+    out = {}
+    for f in json.loads((run / "intake.json").read_text())["files"]:
+        for pg in f["pages"]:
+            if pg.get("drawing"):
+                out.setdefault(f["id"], {})[str(pg["p"])] = pg.get("labels") or {}
+    return out
+
+
 def _row(t) -> dict:
     c = dict(zip(COLS, t, strict=True))
     c["value"], c["post"] = json.loads(c["value"]), json.loads(c["post"])
     return c
+
+
+def snapshot(runs: Path, slug: str, run: str, c: dict) -> dict | None:
+    return post_snapshot(load(runs / slug / run / "bundle.json"), slug, run, c)
+
+
+def post_snapshot(bundle: dict, slug: str, run: str, c: dict) -> dict | None:
+    post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
+    if c["kind"] == "override" and post is None:
+        raise Invalid(f"no post {c['key']} in {slug}/{run}")
+    if c["kind"] == "signoff" and all(k.get("id") != c["key"] for k in bundle.get("krav") or []):
+        raise Invalid(f"no requirement {c['key']} in {slug}/{run}")
+    return {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
 
 
 class Store:
@@ -167,7 +195,21 @@ class Store:
         d = self.runs / slug
         if not SLUG.fullmatch(slug) or slug not in [r.name for r in self.runs.iterdir()] or not d.is_dir():
             return []
-        return sorted(r.name for r in d.iterdir() if (r / "bundle.json").is_file() and (r / "report.json").is_file())
+        found = []
+        for run in d.iterdir():
+            bundle, report = run / "bundle.json", run / "report.json"
+            if not bundle.is_file() or not report.is_file():
+                continue
+            # Only one side can withdraw its file. If the reader retired the bundle first,
+            # leave its permission intact and keep this run out of the list.
+            marker = run / ".replaceable"
+            with suppress(FileNotFoundError), marker.open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if not bundle.is_file() or not report.is_file():
+                    continue
+                marker.unlink()
+            found.append(run.name)
+        return sorted(found)
 
     def pinned(self, slug: str) -> str | None:
         """The run shown for slug, or None. The first time slug is seen, its latest finished run is pinned."""
@@ -209,13 +251,7 @@ class Store:
                 return _row(old), False
             if c["run_id"] != run:
                 raise Stale(run)
-            bundle = load(self.runs / slug / run / "bundle.json")
-            post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
-            if c["kind"] == "override" and post is None:
-                raise Invalid(f"no post {c['key']} in {slug}/{run}")
-            if c["kind"] == "signoff" and all(k.get("id") != c["key"] for k in bundle.get("krav") or []):
-                raise Invalid(f"no requirement {c['key']} in {slug}/{run}")
-            snap = {k: post.get(k) for k in SNAPSHOT} if post and c["kind"] in ("override", "note") else None
+            snap = snapshot(self.runs, slug, run, c)
             at = datetime.now(UTC).isoformat(timespec="milliseconds")
             value, snap = json.dumps(c["value"], ensure_ascii=False), json.dumps(snap, ensure_ascii=False)
             row = (c["id"], slug, run, at, c["kind"], c["key"], value, who, snap)

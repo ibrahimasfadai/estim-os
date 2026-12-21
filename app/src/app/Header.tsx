@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useReadingOf, useReadings } from './readings'
+import { useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
 import { isProjectId } from '../projects'
 import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
@@ -11,6 +11,7 @@ import { useBundle } from './data'
 import { projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
+import Invite from './Invite'
 
 const SW = 1.6
 
@@ -31,6 +32,8 @@ export default function Header() {
   const loaded = useReadings((s) => s.loaded)
   const pid = w.kind === 'project' && isProjectId(w.id) && loaded && !reading ? w.id : null
   const b = useBundle(pid)
+  const name = useReadings((s) => pid ? s.names[pid] : undefined)
+  const canEdit = useCanEdit(pid)
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -42,7 +45,7 @@ export default function Header() {
   if (w.kind === 'project' && !pid && !reading) return null
   if (!screenShown(w.kind)) return null // a route that does not exist, on its way to one that does
 
-  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? b?.meta.name ?? '' : reading?.name ?? ''
+  const title = w.kind === 'list' ? 'Aktiva projekt' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
   // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
@@ -52,7 +55,7 @@ export default function Header() {
 
   return (
     <header style={{ padding: '24px 28px 0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: w.kind === 'list' ? 'wrap' : undefined }}>
         <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 6, minHeight: 40 }}>
           {title ? (
             <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>
@@ -63,13 +66,13 @@ export default function Header() {
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {SHOW.saveStatus && pid && <SaveStatus />}
+          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && <SaveStatus />}
           {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
-          {pid && w.kind === 'project' && (
+          {pid && canEdit && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
               {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
             </button>
@@ -79,6 +82,7 @@ export default function Header() {
               <PanelRight size={15} strokeWidth={SW} />{panelShown ? 'Dölj källpanel' : 'Visa källpanel'}
             </button>
           )}
+          {w.kind === 'list' && <Invite />}
           {w.kind === 'list' && screenShown('upload') && (
             <button className="btnp" onClick={() => nav('/nytt')}>
               <Plus size={15} strokeWidth={2} />Nytt projekt

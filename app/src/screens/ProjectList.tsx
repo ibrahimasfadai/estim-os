@@ -6,9 +6,9 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useBundles, useSymCounts, calcOf } from '../app/data'
 import { refreshProjects, useReadings } from '../app/readings'
-import { PHASE, phaseOf } from '../app/reading'
-import { API, deleteProject, forgetLoaded } from '../projects'
-import { dropProject } from '../state/sync'
+import { PHASE, pending, phaseOf } from '../app/reading'
+import { API, deleteProject, forgetLoaded, loadBundle } from '../projects'
+import { dropProject, serverState } from '../state/sync'
 import { useNarrow } from '../app/ui'
 import { fmtDate, fmtH, sameName } from '../lib/format'
 import type { ProjectBundle, ProjectId } from '../types/bundle'
@@ -40,6 +40,20 @@ export default function ProjectList() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4000); return () => clearTimeout(t) }, [toast])
   // a reading may have ended or begun in another tab since the list was read
   useEffect(() => { if (API) refreshProjects().catch(() => {}) }, [])
+
+  // On a fresh login the bundle alone omits the estimator's saved quantities and times.
+  useEffect(() => {
+    if (!API) return
+    let live = true
+    for (const id of added) {
+      if (useStore.getState().proj[id]) continue
+      void loadBundle(id).then(() => serverState(id)).then((state) => {
+        const store = useStore.getState()
+        if (live && state && !store.proj[id]) store.setServer(id, state)
+      }).catch(() => {})
+    }
+    return () => { live = false }
+  }, [added])
 
   const askDelete = (id: string, name: string) => { setAsk({ id, name }); setTyped(''); setWhy('') }
   const named = !!ask && sameName(typed, ask.name)
@@ -94,14 +108,14 @@ export default function ProjectList() {
                 <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{narrow ? `${PHASE[phase].short} · uppladdat ${date}` : `Uppladdat ${date}`}</span>
               </span>
               <span />
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={phase === 'reading' ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
               <span /><span /><span />{trash(r.id, r.name, r.removable)}
             </div>
           )
         })}
         {added.map((id) => {
           const b = bundles[id]
-          const c = b && sym[id] ? calcOf(b, proj[id], sym[id]) : null
+          const c = b && sym[id] && (!API || proj[id]) ? calcOf(b, proj[id], sym[id]) : null
           const note = b && c ? leftOutNote(b, c) : null
           const open = () => nav(`/p/${id}/oversikt`)
           return (
@@ -109,7 +123,7 @@ export default function ProjectList() {
               style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
               {b ? <>
                 <span style={{ minWidth: 0 }}>
-                  <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{b.meta.name || names[id]}</span>
+                  <span className="ell" style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{names[id] || b.meta.name}</span>
                   <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{b.meta.kind}{b.meta.place ? ` · ${b.meta.place}` : ''}</span>
                 </span>
                 <span className="ell" style={{ fontSize: 14.5 }}>{b.meta.client}</span>
@@ -125,7 +139,7 @@ export default function ProjectList() {
                 </span>
                 <span className="num" style={{ fontSize: 14.5, whiteSpace: 'nowrap' }}>{fmtDate(b.meta.deadline)}</span>
               </> : <><Skel w={200} /><Skel w={120} /><Skel w={90} /><Skel w={110} /><Skel w={56} right /><Skel w={80} /></>}
-              {b ? trash(id, b.meta.name || names[id] || id, !!removable[id]) : <span />}
+              {b ? trash(id, names[id] || b.meta.name || id, !!removable[id]) : <span />}
             </div>
           )
         })}

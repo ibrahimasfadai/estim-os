@@ -233,27 +233,26 @@ def test_a_run_a_reading_holds_is_not_touched_and_the_api_sees_a_rebuild_hold_it
 
 
 def test_a_result_this_code_cannot_build_stays_as_it_is(made, tmp_path, capsys):
-    """A run made before its records were kept, one whose record a step has none of, and one whose records are not the
-    ones its result was built from: each result stays as it is, and the rebuild says why. A run with a bundle.json and
-    no report.json, as one stopped between the two, is no finished result: it is not counted."""
+    """Keep the original results when there are no records, a batch was renamed to krav and villkor without a
+    separate form, or the records disagree with the report. A bundle without a report is unfinished and uncounted."""
     runs, r = made["runs"], made["run"]
     half = shutil.copytree(r, runs / "brf-test" / "20990101-000003")
     (half / "report.json").unlink()
     half_before = files(half)
     shutil.copytree(ROOT / "app" / "e2e-live" / "runs" / "kv-asken", runs / "kv-asken")
-    missing, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
-    (missing / "calls" / "09-antal.json").rename(tmp_path / "antal.json")
-    told = json.loads((missing / "report.json").read_bytes())
-    save(missing / "report.json", {**told, "calls": {k: v for k, v in told["calls"].items() if k != "09-antal.json"}})
-    (moved / "calls" / "09-antal.json").rename(tmp_path / "antal-2.json")
-    folders = (runs / "kv-asken" / "20260101-120000", missing, moved)
+    older, moved = (shutil.copytree(r, runs / "brf-test" / name) for name in ("20990101-000001", "20990101-000002"))
+    (older / "calls" / "001-list-1.json").rename(older / "calls" / "01-krav.json")
+    shutil.copy(older / "calls" / "01-krav.json", older / "calls" / "02-villkor.json")
+    save(older / "report.json", {**json.loads((older / "report.json").read_bytes()), "calls": read.records(older)})
+    (moved / "calls" / "007-antal.json").rename(tmp_path / "antal-2.json")
+    folders = (runs / "kv-asken" / "20260101-120000", older, moved)
     before = [files(p) for p in folders]
     assert rebuilt(made) == ["same", "unbuilt", "unbuilt", "unbuilt"]
     assert [files(p) for p in folders] == [{**f, "lock": b""} for f in before]     # the lock it held, empty
     assert files(half) == half_before
     said = capsys.readouterr()
     assert said.out == COUNTS.format(0, 1, 3, 0, 0, 0)
-    assert "brf-test/20990101-000001: cannot be built: Stop: step antal has no record to give its answer" in said.err
+    assert "brf-test/20990101-000001: cannot be built: Stop: step list-1 has no record to give its answer" in said.err
     assert "brf-test/20990101-000002: cannot be built: Stop: the records in calls/ are not the ones its result was " \
         "built from" in said.err
     assert "kv-asken/20260101-120000: cannot be built: FileNotFoundError" in said.err

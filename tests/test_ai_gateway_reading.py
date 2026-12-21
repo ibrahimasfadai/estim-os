@@ -7,7 +7,17 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from test_ai_gateway import Clock, Stopped, given, over_http, owner, program, settings, store_down_after_one_write
+from test_ai_gateway import (
+    BUCKET,
+    Clock,
+    Stopped,
+    given,
+    over_http,
+    owner,
+    program,
+    settings,
+    store_down_after_one_write,
+)
 
 from ai_gateway import fake, serve
 
@@ -377,7 +387,7 @@ def test_schema_and_files_survive_each_segment_and_missing_files_spend_nothing(c
     for body in cloud.asked:
         assert body["generationConfig"] == config
         assert body["contents"][0]["parts"][1] == {
-            "fileData": {"mimeType": "application/pdf", "fileUri": f"gs://b/{sha}"}}
+            "fileData": {"mimeType": "application/pdf", "fileUri": f"gs://{BUCKET}/{sha}"}}
     assert counts(g)["spent_usd"] == pytest.approx(sum(line["usd"] for line in lines(g)))
 
 
@@ -535,7 +545,7 @@ def test_flash_rechecks_price_even_if_the_reservation_itself_crosses_midnight(cl
     sha = "a" * 64
     req = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/png", "sha256": sha}}]}],
            "generationConfig": {"maxOutputTokens": 8192}}
-    cloud.objects[f"b/{sha}"] = b"picture"
+    cloud.objects[f"{BUCKET}/{sha}"] = b"picture"
     handle = cloud.handle
 
     def rollover(method, url, body):
@@ -775,7 +785,7 @@ def test_legacy_media_cannot_take_room_needed_by_a_simultaneous_pilot_request(cl
     for doc, limit in ((day, 45), (month, 450)):
         g.store.put(doc, {"spent_usd": limit - WORST[EMBED] - (1000 * 1.65 + 100 * 8.25) / 1e6 - 0.00001})
     sha = "a" * 64
-    cloud.objects[f"b/{sha}"] = b"picture"
+    cloud.objects[f"{BUCKET}/{sha}"] = b"picture"
     cloud.tokens = lambda body: 1000
     req = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": "image/png", "sha256": sha}}]}],
            "generationConfig": {"maxOutputTokens": 100}}
@@ -955,7 +965,7 @@ def test_a_long_neon_file_fits_with_five_dollars_left_even_at_the_daily_limit(cl
         g.store.put(doc, {"spent_usd": amount})
     seed(g, 5)
     sha = "a" * 64
-    cloud.objects[f"b/{sha}"] = b"picture"
+    cloud.objects[f"{BUCKET}/{sha}"] = b"picture"
     file = {"inline_data": {"mime_type": "image/png", "sha256": sha}}
     req = long_request(contents=[{"role": "user", "parts": [file]}])
 

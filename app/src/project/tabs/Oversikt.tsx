@@ -2,6 +2,7 @@
 // the backend: tid och underlag, underlaget, timmar, inte i underlaget + mängdberäkning, moment, ingår.
 import { HoursCard, TimeCard } from './parts/ov-hours'
 import { ReadCard } from './parts/ov-read'
+import { ReviewCard } from './parts/ov-review'
 import { BeforeCard, GrundCard, ScopeCard } from './parts/ov-before'
 import { MomentsCard } from './parts/ov-moments'
 import { HowToCard } from './parts/ov-howto'
@@ -13,6 +14,7 @@ export default function Oversikt() {
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1200 }}>
+        <ReviewCard />
         {SHOW.howTo && <HowToCard />}
         <TimeCard />
         <ReadCard />

@@ -1,8 +1,198 @@
 # api
 
-Serves stored runs and the built app to the people the owner added in Google's console, keeps the estimator's changes,
-takes a new tender and starts its reading. It knows the run folder (see `pipeline/README.md`) and imports no pipeline
-code.
+## Private tenders
+
+Use the [offline recovery drill](../deploy/recovery.md) for pilot migration, managed backups and rollback.
+The SQLite commands below cover only the pilot database. Never reopen the shared pilot for invited users.
+
+Set `DATABASE_URL` in the API environment to a PostgreSQL connection URI or libpq connection string.
+A Unix socket uses the socket directory as `host`. Provision the `estim_app` role first. Apply
+[`schema.sql`](schema.sql) once as a separate migration owner. The API login inherits `estim_app` and must have
+no ownership, superuser or row security bypass rights. The API checks the role at startup. It never runs migrations
+or falls back to SQLite after a connection error.
+
+The migration owner seeds firms, the initial admin membership and the initial tender owner assignment.
+A person is identified by the Google project and UID. The [offline import](../deploy/recovery.md) stores
+estimate summaries, bundles and screen evidence in PostgreSQL. Each API instance can start with an empty
+data directory. Row security limits imported runs and assets to the current assignment and pinned run.
+An incomplete or damaged published set blocks opening and editing that estimate. Imported tenders never
+fall back to disk. Keep the full private project and run trees separately for recovery.
+
+Older local fixtures without the `imported` flag still use `runs/<uuid>/<run_id>` and `projects/<uuid>`.
+New private submissions use the job records below. Local folders and process IDs have no authority over them.
+
+### Invite a colleague
+
+The project owner still creates the account in Identity Platform and keeps the initial password private.
+The user can choose a password through **Första gången, eller glömt lösenordet?** on the login screen.
+The account must be active and Google must report the email as verified before invitation and again at login.
+The app cannot create or verify an account.
+
+On **Aktiva projekt**, a firm admin chooses **Bjud in kollega**, selects the firm, enters the email and chooses
+**Skapa länk**. Copy the link before closing the dialog. Share it privately with the intended person.
+Only that account can use it, once within 24 hours. Creating a replacement invalidates the previous link for
+that account and firm. Membership alone gives no access to a tender.
+
+The API checks the firm role before using the existing project account lookup and checks it again at issuance.
+It binds the invitation to the Google project and UID, stores only a digest and sends no email. The browser
+removes the link fragment on opening the login page. Reopen the original link after a reload.
+
+| Caller | Request | Result |
+| --- | --- | --- |
+| Firm admin | `POST /api/firms/<uuid>/members` with `{email}` or `{uid}` | Returns the code once. An existing member gets 409. An unavailable or unverified account gets 422. |
+| Invitee | `POST /api/login` with `{email, password, invitation}` | A verified Google account matching the UID can redeem the code once within 24 hours. An existing member signs in without a code. |
+| Member | `GET /api/me` | Returns the person's UUID in `id`, display email, firms, roles and a public session ID in `session`. |
+| Tender owner | `POST /api/projects/<uuid>/members` with `{uid, role}` | Assigns a current firm member as a `viewer` or `editor`. |
+| Tender owner | `DELETE /api/projects/<uuid>/members` with `{uid}` | Revokes a viewer or editor assignment. |
+| Firm admin | `DELETE /api/firms/<uuid>/members` with `{uid}` | Cancels pending admission and removes an ordinary member and their assignments in the firm. |
+
+A viewer can read the tender and its sources. An editor can also save changes.
+A tender owner can manage assignments. Firm admins need an assignment to read a tender.
+The list and change history include only assigned tenders. Each database transaction uses the current session's
+digest. Removing a membership or changing an assignment invalidates that person's sessions across firms.
+
+Use the session cookie and `X-Estim-Session` on authenticated writes. A stale tab's session ID fails after an account
+switch. Use the person UUID for `by` on edits. Login and invitation codes travel in JSON bodies. The private
+outbox stays in tab memory. Closing the tab loses unsaved changes. Other tabs clear on login or logout and
+check membership on focus and every 15 seconds. The API checks access on each request.
+
+Cloud Run requires `--public`, `K_SERVICE` and `DATABASE_URL` to listen on `0.0.0.0`.
+Private transfers never launch the local reader. Managed retry and deletion remain closed.
+
+### Private uploads
+
+The migration owner maps each firm to one [bucket suffix](../deploy/managed/infra/main.tf) in
+`firm_buckets(firm, suffix)`. Even admins need `tender_creators(firm, person)` to upload and
+`reading_grants(firm, person)` to submit. Only the creator can resume or submit an open upload.
+Removing creation rights cancels open transfers. Removing reading rights stops submitted work.
+Losing ownership or membership cancels both. Restoring a grant never restarts cancelled work.
+
+For 24 hours the creator can open a transfer from another desktop. Once all parts are stored,
+the creator can choose **Skicka för läsning** without selecting files again. Opening the transfer
+alone never submits it. If parts are missing, select the same files to send just the missing parts.
+
+The browser sends the session cookie and `X-Estim-Session` on every request.
+Each file has a server-issued version UUID and an ordered list of SHA-256 digests, one per 4 MiB part.
+The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB of JSON per request.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/uploads` | Lists permitted firms and the caller's transfers, run IDs and job states. |
+| `POST /api/firms/<firm>/uploads` | Takes `{request, name, files: [{path, size, digests}]}`. Reuse the request UUID and identical files to recover the new tender and owner assignment. |
+| `GET /api/projects/<tender>/upload` | Lists file versions and the number of accepted parts per file. |
+| `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. |
+| `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
+| `POST /api/projects/<tender>/upload/cancel` | Closes the transfer. Keeps the stored parts. |
+| `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
+| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes and completed provider steps. |
+| `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
+| `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
+
+The read-only `estim.manifests` view has one row per sealed file. It records the firm, tender, creator,
+bucket suffix, version, path, size, file SHA-256, part digests and generations. Each object key is
+`originals/<tender>/<version>/<part>`. The API reads only the recorded generation.
+The worker seals the upload and queues its one reading in the same transaction.
+
+### Managed jobs
+
+The migration owner authorizes a worker login per firm through `worker_firms(login, firm)`. The login inherits
+only `estim_consumer` ([services.sql](../deploy/managed/services.sql)). Its functions check current membership,
+owner assignment, reading grant, firm, frozen versions and attempt. The app cannot claim work, supply file hashes,
+read model replies or publish results.
+
+The [consumer](../tools/managed_service.py) claims one phase at a time with a 60-second lease and reads each
+generation-bound part through the parts broker into private scratch. Verification checkpoints whole files. An
+interrupted file starts again from its first part to compute its SHA-256. A changed part stops the job. The 24-hour
+upload deadline applies through sealing. After sealing, closing the browser has no effect on a reading.
+
+`claim_job` counts committed tickets in `job_attempts` while holding the job lock. Verification and
+reading each have a provisional limit of three claims across all workers. After the last lease expires,
+the next eligible claim stops the job as `attempts_exhausted`, clears the lease and continues to the
+next tender. Checked progress and receipts remain available. Resubmission and reconciliation do not
+reset the count. Input, access and provider failures take precedence.
+
+The consumer's [reader](../tools/managed_reader.py) runs the integrated fast quality reader on a private tender
+and `runs/<tender>/<run_id>`, and sends every model call through the private gateway. The 4 MiB JSON limit applies
+to the prompt and request settings. Each attachment position refers only to the verified bytes staged for that
+call. The worker checks the input or derived file against this attempt's inventory and binds its type,
+position and content to the request fingerprint. There is no shared file lookup.
+
+The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
+file check, checked sources, provisional counts and any failure step or section. An `unsupported` intake stop
+identifies unread entries by their relative names and reason codes in `files`, including paths inside archives.
+The submitting owner can upload a corrected copy of the complete tender as a new project. An oversized
+single-page PDF is named in `failure.file`. A missing, changed or corrupt stored original gives
+`failure.reason` of `input-unavailable` and the original's relative name in `failure.file`. Contact support
+for storage recovery. Only the submitting owner can see these details before sealing. After sealing, the
+current assignment controls access.
+
+A poll with the last version gets just the version in place of unchanged evidence.
+Each checkpoint commits cited page images and their references together. A replacement keeps all
+checked groups, reuses their original page images and
+invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
+Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
+IDs and a byte-for-byte rebuild precede publication. The reading screen shows original draft quantities on
+completion. The report, reader ledger and provider replies stay private.
+
+The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
+them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
+the reader reuses the same bytes. Distinct steps can overlap. Concurrent callers for the same step
+wait for the first reply. A settled reply can be recovered with no budget left. The gateway checks budgets
+and commits each new dispatch before sending. A temporary hold can cause one wait before reservation.
+After a confirmed zero-cost 429, 500 or 503, the same step may retry once after a second, with a new
+reservation and receipt. An unconfirmed cancellation prompts the estimator to retry only if a fresh read still shows
+an active job.
+
+Any other refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
+actual cost, including zero. The job identifies the failing step and its section when available. Settlement and
+reconciliation record the digest of the entire answer including usage. Replay and publication verify it.
+Unknown usage leaves the cost empty. A matching, fully billed answer arriving after lease expiry
+can be replayed by an authorized replacement. Cancellation or withdrawal of access allows only the
+bill to be recorded. Other unresolved charges require the migration owner to supply the bill and answer
+through `reconcile_step(request_key, receipt, usd, answer)`. Resumption requires a usable answer for
+every step and a remaining reading attempt.
+
+### Review a completed reading
+
+Open **Granska kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
+recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
+original quantity. The app and API require whole pieces for `st` in any letter case. Blank names or units,
+ambiguous purchases and missing scope block approval and Excel. Different names alone cannot distinguish
+two purchases that claim the same material, work item, quantity, unit and source. Separate checked
+occurrences or distinct verified E-numbers can. **Historik** shows who changed or approved each version.
+
+On reconnect, focus, a conflict or a lost reply, the app reads the current version before offering approval
+or export. It keeps an unsaved quantity in the tab and asks before applying it to a newer version.
+
+All routes below extend `/api/projects/<tender>/runs/<run_id>/review` and require the current tab session.
+The API checks tender assignment on each request. Responses use `no-store`.
+
+| Request | Access |
+| --- | --- |
+| `GET` | Read the current calculation, checked citations, blockers and audit history. |
+| `GET /page?attempt=&d=&p=` | Open a page cited by the final result. The preview route retains its original limits. |
+| `POST /correct` | Owners and editors send `{revision, nr, quantity}`. The correction invalidates approval. |
+| `POST /approve` | The owner sends `{revision}` for a complete calculation. |
+| `POST /export` | Owners and editors send `{revision}` to download the approved calculation and purchases as Excel. |
+
+The server serializes decisions and exports per reading. A stale revision gets 409. It binds the original
+file generations, project name, bundle, checked sources, edits and recalculation. Excel uses the authorized
+project name and stores all text literally. A changed page or result blocks review.
+The worker commits the final sources with the result before deleting its private scratch directory.
+
+### Local proof
+
+Put `initdb` and `pg_ctl` on PATH. The test starts its own PostgreSQL cluster on a private Unix socket.
+It uses synthetic accounts and a fixture run.
+
+```
+ESTIM_REQUIRE_POSTGRES=1 .venv/bin/python -I -m pytest -q tests/test_membership.py tests/test_managed_service.py
+```
+
+## Local simulator and pilot file format
+
+The remaining SQLite examples describe shared fixtures and the old pilot data. Serving SQLite requires a
+loopback identity simulator. The maintenance commands operate on SQLite only.
 
 ```
 .venv/bin/python -I api/serve.py [--runs $ESTIM_DATA/runs] [--projects $ESTIM_DATA/projects] [--state $ESTIM_DATA/state]
@@ -16,7 +206,9 @@ code.
 
 `serve.py` gives the app one pinned run per project and keeps the estimator's changes. The first time it sees a
 project, it pins the latest finished run, the one with `bundle.json` and `report.json`. `pin` shows another finished
-run from then on. The server sends the stored files as they are and computes nothing; the label index of a result
+run from then on. Before offering a finished run for pinning, the API removes its `.replaceable` file if present
+so the integrated reader keeps that estimate intact even if the state directory moves.
+The server sends the stored files as they are and computes nothing; the label index of a result
 built before `b/labels.json` is the one answer it picks out of a stored file.
 
 | Request | Answer |
@@ -34,7 +226,8 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 | `GET /api/changes[?slug=]` | every change as JSON lines, oldest first |
 | `POST /api/projects/<slug>[?name=]` | a new project's tender as `multipart/form-data`, one part per file, its filename the file's path in the tender folder, and the name the project is shown by. 202 `{slug, run_id}` once the reading has started; see Upload for what is refused |
 | `DELETE /api/projects/<slug>` | removes the project and everything this server keeps of it (see Removal). 204 when removed, 404 when nothing of it is kept, 403 for a project the app did not upload, 409 while a process reads one of its runs, 400 for a name that is no slug |
-| `GET /api/projects/<slug>/runs/<run_id>` | `{run_id, running, files, events, now}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it), the events (`events.jsonl`), oldest first, each without its `why`, and the server's time as it answers, to the millisecond. An event's `at` is the server's time too, so the app counts how long a step has run against `now`, not against the estimator's clock |
+| `GET /api/projects/<slug>/runs/<run_id>[?preview=]` | `{run_id, running, files, events, now}`: whether a process reads the run now, the file check (`files.json`, `null` until intake wrote it), the events (`events.jsonl`), oldest first, each without its `why`, and the server's time as it answers, to the millisecond. An event's `at` is the server's time too, so the app counts how long a step has run against `now`, not against the estimator's clock. The reading screen also asks for `preview` (see Reading) |
+| `GET /api/projects/<slug>/runs/<run_id>/preview/page?attempt=&d=&p=` | WebP image of a cited page in the current preview. 404 if the citation or attempt is no longer current or the image has yet to be drawn |
 | `POST /api/projects/<slug>/runs/<run_id>/cancel` | 202 when the process that reads the run was asked to stop, 409 when none does |
 | `POST /api/projects/<slug>/runs/<run_id>/retry` | 202 when the run continues where it stopped, 409 while a process reads it or when it is finished, 404 when the project has no tender, 503 when the reading could not start (see Reading); the run stays as it was |
 | `GET /<path>` | a file of the built app (`--app`), or its `index.html` for any other path outside `/api/` and `/b/`, which the app's router reads |
@@ -66,7 +259,7 @@ line per removed project. The sessions are in the same file (see Accounts).
 
 ## Accounts
 
-The pilot is one firm. Every account sees and changes every project; there are no firms, roles or sharing.
+The SQLite simulator shares all fixture projects. PostgreSQL uses the permissions above.
 
 The accounts are Google's: Firebase Authentication, which Google Cloud calls Identity Platform. The owner adds, blocks
 and deletes people in Google's console (README, Deploy), and no one can make an account through this server or the app.
@@ -166,8 +359,9 @@ each guess one email fewer than five times in 15 minutes. An email with no accou
 password. An email over 254 characters gets 400. The server holds the wrong tries of the last 15 minutes only, so what
 it holds is bounded by the tries the limits let through.
 
-Not built: firms, roles, a second factor, a person's name. Google's console takes none, so the app shows the email, and
-a sign-off says the email of who made it. The guess counts are kept in memory, so a restart clears them.
+PostgreSQL shares login and password reset limits across replicas and restarts. Each request reserves capacity
+before contacting Google. The database stores expiring digests of the address and email with separate counts for
+each identity project and operation. Only the SQLite simulator keeps these counts in memory.
 
 A first start of this server on a `estim.db` made before adds the empty tables it lacks and changes nothing in
 `changes`, `pins` or the tables it no longer uses.
@@ -224,9 +418,32 @@ could not be made, as on a full disk, the process ended before it began, as when
 begun after a minute, when the API stops it. The server's log says why, and the browser gets only that it could not
 start. Everything the API tells of a reading it reads from the run folder, so the API can stop and start again without
 losing one: the lock, which the process that reads the run holds with its pid in it, the file check `files.json` and the
-events `events.jsonl` (see `pipeline/README.md`). Cancel sends SIGTERM to that pid: the process writes the event that it
-was cancelled and ends at once, and the folder stays as it is. Retry starts the same command again, and `--run-id`
+events `events.jsonl` (see `pipeline/README.md`). Before sending SIGTERM, cancel revokes the current preview with
+`.preview-cancelled-<attempt>`. A group that finishes while the signal is in flight cannot restore it. The process
+records cancellation and exits. The API removes the preview and keeps the rest of the folder in place.
+Retry starts the same command again, and `--run-id`
 continues the run: a step whose answer is stored is not asked again.
+
+The open reading screen asks for `?preview=latest` with its first status request. While the latest run is being read
+and no run of the project has finished, it can receive a read-only `preview` from the run's atomic `preview.json`.
+This holds the slug, run id, attempt, version, processed and total page counts, requirement `rows` and provisional
+`tallies`. Older snapshots omit `tallies`. Each tally has only `what`, `n` (a nonnegative number or `null` for
+unknown), `how`, `countSource` and `refs`. A true `countSource` means the first quote was supplied specifically
+for the count. Both lists cite checked quotes with document names, pages, line ranges and highlight
+boxes. Only pages cited in these lists can open for this attempt. Unexpected fields invalidate the preview.
+The `docs` list gives each document's id, filename without extension
+and whether the id occurs as a word in the tender, so the app can name documents without changing printed codes.
+The screen sends the version as `?preview=<version>` on its next poll.
+If the snapshot is unchanged the server returns just that version in `preview`. An absent preview clears the list.
+An ordinary upload can supply work and material rows during listing, with no provisional counts or spreadsheet
+citations. The integrated reader can also supply counts and masked workbook quotes. The checker uses the
+printed amounts only to locate the highlights.
+Status gives the lock modification time in `X-Reading-Attempt`, or `unstarted` if startup stopped before the first
+lock. A retry sent with `unstarted` only works while that first lock is absent. The app waits for the header before enabling cancel
+or retry and sends it back with the action. The server rejects a changed lock with 409. Retrying the same run
+invalidates its old snapshot and page URLs. Startup, cancellation and retry lock the project's directory so an
+unrelated upload cannot delay a cancellation. A project being started cannot be removed.
+The preview writes no bundle, pin or estimator changes.
 
 No event the API sends carries its `why`, in the run's status and in the list alike. `why` is English for the owner
 and can hold Google's whole answer, its project number among it; the app says why from `reason`. The run folder's

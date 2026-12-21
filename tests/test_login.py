@@ -31,7 +31,8 @@ from pipeline import save  # noqa: E402
 RUN = "20260101-000000"
 EMAIL = "testa@example.com"
 # a value for each placeholder of the routes, naming what the world below holds
-SAMPLE = {"slug": "demo", "run_id": RUN, "path": ["pages", "D1-1.webp"]}
+SAMPLE = {"firm": str(uuid.uuid4()), "slug": "demo", "run_id": RUN, "path": ["pages", "D1-1.webp"],
+          "action": "export"}
 INDEX = b"<!doctype html><title>Estim</title>"
 WRONG = (401, b'{"error": "wrong email or password"}')
 SAID_NO = (502, b'{"error": "Google\'s log-in service said no; the server\'s log says why"}')
@@ -76,7 +77,7 @@ def invent(root: Path) -> None:
 
 def started(root: Path, google: identity.Google | None = None) -> serve.Server:
     srv = serve.server(Store(root / "runs", root / "state"), root / "projects", app=root / "app", google=google)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
     return srv
 
 

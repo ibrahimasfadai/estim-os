@@ -12,9 +12,9 @@ const FILES: FileCheck[] = [
   { name: 'äldre/Beskrivning.pdf', bytes: 1339, kind: 'duplicate', pages: 0, duplicate_of: 'Beskrivning.pdf' },
 ]
 const status = (events: RunEvent[], running = true, files: FileCheck[] | null = FILES): Omit<RunStatus, 'now'> => ({ run_id: '20261212-161317', running, files, events })
-const LAST = ['review-a', 'review-b', 'form', 'docs-1', 'antal']
-const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'krav', 'villkor'), ev('frame', 'start')]
-const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver', 'Gick igenom avtalsvillkoren']
+const LAST = ['review-a', 'review-b', 'antal', 'docs-1']
+const upToFrame = [ev('run', 'start'), ...steps('guard', 'intake', 'list-1', 'list-2'), ev('frame', 'start')]
+const RECORD = ['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade vad underlaget kräver i 2 delar']
 
 test('while the frame is asked, one line says so and the steps before it are a record in the past tense', () => {
   const v = view(status(upToFrame))
@@ -26,19 +26,18 @@ test('while the frame is asked, one line says so and the steps before it are a r
 })
 
 test('the steps that run side by side are said together, each in its own tense', () => {
-  const events = [...upToFrame, ev('frame', 'end'), ...LAST.map((s) => ev(s, 'start')), ev('form', 'end'), ev('docs-1', 'end')]
+  const events = [...upToFrame, ev('frame', 'end'), ...LAST.map((s) => ev(s, 'start')), ev('review-b', 'end'), ev('docs-1', 'end')]
   const v = view(status(events))
-  expect(v.title).toBe('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt')
+  expect(v.title).toBe('Granskar kalkylen och läser resten av underlaget, 4 delar samtidigt')
   expect(v.side).toEqual([
     { text: 'Letar efter saknade handlingar och motsägelser', state: 'active' },
-    { text: 'Går igenom checklistan och produkterna', state: 'active' },
-    { text: 'Läste anbudsformuläret', state: 'done' },
-    { text: 'Sammanfattade sidorna', state: 'done' },
+    { text: 'Gick igenom checklistan och produkterna', state: 'done' },
     { text: 'Räknar antalen kalkylen vilar på', state: 'active' },
+    { text: 'Sammanfattade sidorna', state: 'done' },
   ])
-  const done = view(status([...events, ev('review-a', 'end'), ev('review-b', 'end'), ev('antal', 'end'), ev('check', 'start')]))
+  const done = view(status([...events, ev('review-a', 'end'), ev('antal', 'end'), ev('check', 'start')]))
   expect(done.title).toBe('Kontrollerar varje källa mot underlaget')
-  expect(done.record.slice(-2)).toEqual(['Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 5 delar samtidigt'])
+  expect(done.record.slice(-2)).toEqual(['Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 4 delar samtidigt'])
 })
 
 test('the sections of the calculation are said as sections, and one alone by its key', () => {
@@ -102,11 +101,11 @@ test('a reading stopped by an answer cut at the answer limit says why in the est
 
 test('steps read side by side move up into the record together, once the last of them is done', () => {
   const started = [...upToFrame, ev('frame', 'end'), ...LAST.map((s) => ev(s, 'start'))]
-  const one = view(status([...started, ev('form', 'end')]))
+  const one = view(status([...started, ev('docs-1', 'end')]))
   expect(one.record).toEqual([...RECORD, 'Lade upp kalkylens poster'])
-  expect(one.title).toBe('Granskar kalkylen och läser resten av underlaget, 5 delar samtidigt')
+  expect(one.title).toBe('Granskar kalkylen och läser resten av underlaget, 4 delar samtidigt')
   const all = view(status([...started, ...LAST.map((s) => ev(s, 'end'))]))
-  expect(all.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 5 delar samtidigt'])
+  expect(all.record).toEqual([...RECORD, 'Lade upp kalkylens poster', 'Granskade kalkylen och läste resten av underlaget, 4 delar samtidigt'])
 })
 
 test('a retry that has begun is being read, even before its first event, and asks again what had no answer', () => {
@@ -126,30 +125,30 @@ test('a step the app does not know is read, not named', () => {
 // The tests above use events with no found and no section, as a run read before the pipeline wrote them.
 test('each step that is done says what its end found, and a section is named by its name', () => {
   const ended = (step: string, found: RunEvent['found'], more: Partial<RunEvent> = {}) => [ev(step, 'start', more), ev(step, 'end', { ...more, found })]
-  const sections = [ev('run', 'start'), ...steps('guard', 'intake'), ...ended('krav', { krav: 112 }), ...ended('villkor', { villkor: 9 }),
+  const sections = [ev('run', 'start'), ...steps('guard', 'intake'), ...ended('list-1', { krav: 112 }), ...ended('list-2', { krav: 9 }),
     ...ended('frame', { sections: 2, outline: 34 }), ev('posts-1', 'start', { section: 'Belysning' }), ev('posts-2', 'start', { section: 'Kraft' }),
     ev('posts-1', 'end', { section: 'Belysning', found: { posts: 14 } })]
   const v = view(status(sections))
-  expect(v.record).toEqual(['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade 112 krav i underlaget',
-    'Gick igenom avtalsvillkoren och lade till 9 krav', 'Lade upp 2 avsnitt med 34 poster'])
+  expect(v.record).toEqual(['Kontrollerade filerna', 'Gick igenom 3 filer och läste in 2 sidor', 'Listade 121 krav i 2 delar',
+    'Lade upp 2 avsnitt med 34 poster'])
   expect(v.title).toBe('Skriver posterna, 2 avsnitt samtidigt')
   expect(v.side).toEqual([{ text: 'Skrev 14 poster i avsnittet Belysning', state: 'done' }, { text: 'Skriver posterna i avsnittet Kraft', state: 'active' }])
   const posts = [...sections, ev('posts-2', 'end', { section: 'Kraft', found: { posts: 1 } })]
   expect(view(status(posts)).record.pop()).toBe('Skrev 15 poster i 2 avsnitt samtidigt')
 
   const last = [...posts, ...LAST.map((s) => ev(s, 'start')), ev('review-a', 'end', { found: { flags: 12 } }), ev('review-b', 'end', { found: { checklist: 18, products: 25 } }),
-    ev('form', 'end', { found: { form: 31 } }), ev('docs-1', 'end', { found: { docs: 8 } })]
+    ev('docs-1', 'end', { found: { docs: 8, form: 31 } })]
   expect(view(status(last)).side.map((s) => s.text)).toEqual(['Skrev 12 noteringar om saknade handlingar och motsägelser',
-    'Gick igenom 18 punkter i checklistan och 25 produkter', 'Läste 31 fält i anbudsformuläret', 'Sammanfattade sidorna i 8 handlingar', 'Räknar antalen kalkylen vilar på'])
-  // one step alone is said by itself: a tender with no form, the counts, a section the frame gave no name, a frame that told no outline
+    'Gick igenom 18 punkter i checklistan och 25 produkter', 'Räknar antalen kalkylen vilar på', 'Sammanfattade sidorna i 8 handlingar och läste 31 fält i anbudsformuläret'])
+  // one step alone is said by itself: pages with no form, the counts, a section the frame gave no name, a frame that told no outline
   const alone = (...events: RunEvent[]) => view(status([...upToFrame, ev('frame', 'end'), ...events])).record.pop()
-  expect(alone(...ended('form', { form: 0 }))).toBe('Hittade inget anbudsformulär')
+  expect(alone(...ended('docs-1', { docs: 3, form: 0 }))).toBe('Sammanfattade sidorna i 3 handlingar')
+  expect(alone(...ended('docs-1', { docs: 1, form: 1 }))).toBe('Sammanfattade sidorna i 1 handling och läste 1 fält i anbudsformuläret')
   expect(alone(...ended('antal', { tallies: 22 }))).toBe('Räknade antalen för 22 saker kalkylen vilar på')
   expect(alone(...ended('posts-63.B', { posts: 1 }))).toBe('Skrev 1 post i avsnitt 63.B')
-  // a section that came back empty says so, and terms or notes the reading did not find say what the step did
+  // a section that came back empty says so, and notes the reading did not find say what the step did
   expect(alone(...ended('posts-2', { posts: 0 }, { section: 'Kraft' }))).toBe('Skrev 0 poster i avsnittet Kraft')
   expect(alone(...ended('review-b', { checklist: 18, products: 0 }))).toBe('Gick igenom 18 punkter i checklistan och 0 produkter')
-  expect(view(status([...upToFrame.slice(0, -3), ...ended('villkor', { villkor: 0 })])).record.pop()).toBe('Gick igenom avtalsvillkoren')
   expect(alone(...ended('review-a', { flags: 0 }))).toBe('Letade efter saknade handlingar och motsägelser')
   expect(view(status([...upToFrame, ev('frame', 'end', { found: { sections: 3 } })])).record.pop()).toBe('Lade upp kalkylens poster')
   // a section whose end told no count, beside one that did, leaves the group without a sum
@@ -158,10 +157,10 @@ test('each step that is done says what its end found, and a section is named by 
 
 test('what happens now carries when it began, and a clock of it never goes back or counts down', () => {
   const at = (hms: string) => `2026-12-12T${hms}+00:00`
-  const reading = [ev('run', 'start', { at: at('16:00:00') }), ...steps('guard', 'intake', 'krav'), ev('villkor', 'start', { at: at('16:01:00') })]
+  const reading = [ev('run', 'start', { at: at('16:00:00') }), ...steps('guard', 'intake', 'list-1'), ev('frame', 'start', { at: at('16:01:00') })]
   expect(view(status(reading)).since).toBe(at('16:01:00'))
   // sections started in turns: the first one done, the clock still counts from it
-  const posts = [...reading, ev('villkor', 'end'), ev('frame', 'start'), ev('frame', 'end'), ev('posts-1', 'start', { at: at('16:09:00') }),
+  const posts = [...reading, ev('frame', 'end'), ev('posts-1', 'start', { at: at('16:09:00') }),
     ev('posts-2', 'start', { at: at('16:09:30') }), ev('posts-1', 'end', { at: at('16:10:00') })]
   expect(view(status(posts)).since).toBe(at('16:09:00'))
   // continued after a cancel: a section done before counts no more, the one asked again counts from its new start

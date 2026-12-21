@@ -2,12 +2,12 @@
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { runOf } from '../projects'
 import { discardReplaced, mine, useSync } from '../state/sync'
-import { useMe } from './me'
+import { accountId, useMe } from './me'
 
 const changes = (n: number) => `${n} ${n === 1 ? 'ändring' : 'ändringar'}`
 
 export function SaveStatus() {
-  const me = useMe((s) => s.me?.email)
+  const me = useMe((s) => accountId(s.me))
   const outbox = mine(useSync((s) => s.outbox), me)
   const failing = useSync((s) => s.failing)
   const saved = useSync((s) => s.saved)

@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!api/*.py
+!ai_gateway/serve.py
+!ai_gateway/model_prices.json
+!tools/managed_service.py
+!tools/managed_reader.py
+!deploy/managed/consumer.sh
+!pipeline/*.py
+!pipeline/tessdata/**
+!pipeline/docx_render/**
+!app/src/types/bundle.ts
+**/__pycache__/**

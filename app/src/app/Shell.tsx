@@ -6,12 +6,14 @@ import Sidebar from './Sidebar'
 import Header from './Header'
 import { useShellUi } from './ui'
 import { useEnds } from './ends'
+import { useReadings } from './readings'
 import { where } from './nav'
 import { SHOW } from '../lib/truth'
 
 export default function Shell() {
   const navigate = useNavigate()
   const loc = useLocation()
+  const reconnecting = useReadings((s) => s.reconnecting)
   useEnds()
 
   useEffect(() => installReset((p) => {
@@ -28,7 +30,8 @@ export default function Shell() {
   }, [])
 
   // ⌘K / Ctrl+K opens search inside a project.
-  const inProject = where(loc.pathname).kind === 'project'
+  const screen = where(loc.pathname).kind
+  const inProject = screen === 'project'
   useEffect(() => {
     if (!inProject || !SHOW.search) return
     const onKey = (e: KeyboardEvent) => {
@@ -46,7 +49,12 @@ export default function Shell() {
       <Sidebar />
       <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <Header />
-        <Outlet />
+        {reconnecting && (inProject || screen === 'list') ? (
+          <section role="status" data-testid="projects-reconnecting" className="card" style={{ margin: 24, padding: 24, maxWidth: 700 }}>
+            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500 }}>Det gick inte att hämta projekten</h2>
+            <p style={{ margin: '8px 0 0', color: 'var(--ink-2)' }}>Vi försöker igen automatiskt.</p>
+          </section>
+        ) : <Outlet />}
       </div>
     </div>
   )

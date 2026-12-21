@@ -28,10 +28,18 @@ OUT = Path("nightly")
 PARTS = {
     "pipeline/check.py": ["pipeline/check.py"],
     "pipeline/intake.py": ["pipeline/intake.py"],
-    "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/read.py", "pipeline/run.py"],
-    "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/scorecard.py", "eval/typecheck.py"],
+    "pipeline/, the rest": ["pipeline/__init__.py", "pipeline/calculations.py", "pipeline/closing.py",
+                            "pipeline/decisions.py", "pipeline/evidence.py", "pipeline/fast_extract.py",
+                            "pipeline/integrated.py", "pipeline/measurements.py", "pipeline/operations.py",
+                            "pipeline/preview.py", "pipeline/read.py", "pipeline/routing.py", "pipeline/run.py",
+                            "pipeline/workbook.py"],
+    "eval/": ["eval/agree.py", "eval/compare.py", "eval/label.py", "eval/quantities.py", "eval/replay.py",
+              "eval/scorecard.py", "eval/sources.py", "eval/typecheck.py", "eval/whole.py"],
     "api/serve.py": ["api/serve.py"],
-    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/reading.py", "api/store.py"],
+    "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/migration.py", "api/objects.py",
+                       "api/postgres.py", "api/private.py", "api/reading.py", "api/recovery.py",
+                       "api/review.py", "api/staging.py",
+                       "api/store.py", "api/uploads.py", "api/wake.py", "api/worker.py"],
     "ai_gateway/": ["ai_gateway/serve.py"],
 }
 TRUSTED = "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, besides the owner

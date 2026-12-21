@@ -1,7 +1,7 @@
 // bun test src/app/upload.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { filesFromInput, slugFor } from './upload'
+import { filesFromDrop, filesFromInput, slugFor } from './upload'
 
 /** The API's rule for a slug (api/reading.py SLUG). */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -39,4 +39,11 @@ test('one zip names the project by its own name and goes as it is; loose files m
   expect([zip.name, zip.files.map((f) => f.path)]).toEqual(['Kv Venus', ['Kv Venus.zip']])
   const loose = await filesFromInput([new File(['x'], 'AF.pdf'), new File(['x'], 'E-01.pdf')] as unknown as FileList)
   expect([loose.name, loose.files.map((f) => f.path)]).toEqual(['Nytt projekt', ['AF.pdf', 'E-01.pdf']])
+})
+
+test('a folder with an unreadable entry cannot become a partial tender', async () => {
+  const good = { isFile: true, fullPath: '/good.pdf', file: (ok: (file: File) => void) => ok(new File(['x'], 'good.pdf')) }
+  const bad = { isFile: true, fullPath: '/bad.pdf', file: (_: unknown, fail: () => void) => fail() }
+  const items = [good, bad].map(entry => ({ kind: 'file', webkitGetAsEntry: () => entry }))
+  await expect(filesFromDrop({ items } as unknown as DataTransfer)).rejects.toThrow()
 })

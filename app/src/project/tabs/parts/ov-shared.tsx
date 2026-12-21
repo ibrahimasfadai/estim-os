@@ -12,6 +12,7 @@ import { showPanel } from '../../../state/store'
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
  * assumedPosts). */
 export const ONLY_ASSUMED = ['mangd', 'antagen'] as const
+export const ONLY_REVIEW = ['granska', '1'] as const
 
 /** Navigate to another project tab, optionally with a selection, and to Moment with only the assumed posts. Keeps the
  * other query params. */
@@ -19,12 +20,12 @@ export function useGoTab() {
   const { id } = useProject()
   const nav = useNavigate()
   const loc = useLocation()
-  return (tab: string, sel?: string | null, onlyAssumed = false) => {
+  return (tab: string, sel?: string | null, filter?: typeof ONLY_ASSUMED | typeof ONLY_REVIEW) => {
     const p = new URLSearchParams(loc.search)
     if (sel !== undefined) { if (sel) p.set('sel', sel); else p.delete('sel') }
     if (sel) showPanel()
-    p.delete('doc'); p.delete('p'); p.delete(ONLY_ASSUMED[0])
-    if (onlyAssumed) p.set(...ONLY_ASSUMED)
+    p.delete('doc'); p.delete('p'); p.delete(ONLY_ASSUMED[0]); p.delete(ONLY_REVIEW[0])
+    if (filter) p.set(filter[0], filter[1])
     const qs = p.toString()
     nav(`/p/${id}/${tab}${qs ? '?' + qs : ''}`)
     try { window.scrollTo(0, 0) } catch { /* ignore */ }

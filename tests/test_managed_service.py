@@ -1,0 +1,600 @@
+"""Private service roles, authenticated loopback requests and disposable PostgreSQL."""
+import email.message
+import hashlib
+import io
+import json
+import os
+import select
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import LiteralString, cast
+
+import openpyxl
+import psycopg
+import pytest
+from client import Client
+from standin_identity import PROJECT, TOKEN
+from test_membership import firm, member, replica
+from test_rerun import pdf
+from test_workers import a4_pdf
+
+from ai_gateway import fake, serve
+from api import reading
+from pipeline import fast_extract
+
+pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = ROOT / "tools/managed_service.py"
+NAME = "Private tender"
+CHUNK = 4 << 20
+NOTE = "Villkor arbetet i hus ett"
+
+
+@pytest.fixture(scope="module")
+def roles(cluster):
+    with psycopg.connect(cluster, user="postgres") as db:
+        db.execute("CREATE ROLE estim_consumer LOGIN")
+        db.execute("CREATE ROLE estim_parts LOGIN")
+        db.execute("CREATE ROLE estim_gateway LOGIN")
+
+
+@pytest.fixture
+def services(owner, roles, cluster):
+    owner.execute(cast(LiteralString, (ROOT / "deploy/managed/services.sql").read_text()))
+    return {name: cluster + " user=estim_" + name for name in ("parts", "gateway", "consumer")}
+
+
+def describe(path, raw):
+    return {"path": path, "size": len(raw), "digests": [
+        hashlib.sha256(raw[i:i + CHUNK]).hexdigest() for i in range(0, len(raw), CHUNK)]}
+
+
+def intent(*files):
+    return {"name": NAME, "request": str(uuid.uuid4()),
+            "files": [describe(f"folder/{i}.pdf", raw) for i, raw in enumerate(files)]}
+
+
+def grant(db, company, person):
+    suffix = uuid.uuid4().hex[:20]
+    db.execute("INSERT INTO firm_buckets VALUES (%s,%s)", (company, suffix))
+    db.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, person))
+    db.execute("INSERT INTO reading_grants VALUES (%s,%s)", (company, person))
+
+
+def start(user, company, body):
+    status, _, reply = user("POST", f"/api/firms/{company}/uploads", body)
+    assert status == 201
+    return json.loads(reply)
+
+
+def base(upload):
+    return f"/api/projects/{upload['tender']}"
+
+
+def send(client, upload, raw, file=0, part=0):
+    headers = {"X-Estim-Version": upload["files"][file]["version"], "X-Estim-Part": str(part)}
+    return client.raw("PUT", base(upload) + "/upload", raw, headers)[0]
+
+
+def submit(user, upload):
+    versions = [f["version"] for f in upload["files"]]
+    status, _, reply = user("POST", base(upload) + "/upload/seal", {"versions": versions})
+    assert status == 202
+    job = json.loads(reply)
+    assert job["tender"] == upload["tender"] and job["state"] == "pending_verification"
+    return base(upload) + "/runs/" + job["run_id"]
+
+
+def status(user, url):
+    code, _, data = user("GET", url)
+    assert code == 200
+    return json.loads(data)
+
+
+def expire(owner):
+    owner.execute("UPDATE jobs SET lease_until = clock_timestamp() - interval '1 second'")
+
+
+class Bucket:
+    def __init__(self):
+        self.objects = {}
+
+    def request(self, req, **kwargs):
+        url = urllib.parse.urlsplit(req.full_url)
+        assert url.scheme == "https" and url.netloc == "storage.googleapis.com"
+        if req.get_header("Authorization") != "Bearer " + TOKEN:
+            raise urllib.error.HTTPError(req.full_url, 401, "expired", email.message.Message(), None)
+        query = urllib.parse.parse_qs(url.query)
+        bucket, _, path = url.path.split("/storage/v1/b/")[1].partition("/o")
+        if req.get_method() == "POST":
+            assert url.path.startswith("/upload/") and query["uploadType"] == ["media"]
+            assert query["ifGenerationMatch"] == ["0"]
+            key = bucket, query["name"][0]
+            if key in self.objects:
+                raise urllib.error.HTTPError(req.full_url, 412, "exists", email.message.Message(), None)
+            self.objects[key] = (100 + len(self.objects), req.data)
+        else:
+            assert req.get_method() == "GET"
+            key = bucket, urllib.parse.unquote(path[1:])
+        if key not in self.objects:
+            raise urllib.error.HTTPError(req.full_url, 404, "absent", email.message.Message(), None)
+        gen, raw = self.objects[key]
+        if query.get("ifGenerationMatch", [str(gen)])[0] not in ("0", str(gen)):
+            raise urllib.error.HTTPError(req.full_url, 412, "changed", email.message.Message(), None)
+        meta = {"bucket": bucket, "name": key[1], "generation": str(gen), "size": str(len(raw))}
+        if query.get("alt") == ["media"]:
+            assert query["ifGenerationMatch"] == [str(gen)]
+            return io.BytesIO(raw)
+        return io.BytesIO(json.dumps(meta).encode())
+
+
+@pytest.fixture
+def bucket(monkeypatch):
+    objects = Bucket()
+    open_local = urllib.request.urlopen
+
+    def intercept(req, *args, **kwargs):
+        if getattr(req, "host", None) == "storage.googleapis.com":
+            return objects.request(req, **kwargs)
+        return open_local(req, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", intercept)
+    monkeypatch.setattr(reading, "start", lambda *args: pytest.fail("managed transfer launched a reader"))
+    return objects
+
+
+def ref(i: int) -> dict:
+    return {"d": f"D{i}", "p": 1, "line": 1, "endLine": 1, "q": f"Installera {i} uttag"}
+
+
+def outline(i: int) -> dict:
+    return {"nr": f"{i}.1", "sec": str(i), "name": f"Uttag hus {i}", "krav": [f"K{i}"]}
+
+
+def reply(step, request) -> dict:
+    if step == "list-1":
+        text = request["contents"][0]["parts"][1]["text"]
+        docs = [i for i in (1, 2) if f"--- D{i} sida 1" in text]
+        return {"docs": [{"id": f"D{i}", "name": f"Hus {i}", "short": f"H{i}", "group": "EL",
+                          "type": "Beskrivning", "relevant": True, "pages": [{"p": 1, "summary": f"Hus {i}"}]}
+                         for i in docs],
+                "krav": [{"cat": "arbete", "text": f"Montera i hus {i}", "refs": [ref(i)]} for i in docs],
+                "sidor": [{"d": f"D{i}", "p": 1, "summary": "Uttag", "bild": False, "form": i == 2} for i in docs],
+                "tallies": []}
+    if step == "form-1":
+        return {"form": [{"section": "Pris", "label": "Uttag", "kind": "price", "unit": "kr", "refs": [ref(2)],
+                          "answer": None, "cell": f"B{i}"} for i in (3, 4)]}
+    if step == "frame":
+        return {"meta": {"name": "Husen", "client": "", "kind": "", "deadline": "", "contract": "", "role": "",
+                         "kpi": {"label": "hus", "count": 2}},
+                "overview": {"scopeIn": [], "scopeOut": [], "lead": ""}, "crew": {"mont": 2, "hoursPerWeek": 40},
+                "sections": [{"k": str(i), "name": f"Hus {i}"} for i in (1, 2)],
+                "tables": [], "fill": [], "outline": [outline(1), outline(2)], "aside": [],
+                "pages": {"all": [], "sections": [{"k": str(i), "pages": [{"d": f"D{i}", "p": [1]}]}
+                                                  for i in (1, 2)]}}
+    if step == "review":
+        return {"flags": [], "checklist": [{"id": "C1", "label": "Uttag", "state": "med",
+                                            "posts": ["1.1", "2.1"], "refs": [ref(1), ref(2)]}]}
+    i = int(step[-1])
+    return {"posts": [{**outline(i), "q": i, "unit": "st", "t": 2, "lvl": "B", "refs": [ref(i)]}],
+            "products": [{"id": "P1", "code": "", "name": "Uttag", "q": i, "unit": "st", "materialIds": [],
+                          "lvl": "B", "refs": [ref(i)], "posts": [f"{i}.1"]}],
+            "tallies": [{"what": "Uttag", "n": i, "how": "Angivet", "src": ref(i), "refs": [ref(i)],
+                         "guide": None, "posts": [f"{i}.1"]}]}
+
+
+def model_step(body):
+    fields = body["generationConfig"]["responseSchema"]["properties"]
+    if "sidor" in fields:
+        return "list-1"
+    if "form" in fields:
+        return "form-1"
+    if "outline" in fields:
+        return "frame"
+    if "posts" in fields:
+        ram = json.loads(body["contents"][0]["parts"][-2]["text"].partition("\n")[2])
+        return "posts-" + ram["krav"][0]["id"][-1]
+    assert "checklist" in fields, fields.keys()
+    return "review"
+
+
+def answer(body):
+    step = model_step(body)
+    result = reply(step, body)
+    if step == "list-1":
+        text = body["contents"][0]["parts"][1]["text"]
+        if "--- D1 sida 2" in text:
+            doc = next(d for d in result["docs"] if d["id"] == "D1")
+            doc["pages"].append(dict(p=2, summary="Villkor"))
+            result["sidor"].append(dict(d="D1", p=2, summary="Villkor", bild=False, form=False))
+        if "--- D1 sida 1" in text:
+            result["tallies"].append(dict(what="Uttag hus 1", n=1, how="Angivet", src=ref(1), refs=[], posts=[],
+                                          guide=None))
+        result = fast_extract.compact("extract_fast", result, quality=True)
+    return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(result)}]}, "finishReason": "STOP"}],
+                 "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 2, "totalTokenCount": 13}}
+
+
+def sized_pdf(data, size):
+    # Pad the gap before the cross-reference table with inert PDF comments.
+    head, tail = data.split(b"xref\n", 1)
+    table, previous = tail.split(b"startxref\n")
+    padding = size - len(data) - len(str(size)) + len(previous.splitlines()[0])
+    head += (b"%" + b"x" * 98 + b"\n") * (padding // 100) + b" " * (padding % 100)
+    result = head + b"xref\n" + table + b"startxref\n" + str(len(head)).encode() + b"\n%%EOF\n"
+    assert len(result) == size
+    return result
+
+
+@pytest.fixture
+def submitted(owner, site, google, bucket, request):
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "reader")
+    grant(owner, company, pid)
+    docs = [pdf([f"Installera {i} uttag", "Angebud", "Pris kr"]) for i in (1, 2)]
+    if sizes := getattr(request, "param", None):
+        docs = [sized_pdf(doc, size) for doc, size in zip(docs, sizes, strict=True)]
+    upload = start(user, company, intent(*docs))
+    for i, data in enumerate(docs):
+        for part, offset in enumerate(range(0, len(data), CHUNK)):
+            assert send(user, upload, data[offset:offset + CHUNK], i, part) == 204
+    return company, pid, user, submit(user, upload), docs
+
+
+def snapshot(user, url, pages=2):
+    s = status(user, url + "?preview=latest")
+    preview = s["preview"]
+    assert s["processed"] == preview["processed"] == s["total"] == preview["total"] == pages
+    assert s["requirements"] == len(preview["rows"]) == 2
+    assert s["tallies"] == len(preview["tallies"]) == 1
+    assert s["verified_files"] == s["total_files"] == len(s["files"]) == 2
+    assert s["verified_bytes"] == s["total_bytes"] == sum(f["bytes"] for f in s["files"])
+    assert "hours" not in s and "bundle" not in s and "report" not in s
+    assert "preview" not in status(user, url)
+    assert status(user, url + "?preview=" + preview["version"])["preview"] == preview["version"]
+    page = url + "/preview/page?attempt=" + preview["attempt"] + "&d=D1&p=1"
+    code, headers, image = user("GET", page)
+    assert code == 200 and image[8:12] == b"WEBP"
+    assert headers["Cache-Control"] == "no-store"
+    assert user("GET", page[:-1] + "2")[0] == 403
+    return s, page
+
+
+class Cloud(fake.Cloud):
+    def __init__(self, bucket):
+        super().__init__(answer)
+        self.bucket = bucket
+        self.reads = []
+        self.identities = []
+        self.staged = {}
+        self.uploaded = []
+        self.seen = []
+        self.generation = 1
+
+    def storage(self, method, path, query, body):
+        with self.lock:
+            if method == "POST":
+                assert query["ifGenerationMatch"] == ["0"]
+                if path.endswith("/compose"):
+                    key = path.split("/")[-2]
+                    pieces = json.loads(body)["sourceObjects"]
+                    assert 2 <= len(pieces) <= 32
+                    for part in pieces:
+                        generation = str(self.staged[part["name"]][0])
+                        assert part["generation"] == part["objectPreconditions"]["ifGenerationMatch"] == generation
+                    body = b"".join(self.staged[p["name"]][1] for p in pieces)
+                else:
+                    key = query["name"][0]
+                    assert 0 < len(body) <= CHUNK
+                    self.uploaded.append(len(body))
+                assert key.startswith("managed-") and key not in self.staged
+                self.generation += 1
+                self.staged[key] = self.generation, body
+            else:
+                key = path.split("/")[-1]
+                if key not in self.staged:
+                    return 404, b""
+                generation, body = self.staged[key]
+                if query["ifGenerationMatch"] != [str(generation)]:
+                    return 412, b""
+                if method == "DELETE":
+                    assert query["generation"] == [str(generation)]
+                    del self.staged[key]
+                    return 204, b""
+                if query.get("alt") == ["media"]:
+                    assert query["generation"] == [str(generation)]
+                    return 200, body
+                return 200, {"generation": str(generation)}
+            return 200, {"bucket": f"{PROJECT}-staging", "name": key, "size": str(len(body)),
+                         "generation": str(self.generation)}
+
+    def read_files(self, req):
+        files = []
+        assert len(json.dumps(req, separators=(",", ":")).encode()) <= serve.ASKED
+        for part in req["contents"][0]["parts"]:
+            assert not {"inlineData", "inline_data", "attachment"} & part.keys()
+            if "fileData" in part:
+                uri = part["fileData"]["fileUri"]
+                assert uri.startswith(f"gs://{PROJECT}-staging/managed-")
+                generation, data = self.staged[uri.rsplit("/", 1)[1]]
+                files.append((generation, len(data), hashlib.sha256(data).hexdigest()))
+        self.seen.append(files)
+        return ""
+
+    def handle(self, method, url, body):
+        location = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(location.query)
+        if location.path.endswith("/identity"):
+            self.identities.extend(query["audience"])
+            return 200, b"loopback-id"
+        if f"/storage/v1/b/{PROJECT}-staging/" in location.path:
+            return self.storage(method, location.path, query, body)
+        if "/storage/v1/b/" in location.path:
+            assert method == "GET" and query["alt"] == ["media"]
+            name, key = location.path.split("/storage/v1/b/")[1].split("/o/")
+            part = self.bucket.objects.get((name, urllib.parse.unquote(key)))
+            if part is None:
+                return 404, b""
+            expected, raw = part
+            self.reads.append((name, key, expected))
+            if query["ifGenerationMatch"] != [str(expected)]:
+                return 412, b""
+            return 200, raw
+        return super().handle(method, url, body)
+
+
+@contextmanager
+def process(role, env, *args):
+    with subprocess.Popen([sys.executable, "-I", ENTRY, role, *args], env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            child.wait(timeout=10)
+
+
+def ready(child):
+    assert child.stdout and select.select([child.stdout], [], [], 10)[0]
+    line = child.stdout.readline()
+    assert line.startswith("ready "), child.communicate()
+    return f"http://127.0.0.1:{int(line.split()[1])}"
+
+
+@pytest.fixture
+def environment(services, owner, bucket, tmp_path):
+    cloud = Cloud(bucket)
+    server = fake.server(cloud, 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        local = f"http://127.0.0.1:{server.server_port}"
+        env = dict(PATH=os.defpath, TMPDIR=str(tmp_path), ESTIM_SERVICES="loopback", PORT="0",
+                   GOOGLE_CLOUD_PROJECT=PROJECT, LOCAL_CLOUD=local)
+        gate = dict(env, ESTIM_PROVIDER="standin", AI_GATEWAY_TOKEN="models", PAGE_KEY="unused",
+                    K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET=f"{PROJECT}-staging",
+                    VERTEX_LOCATION="eu", DAY_LIMIT_USD="12", MONTH_LIMIT_USD="12", DAY_STEP_USD="0",
+                    GITHUB_TOKEN="unused", GITHUB_REPO="fixture/fixture", MANAGED_LIMIT_USD="12",
+                    DATABASE_URL=services["gateway"])
+        broker = dict(env, PARTS_TOKEN="storage", LOCAL_STORAGE=local, DATABASE_URL=services["parts"])
+        with process("gateway", gate) as g, process("parts", broker) as b:
+            worker = dict(env, PARTS_TOKEN="storage", PARTS_URL=ready(b), AI_GATEWAY_TOKEN="models",
+                          AI_GATEWAY_URL=ready(g), MANAGED_LIMIT_USD="12", DATABASE_URL=services["consumer"])
+            yield cloud, worker
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def once(env):
+    with process("consumer", env, "--once") as child:
+        out, err = child.communicate(timeout=25)
+        assert not child.returncode and not out and not err, (out, err)
+
+
+def authorize(owner, company):
+    owner.execute("INSERT INTO worker_firms VALUES ('estim_consumer',%s)", (company,))
+
+
+@pytest.mark.parametrize("submitted", [(34 << 20, 1450000)], indirect=True)
+def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path):
+    company, _, user, url, docs = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    checked = []
+
+    def observe(body):
+        if model_step(body) == "frame":
+            current, _ = snapshot(user, url)
+            checked.append(current["state"])
+        return answer(body)
+
+    cloud.model = observe
+    once(env)
+    assert status(user, url)["state"] == "queued"
+    once(env)
+    current, first = snapshot(user, url)
+    assert current["state"] == "completed", (current, len(cloud.asked))
+    assert checked == ["reading"] and current["steps"] == len(cloud.asked) == 8
+    assert len(current["draft"]) == 2 and not cloud.objects
+    assert {env["AI_GATEWAY_URL"], env["PARTS_URL"]} == set(cloud.identities)
+    expected = [(len(doc), hashlib.sha256(doc).hexdigest()) for doc in docs]
+    assert [(size, sha) for _, size, sha in cloud.seen[0]] == expected
+    before = len(cloud.seen)
+    assert not cloud.staged and max(cloud.uploaded) == CHUNK
+    ledger, = owner.execute("SELECT ledger FROM reading_results").fetchone()
+    assert {e["experiment"] for e in ledger if e["event"] == "experiment"} == {serve.MANAGED}
+    second = firm(owner)
+    pid, other = member(owner, google, site[0], second, "second")
+    grant(owner, second, pid)
+    authorize(owner, second)
+    upload = start(other, second, intent(*docs))
+    for i, data in enumerate(docs):
+        for part, offset in enumerate(range(0, len(data), CHUNK)):
+            assert send(other, upload, data[offset:offset + CHUNK], i, part) == 204
+    second_url = submit(other, upload)
+    owner.execute("DELETE FROM tender_creators WHERE person=%s", (pid,))
+    assert other("POST", f"/api/firms/{second}/uploads", intent(b"new"))[0] == 403
+    cloud.model = answer
+    with process("consumer", env):
+        wait_for(lambda: status(other, second_url)["state"] == "completed")
+    final, page = snapshot(other, second_url)
+    assert final["steps"] == 8 and len(cloud.asked) == 16
+    assert other("GET", first)[0] == user("GET", page)[0] == 403
+    chunks = sum((len(doc) + CHUNK - 1) // CHUNK for doc in docs)
+    assert len({name for name, _, _ in cloud.reads}) == 2 and len(set(cloud.reads)) == 2 * chunks
+    same = zip(cloud.seen[0], cloud.seen[before], strict=True)
+    assert not cloud.staged and all(a[0] != b[0] and a[1:] == b[1:] for a, b in same)
+    assert owner.execute("SELECT count(DISTINCT request_key),count(DISTINCT receipt) FROM provider_steps"
+                         " WHERE usd>0 AND answer IS NOT NULL").fetchone() == (16, 16)
+    assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (2,)
+
+    # Neither the uploader's files nor the worker's scratch directory travel to this API process.
+    empty = tmp_path / "cold"
+    empty.mkdir()
+    with replica(cluster, empty) as port:
+        for account, own, foreign in ((user, url, page), (other, second_url, first)):
+            fresh = Client(port, account.cookie, headers=account.headers)
+            assert [p["id"] for p in status(fresh, "/api/projects")] == [own.split("/")[3]]
+            assert snapshot(fresh, own)[0]["state"] == "completed"
+            assert status(fresh, own + "/review")["sources"]
+            assert fresh("GET", foreign)[0] == 403
+    assert not list(empty.iterdir())
+
+
+def wait_for(predicate):
+    deadline = time.monotonic() + 15
+    while not predicate():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def test_replace_worker_after_dispatch(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    once(env)
+    entered, finish = threading.Event(), threading.Event()
+
+    def hold(body):
+        if model_step(body) == "frame":
+            entered.set()
+            assert finish.wait(15)
+        return answer(body)
+
+    cloud.model = hold
+    try:
+        with process("consumer", env) as consumer:
+            assert entered.wait(12)
+            _, old = snapshot(user, url)
+            consumer.terminate()
+            assert consumer.wait(timeout=5) == 0
+    finally:
+        finish.set()
+    wait_for(lambda: owner.execute("SELECT count(*) FROM provider_steps WHERE receipt IS NULL").fetchone() == (0,))
+    assert not list(Path(env["TMPDIR"]).glob("estim-*"))
+    expire(owner)
+    once(env)
+    result, current = snapshot(user, url)
+    assert result["state"] == "completed" and result["steps"] == len(cloud.asked) == 8
+    assert old != current and user("GET", old)[0] == 403
+    assert owner.execute("SELECT count(*) FROM job_attempts").fetchone() == (3,)
+    assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
+
+
+def supply(body):
+    """Material obligations, a final-only citation on page 2, and "ST" on the first work item but "st" on its
+    linked purchase and on the second item."""
+    step = model_step(body)
+    code, result = answer(body)
+    part = result["candidates"][0]["content"]["parts"][0]
+    value = json.loads(part["text"].replace("Installera", "Leverera och montera"))
+    if step == "frame":
+        value["pages"]["sections"][0]["pages"][0]["p"] = [1, 2]
+    if step == "list-1":
+        value["tallies"] = []
+        for row in value["krav"]:
+            row.update(cat="material", text=row["refs"][0]["q"])
+    if step.startswith("posts-"):
+        value["products"][0]["materialIds"] = ["K" + step[-1]]
+    if step == "posts-1":
+        value["posts"][0]["unit"] = "ST"
+        value["posts"][0]["refs"].append(dict(d="D1", p=2, line=1, endLine=1, q=NOTE))
+    part["text"] = json.dumps(value)
+    return code, result
+
+
+@pytest.fixture
+def review(owner, site, google, environment):
+    cloud, env = environment
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "owner")
+    grant(owner, company, pid)
+    authorize(owner, company)
+    docs = [a4_pdf([["Leverera och montera 1 uttag", "Angebud", "Pris kr"], [NOTE]]),
+            a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])]
+    upload = start(user, company, intent(*docs))
+    for i, data in enumerate(docs):
+        assert send(user, upload, data, i) == 204
+    url = submit(user, upload)
+    once(env)
+    assert user("GET", url + "/review")[0] == 404
+    cloud.model = supply
+    once(env)
+    assert status(user, url)["state"] == "completed"
+    return user, url + "/review"
+
+
+def action(user, url, kind, review, **fields):
+    return user("POST", url + "/" + kind, {"revision": review["revision"], **fields})
+
+
+def workbook(reply, quantity):
+    code, headers, body = reply
+    assert code == 200 and headers["Cache-Control"] == "no-store"
+    assert "attachment" in headers["Content-Disposition"]
+    book = openpyxl.load_workbook(io.BytesIO(body), data_only=True)
+    rows = list(book["Kalkyl"].values)
+    assert book["Kalkyl"].freeze_panes == "C2"
+    assert book["Källor"]["D2"].alignment.wrap_text
+    assert book["Kalkyl"]["F2"].data_type == "n"
+    assert rows[1][2:6] == (quantity, "ST", 2, quantity * 2)
+    assert rows[-1][5] == quantity * 2 + 4
+    assert list(book["Inköp"].values)[1][2:4] == (quantity, "st")
+    approval = list(book["Historik"].values)[-1]
+    assert approval[2] == "Godkänd" and rows[-1][6] == f"Version {approval[6]}"
+
+
+def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_path):
+    user, url = review
+    initial = status(user, url)
+    assert not initial["blocked"] and initial["hours"] == 6 and not initial["approved"]
+    assert action(user, url, "export", initial)[0] == 409
+    current = initial
+    empty = tmp_path / "cold"
+    empty.mkdir()
+    with replica(cluster, empty) as port:
+        other = Client(port, user.cookie, headers=user.headers)
+        for q in (4, 8, 3):
+            code, _, data = action(other, url, "correct", current, nr="1.1", quantity=q)
+            updated = json.loads(data)
+            assert code == 200 and updated["hours"] == 2 * q + 4
+            assert updated["products"][0]["q"] == q
+            assert not updated["approved"] and updated == status(user, url)
+            assert action(user, url, "approve", current)[0] == 409
+            assert action(user, url, "export", current)[0] == 409
+            assert action(user, url, "export", updated)[0] == 409
+            assert action(user, url, "approve", updated)[0] == 200
+            current = status(other, url)
+            assert current["approved"] and current["revision"] == updated["revision"]
+            workbook(action(other, url, "export", current), q)
+    assert status(user, url) == current
+    assert [(e["before"], e["quantity"]) for e in current["history"] if e["nr"]] == [(1, 4), (4, 8), (8, 3)]

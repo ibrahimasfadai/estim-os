@@ -10,12 +10,9 @@ import { Thumbs } from './Thumbs'
 /** mark: a ring around a label that code counted for the selected line. */
 export interface ViewBox { rect: Rect; tag?: string; focus: boolean; label: string; onClick?: () => void; mark?: boolean }
 
-interface Props {
-  id: ProjectId
-  b: ProjectBundle
-  doc: Doc
+interface PageProps {
+  doc: Pick<Doc, 'id' | 'name'>
   p: number
-  pages: number
   ar: number
   boxes: ViewBox[]
   focusKey: string
@@ -26,6 +23,13 @@ interface Props {
   note?: string | null
   defaultZoom: number
   baseMax?: number
+}
+
+interface Props extends PageProps {
+  id: ProjectId
+  b: ProjectBundle
+  doc: Doc
+  pages: number
   onPage: (p: number) => void
   thumbs?: boolean
   arOf?: (p: number) => number
@@ -35,7 +39,14 @@ const ZMIN = 0.6, ZMAX = 4
 const ZFIT = 3 // the most a highlight is zoomed in to fill the viewer
 const AIR = 12 // px between the highlight and the edge of the viewer
 
-export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, header, quote, note, defaultZoom, baseMax = 760, onPage, thumbs = true, arOf }: Props) {
+export function PageView({ id, b, doc, p, pages, onPage, thumbs = true, arOf, ...props }: Props) {
+  const strip = thumbs && pages > 1 && <Thumbs id={id} b={b} doc={doc} pages={pages} p={p} onPage={onPage} arOf={arOf} />
+  return <PageImage {...props} doc={doc} p={p} src={asset.page(id, doc.id, p)} summary={doc.pages[p - 1]?.summary} strip={strip} />
+}
+
+/** A cited page can be shown before a bundle exists. Only the finished project can browse the other pages. */
+export function PageImage({ src, summary, strip, onError, doc, p, ar, boxes, focusKey, pulse, header, quote, note, defaultZoom, baseMax = 760 }:
+  PageProps & { src: string; summary?: string; strip?: ReactNode; onError?: () => void }) {
   const scroll = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(defaultZoom)
   const [cw, setCw] = useState(0)
@@ -103,7 +114,6 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
 
   const base = Math.min(Math.max(cw, 200), baseMax)
   const width = Math.round(base * zoom)
-  const summary = doc.pages[p - 1]?.summary
   const zl = `${Math.round(zoom * 100)} %`
 
   return (
@@ -118,10 +128,10 @@ export function PageView({ id, b, doc, p, pages, ar, boxes, focusKey, pulse, hea
       </div>
       {quote && <div data-testid="source-quote" title={quote} style={quoteS}>”{quote}”</div>}
       {quote && note && <div data-testid="source-note" style={noteS}>{note}</div>}
-      {thumbs && pages > 1 && <div className="pv-thumbs"><Thumbs id={id} b={b} doc={doc} pages={pages} p={p} onPage={onPage} arOf={arOf} /></div>}
+      {strip && <div className="pv-thumbs">{strip}</div>}
       <div ref={scroll} data-testid="source-page" className={pulse ? 'kp-pulse' : undefined} style={scrollStyle}>
         <div style={{ position: 'relative', margin: '0 auto', background: '#fff', borderRadius: 4, boxShadow: 'var(--sh-page)', width, aspectRatio: `${1 / (ar || 1.414)}` }} aria-label={`${doc.name}, sida ${p}`}>
-          <SafeImg key={`${doc.id}-${p}`} src={asset.page(id, doc.id, p)} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />
+          <SafeImg key={src} src={src} onError={onError} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />
           {boxes.map((bx, i) => <Box key={i} bx={bx} pulseKey={pulseKey} hoverPulse={!!pulse} />)}
         </div>
       </div>

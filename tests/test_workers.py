@@ -330,8 +330,9 @@ def test_a_run_cut_while_its_pictures_are_drawn_continues_with_every_picture_and
 def test_intake_ends_before_the_last_picture_and_a_run_that_stops_ends_with_every_picture_and_no_worker(world, workers,
                                                                                                          monkeypatch):
     """With worker processes, the step intake ends with the text read and only the two pictures the duplicate check
-    compares drawn. The AI gateway then refuses the first model step: the run stops, and it ends once its workers have
-    drawn every picture they were handed, and none of them is left."""
+    compares drawn. The AI gateway then refuses the list's requests, which are asked side by side; one not yet sent
+    when the first refusal arrives is never sent, so how many go out depends on timing. The run stops before any other
+    step, and it ends once its workers have drawn every picture they were handed, and none of them is left."""
     runs = with_drawings(world)
     world["fail"] = lambda n: test_rerun.http_error(429, test_rerun.REFUSED, **{"X-AI-Gateway": "refused"})
     told, at_intake_end, started = pipeline.event, [], []
@@ -348,7 +349,7 @@ def test_intake_ends_before_the_last_picture_and_a_run_that_stops_ends_with_ever
     [stopped] = runs.iterdir()
     assert at_intake_end == [f"{folder}/D{d}-{p}.webp" for d, p in [(2, 2), (2, 3), (2, 4), (2, 6), (3, 1)]
                              for folder in ("pages", "thumbs")]
-    assert lacking(stopped) == [] and [step for step, _, _ in world["sent"]] == ["krav"]
+    assert lacking(stopped) == [] and {step for step, _, _ in world["sent"]} == {"list"}
     assert len(started) >= workers and not [pid for pid in started if alive(pid)]
 
 

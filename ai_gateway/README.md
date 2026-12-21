@@ -1,5 +1,9 @@
 # AI gateway
 
+The managed gateway rejects file and model requests until a worker can prove access to a current attempt.
+A caller token, a run name and a SHA-256 digest grant no access to managed files.
+The reader protocol below applies only to the pilot bucket `<project>-ai-gateway-files`.
+
 Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on Cloud
 Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is reached or
 the owner has paused it. It counts in US dollars, as Google prices the models (`model_prices.json`), so the count is the
@@ -347,15 +351,16 @@ that says so; a start by hand still deploys production.
 ```
 .venv/bin/python -I ai_gateway/fake.py 8812 &
 FIRESTORE_HOST=http://127.0.0.1:8812 STORAGE_HOST=http://127.0.0.1:8812 VERTEX_HOST=http://127.0.0.1:8812 \
-GITHUB_API=http://127.0.0.1:8812 TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token FILES_BUCKET=local \
-AI_GATEWAY_TOKEN=caller PAGE_KEY=page-key-for-a-local-run \
+GITHUB_API=http://127.0.0.1:8812 TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token \
+FILES_BUCKET=local-ai-gateway-files AI_GATEWAY_TOKEN=caller PAGE_KEY=page-key-for-a-local-run \
 DAY_LIMIT_USD=<dollars> MONTH_LIMIT_USD=<dollars> DAY_STEP_USD=<dollars> GOOGLE_CLOUD_PROJECT=local GITHUB_REPO=o/r \
 GITHUB_TOKEN=x PORT=8811 .venv/bin/python -I ai_gateway/serve.py
 ```
 
 Then `AI_GATEWAY_URL=http://127.0.0.1:8811 AI_GATEWAY_TOKEN=caller .venv/bin/python -I pipeline/run.py <tender> <slug>`,
 and open http://localhost:8811. The fake model answers `{}` to every step, and the fake bucket keeps the files in
-memory.
+memory. The bucket is named `<project>-ai-gateway-files`, which makes this the pilot gateway that `pipeline/run.py`
+reads through. Under any other name the gateway is managed and refuses `/files/` and `/generate/` with 403.
 
 ## Go-live
 

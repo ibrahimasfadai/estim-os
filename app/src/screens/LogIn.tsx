@@ -1,16 +1,15 @@
 // The log-in screen: the email and password of a person the owner added in Google's console, then back to the page the
 // person came from. Without a password, or with one forgotten, the person asks here for Google's email, whose link opens
 // Google's page that sets one.
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
 import { API } from '../projects'
-import { backTo } from '../app/me'
+import { backTo, sessionChanged, type Me } from '../app/me'
 
 const MIN = 8 // api/identity.py MIN_PASSWORD, which the server finds Google requires; tests/test_login.py fails when they differ
 
-/** POST a JSON body to the backend; the status, 0 when nothing answered. */
-export const send = (path: string, body: object) =>
-  fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status, () => 0)
+const send = (path: string, body: object) =>
+  fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
 
 export function Frame({ title, lead, children, onSubmit }: { title: string; lead?: string; children: ReactNode; onSubmit: (e: FormEvent) => void }) {
   return (
@@ -54,26 +53,56 @@ const ASKED: Record<number, string> = {
 const quiet = { margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }
 const link = { ...quiet, padding: 0, border: 0, background: 'none', textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' } as const
 
-export default function LogIn() {
+export default function LogIn({ resume }: { resume?: (me: Me) => Promise<void> }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [invitation, setInvitation] = useState('')
+  const [fromLink, setFromLink] = useState('')
   const [forgot, setForgot] = useState(false)
   const [error, setError] = useState('')
   const [sent, setSent] = useState('')
   const [busy, setBusy] = useState(false)
+  // Keep the link's code out of browser history and password manager fields.
+  useEffect(() => {
+    const takeLink = () => {
+      const code = new URLSearchParams(location.hash.slice(1)).get('invitation')
+      if (code === null) return
+      history.replaceState(history.state, '', location.pathname + location.search)
+      setFromLink(code)
+      setInvitation('')
+      setError('')
+    }
+    takeLink()
+    addEventListener('hashchange', takeLink)
+    return () => removeEventListener('hashchange', takeLink)
+  }, [])
   const show = (form: boolean) => { setForgot(form); setError(''); setSent('') }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const status = await send('/api/login', { email, password })
-    if (status === 200) return location.assign(backTo(location.search))
+    const response = await send('/api/login', { email, password, invitation: fromLink || invitation.trim() || undefined })
+    if (response?.ok) {
+      const me = await response.json() as Me
+      if (me.session) sessionChanged()
+      if (resume) {
+        try { await resume(me) } catch {
+          setBusy(false)
+          setError('Det gick inte att kontrollera din behörighet. Logga in igen.')
+        }
+        return
+      }
+      return location.replace(backTo(location.search))
+    }
     setBusy(false)
-    setError(SAID[status] ?? UNREACHED)
+    const status = response?.status ?? 0
+    setError(status === 403 && (await response?.json())?.code === 'membership'
+      ? 'Kontrollera att e-postadressen är verifierad och att inbjudan fortfarande gäller.'
+      : SAID[status] ?? UNREACHED)
   }
   const ask = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const status = await send('/api/reset', { email })
+    const status = (await send('/api/reset', { email }))?.status ?? 0
     setBusy(false)
     setError(status === 202 ? '' : ASKED[status] ?? UNREACHED)
     setSent(status === 202 ? email.trim() : '')
@@ -89,10 +118,17 @@ export default function LogIn() {
     </Frame>
   )
   return (
-    <Frame title="Logga in" onSubmit={submit}>
+    <Frame title="Logga in" onSubmit={submit} lead={resume ? 'Logga in med samma konto för att fortsätta med osparade ändringar. De försvinner om du stänger fliken eller byter konto.' : undefined}>
       {mail}
       <Field id="password" label="Lösenord" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       <Problem text={error} />
+      {fromLink ? <>
+        <p style={quiet}>Du har öppnat en inbjudan. Logga in med den e-postadress som du blev inbjuden med.</p>
+        <button type="button" style={link} onClick={() => { setFromLink(''); setError('') }}>Fortsätt utan inbjudan</button>
+      </> : <details open={!!invitation}>
+        <summary style={{ ...quiet, cursor: 'pointer' }}>Jag har en inbjudan</summary>
+        <Field id="invitation" label="Inbjudningskod" type="password" autoComplete="off" required={false} value={invitation} onChange={(e) => setInvitation(e.target.value)} />
+      </details>}
       <button className="btnp" type="submit" disabled={busy} style={{ marginTop: 4 }}>{busy ? 'Loggar in …' : 'Logga in'}</button>
       <button type="button" data-testid="forgot" onClick={() => show(true)} style={link}>Första gången, eller glömt lösenordet?</button>
     </Frame>

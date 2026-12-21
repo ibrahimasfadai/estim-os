@@ -481,6 +481,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false    # the job only reads; a finding fails the step and is in its log
       - run: ai_gateway/try.sh
+      - run: deploy/managed/check.sh
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
         with:
           python-version: "3.12"
@@ -494,7 +495,15 @@ jobs:
       - run: .venv/bin/ruff check .
       - run: .venv/bin/pyright
       - run: .venv/bin/vulture
-      - run: .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
+      - name: Python tests with managed jobs and PostgreSQL
+        env:
+          ESTIM_REQUIRE_POSTGRES: "1"
+        run: |
+          test -s tests/test_managed_service.py
+          pg_bin=$(pg_config --bindir)
+          "$pg_bin/initdb" --version
+          "$pg_bin/pg_ctl" --version
+          PATH="$pg_bin:$PATH" .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider tests
       - run: bun run typecheck
         working-directory: app
       - run: bun run lint

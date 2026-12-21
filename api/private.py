@@ -36,7 +36,7 @@ def database(url: str, role: str):
               AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR has_schema_privilege('estim','CREATE'))
               AND row_security_active('estim.jobs') AND row_security_active('estim.call_grants')
               AND ARRAY(SELECT rolname::text FROM pg_roles WHERE rolname IN
-                      ('estim_app','estim_worker','estim_consumer','estim_parts','estim_gateway','estim_wake')
+                      ('estim_app','estim_consumer','estim_parts','estim_gateway','estim_wake')
                       AND pg_has_role(oid,'MEMBER')) = ARRAY[%s::text]
               AND pg_has_role(%s::name,'USAGE')
         """, (role, role)).fetchone():
@@ -117,7 +117,7 @@ class Connection:
         with self.slots:
             deadline = time.monotonic() + 1050
             while True:
-                if prior := scope.lookup(False):
+                if prior := scope.lookup():
                     scope.settled = prior[1]
                     return 200, {}, prior[1]
                 reply = self.transfer(route, model, body, scope)
@@ -127,7 +127,7 @@ class Connection:
                 if time.monotonic() >= deadline:
                     return serve.text(503, "gateway slots unavailable")
                 time.sleep(serve.WAIT)
-        if (reply[0] == 200 or reply[0] >= 500) and (prior := scope.lookup(False)):
+        if (reply[0] == 200 or reply[0] >= 500) and (prior := scope.lookup()):
             scope.settled = prior[1]
             return 200, {}, prior[1]
         return reply
@@ -165,7 +165,6 @@ class Dispatch(serve.Staged):
     digest: bytes
     bucket: serve.Bucket
     objects: list[staging.Object] = field(default_factory=list)
-    attachments: serve.Attachments = ()
     reserved: bool = False
 
     def authorize(self, reserve: bool, model=None, hold=None):

@@ -34,7 +34,7 @@ class Database:
                     AND row_security_active('estim.legacy_runs') AND row_security_active('estim.legacy_assets')
                     AND row_security_active('estim.reading_pages') AND row_security_active('estim.reading_results')
                     AND row_security_active('estim.review_events') AND row_security_active('estim.job_attempts')
-                    AND row_security_active('estim.jobs') AND NOT pg_has_role('estim_worker', 'USAGE')
+                    AND row_security_active('estim.jobs')
                     AND row_security_active('estim.uploads') AND row_security_active('estim.file_versions')
                     AND row_security_active('estim.assignments') AND row_security_active('estim.memberships')
                 """).fetchone():

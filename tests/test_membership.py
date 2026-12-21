@@ -43,7 +43,6 @@ def cluster(tmp_path_factory):
             url = f"host='{sock}' dbname=postgres"
             with psycopg.connect(url, user="postgres") as owner:
                 owner.execute("CREATE ROLE estim_app LOGIN")
-                owner.execute("CREATE ROLE estim_worker LOGIN")
             yield url
         finally:
             subprocess.run(["pg_ctl", "-D", root, "-w", "stop"], check=True)

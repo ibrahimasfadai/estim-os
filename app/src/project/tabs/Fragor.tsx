@@ -10,16 +10,16 @@ import { fmtH1 } from './parts/ov-shared'
 
 export interface Question extends AnbudItem {
   n: number
-  /** The hours of the posts it touches that count in the total, or null when none counts: their hours are unknown. A
-   * question that touches no post touches the whole offer. */
+  /** The hours of the posts it touches, or null when one of them is outside the total: its hours are unknown, so the sum
+   * is not the question's. A question that touches no post touches the whole offer. */
   h: number | null
 }
 
 export function questions(b: Pick<ProjectBundle, 'flags' | 'krav'>, calc: Pick<CalcResult, 'posts'>, live = LIVE): Question[] {
   return anbudLists(b, live).fragor.map((it, i) => {
     const posts = it.posts.filter((nr) => calc.posts[nr])
-    const counted = posts.filter((nr) => calc.posts[nr].inTotal)
-    return { ...it, posts, n: i + 1, h: counted.length ? counted.reduce((a, nr) => a + calc.posts[nr].h, 0) : null }
+    const known = posts.length > 0 && posts.every((nr) => calc.posts[nr].inTotal)
+    return { ...it, posts, n: i + 1, h: known ? posts.reduce((a, nr) => a + calc.posts[nr].h, 0) : null }
   })
 }
 

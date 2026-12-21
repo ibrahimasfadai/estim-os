@@ -117,14 +117,15 @@ A merge to main deploys its images ([development.yml](../../.github/workflows/de
 four images, pushes them to `estim` and runs [deploy.sh](deploy.sh) as `estim-dev-deploy`. The script moves parts, gateway
 and wake, then the app, to the new digests and writes the consumer's digest to the reader's `consumer-image`
 metadata key, which the next boot reads. A running reading finishes on the old consumer. If a service does not
-start, or the app does not answer 200 on `/logga-in` and 401 on `/api/me`, every service goes back to the revisions
-that served before and the reader to its image. The run stays red and opens an issue that says whether the app
-answers again. The registry keeps each image's ten newest versions.
+start, or the app does not answer 200 on `/logga-in` and 401 on `/api/me`, every service's traffic goes back to the
+revision that served before and the reader to its image. Then each service's template goes back to the image that
+served and its newest revision takes the traffic, so a later apply's revision runs that image. The run stays red and
+opens an issue that says whether the app answers again. The registry keeps each image's ten newest versions.
 
 SQL, `infra/` and the consumer unit reach Finland only by a reviewed manual apply. Start an apply only while no run
 of development is in progress, because a run reads `APPLIED` once, before it builds. The apply's last step records in
 `APPLIED`, a variable of the GitHub environment `development`, a commit of main whose SQL, `infra/` and consumer unit
-are the files it applied. When a difference needs no apply, such as a change to `isolation.tftest.hcl` alone, record
+are the files it applied. When a difference needs no apply, such as a change to a comment alone, record
 the commit after review.
 
 ```sh

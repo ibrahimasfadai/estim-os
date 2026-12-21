@@ -2,9 +2,9 @@
 // server's answers to who is logged in, the list, the reading's status, its figures and its corrections are played,
 // and the tender's bundle, manifest and pages are this server's. What the reading read shows on the first open only,
 // and every later open and every return to Översikt lands on Översikt. Leveranskrav asks for no sign-off. A quantity
-// the person changed shows "Ändrad av dig · Återställ", which sends the reading's figure back; a change another person
-// made says nothing of who made it. The summary offers no download, as the export dialog belongs to the calculation
-// (D50 b), and "Ladda ner" waits for a quantity being saved and downloads the version that save made (D55 a).
+// the person changed shows "Ändrad av dig · Återställ", which sends the reading's figure back when the server takes it;
+// a change another person made shows neither. The summary offers no download, as the export dialog belongs to the
+// calculation (D50 b), and "Ladda ner" waits for a quantity being saved and downloads the version that save made (D55 a).
 import { test, expect, type Page } from '@playwright/test'
 import { EMAIL } from './env'
 
@@ -15,14 +15,16 @@ interface Post { nr: string; q: number | null; t: number; unit: string; lvl: str
 interface Correction { nr: string; quantity: number; who: string }
 
 /** Plays the private server for a finished reading of the invented tender, to a person with `role`, with the
- * corrections `saved` already made. A correction the page sends is kept once `held` settles and answered as
- * api/review.py does: a quantity back to the reading's is no correction. A post the reading gave no quantity blocks
- * the download until one is saved, and the download approves only the current revision. Returns the corrections and
- * the download revisions the page sent. */
-async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correction[] = [], held: Promise<void> = Promise.resolve()) {
+ * corrections `saved` already made and the reading's figures `read` in place of the tender's. A correction the page
+ * sends is kept once `held` settles and answered as api/review.py does: a quantity back to the reading's is no
+ * correction. A post the reading gave no quantity blocks the download until one is saved, and the download approves
+ * only the current revision. Returns the corrections and the download revisions the page sent. */
+async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correction[] = [], read: Record<string, number> = {},
+  held: Promise<void> = Promise.resolve()) {
   const res = await page.request.get(`/api/projects/${P}`)
   const run = res.headers()['x-run-id']
   const b = await res.json()
+  for (const p of b.posts as Post[]) if (p.nr in read) p.q = read[p.nr]
   const files = await (await page.request.get(`/b/${P}/files.json`)).json()
   const history = saved.map((c, i) => ({ seq: i + 1, at: '2026-12-21T12:00:00Z', revision: `r${i}`, before: null, ...c }))
   const sent: { nr: string; quantity: number }[] = []
@@ -110,7 +112,15 @@ test('a quantity the person changed on a finished private reading goes back to t
   expect(sent).toEqual([{ nr: '1.1', quantity: 6 }])
 })
 
-test('a quantity another person changed on a finished private reading says nothing of who changed it', async ({ page }) => {
+test('a reading\'s figure that cannot be sent back, a decimal on a whole unit, offers no Återställ', async ({ page }) => {
+  await playFinished(page, 'owner', [{ nr: '1.1', quantity: 3, who: EMAIL }], { '1.1': 2.5 })
+  await open(page)
+  await page.goto(`/p/${P}/moment?sel=p:1.1`)
+  await expect(page.getByTestId('changed-1.1')).toHaveText('Ändrad av dig')
+  await expect(page.getByRole('button', { name: /Återställ/ })).toHaveCount(0)
+})
+
+test('a quantity another person changed on a finished private reading shows no "Ändrad av dig" and no Återställ', async ({ page }) => {
   for (const role of ['owner', 'viewer'] as const) {
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await page.evaluate(() => localStorage.clear()).catch(() => {})
@@ -136,7 +146,7 @@ test('the summary of a finished private reading offers no download, and "Öppna 
 test('"Ladda ner" waits for a quantity being saved and downloads the version that save made', async ({ page }) => {
   let release!: () => void
   // Post 1.4, which the reading gave no quantity, has one saved, so nothing blocks the download
-  const { exported } = await playFinished(page, 'owner', [{ nr: '1.4', quantity: 2, who: EMAIL }], new Promise((ok) => (release = ok)))
+  const { exported } = await playFinished(page, 'owner', [{ nr: '1.4', quantity: 2, who: EMAIL }], {}, new Promise((ok) => (release = ok)))
   await open(page)
   await page.goto(`/p/${P}/moment?sel=p:1.1`)
   await page.getByTestId('qty-1.1').fill('8')

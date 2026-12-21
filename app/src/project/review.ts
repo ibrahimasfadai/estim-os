@@ -4,7 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, runPath } from '../projects'
 import type { ProjectId } from '../types/bundle'
 import { toast } from '../export/download'
-import type { Review } from '../types/review'
+import type { Review, ReviewPost } from '../types/review'
+
+/** Whether the server takes this quantity for the post (api/review.py, decide): above zero, not the figure it has, and
+ * whole on a whole unit. */
+export const takes = (post: ReviewPost, quantity: number | null | undefined): quantity is number =>
+  quantity != null && quantity > 0 && quantity !== post.q && !(post.whole && quantity % 1)
 
 export interface Reviewed {
   /** The figures, null until they load and on a run this browser keeps. */
@@ -55,7 +60,7 @@ export function useReview(id: ProjectId, run: string | undefined): Reviewed {
 
   const correct = useCallback((nr: string, quantity: number | null) => {
     const post = latest.current.review?.posts.find((p) => p.nr === nr)
-    if (!url || !post || quantity == null || !(quantity > 0) || quantity === post.q || (post.whole && quantity % 1)) return
+    if (!url || !post || !takes(post, quantity)) return
     void enqueue(async () => {
       const shown = latest.current.review
       if (latest.current.url !== url || !shown) return

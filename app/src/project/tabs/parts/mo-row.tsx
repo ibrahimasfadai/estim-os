@@ -17,6 +17,7 @@ import { API } from '../../../projects'
 import { useGuides, useLabels, useOverlaps } from '../../../viewers/data'
 import { GuideMark } from './an-ui'
 import { useMe } from '../../../app/me'
+import { takes } from '../../review'
 
 export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
 export const gridRow = (extra: CSSProperties = {}): CSSProperties => ({ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'start', width: '100%', ...extra })
@@ -124,7 +125,7 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   const quantity = edits === 'all' || (edits === 'quantity' && p.unit !== '%' && !!rp?.included)
   // Its last correction of the post says who changed it; a change is "av dig" only when it is the person's own.
   const mine = !review || review.history.findLast((e) => e.nr === p.nr)?.who === me
-  const undo = edits === 'all' ? () => clearOverride(id, p.nr) : edits === 'quantity' && original != null && original > 0 ? () => correct(p.nr, original) : null
+  const undo = edits === 'all' ? () => clearOverride(id, p.nr) : edits === 'quantity' && rp && takes(rp, original) ? () => correct(p.nr, original) : null
   const [writing, setWriting] = useState(false)
   const draw = drawingRef(p)
   const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d

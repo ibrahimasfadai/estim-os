@@ -1,14 +1,8 @@
 # Only a reviewed development bundle can start runtimes. No tags, secret values or live provider grants.
 variable "release" {
   type = object({
-    vm_image = string
-    digests = object({
-      app      = string
-      parts    = string
-      gateway  = string
-      consumer = string
-      proxy    = string
-    })
+    vm_image       = string
+    proxy          = string
     versions       = map(number)
     public_app     = optional(bool, false)
     public_host    = optional(string)
@@ -26,12 +20,12 @@ variable "release" {
     condition = var.release == null ? true : try(
       var.environment == "development" &&
       can(regex("^estim-reader-[0-9a-f]{40}$", var.release.vm_image)) &&
-      alltrue([for d in values(var.release.digests) : can(regex("^sha256:[0-9a-f]{64}$", d))]) &&
+      can(regex("^sha256:[0-9a-f]{64}$", var.release.proxy)) &&
       toset(keys(var.release.versions)) == local.secret_ids &&
       alltrue([for v in values(var.release.versions) : v >= 1 && floor(v) == v]),
       false
     )
-    error_message = "Development only. Pin the VM image by build, all five containers by digest and every secret by positive integer version."
+    error_message = "Development only. Pin the VM image by build, the SQL proxy by digest and every secret by positive integer version."
   }
 }
 
@@ -41,10 +35,7 @@ locals {
   registry   = "${local.region}-docker.pkg.dev"
   # The one host the app answers: its run.app address, or the load balancer's domain once its certificate is active.
   public_host = local.enabled ? coalesce(var.release.public_host, local.host) : local.host
-  images = local.enabled ? {
-    for name, digest in var.release.digests :
-    name => "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/${name}@${digest}"
-  } : {}
+  proxy       = local.enabled ? "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/proxy@${var.release.proxy}" : null
   services = {
     app = {
       name = local.app
@@ -107,7 +98,7 @@ resource "google_cloud_run_v2_service" "service" {
     }
     containers {
       name       = each.key
-      image      = local.images[each.key == "wake" ? "parts" : each.key]
+      image      = data.google_artifact_registry_docker_image.newest[each.key == "wake" ? "parts" : each.key].self_link
       command    = each.key == "wake" ? ["python"] : null
       args       = each.key == "wake" ? ["-I", "/estim/api/wake.py"] : null
       depends_on = ["proxy"]
@@ -145,7 +136,7 @@ resource "google_cloud_run_v2_service" "service" {
     # The built-in socket uses public IPv4. Start a private-IP Auth Proxy v2 before Python opens its pool.
     containers {
       name  = "proxy"
-      image = local.images.proxy
+      image = local.proxy
       args = [
         "--private-ip", "--unix-socket=/cloudsql", "--health-check", "--http-address=0.0.0.0",
         "--http-port=9801", google_sql_database_instance.postgres.connection_name
@@ -179,6 +170,20 @@ resource "google_cloud_run_v2_service" "service" {
     google_secret_manager_secret_iam_member.runtime, google_project_iam_member.app,
     google_project_iam_member.sql, google_sql_database.app
   ]
+  # After creation .github/workflows/development.yml moves the image, and gcloud names itself as the client.
+  lifecycle {
+    ignore_changes = [client, client_version, template[0].containers[0].image]
+  }
+}
+
+# A new service or reader starts on the newest image of its kind in the repository, which the first plan without a
+# release made. Only the deploy moves it after that.
+data "google_artifact_registry_docker_image" "newest" {
+  for_each      = local.enabled ? toset(["app", "parts", "gateway", "consumer"]) : toset([])
+  project       = local.project
+  location      = local.region
+  repository_id = "estim"
+  image_name    = each.key
 }
 
 output "development_login_url" {

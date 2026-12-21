@@ -67,7 +67,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const t = b.tables.find((x) => x.id === a); const r = t?.rows.find((x) => x.id === c); if (!t || !r) return null
         const first = t.cols[0]
         const why = t.id === COUNTS ? guides?.counts[r.id] : undefined
-        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? '')} lvl={r.lvl} text={r.quantityReason} chips={chips(r.refs ?? [])}>
+        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] || (t.cols.map((cl) => r.cells[cl.k]).find((v) => v !== undefined && v !== '') ?? ''))} lvl={r.lvl} text={r.quantityReason} chips={chips(r.refs ?? [])}>
           <Facts rows={[...t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{why && cl.k === 'n' ? 'ca ' : ''}{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])]),
             ...(why ? [['Vägledande ritning', <Why key="why" refs={[why]} chips={chips} />] as [string, ReactNode]] : [])]} wide />
           <PostLinks nrs={r.posts ?? []} />
@@ -243,6 +243,7 @@ function DrawingCountRows({ p }: { p: Post }) {
           {s.labels.length
             ? <>
               <span className="num">{s.labels.map((l) => `${l.label} ${fmtNum(l.at.length)}`).join(' + ')} = <span data-testid="sheet-sum">{fmtNum(sheetSum(s))}</span></span>
+              {s.shared && <span data-testid="sheet-shared" style={{ color: 'var(--ink-2)' }}>{fmtNum(s.shared.n)} till står också på {refLabel({ d: s.shared.d, p: s.shared.p }, short, pages)} och räknas där</span>}
             </>
             : <span style={{ color: 'var(--ink-2)' }}>Koden kunde inte räkna, {noCountWhy(s, !!m.docs[s.d]?.ocr?.includes(s.p))}</span>}
         </span>
@@ -379,7 +380,9 @@ function Card({ kind, glyph, title, text, lvl, chips, children }: { kind: string
       <h2 style={h2}>{title}</h2>
       {text && <p style={note}>{text}</p>}
       {children}
-      {chips && chips.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips}</div>}
+      {chips && (chips.length > 0
+        ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips}</div>
+        : <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 14, fontSize: 13, color: 'var(--ink-2)' }}><StatusGlyph kind="x" />Ingen sida i underlaget är kopplad hit.</div>)}
     </div>
   )
 }

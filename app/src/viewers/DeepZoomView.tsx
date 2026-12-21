@@ -428,6 +428,9 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
             <span className="num" style={pill}>{hlName ? `${hlName} · ` : ''}{fmtNum(view.inView)} av {fmtNum(view.total)} {view.where}</span>
           </div>
         )}
+        {open && unreadable && (
+          <div style={{ position: 'absolute', left: 10, bottom: 10, right: 10, pointerEvents: 'none' }}><span style={pill}>Ingen läsbar text</span></div>
+        )}
         {legendEl && !side && legendEl}
       </div>
       {side && legendEl}

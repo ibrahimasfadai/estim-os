@@ -15,3 +15,11 @@ test('the purchase list is written as the private server writes it (api/review.p
   expect(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.slice(3)).split('\r\n')).toEqual([
     'Artikel;Mängd;Enhet;E-nummer', 'Kabel;12,5;m;24 803 65', '"Uttag; dubbelt";;st;', 'Dosa;3;st;', 'Rör;;m;', ''])
 })
+
+test('tender text that looks like a formula is written as text, as the server writes it', async () => {
+  const csv = purchaseCsv([
+    { name: '=1+1', q: 2, unit: '@st', enr: '+46', lvl: 'B' },
+    { name: '-Kabel', q: 1, unit: 'm', enr: '\t24', lvl: 'B' },
+  ])
+  expect((await csv.text()).replace('\ufeff', '').split('\r\n').slice(1)).toEqual(["'=1+1;2;'@st;'+46", "'-Kabel;1;m;'\t24", ''])
+})

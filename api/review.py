@@ -288,13 +288,17 @@ LEVELS = {"B": "Mängd angiven", "R": "Mängd räknad", "A": "Mängd antagen", "
 
 def purchases(result: dict) -> bytes:
     """The purchase list for Symbrio: the rows and the first four columns of Inköp in the Excel file. Swedish
-    separators, so a spreadsheet in Sweden opens it in columns, and a byte order mark, so it reads the letters."""
+    separators, so a spreadsheet in Sweden opens it in columns, and a byte order mark, so it reads the letters.
+    A spreadsheet runs a cell that starts as a formula does, so such tender text starts with an apostrophe."""
+    def text(s: str) -> str:
+        return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
     out = io.StringIO()
     rows = csv.writer(out, delimiter=";", lineterminator="\r\n")
     rows.writerow(["Artikel", "Mängd", "Enhet", "E-nummer"])
     for p in result["products"]:
         q = "" if p["q"] is None else format(p["q"], "f").rstrip("0").rstrip(".").replace(".", ",")
-        rows.writerow([p["name"], q, p["unit"], p.get("enr") or ""])
+        rows.writerow([text(p["name"]), q, text(p["unit"]), text(p.get("enr") or "")])
     return ("\ufeff" + out.getvalue()).encode()
 
 

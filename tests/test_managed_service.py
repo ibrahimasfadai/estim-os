@@ -632,6 +632,13 @@ def test_the_purchase_list_holds_the_rows_and_columns_of_inkop():
         "Artikel;Mängd;Enhet;E-nummer", "Kabel;12,5;m;24 803 65", '"Uttag; dubbelt";;st;', "Dosa;3;st;"]
 
 
+def test_the_purchase_list_writes_tender_text_that_looks_like_a_formula_as_text():
+    """A spreadsheet runs a cell that starts with =, +, - or @. Tender text keeps its letters and is never run."""
+    rows = purchases({"products": [{"name": "=1+1", "q": 2, "unit": "@st", "enr": "+46"},
+                                   {"name": "-Kabel", "q": 1, "unit": "m", "enr": "\t24"}]})
+    assert rows.decode("utf-8-sig").splitlines()[1:] == ["'=1+1;2;'@st;'+46", "'-Kabel;1;m;'\t24"]
+
+
 def test_the_purchase_list_follows_the_excel_files_rights(review, owner, site, google):
     """The owner downloads it without approving, an editor only an approved version, and a viewer never."""
     user, url = review

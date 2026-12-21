@@ -116,7 +116,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, openRef, review } = useProject()
+  const { id, calc, b, select, openRef, review, edits } = useProject()
   const refs = p.refs, qtyRefs = p.qtyRefs ?? []
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
@@ -159,7 +159,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       {!pct && !(t > 0) && (
         <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
-          <button className="b hov" onClick={() => goTab('moment', 'p:' + p.nr)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>
+          {edits === 'all' && <button className="b hov" onClick={() => goTab('moment', 'p:' + p.nr)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>}
         </div>
       )}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>

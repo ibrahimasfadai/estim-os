@@ -10,6 +10,7 @@ import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { kravKey, machineRead, unreadFiles } from '../../../lib/truth'
 import { allEmpty, fileRows, type FileRow } from '../../../app/reading'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
+import { keptPages } from '../../../viewers/pageIndex'
 
 const GRID = '52px minmax(0,1fr) 120px 170px'
 const BY: [keyof NonNullable<PageInfo['by']>, string][] = [['posts', 'poster'], ['krav', 'krav'], ['flags', 'noteringar'], ['other', 'övrigt']]
@@ -19,7 +20,8 @@ const clamp2: React.CSSProperties = { display: '-webkit-box', WebkitLineClamp: 2
 
 /** Where a report of something missing was made from: a page, or the whole result. */
 export type At = { d?: string; p?: number }
-export interface DocTotals { d: Doc; n: number; h: number; first: number }
+/** `first` is the page a document opens at, null where a private reading keeps none of its pages. */
+export interface DocTotals { d: Doc; n: number; h: number; first: number | null }
 
 /** The requirements that no post takes, by the page of their first quote ("D1:3"); a duplicate page's on its original. */
 export function openByPage(b: Pick<ProjectBundle, 'krav' | 'docs'>): Map<string, Krav[]> {
@@ -91,7 +93,7 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
       </div>
       {docs.map((t) => (
         <div key={t.d.id}>
-          <button className="b hov" data-testid={`ul-doc-${t.d.id}`} onClick={() => onOpen({ d: t.d.id, p: t.first })}
+          <button className={t.first ? 'b hov' : 'b'} data-testid={`ul-doc-${t.d.id}`} disabled={!t.first} onClick={() => t.first && onOpen({ d: t.d.id, p: t.first })}
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 16, width: '100%', padding: '16px 18px 10px', borderBottom: '1px solid var(--row)', background: 'var(--sechead)' }}>
             <span style={{ minWidth: 0 }}>
               <span className="ell" style={{ display: 'block', fontSize: 14.5, fontWeight: 500 }} title={t.d.name}>{t.d.name}</span>
@@ -110,7 +112,9 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
 }
 
 function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport?: () => void; form: React.ReactNode }) {
-  const { doc, m, target } = useProject()
+  const { doc, m, target, review } = useProject()
+  // a private reading keeps only its cited pages: an uncited page shows what it gave as text and opens nothing
+  const opens = (r: Ref) => keptPages(review, r.d)?.includes(r.p) ?? true
   const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
   const on = target?.d === d.id && target.p === p
   if (pg.duplicateOf) {
@@ -118,9 +122,9 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
     return (
       <div data-testid={`ul-page-${d.id}-${p}`} style={{ ...row, padding: '8px 18px' }}>
         {num}
-        <button className="b" onClick={() => onOpen({ d: o.d, p: o.p })} style={{ ...quiet, gridColumn: '2 / 5', textAlign: 'left' }}>
+        <Opens to={opens(o) ? () => onOpen({ d: o.d, p: o.p }) : undefined} style={{ ...quiet, gridColumn: '2 / 5', textAlign: 'left' }}>
           Samma text som {o.d === d.id ? '' : `${doc(o.d)?.short ?? o.d} `}s. {o.p}, räknas där
-        </button>
+        </Opens>
       </div>
     )
   }
@@ -128,14 +132,15 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
   const note = lines ? machineRead(m, d.id, p) : m.docs[d.id]?.ocr?.includes(p) ? 'Sidan är en bild, och maskinläsningen hittade ingen text på den.' : null
   const by = BY.filter(([k]) => pg.by?.[k])
   const quotes = by.reduce((a, [k]) => a + (pg.by?.[k] ?? 0), 0)
+  const go = opens({ d: d.id, p }) ? () => onOpen({ d: d.id, p }) : undefined
   return (
     <>
-      <div className="hov" data-testid={`ul-page-${d.id}-${p}`} style={{ ...row, ...(on ? { background: 'rgba(23,22,43,.045)', boxShadow: 'inset 2px 0 0 var(--ink)' } : null) }}>
-        <button className="b" onClick={() => onOpen({ d: d.id, p })} style={{ lineHeight: '20px' }}>{num}</button>
+      <div className={go ? 'hov' : undefined} data-testid={`ul-page-${d.id}-${p}`} style={{ ...row, ...(on ? { background: 'rgba(23,22,43,.045)', boxShadow: 'inset 2px 0 0 var(--ink)' } : null) }}>
+        <Opens to={go} style={{ lineHeight: '20px' }}>{num}</Opens>
         <span style={{ minWidth: 0 }}>
-          <button className="b" onClick={() => onOpen({ d: d.id, p })} style={{ display: 'block', width: '100%', fontSize: 14, lineHeight: '20px', ...(pg.summary ? {} : quiet) }}>
+          <Opens to={go} style={{ display: 'block', width: '100%', fontSize: 14, lineHeight: '20px', ...(pg.summary ? {} : quiet) }}>
             {pg.summary || (lines ? '–' : 'Ingen text på sidan')}
-          </button>
+          </Opens>
           {note && <span data-testid="ul-page-note" style={{ display: 'block', marginTop: 4, ...quiet, fontSize: 12.5 }}>{note}</span>}
           {open.length > 0 && <span style={{ display: 'block', marginTop: 8 }}>
             <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 2 }}>{open.length === 1 ? 'Leveranskrav utan post' : `${fmtNum(open.length)} leveranskrav utan post`}</span>
@@ -164,6 +169,11 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
       {form}
     </>
   )
+}
+
+/** A button that opens a page, or the same text where the page does not open. */
+function Opens({ to, style, children }: { to?: () => void; style: React.CSSProperties; children: React.ReactNode }) {
+  return to ? <button className="b" onClick={to} style={style}>{children}</button> : <span style={{ display: 'block', ...style }}>{children}</span>
 }
 
 function MissingForm({ at, onSave, onCancel }: { at: At; onSave: (m: Missing) => void; onCancel: () => void }) {

@@ -51,7 +51,7 @@ export interface ProjectCtx {
   /** Settles once no quantity is being saved. */
   saved: () => Promise<void>
 }
-const Ctx = createContext<ProjectCtx | null>(null)
+export const Ctx = createContext<ProjectCtx | null>(null)
 export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
 
 /** A field of the tender form by id. */

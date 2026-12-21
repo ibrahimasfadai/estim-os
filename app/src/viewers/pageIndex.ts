@@ -1,6 +1,7 @@
 /** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
 import { quoted } from '../lib/refs'
 import type { ProjectBundle, Ref } from '../types/bundle'
+import type { Review } from '../types/review'
 
 export type ItemKind = 'p' | 'f' | 'k' | 'c' | 'row' | 'prod'
 export interface PageItem { key: string; kind: ItemKind; tag: string; title: string; ref: Ref }
@@ -45,4 +46,14 @@ export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   const out = new Set<string>()
   for (const p of b.posts) if ([...(p.qtyRefs ?? []), ...p.refs].some((r) => r.d === d) || p.qFrom?.doc === d) out.add(p.nr)
   return [...out]
+}
+
+/** The pages of a document that a private reading keeps, its cited pages in order (api/review.py). Null where every page is kept. */
+export const keptPages = (review: Pick<Review, 'sources'> | null, d: string): number[] | null =>
+  review ? [...new Set(review.sources.filter((s) => s.d === d).map((s) => s.p))].sort((a, z) => a - z) : null
+
+/** The page next to p in a direction, among the kept pages of a document of n pages, or null at its end. */
+export function stepPage(kept: number[] | null, n: number, p: number, dir: -1 | 1): number | null {
+  if (!kept) return p + dir >= 1 && p + dir <= n ? p + dir : null
+  return (dir > 0 ? kept.find((x) => x > p) : kept.findLast((x) => x < p)) ?? null
 }

@@ -6,7 +6,7 @@ import { useProject } from '../context'
 import { distinctPlaces, refKey, resolveQuote, samePlace, sameRef } from '../../lib/refs'
 import { useLabels, useLines, useOverlaps } from '../../viewers/data'
 import { drawingCount, markRect } from '../../lib/marks'
-import { HIT, itemsOn } from '../../viewers/pageIndex'
+import { HIT, itemsOn, keptPages, stepPage } from '../../viewers/pageIndex'
 import { PageView, type ViewBox } from '../../viewers/PageView'
 import { DeepZoomView } from '../../viewers/DeepZoomView'
 import { TableView } from '../../viewers/TableView'
@@ -19,7 +19,7 @@ export const isDrawing = (ar: number | undefined) => (ar ?? 1.414) < 1
 
 /** `refs` are the selection's sources. The arrows step through them one page at a time. */
 export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: Ref[]; mode: ViewMode; pulse: boolean }) {
-  const { id, m, sel, openRef, doc: docOf } = useProject()
+  const { id, m, sel, openRef, review, doc: docOf } = useProject()
   const doc = docOf(shown.d)
   const md = m.docs[shown.d]
   const pages = md?.pages ?? doc?.pages.length ?? 1
@@ -27,15 +27,18 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
   const fk = `${sel ?? ''}#${refKey(shown)}`
   if (!doc) return null
 
-  // the arrows step between the selection's pages when it has several and the shown one is among them, else pages
+  // the arrows step between the selection's pages when it has several and the shown one is among them,
+  // else between the pages of the document; a private reading keeps only its cited pages
   const steps = distinctPlaces(refs)
   const ri = steps.findIndex((r) => samePlace(r, shown))
   const byRef = ri >= 0 && steps.length > 1
   const drawing = doc.view === 'deepzoom' || isDrawing(md?.ar?.[p - 1])
   const pageLabel = doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : doc.view === 'deepzoom' || doc.sheet ? 'Ritning, 1 blad' : 'Sida 1 av 1'
   const label = byRef ? `Referens ${ri + 1} av ${steps.length} · ${pageLabel}` : pageLabel
-  const prev = byRef ? (ri > 0 ? () => openRef(steps[ri - 1]) : null) : p > 1 ? () => openRef({ d: doc.id, p: p - 1 }) : null
-  const next = byRef ? (ri < steps.length - 1 ? () => openRef(steps[ri + 1]) : null) : p < pages ? () => openRef({ d: doc.id, p: p + 1 }) : null
+  const kept = keptPages(review, doc.id)
+  const page = (dir: -1 | 1) => { const n = stepPage(kept, pages, p, dir); return n ? () => openRef({ d: doc.id, p: n }) : null }
+  const prev = byRef ? (ri > 0 ? () => openRef(steps[ri - 1]) : null) : page(-1)
+  const next = byRef ? (ri < steps.length - 1 ? () => openRef(steps[ri + 1]) : null) : page(1)
   const title = doc.sheet ? `${doc.sheet.code} · ${doc.sheet.title}` : doc.name
 
   const header = (

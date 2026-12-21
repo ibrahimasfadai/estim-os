@@ -1,0 +1,23 @@
+// bun test src/projects/index.test.ts
+// @ts-ignore bun:test types are not installed for the app tsconfig
+import { afterEach, expect, test } from 'bun:test'
+import { REFUSED, api, bindSession } from '.'
+
+const real = { fetch: globalThis.fetch, location: globalThis.location, document: globalThis.document, sessionStorage: globalThis.sessionStorage }
+afterEach(() => Object.assign(globalThis, real))
+
+test('a project the server refuses sends the tab to the list, which says so; a refused upload or invite moves without it', async () => {
+  const seen: string[] = []
+  Object.assign(globalThis, {
+    fetch: async () => new Response(null, { status: 403 }),
+    location: { pathname: '/p/x/oversikt', replace: (to: string) => seen.push(to) },
+    document: { title: '', body: { hidden: false } },
+    sessionStorage: { setItem: (key: string) => seen.push(key) },
+  })
+  bindSession('tab', () => {})
+  await api('/api/projects/x')
+  await api('/b/x/manifest.json')
+  await api('/api/projects/x/uploads/u', undefined, '/nytt?avslutad')
+  await api('/api/firms/f/members')
+  expect(seen).toEqual([REFUSED, '/projekt', REFUSED, '/projekt', '/nytt?avslutad', '/projekt'])
+})

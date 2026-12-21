@@ -70,7 +70,7 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
   if (session && r.status === 403) {
-    if (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`)) sessionStorage.setItem(REFUSED, '1')
+    if (denied === '/projekt' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))) sessionStorage.setItem(REFUSED, '1')
     leave(denied)
   }
   signIn(r.status)

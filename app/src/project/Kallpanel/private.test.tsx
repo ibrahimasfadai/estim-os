@@ -16,13 +16,13 @@ import type { Cited, Review } from '../../types/review'
 import { ProjectContext, type ProjectCtx } from '../context'
 import { ContextCard } from './ContextCard'
 import { Receipt } from '../tabs/parts/ul-pages'
-import Underlag from '../tabs/Underlag'
 import { PostRow } from '../tabs/parts/mo-row'
 import { GuideMark } from '../tabs/parts/an-ui'
 
 // the drawing viewer reads the browser when it loads; no drawing is drawn here
 mock.module('openseadragon', () => ({ default: {} }))
 const { SourceViewer } = await import('./SourceViewer')
+const { default: Underlag } = await import('../tabs/Underlag')
 
 /** A private reading that cites pages 2 and 5 of El. */
 const CITED = [2, 5]

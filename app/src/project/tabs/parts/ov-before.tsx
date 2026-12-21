@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { LV } from '../../../ui/level'
-import { assumedPosts, assumedTitle, origin, unknownPosts, unknownText } from '../../../lib/truth'
+import { assumedPosts, origin, unknownPosts, unknownText } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { Arrow, Chev, H3, fmtQ, useGoTab } from './ov-shared'
 
@@ -21,7 +21,7 @@ export function BeforeCard() {
   const pct = (h: number) => Math.max(1, Math.round((h / Math.max(1, calc.total)) * 100))
   return (
     <section aria-labelledby="befH" className="card" style={{ padding: '26px 30px 14px' }}>
-      <H3 id="befH">{assumedTitle()}</H3>
+      <H3 id="befH">Inte i underlaget</H3>
       <div style={{ marginTop: 10 }}>
         {rows.map((p, i) => {
           const c = calc.posts[p.nr]

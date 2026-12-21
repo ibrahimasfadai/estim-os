@@ -9,8 +9,8 @@ import { API } from '../projects'
 import type {
   AnbudField, Flag, FlagKind, Krav, Manifest, Meta, Post, Product, ProjectBundle, QualityReview, Ref, ReviewReason, RuntimeLvl,
 } from '../types/bundle'
-import type { CalcResult, PostCalc, Seg } from '../types/calc'
-import type { GlyphKind } from '../ui/level'
+import type { CalcResult, PostCalc } from '../types/calc'
+import { LV, type GlyphKind } from '../ui/level'
 import type { FileCheck } from '../app/reading'
 import type { Signoff } from '../state/store'
 import { fmtNum, plural } from './format'
@@ -44,8 +44,8 @@ export const SHOW = shown(LIVE)
 
 /** The header button that opens the Excel download. */
 export const exportLabel = (live = LIVE) => (live ? 'Ladda ner' : 'Integration')
-/** Where a post's time per unit comes from. A pipeline result carries the model's own estimate, not a standard time. */
-export const tSource = (live = LIVE) => (live ? 'preliminär bedömning' : 'estims schablon')
+/** Where a post's time per unit comes from, in the prototype's words (map §8.2). */
+export const tSource = () => 'estims schablon'
 /** Nothing marks a pipeline result ready to send. */
 export const statusOf = (meta: Pick<Meta, 'status'>, live = LIVE) => (live ? 'Under kalkyl' : meta.status)
 /** A project's next step in the list, and on Start after its name: what is left to complete before the tender
@@ -61,23 +61,18 @@ export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE) 
 /** A post has a source when it carries a ref. Code verifies every ref before it reaches the app. */
 export const hasSource = (p: Pick<Post, 'refs' | 'qtyRefs'>) => p.refs.length > 0 || (p.qtyRefs?.length ?? 0) > 0
 /** In place of source chips, with the backend, for a post without a source; null shows the chips. */
-export const noSourceText = (p: Pick<Post, 'refs' | 'qtyRefs'>, live = LIVE) => (live && !hasSource(p) ? 'Ingen källa, egen bedömning' : null)
+export const noSourceText = (p: Pick<Post, 'refs' | 'qtyRefs'>, live = LIVE) => (live && !hasSource(p) ? 'Ingen källa kopplad' : null)
 
-export interface Origin { label: string; hint: string; glyph: GlyphKind }
-const ORIGIN: Record<'B' | 'R' | 'A' | 'SM', Origin> = {
-  B: { label: 'Mängd angiven', hint: 'Mängden står i underlaget', glyph: 'check' },
-  R: { label: 'Mängd räknad', hint: 'Mängden är räknad ur ritning eller tabell', glyph: 'check-light' },
-  A: { label: 'Mängd antagen', hint: 'Mängden är en bedömning, den står inte i underlaget', glyph: 'half' },
-  SM: { label: 'Mängd okänd', hint: 'Mängden är okänd. Posten räknas inte i totalen.', glyph: 'x' },
-}
+export type Origin = Pick<(typeof LV)[RuntimeLvl], 'label' | 'hint' | 'glyph'>
 /**
- * Where a quantity comes from, with the backend. q is the effective quantity; leave it out where there is none
- * (a table row). undefined keeps the level's own label: I, SC, SP and EXT, and without the backend.
+ * Where a quantity comes from, with the backend, in the prototype's words for B, R, A and SM (ui/level.ts). q is the
+ * effective quantity; leave it out where there is none (a table row). A quantity that is not known reads as SM.
+ * undefined keeps the level's own label: I, SC, SP and EXT, and without the backend.
  */
 export function origin(lvl: RuntimeLvl, q?: number | null, live = LIVE): Origin | undefined {
   if (!live || lvl === 'EXT') return undefined
-  if (q === null || lvl === 'SM') return ORIGIN.SM
-  return lvl === 'B' || lvl === 'R' || lvl === 'A' ? ORIGIN[lvl] : undefined
+  if (q === null || lvl === 'SM') return LV.SM
+  return lvl === 'B' || lvl === 'R' || lvl === 'A' ? LV[lvl] : undefined
 }
 /** A sum can come from several lines of prose. A disputed total can itself appear in the documents. */
 export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: string) {
@@ -89,10 +84,6 @@ export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: st
     return checks[nr].status === 'supported' ? 'Mängden är summan av angivna delmängder i underlaget.' : 'Kontrollera delmängderna mot underlaget.'
   }
 }
-/** Översikt's card of the largest assumed posts. */
-export const assumedTitle = (live = LIVE) => (live ? 'Antagna mängder' : 'Inte i underlaget')
-/** Hours segments by level, as origin labels. */
-export const segOrigin = (k: Seg, live = LIVE) => origin(k === 'S' ? 'SM' : k, undefined, live)
 
 /** With the backend: the quantity is unknown, so the post shows "Okänd" and no hours. Without it: always false. */
 export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')

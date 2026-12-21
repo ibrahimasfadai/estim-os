@@ -16,7 +16,7 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['mangder', (p) => p.getByText('Inga mängder')],
   ['anbud', (p) => p.getByTestId('anbud-fragor')],
 ]
-const FALSE = ['Inte i underlaget', 'alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka']
+const FALSE = ['alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka']
 /** On every screen: that a row without a post costs nothing. Most such rows are contract terms, which can cost money. */
 const NO_COST = ['utan kostnad', 'utan egen kostnad', 'ingen kostnad']
 
@@ -151,23 +151,23 @@ test('no tab shows a false claim', async ({ page }) => {
 
 test('each post states where its quantity comes from and whether it has a source', async ({ page }) => {
   await page.goto(`${P}/moment`)
-  await expect(page.getByTestId('post-1.1')).toContainText('Mängd angiven')
+  await expect(page.getByTestId('post-1.1')).toContainText('Står i underlaget')
   await expect(page.getByTestId('post-1.1')).toContainText('Beskr.')
-  await expect(page.getByTestId('post-1.2')).toContainText('Mängd antagen')
-  await expect(page.getByTestId('post-1.2')).toContainText('Ingen källa, egen bedömning')
-  await expect(page.getByTestId('post-1.2').getByTitle('Mängden är en bedömning, den står inte i underlaget')).toBeVisible()
-  await expect(page.getByTestId('post-1.3')).toContainText('Mängd antagen')
+  await expect(page.getByTestId('post-1.2')).toContainText('Inte i underlaget')
+  await expect(page.getByTestId('post-1.2')).toContainText('Ingen källa kopplad')
+  await expect(page.getByTestId('post-1.2').getByTitle('Antagen av estim')).toBeVisible()
+  await expect(page.getByTestId('post-1.3')).toContainText('Inte i underlaget')
   await expect(page.getByTestId('post-1.3')).toContainText('Beskr.')
   await expect(page.getByTestId('post-1.3')).not.toContainText('Ingen källa')
-  await expect(page.getByTestId('post-1.4')).toContainText('Mängd okänd')
+  await expect(page.getByTestId('post-1.4')).toContainText('Saknar mängd')
   await expect(page.getByTestId('post-1.4')).toContainText('Okänd st')
   await expect(page.getByTestId('post-1.4')).not.toContainText(' h')
 
   await page.getByTestId('post-1.2').click()
-  await expect(page.getByTestId('kallpanel')).toContainText('Ingen källa, egen bedömning')
+  await expect(page.getByTestId('kallpanel')).toContainText('Ingen källa kopplad')
 
   await page.goto(`${P}/oversikt`)
-  await expect(page.getByRole('heading', { name: 'Antagna mängder' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Inte i underlaget' })).toBeVisible()
 })
 
 test('a requirement says "Utan post" only when no post is linked', async ({ page }) => {
@@ -340,7 +340,7 @@ test('an open row shows each post that takes it, with its hours, and keeps the l
   await page.getByTestId('krav-K2').click()
   const line = page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3')
   await expect(line).toContainText('Lastbalansering')
-  await expect(line).toContainText('1 st × 4 h = 4 h · Mängd antagen')
+  await expect(line).toContainText('1 st × 4 h = 4 h · Inte i underlaget')
   await expect(page.locator('[data-testid^="krav-K"]')).toHaveCount(6)
   // the post's second source, not the row's own quote, opens in the Källpanel
   await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
@@ -538,7 +538,7 @@ test.describe('Inköpslista', () => {
         await expect(panel).toContainText(p.name)
       }
     }
-    await expect(page.getByTestId('inkop-P2')).toContainText('Mängd antagen')
+    await expect(page.getByTestId('inkop-P2')).toContainText('Inte i underlaget')
     // a code shows only where a quote of the product prints it: in the row, on the page and on the card
     await expect(page.getByTestId('inkop-P1')).toContainText('Home 11 · Volta')
     await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
@@ -550,9 +550,9 @@ test.describe('Inköpslista', () => {
       await expect(card, `${id} card`).toHaveCount(1)
       await expect(card.getByText(code, { exact: true }), `${id} code on the card`).toHaveCount(onCard)
     }
-    await expect(page.getByTestId('inkop-P4')).toContainText('Ingen källa, egen bedömning')
+    await expect(page.getByTestId('inkop-P4')).toContainText('Ingen källa kopplad')
     // an unknown count says so, and not that a post is left out of the total
-    await expect(page.getByTestId('inkop-P4').getByText('Mängd okänd', { exact: true })).not.toHaveAttribute('title', /Posten/)
+    await expect(page.getByTestId('inkop-P4').getByText('Saknar mängd', { exact: true })).not.toHaveAttribute('title', /Posten/)
     // a count the reading marks unknown (SM) reads as unknown, also when it carries a number
     await expect(page.getByTestId('inkop-P4').getByTestId('inkop-q')).toHaveText('Okänd')
     await expect(page.getByTestId('inkop-P5')).toContainText('Option, utanför totalen')

@@ -8,7 +8,7 @@ import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { FileCheck } from '../app/reading'
 import {
   FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
-  nextStep, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
+  nextStep, screenShown, sectionUnknown, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
@@ -51,28 +51,23 @@ describe('what exists', () => {
 
 describe('post facts', () => {
   test('source: a ref in refs or qtyRefs, or none', () => {
-    expect(noSourceText(post({ nr: '1', refs: [] }), true)).toBe('Ingen källa, egen bedömning')
+    expect(noSourceText(post({ nr: '1', refs: [] }), true)).toBe('Ingen källa kopplad')
     expect(noSourceText(post({ nr: '1', refs: [ref] }), true)).toBeNull()
     expect(noSourceText(post({ nr: '1', refs: [], qtyRefs: [ref] }), true)).toBeNull()
     expect(noSourceText(post({ nr: '1', refs: [] }), false)).toBeNull()
   })
-  test('quantity origin from the level, unknown when SM or without a quantity', () => {
-    expect(origin('B', 3, true)?.label).toBe('Mängd angiven')
-    expect(origin('R', 3, true)?.label).toBe('Mängd räknad')
-    expect(origin('A', 3, true)?.label).toBe('Mängd antagen')
-    expect(origin('A', 3, true)?.hint).toBe('Mängden är en bedömning, den står inte i underlaget')
-    expect(origin('SM', null, true)?.label).toBe('Mängd okänd')
-    expect(origin('SM', 4, true)?.label).toBe('Mängd okänd')
-    expect(origin('A', null, true)?.label).toBe('Mängd okänd')
-    expect(origin('A', undefined, true)?.label).toBe('Mängd antagen')
+  test('quantity origin in the words of the prototype, Saknar mängd when SM or without a quantity', () => {
+    expect(origin('B', 3, true)?.label).toBe('Står i underlaget')
+    expect(origin('R', 3, true)?.label).toBe('Räknat ur ritning')
+    expect(origin('A', 3, true)?.label).toBe('Inte i underlaget')
+    expect(origin('A', 3, true)?.hint).toBe('Antagen av estim')
+    expect(origin('SM', null, true)?.label).toBe('Saknar mängd')
+    expect(origin('SM', 4, true)?.label).toBe('Saknar mängd')
+    expect(origin('A', null, true)?.label).toBe('Saknar mängd')
+    expect(origin('A', undefined, true)?.label).toBe('Inte i underlaget')
     for (const l of ['I', 'SC', 'SP', 'EXT'] as const) expect(origin(l, 2, true)).toBeUndefined()
     expect(origin('EXT', null, true)).toBeUndefined()
     expect(origin('A', 3, false)).toBeUndefined()
-    expect(segOrigin('S', true)?.label).toBe('Mängd okänd')
-    expect(segOrigin('I', true)).toBeUndefined()
-  })
-  test('no label says "Inte i underlaget" with the backend', () => {
-    for (const l of ['B', 'R', 'A', 'SM'] as const) for (const q of [1, null]) expect(origin(l, q, true)!.label.includes('Inte i underlaget')).toBe(false)
   })
   test('an unknown quantity: no quantity or SM', () => {
     expect(unknownQty({ q: null, lvl: 'A' }, true)).toBe(true)
@@ -255,7 +250,7 @@ describe('headline numbers', () => {
     expect(assumedPosts(b2, c)).toEqual(['2'])
     expect(assumedNote(b2, c, true)).toBe('60 % av timmarna bygger på antagna mängder · 1 post')
     expect(c.seg.A).toBe(assumedPosts(b2, c).reduce((s, nr) => s + c.posts[nr].h, 0))
-    expect(origin(c.posts['2'].lvl, c.posts['2'].q, true)?.label).toBe('Mängd antagen')
+    expect(origin(c.posts['2'].lvl, c.posts['2'].q, true)?.label).toBe('Inte i underlaget')
   })
   test('without the backend the totals carry no note, and the SM posts are the missing ones', () => {
     expect(leftOutNote(bb, calc, false)).toBeNull()

@@ -1,5 +1,5 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
-import { assumedPosts, assumedTitle, leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
+import { assumedPosts, leftOutNote, origin, sectionUnknown, tSource } from '../../lib/truth'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { sessionMap } from '../../projects'
@@ -107,7 +107,7 @@ export default function Moment() {
           {!byRoom && (assumed.size > 0 || onlyAssumed) && (
             <button className="btn" data-testid="mo-assumed" aria-pressed={onlyAssumed} onClick={() => showAssumed(!onlyAssumed)}
               style={{ height: 38, background: onlyAssumed ? 'var(--ink)' : undefined, color: onlyAssumed ? '#fff' : undefined }}>
-              <StatusGlyph kind="half" />{assumedTitle()} <span className="num">{assumed.size}</span>
+              <StatusGlyph kind="half" />Inte i underlaget <span className="num">{assumed.size}</span>
             </button>
           )}
           {rumT && (

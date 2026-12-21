@@ -6,7 +6,6 @@ import type { Seg } from '../../../types/calc'
 import { fmtNum } from '../../../lib/format'
 import { weeksFor } from '../../../lib/calc'
 import type { CalcResult } from '../../../types/calc'
-import { segOrigin } from '../../../lib/truth'
 import { showPanel } from '../../../state/store'
 
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
@@ -61,8 +60,8 @@ export const SEG_LABEL: Record<Seg, [string, string]> = {
   A: ['Inte i underlaget', 'Antagen'],
   S: ['Saknas', 'Mängd saknas'],
 }
-/** Legend label of an hours segment. */
-export const segLabel = (k: Seg) => segOrigin(k)?.label ?? SEG_LABEL[k][0]
+/** Legend label of an hours segment: the five steps of the prototype's legend (map, Shared vocabulary). */
+export const segLabel = (k: Seg) => SEG_LABEL[k][0]
 
 /** Flex segment bar (hours hero 10px, moment rows 18px). */
 export function SegBar({ seg, height = 10, gap = 4, radius = 6, width }: { seg: Record<Seg, number>; height?: number; gap?: number; radius?: number; width?: string }) {

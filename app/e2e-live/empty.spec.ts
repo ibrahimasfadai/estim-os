@@ -22,8 +22,8 @@ test('a scanned page with nothing on it is read as a page without text, its file
 
   await standin({ go: true })
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
-  // the two blank pages are in no el document, so Översikt counts them with the scanned pages, not as not concerning el
-  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toContainText('2skannade, behöver granskas')
+  // every page of both files was read from its picture, so Översikt counts all three with the scanned pages, as Underlag does
+  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toContainText('3skannade, behöver granskas')
 
   // every page of both files was read from its picture, the blank ones too
   await page.goto(`/p/${slug}/underlag`)

@@ -222,8 +222,7 @@ export function unknownPosts(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, 
 /** Översikt's flag for the posts the hours total leaves out, in the design's words (map §8.2): "1 post saknar
  * mängd". */
 export const unknownText = (n: number) => `${plural(n, 'post saknar', 'poster saknar')} mängd`
-/** Beside Moment's total and in the Excel with the backend: what the total leaves out. null when nothing is left out,
- * or without it. */
+/** In the Excel with the backend: what the total leaves out. null when nothing is left out, or without it. */
 export function leftOutNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult, live = LIVE): string | null {
   if (!live) return null
   const n = unknownPosts(b, calc, live).length

@@ -3,11 +3,12 @@
 import { useMemo } from 'react'
 import { useProject } from '../../context'
 import { pageState, toReview } from '../../../viewers/status'
-import type { Krav, ProjectBundle } from '../../../types/bundle'
+import type { Krav, Manifest, ProjectBundle } from '../../../types/bundle'
 import type { FileCheck } from '../../../app/reading'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 import { kravMotKalkyl } from './kr-mot'
+import { pageKind } from './ul-docs'
 import { LIVE, anbudLists, type KravKey, kravKey, unreadFiles } from '../../../lib/truth'
 
 const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', el: '#D6BFA0', other: '#E4E3DF', image: '#D39484' }
@@ -25,26 +26,26 @@ export function kravRows(krav: Pick<Krav, 'status' | 'posts' | 'cat'>[], live = 
   return KRAV_ORDER.map((r) => [r, krav.filter((k) => ROW_OF[kravKey(k, live)] === r).length])
 }
 
-/** Every page once, in the same states as Underlag. An unlinked page is split by its document's discipline only: no
- * judgement per page. A page without text that no el document holds is one nobody could read, so it counts with the
- * scanned pages, not as a page that does not concern el. A file the file check names a copy counts through its
- * original (D42 b). A file of the result that opens in no document, such as an Excel sheet, still counts by its pages. */
-export function pageRows(b: ProjectBundle, files: FileCheck[] | null) {
+/** Every page once, as Underlag counts it (pageKind), so a page read from its picture is scanned whatever it gave. An
+ * unlinked page is split by its document's discipline only: no judgement per page. A copy of an earlier page counts
+ * there, in the total too, and a file the file check names a copy counts through its original (D42 b). A file of the
+ * result that opens in no document, such as an Excel sheet, still counts by its pages. */
+export function pageRows(b: ProjectBundle, m: Manifest, files: FileCheck[] | null) {
   const n = { post: 0, krav: 0, el: 0, other: 0, image: 0 }
-  let docPages = 0
-  for (const d of b.docs) d.pages.forEach((pg, i) => {
-    docPages++
-    const s = pageState(b, d, i + 1)
-    if (s === 'link') n.post++
-    else if (s === 'krav') n.krav++
-    else if (s === 'image') n.image++
-    else if (toReview(b, d, i + 1, s)) n.el++
-    else if (pg.status === 'none') n.image++
+  let copied = 0
+  for (const d of b.docs) d.pages.forEach((_, i) => {
+    const k = pageKind(b, m, d, i + 1)
+    if (!k) copied++
+    else if (k === 'link') n.post++
+    else if (k === 'krav') n.krav++
+    else if (k === 'scan') n.image++
+    else if (toReview(b, d, i + 1, pageState(b, d, i + 1))) n.el++
     else n.other++
   })
+  const docPages = n.post + n.krav + n.el + n.other + n.image
   const copies = new Set((files ?? []).filter((f) => f.kind === 'duplicate').map((f) => f.name))
   const filePages = b.files.filter((f) => !copies.has(f.folder ? `${f.folder}/${f.name}` : f.name)).reduce((a, f) => a + (f.pages || 0), 0)
-  const total = Math.max(filePages, docPages)
+  const total = Math.max(filePages - copied, docPages)
   n.other += total - docPages
   return { total, ...n }
 }
@@ -91,12 +92,12 @@ function useGoUnderlag() {
 }
 
 export function ReadCard() {
-  const { b, files, st, sym, calc } = useProject()
+  const { b, m, files, st, sym, calc } = useProject()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const go = useGoTab()
   const toUnderlag = useGoUnderlag()
 
-  const pages = useMemo(() => pageRows(b, files), [b, files])
+  const pages = useMemo(() => pageRows(b, m, files), [b, m, files])
   const reviewed = Object.keys(st.pageReviewed).length
   const kravBy = kravRows(b.krav)
   const symBoxes = Object.values(sym).reduce((a, f) => a + f.boxes.length, 0)

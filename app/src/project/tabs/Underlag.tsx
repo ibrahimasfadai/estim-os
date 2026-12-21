@@ -7,15 +7,13 @@ import type { GlyphKind } from '../../ui/level'
 import { useProject } from '../context'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
-import { postsOnDoc } from '../../viewers/pageIndex'
-import { pageState, type PState } from '../../viewers/status'
+import { pageKey, postsOnDoc } from '../../viewers/pageIndex'
+import { pageState } from '../../viewers/status'
 import { unreadFiles } from '../../lib/truth'
 import { unreadLine } from '../../app/reading'
-import { orderGroups } from './parts/ul-docs'
+import { orderGroups, pageKind, type PageKind } from './parts/ul-docs'
 
-type Kind = 'link' | 'krav' | 'info' | 'scan'
-const KIND_OF: Record<PState, Kind> = { link: 'link', krav: 'krav', read: 'info', info: 'info', none: 'info', image: 'scan' }
-const BAR: Record<Kind, string> = { link: 'rgba(23,22,43,.6)', krav: 'rgba(23,22,43,.38)', info: 'rgba(23,22,43,.10)', scan: '#B9705F' }
+const BAR: Record<PageKind, string> = { link: 'rgba(23,22,43,.6)', krav: 'rgba(23,22,43,.38)', info: 'rgba(23,22,43,.10)', scan: '#B9705F' }
 const GRID = 'minmax(0,1fr) 120px 150px minmax(150px,.8fr)'
 const ROW_LIMIT = 14
 const row: React.CSSProperties = { display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left' }
@@ -30,20 +28,22 @@ export default function Underlag() {
   const openFlag = (f: Flag) => select(`f:${f.id}`, f.refs[0])
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
-  const rows = useMemo(() => docs.map((d) => {
-    const c: Record<Kind, number> = { link: 0, krav: 0, info: 0, scan: 0 }
-    const ocr = m.docs[d.id]?.ocr ?? []
-    const states = d.pages.map((_, i) => pageState(b, d, i + 1))
-    // a page read from its picture is scanned whatever it gave; a copy of another page counts there
-    d.pages.forEach((pg, i) => { if (!pg.duplicateOf) c[ocr.includes(i + 1) || pg.status === 'image' ? 'scan' : KIND_OF[states[i]]]++ })
-    const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
-    const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
-    const first = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
-    return { d, c, n: nrs.length, h, first }
-  }), [b, m, calc, docs])
+  const rows = useMemo(() => {
+    const noPost = new Set(b.krav.filter((k) => !k.posts?.length).flatMap((k) => k.refs.map((r) => pageKey(r.d, r.p))))
+    return docs.map((d) => {
+      const c: Record<PageKind, number> = { link: 0, krav: 0, info: 0, scan: 0 }
+      d.pages.forEach((_, i) => { const k = pageKind(b, m, d, i + 1); if (k) c[k]++ })
+      const states = d.pages.map((_, i) => pageState(b, d, i + 1))
+      const open = d.pages.filter((pg, i) => !pg.duplicateOf && noPost.has(pageKey(d.id, i + 1))).length
+      const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
+      const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
+      const first = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
+      return { d, c, open, n: nrs.length, h, first }
+    })
+  }, [b, m, calc, docs])
   const unread = [
-    ...unreadFiles(files).map((f) => ({ name: f.name, sub: unreadLine(f), testid: 'ul-unread-file' })),
-    ...(b.unrendered ?? []).map((u) => ({ name: u.label, sub: '', testid: 'ul-unread-row' })),
+    ...unreadFiles(files).map((f) => ({ name: f.name, sub: unreadLine(f), sidor: '–', testid: 'ul-unread-file' })),
+    ...(b.unrendered ?? []).map((u) => ({ name: u.label, sub: u.note, sidor: plural(u.files, 'fil', 'filer'), testid: 'ul-unread-row' })),
   ]
 
   const tot = rows.reduce((a, r) => ({ link: a.link + r.c.link, krav: a.krav + r.c.krav, info: a.info + r.c.info, scan: a.scan + r.c.scan }), { link: 0, krav: 0, info: 0, scan: 0 })
@@ -99,7 +99,7 @@ export default function Underlag() {
                   <span className="ell" style={{ display: 'block', fontSize: 14, lineHeight: 1.4 }} title={u.name}>{u.name}</span>
                   {u.sub && <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{u.sub}</span>}
                 </span>
-                <span className="num" style={quiet}>–</span>
+                <span className="num" style={quiet}>{u.sidor}</span>
                 <span className="num" style={quiet}>–</span>
                 <Note glyph="x" t="Kunde inte läsas" />
               </div>
@@ -142,12 +142,13 @@ function Note({ glyph, t }: { glyph: GlyphKind; t: string }) {
   )
 }
 
-function DocRow({ d, c, n, h, first, on, onOpen }: { d: Doc; c: Record<Kind, number>; n: number; h: number; first: number; on: boolean; onOpen: (r: Ref) => void }) {
+function DocRow({ d, c, open, n, h, first, on, onOpen }: { d: Doc; c: Record<PageKind, number>; open: number; n: number; h: number; first: number; on: boolean; onOpen: (r: Ref) => void }) {
   const notes: [GlyphKind, string][] = []
   if (c.scan) notes.push(['x', plural(c.scan, 'sida skannad, svårläst', 'sidor skannade, svårlästa')])
-  if (c.krav) notes.push(['half', plural(c.krav, 'sida gav leveranskrav utan post', 'sidor gav leveranskrav utan post')])
+  // a page that holds a requirement no post takes, whatever else the page gave
+  if (open) notes.push(['half', plural(open, 'sida gav leveranskrav utan post', 'sidor gav leveranskrav utan post')])
   if (c.info && (n || c.krav || c.scan)) notes.push(['ring', plural(c.info, 'sida rör inte el', 'sidor rör inte el')])
-  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
+  if (!notes.length) notes.push(n || c.krav ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
   return (
     <button className="b hov" data-testid={`ul-doc-${d.id}`} onClick={() => onOpen({ d: d.id, p: first })}
       style={{ ...row, background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
@@ -158,7 +159,7 @@ function DocRow({ d, c, n, h, first, on, onOpen }: { d: Doc; c: Record<Kind, num
       <span>
         <span className="num" style={{ display: 'block', fontSize: 13 }}>{d.view === 'table' ? 'Lista' : plural(d.pages.length, 'sida', 'sidor')}</span>
         <span style={{ display: 'flex', gap: 2, marginTop: 6, height: 4, width: 96 }}>
-          {(['link', 'krav', 'info', 'scan'] as Kind[]).filter((k) => c[k]).map((k) => <span key={k} style={{ flex: c[k], borderRadius: 2, background: BAR[k] }} />)}
+          {(['link', 'krav', 'info', 'scan'] as PageKind[]).filter((k) => c[k]).map((k) => <span key={k} style={{ flex: c[k], borderRadius: 2, background: BAR[k] }} />)}
         </span>
       </span>
       <span className="num" style={{ fontSize: 13, lineHeight: 1.45 }}>

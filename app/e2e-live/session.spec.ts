@@ -251,12 +251,18 @@ test('without a session, a project\'s address draws nothing of the app before th
   expect(await page.evaluate(() => sessionStorage.getItem('drawn'))).toBeNull()
 })
 
-test('when the server does not end the session, the person stays logged in and is told so', async ({ page }) => {
+test('when the server does not end the session, the person stays logged in and is told so until they close the message', async ({ page }) => {
   const person = await newPerson(page, 'kvar@example.com')
+  await page.clock.install()
   await page.goto(`${P}/krav`)
   await page.route('**/api/logout', (r) => r.fulfill({ status: 503, body: '' }))
   await page.getByTestId('log-out').click()
   await expect(page.getByTestId('toast')).toHaveText('Du är fortfarande inloggad.')
+  // the toast stays until its × closes it
+  await page.clock.fastForward('00:30')
+  await expect(page.getByTestId('toast')).toBeVisible()
+  await page.getByRole('button', { name: 'Stäng' }).click()
+  await expect(page.getByTestId('toast')).toHaveCount(0)
   await expect(page).toHaveURL(`${P}/krav`)
   await expect(page.getByTestId('me')).toHaveText(person.email)
   await page.unroute('**/api/logout')

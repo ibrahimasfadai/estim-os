@@ -22,7 +22,7 @@ test('while the frame is asked, one line says so and the steps before it are a r
   expect(v.title).toBe('Lägger upp kalkylens poster')
   expect(v.record).toEqual(RECORD)
   expect(v.side).toEqual([])
-  expect(v.note).toBe('Du kan stänga fliken. Läsningen fortsätter, och projektet finns under Aktiva projekt.')
+  expect(v.note).toBe('Du kan stänga fliken. Läsningen fortsätter, och projektet finns under Förfrågningar.')
 })
 
 test('the steps that run side by side are said together, each in its own tense', () => {

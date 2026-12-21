@@ -82,9 +82,9 @@ export default function Sidebar() {
         </button>
       )}
 
+      {full && <div style={{ height: 1, background: 'var(--head)', margin: '12px 10px 0', flex: 'none' }} />}
       {full && (added.length > 0 || waiting.length > 0) && (
         <>
-          <div style={{ height: 1, background: 'var(--head)', margin: '12px 10px 0', flex: 'none' }} />
           <div style={{ padding: '14px 10px 6px', fontSize: 13, color: 'var(--ink-2)', flex: 'none' }}>Senaste projekt</div>
           {waiting.map((q) => {
             const open = openId === q.id

@@ -84,7 +84,7 @@ test('a project that was not uploaded in the app has no delete button, and the s
   expect((await page.request.get('/b/brf-lonnen/manifest.json')).status()).toBe(200)
 })
 
-test('Avbryt, Escape and a click beside the question remove nothing', async ({ page }) => {
+test('Avbryt, Escape and a click beside the question remove nothing, and Ta bort projekt then removes it', async ({ page }) => {
   const slug = await drop(page)
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
   for (const leave of [
@@ -99,6 +99,10 @@ test('Avbryt, Escape and a click beside the question remove nothing', async ({ p
   await expect(page.getByTestId(`list-row-${slug}`)).toBeVisible()
   expect((await page.request.get(`/api/projects/${slug}`)).status()).toBe(200)
   expect((await page.request.get(`/b/${slug}/manifest.json`)).status()).toBe(200)
+
+  await askToRemove(page, slug)
+  await page.getByTestId('confirm-act').click()
+  await expect(page.getByTestId(`list-row-${slug}`)).toHaveCount(0)
 })
 
 test('a project being read is not removed, and the screen says to cancel the reading first', async ({ page }) => {

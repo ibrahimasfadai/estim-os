@@ -154,7 +154,7 @@ test('a tender dropped on Start opens as a new project, and Start then leads bac
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
   await page.goBack()
   await expect(page).toHaveURL(/:\d+\/$/)
-  await expect(page.getByTestId('continue')).toHaveText('Brf Lönnen · Läses →')
+  await expect(page.getByTestId('continue')).toHaveText('Brf Lönnen · Läser →')
   await page.getByTestId('continue').click()
   await expect(page).toHaveURL(at)
 })

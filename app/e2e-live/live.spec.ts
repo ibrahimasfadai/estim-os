@@ -72,6 +72,16 @@ test('what pretends is gone, and its routes lead to a page that exists', async (
   await expect(page.getByTestId('kallpanel').getByRole('button', { name: 'Inställningar' })).toHaveCount(0)
 })
 
+test('Start leads back to the project added last, with what is left to complete', async ({ page }) => {
+  const [last] = (await (await page.request.get('/api/projects')).json()) as { id: string; name: string; reading?: object }[]
+  await page.goto('/')
+  const link = page.getByTestId('continue')
+  await expect(link).toContainText(last.name)
+  if (!last.reading) await expect(link).toHaveText(/ · (\d+ att komplettera|Inga öppna punkter) →$/)
+  await link.click()
+  await expect(page).toHaveURL(new RegExp(`/p/${last.id}/oversikt$`))
+})
+
 test('the list shows nothing below the header before the list is read, then says it has no projects and leads to a new one', async ({ page }) => {
   let answer = () => {}
   const read = new Promise<void>((r) => { answer = r })

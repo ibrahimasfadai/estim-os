@@ -6,13 +6,15 @@ import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
 import { preloadKolven } from '../app/preload'
 import { useReadings } from '../app/readings'
-import { PHASE, phaseOf } from '../app/reading'
+import { pending, phaseOf, type Phase } from '../app/reading'
 import { handOver } from '../app/dropped'
 import { projectPath } from '../app/nav'
 import { nextStep, screenShown } from '../lib/truth'
 import DropZone from './DropZone'
 
 let visits = 0
+/** Decision D18's words for a tender whose reading has not given a result; a finished managed reading has none here. */
+const readingWord = (phase: Phase) => (pending(phase) ? 'Läser' : phase === 'cancelled' ? 'Läsningen är stoppad' : phase === 'done' ? '' : 'Läsningen stannade')
 
 export default function Home() {
   const nav = useNavigate()
@@ -28,7 +30,7 @@ export default function Home() {
   const greeting = hr < 10 ? 'God morgon' : hr < 17 ? 'God eftermiddag' : 'God kväll'
   const done = latest && bundle ? { id: latest, name: names[latest] || bundle.meta.name, meta: nextStep(bundle).text } : null
   const cont = reading && (!latest || (bundle && reading.addedAt >= bundle.meta.addedAt))
-    ? { id: reading.id, name: reading.name, meta: PHASE[phaseOf(reading.reading)].short } : done
+    ? { id: reading.id, name: reading.name, meta: readingWord(phaseOf(reading.reading)) } : done
 
   return (
     <div style={{ padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
@@ -47,7 +49,7 @@ export default function Home() {
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>Fortsätt där du var</div>
               <button className="b" data-testid="continue" onClick={() => nav(projectPath(cont))} style={{ fontSize: 14, color: 'var(--ink)', marginTop: 6, minHeight: 28, maxWidth: '100%', overflowWrap: 'anywhere' }}>
-                {cont.name} · {cont.meta} →
+                {cont.name}{cont.meta && ` · ${cont.meta}`} →
               </button>
             </div>
           )}

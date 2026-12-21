@@ -1,5 +1,6 @@
 // The reference design's one question before an act that cannot be undone: a rose mark, the question, what goes, and
-// Avbryt beside a rose button that repeats the act.
+// Avbryt beside a rose button that repeats the act. It opens over the whole page, wherever it is rendered.
+import { createPortal } from 'react-dom'
 import type { LucideIcon } from 'lucide-react'
 
 interface Props {
@@ -14,7 +15,7 @@ interface Props {
 }
 
 export function Confirm({ Icon, title, body, act, busy, why, onCancel, onConfirm }: Props) {
-  return (
+  return createPortal(
     <div onClick={onCancel} onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
       style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(23,22,43,.28)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, animation: 'fadeIn .15s ease both' }}>
       <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body" data-testid="confirm" onClick={(e) => e.stopPropagation()}
@@ -29,6 +30,7 @@ export function Confirm({ Icon, title, body, act, busy, why, onCancel, onConfirm
             style={{ height: 38, padding: '0 18px', borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 14, fontWeight: 500, opacity: busy ? 0.45 : 1, cursor: busy ? 'default' : 'pointer' }}>{act}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

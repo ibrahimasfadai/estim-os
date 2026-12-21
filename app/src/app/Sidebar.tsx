@@ -12,7 +12,7 @@ import { projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
 import { homePath, screenShown } from '../lib/truth'
-import { logOut, useMe } from './me'
+import { logOut, useCanUpload, useMe } from './me'
 import { toast } from '../export/download'
 
 const SW = 1.6
@@ -22,9 +22,11 @@ export default function Sidebar() {
   const loc = useLocation()
   const w = where(loc.pathname)
   const added = useStore((s) => s.added)
+  const canUpload = useCanUpload()
   const readings = useReadings((s) => s.list)
   const names = useReadings((s) => s.names)
   const sending = useReadings((s) => s.sending)
+  const unsent = useReadings((s) => s.unsent)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const bundles = useBundles(added)
@@ -39,8 +41,9 @@ export default function Sidebar() {
   })
   const newProject = () => nav('/nytt')
   const onNew = w.kind === 'upload'
-  const waiting = [...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short })),
-    ...readings.filter((r) => !sending[r.id]).map((r) => ({ id: r.id, name: r.name, short: PHASE[phaseOf(r.reading)].short }))]
+  const waiting = [...unsent.map((u) => ({ id: u.id, name: u.name, short: 'Ny', to: `/nytt/${u.id}` })),
+    ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short, to: `/p/${id}/oversikt` })),
+    ...readings.filter((r) => !sending[r.id]).map((r) => ({ id: r.id, name: r.name, short: PHASE[phaseOf(r.reading)].short, to: `/p/${r.id}/oversikt` }))]
 
   return (
     <nav aria-label="Huvudmeny" className="tabs" style={{
@@ -71,7 +74,7 @@ export default function Sidebar() {
         <FileText size={17} strokeWidth={SW} />
         {full && <><span style={{ flex: 1 }}>Aktiva projekt</span><span className="num" style={{ fontSize: 12.5, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + waiting.length}</span></>}
       </button>
-      {screenShown('upload') && (
+      {canUpload && (
         <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
           <FilePlus size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Nytt projekt</span>}
         </button>
@@ -84,7 +87,7 @@ export default function Sidebar() {
           {waiting.map((q) => {
             const open = openId === q.id
             return (
-              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(`/p/${q.id}/oversikt`)} aria-current={open ? 'true' : undefined}
+              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(q.to)} aria-current={open ? 'true' : undefined}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 46, padding: '4px 12px', borderRadius: 14, color: 'var(--ink)', flex: 'none' }}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: open ? 500 : 400 }}>{q.name}</span>

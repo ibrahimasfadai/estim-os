@@ -1,7 +1,9 @@
 // Owner: U1. A dropped folder, zip or set of files as the tender to upload: each file with its path in the tender
 // folder, and the name and slug the new project gets. A zip goes as it is; the pipeline unpacks it.
 
-const baseName = (p: string) => p.split('/').pop() ?? p
+export const baseName = (p: string) => p.split('/').pop() ?? p
+const KINDS: Record<string, string> = { pdf: 'PDF', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel', csv: 'Excel', dwg: 'Ritning', zip: 'ZIP' }
+export const kindOf = (p: string) => KINDS[p.split('.').pop()?.toLowerCase() ?? ''] ?? 'Fil'
 const hidden = (p: string) => p.split('/').some((s) => s.startsWith('.') || s === '__MACOSX') || /^(thumbs\.db|desktop\.ini)$/i.test(baseName(p))
 
 export interface Picked { path: string; file: File }

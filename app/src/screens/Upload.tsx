@@ -1,15 +1,23 @@
 // Owner: U1. New project: drop the tender folder, or choose it, and the project opens at once on its wait screen.
-import { useNavigate } from 'react-router'
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { upload } from '../app/readings'
+import { useCanUpload } from '../app/me'
 import { askToNotify } from '../app/ends'
 import type { Drop } from '../app/upload'
 import { privateSession } from '../projects'
+import { homePath } from '../lib/truth'
 import PrivateUpload from './PrivateUpload'
 import DropZone from './DropZone'
 
 export default function Upload() {
   const nav = useNavigate()
-  if (privateSession()) return <PrivateUpload />
+  const { tender } = useParams()
+  const { key } = useLocation()
+  const can = useCanUpload()
+  if (!can) return <Navigate to="/projekt" replace />
+  if (tender && !privateSession()) return <Navigate to={homePath()} replace />
+  // each way in starts the screen anew, with nothing chosen
+  if (privateSession()) return <PrivateUpload key={key} tender={tender} />
   // the first slug opens the project; one the API had taken is replaced by the next, in place
   const start = (d: Drop) => {
     askToNotify()

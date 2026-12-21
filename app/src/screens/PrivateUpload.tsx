@@ -1,200 +1,241 @@
-import { useEffect, useRef, useState } from 'react'
+// Nytt projekt with the backend. "Läs underlaget" hashes and sends the dropped tender and starts its reading. An upload
+// whose files are not all sent is a row of the list and continues here at /nytt/<tender>.
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { plural } from '../lib/format'
 import { refreshProjects } from '../app/readings'
-import { useMe } from '../app/me'
-import { cancel, closed, Rejected, resume, submit, transfers, type Checked, type Selection, type Submission, type Transfers } from '../app/privateUpload'
+import { useUploadFirms } from '../app/me'
+import { baseName, kindOf, type Drop } from '../app/upload'
+import { check, GONE, lacks, open, percent, progressOf, Refused, seal, send, waiting, type Sending, type Upload } from '../app/privateUpload'
 import DropZone from './DropZone'
 
-function fileList(paths: string[], name?: string) {
-  return (
-    <section className="glass" style={{ display: 'grid', gap: 10, padding: 18, overflowWrap: 'anywhere' }}>
-      <strong>{name && name !== 'Nytt projekt' && `${name} · `}{plural(paths.length, 'fil', 'filer')}</strong>
-      <div style={{ display: 'grid', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
-        {paths.map((path, i) => <bdi key={i}>{path}</bdi>)}
+type View =
+  | { at: 'pick'; drop?: Drop; note?: string }
+  | { at: 'send'; sending: Sending; stop?: 'broken' | 'unconfirmed' }
+  | { at: 'resume'; upload: Upload; drop?: Drop; note?: string }
+  | { at: 'lost' }
+  | { at: 'wait' }
+/** What "Läs underlaget" sends: the drop, the firm it goes to, the ticket that opens it once, the tender once open. */
+interface Work { drop: Drop; firm: string; ticket: string; tender?: string }
+
+const byPath = (d: Drop): Drop => ({ ...d, files: d.files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) })
+const COLUMN = { padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' } as const
+const ICON = {
+  doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5',
+  drw: 'M4 4h16v16H4zM4 13h8V4M12 9h3M12 13v7',
+  lst: 'M5 4h14v16H5zM5 9h14M5 14h14M10 4v16',
+}
+const iconOf = (kind: string) => (kind === 'Excel' ? ICON.lst : kind === 'Ritning' ? ICON.drw : ICON.doc)
+const ring = { width: 14, height: 14, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.6px rgba(23,22,43,.12)', borderTop: '1.6px solid var(--ink)' }
+
+export default function PrivateUpload({ tender }: { tender?: string }) {
+  const navigate = useNavigate()
+  const firms = useUploadFirms()
+  const [firm, setFirm] = useState(firms.length === 1 ? firms[0].id : '')
+  const [more, setMore] = useState(false)
+  const [view, setView] = useState<View>(() => tender ? { at: 'wait' }
+    : { at: 'pick', note: new URLSearchParams(location.search).has('avslutad') ? GONE : undefined })
+  const work = useRef<Work>(undefined)
+  const active = useRef<AbortController>(undefined)
+
+  function run(task: (signal: AbortSignal) => Promise<void>) {
+    if (active.current && !active.current.signal.aborted) return
+    const controller = new AbortController()
+    active.current = controller
+    void task(controller.signal).finally(() => { if (active.current === controller) active.current = undefined })
+  }
+
+  async function opened(id: string, signal: AbortSignal) {
+    await refreshProjects().catch(() => undefined)
+    if (!signal.aborted) void navigate(`/p/${id}/oversikt`, { replace: true })
+  }
+
+  async function load(id: string, signal: AbortSignal, note?: string) {
+    try {
+      const upload = await check(id, signal)
+      if (upload.state !== 'open' && upload.run_id) return opened(id, signal)
+      if (signal.aborted) return
+      // a check after a break keeps the files this page still holds
+      const drop = !note && work.current?.tender === id && work.current.drop.files.length ? work.current.drop : undefined
+      setView(upload.state !== 'open' ? { at: 'send', sending: { files: progressOf(upload), at: 0 }, stop: 'unconfirmed' }
+        : { at: 'resume', upload, drop, note: note ?? (drop && lacks(upload, drop)) ?? undefined })
+    } catch (e) {
+      if (!signal.aborted) setView(e instanceof Refused ? { at: 'pick', note: e.message } : { at: 'lost' })
+    }
+  }
+
+  async function go(signal: AbortSignal) {
+    const w = work.current!
+    let last: Sending | undefined
+    const track = (s: Sending) => { last = s; if (!signal.aborted) setView({ at: 'send', sending: s }) }
+    try {
+      let upload: Upload
+      if (w.tender) upload = await check(w.tender, signal)
+      else {
+        track({ files: waiting(w.drop), at: 0 })
+        upload = await open(w.firm, w.ticket, w.drop, signal)
+        w.tender = upload.tender
+        void refreshProjects().catch(() => {})
+      }
+      if (upload.state === 'open') {
+        await send(upload, w.drop, signal, track)
+        if (await seal(upload, signal)) return opened(upload.tender, signal)
+      } else if (upload.run_id) return opened(upload.tender, signal)
+      if (!signal.aborted) setView({ at: 'send', sending: last ?? { files: progressOf(upload), at: 0 }, stop: 'unconfirmed' })
+    } catch (e) {
+      if (signal.aborted) return
+      if (!(e instanceof Refused)) return setView(last ? { at: 'send', sending: last, stop: 'broken' } : { at: 'lost' })
+      if (w.tender && e.message !== GONE) return load(w.tender, signal, e.message)
+      work.current = undefined
+      setView({ at: 'pick', note: e.message })
+    }
+  }
+
+  const arrive = useEffectEvent(() => { if (tender) run((signal) => load(tender, signal)) })
+  useEffect(() => arrive(), [])
+  useEffect(() => () => active.current?.abort(), [])
+  // the progress card opens at its heading, wherever the files card was scrolled to
+  useEffect(() => { if (view.at === 'send') window.scrollTo(0, 0) }, [view.at])
+
+  const recheck = () => {
+    const id = work.current?.tender ?? tender
+    if (id) run((signal) => load(id, signal))
+  }
+  const pick = (d: Drop) => {
+    setMore(false)
+    setView((v) => v.at === 'resume' ? { ...v, drop: byPath(d), note: lacks(v.upload, d) ?? undefined } : { at: 'pick', drop: byPath(d) })
+  }
+
+  if (view.at === 'wait') return null
+  if (view.at === 'send') return <Progress sending={view.sending} stop={view.stop} onBroken={() => run(go)} onUnconfirmed={recheck} />
+  if (view.at === 'lost') return (
+    <div style={COLUMN}>
+      <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 16 }}>
+        <Note>Kontakten bröts.</Note>
+        <button className="btnp" onClick={recheck} style={{ height: 40, padding: '0 20px' }}>Kontrollera igen</button>
       </div>
-    </section>
+    </div>
+  )
+
+  const read = <button className="btnp" disabled={view.at === 'pick' && !firm} style={{ marginTop: 22, height: 40, padding: '0 20px' }} onClick={() => {
+    work.current = view.at === 'pick'
+      ? { drop: view.drop!, firm, ticket: crypto.randomUUID() }
+      : { drop: view.drop ?? { files: [], name: view.upload.name }, firm: view.upload.firm, ticket: '', tender: view.upload.tender }
+    run(go)
+  }}>Läs underlaget</button>
+
+  const rest = view.at === 'resume' ? progressOf(view.upload).some((f) => f.stored < f.parts) : true
+  return (
+    <div style={COLUMN}>
+      <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {rest && <DropZone onAccepted={pick} />}
+        {view.note && <Note>{view.note}</Note>}
+        {view.at === 'pick' && view.drop && (
+          <section className="glass" style={{ padding: '22px 26px 24px' }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(view.drop.files.length, 'fil', 'filer')}</div>
+            <div style={{ marginTop: 6 }}>
+              {(more ? view.drop.files : view.drop.files.slice(0, 5)).map(({ path }) => (
+                <div key={path} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, borderBottom: '1px solid var(--row)' }}>
+                  <span className="ell" style={{ flex: 1, minWidth: 0, fontSize: 13.5 }}>{baseName(path)}</span>
+                  <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{kindOf(path)}</span>
+                  <button className="b" aria-label={`Ta bort ${baseName(path)}`} style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-2)', flex: 'none' }}
+                    onClick={() => setView((v) => {
+                      if (v.at !== 'pick' || !v.drop) return v
+                      const files = v.drop.files.filter((f) => f.path !== path)
+                      return { at: 'pick', drop: files.length ? { ...v.drop, files } : undefined }
+                    })}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                  </button>
+                </div>
+              ))}
+              {view.drop.files.length > 5 && (
+                <button className="b" onClick={() => setMore(!more)} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 40 }}>
+                  {more ? 'Visa färre' : `${plural(view.drop.files.length - 5, 'fil', 'filer')} till`}
+                </button>
+              )}
+            </div>
+            {firms.length > 1 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 22, fontSize: 13, color: 'var(--ink-2)' }}>Bolag
+                <select className="in" value={firm} onChange={(e) => setFirm(e.target.value)} style={{ height: 36, borderRadius: 999, padding: '0 12px', fontSize: 14 }}>
+                  <option value="" disabled>Välj bolag</option>
+                  {firms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </label>
+            )}
+            {read}
+          </section>
+        )}
+        {view.at === 'resume' && (
+          <section className="glass" style={{ padding: '22px 26px 24px' }}>
+            <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(view.upload.files.length, 'fil', 'filer')}</div>
+            <div style={{ marginTop: 6 }}>
+              {progressOf(view.upload).map((f) => <Row key={f.path} path={f.path} state={f.stored === f.parts ? 'done' : 'waiting'} />)}
+            </div>
+            {(!rest || (view.drop && !view.note)) && read}
+          </section>
+        )}
+      </div>
+    </div>
   )
 }
 
-export default function PrivateUpload() {
-  const navigate = useNavigate()
-  const firms = useMe(s => s.me?.firms) ?? []
-  const [list, setList] = useState<Transfers>()
-  const [firm, setFirm] = useState('')
-  const [current, setCurrent] = useState<Checked>()
-  const [selection, setSelection] = useState<Selection>()
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState(() => new URLSearchParams(location.search).has('avslutad') ? closed : '')
-  const active = useRef<AbortController | null>(null)
-
-  function show(result: Transfers) {
-    setList(result)
-    setFirm(result.firms.length === 1 ? result.firms[0] : '')
-  }
-
-  useEffect(() => {
-    let disposed = false
-    transfers().then(result => { if (!disposed) show(result) })
-      .catch(() => { if (!disposed) setError('Det gick inte att hämta uppladdningarna. Ladda om sidan.') })
-    return () => { disposed = true; active.current?.abort() }
-  }, [])
-
-  function remember(upload: Submission) {
-    setCurrent(upload)
-    setList(old => old && { ...old, uploads: [upload, ...old.uploads.filter(u => u.tender !== upload.tender)] })
-  }
-
-  async function follow(upload: Checked, signal: AbortSignal) {
-    if (upload.state === 'open') {
-      setCurrent(upload)
-      if (upload.uncertain) setError('Det gick inte att bekräfta om underlaget skickades för läsning.')
-      return
-    }
-    remember(upload)
-    if (!upload.run_id) return
-    setMessage('Öppnar läsningen …')
-    const projects = await refreshProjects().catch(() => undefined)
-    if (signal.aborted || document.body.hidden || location.pathname !== '/nytt') return
-    if (projects?.some(p => p.id === upload.tender && p.run_id === upload.run_id))
-      void navigate(`/p/${upload.tender}/oversikt`, { replace: true })
-    else setError('Underlaget är inskickat. Det gick inte att öppna läsningen.')
-  }
-
-  function clearSelection() {
-    setError('')
-    setSelection(undefined)
-  }
-
-  function back() {
-    setCurrent(undefined)
-    clearSelection()
-  }
-
-  function begin() {
-    active.current = new AbortController()
-    clearSelection()
-    return active.current.signal
-  }
-
-  function finish(signal: AbortSignal) {
-    if (signal.aborted) return
-    active.current = null
-    setMessage('')
-  }
-
-  async function check(item: Submission, confirmed?: string[]) {
-    if (active.current) return
-    const signal = begin()
-    setCurrent(item)
-    setMessage(confirmed ? 'Skickar filerna för kontroll …' : 'Kontrollerar uppladdningen …')
-    try {
-      const checked = await resume(item, signal, confirmed)
-      if (!signal.aborted) await follow(checked, signal)
-    } catch (e) {
-      if (signal.aborted) return
-      if (e instanceof Rejected) {
-        back()
-        setError(e.message)
-      } else {
-        setCurrent({ ...item, uncertain: true })
-        setError('Det gick inte att bekräfta uppladdningens status.')
-      }
-    } finally { finish(signal) }
-  }
-
-  async function send() {
-    if (active.current || !selection || selection.firm !== (current?.firm ?? firm)) return
-    const signal = begin()
-    let retry = selection
-    try {
-      const done = await submit(selection, signal, upload => {
-        if (signal.aborted) return
-        retry = { ...selection, tender: upload.tender }
-        remember(upload)
-      }, message => { if (!signal.aborted) setMessage(message) })
-      if (!signal.aborted) await follow(done, signal)
-    } catch (e) {
-      if (signal.aborted) return
-      if (e instanceof Rejected) setError(e.message)
-      else {
-        setError('Uppladdningen avbröts. Du kan fortsätta där den stannade.')
-        setSelection(retry)
-      }
-    } finally { finish(signal) }
-  }
-
-  async function stop() {
-    if (!current || message === 'Avbryter …') return
-    active.current?.abort()
-    const signal = begin()
-    setMessage('Avbryter …')
-    try {
-      await cancel(current.tender, signal)
-      if (signal.aborted) return
-      back()
-      setList(old => old && { ...old, uploads: old.uploads.filter(u => u.tender !== current.tender) })
-    } catch {
-      if (signal.aborted) return
-      setCurrent({ ...current, uncertain: true })
-      setError('Det gick inte att bekräfta avbrottet.')
-    } finally { finish(signal) }
-  }
-
-  const company = (id: string) => {
-    const name = firms.find(f => f.id === id)?.name
-    return firms.some(f => f.id !== id && f.name === name) ? `${name} · ${id.slice(0, 8)}` : name
-  }
-  const title = (s: Submission) => `${company(s.firm)} · ${s.name} · ${s.tender.slice(0, 8)}`
-  const readingLink = (item: Submission) => item.run_id
-    ? <a className="btn" href={`/p/${item.tender}/oversikt`}>Visa läsning</a>
-    : <span>Filerna är kontrollerade och sparade.</span>
+/** The send, file by file: the heading and percent, a 3 px bar, and a row per file, as the reading's progress card. */
+function Progress({ sending, stop, onBroken, onUnconfirmed }: { sending: Sending; stop?: 'broken' | 'unconfirmed'; onBroken: () => void; onUnconfirmed: () => void }) {
+  const p = percent(sending)
+  const done = sending.files.filter((f) => f.stored === f.parts).length
   return (
-    <main style={{ width: 'min(560px, calc(100% - 48px))', margin: '9vh auto 80px', display: 'grid', gap: 18 }}>
-      {current ? <h2 style={{ margin: 0, fontWeight: 500 }}>{title(current)}</h2>
-        : list && (list.firms.length ? (
-          <label style={{ display: 'grid', gap: 6 }}>Företag
-            <select className="in" value={firm} disabled={!!message} onChange={e => { setFirm(e.target.value); clearSelection() }}>
-              <option value="" disabled>Välj företag</option>
-              {list.firms.map(id => <option key={id} value={id}>{company(id)}</option>)}
-            </select>
-          </label>
-        ) : <span>Du har inte behörighet att skapa projekt.</span>)}
-      {error && <div role="alert" style={{ color: 'var(--danger)' }}>{error}</div>}
-      {message && <div role="status">{message}</div>}
-      {current && current.state !== 'open' ? !message && <>
-        {readingLink(current)}
-        <button className="btn" onClick={back}>Tillbaka till uppladdningar</button>
-      </> : <>
-        {!message && (current?.uncertain ? (
-          <button className="btnp" onClick={() => void check(current)}>Kontrollera status igen</button>
-        ) : current?.ready ? <>
-          <div role="status">Alla filer är sparade.</div>
-          {fileList(current.ready.paths)}
-          <button className="btnp" onClick={() => void check(current, current.ready?.versions)}>Skicka för läsning</button>
-          <span style={{ color: 'var(--ink-2)' }}>När filerna har kontrollerats ställs läsningen i kö.</span>
-        </> : (current || company(firm)) && <>
-          {current && !selection && <span>Välj samma mapp eller filer igen. Redan sparade delar skickas inte på nytt.</span>}
-          <DropZone key={current?.tender ?? firm} onStart={clearSelection}
-            onAccepted={drop => setSelection({ drop, firm: current?.firm ?? firm, tender: current?.tender, ticket: crypto.randomUUID() })} />
-          {selection && <>
-            {fileList(selection.drop.files.map(f => f.path), selection.drop.name)}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button className="btn" onClick={clearSelection}>Avbryt</button>
-              <button className="btnp" onClick={() => void send()}>{error ? 'Försök igen' : 'Skicka för läsning'}</button>
-            </div>
-          </>}
-          <span style={{ color: 'var(--ink-2)' }}>Om överföringen bryts kan du fortsätta inom 24 timmar. När filerna har kontrollerats ställs läsningen i kö.</span>
-        </>)}
-        {current && !message && <button className="btn" onClick={back}>Tillbaka till uppladdningar</button>}
-        {current && <button className="btn" disabled={message === 'Avbryter …'} onClick={() => void stop()}>Avbryt uppladdningen</button>}
-        {!current && !message && list?.uploads.map(item => (
-          <div className="glass" key={item.tender} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 18 }}>
-            <span style={{ overflowWrap: 'anywhere' }}>{title(item)}</span>
-            {item.state === 'open' ? <button className="btn" onClick={() => void check(item)}>Fortsätt</button> : readingLink(item)}
+    <div style={{ padding: '40px 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
+      <section className="glass" aria-live="polite" style={{ width: '100%', maxWidth: 680, padding: '28px 32px 22px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, letterSpacing: '-0.01em' }}>Laddar upp fil {Math.min(sending.files.length, done + 1)} av {sending.files.length}</h2>
+          <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{p} %</span>
+        </div>
+        <span style={{ display: 'block', height: 3, borderRadius: 3, marginTop: 14, background: `linear-gradient(90deg,var(--ink) ${p}%,rgba(23,22,43,.08) ${p}%)`, transition: 'background .2s' }} />
+        {stop && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 16, marginTop: 18 }}>
+            <Note>{stop === 'broken' ? 'Uppladdningen avbröts.' : 'Läsningen kunde inte bekräftas.'}</Note>
+            <button className="btnp" onClick={stop === 'broken' ? onBroken : onUnconfirmed} style={{ height: 40, padding: '0 20px' }}>{stop === 'broken' ? 'Fortsätt' : 'Kontrollera igen'}</button>
           </div>
-        ))}
-      </>}
-    </main>
+        )}
+        <div style={{ marginTop: 8 }}>
+          {sending.files.map((f, i) => (
+            <Row key={f.path} path={f.path} state={f.stored === f.parts ? 'done' : i === sending.at && !stop ? 'active' : 'waiting'} fill={f.stored / f.parts} />
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** A file waiting (dimmed, grey dot), being sent (bold, its own bar, spinner) or stored (check). */
+function Row({ path, state, fill = 0 }: { path: string; state: 'waiting' | 'active' | 'done'; fill?: number }) {
+  const kind = kindOf(path)
+  const t = Math.round(fill * 100)
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '20px minmax(0,1fr) 22px', gap: 14, alignItems: 'center', padding: '11px 0', borderBottom: '1px solid var(--row)', transition: 'opacity .3s', opacity: state === 'waiting' ? 0.55 : 1 }}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ink-2)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconOf(kind)} /></svg>
+      <div style={{ minWidth: 0 }}>
+        <div className="ell" style={{ fontSize: 14, fontWeight: state === 'active' ? 500 : undefined }}>{baseName(path)}</div>
+        <div className="ell num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{kind}</div>
+        {state === 'active' && <span style={{ display: 'block', height: 2, borderRadius: 2, marginTop: 7, background: `linear-gradient(90deg,var(--ink) ${t}%,rgba(23,22,43,.08) ${t}%)` }} />}
+      </div>
+      <span style={{ display: 'flex', justifyContent: 'center' }}>
+        {state === 'done' ? (
+          <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--B-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--B-fg)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
+          </span>
+        ) : state === 'active' ? <span className="spin" style={ring} /> : <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'rgba(23,22,43,.18)' }} />}
+      </span>
+    </div>
+  )
+}
+
+/** One line on what stopped the upload, after an amber half dot. */
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <div role="alert" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+      <span aria-hidden style={{ width: 9, height: 9, marginTop: 5, flex: 'none', borderRadius: '50%', boxShadow: 'inset 0 0 0 1.5px var(--box-spbd)', background: 'linear-gradient(90deg,var(--box-spbd) 50%,transparent 50%)' }} />
+      {children}
+    </div>
   )
 }

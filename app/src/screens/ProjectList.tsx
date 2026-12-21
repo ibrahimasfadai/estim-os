@@ -6,13 +6,14 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useBundles, useSymCounts, calcOf } from '../app/data'
 import { refreshProjects, useReadings } from '../app/readings'
+import { useCanUpload } from '../app/me'
 import { PHASE, pending, phaseOf } from '../app/reading'
 import { API, deleteProject, forgetLoaded, loadBundle } from '../projects'
 import { dropProject, serverState } from '../state/sync'
 import { useNarrow } from '../app/ui'
 import { fmtDate, fmtH, sameName } from '../lib/format'
 import type { ProjectBundle, ProjectId } from '../types/bundle'
-import { kravOpen, leftOutNote, noOpenText, screenShown, statusOf } from '../lib/truth'
+import { kravOpen, leftOutNote, noOpenText, statusOf } from '../lib/truth'
 
 const GRID = 'minmax(220px,2.2fr) minmax(150px,1.3fr) 140px 170px 110px 140px 36px'
 
@@ -24,6 +25,8 @@ export default function ProjectList() {
   const narrow = useNarrow() // the table is wider than a phone: a reading's state goes under its name
   const added = useStore((s) => s.added)
   const readings = useReadings((s) => s.list)
+  const unsent = useReadings((s) => s.unsent)
+  const canUpload = useCanUpload()
   const loaded = useReadings((s) => s.loaded)
   const names = useReadings((s) => s.names)
   const removable = useReadings((s) => s.removable)
@@ -84,7 +87,7 @@ export default function ProjectList() {
   )
 
   // until the API's list is read, an estimator with projects would see the first visit's text
-  const empty = loaded && added.length === 0 && readings.length === 0
+  const empty = loaded && added.length === 0 && readings.length === 0 && unsent.length === 0
   const head = { fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)' } as const
 
   return (
@@ -96,6 +99,19 @@ export default function ProjectList() {
             <span style={{ ...head, textAlign: 'right' }}>Beräknat</span><span style={head}>Sista anbudsdag</span><span />
           </div>
         )}
+        {unsent.map((u) => {
+          const open = () => nav(`/nytt/${u.id}`)
+          return (
+            <div key={u.id} data-testid={`list-row-${u.id}`} className="hov" onClick={open} role="link" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') open() }}
+              style={{ display: 'grid', gridTemplateColumns: GRID, gap: 20, alignItems: 'center', padding: '15px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' }}>
+              <span className="ell" style={{ fontSize: 15, fontWeight: 500 }}>{u.name}</span>
+              <span />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind="ring" />Ny</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--faint)', flex: 'none' }} />Ladda upp underlaget</span>
+              <span /><span /><span />
+            </div>
+          )
+        })}
         {readings.map((r) => {
           const open = () => nav(`/p/${r.id}/oversikt`)
           const phase = phaseOf(r.reading)
@@ -149,7 +165,7 @@ export default function ProjectList() {
               Estim läser förfrågningsunderlaget och gör ett utkast till kalkylen. Varje post visar sin källa i underlaget,
               eller att den är en egen bedömning.
             </p>
-            {screenShown('upload') && <button className="btnp" onClick={() => nav('/nytt')}>Ladda upp ett underlag</button>}
+            {canUpload && <button className="btnp" onClick={() => nav('/nytt')}>Ladda upp ett underlag</button>}
           </div>
         )}
       </div>

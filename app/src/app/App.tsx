@@ -19,7 +19,7 @@ export default function App() {
           {screenShown('home') && <Route path="/" element={<Home />} />}
           {screenShown('group') && <Route path="/koncern" element={<Group />} />}
           <Route path="/projekt" element={<ProjectList />} />
-          {screenShown('upload') && <Route path="/nytt" element={<Upload />} />}
+          {screenShown('upload') && <Route path="/nytt/:tender?" element={<Upload />} />}
           <Route path="/p/:id" element={<Navigate to="oversikt" replace />} />
           <Route path="/p/:id/:tab" element={<ProjectShell />} />
           <Route path="*" element={<Navigate to={homePath()} replace />} />

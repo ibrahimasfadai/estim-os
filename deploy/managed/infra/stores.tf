@@ -71,6 +71,14 @@ resource "google_storage_bucket_iam_member" "staging" {
   member = google_service_account.runtime["gateway"].member
 }
 
+# Vertex reads the gs:// links a reading names as its own service agent.
+resource "google_storage_bucket_iam_member" "vertex" {
+  count  = local.enabled ? 1 : 0
+  bucket = google_storage_bucket.files["staging"].name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
+}
+
 resource "google_firestore_database" "limits" {
   project                 = local.project
   name                    = local.gateway

@@ -181,8 +181,11 @@ Private DNS routes the consumer's project-number-based `run.app` audiences throu
 All four services default to internal ingress and IAM authentication. The optional
 [development login](README.md#browser-login-in-development) changes only the app. The
 [bucket policies](infra/stores.tf) confine the broker to reading `originals/` in configured
-firm buckets. The gateway gets staging and its own Firestore counters. It uses the managed EU configuration
-with every limit zero. No Vertex API enablement or model grant is included.
+firm buckets. The gateway gets staging, its own Firestore counters and the Vertex user role. It uses the
+managed EU configuration with the pilot's limits: 45 dollars a day, 900 a month and a 20-dollar raise step. The
+reader's `MANAGED_LIMIT_USD` is the gateway's own value, a running total that never resets. Vertex's service agent
+reads staging. Create that agent once with `gcloud beta services identity create --service=aiplatform.googleapis.com`
+before the first plan.
 
 ### Still held for approval
 

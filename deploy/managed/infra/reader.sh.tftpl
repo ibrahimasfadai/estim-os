@@ -10,7 +10,7 @@ PROJECT_NUMBER=${number}
 ENVIRONMENT=${environment}
 ESTIM_SERVICES=cloud-run
 ESTIM_ON_DEMAND=1
-MANAGED_LIMIT_USD=0
+MANAGED_LIMIT_USD=${managed_limit}
 ENV
 cat > /run/systemd/system/estim-sql.service <<'UNIT'
 [Unit]

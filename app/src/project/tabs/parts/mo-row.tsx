@@ -118,25 +118,25 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   return (
     <div style={{ padding: '4px 16px 18px 66px', background: 'var(--soft)', boxShadow: 'inset 3px 0 0 var(--ink)' }} onClick={(e) => e.stopPropagation()}>
       <div className="num" style={{ fontSize: 15, fontWeight: 500, lineHeight: 1.4 }}>{formulaText(p, c)}</div>
-      {p.note && p.lvl !== 'EXT' && <div style={{ marginTop: 4, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }}>{p.note}</div>}
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
         {scopeRefs.length > 0 && <><span style={lab}>{sourceLabel()}</span>{chipRow(scopeRefs)}</>}
         {noSrc && <><span style={lab}>{sourceLabel()}</span><span style={{ lineHeight: '24px' }}>Ingen sida kopplad</span></>}
-        {(qtyRefs.length > 0 || p.formula || p.estimate || basis) && (
+        {(qtyRefs.length > 0 || p.formula || p.estimate) && (
           <>
             <span style={lab}>Antalet</span>
             <span style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
               {p.formula && <span style={{ lineHeight: '24px' }}>{p.formula.label}{c.formulaQ != null ? ` = ${qUnit(c.formulaQ, p.unit)}` : ''}</span>}
               {p.estimate && <span style={{ lineHeight: 1.45 }}>{set && c.q != null ? `${qUnit(c.q, p.unit)}. estim räknade ${qUnit(p.estimate.q, p.unit)}` : `estim har räknat med ${qUnit(p.estimate.q, p.unit)}. ${p.estimate.basis}`}</span>}
-              {basis && <span style={{ lineHeight: 1.45 }}>{basis}</span>}
               {qtyRefs.length > 0 && chipRow(qtyRefs)}
             </span>
           </>
         )}
         {p.pctOf && <><span style={lab}>Räknas på</span><span style={{ lineHeight: '24px' }}>{p.pctOf.label}</span></>}
+        {basis && <><span style={lab} /><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{basis}</span></>}
         {p.ingar && <><span style={lab}>Ingår</span><span style={{ lineHeight: 1.5, paddingTop: 2 }}>{p.ingar}</span></>}
+        {p.note && p.lvl !== 'EXT' && <><span style={lab} /><span style={{ lineHeight: 1.5, paddingTop: 2, color: 'var(--ink-2)' }}>{p.note}</span></>}
         {writing && <><label htmlFor={`note-text-${p.nr}`} style={lab}>Kommentar</label><NoteForm p={p} text={note ?? ''} onDone={() => setWriting(false)} /></>}
         {note && !writing && (
           <>

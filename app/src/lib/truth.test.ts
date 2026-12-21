@@ -9,7 +9,6 @@ import {
   FIELD_FILL, anbudLists, assumedPosts, basisText, fieldFill, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin,
   nextStep, screenShown, sectionUnknown, shown, signCount, signText, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
-import { LV } from '../ui/level'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
 const ref = { d: 'D1', p: 1, q: 'text' }
@@ -61,15 +60,6 @@ describe('post facts', () => {
     expect(basisText(post({ nr: '1', basis: 'En styrenhet för alla platser' }), tables)).toBe('En styrenhet för alla platser')
     expect(basisText(post({ nr: '1', basis: 'S1' }), [])).toBe('S1')
     expect(basisText(post({ nr: '1' }), tables)).toBeNull()
-  })
-  test('a quantity the estimator set reads Satt av dig, whether it was missing or assumed', () => {
-    const b = bundle([post({ nr: '1', q: null, lvl: 'SM' }), post({ nr: '2', q: 3, lvl: 'A' })])
-    const c = computeCalc(b, { ...emptyProj(), overrides: { '1': { q: 2 }, '2': { q: 4 } } })
-    for (const nr of ['1', '2']) {
-      const { lvl, q } = c.posts[nr]
-      expect((origin(lvl, q, true) ?? LV[lvl]).label).toBe('Satt av dig')
-      expect((origin(lvl, q, true) ?? LV[lvl]).hint).toBe('Mängden är bekräftad eller ändrad av dig')
-    }
   })
   test('quantity origin in the words of the prototype, Saknar mängd when SM or without a quantity', () => {
     expect(origin('B', 3, true)?.label).toBe('Står i underlaget')

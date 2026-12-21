@@ -104,7 +104,23 @@ resource "google_artifact_registry_repository" "images" {
   location      = local.region
   format        = "DOCKER"
   repository_id = "estim"
-  depends_on    = [google_project_service.api]
+  # Each image keeps its ten newest versions, so a rollback finds the one before.
+  cleanup_policy_dry_run = false
+  cleanup_policies {
+    id     = "keep-ten"
+    action = "KEEP"
+    most_recent_versions {
+      keep_count = 10
+    }
+  }
+  cleanup_policies {
+    id     = "delete-older"
+    action = "DELETE"
+    condition {
+      tag_state = "ANY"
+    }
+  }
+  depends_on = [google_project_service.api]
 }
 
 # The API creates and reads parts. The broker reads them by generation. No listing or deletion.

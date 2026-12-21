@@ -83,10 +83,11 @@ Use a new project, state and provisioning identity per environment. Never point 
 
 After separate approval, a development bundle would need the following inputs.
 
-- Stage reviewed Linux amd64 images in `europe-north1-docker.pkg.dev/PROJECT/estim`. Supply five SHA-256
-  digests keyed by image name. Use [Dockerfile](Dockerfile) for `app`, [Reader.Dockerfile](Reader.Dockerfile)
-  targets for `parts`, `gateway` and `consumer`, and an approved Cloud SQL Auth Proxy v2 mirror for `proxy`.
-  The pilot gateway image implements a different protocol.
+- Stage reviewed Linux amd64 images in `europe-north1-docker.pkg.dev/PROJECT/estim`. Use [Dockerfile](Dockerfile)
+  for `app` and [Reader.Dockerfile](Reader.Dockerfile) targets for `parts`, `gateway` and `consumer`. Terraform
+  starts a new service or reader on the newest of each and leaves the image alone after that. Supply the SHA-256
+  digest of an approved Cloud SQL Auth Proxy v2 mirror as `proxy`. The pilot gateway image implements a different
+  protocol.
 - Supply `vm_image` as a project-local, immutable build name `estim-reader-<40 lowercase hex digits>`.
   The amd64 guest must support Secure Boot, the Compute Engine startup agent, systemd, Docker at
   `/usr/bin/docker`, gcloud with its Docker credential helper, tmpfs at `/run` and no swap or saved credentials.
@@ -109,6 +110,37 @@ After separate approval, a development bundle would need the following inputs.
 | `estim-gateway` | `estim_gateway` | `gateway-database-url` | `gateway-token`, `page-key`, `notification-token` |
 | `estim-reader` | `estim_consumer` | `consumer-database-url` | `parts-token`, `gateway-token` |
 | `estim-wake` | `estim_wake` | `wake-database-url` | None |
+
+### Deploys
+
+A merge to main deploys its images ([development.yml](../../.github/workflows/development.yml)). The job builds the
+four images, pushes them to `estim` and runs [deploy.sh](deploy.sh) as `estim-dev-deploy`. The script moves parts, gateway
+and wake, then the app, to the new digests and writes the consumer's digest to the reader's `consumer-image`
+metadata key, which the next boot reads. A running reading finishes on the old consumer. If a service does not
+start, or the app does not answer 200 on `/logga-in` and 401 on `/api/me`, every service's traffic goes back to the
+revision that served before and the reader to its image. Then each service's template goes back to the image that
+served and its newest revision takes the traffic, so a later apply's revision runs that image. The run stays red and
+opens an issue that says whether the app answers again. The registry keeps each image's ten newest versions.
+
+SQL, `infra/` and the consumer unit reach Finland only by a reviewed manual apply. Start an apply only while no run
+of development is in progress, because a run reads `APPLIED` once, before it builds. The apply's last step records in
+`APPLIED`, a variable of the GitHub environment `development`, a commit of main whose SQL, `infra/` and consumer unit
+are the files it applied. When a difference needs no apply, such as a change to a comment alone, record
+the commit after review.
+
+```sh
+gh variable set APPLIED --env development --body <the commit's full hash>
+gh variable get APPLIED --env development
+```
+
+A run stops before building when its commit's SQL, `infra/` or consumer unit differs from the recorded commit's, or when
+`APPLIED` names no commit. The run compares with `APPLIED`, not with the push before it. GitHub drops a waiting run when
+a newer one queues behind it, and a push whose run stopped here is still not applied. A later run that saw only its own
+push would then deploy code whose SQL or infrastructure is not live. After the apply, the next merge deploys the images.
+
+Google trusts the workflow through the workload identity pool `estim-dev-github`, made outside Terraform. Its provider
+takes only this file on main, in the GitHub environment `development`, for a push. That environment holds the
+project, the account, the provider and `APP_URL`, the address the check asks, as secrets.
 
 ### On-demand reader
 

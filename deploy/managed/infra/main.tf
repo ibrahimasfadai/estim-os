@@ -60,7 +60,7 @@ resource "google_project_service" "api" {
   for_each = toset(concat([
     "artifactregistry", "compute", "dns", "firestore", "iam", "identitytoolkit", "run",
     "secretmanager", "servicenetworking", "sqladmin", "storage"
-  ], local.enabled ? ["aiplatform", "cloudscheduler", "monitoring"] : []))
+  ], local.enabled ? ["aiplatform", "certificatemanager", "cloudscheduler", "monitoring"] : []))
   project            = local.project
   service            = "${each.key}.googleapis.com"
   disable_on_destroy = false

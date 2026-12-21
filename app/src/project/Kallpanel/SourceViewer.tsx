@@ -32,7 +32,7 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
   const ri = steps.findIndex((r) => samePlace(r, shown))
   const byRef = ri >= 0 && steps.length > 1
   const drawing = doc.view === 'deepzoom' || isDrawing(md?.ar?.[p - 1])
-  const pageLabel = doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : drawing ? 'Ritning, 1 blad' : 'Sida 1 av 1'
+  const pageLabel = doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : doc.view === 'deepzoom' || doc.sheet ? 'Ritning, 1 blad' : 'Sida 1 av 1'
   const label = byRef ? `Referens ${ri + 1} av ${steps.length} · ${pageLabel}` : pageLabel
   const prev = byRef ? (ri > 0 ? () => openRef(steps[ri - 1]) : null) : p > 1 ? () => openRef({ d: doc.id, p: p - 1 }) : null
   const next = byRef ? (ri < steps.length - 1 ? () => openRef(steps[ri + 1]) : null) : p < pages ? () => openRef({ d: doc.id, p: p + 1 }) : null
@@ -84,7 +84,7 @@ function PagePane({ doc, p, pages, refs, shown, pulse, header, nav, zoom }: { do
     const tag = own?.tag ?? HIT
     const label = !own || tag === HIT ? 'Sökträff' : own.kind === 'f' ? 'Flagga' : own.title
     const mine = sk === 's' ? [] : refs.filter((r) => r.d === doc.id && r.p === p && !sameRef(r, shown))
-    if (shown.d === doc.id && shown.p === p) mine.unshift(shown)
+    if (sk !== 's' && shown.d === doc.id && shown.p === p) mine.unshift(shown) // a section's posts are dark already
     for (const r of mine) pushRects(out, rectsOf(r), tag, true, label)
     const post = sk === 'p' ? b.posts.find((x) => x.nr === sa) : undefined
     // a line counted on this sheet: a mark on every label code counts for it

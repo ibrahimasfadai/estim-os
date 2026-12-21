@@ -16,10 +16,11 @@ for (const [nr, { cell }] of Object.entries(ROWS)) {
     await page.goto(`${P}/moment`)
     await page.getByTestId(`post-${nr}`).click()
     const panel = page.getByTestId('kallpanel')
+    const sheet = panel.getByLabel('Mängdförteckning el, sida 1')
+    await expect(sheet).toBeVisible()
     await expect(panel.getByTestId('source-note')).toHaveCount(0)
     const focus = panel.getByTestId('source-page').locator('[data-focus="true"]')
     await expect(focus).toHaveCount(1)
-    const sheet = panel.getByLabel('Mängdförteckning el, sida 1')
     // the box in percent of the page lies on the cell's row and inside the cell, after its address
     await expect.poll(async () => {
       // a box not laid out yet has no bounding box, and the poll asks again

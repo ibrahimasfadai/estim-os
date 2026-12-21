@@ -6,6 +6,12 @@ import { join } from 'node:path'
 import { EMAIL } from './env'
 
 const P = '/p/brf-lonnen'
+/** Whether a dark box on the Källpanel's page lies on the line drawn at y percent of its height (b/lines/D1.json). */
+const darkAt = (page: Page, sheet: string, y: number) => page.getByTestId('kallpanel').getByLabel(sheet).evaluate((s, y) => {
+  const r = s.getBoundingClientRect()
+  return [...s.querySelectorAll('[data-focus="true"]')].some((b) => Math.abs((b.getBoundingClientRect().top - r.top) / r.height * 100 - y) < 1)
+}, y)
+const SECOND = 10 // post 1.3's second quote, "6 st laddboxar monteras på vägg", on the line at 10 % of Beskrivning's page 1
 /** What each remaining tab shows once its project has loaded. */
 const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['oversikt', (p) => p.getByTestId('ov-total')],
@@ -229,7 +235,7 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await close()
   await page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3').getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
   await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
-  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
+  await expect.poll(() => darkAt(page, 'Beskrivning, sida 1', SECOND)).toBe(true)
 })
 
 test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
@@ -343,9 +349,11 @@ test('an open row shows each post that takes it, with its hours, and keeps the l
   await expect(line).toContainText('Lastbalansering')
   await expect(line).toContainText('1 st × 4 h = 4 h · Mängd antagen')
   await expect(page.locator('[data-testid^="krav-K"]')).toHaveCount(6)
-  // the post's second source, not the row's own quote, opens in the Källpanel
-  await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
+  // the post's second source, not the row's own quote, opens in the Källpanel: its line gets a dark box
   await expect(page.getByTestId('kallpanel').getByLabel('Beskrivning, sida 1')).toBeVisible()
+  expect(await darkAt(page, 'Beskrivning, sida 1', SECOND)).toBe(false)
+  await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
+  await expect.poll(() => darkAt(page, 'Beskrivning, sida 1', SECOND)).toBe(true)
   await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
 })
 
@@ -438,7 +446,16 @@ test.describe('a line\'s source at 1280×720', () => {
   })
 })
 
-// A page refused or never sent stays a white sheet with its boxes, and the estimator stays in the project (D62).
+test('a section shows its posts dark on the page, each tagged with its number, and no hit', async ({ page }) => {
+  await page.goto(`${P}/moment?sel=s:1`)
+  const view = page.getByTestId('kallpanel').getByTestId('source-page')
+  await expect(view.locator('[data-focus="true"]').filter({ hasText: /^1\.\d+$/ }).first()).toBeVisible()
+  await expect(view.locator('[aria-label="Sökträff"]')).toHaveCount(0)
+})
+
+// A page that fails to come stays a white sheet with its boxes, and the estimator stays in the project (D62). This run
+// has no private session, so the page is an <img>; that a refused page fetched in a private session leaves no project
+// is in src/projects/index.test.ts.
 for (const status of [403, 404]) {
   test(`a page answered ${status} is a white sheet with its boxes, and the project stays open`, async ({ page }) => {
     await page.route('**/pages/*.webp', (r) => r.fulfill({ status }))

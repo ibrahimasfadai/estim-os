@@ -95,8 +95,9 @@ ingress and invoker setting. The run.app address answers 403 while the app answe
 
 A [global load balancer](infra/balancer.tf) serves the domain, and plain HTTP there answers 308 to HTTPS. Its
 Certificate Manager certificate is proven by DNS: the CNAME record in the `public_address` output lets it become
-`ACTIVE` while the A record still points elsewhere. Terraform refuses the domain as the host until then. The
-deploy's check asks `APP_URL`, a secret of the environment `development`, so it must name the host the app answers.
+`ACTIVE` while the A record still points elsewhere. Until then an apply that would move the app to the domain stops
+before Cloud Run changes, so a new environment starts with `public_host` set to its run.app host. The deploy's check
+asks `APP_URL`, a secret of the environment `development`, so it must name the host the app answers.
 
 The commit that made the domain the default host changes `infra/`, so its development run stops before building,
 and so does every later merge until `APPLIED` names it. To switch, apply from that commit's tree, point the A

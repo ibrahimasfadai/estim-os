@@ -33,9 +33,10 @@ test('a reading with no process and no end is told as stopped once it stays so f
 })
 
 test('the tab says the latest end not seen, else the open project\'s reading, else the first, and its own name with none', () => {
-  const running = [{ id: 'a', name: 'Brf Lönnen', phase: 'uploading' as const }, { id: 'b', name: 'Kv Sländan', phase: 'reading' as const }]
-  expect(tabTitle([], running, null)).toBe('Laddas upp · Brf Lönnen')
-  expect(tabTitle([], running, 'b')).toBe('Läses · Kv Sländan')
-  expect(tabTitle([{ id: 'c', name: 'Skolan', phase: 'paused' }, { id: 'd', name: 'Hallen', phase: 'done' }], running, 'b')).toBe('Läst · Hallen')
+  const running = [{ id: 'a', name: 'Brf Lönnen', phase: 'verification-queue' as const }, { id: 'b', name: 'Kv Sländan', phase: 'reading' as const }]
+  expect(tabTitle([], running, null)).toBe('Läser · Brf Lönnen')
+  expect(tabTitle([], running, 'b')).toBe('Läser · Kv Sländan')
+  expect(tabTitle([{ id: 'c', name: 'Skolan', phase: 'paused' }, { id: 'd', name: 'Hallen', phase: 'done' }], running, 'b')).toBe('Inläst · Hallen')
+  for (const phase of ['failed', 'cancelled', 'paused', 'gone'] as const) expect(tabTitle([{ id: 'c', name: 'Skolan', phase }], running, 'b')).toBe('Stannade · Skolan')
   expect(tabTitle([], [], 'b')).toBe('estim')
 })

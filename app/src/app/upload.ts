@@ -1,7 +1,9 @@
 // Owner: U1. A dropped folder, zip or set of files as the tender to upload: each file with its path in the tender
 // folder, and the name and slug the new project gets. A zip goes as it is; the pipeline unpacks it.
 
-const baseName = (p: string) => p.split('/').pop() ?? p
+export const baseName = (p: string) => p.split('/').pop() ?? p
+const KINDS: Record<string, string> = { pdf: 'PDF', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel', csv: 'Excel', dwg: 'Ritning', zip: 'ZIP' }
+export const kindOf = (p: string) => KINDS[p.split('.').pop()?.toLowerCase() ?? ''] ?? 'Fil'
 const hidden = (p: string) => p.split('/').some((s) => s.startsWith('.') || s === '__MACOSX') || /^(thumbs\.db|desktop\.ini)$/i.test(baseName(p))
 
 export interface Picked { path: string; file: File }
@@ -13,6 +15,7 @@ interface FsFile extends FsEntry { file(ok: (f: File) => void, err?: (e: unknown
 interface FsDir extends FsEntry { createReader(): { readEntries(ok: (e: FsEntry[]) => void, err?: (e: unknown) => void): void } }
 
 async function walk(entry: FsEntry, out: Picked[]): Promise<void> {
+  if (hidden(entry.fullPath)) return
   if (entry.isFile) {
     const f = await new Promise<File>((res, reject) => (entry as FsFile).file(res, () => reject(new Error('unreadable file'))))
     out.push({ path: entry.fullPath.replace(/^\//, ''), file: f })

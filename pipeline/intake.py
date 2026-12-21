@@ -152,10 +152,13 @@ class _Frame:
 
 def _pdf_lines(tp, frame: _Frame):
     """The page's text as line pieces in character order: a piece ends at a line break, a jump back or up, or a gap
-    wider than 1.5 character heights. Joined in order they hold every character of the page text, so a quote of
-    the page text resolves on them. pdfium gives a character outside the Basic Multilingual Plane as its two UTF-16
-    halves, so a piece is decoded from UTF-16 as the page text is."""
-    out, text, box = [], [], None
+    wider than 1.5 character heights. For an upright character a jump up or down is judged on the box its font gives
+    the line, not on its ink: judged on the ink, the comma in "MCB, MCCB" sat too low and made a piece of its own, and a
+    quote across it read on three lines. Turned text keeps the ink: a slanted label over a plan read from its picture,
+    joined into one piece, covered room names that only the picture's text holds. Joined in order the pieces hold every
+    character of the page text, so a quote of the page text resolves on them. pdfium gives a character outside the
+    Basic Multilingual Plane as its two UTF-16 halves, so a piece is decoded from UTF-16 as the page text is."""
+    out, text, box, band = [], [], None, (0, 0)    # band: the top and foot of the piece's line boxes
 
     def flush():
         piece = "".join(text).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
@@ -174,13 +177,20 @@ def _pdf_lines(tp, frame: _Frame):
         if ch < " ":             # control characters: the page text (get_text_range) leaves them out
             continue
         x0, y0, x1, y1 = frame.box(*tp.get_charbox(i))
+        upright = pdfium_c.FPDFText_GetCharAngle(tp.raw, i) == 0
+        _, top, _, foot = frame.box(*tp.get_charbox(i, loose=True)) if upright else (x0, y0, x1, y1)
         if box:
             size = max(y1 - y0, box[3] - box[1], 1)
-            if x0 > box[2] + 1.5 * size or x1 < box[0] or abs((y0 + y1) - (box[1] + box[3])) > size:
+            if (x0 > box[2] + 1.5 * size or x1 < box[0]
+                    or abs(top + foot - band[0] - band[1]) > max(foot - top, band[1] - band[0], 1)):
                 flush()
                 text, box = [], None
         text.append(ch)
-        box = (x0, y0, x1, y1) if box is None else (min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1))
+        if box is None:
+            box, band = (x0, y0, x1, y1), (top, foot)
+        else:
+            box = (min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1))
+            band = (min(band[0], top), max(band[1], foot))
     flush()
     return out
 

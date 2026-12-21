@@ -36,16 +36,27 @@ export function leave(to: string) {
   location.replace(to)
 }
 
+/** Log in, then back to this page. */
+export const logInHere = () => `/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`
+
+/** The tab's session ended, by a 401 or a log-in or log-out in another tab: its requests stop, what it loaded is
+ * forgotten, and it goes to log in. */
+export function endSession() {
+  if (!session || SIGNED_OUT.includes(location.pathname)) return
+  session.controller.abort()
+  session.expired()
+  for (const cache of caches) cache.clear()
+}
+
+/** sessionStorage: this tab was sent to the list because the server refused to show it a project; the list says so.
+ * A refused change or delete of a project the person can open moves without it. */
+export const REFUSED = 'estim:refused'
+
 /** A 401 from the backend takes the person to log in, and back to this page after. */
 function signIn(status: number) {
   if (status === 401 && !SIGNED_OUT.includes(location.pathname)) {
-    if (session) {
-      session.controller.abort()
-      session.expired()
-      for (const cache of caches) cache.clear()
-      return
-    }
-    location.assign(`/logga-in?till=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
+    if (session) return endSession()
+    location.assign(logInHere())
   }
 }
 /** fetch for the backend. */
@@ -59,7 +70,11 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   }
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
-  if (session && r.status === 403) leave(denied)
+  if (session && r.status === 403) {
+    const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))
+    if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
+    leave(denied)
+  }
   signIn(r.status)
   return r
 }
@@ -73,13 +88,15 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects: a project with a finished run, or one whose reading has not finished. `removable`:
- * the app uploaded it, so the server removes it. */
+/** One entry of GET /api/projects: a project with a finished run, one whose reading has not finished, or a private
+ * upload whose files are not all sent. `removable`: the app uploaded it, so the server removes it. */
 interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
-export type Listed = Finished | Unfinished
+export interface Unsent extends Access { id: ProjectId; name: string; run_id: null; addedAt: string; removable: boolean; upload: 'open' }
+export type Listed = Finished | Unfinished | Unsent
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
+export const isUnsent = (p: Listed): p is Unsent => 'upload' in p
 // A stalled connection must retire live progress just as a failed request does.
 const statusTimeout = () => AbortSignal.timeout(15_000)
 export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`, undefined, statusTimeout())
@@ -117,41 +134,9 @@ export async function runStatus(slug: string, run: string, version?: string) {
   const s = await getJson<RunStatus & { preview?: Preview | string }>(url, (r) => { attempt = r.headers.get('X-Reading-Attempt') ?? undefined }, statusTimeout())
   return { ...s, attempt }
 }
-interface Bills {
-  jobs: number
-  usd: string
-  known: number
-  late: number
-  failed: number
-  held: number
-  reserved_usd: string | null
-  unknown: number
-  missing: number
-  denied: number
-}
-
-interface Progress {
-  timeline: {
-    now: string
-    submitted: string
-    sealed: string | null
-    progress: string | null
-    finished: string | null
-    expired: boolean
-    queue_seconds: number | null
-    first_source_ms: number | null
-    refusal: 'paused' | 'day' | 'month' | 'experiment' | 'busy' | null
-    attempts: {
-      phase: 'pending_verification' | 'reading'
-      started: string
-      heartbeat: string | null
-      wait_seconds: number
-      ended: string | null
-      outcome: 'sealed' | 'expired' | 'stopped' | 'completed' | null
-    }[]
-  }
-  operator?: boolean
-  operations?: { job: Bills; firm: Bills; expires: string }
+/** A private reading as GET /api/projects/<slug>/runs/<run_id> answers it (api/uploads.py, job). `read` is the pages read
+ * so far by file name; `step` the named step the reading has reached once its files are read. */
+export interface Progress {
   state: JobState
   running: boolean
   run_id: string
@@ -159,22 +144,19 @@ interface Progress {
   own: boolean
   reason: string | null
   steps: number
+  step: 'facts' | 'build' | 'link' | null
+  refusal: 'paused' | 'day' | 'month' | 'experiment' | 'busy' | null
   failure: { step?: string; section?: string; reason?: string; file?: string } | null
   total_bytes: number
   verified_bytes: number
   total_files: number
-  verified_files: number
   processed: number
   total: number | null
-  requirements: number
-  tallies: number
+  read: Record<string, number>
   files: FileCheck[] | null
-  draft: { nr: string; name: string; q: number | null; unit: string }[] | null
-  preview?: Preview | string
 }
 
-export const jobStatus = (slug: string, run: string, version = 'latest', inspect = false) =>
-  getJson<Progress>(`${runPath(slug, run)}?preview=${encodeURIComponent(version)}${inspect ? '&operations=1' : ''}`, undefined, statusTimeout())
+export const jobStatus = (slug: string, run: string) => getJson<Progress>(runPath(slug, run), undefined, statusTimeout())
 
 export const previewPage = (preview: Preview, d: string, p: number) =>
   `${runPath(preview.slug, preview.run_id)}/preview/page?${new URLSearchParams({ attempt: preview.attempt, d, p: String(p) })}`

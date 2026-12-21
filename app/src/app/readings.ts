@@ -1,9 +1,8 @@
 // The projects whose reading has not finished, as GET /api/projects lists them, and the uploads this tab is sending.
 // Nothing here is kept in the browser: a reading is found again from the API after the tab is closed.
 import { create } from 'zustand'
-import { API, isUnfinished, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished } from '../projects'
+import { API, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished, type Unsent } from '../projects'
 import { useMe } from './me'
-import { checkedPreview, type Preview } from './preview'
 import { useStore } from '../state/store'
 import { phaseOf, runState, uploadPhase, type Phase, type RunState, type RunStatus } from './reading'
 import { slugFor, type Drop } from './upload'
@@ -22,12 +21,16 @@ interface Readings {
   loaded: boolean
   reconnecting: boolean
   list: Observed[]
+  /** Private uploads whose files are not all sent, each continued at /nytt/<id>. */
+  unsent: Unsent[]
   sending: Record<string, Sending>
   names: Record<string, string>
   removable: Record<string, boolean>
   editable: Record<string, boolean>
+  /** Each project's firm by name, for a person in two or more firms; empty for one. */
+  bolag: Record<string, string>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], sending: {}, names: {}, removable: {}, editable: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bolag: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))
@@ -68,12 +71,8 @@ export async function loadProjects(): Promise<void> {
 export async function refreshProjects() {
   const order = ++request
   const firms = useMe.getState().me?.firms ?? []
-  const ps = (await listProjects()).map((p) => {
-    const firm = firms.length > 1 && firms.find((f) => f.id === p.firm)
-    if (!firm) return p
-    const name = firms.some(f => f.id !== firm.id && f.name === firm.name) ? `${firm.name} · ${firm.id.slice(0, 8)}` : firm.name
-    return { ...p, name: `${name} · ${p.name}` }
-  })
+  const ps = await listProjects()
+  const bolag = Object.fromEntries(firms.length > 1 ? ps.flatMap((p) => firms.filter((f) => f.id === p.firm).map((f) => [p.id, f.name])) : [])
   const late = order < lastList
   const current = useReadings.getState().list
   const incoming = ps.filter(isUnfinished)
@@ -93,11 +92,11 @@ export async function refreshProjects() {
   })
   if (late) return useReadings.setState({ list })
   lastList = order
-  useStore.setState({ added: ps.filter((p) => !isUnfinished(p)).map((p) => p.id) })
+  useStore.setState({ added: ps.filter((p) => !isUnfinished(p) && !isUnsent(p)).map((p) => p.id) })
   useReadings.setState({
-    loaded: true, reconnecting: false, list,
+    loaded: true, reconnecting: false, list, unsent: ps.filter(isUnsent),
     editable: Object.fromEntries(ps.map((p) => [p.id, !(isUnfinished(p) && p.reading.job) && (p.role === 'editor' || p.role === 'owner')])),
-    names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])),
+    names: Object.fromEntries(ps.map((p) => [p.id, p.name])), removable: Object.fromEntries(ps.map((p) => [p.id, p.removable])), bolag,
   })
   return ps
 }
@@ -126,24 +125,20 @@ export async function pollReading(slug: string, run: string, live: () => boolean
   return { ...status, preview }
 }
 
-export async function pollJob(id: string, run: string, prior: Preview | undefined, inspect: boolean, live: () => boolean) {
+export async function pollJob(id: string, run: string, live: () => boolean) {
   const order = ++request
-  const s = await jobStatus(id, run, prior?.version, inspect)
+  const s = await jobStatus(id, run)
   const { list } = useReadings.getState()
   const old = list.find(r => r.id === id && r.run_id === run)
   if (!live() || !old?.reading.job) return
   if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
   const reading = { job: s.state, running: s.running, reason: s.reason, end: null }
   if (staleJob(old, reading, order)) return
-  const preview = checkedPreview(id, run, s, prior)
-  if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
-      s.tallies !== (preview?.tallies?.length ?? 0) ||
-      (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
   if (!sameJobState(old.reading, reading)) {
     const updated = { ...old, order: request, reading }
     useReadings.setState({ list: list.map(r => r === old ? updated : r) })
   }
-  return { ...s, preview }
+  return s
 }
 
 const taken = () => {

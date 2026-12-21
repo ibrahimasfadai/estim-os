@@ -2,6 +2,9 @@
 invented PDF whose font maps two letters to mathematical italic letters, which lie outside the Basic Multilingual
 Plane, as a formula in a geotechnical memo prints them.
 
+A printed line is one piece, its commas and underscores too, whose ink sits lower than the letters', so a quote across
+a comma is checked and kept on one line as printed, as an electrical description prints "MCB, MCCB".
+
 A note typed over a page is in the page's text after the printed lines, each of its lines over the note's box on the
 page as it is shown, so a quote of it checks there; the text of a mark of another kind, which the page does not show,
 is not. On a page read from its picture the note is there once, though the reader sees it drawn. A file is read as a PDF
@@ -14,7 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import resolve_quote  # noqa: E402
+from pipeline.check import place, resolve_quote  # noqa: E402
 from pipeline.intake import intake, workers  # noqa: E402
 
 CMAP = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Test def "
@@ -69,6 +72,16 @@ def test_a_letter_outside_the_basic_plane_is_read_and_a_quote_of_it_checks(tmp_p
     assert "(\U0001d464\U0001d43f = 30 %)" in page
     lines = json.loads((run / "b" / "lines" / "D1.json").read_text(encoding="utf-8"))
     assert resolve_quote(lines, 1, "torrskorpekaraktar (\U0001d464\U0001d43f = 30 %)")
+
+
+def test_a_printed_line_is_one_piece_with_its_commas_and_a_quote_across_a_comma_stays_on_one_line(tmp_path):
+    rows = ["Dimensionering av kablar, sakringar,", "MCB, MCCB, spanningsfall samt utlosningsvillkor",
+            "handlingar som ritningar, beskrivning,", "scheman, berakningar och myndighetskontakter",
+            "KV01_GT41_FS och KV01_GT42_FS"]
+    _, lines = read(tmp_path, "E-BSK.pdf", pdf(rows))
+    assert lines and [box[4] for box in lines[0]] == rows
+    ref = {"d": "D1", "p": 1, "line": 2, "endLine": 2, "q": "MCB, MCCB, spanningsfall"}
+    assert place(ref, {"D1": lines}) == (1, "MCB, MCCB, spanningsfall")
 
 
 @pytest.mark.parametrize("rotate, box", [

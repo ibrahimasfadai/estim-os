@@ -96,28 +96,25 @@ function Section({ s, nr }: { s: AnbudSection; nr: number }) {
 
 export default function Anbud() {
   const { b, review } = useProject()
-  if (review) return <Unpriced />
   const lists = anbudLists(b)
   return (
     <div style={MAIN}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <AnList id="fragor" title="Frågor till beställaren" items={lists.fragor} sub="Det som saknas eller går isär i underlaget." />
+        {review ? <Unpriced /> : <AnList id="fragor" title="Frågor till beställaren" items={lists.fragor} sub="Det som saknas eller går isär i underlaget." />}
         <AnList id="forbehall" title="Förbehåll i anbudet" items={lists.forbehall} sub="Noteringar ur läsningen, att skriva in i anbudet." />
         <AnList id="internal" title="Kryssrutor att granska" items={formQuestions(b.flags)} />
       </div>
-      {b.anbud.sections.length > 0 && <Form />}
+      {!review && b.anbud.sections.length > 0 && <Form />}
     </div>
   )
 }
 
-/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off). Its questions are
- * on Frågor och risker. */
+/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off), and its form, which
+ * saves what the estimator types, stays off. Its questions are on Frågor och risker. */
 function Unpriced() {
   return (
-    <div style={MAIN}>
-      <div className="card" data-testid="anbud-unpriced" style={{ padding: '30px 30px' }}>
-        <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
-      </div>
+    <div className="card" data-testid="anbud-unpriced" style={{ padding: '30px 30px' }}>
+      <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
     </div>
   )
 }

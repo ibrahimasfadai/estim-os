@@ -58,11 +58,13 @@ describe('a finished private reading', () => {
     expect(html).not.toContain('Inga mängder')
   })
 
-  test('Anbud has no prices, so it says so in place of the form and the lists', () => {
+  test('Anbud has no prices, so it says so in place of the form and the questions, and keeps the notes for the offer', () => {
     const b = stored('brf-lonnen')
     const html = show(Anbud, b, answer(b, {}, 0))
     expect(html).toContain('Lägg på era priser innan anbudet kan skapas.')
     expect(html).not.toContain('Frågor till beställaren')
+    expect(html).toContain('Förbehåll i anbudet')
+    expect(html).toContain('Arbete i garage i drift')
     expect(show(Anbud, b, null, 'all')).toContain('Frågor till beställaren')
   })
 

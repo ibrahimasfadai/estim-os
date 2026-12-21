@@ -12,7 +12,7 @@ import type { Review } from '../types/review'
 import { API, api, asset, loadBundle, loadManifest } from '../projects'
 import { useNamedBundle } from '../app/data'
 import type { FileCheck } from '../app/reading'
-import { useReadings } from '../app/readings'
+import { doneRun, useReadings } from '../app/readings'
 import { computeCalc, reviewCalc } from '../lib/calc'
 import { nameDocs } from '../lib/docnames'
 import { distinct } from '../lib/refs'
@@ -104,7 +104,7 @@ async function tenderText(id: ProjectId, b: ProjectBundle, m: Manifest): Promise
 export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
   const [result, setB] = useState<ProjectBundle | null>(null)
   const named = useNamedBundle(result)
-  const run = useReadings((s) => s.delivered[id]?.run_id)
+  const run = useReadings((s) => doneRun(s, id))
   const { review, failed, reload, correct, saved } = useReview(id, run)
   const b = useMemo(() => (named && review ? reviewed(named, review) : named), [named, review])
   const [unavailable, setUnavailable] = useState<ProjectId>()

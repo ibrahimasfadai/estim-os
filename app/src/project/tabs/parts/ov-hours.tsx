@@ -1,13 +1,14 @@
 // Owner: U2. Översikt: hours hero and crew card (Main.dc.html tabOv 389–436).
-import { assumedNote, kravKey, leftOutNote, tSource, tabShown, unknownPosts, unknownText, unreadNote } from '../../../lib/truth'
+import { assumedNote, kravKey, leftOutNote, tSource, unknownPosts, unknownText, unreadNote } from '../../../lib/truth'
 import { useProject } from '../../context'
+import { tabOpen } from '../../../app/nav'
 import { setSetting } from '../../../state/store'
 import { fmtH, plural } from '../../../lib/format'
 import { Arrow, Big, crewSpan, Dot, ONLY_ASSUMED, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
-  const { b, calc, files, st } = useProject()
+  const { b, calc, files, st, review, edits } = useProject()
   const go = useGoTab()
   const legend = SEG_ORDER.filter((k) => calc.seg[k] > 0.05)
   const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
@@ -50,7 +51,7 @@ export function HoursCard() {
         ))}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(60px,1fr) auto', gap: 14, alignItems: 'center', marginTop: 22, padding: '12px 16px', borderRadius: 14, background: 'var(--soft)' }}>
+      {edits === 'all' && <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(60px,1fr) auto', gap: 14, alignItems: 'center', marginTop: 22, padding: '12px 16px', borderRadius: 14, background: 'var(--soft)' }}>
         <span style={{ fontSize: 13.5 }}>Granskat av dig <span className="num" style={{ color: 'var(--ink-2)' }}>· {revN} av {secKeys.length} moment</span></span>
         <span style={{ display: 'block', height: 4, borderRadius: 4, background: 'var(--line)', overflow: 'hidden' }}>
           <span style={{ display: 'block', height: '100%', width: `${secKeys.length ? (revN / secKeys.length) * 100 : 0}%`, background: 'var(--ink)', borderRadius: 4 }} />
@@ -58,9 +59,9 @@ export function HoursCard() {
         {nextRev
           ? <button className="b" onClick={() => go('moment', 's:' + nextRev)} style={{ fontSize: 13.5, whiteSpace: 'nowrap', minHeight: 32 }}>{revN ? 'Fortsätt med' : 'Börja med'} moment {nextRev} <Arrow /></button>
           : <span style={{ fontSize: 13.5, color: 'var(--B-fg)', whiteSpace: 'nowrap' }}>Alla moment granskade</span>}
-      </div>
+      </div>}
 
-      {tabShown('installningar') ? (
+      {tabOpen('installningar', !!review) ? (
         <button className="b" data-testid="ov-tline" onClick={() => go('installningar')} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', textAlign: 'left', minHeight: 28 }}>
           <span className="num">{tLine}</span><span style={{ color: 'var(--ink)', marginLeft: 'auto', whiteSpace: 'nowrap' }}>Justera <Arrow /></span>
         </button>

@@ -78,8 +78,7 @@ budget for supported inputs under the actual container limits.
 ## Development release
 
 Leave [`release`](infra/services.tf) unset. The initial plan describes project foundations, including empty
-secret containers, with no runtime grants, services or VM. Production rejects any release. The
-[mock inputs](infra/isolation.tftest.hcl) illustrate the development contract. They contain no usable pins.
+secret containers, with no runtime grants, services or VM. Production rejects any release.
 Use a new project, state and provisioning identity per environment. Never point them at the pilot.
 
 After separate approval, a development bundle would need the following inputs.

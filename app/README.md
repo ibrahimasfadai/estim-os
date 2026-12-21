@@ -45,8 +45,7 @@ count reads “Okänt antal”. These lists are read-only and disappear when the
 
 If contact is lost, the wait screen labels the last known step, hides the clock and preliminary sources, and
 checks again automatically. A lost cancel or retry response triggers status checks without repeating the action.
-The ordinary upload rehearsal in `e2e-live/reading.spec.ts` uses invented documents and local model and login
-stand-ins. The reader publishes the preview, calculates hours and leaves the bid price for the estimator.
+The reader publishes the preview, calculates hours and leaves the bid price for the estimator.
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 

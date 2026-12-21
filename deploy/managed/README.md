@@ -15,7 +15,7 @@ requires `X-Estim-Session`. Both instances then reject the old cookie. The check
 loads the reader's OCR data, fonts and type contract, and probes both private listeners. The installed
 consumer handles [three synthetic jobs](job_check.py) on bounded scratch. Two exceed the limit and the
 third reaches the closed gateway. The check rejects any provider request, charge record or lingering lease.
-Terraform checks formatting, validates the configuration and runs [mock plans](infra/isolation.tftest.hcl).
+Terraform checks formatting and validates the configuration.
 
 The existing Python test step also runs the [membership](../../tests/test_membership.py) and
 [managed service](../../tests/test_managed_service.py) tests with local PostgreSQL. It checks `initdb` and

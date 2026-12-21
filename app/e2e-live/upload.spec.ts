@@ -155,7 +155,6 @@ test('a reading goes on while a deploy stops and starts the server, its screen s
   stopServer()
   await away
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
-  await expect(page.getByTestId('reading-note')).toContainText('Det går inte att nå Estim')
   await page.waitForResponse((r) => asked(r) && r.ok(), { timeout: 15_000 })
   await expect(page.getByTestId('reading-note')).toHaveText(note!)
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')

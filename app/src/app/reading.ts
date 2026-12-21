@@ -334,19 +334,26 @@ const intakeDone = (files: FileCheck[]) =>
 const filesPages = (files: FileCheck[]) =>
   [plural(files.length, 'fil', 'filer'), pagesOf(files) ? plural(pagesOf(files), 'sida', 'sidor') : ''].filter(Boolean).join(', ')
 const KIND_WORD: Record<FileCheck['kind'], string> = { pdf: 'PDF', docx: 'Word', xlsx: 'Excel', csv: 'CSV', image: 'Bild', duplicate: '', unread: '' }
-/** Why a file is not read and what to do about it, on the wait screen and in the result. */
-export const UNREAD: Record<UnreadReason, string> = {
-  dwg: 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.',
-  type: 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.',
-  xls: 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.',
-  zip: 'Zip-filen går inte att packa upp. Be beställaren om den igen.',
-  'zip-empty': 'Zip-filen innehåller inga filer. Be beställaren om den igen.',
-  'zip-large': 'Zip-filen blir för stor när den packas upp. Packa upp den och ladda upp de filer som behövs.',
-  broken: 'Filen går inte att öppna. Be beställaren om den igen.',
+/** A file's kind by its extension, in the words a file row uses before the kind is read. */
+export function extKind(name: string): 'PDF' | 'Word' | 'Excel' | 'Ritning' | 'ZIP' | 'Fil' {
+  const x = name.slice(name.lastIndexOf('/') + 1).split('.').slice(1).pop()?.toLowerCase()
+  return x === 'pdf' ? 'PDF' : x === 'docx' || x === 'doc' ? 'Word' : x === 'xlsx' || x === 'xls' || x === 'csv' ? 'Excel'
+    : x === 'dwg' ? 'Ritning' : x === 'zip' ? 'ZIP' : 'Fil'
 }
+const UNREAD: Partial<Record<UnreadReason, string>> = {
+  dwg: 'Ritning · DWG läses inte',
+  type: 'Fil · filtypen läses inte',
+  xls: 'Excel · gammalt format, läses inte',
+  zip: 'ZIP · går inte att packa upp',
+  'zip-empty': 'ZIP · innehåller inga filer',
+  'zip-large': 'ZIP · blir för stor uppackad',
+}
+/** Why a file is not read, on the wait screen and in the result. */
+export const unreadLine = (f: Pick<FileCheck, 'name' | 'reason'>) => (f.reason && UNREAD[f.reason])
+  || `${extKind(f.name)} · ${f.reason === 'broken' ? 'går inte att öppna' : 'läses inte'}`
 
 /** A file whose drawing pages were read from the picture, said in the form of a file that is not read. */
-const pictures = (n: number) => `${plural(n, 'ritningssida', 'ritningssidor')} har texten som bild. Be beställaren om ${n === 1 ? 'den' : 'dem'} som PDF med text.`
+const pictures = (n: number) => `${plural(n, 'ritningssida', 'ritningssidor')} har texten som bild`
 
 /** A file's pages read from the picture with no text found; an image file is its one picture. */
 const empty = (f: FileCheck) => `Ingen text hittades på ${f.kind === 'image' ? 'bilden' : plural(f.ocr_empty ?? 0, 'sida', 'sidor')}`
@@ -356,8 +363,8 @@ export const allEmpty = (f: FileCheck) => f.pages > 0 && f.ocr_empty === f.pages
 /** A file's path in the tender folder, its folder (empty at the top) and its own name: the name stays readable where
  * the path is too long for a line. */
 export interface FileRow { name: string; folder: string; file: string; text: string; kind: FileCheck['kind'] }
-/** Each file as the check found it: what it is and its pages, the file it repeats, or why it is not read, what to
- * ask the client for a drawing read from the picture, and on how many pages read from the picture no text was found.
+/** Each file as the check found it: what it is and its pages, the file it copies, or why it is not read, how many of
+ * its drawing pages were read from the picture, and on how many pages read from the picture no text was found.
  * A file that is not read comes first, then one whose drawing pages were read from the picture or that has no text on
  * any page, then a copy, then the rest in the check's order. */
 export function fileRows(files: FileCheck[]): FileRow[] {
@@ -367,15 +374,14 @@ export function fileRows(files: FileCheck[]): FileRow[] {
     folder: f.name.slice(0, Math.max(0, f.name.lastIndexOf('/'))),
     file: f.name.slice(f.name.lastIndexOf('/') + 1),
     kind: f.kind,
-    text: f.kind === 'unread' ? (f.reason && UNREAD[f.reason]) || 'Filen läses inte'
-      : f.kind === 'duplicate' ? `Samma fil som ${f.duplicate_of ?? 'en annan'}`
+    text: f.kind === 'unread' ? unreadLine(f)
+      : f.kind === 'duplicate' ? (f.duplicate_of ? `Kopia av ${f.duplicate_of}` : '')
         : [f.kind === 'image' ? KIND_WORD.image : `${KIND_WORD[f.kind]} · ${plural(f.pages, 'sida', 'sidor')}`,
           f.ocr_empty ? empty(f) : '', f.ocr_drawings ? pictures(f.ocr_drawings) : ''].filter(Boolean).join('. '),
   }))
 }
-/** "4 filer, 3 sidor · 1 läses inte · 1 dubblett" */
+/** "4 filer, 3 sidor · 1 läses inte" */
 export function filesLine(files: FileCheck[]): string {
   const unread = files.filter((f) => f.kind === 'unread').length
-  const copies = files.filter((f) => f.kind === 'duplicate').length
-  return [filesPages(files), unread ? `${fmtNum(unread)} läses inte` : '', copies ? plural(copies, 'dubblett', 'dubbletter') : ''].filter(Boolean).join(' · ')
+  return [filesPages(files), unread ? `${fmtNum(unread)} läses inte` : ''].filter(Boolean).join(' · ')
 }

@@ -51,9 +51,9 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await expect(record).toContainText('Listade 0 krav i underlaget')
   await expect(record).toContainText('Gick igenom 3 filer och läste in 2 sidor')
   const check = page.getByTestId('file-check')
-  await expect(check).toContainText('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
-  await expect(check.getByTestId('file-row').first()).toHaveText('Plan garage.dwgRitningen är i DWG, som inte läses. Be beställaren om den som PDF.')
-  await expect(check).toContainText('Samma fil som Beskrivning.pdf')
+  await expect(check).toContainText('3 filer, 2 sidor · 1 läses inte')
+  await expect(check.getByTestId('file-row').first()).toHaveText('Plan garage.dwgRitning · DWG läses inte')
+  await expect(check).toContainText('Kopia av Beskrivning.pdf')
   await expect(page.getByTestId('reading-cancel')).toHaveText('Avbryt läsningen')
   await noProgress(page)
 

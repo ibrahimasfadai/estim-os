@@ -4,7 +4,6 @@ import { useEffect } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { upload } from '../app/readings'
 import { useCanUpload } from '../app/me'
-import { askToNotify } from '../app/ends'
 import { takeDropped } from '../app/dropped'
 import type { Drop } from '../app/upload'
 import { privateSession } from '../projects'
@@ -25,7 +24,6 @@ function LocalUpload() {
   const nav = useNavigate()
   // the first slug opens the project; one the API had taken is replaced by the next, in place
   const start = (d: Drop, replace = false) => {
-    askToNotify()
     let first = true
     upload(d, (slug) => { nav(`/p/${slug}/oversikt`, { replace: replace || !first }); first = false })
   }

@@ -668,6 +668,7 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
                 extract(ops, i, batch, settings)
         return {}
     completed, forms = {}, {}
+    names = {f["id"]: f["name"] for f in reader.intake["files"] if "id" in f}
     documents = deque(dict.fromkeys(d for d, _ in reader.pages))
     form_numbers = count(1)
     by_doc: dict[str, list[int]] = {d: [] for d in documents}
@@ -716,7 +717,8 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
             if not reader.direct:
                 preview.publish(reader.run, visible, processed, len(every), counts)
             else:
-                snapshot = preview.publish(reader.run, visible, len(parts[i - 1]), len(every), counts, group=i)
+                read = dict(Counter(names[d] for d, _ in parts[i - 1]))
+                snapshot = preview.publish(reader.run, visible, len(parts[i - 1]), len(every), counts, group=(i, read))
                 if not snapshot:
                     raise Stop("record", "could not save checked sources")
                 # Only wait for cited groups. In single-worker mode PDFium must not overlap a PDF cut.

@@ -85,7 +85,7 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 | `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. |
 | `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
 | `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
-| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes and completed provider steps. |
+| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes, completed provider steps, the file check, pages read by file, the named step and any failure. |
 | `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
 | `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
 
@@ -118,8 +118,10 @@ to the prompt and request settings. Each attachment position refers only to the 
 call. The worker checks the input or derived file against this attempt's inventory and binds its type,
 position and content to the request fingerprint. There is no shared file lookup.
 
-The project list gives the job ID as `run_id`. On the reading status route, `?preview=latest` includes the
-file check, checked sources, provisional counts and any failure step or section. An `unsupported` intake stop
+The project list gives the job ID as `run_id`. The reading status route gives the file check as `files`, the pages
+checked so far by file name as `read`, and any failure step or section. Once a reading's files are read, `step` names
+how far it has come: `facts`, `build` or `link`. The consumer reports it within a second of a pipeline step starting,
+and a new claim clears it. An `unsupported` intake stop
 identifies unread entries by their relative names and reason codes in `files`, including paths inside archives.
 The submitting owner can upload a corrected copy of the complete tender as a new project. An oversized
 single-page PDF is named in `failure.file`. A missing, changed or corrupt stored original gives
@@ -127,13 +129,10 @@ single-page PDF is named in `failure.file`. A missing, changed or corrupt stored
 for storage recovery. Only the submitting owner can see these details before sealing. After sealing, the
 current assignment controls access.
 
-A poll with the last version gets just the version in place of unchanged evidence.
-Each checkpoint commits cited page images and their references together. A replacement keeps all
-checked groups, reuses their original page images and
-invalidates old page URLs. Only the current attempt's cited pages can be opened with the active tab session.
-Authorized readers can reopen checked evidence after cancellation or failure. A successful end event, matching
-IDs and a byte-for-byte rebuild precede publication. The reading screen shows original draft quantities on
-completion. The report, reader ledger and provider replies stay private.
+Each checkpoint commits cited page images and their references together. A replacement keeps all checked groups
+and reuses their original page images. While a reading runs and after it stops, no route serves its evidence or page
+images. A published result serves its cited pages through the review route. A successful end event, matching IDs
+and a byte-for-byte rebuild precede publication. The report, reader ledger and provider replies stay private.
 
 The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
@@ -155,7 +154,7 @@ every step and a remaining reading attempt.
 
 ### Review a completed reading
 
-Open **Granska kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
+Select **Öppna kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
 recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
 original quantity. The app and API require whole pieces for `st` in any letter case. Blank names or units,
 ambiguous purchases and missing scope block approval and Excel. Different names alone cannot distinguish

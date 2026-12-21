@@ -1,154 +1,135 @@
-import { useEffect, useState } from 'react'
+// The private reading screen: one progress card while the tender is read and once it is, and one stop card with only
+// what the estimator can fix once the reading stops. What each card says is app/progress.ts.
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { CheckCircle2, CirclePause, WifiOff } from 'lucide-react'
-import type { Preview } from '../app/preview'
-import { PHASE, phaseOf, UNREAD } from '../app/reading'
+import { card, isPaused, stopped, type Card, type FileLine, type Icon, type StepLine } from '../app/progress'
+import { phaseOf } from '../app/reading'
 import { pollJob, type Observed } from '../app/readings'
-import { fmtNum, plural } from '../lib/format'
-import { jobStatus, runAction } from '../projects'
-import { JobTimeline, guidance } from './JobTimeline'
-import { FileCheck } from './Reading'
-import { ReadingPreview } from './ReadingPreview'
+import { runAction, type Progress } from '../projects'
 
-type Reply = Awaited<ReturnType<typeof jobStatus>>
-type Progress = Omit<Reply, 'preview'> & { preview?: Preview }
+const ICON: Record<Icon, string> = {
+  doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5',
+  drw: 'M4 4h16v16H4zM4 13h8V4M12 9h3M12 13v7',
+  lst: 'M5 4h14v16H5zM5 9h14M5 14h14M10 4v16',
+}
+const GREY = 'var(--ink-2)'
+const bar = (part: number) => `linear-gradient(90deg,var(--ink) ${part}%,rgba(23,22,43,.08) ${part}%)`
 
-const stops: Record<string, string> = {
-  cancelled: 'Läsningen avbröts. Du kan fortfarande granska de källor som hann kontrolleras.',
-  expired: 'Tiden för filkontrollen gick ut. Kontakta Estim. Skicka inte in igen.',
-  recovery_hold: 'Läsningen är spärrad efter återställning. Kontakta Estim.',
-  invalid_input: 'Det gick inte att verifiera underlaget. Kontakta Estim. Skicka inte in igen.',
-  revoked: 'Behörigheten att läsa underlaget har ändrats. Kontakta projektägaren.',
-  attempts_exhausted: 'Lästjänsten avbröts flera gånger. Kontakta Estim för hjälp med den här läsningen.',
-  reconciliation: 'Kostnaden för ett svar är oklar. Estim måste kontrollera debiteringen innan läsningen kan fortsätta.',
-  provider_refused: 'Lästjänsten nekade begäran. Kontakta Estim.',
-  provider_blocked: 'Lästjänsten blockerade en del av underlaget. Kontakta Estim.',
-  invalid_provider_answer: 'Lästjänstens svar gick inte att kontrollera. Kontakta Estim.',
+const Spin = ({ size }: { size: number }) => <span className="spin" aria-hidden style={{ display: 'inline-block', width: size, height: size, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.6px rgba(23,22,43,.12)', borderTop: '1.6px solid var(--ink)', boxSizing: 'border-box' }} />
+const Tick = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--B-fg)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>
+const Dot = ({ size }: { size: number }) => <span aria-hidden style={{ width: size, height: size, borderRadius: '50%', background: 'rgba(23,22,43,.18)' }} />
+
+function Mark({ r }: { r: FileLine }) {
+  if (r.mark === 'done') return <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--B-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Tick /></span>
+  if (r.mark === 'warn') return <span aria-hidden style={{ width: 9, height: 9, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.5px #B89A70', background: 'linear-gradient(90deg,#B89A70 50%,transparent 50%)' }} />
+  return r.mark === 'active' ? <Spin size={14} /> : <Dot size={6} />
 }
 
-// A managed reading needs the whole submission, including the contents of archives.
-const unread = {
-  ...UNREAD,
-  type: 'Filtypen stöds inte. Be beställaren om en PDF med samma innehåll.',
-  'zip-large': 'Zip-filen blir för stor när den packas upp. Be om ett mindre, komplett underlag.',
+function Row({ r }: { r: FileLine }) {
+  return (
+    <div data-testid="reading-file" style={{ display: 'grid', gridTemplateColumns: '20px minmax(0,1fr) 22px', gap: 14, alignItems: 'center', padding: '11px 0', borderBottom: '1px solid rgba(0,0,0,.05)', opacity: r.mark === 'wait' ? 0.55 : 1 }}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={GREY} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={ICON[r.icon]} /></svg>
+      <div style={{ minWidth: 0 }}>
+        <div className="ell" title={r.path} style={{ fontSize: 14, fontWeight: r.mark === 'active' ? 500 : 400 }}><bdi>{r.name}</bdi></div>
+        <div className="ell num" style={{ fontSize: 12.5, color: GREY, marginTop: 2 }}>{r.sub}</div>
+        {r.mark === 'active' && <span style={{ display: 'block', height: 2, borderRadius: 2, marginTop: 7, background: bar(Math.round(r.part * 100)) }} />}
+      </div>
+      <span style={{ display: 'flex', justifyContent: 'center' }}><Mark r={r} /></span>
+    </div>
+  )
 }
 
-export function fileStop(s: Pick<Progress, 'state' | 'reason' | 'failure' | 'files' | 'own' | 'steps' | 'preview'>) {
-  if (s.state !== 'stopped' || !s.failure || (s.reason !== 'reader_failed' && s.reason !== 'invalid_input')) return
-  const { reason, step, file } = s.failure
-  if (reason === 'input-unavailable') {
-    const text = 'Den sparade versionen gick inte att hämta eller stämde inte med originalet.'
-    return {
-      heading: 'Läsningen stannade vid filhämtningen', issues: file ? [{ name: file, text }] : [], upload: false,
-      note: 'Kontakta Estim för hjälp med lagringen. Skicka inte in igen.',
-    }
-  }
-  if (s.reason !== 'reader_failed' || step !== 'intake') return
-  const files = s.files ?? []
-  const issues: { name: string; text: string }[] = []
-  if (reason === 'unsupported') {
-    for (const f of files) {
-      if (f.kind === 'unread') issues.push({
-        name: f.name,
-        text: f.reason && Object.hasOwn(unread, f.reason) ? unread[f.reason] : 'Filen kunde inte läsas.',
-      })
-    }
-  } else if (reason === 'too-large' && file && files.some(f => f.name === file)) {
-    issues.push({ name: file, text: 'PDF-sidan är för stor. Be beställaren om en mindre PDF med samma innehåll.' })
-  } else return
-  if (!issues.length) return { issues, upload: false, note: 'Filkontrollen kunde inte slutföras. Kontakta Estim.' }
-  const heading = `${plural(issues.length, 'fil', 'filer')} stoppade läsningen`
-  if (s.steps !== 0 || s.preview) return { heading, issues, upload: false, note: 'Kontakta Estim innan du går vidare. Skicka inte in igen.' }
-  return {
-    heading, issues, upload: s.own,
-    note: s.own
-      ? 'Byt ut filerna i en kopia. Ladda upp hela det rättade underlaget som ett nytt projekt. Originalen ligger kvar här.'
-      : 'Be projektägaren ladda upp hela det rättade underlaget som ett nytt projekt.',
-  }
+function Step({ s }: { s: StepLine }) {
+  return (
+    <div data-testid="reading-step" style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 30, fontSize: 13 }}>
+      {s.mark === 'done' ? <Tick /> : s.mark === 'active' ? <Spin size={13} /> : <span style={{ width: 13, display: 'flex', justifyContent: 'center' }}><Dot size={5} /></span>}
+      <span style={{ fontSize: 13.5, color: s.mark === 'wait' ? GREY : 'var(--ink)', fontWeight: s.mark === 'active' ? 500 : 400 }}>{s.label}</span>
+      {s.mark === 'active' && <span className="ell" style={{ color: GREY }}>Pågår…</span>}
+    </div>
+  )
 }
 
-export function managedNote(s: Pick<Progress, 'state' | 'reason' | 'failure' | 'total' | 'steps'>) {
-  if (s.state === 'completed') return 'Öppna kalkylen för att se aktuella mängder, källor och godkännande.'
-  if (s.state !== 'stopped') return 'Du kan stänga fliken och följa läsningen under Förfrågningar.'
-  // fail_job uses different generic reasons for verification and reading. A billing stop still wins.
-  if (s.failure?.reason === 'worker-capacity' && (s.reason === 'invalid_input' || s.reason === 'reader_failed')) {
-    return 'Lästjänstens tillfälliga lagringsutrymme tog slut. Kontakta Estim för hjälp med den här läsningen.'
-  }
-  if (s.reason && stops[s.reason]) {
-    const section = s.failure?.section
-    return section ? `Avsnittet ”${section}” kunde inte färdigställas. ${stops[s.reason]}` : stops[s.reason]
-  }
-  if (s.failure?.reason === 'too-large') return s.steps === 0
-    ? 'En del av underlaget är för stor för lästjänsten. Dela upp filerna i en kopia. Ta med alla delar i ett nytt projekt.'
-    : 'En del av underlaget är för stor för lästjänsten. Kontakta Estim. Skicka inte in igen.'
-  if (s.failure?.reason === 'record') return 'Det gick inte att verifiera läsningens resultat. Kontakta Estim.'
-  if (s.failure?.reason === 'gateway') return 'Lästjänsten kunde inte ta emot fler frågor. Kontakta Estim.'
-  if (s.failure?.section) return `Avsnittet ”${s.failure.section}” kunde inte färdigställas. Kontrollera underlaget för avsnittet.`
-  const step = s.failure?.step?.split('-')[0]
-  if (step === 'form') return 'Anbudsformuläret kunde inte läsas färdigt. Kontrollera svarsfälten i originalet.'
-  if (step === 'frame') return 'Det gick inte att fördela kraven på kalkylens avsnitt. Granska kraven nedan.'
-  if (step === 'review' || step === 'check') return 'Slutkontrollen misslyckades. Kalkylen behöver granskas av Estim.'
-  if (!s.total) return 'Det gick inte att läsa sidorna. Kontakta Estim innan du skickar in igen.'
-  return 'Alla krav kunde inte kontrolleras. Granska filerna och kontakta Estim.'
+const shell = { width: '100%', maxWidth: 680, padding: '28px 32px 22px', lineHeight: 'normal' }
+const plain = { textDecoration: 'none' }
+
+function Heading({ text, percent }: { text?: string; percent?: number }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+      <h2 data-testid="reading-heading" style={{ margin: 0, fontSize: 18, fontWeight: 500, letterSpacing: '-0.01em' }}>{text}</h2>
+      {percent !== undefined && <span className="num" style={{ fontSize: 13, color: GREY }}>{percent} %</span>}
+    </div>
+  )
 }
 
-const card = { width: '100%', maxWidth: 700, padding: '22px clamp(16px, 4vw, 28px)' }
+function ProgressCard({ c, children }: { c: Card; children?: ReactNode }) {
+  return (
+    <section className="glass" aria-live="polite" data-testid="reading-card" style={shell}>
+      <Heading text={c.heading} percent={c.percent} />
+      <span style={{ display: 'block', height: 3, borderRadius: 3, marginTop: 14, background: bar(c.percent) }} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 18, fontSize: 13, color: GREY }}>
+        {c.unpack.done ? <Tick /> : c.paused ? <span style={{ width: 13, display: 'flex', justifyContent: 'center' }}><Dot size={5} /></span> : <Spin size={13} />}
+        <span>{c.unpack.text}</span>
+      </div>
+      <div style={{ marginTop: 8 }}>{c.rows.map(r => <Row key={r.path} r={r} />)}</div>
+      <div style={{ marginTop: 14 }}>{c.steps.map(s => <Step key={s.label} s={s} />)}</div>
+      {children}
+    </section>
+  )
+}
+
+function StopDialog({ cancel, stop }: { cancel: () => void; stop: () => void }) {
+  return (
+    <div onClick={cancel} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(23,22,43,.28)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="stop-title" aria-describedby="stop-what" data-testid="stop-dialog"
+        onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') cancel() }}
+        style={{ width: '100%', maxWidth: 420, background: '#fff', borderRadius: 18, padding: '26px 26px 22px', lineHeight: 'normal', boxShadow: '0 24px 64px rgba(16,24,40,.22)' }}>
+        <div style={{ width: 36, height: 36, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--danger-bg)', color: 'var(--danger)', marginBottom: 16 }}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+        </div>
+        <h2 id="stop-title" style={{ margin: 0, fontSize: 17, fontWeight: 500 }}>Stoppa läsningen?</h2>
+        <p id="stop-what" style={{ margin: '8px 0 0', fontSize: 14, lineHeight: 1.55, color: GREY }}>Ingen kalkyl byggs. Det går inte att ångra.</p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 22 }}>
+          <button className="btn" style={{ height: 38 }} autoFocus onClick={cancel}>Avbryt</button>
+          <button style={{ height: 38, padding: '0 18px', border: 0, borderRadius: 999, background: 'var(--danger)', color: '#fff', fontSize: 14, fontWeight: 500, cursor: 'pointer' }} onClick={stop}>Stoppa läsningen</button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function ManagedReading({ entry }: { entry: Observed }) {
   const { id, run_id: run, reading, listChange } = entry
   const [shown, show] = useState<Progress>()
   const [offline, setOffline] = useState(false)
+  const [asking, setAsking] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [inspect, setInspect] = useState(false)
   const [check, setCheck] = useState(0)
-
-  const closeInspection = () => {
-    setInspect(false)
-    show(current => current && { ...current, operations: undefined })
-  }
 
   useEffect(() => {
     let live = true
-    let prior: Preview | undefined
     let timer: ReturnType<typeof setTimeout>
-    let expiry: ReturnType<typeof setTimeout>
     const poll = async () => {
-      const start = performance.now()
       let delay = 1000
       try {
-        const s = await pollJob(id, run, prior, inspect, () => live)
+        const s = await pollJob(id, run, () => live)
         if (!live) return
-        if (!s) {
-          timer = setTimeout(poll, delay)
-          return
+        if (s) {
+          show(s)
+          setOffline(false)
+          if (s.state === 'completed' || s.state === 'stopped') delay = 10_000
         }
-        if (inspect) {
-          const ttl = Date.parse(s.operations?.expires ?? '') - Date.parse(s.timeline.now) - (performance.now() - start)
-          clearTimeout(expiry)
-          if (ttl > 0) expiry = setTimeout(closeInspection, Math.min(ttl, 2_000_000_000))
-          else {
-            delete s.operations
-            setInspect(false)
-          }
-        }
-        prior = s.preview
-        show(s)
-        setOffline(false)
-        if (s.state === 'completed' || s.state === 'stopped') delay = 10_000
       } catch {
         if (!live) return
-        setInspect(false)
-        prior = undefined
-        show(undefined)
         setOffline(true)
       }
       timer = setTimeout(poll, delay)
     }
     void poll()
-    return () => { live = false; clearTimeout(timer); clearTimeout(expiry) }
-  }, [id, run, check, inspect, listChange])
+    return () => { live = false; clearTimeout(timer) }
+  }, [id, run, check, listChange])
 
   const stop = async () => {
+    setAsking(false)
     setStopping(true)
     await runAction(id, run, 'cancel', '')
     // A lost response is ambiguous. Read the job again before offering another action.
@@ -157,69 +138,42 @@ export default function ManagedReading({ entry }: { entry: Observed }) {
     setStopping(false)
   }
 
-  const s = shown?.state === reading.job && shown?.running === reading.running && shown?.reason === reading.reason ? shown : undefined
-  const note = s && guidance(s)
-  const diagnosis = s && !note ? fileStop(s) : undefined
-  const affected = new Set(diagnosis?.issues.map(i => i.name))
-  const remaining = affected.size ? s?.files?.filter(f => !affected.has(f.name)) : s?.files
+  const matches = shown?.state === reading.job && shown?.running === reading.running && shown?.reason === reading.reason
+  const s = !offline && matches ? shown : undefined
   const phase = phaseOf(reading)
-  const heading = phase === 'done' ? 'Utkastet är klart för granskning' : phase === 'failed' ? 'Läsningen har stannat' : PHASE[phase].title
-  const done = s?.state === 'completed'
-  const stopped = s?.state === 'stopped'
+  const waiting = phase === 'verification-queue' || phase === 'verifying' || phase === 'queued'
+  const last = shown && (shown.state === 'stopped' && !isPaused(shown) ? stopped(shown).heading : card(shown).heading)
+  const end = s?.state === 'stopped' && !isPaused(s) ? stopped(s) : undefined
+  const c = s && !end ? card(s) : undefined
+  const running = s?.state === 'pending_verification' || s?.state === 'queued' || s?.state === 'reading'
+  const heading = (offline ? last : undefined) ?? (waiting ? 'Packar upp' : undefined)
   return (
-    <main data-testid="managed-reading" style={{ width: '100%', padding: '22px clamp(10px, 3vw, 28px) 64px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, overflowWrap: 'anywhere' }}>
-      <section className="card" style={card}>
-        {!s ? <div role="status">{offline ? <><WifiOff size={16} /> Kontakten bröts. Vi försöker igen automatiskt.</> : heading}</div> : <>
-          <div aria-live="polite">
-            <h2 style={{ margin: 0, display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500, fontSize: 19 }}>
-              {done && <CheckCircle2 size={20} color="var(--B-fg)" />}
-              {stopped && <CirclePause size={20} color="var(--A-fg)" />}
-              {diagnosis?.heading ?? heading}
-            </h2>
-            {diagnosis && affected.size > 0 && (
-              <section aria-label="Filer som stoppade läsningen" style={{ display: 'grid', gap: 12, margin: '14px 0', padding: 14, borderRadius: 12, background: 'var(--A-bg)', fontSize: 14, lineHeight: 1.5, maxHeight: 260, overflowY: 'auto' }}>
-                {diagnosis.issues.map(({ name, text }, i) => <div key={i}>
-                  <strong><bdi>{name}</bdi></strong>
-                  <div>{text}</div>
-                </div>)}
-              </section>
-            )}
-            <p style={{ margin: '6px 0 16px', fontSize: 14, color: 'var(--ink-2)', lineHeight: 1.5 }}>
-              {note ?? diagnosis?.note ?? managedNote(s)}
-              {diagnosis && !!(s.requirements || s.tallies) && ' Du kan fortfarande granska de kontrollerade citaten nedan.'}
-            </p>
-            {diagnosis && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 18 }}>
-              {diagnosis.upload && <Link className="btnp" to="/nytt">Ladda upp rättat underlag</Link>}
-              <Link className="btn" to="/projekt">Till aktiva projekt</Link>
-            </div>}
-            <div className="num" style={{ display: 'grid', gap: 6, fontSize: 14, whiteSpace: 'normal' }}>
-              {diagnosis && <span className="lbl">Vid uppladdningen</span>}
-              <span>{fmtNum(s.verified_bytes)} av {fmtNum(s.total_bytes)} byte verifierade</span>
-              <span>{fmtNum(s.verified_files)} av {plural(s.total_files, 'fil', 'filer')} {s.total_files === 1 ? 'kontrollerad' : 'kontrollerade'}</span>
-              {diagnosis && s.total !== null && <span className="lbl" style={{ marginTop: 6 }}>Läsning</span>}
-              {s.total !== null && <span>{fmtNum(s.processed)} av {plural(s.total, 'sida', 'sidor')} {s.total === 1 ? 'läst' : 'lästa'}</span>}
-              {s.preview && <span>{fmtNum(s.requirements)} krav med kontrollerade citat · {plural(s.tallies, 'preliminär mängd', 'preliminära mängder')}</span>}
-            </div>
+    <main data-testid="managed-reading" style={{ width: '100%', padding: end ? '22px 28px 64px' : '40px 24px 80px', display: 'flex', flexDirection: 'column', alignItems: end ? 'flex-start' : 'center', gap: 16, overflowWrap: 'anywhere' }}>
+      {end ? (
+        <section className="card" aria-live="polite" data-testid="reading-stopped" style={{ width: '100%', maxWidth: 720, padding: 28, lineHeight: 'normal' }}>
+          <h2 data-testid="reading-heading" style={{ margin: 0, fontSize: 16, fontWeight: 500 }}>{end.heading}</h2>
+          {end.line && <p style={{ margin: '8px 0 0', fontSize: 13.5, lineHeight: 1.6, color: GREY }}>{end.line}</p>}
+          {end.rows.length > 0 && <div style={{ marginTop: 8 }}>{end.rows.map(r => <Row key={r.path} r={r} />)}</div>}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
+            {end.upload && <Link className="btnp" style={plain} to="/nytt">Ladda upp igen</Link>}
+            <Link className="btn" style={plain} to="/projekt">Till aktiva projekt</Link>
           </div>
-          <JobTimeline job={s} inspect={inspect} onInspect={open => open ? setInspect(true) : closeInspection()} />
-          {done && <Link className="btnp" style={{ marginTop: 16 }} to={`/p/${id}/moment`}>Granska kalkylen</Link>}
-          {s.own && !done && !stopped && <>
-            {check > 0 && !stopping && <p role="alert">Läsningen har inte avbrutits. Försök igen om du vill stoppa den.</p>}
-            <button className="btn" disabled={stopping} onClick={() => void stop()} style={{ marginTop: 16 }}>
-              {stopping ? 'Avbryter …' : check > 0 ? 'Försök avbryta igen' : PHASE[phase].actText}
-            </button>
-          </>}
-        </>}
-      </section>
-      {done && s?.draft && <section className="card" style={card}>
-        <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 500 }}>Kalkylutkast · {plural(s.draft.length, 'post', 'poster')}</h3>
-        <p className="lbl">Ursprungliga mängder före granskning</p>
-        {s.draft.map(p => <div key={p.nr} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '10px 0', fontSize: 14, borderTop: '1px solid var(--row)' }}>
-          <span>{p.nr} · {p.name}</span><span className="num">{p.q === null ? 'Okänt antal' : `${p.q.toLocaleString('sv-SE', { maximumSignificantDigits: 17 })} ${p.unit}`}</span>
-        </div>)}
-      </section>}
-      {s?.preview && <ReadingPreview key={s.preview.attempt} preview={s.preview} />}
-      {!!remaining?.length && <FileCheck files={remaining} title={affected.size ? 'Övriga filer' : undefined} />}
+        </section>
+      ) : c ? (
+        <ProgressCard c={c}>
+          {c.done && <Link className="btnp" style={{ ...plain, marginTop: 18 }} to={`/p/${id}/moment`}>Öppna kalkylen</Link>}
+          {s?.own && running && <div style={{ marginTop: 18 }}>
+            {check > 0 && !stopping && <p role="alert" style={{ margin: '0 0 10px', fontSize: 13.5, color: GREY }}>Läsningen stoppades inte.</p>}
+            <button className="btn" disabled={stopping} onClick={() => setAsking(true)}>Stoppa läsningen</button>
+          </div>}
+        </ProgressCard>
+      ) : (
+        <section className="glass" role="status" data-testid="reading-card" style={shell}>
+          {heading && <Heading text={heading} />}
+          {offline && <p style={{ margin: '8px 0 0', fontSize: 13.5, color: GREY }}>Kontakten bröts.</p>}
+        </section>
+      )}
+      {asking && <StopDialog cancel={() => setAsking(false)} stop={() => void stop()} />}
     </main>
   )
 }

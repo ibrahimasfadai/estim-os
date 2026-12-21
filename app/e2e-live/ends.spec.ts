@@ -1,5 +1,5 @@
 // How much of an upload is sent, and the end of its reading told to an estimator who is on another screen: the tab's
-// title and the browser's notification. The upload and its reading go as in upload.spec.ts, with the invented tender
+// title, and no notification from the browser even where it may show one. The upload and its reading go as in upload.spec.ts, with the invented tender
 // in tender/Brf Lönnen and the stand-in AI gateway (tests/standin.py).
 import { test, expect, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +14,7 @@ const now = (page: Page) => page.getByTestId('reading-now')
 
 test.afterEach(async () => { await standin({}) })
 
-test('an upload says how much of it is sent, the tab says the reading and its unseen end with the project\'s name on another screen, and the browser tells the end', async ({ page, context }) => {
+test('an upload says how much of it is sent, the tab says the reading and its unseen end with the project\'s name on another screen, and the browser shows no notification', async ({ page, context }) => {
   await context.grantPermissions(['notifications'])
   // what the app asks the browser to show
   await page.addInitScript(() => {
@@ -44,7 +44,7 @@ test('an upload says how much of it is sent, the tab says the reading and its un
   await expect(page).toHaveTitle('Läser · Brf Lönnen')
   await standin({ go: true })
   await expect(page).toHaveTitle('Inläst · Brf Lönnen', { timeout: 30_000 })
-  expect(await page.evaluate(() => (window as unknown as { told: string[] }).told)).toEqual(['Brf Lönnen: Underlaget är läst'])
+  expect(await page.evaluate(() => (window as unknown as { told: string[] }).told)).toEqual([])
   await page.screenshot({ path: test.info().outputPath('ended-list-1440.png'), animations: 'disabled' })
   // opened, the project shows its result and the tab has its own name again
   await page.getByTestId(`list-row-${slug}`).click()

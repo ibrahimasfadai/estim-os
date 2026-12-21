@@ -454,9 +454,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def status(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders) and self.submission:
-            version = self.query.get("preview", [None])[0]
-            inspect = self.query.get("operations") == ["1"]
-            return self.reply(200, uploads.job(self.store.db, slug, run_id, version, inspect))
+            return self.reply(200, uploads.job(self.store.db, slug, run_id))
         if isinstance(self.store, Tenders) and self.store.imported:
             if run_id != self.store.pinned(slug):
                 raise reading.Refused(404, "no such run")
@@ -476,9 +474,7 @@ class Handler(BaseHTTPRequestHandler):
     def preview_page(self, slug: str, run_id: str):
         """Only pages cited by this reading, never an arbitrary path into an unfinished run."""
         if isinstance(self.store, Tenders):
-            if not self.submission:
-                raise NoAccess
-            return self.send(200, uploads.page(self.store.db, slug, run_id, self.query), "image/webp")
+            raise NoAccess
         if not (run := self.run(slug, run_id)):
             return
         snapshot = reading.preview(self.store, run, reading.events(run))

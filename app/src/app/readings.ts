@@ -3,7 +3,6 @@
 import { create } from 'zustand'
 import { API, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Unfinished, type Unsent } from '../projects'
 import { useMe } from './me'
-import { checkedPreview, type Preview } from './preview'
 import { useStore } from '../state/store'
 import { phaseOf, runState, uploadPhase, type Phase, type RunState, type RunStatus } from './reading'
 import { slugFor, type Drop } from './upload'
@@ -126,24 +125,20 @@ export async function pollReading(slug: string, run: string, live: () => boolean
   return { ...status, preview }
 }
 
-export async function pollJob(id: string, run: string, prior: Preview | undefined, inspect: boolean, live: () => boolean) {
+export async function pollJob(id: string, run: string, live: () => boolean) {
   const order = ++request
-  const s = await jobStatus(id, run, prior?.version, inspect)
+  const s = await jobStatus(id, run)
   const { list } = useReadings.getState()
   const old = list.find(r => r.id === id && r.run_id === run)
   if (!live() || !old?.reading.job) return
   if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
   const reading = { job: s.state, running: s.running, reason: s.reason, end: null }
   if (staleJob(old, reading, order)) return
-  const preview = checkedPreview(id, run, s, prior)
-  if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
-      s.tallies !== (preview?.tallies?.length ?? 0) ||
-      (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
   if (!sameJobState(old.reading, reading)) {
     const updated = { ...old, order: request, reading }
     useReadings.setState({ list: list.map(r => r === old ? updated : r) })
   }
-  return { ...s, preview }
+  return s
 }
 
 const taken = () => {

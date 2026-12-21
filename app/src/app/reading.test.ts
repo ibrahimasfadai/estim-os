@@ -170,36 +170,36 @@ test('what happens now carries when it began, and a clock of it never goes back 
   expect([0, 42_400, 421_000, 3_723_000, -5_000, NaN].map(elapsed)).toEqual(['0:00', '0:42', '7:01', '1:02:03', '0:00', '0:00'])
 })
 
-test('the file check names each file, a copy by the file it repeats, and a file not read by why, first', () => {
+test('the file check names each file, a copy by the file it copies, and a file not read by its kind and why, first', () => {
   const more: FileCheck[] = [...FILES, { name: 'Gammal.xls', bytes: 9, kind: 'unread', pages: 0, reason: 'xls' },
     { name: 'Trasig.pdf', bytes: 9, kind: 'unread', pages: 0, reason: 'broken' }, { name: 'R.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip' },
     { name: 'Tom.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-empty' }, { name: 'Stor.zip', bytes: 9, kind: 'unread', pages: 0, reason: 'zip-large' },
     { name: 'Modell.ifc', bytes: 9, kind: 'unread', pages: 0, reason: 'type' },
     { name: 'Foto.jpg', bytes: 9, kind: 'image', pages: 1 }, { name: 'Lista.xlsx', bytes: 9, kind: 'xlsx', pages: 1 }, { name: 'Äldre', bytes: 9, kind: 'unread', pages: 0 }]
   expect(fileRows(more).map((r) => [r.name, r.text])).toEqual([
-    ['Plan garage.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.'],
-    ['Gammal.xls', 'Excel i det gamla formatet läses inte. Sparad som .xlsx läses den.'],
-    ['Trasig.pdf', 'Filen går inte att öppna. Be beställaren om den igen.'],
-    ['R.zip', 'Zip-filen går inte att packa upp. Be beställaren om den igen.'],
-    ['Tom.zip', 'Zip-filen innehåller inga filer. Be beställaren om den igen.'],
-    ['Stor.zip', 'Zip-filen blir för stor när den packas upp. Packa upp den och ladda upp de filer som behövs.'],
-    ['Modell.ifc', 'Den här filtypen läses inte. Behövs filen, be beställaren om den som PDF.'],
-    ['Äldre', 'Filen läses inte'],
-    ['äldre/Beskrivning.pdf', 'Samma fil som Beskrivning.pdf'],
+    ['Plan garage.dwg', 'Ritning · DWG läses inte'],
+    ['Gammal.xls', 'Excel · gammalt format, läses inte'],
+    ['Trasig.pdf', 'PDF · går inte att öppna'],
+    ['R.zip', 'ZIP · går inte att packa upp'],
+    ['Tom.zip', 'ZIP · innehåller inga filer'],
+    ['Stor.zip', 'ZIP · blir för stor uppackad'],
+    ['Modell.ifc', 'Fil · filtypen läses inte'],
+    ['Äldre', 'Fil · läses inte'],
+    ['äldre/Beskrivning.pdf', 'Kopia av Beskrivning.pdf'],
     ['Beskrivning.pdf', 'PDF · 2 sidor'],
     ['Foto.jpg', 'Bild'],
     ['Lista.xlsx', 'Excel · 1 sida'],
   ])
-  expect(filesLine(FILES)).toBe('3 filer, 2 sidor · 1 läses inte · 1 dubblett')
+  expect(filesLine(FILES)).toBe('3 filer, 2 sidor · 1 läses inte')
 })
 
-test('a file whose drawing pages were read from the picture says how many and what to ask the client for, after a file not read', () => {
+test('a file whose drawing pages were read from the picture says how many, after a file not read', () => {
   const rows = fileRows([{ name: 'A.pdf', bytes: 9, kind: 'pdf', pages: 2 }, { name: 'Plan.pdf', bytes: 9, kind: 'pdf', pages: 4, ocr_drawings: 3 },
     { name: 'Skiss.png', bytes: 9, kind: 'image', pages: 1, ocr_drawings: 1 }, { name: 'Plan.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }])
   expect(rows.map((r) => [r.name, r.text])).toEqual([
-    ['Plan.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.'],
-    ['Plan.pdf', 'PDF · 4 sidor. 3 ritningssidor har texten som bild. Be beställaren om dem som PDF med text.'],
-    ['Skiss.png', 'Bild. 1 ritningssida har texten som bild. Be beställaren om den som PDF med text.'],
+    ['Plan.dwg', 'Ritning · DWG läses inte'],
+    ['Plan.pdf', 'PDF · 4 sidor. 3 ritningssidor har texten som bild'],
+    ['Skiss.png', 'Bild. 1 ritningssida har texten som bild'],
     ['A.pdf', 'PDF · 2 sidor'],
   ])
 })
@@ -209,10 +209,10 @@ test('a file read from the picture says on how many pages no text was found, and
     { name: 'Baksida.pdf', bytes: 9, kind: 'pdf', pages: 1, ocr_empty: 1 }, { name: 'Tom.png', bytes: 9, kind: 'image', pages: 1, ocr_empty: 1 },
     { name: 'Plan.pdf', bytes: 9, kind: 'pdf', pages: 2, ocr_drawings: 1, ocr_empty: 1 }, { name: 'Plan.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' }])
   expect(rows.map((r) => [r.name, r.text])).toEqual([
-    ['Plan.dwg', 'Ritningen är i DWG, som inte läses. Be beställaren om den som PDF.'],
+    ['Plan.dwg', 'Ritning · DWG läses inte'],
     ['Baksida.pdf', 'PDF · 1 sida. Ingen text hittades på 1 sida'],
     ['Tom.png', 'Bild. Ingen text hittades på bilden'],
-    ['Plan.pdf', 'PDF · 2 sidor. Ingen text hittades på 1 sida. 1 ritningssida har texten som bild. Be beställaren om den som PDF med text.'],
+    ['Plan.pdf', 'PDF · 2 sidor. Ingen text hittades på 1 sida. 1 ritningssida har texten som bild'],
     ['A.pdf', 'PDF · 2 sidor'],
     ['Inskannad.pdf', 'PDF · 4 sidor. Ingen text hittades på 2 sidor'],
   ])

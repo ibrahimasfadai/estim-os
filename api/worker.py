@@ -92,15 +92,24 @@ class Attempt:
         self.db.execute("SELECT renew_job(%s,%s,%s,%s)", (*self.key, self.phase))
 
     @contextmanager
-    def heartbeat(self):
+    def heartbeat(self, step: Callable[[], str | None]):
+        """Renew the lease every 15 s, and report the reading's named step within a second of its change. A step that
+        cannot be read now is told at the next tick."""
         done = threading.Event()
 
         def maintain():
-            retry = False
-            while not done.wait(1 if retry else 15):
+            retry, told, due = False, None, time.monotonic() + 15
+            while not done.wait(1):
+                named = told
+                with suppress(OSError, ValueError):
+                    named = step()
                 try:
-                    self.renew()
-                    retry = False
+                    if retry or time.monotonic() >= due:
+                        self.renew()
+                        retry, due = False, time.monotonic() + 15
+                    if named != told:
+                        self.db.execute("SELECT step_job(%s,%s,%s,%s)", (*self.key, named))
+                        told = named
                 except psycopg.Error as error:
                     if not retry and isinstance(error, psycopg.OperationalError) and not self.db.closed:
                         retry = True
@@ -155,7 +164,7 @@ class Attempt:
             run.mkdir(parents=True)
             self.inputs(read_part, tender)
             self.renew()
-            with self.heartbeat():
+            with self.heartbeat(lambda: reading.step(run)):
                 try:
                     calls = Calls(self, gateway, run, tender)
                     reader(tender, run, calls)

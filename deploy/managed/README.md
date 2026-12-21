@@ -59,22 +59,22 @@ Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run'
 
 Budget **about $39–41 per month** for a private development release with eight total hours of
 reader uptime. This assumes 730 hours per month in Finland and the example traffic below, at
-USD list prices checked 20 December 2026. Production is separate. Runtime has no monthly cutoff.
+USD list prices checked 20 December 2026 (21 December for the reader). Production is separate. Runtime has no monthly cutoff.
 Count provisioning, startups, retries and the idle window in measured uptime.
 
 | Expense | Monthly assumption | Estimate |
 | --- | --- | ---: |
 | [PostgreSQL](https://cloud.google.com/sql/pricing) | One zonal db-g1-small, 10 GiB SSD and 5 GiB of backups | $30.42 |
 | [Boot disk](https://cloud.google.com/compute/disks-image-pricing) | 30 GiB balanced disk retained while stopped | $3.30 |
-| [Reader](https://cloud.google.com/products/compute/pricing/general-purpose) | E2 standard, 4 vCPUs and 16 GiB at $0.14755512/hour for 8 hours | $1.18 |
+| [Reader](https://cloud.google.com/products/compute/pricing/general-purpose) | `n2d-standard-4`, 4 vCPUs and 16 GiB at $0.186052/hour for 8 hours | $1.49 |
 | [Queue check](reader.md#on-demand-reader) | 43,800 checks, 0.1–1 billed second each, plus one schedule and one secret version | $0.40–2.39 |
 | [App, parts and gateway](https://cloud.google.com/run/pricing) | 100,000 requests across all three, 10,000 active seconds per service including SQL proxies | $1.63 |
 | [Files](https://cloud.google.com/storage/pricing), [images](https://cloud.google.com/artifact-registry/pricing), [counters](https://cloud.google.com/firestore/pricing), [DNS](https://cloud.google.com/dns/pricing) and [secrets](https://cloud.google.com/secret-manager/pricing) | 17 GiB standard, 5 GiB images, 100,000 reads and writes in eur3, 100,000 DNS queries, nine other versions | $2.00 |
 
 [Cloud Scheduler](https://cloud.google.com/scheduler/pricing) bills per schedule. The wake service
 and SQL proxy share a request, using 2 vCPUs and 1 GiB in total. Measure actual billed time,
-including cold starts. One full day of continuous reader uptime adds about $3.54 in compute.
-An outage that keeps the reader running all month can add about $108 in compute alone.
+including cold starts. One full day of continuous reader uptime adds about $4.47 in compute.
+An outage that keeps the reader running all month can add about $136 in compute alone.
 Exclude model usage, transfer, taxes, extra backups, telemetry, pilot overlap and public ingress
 from this estimate. Verify actual usage and pricing before enabling a release.
 

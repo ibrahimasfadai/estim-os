@@ -15,7 +15,7 @@ resource "google_compute_instance" "reader" {
   project      = local.project
   zone         = "${local.region}-a"
   name         = "${local.app}-consumer"
-  machine_type = "e2-standard-4"
+  machine_type = "n2d-standard-4"
 
   boot_disk {
     initialize_params {

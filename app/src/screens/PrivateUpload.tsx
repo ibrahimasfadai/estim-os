@@ -26,7 +26,8 @@ export default function PrivateUpload() {
   const [firm, setFirm] = useState('')
   const [current, setCurrent] = useState<Checked>()
   const [selection, setSelection] = useState<Selection>()
-  // a tender dropped on Start waits here until its firm is known, and goes when the page is left
+  // a tender dropped on Start, until it is sent or set aside: it waits for a firm, follows the firm picked, and goes when
+  // the page is left
   const [held, setHeld] = useState(dropped)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(() => new URLSearchParams(location.search).has('avslutad') ? closed : '')
@@ -40,7 +41,7 @@ export default function PrivateUpload() {
 
   function adopt(drop: Drop, firm: string) {
     setSelection({ drop, firm, ticket: crypto.randomUUID() })
-    setHeld(null)
+    setHeld(drop)
   }
 
   useEffect(() => {
@@ -77,6 +78,7 @@ export default function PrivateUpload() {
   function clearSelection() {
     setError('')
     setSelection(undefined)
+    setHeld(null)
   }
 
   function back() {
@@ -167,7 +169,7 @@ export default function PrivateUpload() {
       {current ? <h2 style={{ margin: 0, fontWeight: 500 }}>{title(current)}</h2>
         : list && (list.firms.length ? (
           <label style={{ display: 'grid', gap: 6 }}>Företag
-            <select className="in" value={firm} disabled={!!message} onChange={e => { setFirm(e.target.value); clearSelection(); if (held) adopt(held, e.target.value) }}>
+            <select className="in" value={firm} disabled={!!message} onChange={e => { const drop = held; setFirm(e.target.value); clearSelection(); if (drop) adopt(drop, e.target.value) }}>
               <option value="" disabled>Välj företag</option>
               {list.firms.map(id => <option key={id} value={id}>{company(id)}</option>)}
             </select>
@@ -175,7 +177,7 @@ export default function PrivateUpload() {
         ) : <span>Du har inte behörighet att skapa projekt.</span>)}
       {error && <div role="alert" style={{ color: 'var(--danger)' }}>{error}</div>}
       {message && <div role="status">{message}</div>}
-      {!current && held && !!list?.firms.length && fileList(held.files.map(f => f.path), held.name)}
+      {!current && !selection && held && !!list?.firms.length && fileList(held.files.map(f => f.path), held.name)}
       {current && current.state !== 'open' ? !message && <>
         {readingLink(current)}
         <button className="btn" onClick={back}>Tillbaka till uppladdningar</button>

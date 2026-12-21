@@ -11,7 +11,8 @@ pull request; its last step writes the review of the head into the job's summary
 discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here. The nightly is the
 shape written here too, as it runs Claude with a secret and holds the address of the app; its plain steps
 (.github/scripts/nightly.py) are tested with mutmut on a part made here and an app on this machine with a certificate
-made here, and the probe never names the host."""
+made here, and the probe never names the host. The development deploy's guard runs over commits pushed to an origin
+made here."""
 import datetime
 import http.server
 import importlib.util
@@ -97,7 +98,7 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# The check, the review, the deploy, golive, and each workflow that starts on pull_request_target, as it must be.
+# The check, the review, the deploys, golive, and each workflow that starts on pull_request_target, as it must be.
 # Comments are left out of the comparison, and a prompt is compared by the expressions it holds, so its words can
 # change without a change here.
 # The deploy runs on main and by hand only, one at a time with none stopped halfway, takes what is private only from
@@ -113,6 +114,10 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
 # once the repository variable golive.sh sets is on, one of a kind at a time, deploys main's newest commit, takes the
 # project only from an Actions secret, and passes ai_gateway/deploy.sh nothing but one AI gateway's name, the
 # development one's for a push and the production one's by hand, the credentials and the project.
+# The development deploy runs on main for a push only, one at a time with none stopped halfway, waits in the
+# environment development, stops before building when its infrastructure or SQL differs from the commit APPLIED
+# names, takes what is private only from its secrets, passes deploy/managed/deploy.sh nothing but the four images, the
+# project and the app's address, and only its second job writes, one issue.
 SHAPES = {"review.yml": """
 name: review
 on:
@@ -538,6 +543,86 @@ jobs:
       - run: ./setup
       - name: faults planted in the Python lines the pull request changed, and the ones no test caught
         run: .venv/bin/python .github/scripts/faults.py HEAD^1
+""", "development.yml": r"""
+name: development
+on:
+  push:
+    branches: [main]
+concurrency:
+  group: finland
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: development
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      why: ${{ steps.guard.outputs.why || steps.deploy.outputs.why }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: guard
+        env:
+          APPLIED: ${{ vars.APPLIED }}
+        run: |
+          stop() { echo "why=$1, so nothing was built or deployed." >> "$GITHUB_OUTPUT"; exit 1; }
+          [[ $APPLIED =~ ^[0-9a-f]{40}$ ]] ||
+            stop "APPLIED in the environment development names no commit whose infrastructure and SQL are live"
+          git fetch -q --depth=1 origin "$APPLIED" || stop "GitHub has no commit $APPLIED, which APPLIED names"
+          changed=$(git diff --name-only "$APPLIED" HEAD -- '*.sql' deploy/managed/infra \
+            deploy/managed/estim-consumer.service)
+          why="It differs from ${APPLIED::7}, whose infrastructure and SQL are live, in ${changed//$'\n'/, }"
+          [[ -z $changed ]] || stop "$why, which Finland takes only by a reviewed manual apply that then sets APPLIED"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: google
+        with:
+          workload_identity_provider: ${{ secrets.PROVIDER }}
+          service_account: ${{ secrets.ACCOUNT }}
+          export_environment_variables: false
+      - id: build
+        env:
+          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
+          PROJECT: ${{ secrets.PROJECT }}
+        run: |
+          gcloud auth login --cred-file="$CREDENTIALS" --quiet 2>/dev/null
+          gcloud auth print-access-token |
+            docker login -u oauth2accesstoken --password-stdin https://europe-north1-docker.pkg.dev >/dev/null 2>&1
+          build() {
+            image=europe-north1-docker.pkg.dev/$PROJECT/estim/$1
+            docker build --platform linux/amd64 --provenance=false -t "$image:$GITHUB_SHA" "${@:2}" .
+            docker push -q "$image:$GITHUB_SHA" >/dev/null
+            digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" \
+              --format='value(image_summary.digest)' 2>/dev/null)
+            echo "$1=$image@$digest" >> "$GITHUB_OUTPUT"
+          }
+          build app -f deploy/managed/Dockerfile
+          for role in parts gateway consumer; do build $role -f deploy/managed/Reader.Dockerfile --target $role; done
+      - id: deploy
+        env:
+          PROJECT: ${{ secrets.PROJECT }}
+          APP_URL: ${{ secrets.APP_URL }}
+          IMAGES: >-
+            ${{ steps.build.outputs.app }} ${{ steps.build.outputs.parts }}
+            ${{ steps.build.outputs.gateway }} ${{ steps.build.outputs.consumer }}
+        run: deploy/managed/deploy.sh $IMAGES
+  tell:
+    needs: deploy
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WHY: ${{ needs.deploy.outputs.why || 'It stopped before it said why, so its log says.' }}
+        run: >-
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Finland did not take ${GITHUB_SHA::7}"
+          --body "@$OWNER The deploy of $GITHUB_SHA to Finland failed. $WHY $RUN"
 """}
 
 
@@ -629,6 +714,80 @@ def test_the_review_of_the_head_goes_to_the_jobs_summary_and_is_red_without_one(
         assert job.read_text() == f"Reviewed {'b' * 40}\n\n{summary}"
     else:
         assert not job.exists() and "wrote no summary" in done.stdout
+
+
+DEVELOPMENT = ROOT / ".github" / "workflows" / "development.yml"
+
+
+def guard_step() -> str:
+    """The shell of the development deploy's first step, the guard, which runs before Google's token is asked for."""
+    text = DEVELOPMENT.read_text()
+    first = runs(text)[0]
+    assert text.index(first) < text.index("google-github-actions/auth@")
+    return re.sub(r"^\|\n", "", first)
+
+
+@pytest.fixture
+def pushes(tmp_path):
+    """Pushes one commit per change, a file's new text or None to remove it, to an origin made here and returns their
+    hashes. Runs the guard at the last one, checked out as GitHub checks out a push, with APPLIED as given, and returns
+    its exit code and its why."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    work, origin = tmp_path / "work", tmp_path / "origin.git"
+
+    def git(*args: str, cwd: Path = tmp_path) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout
+
+    def push(*changes: dict[str, str | None]) -> list[str]:
+        git("init", "-q", "-b", "main", str(work))
+        for change in changes:
+            for name, text in change.items():
+                (work / name).parent.mkdir(parents=True, exist_ok=True)
+                (work / name).write_text(text) if text is not None else (work / name).unlink()
+            git("add", "-A", cwd=work)
+            git("commit", "-qm", "a push", cwd=work)
+        git("clone", "-q", "--bare", str(work), str(origin))
+        return git("rev-list", "--reverse", "HEAD", cwd=work).split()
+
+    def run(applied: str) -> tuple[int, str]:
+        checkout = tmp_path / f"run-{applied}"
+        git("clone", "-q", "--depth=1", f"file://{origin}", str(checkout))
+        output = tmp_path / f"output-{applied}"
+        done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", guard_step()], cwd=checkout,
+                              env=env | {"APPLIED": applied, "GITHUB_OUTPUT": str(output)}, capture_output=True)
+        return done.returncode, output.read_text() if output.exists() else ""
+
+    return push, run
+
+
+FIRST = {"app/main.py": "one", "deploy/managed/infra/services.tf": "one", "api/schema.sql": "one"}
+
+
+@pytest.mark.parametrize("change, named", [
+    ({"deploy/managed/infra/reader.sh.tftpl": "two"}, "deploy/managed/infra/reader.sh.tftpl"),
+    ({"api/schema.sql": "two"}, "api/schema.sql"),
+    ({"deploy/managed/services.sql": "two"}, "deploy/managed/services.sql"),
+    ({"deploy/managed/estim-consumer.service": "two"}, "deploy/managed/estim-consumer.service"),
+    ({"deploy/managed/infra/services.tf": None, "deploy/old/services.tf": "one"}, "deploy/managed/infra/services.tf"),
+], ids=["infrastructure", "sql", "sql-elsewhere", "consumer-unit", "moved-out-of-infrastructure"])
+def test_a_push_after_one_that_changed_what_only_an_apply_takes_stops_until_applied_names_it(pushes, change, named):
+    """Push B changes what only an apply takes and push C only the app. B's run was dropped from the queue, or stopped
+    at the guard, so C's run is the first to see B's change. C deploys once APPLIED names a commit whose infrastructure
+    and SQL equal C's: B, after B's apply, or C."""
+    push, run = pushes
+    a, b, c = push(FIRST, change, {"app/main.py": "two"})
+    code, why = run(applied=a)
+    assert code == 1 and named in why and "app/main.py" not in why and "nothing was built" in why
+    assert run(applied=b) == run(applied=c) == (0, "")
+
+
+@pytest.mark.parametrize("applied", ["", "0" * 40, "main"], ids=["missing", "not-on-github", "a-branch"])
+def test_without_a_commit_in_applied_the_guard_stops(pushes, applied):
+    push, run = pushes
+    push(FIRST)
+    code, why = run(applied)
+    assert code == 1 and why.startswith("why=") and why.endswith("nothing was built or deployed.\n")
 
 
 ISSUE = {"title": "Where do uploads go", "body": "A bucket or the disk?", "user": {"login": "owner"}}
@@ -1171,11 +1330,16 @@ def git_env(root: Path) -> dict[str, str]:
             "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
 
 
-def pull(root: Path, head: dict[str, str], config: str = "", *seconds: str) -> tuple[subprocess.CompletedProcess, Path]:
+def pull(root: Path, head: dict[str, str], config: str = "", *seconds: str,
+         site: str = "") -> tuple[subprocess.CompletedProcess, Path]:
     """faults.py on a repository made here, against its first commit: grade has a test that never asks at its boundary,
-    curve has none, and the head writes the files given. Returns the run, whose output is the job's log, and the job's
-    summary."""
+    curve has none, and the head writes the files given. site, if given, is a sitecustomize.py the run imports first.
+    Returns the run, whose output is the job's log, and the job's summary."""
     env = git_env(root)
+    if site:
+        (root.parent / "site").mkdir()
+        (root.parent / "site" / "sitecustomize.py").write_text(site)
+        env["PYTHONPATH"] = str(root.parent / "site")
     files = {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["pipeline"]\n'
                                'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n' + config,
              "pipeline/__init__.py": "", "pipeline/check.py": GRADE + CURVE, "README.md": "A tender.\n",
@@ -1238,6 +1402,22 @@ def test_the_faults_job_stops_mutmut_at_its_time_and_says_how_many_faults_it_did
     assert done.returncode == 0, done.stdout + done.stderr
     assert summary.read_text() == LATE
     assert done.stdout.endswith(LATE + "\n")
+
+
+def test_the_faults_job_says_what_it_did_not_run_when_its_time_runs_out_while_mutmut_writes_a_meta_file(tmp_path):
+    """mutmut writes a file's .meta whole after each fault, and #217 was stopped in the middle of one: here the write
+    for a fault no test reaches empties the file, as mutmut's does, and is slow enough for the stop to come in it. The
+    job is green, and its summary counts each fault, the ones it did not run among them."""
+    root = tmp_path / "repository"
+    root.mkdir()
+    done, summary = pull(root, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE + "\n\ndef bonus(score):\n    return score * 2\n",
+        "tests/test_grade.py": 'import os\nimport time\n\nfrom pipeline.check import grade\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST", "").startswith("pipeline."):\n'
+                               '        time.sleep(60)\n    assert grade(80) == "pass"\n'}, "", "5", site=SLOW_META)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == CUT
+    assert done.stdout.endswith(CUT + "\n")
 
 
 def test_the_faults_job_is_red_and_writes_no_list_when_its_time_runs_out_before_mutmut_has_run_the_tests(tmp_path):
@@ -1379,6 +1559,31 @@ LATE = """## Planted faults
 
 mutmut planted 2 faults in the Python lines this head changed: 2 not run in 5 seconds. Below is each fault that \
 survived the tests that ran it, and each function no test ran, once for all its faults.
+"""
+SLOW_META = """import time
+
+from mutmut.mutation.data import SourceFileMutationData
+
+write = SourceFileMutationData.save
+
+
+def slow(data):
+    if 33 in data.exit_code_by_key.values():
+        data.meta_path.write_text("")
+        time.sleep(6)
+    write(data)
+
+
+SourceFileMutationData.save = slow
+"""
+CUT = """## Planted faults
+
+mutmut planted 4 faults in the Python lines this head changed: 2 no tests, 2 not run in 5 seconds. Below is each \
+fault that survived the tests that ran it, and each function no test ran, once for all its faults.
+
+### pipeline/check.py:12, no tests (bonus, 2 faults)
+
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
 """
 STOPPED = """## Planted faults
 

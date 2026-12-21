@@ -39,10 +39,12 @@ def plant(lines: dict[str, set[int]], seconds: int) -> list[dict]:
     """Runs mutmut on the given lines alone, through the filter it has for lines a test covers, and returns each
     fault it planted with its status. mutmut runs the faults whose tests take least time first; after the seconds
     given it is stopped as by Ctrl-C, and each fault it had not run is not run in time, or it fails if it had not run
-    the tests once yet. mutmut exits when no test runs any function it planted in, and so may a test that fails before
-    one does, which the check then shows: each fault is then in a function no test ran."""
+    the tests once yet. The stop waits while mutmut writes a file's .meta, whole after each fault, which a stop in the
+    middle would leave cut off. mutmut exits when no test runs any function it planted in, and so may a test that fails
+    before one does, which the check then shows: each fault is then in a function no test ran."""
     from mutmut.__main__ import cli
     from mutmut.configuration import get_mutants_dir
+    from mutmut.mutation.data import SourceFileMutationData
     from mutmut.mutation.diff_apply import get_diff_for_mutant
     from mutmut.state import state
     from mutmut.stats import status_by_exit_code
@@ -53,13 +55,31 @@ def plant(lines: dict[str, set[int]], seconds: int) -> list[dict]:
     link.symlink_to(Path("app").resolve())
     state()._covered_lines = {str((get_mutants_dir() / p).resolve()): n for p, n in lines.items()}
     late = []
+    write = SourceFileMutationData.save
+    writing = deferred = False
 
     def stop(*_):
+        nonlocal deferred
         late.append(seconds)
-        raise KeyboardInterrupt
+        if writing:
+            deferred = True
+        else:
+            raise KeyboardInterrupt
+
+    def whole(data: SourceFileMutationData) -> None:
+        nonlocal writing, deferred
+        writing = True
+        try:
+            write(data)
+        finally:
+            writing = False
+        if deferred:
+            deferred = False
+            raise KeyboardInterrupt
 
     signal.signal(signal.SIGALRM, stop)
     signal.alarm(seconds)
+    SourceFileMutationData.save = whole
     try:
         cli.main(["run", "--max-children", str(os.cpu_count())], standalone_mode=False)
     except SystemExit:
@@ -67,6 +87,7 @@ def plant(lines: dict[str, set[int]], seconds: int) -> list[dict]:
             raise
     finally:
         signal.alarm(0)
+        SourceFileMutationData.save = write
     tests = state().tests_by_mangled_function_name
     faults = []
     for path in lines:

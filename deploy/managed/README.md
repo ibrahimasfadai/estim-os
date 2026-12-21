@@ -56,9 +56,9 @@ Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run'
 
 ## Development cost
 
-Budget **about $39–41 per month** for a private development release with eight total hours of
+Budget **about $57–59 per month** for a private development release with eight total hours of
 reader uptime. This assumes 730 hours per month in Finland and the example traffic below, at
-USD list prices checked 20 December 2026 (21 December for the reader). Production is separate. Runtime has no monthly cutoff.
+USD list prices checked 20 December 2026 (21 December for the reader and the load balancer). Production is separate. Runtime has no monthly cutoff.
 Count provisioning, startups, retries and the idle window in measured uptime.
 
 | Expense | Monthly assumption | Estimate |
@@ -68,6 +68,7 @@ Count provisioning, startups, retries and the idle window in measured uptime.
 | [Reader](https://cloud.google.com/products/compute/pricing/general-purpose) | `n2d-standard-4`, 4 vCPUs and 16 GiB at $0.186052/hour for 8 hours | $1.49 |
 | [Queue check](reader.md#on-demand-reader) | 43,800 checks, 0.1–1 billed second each, plus one schedule and one secret version | $0.40–2.39 |
 | [App, parts and gateway](https://cloud.google.com/run/pricing) | 100,000 requests across all three, 10,000 active seconds per service including SQL proxies | $1.63 |
+| [Load balancer](https://cloud.google.com/vpc/network-pricing#lb) | Two forwarding rules on one address, which is free while attached | $18.25 |
 | [Files](https://cloud.google.com/storage/pricing), [images](https://cloud.google.com/artifact-registry/pricing), [counters](https://cloud.google.com/firestore/pricing), [DNS](https://cloud.google.com/dns/pricing) and [secrets](https://cloud.google.com/secret-manager/pricing) | 17 GiB standard, 5 GiB images, 100,000 reads and writes in eur3, 100,000 DNS queries, nine other versions | $2.00 |
 
 [Cloud Scheduler](https://cloud.google.com/scheduler/pricing) bills per schedule. The wake service
@@ -86,10 +87,17 @@ Review the plan for external ingress and a disabled Cloud Run invoker IAM check 
 alone. Anyone can then reach that service over HTTPS. Parts, gateway and wake keep internal ingress
 and IAM checks. Bucket grants and model limits stay unchanged. Production rejects the release.
 
-Use the `development_login_url` output, `https://estim-dev-<project-number>.europe-north1.run.app/logga-in`.
+Use the `development_login_url` output. Estim checks the exact `Host` on every request and the HTTPS
+`Origin` on writes, so it answers one host, `public_host` in the release. Left out, that is the native
+`estim-dev-<project-number>.europe-north1.run.app`, which Terraform checks against Cloud Run's reported URLs.
 Cloud Run must allow its native URL and the project policy must permit this ingress and invoker setting.
-Terraform checks `PUBLIC_ORIGIN` against Cloud Run's reported URLs. Estim checks the exact `Host`
-on every request and the HTTPS `Origin` on writes, so avoid aliases. No custom DNS or proxy is required.
+
+A [global load balancer](infra/balancer.tf) also serves the demo address, the `domain` variable, and plain
+HTTP there answers 308 to HTTPS. Its Certificate Manager certificate is proven by DNS: the CNAME record in
+the `public_address` output lets it become `ACTIVE` while the A record still points elsewhere. The balancer
+passes the `Host` on, so until the switch Estim refuses the domain with 403. To switch, set `public_host` to
+the domain, which Terraform refuses until the certificate is active, and point the A record at the output's
+IP. The run.app address stops answering when `PUBLIC_ORIGIN` changes.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
 Add a firm and its estimators with `.venv/bin/python deploy/managed/onboard.py --project <id> --firm <name>

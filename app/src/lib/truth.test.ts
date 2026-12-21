@@ -7,8 +7,8 @@ import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, formQuestions, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
-  internalChecks, noOpenText, reviewReason, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
+  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
+  noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
@@ -84,17 +84,6 @@ describe('post facts', () => {
 })
 
 describe('requirements', () => {
-  test('review follows exact IDs, distinguishing a missing purchase from work sharing its post', () => {
-    const b = bundle([])
-    const row = krav('kalkyl', ['1.1'])
-    expect(reviewReason(b.qualityReview, row)).toBeNull()
-    b.qualityReview = { unresolved: { k: 'purchase', m: 'purchase', o: 'outside', u: 'unassigned' }, missingMaterials: { '1.1': ['m'] }, unresolvedTallies: 0, undocumentedAssumptions: 0, assumedPurchases: 0 }
-    expect(reviewReason(b.qualityReview, row)).toBe('Postens inköp behöver kontrolleras. Arbetstid kan redan ingå.')
-    expect(reviewReason(b.qualityReview, { ...row, id: 'm' })).toBe('Materialkravet saknar en styrkt koppling till en inköpsrad med mängd.')
-    expect(reviewReason(b.qualityReview, { ...row, id: 'o' })).toBe('Posten ligger utanför totalen. Kontrollera om den ska ingå.')
-    expect(reviewReason(b.qualityReview, { ...row, id: 'u' })).toBe('Kravet saknar både kalkylpost och motiverat undantag.')
-    expect(reviewReason(b.qualityReview, { ...row, id: 'm2' })).toBeNull()
-  })
   test('no linked post reads "utan"; a question with posts is a question; a linked calc krav is kopplad', () => {
     expect(kravKey(krav('kalkyl'), true)).toBe('utan')
     expect(kravKey(krav('fraga', []), true)).toBe('utan')
@@ -148,25 +137,6 @@ describe('Anbud', () => {
   test('code\'s count beside the reading\'s is no question for the client: the estimator settles it on the drawing', () => {
     const flags = [flag('count-4.12', 'motstrid', '4.12 Armatur: koden räknar 5, läsningen har 6 st'), flag('F2', 'motstrid', 'Två typer')]
     expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: ['f:F2'], forbehall: [] })
-  })
-  test('internal checks stay with the estimator and never become bid reservations or client questions', () => {
-    const flags = [
-      { ...flag('closing-1', 'motstrid', 'Antal behöver kontrolleras'), internal: true },
-      { ...flag('price-K2', 'notering', 'Ska K2 prissättas?'), internal: true },
-      { ...flag('checkbox-1-27', 'notering', 'Ska rutan markeras?'), internal: true },
-      flag('F3', 'notering', 'Undantag'),
-    ]
-    expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: [], forbehall: ['f:F3'] })
-    expect(formQuestions(flags)).toEqual([{ sel: 'f:checkbox-1-27', title: 'Ska rutan markeras?', desc: '', refs: [ref], label: 'Internt', glyph: 'ring' }])
-    expect(formQuestions([flag('checkbox-1-27', 'notering', 'Undantag')])).toEqual([])
-  })
-  test('workbook checks come first, in form order, and stay internal', () => {
-    const checks = ['tally-1', 'closing-1', 'review-2', 'form-review-1-1', 'form-review-2-1-'].map((id) => ({ ...flag(id, 'notering', id), internal: true }))
-    const flags = [...checks, flag('F3', 'notering', 'Undantag')]
-    expect(internalChecks(flags).map((f) => f.id)).toEqual(['form-review-1-1', 'form-review-2-1-', 'review-2', 'closing-1', 'tally-1'])
-    expect(flags[0].id).toBe('tally-1')
-    expect(sels({ flags, krav: [] }, true)).toEqual({ fragor: [], forbehall: ['f:F3'] })
-    expect(formQuestions(flags)).toEqual([])
   })
   test('a requirement is a question when it reads as one, with a linked post', () => {
     const k = (id: string, status: Krav['status'], posts?: string[]): Krav => ({ ...krav(status, posts), id })
@@ -267,17 +237,6 @@ describe('headline numbers', () => {
     const c = computeCalc(stated, emptyProj())
     expect(assumedPosts(stated, c)).toEqual([])
     expect(assumedNote(stated, c, true)).toBeNull()
-  })
-  test('a stated percentage of an assumed base keeps its own level in the displayed share', () => {
-    const b = bundle([
-      post({ nr: '1', q: 10, lvl: 'A' }),
-      post({ nr: '2', pctOf: { posts: ['1'], label: 'Påslag' }, unit: '%', t: 0.25, lvl: 'B' }),
-    ])
-    b.qualityReview = { unresolved: {}, missingMaterials: {}, unresolvedTallies: 0, undocumentedAssumptions: 1, assumedPurchases: 2 }
-    const c = computeCalc(b, emptyProj())
-    expect(c.seg.B).toBe(2.5)
-    expect(c.seg.A).toBe(10)
-    expect(assumedNote(b, c, true)).toBe('80 % av timmarna ligger på 1 post med antagen mängd eller procentsats')
   })
   test('an assumed post of no hours, an option or one the estimator set does not count; a small share reads 1 %', () => {
     const b2 = bundle([

@@ -11,7 +11,7 @@ import { GATEWAY } from './env'
 const TENDER = fileURLToPath(new URL('./tender/Brf Lönnen', import.meta.url))
 const standin = (what: object) => fetch(`${GATEWAY}/standin`, { method: 'POST', body: JSON.stringify(what) })
 const now = (page: Page) => page.getByTestId('reading-now')
-/** systemctl stop with KillMode=process, as deploy/machine.sh stops the server: the server's process, not the reading's */
+/** A SIGTERM to the server's process alone, not the reading's, as a deploy stops the server */
 const stopServer = () => process.kill(Number(readFileSync(join(process.env.ESTIM_LIVE_STATE!, 'api.pid'), 'utf8')), 'SIGTERM')
 
 /** Choose files on Nytt projekt as the estimator does: the card opens the folder picker, "en zip" the files picker. */

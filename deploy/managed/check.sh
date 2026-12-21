@@ -5,12 +5,6 @@ cd "$(dirname "$0")/../.."
 for file in api/{schema.sql,postgres.py,wake.py} deploy/managed/{services,wake}.sql tests/{client,standin_identity,test_membership}.py; do
   [ -s "$file" ] || { echo "Managed checks require $file" >&2; exit 1; }
 done
-# A green simulator rehearsal does not authorize replacing the SQLite pilot.
-if refusal=$(PATH=/nonexistent /bin/bash deploy/machine.sh estim.example "$(printf '%040d' 0)" repo bucket url key 2>&1) ||
-    [[ $refusal != *"requires DATABASE_URL"* ]]; then
-  echo "The legacy installer must stop before touching the pilot." >&2
-  exit 1
-fi
 # Some Buildx versions print the config digest for --quiet, but the daemon indexes
 # the manifest. Load each target under a unique local tag and inspect that tag.
 prefix=estim-check-$(openssl rand -hex 12)

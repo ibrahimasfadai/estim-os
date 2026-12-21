@@ -81,9 +81,8 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     # a connection that sends nothing for a minute is closed, so one that stops before its request's end holds no
-    # thread. The minute runs from the last piece, so an upload of any size on a slow line passes while its pieces come;
-    # it is the minute Caddy gives a stalled request in front of the server. A reply is one write, which the minute
-    # bounds whole (see Accounts in api/README.md).
+    # thread. The minute runs from the last piece, so an upload of any size on a slow line passes while its pieces come.
+    # A reply is one write, which the minute bounds whole (see Accounts in api/README.md).
     timeout = 60
     server: Server
     store: Store | Tenders

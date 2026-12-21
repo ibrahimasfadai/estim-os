@@ -67,6 +67,18 @@ test('Sök says in one plain line when the project could not be fetched, and tri
   await expect(dialog.getByText('Poster i kalkylen')).toBeVisible()
 })
 
+test('a lines file that cannot be loaded fails the search, and a second try reads it', async ({ page }) => {
+  await page.route('**/b/brf-lonnen/lines/D1.json', (route) => route.fulfill({ status: 500 }))
+  await page.goto(`${P}/oversikt`)
+  await page.getByTestId('search-btn').click()
+  const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
+  await expect(dialog.getByTestId('search-failed')).toHaveText('Kalkylen kunde inte hämtas. Försök igen')
+  await page.unroute('**/b/brf-lonnen/lines/D1.json')
+  await dialog.getByRole('button', { name: 'Försök igen' }).click()
+  await dialog.getByTestId('search-input').fill('laddbox')
+  await expect(dialog.getByText(/^I underlaget · \d+ träffar$/)).toBeVisible()
+})
+
 test('the list finds a project by its name and says so when nothing matches', async ({ page }) => {
   await page.goto('/projekt')
   const rows = page.locator('[data-testid^="list-row-"]')

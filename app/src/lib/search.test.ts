@@ -61,6 +61,12 @@ describe('a run with every printed line', () => {
     expect(coverage(search(b, 'ekk', corpus), ' EKK ')).toBe('"EKK" finns på 1 sida i underlaget. Alla är kopplade till kalkylen.')
   })
 
+  test('a word is found on its own printed line, the next line shown after a short one', () => {
+    const r = search(b, 'mark', corpus)
+    expect(r.lines.map((l) => [l.p, l.line])).toEqual([[2, 2]])
+    expect(search(b, 'pump', corpus).lines[0].cut).toEqual({ pre: 'Kabel FK till ', mid: 'pump', post: ' Kabel i mark' })
+  })
+
   test('a post found where the text has no hit', () => {
     const r = search(b, 'stege', corpus)
     expect(r.posts.map((p) => p.nr)).toEqual(['1.1'])

@@ -52,6 +52,11 @@ function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed
     if (!pid) return
     let live = true
     setFound(null)
+    const linesOf = async (d: string): Promise<LinesFile> => {
+      const f = await loadLines(pid, d)
+      if (!f) throw new Error(`no lines for ${d}`)
+      return f
+    }
     const text = async (b: ProjectBundle): Promise<Searched> => {
       if (run) {
         const r = await api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
@@ -60,8 +65,8 @@ function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed
         return { b, corpus: quotesCorpus(review.sources), review }
       }
       const m = await loadManifest(pid)
-      const files: Record<string, LinesFile | null> = {}
-      await Promise.all(Object.entries(m.docs).filter(([, d]) => d.lines).map(async ([d]) => { files[d] = await loadLines(pid, d) }))
+      const files: Record<string, LinesFile> = {}
+      await Promise.all(Object.entries(m.docs).filter(([, d]) => d.lines).map(async ([d]) => { files[d] = await linesOf(d) }))
       return { b, corpus: linesCorpus(b, files), review: null }
     }
     loadBundle(pid).then(text).then((x) => { if (live) setFound(x) }, () => { if (live) setFound('failed') })

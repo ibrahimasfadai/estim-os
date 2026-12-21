@@ -11,6 +11,7 @@ variable "release" {
     })
     versions       = map(number)
     public_app     = optional(bool, false)
+    public_host    = optional(string)
     pause_wake     = optional(bool, false)
     uptime_channel = optional(string)
   })
@@ -38,6 +39,8 @@ locals {
   enabled    = var.release != null && !local.production
   public_app = local.enabled ? var.release.public_app : false
   registry   = "${local.region}-docker.pkg.dev"
+  # The one host the app answers: its run.app address, or the load balancer's domain once its certificate is active.
+  public_host = local.enabled ? coalesce(var.release.public_host, local.host) : local.host
   images = local.enabled ? {
     for name, digest in var.release.digests :
     name => "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/${name}@${digest}"
@@ -45,7 +48,7 @@ locals {
   services = {
     app = {
       name = local.app
-      env  = { PUBLIC_ORIGIN = "https://${local.host}" }
+      env  = { PUBLIC_ORIGIN = "https://${local.public_host}" }
     }
     parts = {
       name = "estim-parts-dev"
@@ -180,12 +183,16 @@ resource "google_cloud_run_v2_service" "service" {
 
 output "development_login_url" {
   value = local.public_app ? "${local.services.app.env.PUBLIC_ORIGIN}/logga-in" : null
-  # The primary URI can be an alias. Estim accepts only the configured Host and Origin.
+  # Cloud Run's primary URI can be an alias, and the domain needs an issued certificate. Estim accepts only the
+  # configured Host and Origin.
   precondition {
-    condition = local.public_app ? contains(
-      google_cloud_run_v2_service.service["app"].urls, local.services.app.env.PUBLIC_ORIGIN
-    ) : true
-    error_message = "Cloud Run must serve the configured HTTPS origin before sharing the development login URL."
+    condition = !local.public_app ? true : (
+      local.public_host == local.host
+      ? contains(google_cloud_run_v2_service.service["app"].urls, local.services.app.env.PUBLIC_ORIGIN)
+      : google_certificate_manager_certificate.public[0].managed[0].domains == tolist([local.public_host]) &&
+      google_certificate_manager_certificate.public[0].managed[0].state == "ACTIVE"
+    )
+    error_message = "Serve the configured HTTPS origin from Cloud Run, or from the load balancer once its certificate is active, before sharing the development login URL."
   }
 }
 

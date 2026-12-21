@@ -1,6 +1,6 @@
 // Owner: U2. Moment: one post row and its expanded detail (Main.dc.html tabKalk 622–633, Källpanel post card 1146–1190).
 import { useState, type CSSProperties } from 'react'
-import { FileText, MessageSquare, ScanSearch, RotateCcw } from 'lucide-react'
+import { FileText, MessageSquare, RotateCcw } from 'lucide-react'
 import { refsOf, useProject } from '../../context'
 import { chipNames, distinct, refKey, refLabel } from '../../../lib/refs'
 import type { Post, Ref } from '../../../types/bundle'
@@ -38,26 +38,18 @@ export function useRefText() {
   return (r: Ref) => refLabel(r, (d) => doc(d)?.short ?? d, (d) => doc(d)?.pages.length ?? 0)
 }
 
-/** The drawing ref for "Visa på ritningen": qFrom first, else the first ref with symbols. */
-export function drawingRef(p: Post): Ref | null {
-  if (p.qFrom) return { d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }
-  const r = [...(p.qtyRefs ?? []), ...p.refs].find((x) => x.sym)
-  return r ?? null
-}
-
 export function PostRow({ p, open }: { p: Post; open: boolean }) {
-  const { id, b, calc, st, select, fold, edits } = useProject()
+  const { id, calc, st, select, fold, edits } = useProject()
   const refText = useRefText()
   const c = calc.posts[p.nr]
   const note = st.notes?.[p.nr]
   const guide = useGuides(id)?.posts[p.nr]?.[0]
   if (!c) return null
-  const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const toggle = () => (open ? fold('s:' + p.sec) : select('p:' + p.nr))
   const unknown = unknownQty(c)
   const hoursTxt = p.lvl === 'EXT' || unknown ? '–' : c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtH1(c.hRaw)
   const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown || c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
-  const srcRefs = [...(p.qtyRefs ?? []), ...p.refs].filter((r) => !(p.qFrom && r.sym && r.d === p.qFrom.doc))
+  const srcRefs = [...(p.qtyRefs ?? []), ...p.refs]
   const srcTxt = srcRefs.length ? [...new Set(srcRefs.map(refText))].slice(0, 3).join(' · ') : ''
   const noSrc = noSourceText(p)
   const stripe = open ? 'inset 3px 0 0 var(--ink)' : `inset 3px 0 0 ${c.lvl === 'I' || c.lvl === 'SC' ? '#4A4870' : c.lvl === 'B' ? '#5E8A70' : c.lvl === 'R' ? '#B4CBBC' : c.lvl === 'SM' ? '#D39484' : c.lvl === 'A' ? '#D6BFA0' : 'transparent'}`
@@ -71,13 +63,8 @@ export function PostRow({ p, open }: { p: Post; open: boolean }) {
         <span style={{ minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: 14, lineHeight: '19px' }}>{p.name}</span>
           {!open && <span className="num" style={{ display: 'block', fontSize: 12.5, lineHeight: 1.45, marginTop: 3, color: 'var(--ink)', whiteSpace: 'normal' }}>{formulaText(p, c)}</span>}
-          {(p.qFrom || srcTxt || noSrc) && (
+          {(srcTxt || noSrc) && (
             <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, minWidth: 0, flexWrap: 'wrap' }}>
-              {p.qFrom && c.q != null && c.qSrc === 'qFrom' && (
-                <span className="num" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 22, padding: '0 8px', borderRadius: 999, background: 'var(--R-bg)', color: 'var(--R-fg)', fontSize: 12 }}>
-                  <ScanSearch size={12} strokeWidth={1.6} />{qUnit(c.q, p.unit)} · räknad ur {short(p.qFrom.doc)}
-                </span>
-              )}
               {srcTxt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--ink-2)', minWidth: 0 }}><FileText size={12} strokeWidth={1.6} style={{ flex: 'none' }} /><span className="ell">{srcTxt}</span></span>}
               {noSrc && <span data-testid={`nosrc-${p.nr}`} style={{ fontSize: 12, color: 'var(--ink-2)' }}>{noSrc}</span>}
             </span>
@@ -112,14 +99,13 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
   // A private reading takes a new quantity for a post that counts and is not a share (api/review.py, decide).
   const quantity = edits === 'all' || (edits === 'quantity' && p.unit !== '%' && !!review?.posts.find((x) => x.nr === p.nr)?.included)
   const [writing, setWriting] = useState(false)
-  const draw = drawingRef(p)
-  const short = (d: string) => b.docs.find((x) => x.id === d)?.short ?? d
   const counted = b.qualityReview?.calculations?.[p.nr] && new Set(p.qtyRefs?.map(refKey))
   const scopeRefs = p.refs.filter((r) => !r.sym && !counted?.has(refKey(r)))
   const noSrc = noSourceText(p)
-  const qtyRefs = [...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
+  // The drawing a count is taken from is a chip like any page: a click shows it with the counted symbols marked.
+  const drawing: Ref[] = p.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : []
+  const qtyRefs = [...drawing, ...(p.qtyRefs ?? []), ...p.refs.filter((r) => r.sym)]
   const basis = basisText(p, b.tables)
-  const drawn = !!p.qFrom && c.qSrc === 'qFrom' // the quantity is the count on the drawing
   const missing = c.q == null || c.lvl === 'SM'
   const set = c.lvl === 'I' || c.lvl === 'SC' // a quantity the estimator set or confirmed
   const lab: CSSProperties = { color: 'var(--ink-2)', lineHeight: '24px', fontSize: 13 }
@@ -138,11 +124,10 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
       <div style={{ display: 'grid', gridTemplateColumns: '92px minmax(0,1fr)', gap: '8px 12px', marginTop: 14, fontSize: 13.5, alignItems: 'start' }}>
         {scopeRefs.length > 0 && <><span style={lab}>{sourceLabel()}</span>{chipRow(scopeRefs)}</>}
         {noSrc && <><span style={lab}>{sourceLabel()}</span><span style={{ lineHeight: '24px' }}>Ingen sida kopplad</span></>}
-        {(drawn || qtyRefs.length > 0 || p.formula || p.estimate || basis) && (
+        {(qtyRefs.length > 0 || p.formula || p.estimate || basis) && (
           <>
             <span style={lab}>Antalet</span>
             <span style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-              {drawn && <span style={{ lineHeight: '24px' }}>{qUnit(c.q ?? 0, p.unit)} räknade ur {short(p.qFrom!.doc)} · {p.qFrom!.codes.join(', ')}</span>}
               {p.formula && <span style={{ lineHeight: '24px' }}>{p.formula.label}{c.formulaQ != null ? ` = ${qUnit(c.formulaQ, p.unit)}` : ''}</span>}
               {p.estimate && <span style={{ lineHeight: 1.45 }}>{set && c.q != null ? `${qUnit(c.q, p.unit)}. estim räknade ${qUnit(p.estimate.q, p.unit)}` : `estim har räknat med ${qUnit(p.estimate.q, p.unit)}. ${p.estimate.basis}`}</span>}
               {basis && <span style={{ lineHeight: 1.45 }}>{basis}</span>}
@@ -190,11 +175,6 @@ function PostDetail({ p, c }: { p: Post; c: PostCalc }) {
           </button>
         )}
         {!note && !writing && edits === 'all' && <button className="b" onClick={() => setWriting(true)} style={{ ...link, fontSize: 13 }}>Skriv kommentar</button>}
-        {draw && (
-          <button className="btnp" data-testid="show-on-drawing" onClick={() => select('p:' + p.nr, draw)} style={{ height: 36, padding: '0 16px', fontSize: 13.5, marginLeft: 'auto' }}>
-            <ScanSearch size={16} strokeWidth={1.6} />Visa på ritningen
-          </button>
-        )}
       </div>
     </div>
   )

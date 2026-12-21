@@ -80,9 +80,16 @@ export function origin(lvl: RuntimeLvl, q?: number | null, live = LIVE): Origin 
   if (q === null || lvl === 'SM') return LV.SM
   return lvl === 'B' || lvl === 'R' || lvl === 'A' ? LV[lvl] : undefined
 }
-/** A level chip's title beyond its level's hint: none, so the chip shows the hint (ui/LevelChip). The Källpanel and
- * Översikt still pass it; it goes with their last call. */
-export const calculationHint: (...was: unknown[]) => string | undefined = () => undefined
+/** A sum can come from several lines of prose. A disputed total can itself appear in the documents. */
+export function calculationHint(lvl: RuntimeLvl, review?: QualityReview, nr?: string) {
+  const checks = review?.calculations
+  if (!checks || !(nr ? checks[nr] : Object.keys(checks).length)) return
+  if (lvl === 'A') return 'Mängden är en bedömning. Kontrollera om underlaget styrker den.'
+  if (lvl === 'R') {
+    if (!nr) return 'Mängden är räknad från ritningar, tabeller eller angivna delmängder.'
+    return checks[nr].status === 'supported' ? 'Mängden är summan av angivna delmängder i underlaget.' : 'Kontrollera delmängderna mot underlaget.'
+  }
+}
 
 /** With the backend: the quantity is unknown, so the post shows no quantity and no hours. Without it: always false. */
 export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')

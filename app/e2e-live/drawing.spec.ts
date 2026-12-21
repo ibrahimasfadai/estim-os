@@ -39,13 +39,6 @@ test('on a sheet where code finds no label, the line says code could not count',
   await expect(panel.getByTestId('source-page').locator('[data-mark]')).toHaveCount(0)
 })
 
-test('a line where code counts another number shows code\'s number in its row', async ({ page }) => {
-  await page.goto(`${P}/moment`)
-  await expect(page.getByTestId('drawn-1.1')).toHaveText('ritningen 7')
-  await expect(page.getByTestId('drawn-1.2')).toHaveCount(0)
-  await expect(page.getByTestId('drawn-1.3')).toHaveCount(0)
-})
-
 test('a line where code counts another number is a conflict that names both counts, and no question for the client', async ({ page }) => {
   const title = '1.1 Armatur A1, infälld LED: koden räknar 7, läsningen har 8 st'
   await page.goto(`${P}/oversikt`)

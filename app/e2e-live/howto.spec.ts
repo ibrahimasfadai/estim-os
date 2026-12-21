@@ -34,7 +34,7 @@ test('with site data blocked, Översikt shows the card and the result, and the c
   await expect(page.getByTestId('ov-total')).toBeVisible()
   const menu = page.getByRole('navigation', { name: 'Huvudmeny' })
   await menu.getByText('Moment', { exact: true }).click()
-  await expect(page.getByTestId('mo-total')).toBeVisible()
+  await expect(page.getByTestId('sec-1')).toBeVisible()
   await menu.getByText('Översikt', { exact: true }).click()
   await expect(page.getByTestId('ov-total')).toBeVisible()
   await expect(card).toHaveCount(0)

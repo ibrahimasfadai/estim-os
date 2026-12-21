@@ -1330,11 +1330,16 @@ def git_env(root: Path) -> dict[str, str]:
             "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
 
 
-def pull(root: Path, head: dict[str, str], config: str = "", *seconds: str) -> tuple[subprocess.CompletedProcess, Path]:
+def pull(root: Path, head: dict[str, str], config: str = "", *seconds: str,
+         site: str = "") -> tuple[subprocess.CompletedProcess, Path]:
     """faults.py on a repository made here, against its first commit: grade has a test that never asks at its boundary,
-    curve has none, and the head writes the files given. Returns the run, whose output is the job's log, and the job's
-    summary."""
+    curve has none, and the head writes the files given. site, if given, is a sitecustomize.py the run imports first.
+    Returns the run, whose output is the job's log, and the job's summary."""
     env = git_env(root)
+    if site:
+        (root.parent / "site").mkdir()
+        (root.parent / "site" / "sitecustomize.py").write_text(site)
+        env["PYTHONPATH"] = str(root.parent / "site")
     files = {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["pipeline"]\n'
                                'pytest_add_cli_args = ["-p", "no:cacheprovider"]\n' + config,
              "pipeline/__init__.py": "", "pipeline/check.py": GRADE + CURVE, "README.md": "A tender.\n",
@@ -1397,6 +1402,22 @@ def test_the_faults_job_stops_mutmut_at_its_time_and_says_how_many_faults_it_did
     assert done.returncode == 0, done.stdout + done.stderr
     assert summary.read_text() == LATE
     assert done.stdout.endswith(LATE + "\n")
+
+
+def test_the_faults_job_says_what_it_did_not_run_when_its_time_runs_out_while_mutmut_writes_a_meta_file(tmp_path):
+    """mutmut writes a file's .meta whole after each fault, and #217 was stopped in the middle of one: here the write
+    for a fault no test reaches empties the file, as mutmut's does, and is slow enough for the stop to come in it. The
+    job is green, and its summary counts each fault, the ones it did not run among them."""
+    root = tmp_path / "repository"
+    root.mkdir()
+    done, summary = pull(root, {
+        "pipeline/check.py": GRADE.replace("60", "50") + CURVE + "\n\ndef bonus(score):\n    return score * 2\n",
+        "tests/test_grade.py": 'import os\nimport time\n\nfrom pipeline.check import grade\n\n\ndef test_grade():\n'
+                               '    if os.environ.get("MUTANT_UNDER_TEST", "").startswith("pipeline."):\n'
+                               '        time.sleep(60)\n    assert grade(80) == "pass"\n'}, "", "5", site=SLOW_META)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert summary.read_text() == CUT
+    assert done.stdout.endswith(CUT + "\n")
 
 
 def test_the_faults_job_is_red_and_writes_no_list_when_its_time_runs_out_before_mutmut_has_run_the_tests(tmp_path):
@@ -1538,6 +1559,31 @@ LATE = """## Planted faults
 
 mutmut planted 2 faults in the Python lines this head changed: 2 not run in 5 seconds. Below is each fault that \
 survived the tests that ran it, and each function no test ran, once for all its faults.
+"""
+SLOW_META = """import time
+
+from mutmut.mutation.data import SourceFileMutationData
+
+write = SourceFileMutationData.save
+
+
+def slow(data):
+    if 33 in data.exit_code_by_key.values():
+        data.meta_path.write_text("")
+        time.sleep(6)
+    write(data)
+
+
+SourceFileMutationData.save = slow
+"""
+CUT = """## Planted faults
+
+mutmut planted 4 faults in the Python lines this head changed: 2 no tests, 2 not run in 5 seconds. Below is each \
+fault that survived the tests that ran it, and each function no test ran, once for all its faults.
+
+### pipeline/check.py:12, no tests (bonus, 2 faults)
+
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
 """
 STOPPED = """## Planted faults
 

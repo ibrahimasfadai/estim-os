@@ -25,7 +25,7 @@ const GROUPS = [
 const matches = (f: Filter, k: KravRow, v: Signoff | undefined) => (f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : kravKey(k) === f)
 
 export default function Krav() {
-  const { b, calc, st, sel, select, doc } = useProject()
+  const { b, calc, st, sel, select, doc, edits } = useProject()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
@@ -92,7 +92,7 @@ export default function Krav() {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 24px', alignItems: 'baseline' }}>
           <span className="num" style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{title}</span>
           <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{counts.kalkyl} kopplade</span>
-          <span className="num" data-testid="krav-signed" style={{ fontSize: 14, color: 'var(--ink)' }}>{signText(sign)}</span>
+          {edits === 'all' && <span className="num" data-testid="krav-signed" style={{ fontSize: 14, color: 'var(--ink)' }}>{signText(sign)}</span>}
         </div>
         <p data-testid="krav-note" style={{ margin: '8px 0 0', maxWidth: 720, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{KRAV_LIST_NOTE}</p>
         {reviewing && <p style={{ margin: '8px 0 0', fontSize: 13.5 }}>Kontrollbehov vid läsningen. Även kopplade krav kan sakna mängd eller inköp. Signering och egna ändringar påverkar inte urvalet.</p>}
@@ -106,7 +106,7 @@ export default function Krav() {
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
         {review && <FilterChip on={reviewing} label="Att granska" n={Object.keys(review.unresolved).length} onClick={() => setFlt('review')} testId="krav-flt-review" />}
-        {CHIPS.filter(([k]) => k === 'all' || k === 'osign' || k === flt || counts[k] > 0).map(([k, label]) => (
+        {CHIPS.filter(([k]) => (k !== 'osign' || edits === 'all') && (k === 'all' || k === 'osign' || k === flt || counts[k] > 0)).map(([k, label]) => (
           <FilterChip key={k} on={!reviewing && flt === k} label={label} n={counts[k]} onClick={() => setFlt(k)} testId={`krav-flt-${k}`} />
         ))}
       </div>

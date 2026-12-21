@@ -44,7 +44,7 @@ PARTS = {
 }
 TRUSTED = "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, besides the owner
 NOT_CAUGHT = ("survived", "no tests")
-DAYS = 10    # Caddy renews a certificate when a third of it is left, so fewer days means renewals fail
+DAYS = 10    # Google renews a managed certificate when about a third of it is left, so fewer days means renewals fail
 STATE = re.compile(r"<!-- nightly-state (\{.*?\}) -->", re.S)
 HOLDS = 8000    # characters of Claude's section, so seven parts stay under the 65536 an issue holds
 

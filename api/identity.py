@@ -117,7 +117,8 @@ class Google:
         return None
 
     def unready(self) -> str | None:
-        """What the project's config lacks of what deploy/golive.sh sets in it, or None."""
+        """What the project's config lacks of what the log-in needs (deploy/managed/README.md, Before live use), or
+        None."""
         config = self.admin(f"/admin/v2/projects/{self.project}/config")
         policy = config.get("passwordPolicyConfig") or {}
         least = ((policy.get("passwordPolicyVersions") or [{}])[0].get("customStrengthOptions") or {}).get(
@@ -231,7 +232,7 @@ class Sessions:
     def login(self, email: str, password: str, addr: str, invitation: str | None = None) -> tuple[str, dict] | None:
         """A new session's token and the person, when Google says the email and password are right and the account is
         in this project and not blocked. None for a wrong email or password alike. Raises Blocked for a blocked account,
-        Said when Google says no for another reason or the project lacks what deploy/golive.sh sets, Unreachable when
+        Said when Google says no for another reason or the project's config lacks what unready checks, Unreachable when
         Google does not answer, and Throttled, with Google not asked, when the email has had TRIES wrong passwords from
         this address within WINDOW, or the address TRIES_FROM for any email, the address as counted says; so someone
         else's wrong tries from another address never stop the email's owner. A try counts as wrong until it is found
@@ -263,7 +264,7 @@ class Sessions:
     def check_in(self, email: str, password: str) -> dict | None:
         """The account in this project whose email and password these are, or None."""
         if problem := self.google.unready():
-            raise Said(f"Google's log-in is not as deploy/golive.sh sets it: {problem}")
+            raise Said(f"Google's log-in is not set up as deploy/managed/README.md says: {problem}")
         try:
             uid = self.google.sign_in(email, password)
         except Said as e:

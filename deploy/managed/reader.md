@@ -224,4 +224,4 @@ before the first plan.
 Verify image provenance, VM boot and restart, private DNS and proxy readiness, IAM denials in both directions,
 two-firm isolation, cancellation, scratch limits and failover on approved infrastructure. Check provider
 permissions, staging expiry, processing locations and budgets before any model use. Existing databases require
-separate migration, restore and rollback rehearsals. Keep the pilot unchanged and invitations closed.
+separate migration, restore and rollback rehearsals.

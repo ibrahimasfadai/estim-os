@@ -6,7 +6,6 @@ import math
 import re
 import sqlite3
 import uuid
-from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,30 +103,6 @@ def fold(changes) -> dict:
         else:
             d[key] = value
     return state
-
-
-def offered(bundle: dict, labels: dict) -> dict[str, set[str]]:
-    """Field of ProjState -> the keys a result, its bundle and its label index, offers that field's changes, for each
-    field whose key names a part of the result: a post's nr, a drawing's label as doc:code, a requirement's id, a
-    section's k, a field of the tender form, a checklist item and a setting by their id. A page's doc:page is the
-    intake's, and a report of something missing has an id of its own."""
-    posts = {p["nr"] for p in bundle.get("posts") or []}
-    drawn = {f"{d}:{code}" for d, pages in labels.items() for page in pages.values() for code in page}
-    form = (bundle.get("anbud") or {}).get("sections") or []
-    return {"overrides": posts, "notes": posts, "accepted": posts | drawn,
-            "signoff": {k["id"] for k in bundle.get("krav") or []},
-            "reviewed": {s["k"] for s in bundle.get("sections") or []},
-            "anbud": {f["id"] for s in form for f in s.get("fields") or []},
-            "checklist": {c["id"] for c in bundle.get("checklist") or []},
-            "settings": {s["id"] for g in bundle.get("settings") or [] for s in g.get("items") or []}}
-
-
-def lost(state: dict, old: tuple[dict, dict], new: tuple[dict, dict]) -> list[str]:
-    """Each key that a value of state, as fold gives it, holds, which the result old offers and the result new does
-    not, as "field key"; each result is its bundle and its label index."""
-    was, now = offered(*old), offered(*new)
-    return [f"{field} {key}" for field, keys in was.items() for key in state[field]
-            if key in keys and key not in now[field]]
 
 
 def authors(changes) -> dict:
@@ -242,8 +217,7 @@ class Store:
     def add(self, slug: str, run: str, body, who: str) -> tuple[dict, bool]:
         """Append one change, made by who, to the log of slug's pinned run. Returns (change, created). A repeated id
         returns the stored change, whatever run is pinned now, so a retry is safe. It holds the log's write lock before
-        it reads the run's bundle.json, so a rebuild's check of the keys and its rename come wholly before or after it
-        (closed). Raises Invalid or Stale."""
+        it reads the run's bundle.json. Raises Invalid or Stale."""
         c = parse(body)
         with self.tx() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -257,15 +231,6 @@ class Store:
             row = (c["id"], slug, run, at, c["kind"], c["key"], value, who, snap)
             created = db.execute(INSERT, row).rowcount == 1
             return _row(db.execute(f"{SELECT} WHERE id = ?", (c["id"],)).fetchone()), created
-
-    @contextmanager
-    def closed(self, slug: str, run_id: str) -> Iterator[dict]:
-        """What the changes of slug's run run_id hold, as fold gives it, with the log's write lock held to the block's
-        end: a change sent meanwhile waits, and add then checks it against the bundle.json the block leaves."""
-        with self.tx() as db:
-            db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(f"{SELECT} WHERE slug = ? AND run_id = ? ORDER BY seq", (slug, run_id)).fetchall()
-            yield fold(_row(t) for t in rows)
 
     def changes(self, slug: str | None = None, run_id: str | None = None) -> list[dict]:
         """Every change in log order, optionally of one project and one run."""

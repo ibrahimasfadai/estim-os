@@ -4,8 +4,8 @@
 # running. It prints no key or token and can run again: what exists is kept and what is missing is made.
 #
 # First go-live, when the service ai-gateway does not exist yet: it asks for the limits in US dollars and the keys,
-# makes the service with them and makes the pinned issue. Its caller's token goes to the server alone, by
-# deploy/golive.sh, and never to a developer's machine, which asks the development AI gateway (README, Commands).
+# makes the service with them and makes the pinned issue. Its caller's token never goes to a developer's machine,
+# which asks the development AI gateway (README, Commands).
 # On a live AI gateway it asks for the limits in US dollars only while the service holds none, and every other setting
 # and the caller's token stay as they are. Either way it then grants the deploy from GitHub
 # (.github/workflows/ai-gateway-deploy.yml) and puts this commit's code on the AI gateway with ai_gateway/deploy.sh, the
@@ -185,8 +185,8 @@ known gcloud artifacts repositories add-iam-policy-binding ai-gateway --location
   --member="serviceAccount:$DEPLOYER" --role=roles/artifactregistry.writer "${in_project[@]}"
 known gcloud iam service-accounts add-iam-policy-binding "$SA" --member="serviceAccount:$DEPLOYER" \
   --role=roles/iam.serviceAccountUser "${in_project[@]}"
-# GitHub's log-in to Google is the server's deploy's: the provider estim-os-main, which deploy/golive.sh makes in the
-# pool github with its condition, gives a token only to a push or a start by hand on main of the repository.
+# GitHub's log-in to Google, the provider estim-os-main in the pool github (README, Deploy), gives a token only to a
+# push or a start by hand on main of the repository, by its condition.
 if gcloud iam workload-identity-pools providers describe estim-os-main --location=global \
   --workload-identity-pool=github "${in_project[@]}" >/dev/null 2>&1; then
   POOL=projects/$NUMBER/locations/global/workloadIdentityPools/github
@@ -195,8 +195,8 @@ if gcloud iam workload-identity-pools providers describe estim-os-main --locatio
     --role=roles/iam.workloadIdentityUser "${in_project[@]}"
   gh variable set AI_GATEWAY_DEPLOY --repo "$REPO" --body on
 else
-  echo "    GitHub's log-in to Google is not there yet: deploy/golive.sh makes it. Run this again after that, and the"
-  echo "    deploy from GitHub starts."
+  echo "    GitHub's log-in to Google is not there yet: make it as ai_gateway/README.md, Deploy, says. Run this again"
+  echo "    after that, and the deploy from GitHub starts."
 fi
 
 echo "7/7 This commit's code on the AI gateway: ai_gateway/deploy.sh."

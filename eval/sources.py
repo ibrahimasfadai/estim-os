@@ -83,56 +83,6 @@ def checked_ref(ref, boxes, pages=None, *, redacted=(), keep_mask=False, views=N
     return None
 
 
-def drawing_trace(answer, boxes, doc, page, positions, context, *, request=None):
-    """Trace a manually mapped control in one raw list. Report co-citations, never grade the work from them.
-
-    A position and its supporting legend or note must occur on the same work row. An exact overprint
-    names the same position. Pass the original request to decode copied line numbers in raw answers.
-    """
-    if request is not None:
-        from pipeline import fast_extract
-
-        if fast_extract.copied_markers(request):
-            answer = deepcopy(answer)
-            fast_extract.restore_markers(answer, boxes, {(doc, page)}, ())
-    sheet = boxes[doc][page - 1]
-
-    def span(first, last):
-        if not 1 <= first <= last <= len(sheet):
-            raise ValueError("drawing control outside the sheet")
-        return {tuple(box) for box in sheet[first - 1:last]}
-
-    places = [(first, span(first, last)) for first, last in positions]
-    required = set().union(*(span(*pair) for pair in context))
-    relevant = required.union(*(mark for _, mark in places))
-    result = {key: [] for key in ("work", "count", "partial", "rejected", "other")}
-    for kind in ("krav", "tallies"):
-        for row in answer[kind]:
-            seen = set()
-            refs = row["refs"]
-            if kind == "tallies" and row.get("src"):
-                refs = [*refs, row["src"]]
-            for ref in refs:
-                if (ref["d"], ref["p"]) != (doc, page):
-                    continue
-                first, last = ref["line"], ref["endLine"]
-                if not 1 <= first <= last <= len(sheet) or relevant.isdisjoint(span(first, last)):
-                    continue
-                if not (checked := checked_ref(ref, boxes)):
-                    result["rejected"].append(first)
-                    continue
-                if checked["q"].split() == " ".join(b[4] for b in sheet[first - 1:last]).split():
-                    seen.update(span(first, last))
-            if kind == "tallies":
-                bucket = "count"
-            elif row["cat"] != "arbete":
-                bucket = "other"
-            else:
-                bucket = "work" if required <= seen else "partial"
-            result[bucket].extend(first for first, mark in places if mark <= seen)
-    return result
-
-
 def line_boxes(run, bundle):
     boxes = {}
     files = {f["id"]: f for f in load(run / "intake.json")["files"] if "id" in f}

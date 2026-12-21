@@ -422,11 +422,6 @@ def _material_coverage(bundle, duplicates=()):
     return MaterialCoverage(duplicates, verified, {nr: sorted(keys) for nr, keys in missing.items()})
 
 
-def missing_materials(bundle, duplicates=()):
-    """A positive line for one material cannot discharge its neighbours on the same post."""
-    return _material_coverage(bundle, duplicates).missing
-
-
 def unavailable_posts(bundle, *, missing=None):
     """Independently follow delivered quantities, purchases and earlier percentage bases in calculation order."""
     material = {nr for r in bundle["krav"] if r["cat"] == "material" for nr in r["posts"]}

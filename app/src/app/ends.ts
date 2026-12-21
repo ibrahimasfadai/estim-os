@@ -1,7 +1,7 @@
-// The end of a reading, told to an estimator who is not looking at it. The tab's title says how an upload or a reading
-// stands while it runs, and how it ended until its project is open in the tab the estimator looks at. The browser
-// notifies of that end too, once the estimator allowed it at an upload. The shell asks how each reading it saw running
-// stands, so the end is learnt on any screen.
+// The end of a reading, told to an estimator who is not looking at it. The tab's title says that a reading runs, and
+// how it ended until its project is open in the tab the estimator looks at. The browser notifies of that end too, once
+// the estimator allowed it at an upload. The shell asks how each reading it saw running stands, so the end is learnt on
+// any screen.
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { create } from 'zustand'
@@ -40,10 +40,13 @@ export function settle(watched: Watched[], list: Unfinished[], added: string[], 
   return { watched: next, ended }
 }
 
-/** "Läses · Brf Lönnen": the latest end not seen, else the open project's upload or reading, else the first one. */
+/** "Inläst · Brf Lönnen" or "Stannade · Brf Lönnen" for the latest end not seen, else "Läser · {name}" for the open
+ * project's reading, else for the first one. */
 export function tabTitle(ended: Told[], running: Told[], open: string | null): string {
-  const shown = ended.at(-1) ?? running.find((r) => r.id === open) ?? running[0]
-  return shown ? `${PHASE[shown.phase].short} · ${shown.name}` : NORMAL
+  const end = ended.at(-1)
+  if (end) return `${end.phase === 'done' ? 'Inläst' : 'Stannade'} · ${end.name}`
+  const shown = running.find((r) => r.id === open) ?? running[0]
+  return shown ? `Läser · ${shown.name}` : NORMAL
 }
 
 /** The ends not seen yet, oldest first. */
@@ -130,16 +133,8 @@ export function useEnds() {
 
   const ended = useUnseen((s) => s.ended)
   const list = useReadings((s) => s.list)
-  const sending = useReadings((s) => s.sending)
   const w = where(loc.pathname)
-  const running: Told[] = [
-    ...Object.entries(sending).filter(([, s]) => s.failed === null).map(([id, s]) => ({ id, name: s.name, phase: 'uploading' as const })),
-    ...list.flatMap(({ id, name, reading }) => {
-      const phase = phaseOf(reading)
-      const openJob = reading.job && w.kind === 'project' && w.id === id
-      return !sending[id] && (openJob || pending(phase)) ? [{ id, name, phase }] : []
-    }),
-  ]
+  const running = list.flatMap(({ id, name, reading }) => { const phase = phaseOf(reading); return pending(phase) ? [{ id, name, phase }] : [] })
   const title = tabTitle(ended, running, w.kind === 'project' ? w.id : null)
   useEffect(() => { document.title = title }, [title])
 }

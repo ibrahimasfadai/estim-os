@@ -4,6 +4,7 @@ import { plural } from '../lib/format'
 import { refreshProjects } from '../app/readings'
 import { useMe } from '../app/me'
 import { cancel, closed, Rejected, resume, submit, transfers, type Checked, type Selection, type Submission, type Transfers } from '../app/privateUpload'
+import { takeDropped } from '../app/dropped'
 import DropZone from './DropZone'
 
 function fileList(paths: string[], name?: string) {
@@ -31,6 +32,14 @@ export default function PrivateUpload() {
   function show(result: Transfers) {
     setList(result)
     setFirm(result.firms.length === 1 ? result.firms[0] : '')
+    if (result.firms.length === 1) take(result.firms[0])
+  }
+
+  /** A tender dropped on Start becomes the selection once its firm is known. */
+  function take(firm: string) {
+    const drop = takeDropped()
+    if (drop) setSelection({ drop, firm, ticket: crypto.randomUUID() })
+    return !!drop
   }
 
   useEffect(() => {
@@ -154,7 +163,7 @@ export default function PrivateUpload() {
       {current ? <h2 style={{ margin: 0, fontWeight: 500 }}>{title(current)}</h2>
         : list && (list.firms.length ? (
           <label style={{ display: 'grid', gap: 6 }}>Företag
-            <select className="in" value={firm} disabled={!!message} onChange={e => { setFirm(e.target.value); clearSelection() }}>
+            <select className="in" value={firm} disabled={!!message} onChange={e => { setFirm(e.target.value); if (!take(e.target.value)) clearSelection() }}>
               <option value="" disabled>Välj företag</option>
               {list.firms.map(id => <option key={id} value={id}>{company(id)}</option>)}
             </select>

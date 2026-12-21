@@ -7,8 +7,8 @@ import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, homePath, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
-  noOpenText, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
+  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
+  nextStep, screenShown, sectionUnknown, segOrigin, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
@@ -27,13 +27,12 @@ function bundle(posts: Post[]): ProjectBundle {
 }
 
 describe('what exists', () => {
-  test('with the backend the project list, the projects and Nytt projekt exist; without it nothing is uploaded', () => {
-    for (const s of ['home', 'group'] as const) { expect(screenShown(s, true)).toBe(false); expect(screenShown(s, false)).toBe(true) }
-    for (const s of ['list', 'project'] as const) { expect(screenShown(s, true)).toBe(true); expect(screenShown(s, false)).toBe(true) }
+  test('with the backend Start, the project list, the projects and Nytt projekt exist; without it nothing is uploaded', () => {
+    expect(screenShown('group', true)).toBe(false)
+    expect(screenShown('group', false)).toBe(true)
+    for (const s of ['home', 'list', 'project'] as const) { expect(screenShown(s, true)).toBe(true); expect(screenShown(s, false)).toBe(true) }
     expect(screenShown('upload', true)).toBe(true)
     expect(screenShown('upload', false)).toBe(false)
-    expect(homePath(true)).toBe('/projekt')
-    expect(homePath(false)).toBe('/')
   })
   test('with the backend Inställningar is gone, and Inköpslista and Anbud show', () => {
     expect(tabShown('installningar', true)).toBe(false)
@@ -281,9 +280,11 @@ describe('a moment with only unknown quantities', () => {
 })
 
 describe('words that would claim too much', () => {
-  test('a list row with nothing open is not called done with the backend', () => {
-    expect(noOpenText(true)).toBe('Inga öppna punkter')
-    expect(noOpenText(false)).toBe('Klart')
+  test('a list row with nothing open is not called done with the backend, and one with open items counts them', () => {
+    expect(nextStep({ flags: [], krav: [] }, true)).toEqual({ open: false, text: 'Inga öppna punkter' })
+    expect(nextStep({ flags: [], krav: [] }, false)).toEqual({ open: false, text: 'Klart' })
+    const flags = (['saknas', 'motstrid', 'notering'] as const).map((kind) => ({ kind }) as Flag)
+    expect(nextStep({ flags, krav: [] }, true)).toEqual({ open: true, text: '2 att komplettera' })
   })
   test('the row over a post\'s source chips is called a source with the backend', () => {
     expect(sourceLabel(true)).toBe('Källa')

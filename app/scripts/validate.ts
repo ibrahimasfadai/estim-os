@@ -95,6 +95,7 @@ function exempt(label: string, line: string, at: number, len: number, mode: Mode
   // a forbidden-word list written as regexes (/a|b|c/ or [/a/i, /b/i]) in a self-check script, never shown
   if (mode === 'code' && (line.match(/\||\/[gimsuy]*,/g)?.length ?? 0) >= 4 && /(?:[|/(]|\\b)$/.test(line.slice(Math.max(0, at - 2), at)) && /^(?:[|/)]|\\b)/.test(line.slice(at + len))) return true
   if (label === '[PLATSHÅLLARE]' && mode === 'code' && !inString(line, at)) return true // array of constants: [EJLGH], [LEG_SM]
+  if (label === '[PLATSHÅLLARE]' && mode === 'code' && /\|\| ['"`]$/.test(line.slice(Math.max(0, at - 4), at))) return true // reference design copy: a missing project fact shows as `fact || '[KUND]'`
   if (label === 'placeholder' && mode === 'code' && !inString(line, at)) return true // identifier or prop name, never shown
   if (label === 'placeholder' && (mode === 'code')) {
     // attribute or property name: placeholder=, placeholder:, ::placeholder, "placeholder"

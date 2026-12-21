@@ -145,6 +145,20 @@ test('files chosen one by one make a new project, which is read to the result', 
   await expect(page.getByTestId('ov-total')).toBeVisible({ timeout: 30_000 })
 })
 
+test('a tender dropped on Start opens as a new project, and Start then leads back to it', async ({ page }) => {
+  await standin({ hold: ['frame'] })
+  await page.goto('/')
+  await choose(page, 'Välj mapp', TENDER)
+  await expect(page).toHaveURL(/\/p\/brf-lonnen-\d+\/oversikt$/, { timeout: 2_000 })
+  const at = page.url()
+  await expect(now(page)).toHaveText('Lägger upp kalkylens poster', { timeout: 20_000 })
+  await page.goBack()
+  await expect(page).toHaveURL(/:\d+\/$/)
+  await expect(page.getByTestId('continue')).toHaveText('Brf Lönnen · Läses →')
+  await page.getByTestId('continue').click()
+  await expect(page).toHaveURL(at)
+})
+
 test('a reading goes on while a deploy stops and starts the server, its screen says the same step throughout, and it ends on the result', async ({ page }) => {
   await standin({ hold: ['frame'] })
   await drop(page)

@@ -41,11 +41,16 @@ export async function loadMe(onExpiry: () => void): Promise<number> {
   return r?.status ?? 0
 }
 
-/** Send the person's changes that wait, end the session on the server and go to the log-in screen, which clears what
- * this browser holds of projects. False, and the person stays, when the server did not end the session. */
-export async function logOut(): Promise<boolean> {
+/** Send the person's changes that wait; how many are still not stored, a quantity being typed included. A private
+ * session loses them at log-out. The local server's browser keeps them for the person's next log-in, so 0 there. */
+export async function unsaved(): Promise<number> {
   await flush()
-  if (privateSession() && (useSync.getState().outbox.length || useMe.getState().draft) && !confirm('Ändringarna är inte sparade. Vill du logga ut och förlora dem?')) return true
+  return privateSession() ? useSync.getState().outbox.length + (useMe.getState().draft ? 1 : 0) : 0
+}
+
+/** End the session on the server and go to the log-in screen, which clears what this browser holds of projects. False,
+ * and the person stays, when the server did not end the session. */
+export async function logOut(): Promise<boolean> {
   const status = await api(`${API}/api/logout`, { method: 'POST' }).then((r) => r.status, () => 0)
   if (status !== 204 && status !== 401) return false
   if (privateSession()) {

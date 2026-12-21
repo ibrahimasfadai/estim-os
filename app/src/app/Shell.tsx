@@ -50,10 +50,7 @@ export default function Shell() {
       <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <Header />
         {reconnecting && (inProject || screen === 'list') ? (
-          <section role="status" data-testid="projects-reconnecting" className="card" style={{ margin: 24, padding: 24, maxWidth: 700 }}>
-            <h2 style={{ margin: 0, fontSize: 19, fontWeight: 500 }}>Det gick inte att hämta projekten</h2>
-            <p style={{ margin: '8px 0 0', color: 'var(--ink-2)' }}>Vi försöker igen automatiskt.</p>
-          </section>
+          <p role="status" data-testid="projects-reconnecting" style={{ margin: 0, padding: '40px 28px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>Projekten kunde inte hämtas.</p>
         ) : <Outlet />}
       </div>
     </div>

@@ -1,18 +1,21 @@
 name: check
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [main]
 
 jobs:
   check:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read    # the secret scan lists the commits of the pull request
+      pull-requests: read    # on a pull request the secret scan asks GitHub for its commits; a push names them
     env:
       ESTIM_DATA: /tmp/estim-data-empty    # no private data and no key here
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
         with:
-          fetch-depth: 0    # the secret scan reads every commit of the pull request
+          fetch-depth: 0    # the secret scan reads every commit of the pull request or the push
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7    # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -40,8 +43,8 @@ jobs:
           pg_bin=$(pg_config --bindir)
           "$pg_bin/initdb" --version
           "$pg_bin/pg_ctl" --version
-          PATH="$pg_bin:$PATH" .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider tests
-      - name: Upgrade rehearsal of each migration file the pull request adds or changes
+          PATH="$pg_bin:$PATH" .venv/bin/python -I -m pytest -q -rs -p no:cacheprovider -n 4 --dist worksteal tests
+      - name: Upgrade rehearsal of each migration file the commit adds or changes against its first parent
         run: PATH="$(pg_config --bindir):$PATH" .venv/bin/python -I deploy/managed/upgrade_check.py HEAD^1
       - run: bun run typecheck
         working-directory: app
@@ -56,6 +59,7 @@ jobs:
       - run: bun run e2e:live
         working-directory: app
   faults:
+    if: github.event_name == 'pull_request'    # its list is for whoever reviews the pull request
     runs-on: ubuntu-latest
     timeout-minutes: 30    # the step stops mutmut after 20 minutes
     permissions:

@@ -1,12 +1,15 @@
 name: development
-# A merge to main puts its four images on the Finland development deployment (deploy/managed/reader.md,
-# Deploys). The job builds the app, parts, gateway and consumer images with the Dockerfiles deploy/managed/check.sh
-# tries, pushes them to the repository estim and runs deploy/managed/deploy.sh, which moves the services and the
-# reader's next boot to them by digest, checks the app and, on a failed check, moves everything back. Infrastructure
-# and SQL stay a reviewed manual apply, so a push that changes them stops before building. Google gives the account
-# estim-dev-deploy's token only to this file on main, in the environment development, for a push, by the condition
-# on the provider github-development. The log is public: the project, the account, the provider and the app's address
-# are the environment's secrets. A red run opens an issue that says why and mentions the user, so GitHub tells them.
+# A merge to main puts its four images on the Finland development deployment (deploy/managed/reader.md, Deploys). The
+# job builds the app, parts, gateway and consumer images with the Dockerfiles deploy/managed/check.sh tries, pushes them
+# to the repository estim and runs deploy/managed/deploy.sh, which moves the services and the reader's next boot to them
+# by digest, checks the app and, on a failed check, moves everything back. Infrastructure and SQL stay a reviewed manual
+# apply, which ends by setting the variable APPLIED in the environment development to the commit it applied. The run
+# stops before building when this commit's infrastructure or SQL differs from that commit's. It compares with APPLIED,
+# not the push before, because GitHub drops a waiting run when a newer one queues behind it, and a push whose run
+# stopped here is still not applied. Google gives the account estim-dev-deploy's token only to this file on main, in the
+# environment development, for a push, by the condition on the provider github-development. The log is public: the
+# project, the account, the provider and the app's address are the environment's secrets. A red run opens an issue that
+# says why and mentions the user, so GitHub tells them.
 on:
   push:
     branches: [main]
@@ -31,16 +34,16 @@ jobs:
           persist-credentials: false
       - id: guard
         env:
-          BEFORE: ${{ github.event.before }}
+          APPLIED: ${{ vars.APPLIED }}
         run: |
-          git fetch -q --depth=1 origin "$BEFORE"
-          applied=$(git diff --name-only "$BEFORE" HEAD |
-            grep -E '\.sql$|^deploy/managed/(infra/|estim-consumer\.service$)' || true)
-          if [[ -n $applied ]]; then
-            why="It changes ${applied//$'\n'/, }, which Finland takes only by a reviewed manual apply"
-            echo "why=$why, so nothing was built or deployed." >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
+          stop() { echo "why=$1, so nothing was built or deployed." >> "$GITHUB_OUTPUT"; exit 1; }
+          [[ $APPLIED =~ ^[0-9a-f]{40}$ ]] ||
+            stop "APPLIED in the environment development names no commit whose infrastructure and SQL are live"
+          git fetch -q --depth=1 origin "$APPLIED" || stop "GitHub has no commit $APPLIED, which APPLIED names"
+          changed=$(git diff --name-only "$APPLIED" HEAD -- '*.sql' deploy/managed/infra \
+            deploy/managed/estim-consumer.service)
+          why="It differs from ${APPLIED::7}, whose infrastructure and SQL are live, in ${changed//$'\n'/, }"
+          [[ -z $changed ]] || stop "$why, which Finland takes only by a reviewed manual apply that then sets APPLIED"
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093    # v3.0.0
         id: google
         with:

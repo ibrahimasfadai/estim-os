@@ -122,11 +122,25 @@ start, or the app does not answer 200 on `/logga-in` and 401 on `/api/me`, every
 that served before and the reader to its image. The run stays red and opens an issue that says whether the app
 answers again. The registry keeps each image's ten newest versions.
 
-A push that changes SQL, `infra/` or the consumer unit stops before building, because those reach Finland only by a
-reviewed manual apply. After the apply, the next merge deploys the images. Google trusts the workflow through the
-workload identity pool `estim-dev-github`, made outside Terraform. Its provider takes only this file on main, in the
-GitHub environment `development`, for a push. That environment holds the project, the account, the provider and
-`APP_URL`, the address the check asks, as secrets.
+SQL, `infra/` and the consumer unit reach Finland only by a reviewed manual apply. Start an apply only while no run
+of development is in progress, because a run reads `APPLIED` once, before it builds. The apply's last step records in
+`APPLIED`, a variable of the GitHub environment `development`, a commit of main whose SQL, `infra/` and consumer unit
+are the files it applied. When a difference needs no apply, such as a change to `isolation.tftest.hcl` alone, record
+the commit after review.
+
+```sh
+gh variable set APPLIED --env development --body <the commit's full hash>
+gh variable get APPLIED --env development
+```
+
+A run stops before building when its commit's SQL, `infra/` or consumer unit differs from the recorded commit's, or when
+`APPLIED` names no commit. The run compares with `APPLIED`, not with the push before it. GitHub drops a waiting run when
+a newer one queues behind it, and a push whose run stopped here is still not applied. A later run that saw only its own
+push would then deploy code whose SQL or infrastructure is not live. After the apply, the next merge deploys the images.
+
+Google trusts the workflow through the workload identity pool `estim-dev-github`, made outside Terraform. Its provider
+takes only this file on main, in the GitHub environment `development`, for a push. That environment holds the
+project, the account, the provider and `APP_URL`, the address the check asks, as secrets.
 
 ### On-demand reader
 

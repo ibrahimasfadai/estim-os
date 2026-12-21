@@ -6,21 +6,21 @@ import { test, expect } from '@playwright/test'
 
 const P = '/p/kv-asken'
 const ROWS = {
-  '1.1': { q: 'Vägguttag 2-vägs infällt', cell: [15.01, 12, 20.063, 1.6] },
-  '1.2': { q: 'Kabelstege 300 mm', cell: [15.01, 14, 17.325, 1.6] },
-  '1.3': { q: 'Nödbelysningsarmatur i trapphus', cell: [15.01, 16, 26.672, 1.6] },
+  '1.1': { cell: [15.01, 12, 20.063, 1.6] },
+  '1.2': { cell: [15.01, 14, 17.325, 1.6] },
+  '1.3': { cell: [15.01, 16, 26.672, 1.6] },
 }
 
-for (const [nr, { q, cell }] of Object.entries(ROWS)) {
+for (const [nr, { cell }] of Object.entries(ROWS)) {
   test(`post ${nr}: the quote from a spreadsheet cell is highlighted on that cell's row`, async ({ page }) => {
     await page.goto(`${P}/moment`)
     await page.getByTestId(`post-${nr}`).click()
     const panel = page.getByTestId('kallpanel')
-    await expect(panel.getByTestId('source-quote')).toHaveText(`”${q}”`)
+    const sheet = panel.getByLabel('Mängdförteckning el, sida 1')
+    await expect(sheet).toBeVisible()
     await expect(panel.getByTestId('source-note')).toHaveCount(0)
     const focus = panel.getByTestId('source-page').locator('[data-focus="true"]')
     await expect(focus).toHaveCount(1)
-    const sheet = panel.getByLabel('Mängdförteckning el, sida 1')
     // the box in percent of the page lies on the cell's row and inside the cell, after its address
     await expect.poll(async () => {
       // a box not laid out yet has no bounding box, and the poll asks again

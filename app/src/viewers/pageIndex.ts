@@ -1,10 +1,13 @@
 /** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
 import { quoted } from '../lib/refs'
 import type { ProjectBundle, Ref } from '../types/bundle'
+import type { Review } from '../types/review'
 
 export type ItemKind = 'p' | 'f' | 'k' | 'c' | 'row' | 'prod'
 export interface PageItem { key: string; kind: ItemKind; tag: string; title: string; ref: Ref }
 export type PageIndex = Map<string, PageItem[]>
+/** The tag of a box that is not a post, a flag or a product whose code its quote prints. */
+export const HIT = 'Träff'
 
 const idx = new WeakMap<ProjectBundle, PageIndex>()
 export const pageKey = (d: string, p: number) => `${d}|${p}`
@@ -23,10 +26,10 @@ export function pageIndex(b: ProjectBundle): PageIndex {
   }
   for (const p of b.posts) add(`p:${p.nr}`, 'p', p.nr, p.name, [...(p.qtyRefs ?? []), ...p.refs])
   for (const f of b.flags) add(`f:${f.id}`, 'f', '!', f.title, f.refs)
-  for (const k of b.krav) add(`k:${k.id}`, 'k', 'K', k.text, k.refs)
-  for (const c of b.checklist) add(`c:${c.id}`, 'c', '·', c.label, c.refs)
-  for (const t of b.tables) for (const r of t.rows) add(`row:${t.id}:${r.id}`, 'row', '#', String(Object.values(r.cells)[0] ?? r.id), r.refs)
-  for (const p of b.products) add(`prod:${p.id}`, 'prod', quoted(p.code, p.refs) ? p.code : '·', p.name, p.refs)
+  for (const k of b.krav) add(`k:${k.id}`, 'k', HIT, k.text, k.refs)
+  for (const c of b.checklist) add(`c:${c.id}`, 'c', HIT, c.label, c.refs)
+  for (const t of b.tables) for (const r of t.rows) add(`row:${t.id}:${r.id}`, 'row', HIT, String(Object.values(r.cells)[0] ?? ''), r.refs)
+  for (const p of b.products) add(`prod:${p.id}`, 'prod', quoted(p.code, p.refs) ? p.code : HIT, p.name, p.refs)
   idx.set(b, m)
   return m
 }
@@ -43,4 +46,14 @@ export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   const out = new Set<string>()
   for (const p of b.posts) if ([...(p.qtyRefs ?? []), ...p.refs].some((r) => r.d === d) || p.qFrom?.doc === d) out.add(p.nr)
   return [...out]
+}
+
+/** The pages of a document that a private reading keeps, its cited pages in order (api/review.py). Null where every page is kept. */
+export const keptPages = (review: Pick<Review, 'sources'> | null, d: string): number[] | null =>
+  review ? [...new Set(review.sources.filter((s) => s.d === d).map((s) => s.p))].sort((a, z) => a - z) : null
+
+/** The page next to p in a direction, among the kept pages of a document of n pages, or null at its end. */
+export function stepPage(kept: number[] | null, n: number, p: number, dir: -1 | 1): number | null {
+  if (!kept) return p + dir >= 1 && p + dir <= n ? p + dir : null
+  return (dir > 0 ? kept.find((x) => x > p) : kept.findLast((x) => x < p)) ?? null
 }

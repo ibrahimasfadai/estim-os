@@ -60,8 +60,8 @@ function signIn(status: number) {
     location.assign(logInHere())
   }
 }
-/** fetch for the backend. */
-export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' = '/projekt'): Promise<Response> {
+/** fetch for the backend. A 403 leaves for `denied`; null stays, for a page of a project already open (D62). */
+export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' | null = '/projekt'): Promise<Response> {
   const headers = new Headers(init?.headers)
   const tab = session
   let signal = init?.signal
@@ -71,7 +71,7 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   }
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
-  if (session && r.status === 403) {
+  if (session && r.status === 403 && denied) {
     const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))
     if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
     leave(denied)

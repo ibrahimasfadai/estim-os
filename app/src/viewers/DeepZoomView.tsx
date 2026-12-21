@@ -334,7 +334,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
           const sp = allSp && !acc
           return (
             <button key={r.code} className="b" data-testid={`dz-code-${r.code}`} aria-pressed={on} onClick={() => pickCode(r.code)}
-              title={`${r.label} · ${sp ? 'Beteckningen kan betyda flera saker. Granska innan du använder antalet.' : 'Räknat ur ritningens text.'}`}
+              title={r.label}
               style={{ ...chip(on), gap: 7, paddingLeft: 10 }}>
               {swatch(on, sp)}
               <span className="num">{/^\d+$/.test(r.code) ? `${r.code} · ${fmtNum(r.n)}` : `${r.code} ${fmtNum(r.n)}`}{sp ? ' · Förslag' : acc && allSp ? ' · Godkänt' : ''}</span>
@@ -360,7 +360,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
             return (
               <div key={r.code} style={{ background: on ? 'rgba(94,125,87,.08)' : undefined, boxShadow: on ? 'inset 3px 0 0 #5E8A70' : undefined }}>
                 <button className="b hov" data-testid={`dz-code-${r.code}`} aria-pressed={on} onClick={() => pickCode(r.code)}
-                  title={allSp ? 'Beteckningen kan betyda flera saker. Granska innan du använder antalet.' : 'Räknat ur ritningens text.'}
+                  title={allSp ? undefined : 'Räknat ur ritningens text.'}
                   style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr) auto', gap: 9, alignItems: 'center', width: '100%', padding: '7px 14px', background: on ? 'transparent' : undefined }}>
                   {swatch(on, allSp && !acc)}
                   <span style={{ minWidth: 0 }}>

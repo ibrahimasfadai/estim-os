@@ -1,31 +1,28 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, INFO_LABEL, anbudLists, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
-import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
+import type { Doc, Flag, Post, ProjectBundle, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
 import { anbudField, refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
-import { chipNames, distinct, quoted, refKey, refLabel, sameRef } from '../../lib/refs'
+import { chipNames, distinctPlaces, quoted, refKey, refLabel, samePlace } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
-import type { GlyphKind } from '../../ui/level'
+import { LV, type GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
 import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
 import { COUNTS, drawingCount, noCountWhy, sheetSum } from '../../lib/marks'
 import { itemsOn } from '../../viewers/pageIndex'
-import { PSTATE, elWordsOn, isElDoc, pageState, toReview } from '../../viewers/status'
-import { Calculation, postEvidence } from './Calculation'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
-import { TableContext } from './TableContext'
+import { Comment, Quantity } from './Quantity'
 
 export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: INFO_LABEL, ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
-const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', SM: 'Saknar mängd', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
 
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
 
@@ -34,19 +31,13 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
-  const names = chipNames(refsOf(b, sel), (r) => refLabel(r, short, pages))
-  const name = (r: Ref) => names.get(refKey(r)) ?? refLabel(r, short, pages)
-  const chips: Chips = (refs, small = false) => distinct(refs).map((r, i) => <RefChip key={i} r={r} on={sameRef(r, shown)} label={name(r)} onClick={() => openRef(r)} onPulse={onPulse} small={small} />)
+  const places = distinctPlaces(refsOf(b, sel))
+  const names = chipNames(places, (r) => refLabel(r, short, pages))
+  const name = (r: Ref) => names.get(refKey(places.find((x) => samePlace(x, r)) ?? r)) ?? refLabel(r, short, pages)
+  const summary = (r: Ref) => docOf(r.d)?.pages[r.p - 1]?.summary
+  const chips: Chips = (refs, small = false) => distinctPlaces(refs).map((r, i) => <RefChip key={i} on={samePlace(r, shown)} label={name(r)} title={summary(r) ? `${name(r)} · ${summary(r)}` : name(r)} onClick={() => openRef(r)} onPulse={onPulse} small={small} />)
 
-  if (!sel) {
-    if (shown) return <DocCard shown={shown} />
-    return (
-      <div className="card" style={{ padding: 16, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-        <span style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--chip)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><FileText size={16} strokeWidth={1.6} /></span>
-        <span style={{ display: 'block', fontSize: 14.5, fontWeight: 500, lineHeight: '32px' }}>Välj en post eller rad</span>
-      </div>
-    )
-  }
+  if (!sel) return <Empty />
   const [kind, a, c] = sel.split(':')
   const body = (() => {
     switch (kind) {
@@ -54,9 +45,8 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 's': return <SectionCard k={a} shown={shown} refs={sectionRefs} onPulse={onPulse} />
       case 'f': {
         const f = b.flags.find((x) => x.id === a); if (!f) return null
-        const [label, glyph] = FLAG_KIND[f.kind] ?? ['Notering', 'ring']
-        return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={f.kind === 'motstrid' ? [] : chips(f.refs)}>
-          {f.kind === 'motstrid' && f.refs.length > 0 && <Sides refs={distinct(f.refs)} shown={shown} name={name} onPulse={onPulse} />}
+        const { label, glyph } = flagTag(b, f)
+        return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={chips(f.refs)}>
           <PostLinks nrs={f.posts} />
         </Card>
       }
@@ -66,7 +56,6 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const reason = reviewReason(b.qualityReview, k)
         return <Card kind={`Leveranskrav · ${kindLabel(k)}`} glyph={reason ? 'half' : kk === 'kalkyl' ? 'check' : kk === 'utan' || kk === 'fraga' ? 'half' : 'ring'} title={k.text} text={reason ?? undefined} chips={chips(k.refs)}>
           <Facts rows={k.why ? [['Status', SET_ASIDE], ['Varför', k.why]] : [['Status', KRAV_ST[kk]]]} />
-          {b.qualityReview && <TableContext rows={[k]} open={openRef} short={short} />}
           <MaterialLinks b={b} item={k} select={select} />
           <PostLinks nrs={k.posts ?? []} />
         </Card>
@@ -79,7 +68,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const t = b.tables.find((x) => x.id === a); const r = t?.rows.find((x) => x.id === c); if (!t || !r) return null
         const first = t.cols[0]
         const why = t.id === COUNTS ? guides?.counts[r.id] : undefined
-        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] ?? r.id)} lvl={r.lvl} text={r.quantityReason} chips={chips(r.refs ?? [])}>
+        return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] || (t.cols.map((cl) => r.cells[cl.k]).find((v) => v !== undefined && v !== '') ?? ''))} lvl={r.lvl} chips={chips(r.refs ?? [])}>
           <Facts rows={[...t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{why && cl.k === 'n' ? 'ca ' : ''}{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])]),
             ...(why ? [['Vägledande ritning', <Why key="why" refs={[why]} chips={chips} />] as [string, ReactNode]] : [])]} wide />
           <PostLinks nrs={r.posts ?? []} />
@@ -90,12 +79,12 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const f = anbudField(b, a); if (!f) return null
         const who = fieldFill(f)
         return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips(refsOf(b, sel))}>
-          <Facts rows={[['Svarscell', f.cell], ['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
+          <Facts rows={[['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
         </Card>
       }
       case 'prod': {
         const p = b.products.find((x) => x.id === a); if (!p) return null
-        return <Card kind="Produkt" glyph="ring" title={p.name} lvl={p.lvl} text={p.quantityReason} chips={chips(p.refs)}>
+        return <Card kind="Produkt" glyph="ring" title={p.name} lvl={p.lvl} chips={chips(p.refs)}>
           <div style={{ display: 'flex', gap: 14, marginTop: 12 }}>
             <span style={{ position: 'relative', width: 84, height: 84, borderRadius: 10, background: 'var(--chip)', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--arrow)', overflow: 'hidden' }}>
               <Package size={26} strokeWidth={1.6} />
@@ -117,7 +106,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   })()
   return (
     <>
-      {body ?? <DocCard shown={shown} />}
+      {body ?? <Empty />}
       {shown && <SamePage shown={shown} sel={sel} />}
     </>
   )
@@ -125,22 +114,34 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
 
 /* ---------- kinds ---------- */
 
+/** A flag tagged as Frågor och risker lists it: a question by its number there, a note for the offer as a risk
+ * (reference design §19). An internal check is in neither list (listed false) and keeps its kind. */
+function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; listed: boolean } {
+  const lists = anbudLists(b)
+  const n = lists.fragor.findIndex((x) => x.sel === `f:${f.id}`) + 1
+  if (n) return { label: `Fråga ${n}`, glyph: 'half', listed: true }
+  if (lists.forbehall.some((x) => x.sel === `f:${f.id}`)) return { label: 'Risk', glyph: 'x', listed: true }
+  const [label, glyph] = FLAG_KIND[f.kind]
+  return { label, glyph, listed: false }
+}
+
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, openRef, doc, review } = useProject()
-  const { check, refs, qtyRefs } = postEvidence(p, b)
+  const { id, calc, b, select, openRef, review, edits } = useProject()
+  const refs = p.refs, qtyRefs = p.qtyRefs ?? []
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
   const pct = p.unit === '%'
   const unknown = !!pc && unknownQty(pc)
   const formula = postFormula(p, pc)
-  const rel = [
-    ...b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ kind: FLAG_KIND[f.kind]?.[0] ?? 'Notering', color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) })),
-  ]
-  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q)?.label ?? Q_SRC[lvl] ?? ''
-  const basis = p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
+  const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
+  const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
+  const qtySrc = p.qFrom ? `Räknat ur ritningen · ${p.qFrom.codes.join(', ')}` : p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q)?.label ?? LV[lvl].label
+  // a changed quantity says what estim had (D61)
+  const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
+  const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined) : p.estimate ? `${p.estimate.basis} (${fmtNum(p.estimate.lo)}–${fmtNum(p.estimate.hi)} ${p.unit})` : p.basis
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
   const goTab = useGoTab()
   const t = pc?.t ?? p.t
@@ -156,7 +157,6 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
         <LevelChip lvl={lvl} q={pc?.q} title={calculationHint(lvl, b.qualityReview, p.nr)} />
       </div>
       <h2 style={h2}>{p.name}</h2>
-      {p.quantityReason && p.quantityReason !== check?.reason && <p style={note}>{p.quantityReason}</p>}
       {p.note && <p style={note}>{p.note}</p>}
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
       {formula && (
@@ -166,20 +166,11 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
         </div>
       )}
       {!formula && (lvl === 'SM' || unknown) && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>{origin(lvl, pc?.q)?.label ?? 'Saknar mängd'}</div>}
-      <Calculation check={check} current={pc} select={select} short={(d) => doc(d)?.short ?? d} />
-      {!pct && !(t > 0) && (
-        <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
-          <button className="b hov" onClick={() => goTab('moment', 'p:' + p.nr)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>
-        </div>
-      )}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
-        {(!check || refs.length > 0) && <>
-          <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
-          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-            {refs.length ? chips(refs, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
-          </span>
-        </>}
+        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
+        <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+          {refs.length ? chips(refs, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
+        </span>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ display: 'flex', gap: 8, alignItems: 'flex-start', lineHeight: 1.45, paddingTop: 3 }}>
@@ -210,27 +201,29 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
             <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{!review && tabOpen('installningar', false) && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
           </span>
         </>}
-        {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}
+        {p.pctOf && <><span style={{ color: 'var(--ink-2)' }}>Räknas på</span><span style={{ lineHeight: 1.5 }}>{p.pctOf.label}</span></>}
         {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}utanför totalen</span></>}
       </div>
-      {b.qualityReview && <TableContext rows={b.krav.filter((k) => k.posts?.includes(p.nr))} open={openRef} short={(d) => doc(d)?.short ?? d} />}
-      {rel.length > 0 && <Related items={rel} title="Noteringar" />}
+      <Quantity p={p} />
+      {!pct && p.lvl !== 'EXT' && !(t > 0) && (
+        <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
+          {/* the time per unit is the field above it, which only a run this browser keeps offers */}
+          {edits === 'all' && <button className="b hov" onClick={() => document.querySelector<HTMLInputElement>(`[data-testid="time-${CSS.escape(p.nr)}"]`)?.focus()} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>}
+        </div>
+      )}
+      <Comment key={p.nr} p={p} />
+      {!refsOf(b, 'p:' + p.nr).length && !p.qFrom && <NoPage />}
+      {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
+      {checks.length > 0 && <Related items={checks} title="Noteringar" />}
     </div>
   )
 }
 
-/** Why a count reads "ca": each line of the tender that says the drawing it was taken from is only a guide, as it is
- * printed, with its source. */
+/** Why a count reads "ca": the pages whose lines say the drawing it was taken from is only a guide. The panel prints
+ * no quote (D63). */
 function Why({ refs, chips }: { refs: Ref[]; chips: Chips }) {
-  return (
-    <span data-testid="guide-why" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {distinct(refs).map((r, i) => (
-        <span key={i} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', lineHeight: 1.45 }}>
-          <span>”{r.q}”</span>{chips([r], true)}
-        </span>
-      ))}
-    </span>
-  )
+  return <span data-testid="guide-why" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>{chips(refs, true)}</span>
 }
 
 /** For a line whose quantity quotes a drawing: each sheet with the labels code counts there and their sum, or why code
@@ -280,18 +273,17 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
   return (
     <>
       <div className="card" style={{ padding: 16 }}>
-        <Kind glyph="check" label={`Moment ${s.k}`} />
+        <Kind glyph="check" label={`Avsnitt ${s.k}`} />
         <h2 style={h2}>{s.name}</h2>
         {s.scope && <p style={note}>{s.scope}</p>}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 8, marginTop: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 12 }}>
           <Stat label="Poster" val={fmtNum(sc.posts.length)} />
           <Stat label="Timmar" val={`${fmtH(sc.h)} h`} />
-          <Stat label="Andel av totalen" val={calc.total ? `${fmtNum(Math.round((sc.h / calc.total) * 100))} %` : '–'} />
         </div>
         <div style={{ display: 'flex', height: 6, borderRadius: 999, overflow: 'hidden', gap: 1, marginTop: 10, background: 'var(--row)' }}>
           {segs.filter(([v]) => v > 0).map(([v, col], i) => <span key={i} style={{ flex: `${v} 1 0`, background: col }} />)}
         </div>
-        <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6 }}>{counts.BR} bekräftade eller räknade · {counts.A} antagna{counts.S ? ` · ${counts.S} saknar mängd` : ''}</div>
+        <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6 }}>{counts.BR} bekräftade eller räknade, {counts.A} antagna{counts.S ? `, ${counts.S} saknas` : ''}.</div>
       </div>
       {refs.length > 0 && (
         <div className="card" style={{ marginTop: 12, overflow: 'hidden' }}>
@@ -344,7 +336,7 @@ function SymCard({ doc, code }: { doc: string; code: string }) {
   const posts = b.posts.filter((p) => p.qFrom?.doc === doc && p.qFrom.codes.includes(code)).map((p) => p.nr)
   const d = b.docs.find((x) => x.id === doc)
   return <Card kind="Beteckning på ritningen" glyph={sp ? 'ring' : 'check-light'} title={`${code}${l?.label ? ` · ${l.label}` : ''}`} text={d?.sheet ? `${d.sheet.code} · ${d.sheet.title}` : d?.name}>
-    <Facts rows={[['Antal', <span key="antal" className="num">{fmtNum(n)} st</span>], ['Status', sp === n && sp > 0 ? (acc ? 'Godkänt av dig' : 'Förslag · granska innan du använder antalet') : sp ? `Räknad · ${sp} förslag` : 'Räknad ur ritningens text']]} />
+    <Facts rows={[['Antal', <span key="antal" className="num">{fmtNum(n)} st</span>], ['Status', sp === n && sp > 0 ? (acc ? 'Godkänt av dig' : LV.SP.label) : sp ? `Räknad · ${sp} förslag` : 'Räknad ur ritningens text']]} />
     {sp > 0 && (acc
       ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--ink-2)' }}><Check size={14} strokeWidth={1.6} color="#5E8A70" />Godkänt av dig {fmtDate(acc.slice(0, 10), false)}<button className="b" onClick={() => patch(id, (s) => { delete s.accepted[`${doc}:${code}`] })} style={{ marginLeft: 'auto', fontWeight: 500, fontSize: 13 }}>Ångra</button></div>
       : <button className="btnp" onClick={() => patch(id, (s) => { s.accepted[`${doc}:${code}`] = new Date().toISOString() })} style={{ height: 34, fontSize: 13, marginTop: 12 }}>Godkänn antalet</button>)}
@@ -352,25 +344,12 @@ function SymCard({ doc, code }: { doc: string; code: string }) {
   </Card>
 }
 
-/** Nothing selected but a page is open (from Underlag or search). */
-function DocCard({ shown }: { shown: Ref | null }) {
-  const { b, doc } = useProject()
-  const d = shown ? doc(shown.d) : undefined
-  if (!shown || !d) return null
-  const pg = d.pages[shown.p - 1]
-  const st0 = pageState(b, d, shown.p)
-  const ps = PSTATE[st0]
-  const elW = toReview(b, d, shown.p, st0) && !isElDoc(d) ? elWordsOn(b, d, shown.p) : []
+/** Nothing chosen, also while a page opened from Underlag shows below: its boxes choose a post. */
+function Empty() {
   return (
-    <div className="card" style={{ padding: 16 }}>
-      <Kind glyph="ring" label={`${d.type}${d.pages.length > 1 ? ` · sida ${shown.p} av ${d.pages.length}` : ''}`} />
-      <h2 style={h2}>{d.name}</h2>
-      <p style={note}>{d.file}</p>
-      {pg?.summary && <p style={{ margin: '10px 0 0', fontSize: 13.5, lineHeight: 1.5 }}>{pg.summary}</p>}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12.5, color: 'var(--ink-2)' }}>
-        <span style={{ width: 9, height: 9, borderRadius: 3, background: ps.bar, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }} />{ps.label}
-      </div>
-      {elW.length > 0 && <div data-testid="page-el-ord" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 12.5, color: 'var(--ink)' }}><StatusGlyph kind="half" />El-ord: {elW.join(', ')}</div>}
+    <div className="card" style={{ padding: 16, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+      <span style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--chip)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><FileText size={16} strokeWidth={1.6} /></span>
+      <span style={{ display: 'block', fontSize: 14, fontWeight: 500, lineHeight: '32px' }}>Välj en post, fråga eller rad</span>
     </div>
   )
 }
@@ -379,7 +358,7 @@ function DocCard({ shown }: { shown: Ref | null }) {
 function SamePage({ shown, sel }: { shown: Ref; sel: string }) {
   const { b, select } = useProject()
   const [more, setMore] = useState(false)
-  const items = itemsOn(b, shown.d, shown.p).filter((x) => x.key !== sel)
+  const items = itemsOn(b, shown.d, shown.p).filter((x) => x.kind === 'p' && x.key !== sel)
   if (!items.length) return null
   const list = more ? items : items.slice(0, 5)
   return (
@@ -408,9 +387,16 @@ function Card({ kind, glyph, title, text, lvl, chips, children }: { kind: string
       <h2 style={h2}>{title}</h2>
       {text && <p style={note}>{text}</p>}
       {children}
-      {chips && chips.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips}</div>}
+      {chips && (chips.length > 0
+        ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips}</div>
+        : <NoPage />)}
     </div>
   )
+}
+
+/** An item with no page in the tender (reference design §19, "No refs"). */
+function NoPage() {
+  return <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 14, fontSize: 13 }}><StatusGlyph kind="x" />Ingen sida i underlaget är kopplad hit.</div>
 }
 
 function Kind({ glyph, label }: { glyph: GlyphKind; label: string }) {
@@ -449,13 +435,13 @@ function PostLinks({ nrs }: { nrs: string[] }) {
   )
 }
 
-function Related({ items, title }: { items: { kind: string; color: string; text: string; go: () => void }[]; title?: string }) {
+function Related({ items, title }: { items: { label: string; color: string; text: string; go: () => void }[]; title?: string }) {
   return (
     <div style={{ marginTop: 12, borderTop: '1px solid var(--row)', paddingTop: 8 }}>
       {title && <div style={{ fontSize: 12.5, color: 'var(--ink-2)', padding: '2px 0 4px' }}>{title}</div>}
       {items.map((x, i) => (
         <button key={i} className="b hov" onClick={x.go} style={{ display: 'block', width: 'calc(100% + 16px)', margin: '0 -8px', padding: '7px 8px', borderRadius: 8 }}>
-          <span style={{ fontSize: 11.5, fontWeight: 500, letterSpacing: '.02em', color: x.color }}>{x.kind}</span>
+          <span style={{ fontSize: 11.5, fontWeight: 500, letterSpacing: '.02em', textTransform: 'uppercase', color: x.color }}>{x.label}</span>
           <span style={{ display: 'block', fontSize: 13, marginTop: 2, lineHeight: 1.45 }}>{x.text}</span>
         </button>
       ))}
@@ -463,29 +449,10 @@ function Related({ items, title }: { items: { kind: string; color: string; text:
   )
 }
 
-/** Both sides of a contradiction, each opens its page. */
-function Sides({ refs, shown, name, onPulse }: { refs: Ref[]; shown: Ref | null; name: (r: Ref) => string; onPulse: (on: boolean) => void }) {
-  const { m, openRef } = useProject()
+/** A source by its page, "E-BSK s. 4", with the page's summary in the tooltip. */
+function RefChip({ on, label, title, onClick, onPulse, small }: { on: boolean; label: string; title: string; onClick: () => void; onPulse: (on: boolean) => void; small?: boolean }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: refs.length > 1 ? '1fr 1fr' : '1fr', gap: 8, marginTop: 12 }}>
-      {refs.map((r, i) => {
-        const on = sameRef(r, shown)
-        return (
-          <button key={i} className="b" onClick={() => openRef(r)} onMouseEnter={() => on && onPulse(true)} onMouseLeave={() => onPulse(false)} aria-pressed={on}
-            style={{ display: 'block', padding: '10px 12px', borderRadius: 12, background: on ? 'rgba(94,125,87,.08)' : 'var(--soft)', boxShadow: on ? 'inset 0 0 0 1.5px #5E8A70' : 'none', minWidth: 0 }}>
-            <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: on ? '#3F5A38' : 'var(--ink-2)' }}>{name(r)}</span>
-            {r.q && <span style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, marginTop: 4, lineHeight: 1.45 }}>”{r.q}”</span>}
-            {r.q && machineRead(m, r.d, r.p) && <span style={{ display: 'block', fontSize: 12, marginTop: 4, lineHeight: 1.4, color: 'var(--ink-2)' }}>{machineRead(m, r.d, r.p)}</span>}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-function RefChip({ r, on, label, onClick, onPulse, small }: { r: Ref; on: boolean; label: string; onClick: () => void; onPulse: (on: boolean) => void; small?: boolean }) {
-  return (
-    <button className="b" onClick={onClick} aria-pressed={on} title={r.q ? `”${r.q}”` : label} onMouseEnter={() => on && onPulse(true)} onMouseLeave={() => onPulse(false)} style={chipS(on, small)}>
+    <button className="b" onClick={onClick} aria-pressed={on} title={title} onMouseEnter={() => on && onPulse(true)} onMouseLeave={() => onPulse(false)} style={chipS(on, small)}>
       {!small && <FileText size={12} strokeWidth={1.6} />}{label}
     </button>
   )

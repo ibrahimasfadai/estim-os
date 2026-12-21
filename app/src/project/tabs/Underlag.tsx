@@ -6,7 +6,7 @@ import type { Doc, Flag, Krav, Ref } from '../../types/bundle'
 import { useProject } from '../context'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
-import { postsOnDoc } from '../../viewers/pageIndex'
+import { keptPages, postsOnDoc } from '../../viewers/pageIndex'
 import { elWordsOn, isElDoc, pageState, toReview, type PState } from '../../viewers/status'
 import { hasCoverage, kravKey } from '../../lib/truth'
 import { orderGroups } from './parts/ul-docs'
@@ -19,7 +19,7 @@ const GRID = 'minmax(0,1fr) 120px 150px minmax(150px,.8fr)'
 const ROW_LIMIT = 14
 
 export default function Underlag() {
-  const { b, calc, select, target, sel, edits } = useProject()
+  const { b, calc, select, target, sel, edits, review } = useProject()
   const openDoc = (ref: Ref) => select(null, ref)
   const openFlag = (f: Flag) => select(`f:${f.id}`, f.refs[0])
   const openKrav = (k: Krav) => select(`k:${k.id}`, k.refs[0])
@@ -33,9 +33,11 @@ export default function Underlag() {
     const words = [...new Set(states.flatMap((s, i) => (toReview(b, d, i + 1, s) ? elWordsOn(b, d, i + 1) : [])))]
     const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
     const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
-    const first = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
+    // a private reading keeps only its cited pages, and a document none of whose pages it cites opens nowhere
+    const kept = keptPages(review, d.id), want = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
+    const first = !kept || kept.includes(want) ? want : kept[0] ?? null
     return { d, c, n: nrs.length, h, first, rev, words }
-  }), [b, calc, docs])
+  }), [b, calc, docs, review])
 
   const tot = rows.reduce((a, r) => ({ link: a.link + r.c.link, krav: a.krav + r.c.krav, info: a.info + r.c.info, scan: a.scan + r.c.scan }), { link: 0, krav: 0, info: 0, scan: 0 })
   const elFree = rows.reduce((a, r) => a + r.rev, 0)
@@ -72,10 +74,10 @@ export default function Underlag() {
               <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Fil</span>
               <select className="in" data-testid="ul-file" value={target?.d ?? '__all'} onChange={(e) => {
                 const r = rows.find((x) => x.d.id === e.target.value)
-                if (r) openDoc({ d: r.d.id, p: r.first }); else select(null)
+                if (r?.first) openDoc({ d: r.d.id, p: r.first }); else select(null)
               }} style={{ width: '100%', height: 38, paddingRight: 34, fontSize: 14, fontWeight: 500, appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}>
                 <option value="__all">Allt underlag · {plural(b.files.length, 'fil', 'filer')}</option>
-                {rows.map((r) => <option key={r.d.id} value={r.d.id}>{r.d.name}</option>)}
+                {rows.map((r) => <option key={r.d.id} value={r.d.id} disabled={!r.first}>{r.d.name}</option>)}
               </select>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
             </label>
@@ -140,7 +142,7 @@ function Note({ glyph, t }: { glyph: 'check' | 'half' | 'ring' | 'x'; t: string 
   )
 }
 
-function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Record<Kind, number>; n: number; h: number; first: number; rev: number; words: string[]; on: boolean; onOpen: (r: Ref) => void }) {
+function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Record<Kind, number>; n: number; h: number; first: number | null; rev: number; words: string[]; on: boolean; onOpen: (r: Ref) => void }) {
   const pagesTxt = d.view === 'table' ? 'Lista' : d.view === 'deepzoom' ? 'Ritning' : plural(d.pages.length, 'sida', 'sidor')
   const notes: [('check' | 'half' | 'ring' | 'x'), string][] = []
   if (c.scan) notes.push(['x', c.scan === 1 ? '1 sida skannad, svårläst' : `${c.scan} sidor skannade, svårlästa`])
@@ -151,7 +153,7 @@ function DocRow({ d, c, n, h, first, rev, words, on, onOpen }: { d: Doc; c: Reco
   if (rest && d.pages.length > 1 && (n || c.krav || rev)) notes.push([el ? 'half' : 'ring', rest === 1 ? '1 sida inte kopplad' : `${rest} sidor inte kopplade`])
   if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : [el ? 'half' : 'ring', 'Inte kopplad'])
   return (
-    <button className="b hov" data-testid={`ul-doc-${d.id}`} onClick={() => onOpen({ d: d.id, p: first })}
+    <button className={first ? 'b hov' : 'b'} data-testid={`ul-doc-${d.id}`} disabled={!first} onClick={() => first && onOpen({ d: d.id, p: first })}
       style={{ display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
       <span style={{ minWidth: 0 }}>
         <span className="ell" style={{ display: 'block', fontSize: 14, lineHeight: 1.4 }} title={d.name}>{d.name}</span>

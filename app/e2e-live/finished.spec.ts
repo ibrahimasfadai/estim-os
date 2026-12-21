@@ -1,10 +1,11 @@
 // A finished private reading, played over the invented tender: this server keeps no private reading, so the private
 // server's answers to who is logged in, the list, the reading's status, its figures and its corrections are played,
 // and the tender's bundle, manifest and pages are this server's. What the reading read shows on the first open only,
-// and every later open and every return to Översikt lands on Översikt. Leveranskrav asks for no sign-off. A quantity
-// the person changed shows "Ändrad av dig · Återställ", which sends the reading's figure back when the server takes it;
-// a change another person made shows neither. The summary offers no download, as the export dialog belongs to the
-// calculation (D50 b), and "Ladda ner" waits for a quantity being saved and downloads the version that save made (D55 a).
+// and every later open and every return to Översikt lands on Översikt. Leveranskrav asks for no sign-off. A post row
+// opens the post in the Källpanel, whose Mängd saves; a viewer sees the figure only. A quantity the person changed
+// shows "Ändrad av dig" and Återställ, which sends the reading's figure back when the server takes it; a change another
+// person made shows neither. The summary offers no download, as the export dialog belongs to the calculation (D50 b),
+// and "Ladda ner" waits for a quantity being saved and downloads the version that save made (D55 a).
 import { test, expect, type Page } from '@playwright/test'
 import { EMAIL } from './env'
 
@@ -114,7 +115,7 @@ test('a quantity the person changed on a finished private reading goes back to t
   await open(page)
   await page.goto(`/p/${P}/moment?sel=p:1.1`)
   await expect(page.getByTestId('qty-1.1')).toHaveValue('8')
-  await page.getByRole('button', { name: 'Ändrad av dig · Återställ' }).click()
+  await page.getByRole('button', { name: 'Återställ' }).click()
   await expect(page.getByTestId('qty-1.1')).toHaveValue('6')
   await expect(page.getByTestId('changed-1.1')).toHaveCount(0)
   expect(sent).toEqual([{ nr: '1.1', quantity: 6 }])
@@ -180,4 +181,40 @@ test('the purchase list of a finished private reading comes from the server, and
   await expect(page.getByTestId('toast')).toHaveText('Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.')
   await expect(dialog.getByTestId('export-csv')).toHaveText('Nedladdad')
   expect(listed).toEqual(['r1'])
+})
+
+test('a post row opens the post in the Källpanel, whose Mängd saves on Enter, reverts on Escape and says when a save did not stand', async ({ page }) => {
+  const { sent } = await playFinished(page, 'owner')
+  await open(page)
+  await page.getByTestId('ptab-moment').click()
+  const row = page.getByTestId('post-1.1'), panel = page.getByTestId('kallpanel')
+  await row.click()
+  await expect(row).toHaveAttribute('aria-current', 'true')
+  await expect(row.locator('xpath=..').locator('input')).toHaveCount(0)
+  const qty = panel.getByTestId('qty-1.1')
+  await expect(qty).toHaveValue('6')
+  await qty.fill('9')
+  await qty.press('Enter')
+  await expect(panel.getByTestId('changed-1.1')).toHaveText('Ändrad av dig')
+  await expect(row).toContainText('9 st × 1,5 h = 13,5 h')
+  await qty.fill('4')
+  await qty.press('Escape')
+  await expect(qty).toHaveValue('9')
+  // a save the server refuses: the figures reload, the field shows what stands, and the toast says so (D54)
+  await page.route(`**/api/projects/${P}/runs/*/review/correct`, (r) => r.fulfill({ status: 500 }))
+  await qty.fill('7')
+  await qty.press('Enter')
+  await expect(page.getByText('Post 1.1 är inte sparad.')).toBeVisible()
+  await expect(qty).toHaveValue('9')
+  expect(sent).toEqual([{ nr: '1.1', quantity: 9 }])
+})
+
+test('a viewer of a finished private reading sees a post\'s quantity in the Källpanel without a field', async ({ page }) => {
+  await playFinished(page, 'viewer')
+  await open(page)
+  await page.goto(`/p/${P}/moment?sel=p:1.1`)
+  const panel = page.getByTestId('kallpanel')
+  await expect(panel.getByText('Mängd', { exact: true })).toBeVisible()
+  await expect(panel.getByTestId('qty-1.1')).toHaveText('6')
+  await expect(panel.locator('input')).toHaveCount(0)
 })

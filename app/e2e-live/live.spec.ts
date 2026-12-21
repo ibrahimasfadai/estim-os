@@ -6,6 +6,17 @@ import { join } from 'node:path'
 import { EMAIL } from './env'
 
 const P = '/p/brf-lonnen'
+/** Whether a dark box on the Källpanel's page lies on the line drawn at y percent of its height (b/lines/D1.json). */
+const darkAt = (page: Page, sheet: string, y: number) => page.getByTestId('kallpanel').getByLabel(sheet).evaluate((s, y) => {
+  const r = s.getBoundingClientRect()
+  return [...s.querySelectorAll('[data-focus="true"]')].some((b) => Math.abs((b.getBoundingClientRect().top - r.top) / r.height * 100 - y) < 1)
+}, y)
+const SECOND = 10 // post 1.3's second quote, "6 st laddboxar monteras på vägg", on the line at 10 % of Beskrivning's page 1
+/** The top of the line that holds a quote, in percent of its page's height (the run's b/lines/<doc>.json). */
+const lineOf = (r: { d: string; p: number; q: string }) => {
+  const pages = JSON.parse(readFileSync(new URL(`./runs/brf-lonnen/20260101-120000/b/lines/${r.d}.json`, import.meta.url), 'utf8')) as [number, number, number, number, string][][]
+  return pages[r.p - 1].find((l) => r.q.startsWith(l[4]) || l[4].includes(r.q))![1]
+}
 /** What each remaining tab shows once its project has loaded. */
 const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['oversikt', (p) => p.getByTestId('ov-total')],
@@ -231,11 +242,14 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await page.getByTestId('post-1.1').click()
   await close()
   await page.getByTestId('post-1.1').click()
+  await expect(panel).toContainText('Post 1.1')
+  await close()
+  await page.getByTestId('sec-1').click()
   await expect(page).toHaveURL(/sel=s%3A/)
   await expect(panel).toHaveCount(0)
   await page.getByTestId('post-1.3').click()
-  await expect(panel.getByTestId('source-quote')).toHaveText('”Lastbalansering ska ingå för samtliga laddplatser”')
-  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]')).toHaveCount(1)
+  await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
+  await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
 
   await close()
   await page.goto(`${P}/oversikt`)
@@ -251,7 +265,8 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await expect(panel.getByTestId('source-page')).toBeVisible()
   await close()
   await page.getByTestId('krav-detail-K2').getByTestId('krav-line-1.3').getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
-  await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+  await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
+  await expect.poll(() => darkAt(page, 'Beskrivning, sida 1', SECOND)).toBe(true)
 })
 
 test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
@@ -365,9 +380,11 @@ test('an open row shows each post that takes it, with its hours, and keeps the l
   await expect(line).toContainText('Lastbalansering')
   await expect(line).toContainText('1 st × 4 h = 4 h · Mängd antagen')
   await expect(page.locator('[data-testid^="krav-K"]')).toHaveCount(6)
-  // the post's second source, not the row's own quote, opens in the Källpanel
+  // the post's second source, not the row's own quote, opens in the Källpanel: its line gets a dark box
+  await expect(page.getByTestId('kallpanel').getByLabel('Beskrivning, sida 1')).toBeVisible()
+  expect(await darkAt(page, 'Beskrivning, sida 1', SECOND)).toBe(false)
   await line.getByRole('button', { name: 'Beskr. s. 1 · 2' }).click()
-  await expect(page.getByTestId('kallpanel').getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
+  await expect.poll(() => darkAt(page, 'Beskrivning, sida 1', SECOND)).toBe(true)
   await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
 })
 
@@ -415,7 +432,7 @@ test('every hours total names the post it leaves out', async ({ page }) => {
 
 })
 
-// A line's source on a small laptop screen: the quote as text, chips told apart, the page opened on the quote.
+// A line's source on a small laptop screen: the page named and opened on the quote's box, one chip per page (D63).
 test.describe('a line\'s source at 1280×720', () => {
   test.use({ viewport: { width: 1280, height: 720 } })
   const QUOTES = ['Lastbalansering ska ingå för samtliga laddplatser', '6 st laddboxar monteras på vägg']
@@ -426,47 +443,66 @@ test.describe('a line\'s source at 1280×720', () => {
     return page.getByTestId('kallpanel')
   }
 
-  test('the quote is visible text with its document and page, without hovering', async ({ page }) => {
-    const viewer = (await open(page)).getByTestId('source-viewer')
-    await expect(viewer.getByTestId('source-quote')).toBeVisible()
-    await expect(viewer.getByTestId('source-quote')).toHaveText(`”${QUOTES[0]}”`)
+  test('the source names its document and page, without hovering, and the panel prints no quote', async ({ page }) => {
+    const panel = await open(page)
+    const viewer = panel.getByTestId('source-viewer')
     await expect(viewer.getByText('Beskrivning', { exact: true })).toBeVisible()
     await expect(viewer.getByText(/^Sida 1 av 2/)).toBeVisible()
+    await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
+    for (const q of QUOTES) await expect(panel).not.toContainText(q)
   })
 
-  test('two sources of one line have chips with different names', async ({ page }) => {
+  test('two sources of one line on one page are one chip in the panel and one name on the Moment row', async ({ page }) => {
     const panel = await open(page)
     const chips = panel.getByRole('button', { name: /^Beskr\. s\. 1/ })
-    await expect(chips).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
-    // the open row in Moment names them the same way
-    await expect(page.getByTestId('post-1.3').locator('xpath=..').getByRole('button', { name: /^Beskr\. s\. 1/ })).toHaveText(['Beskr. s. 1 · 1', 'Beskr. s. 1 · 2'])
-    await chips.nth(1).click()
-    await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'true')
-    await expect(panel.getByTestId('source-quote')).toHaveText(`”${QUOTES[1]}”`)
+    await expect(chips).toHaveText(['Beskr. s. 1'])
+    await expect(chips).toHaveAttribute('aria-pressed', 'true')
+    const row = page.getByTestId('post-1.3')
+    await expect(row).toContainText('Beskr. s. 1')
+    await expect(row).not.toContainText(/Beskr\. s\. 1 · \d/)
+    await expect(row.locator('xpath=..').getByRole('button', { name: /^Beskr\./ })).toHaveCount(0)
   })
 
-  test('the viewer is at least 300 px tall and the highlight is wholly inside it', async ({ page }) => {
+  test('the viewer is at least 300 px tall and it opens with the shown quote\'s box wholly inside it', async ({ page }) => {
     const panel = await open(page)
     const viewer = panel.getByTestId('source-page')
-    for (const i of [0, 1]) {
-      await panel.getByRole('button', { name: /^Beskr\. s\. 1/ }).nth(i).click()
-      await expect(panel.getByRole('button', { name: /^Beskr\. s\. 1/ }).nth(i)).toHaveAttribute('aria-pressed', 'true')
-      expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(300)
-      // the focused box is the shown quote alone, and it lies inside the part of the viewer you can see
-      await expect(viewer.locator('[data-focus="true"]')).toHaveCount(1)
-      await expect.poll(() => viewer.evaluate((v) => {
-        const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
-        return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
-      }), QUOTES[i]).toBe(true)
-    }
+    await expect(viewer.locator('[data-focus="true"]').first()).toBeVisible()
+    expect((await viewer.boundingBox())!.height).toBeGreaterThanOrEqual(300)
+    await expect.poll(() => viewer.evaluate((v) => {
+      const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
+      return b.width > 0 && b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
+    }), QUOTES[0]).toBe(true)
   })
 })
+
+test('a section shows its posts dark on the page, each tagged with its number, and no hit', async ({ page }) => {
+  await page.goto(`${P}/moment?sel=s:1`)
+  const view = page.getByTestId('kallpanel').getByTestId('source-page')
+  await expect(view.locator('[data-focus="true"]').filter({ hasText: /^1\.\d+$/ }).first()).toBeVisible()
+  await expect(view.locator('[aria-label="Sökträff"]')).toHaveCount(0)
+})
+
+// A page that fails to come stays a white sheet with its boxes, and the estimator stays in the project (D62). This run
+// has no private session, so the page is an <img>; that a refused page fetched in a private session leaves no project
+// is in src/projects/index.test.ts.
+for (const status of [403, 404]) {
+  test(`a page answered ${status} is a white sheet with its boxes, and the project stays open`, async ({ page }) => {
+    await page.route('**/pages/*.webp', (r) => r.fulfill({ status }))
+    await page.goto(`${P}/moment`)
+    await page.getByTestId('post-1.3').click()
+    const panel = page.getByTestId('kallpanel')
+    await expect(panel.getByLabel('Beskrivning, sida 1')).toBeVisible()
+    await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeVisible()
+    await expect(panel.getByTestId('source-page').locator('img')).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`${P}/moment`))
+  })
+}
 
 // Anbud on a result without a tender form: the questions and the reservations, each with its source, ready to copy.
 test.describe('Anbud', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
-  type Item = { id: string; title: string; desc?: string; text?: string; refs: { q: string }[] }
-  const bundle = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
+  type Item = { id: string; title: string; desc?: string; text?: string; refs: { d: string; p: number; q: string }[] }
+  const bundle = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { docs: { id: string; name: string }[]; flags: (Item & { kind: string })[]; krav: (Item & { status: string; posts?: string[] })[] }
 
   test('opens from the menu, and every flag is a question or a reservation with a source that opens', async ({ page }) => {
     const b = await bundle(page)
@@ -490,7 +526,9 @@ test.describe('Anbud', () => {
       await expect(links, it.sel).toHaveCount(it.refs.length)
       for (const [i, r] of it.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByTestId('source-quote'), `${it.sel} source ${i + 1}`).toHaveText(`”${r.q}”`)
+        const sheet = `${b.docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
+        await expect(panel.getByLabel(sheet), `${it.sel} source ${i + 1}`).toBeVisible()
+        await expect.poll(() => darkAt(page, sheet, lineOf(r)), `${it.sel} source ${i + 1} on its line`).toBe(true)
         await expect(panel).toContainText(it.title)
       }
     }
@@ -533,11 +571,11 @@ test.describe('Anbud', () => {
 // found on a real result: a product whose post reads as labour, a charger whose name says kabel, and labour that no
 // product names.
 test.describe('Inköpslista', () => {
-  type Product = { id: string; code: string; name: string; maker?: string; posts: string[]; q: number | null; unit: string; lvl: string; refs: { q: string }[] }
-  const result = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { products: Product[]; posts: { nr: string; name: string }[] }
+  type Product = { id: string; code: string; name: string; maker?: string; posts: string[]; q: number | null; unit: string; lvl: string; refs: { d: string; p: number; q: string }[] }
+  const result = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { docs: { id: string; name: string }[]; products: Product[]; posts: { nr: string; name: string }[] }
 
   test('opens from the menu, and every product is a row with its posts, its count, its make and sources that open on the quote', async ({ page }) => {
-    const { products } = await result(page)
+    const { products, docs } = await result(page)
     expect(products.map((p) => p.id)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5'])
     await page.goto(`${P}/oversikt`)
     await page.getByRole('navigation', { name: 'Projektets delar' }).getByTestId('ptab-inkop').click()
@@ -558,8 +596,9 @@ test.describe('Inköpslista', () => {
       await expect(links, p.id).toHaveCount(p.refs.length)
       for (const [i, r] of p.refs.entries()) {
         await links.nth(i).click()
-        await expect(panel.getByTestId('source-quote'), `${p.id} source ${i + 1}`).toHaveText(`”${r.q}”`)
-        await expect(panel.getByTestId('source-page').locator('[data-focus="true"]'), `${p.id} source ${i + 1}`).toHaveCount(1)
+        const sheet = `${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
+        await expect(panel.getByLabel(sheet), `${p.id} source ${i + 1}`).toBeVisible()
+        await expect.poll(() => darkAt(page, sheet, lineOf(r)), `${p.id} source ${i + 1} on its line`).toBe(true)
         await expect(panel).toContainText(p.name)
       }
     }
@@ -567,10 +606,10 @@ test.describe('Inköpslista', () => {
     // a code shows only where a quote of the product prints it: in the row, on the page and on the card
     await expect(page.getByTestId('inkop-P1')).toContainText('Home 11')
     await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
-    for (const [id, tag, onCard] of [['P1', 'Home 11', 1], ['P3', '·', 0]] as const) {
+    for (const [id, tag, onCard] of [['P1', 'Home 11', 1], ['P3', 'Träff', 0]] as const) {
       const { name, code } = products.find((p) => p.id === id) as Product
       await page.getByTestId(`inkop-${id}`).getByTestId('inkop-src').getByRole('button').first().click()
-      await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][title="${name}"]`), `${id} tag on the page`).toHaveText(tag)
+      await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][aria-label="${tag === 'Träff' ? 'Sökträff' : name}"]`).first(), `${id} tag on the page`).toHaveText(tag)
       const card = panel.locator('.card').filter({ has: page.getByText(name, { exact: true }) })
       await expect(card, `${id} card`).toHaveCount(1)
       await expect(card.getByText(code, { exact: true }), `${id} code on the card`).toHaveCount(onCard)
@@ -622,20 +661,28 @@ test('an edit is in /api/changes and survives cleared browser storage', async ({
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
   await page.getByTestId('post-1.1').click()
-  // Escape puts the figure back and stores nothing, and Enter stores once: the log below holds one change
+  // Escape puts the figure back and stores nothing, and Enter stores once
   await page.getByTestId('time-1.1').fill('9')
   await page.getByTestId('time-1.1').press('Escape')
   await expect(page.getByTestId('time-1.1')).toHaveValue('1,5')
+  // a field left as it was stores nothing, and the same figure typed on purpose is stored
+  await page.getByTestId('qty-1.1').focus()
+  await page.getByTestId('qty-1.1').blur()
+  await expect(page.getByTestId('changed-1.1')).toHaveCount(0)
+  await page.getByTestId('qty-1.1').fill('6')
+  await page.getByTestId('qty-1.1').press('Enter')
+  await expect(page.getByTestId('changed-1.1')).toHaveText('Ändrad av dig')
   await page.getByTestId('time-1.1').fill('2')
   await page.getByTestId('time-1.1').press('Enter')
   await expect(page.getByTestId('mo-total')).toContainText('33 h')
   await expect(page.getByTestId('save-status')).toHaveText('Sparat')
 
   const log = (await (await page.request.get('/api/changes')).text()).split('\n').filter(Boolean).map((l) => JSON.parse(l))
-  expect(log).toEqual([expect.objectContaining({
-    slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL,
-    post: expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 }),
-  })])
+  const post = expect.objectContaining({ nr: '1.1', q: 6, unit: 'st', t: 1.5 })
+  expect(log).toEqual([
+    expect.objectContaining({ slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { q: 6 }, who: EMAIL, post }),
+    expect.objectContaining({ slug: 'brf-lonnen', kind: 'override', key: '1.1', value: { t: 2 }, who: EMAIL, post }),
+  ])
   await first.close()
 
   // a browser with nothing stored: the edit comes from the backend

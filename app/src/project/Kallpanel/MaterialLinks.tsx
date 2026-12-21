@@ -22,7 +22,6 @@ export function PurchaseFacts({ p, b, select }: { p: Product; b: Pick<ProjectBun
       {supply && <button className="b hov" type="button" data-testid="product-supply-review" onClick={() => select('f:' + supply.id)}
         style={{ marginTop: 3, textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: 3 }}>Kontrollera leveransansvaret →</button>}
       {range && <div data-testid="product-estimate">Antaget intervall {fmtQ(e.lo)}–{fmtQ(e.hi)} {p.unit} · {e.basis}</div>}
-      {!p.refs.length && <div>Ingen kontrollerad källa</div>}
     </div>
   )
 }
@@ -33,32 +32,28 @@ type Props = {
   select: (sel: string) => void
 }
 
-/** A named link to a purchase row is a proposal. Its quantity may serve several requirements. */
+/** The purchase rows a material requirement names, or the requirements a purchase row serves. */
 export function MaterialLinks({ item, b, select }: Props) {
   if (!b.qualityReview) return null
   const fromKrav = 'cat' in item
   if (fromKrav && item.cat !== 'material') return null
   const matches = (p: Product, k: Krav) => k.cat === 'material' && p.materialIds?.includes(k.id) && k.posts?.some((nr) => p.posts.includes(nr))
   const rows = fromKrav ? b.products.filter((p) => matches(p, item)) : b.krav.filter((k) => matches(item, k))
+  if (!rows.length) return null
   const short = (d: string) => b.docs.find((doc) => doc.id === d)?.short ?? d
   return (
     <div style={{ borderTop: '1px solid var(--row)', marginTop: 12, paddingTop: 10, fontSize: 13, lineHeight: 1.45 }}>
-      <div style={{ color: 'var(--ink-2)' }}>
-        {rows.length
-          ? fromKrav ? 'Kopplade inköpsrader · kontrollera mängderna' : 'Kopplade materialkrav'
-          : fromKrav ? 'Ingen direkt kopplad inköpsrad.' : 'Inget direkt kopplat materialkrav.'}
-      </div>
+      <div style={{ color: 'var(--ink-2)' }}>{fromKrav ? 'Kopplade inköpsrader' : 'Kopplade materialkrav'}</div>
       {rows.map((target) => {
         const material = 'cat' in target
         const posts = target.posts?.filter((nr) => item.posts?.includes(nr)) ?? []
-        const source = target.refs[0] ? refLabel(target.refs[0], short) : 'Ingen kontrollerad källa'
         return (
           <button key={target.id} className="b hov" type="button" data-testid={`${material ? 'product-krav' : 'krav-product'}-${target.id}`}
             onClick={() => select(`${material ? 'k' : 'prod'}:${target.id}`)}
             style={{ display: 'block', width: '100%', padding: '7px 0', textAlign: 'left', overflowWrap: 'anywhere' }}>
             <span style={{ display: 'block' }}>{material ? target.text : target.name} →</span>
             {!material && <span className="num" style={{ display: 'block' }}>{purchaseQuantity(target)}</span>}
-            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{posts.length > 1 ? 'Poster' : 'Post'} {posts.join(', ')} · {source}</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{posts.length > 1 ? 'Poster' : 'Post'} {posts.join(', ')}{target.refs[0] && ` · ${refLabel(target.refs[0], short)}`}</span>
           </button>
         )
       })}

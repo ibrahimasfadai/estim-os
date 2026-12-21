@@ -129,6 +129,13 @@ export const refKey = (r: Ref | null | undefined) =>
 
 export const sameRef = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && refKey(a) === refKey(b)
 
+/** Where a source shows: its page, and on a drawing or a list the symbols or rows it lights. */
+const placeKey = (r: Ref) => [r.d, r.p, (r.sym?.codes ?? []).join('+'), r.sym?.preset ?? '', (r.rows ?? []).join('+')].join('|')
+export const samePlace = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && placeKey(a) === placeKey(b)
+
+/** Each page once, by its first source, in order: a chip and a step of the viewer each. */
+export const distinctPlaces = (refs: Ref[]) => refs.filter((r, i) => refs.findIndex((x) => samePlace(x, r)) === i)
+
 /** Each source once, in order. */
 export const distinct = (refs: Ref[]) => refs.filter((r, i) => refs.findIndex((x) => sameRef(x, r)) === i)
 

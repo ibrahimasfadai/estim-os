@@ -609,6 +609,22 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
         assert [other("GET", path)[0] for path in paths] == [403] * len(paths)
 
 
+def test_search_finds_nothing_in_a_tender_the_person_may_not_open(review, owner, site, google):
+    """Sök reads the project list, the bundle and the quotes of the review; someone not assigned gets none of them."""
+    user, url = review
+    slug = url.split("/")[3]
+    row = next(p for p in status(user, "/api/projects") if p["id"] == slug)
+    assert any(NOTE in s["q"] for s in status(user, url)["sources"])
+    colleague = member(owner, google, site[0], row["firm"], "colleague")[1]
+    outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
+    for other in (colleague, outsider):
+        assert slug not in {p["id"] for p in status(other, "/api/projects")}
+    for other in (colleague, outsider, Client(site[0], user.cookie)):
+        for path in (f"/api/projects/{slug}", url):
+            code, _, body = other("GET", path)
+            assert code == 403 and NOTE.encode() not in body
+
+
 def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_path):
     user, url = review
     initial = status(user, url)

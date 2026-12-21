@@ -66,8 +66,10 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
   const loc = useLocation()
   const close = () => useShellUi.getState().setSearch(false)
   const q = useShellUi((s) => s.query)
-  const setQ = useShellUi((s) => s.setQuery)
-  const [active, setActive] = useState(0)
+  const setQuery = useShellUi((s) => s.setQuery)
+  // the row Enter opens: the one hovered or reached by the arrows, else the first text hit
+  const [picked, setPicked] = useState<number | null>(null)
+  const setQ = (v: string) => { setQuery(v); setPicked(null) }
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const data = useSearched(pid)
@@ -91,13 +93,12 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
     res.asks.forEach((x) => rows.push({ key: x.sel, go: () => go(x.sel.startsWith('k:') ? 'krav' : 'underlag', x.sel) }))
   }
   const idxOf = (key: string) => rows.findIndex((r) => r.key === key)
-  const firstLine = rows.findIndex((r) => r.key.startsWith('l:'))
-  useEffect(() => setActive(Math.max(0, firstLine)), [q, firstLine])
+  const active = picked ?? Math.max(0, rows.findIndex((r) => r.key.startsWith('l:')))
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(rows.length - 1, a + 1)) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(0, a - 1)) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setPicked(Math.min(rows.length - 1, active + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setPicked(Math.max(0, active - 1)) }
     else if (e.key === 'Enter') { e.preventDefault(); rows[active]?.go() }
   }
   useEffect(() => {
@@ -114,7 +115,7 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
     <div style={{ position: 'fixed', inset: 0, zIndex: 90, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '9vh 16px 16px' }} onKeyDown={onKey}>
       <button className="b" onClick={close} aria-label="Stäng sökningen" tabIndex={-1} style={{ position: 'fixed', inset: 0, background: 'rgba(24,24,27,.34)', cursor: 'default', animation: 'fadeIn .14s ease both' }} />
       <div role="dialog" aria-modal="true" aria-label="Sök i underlaget" className="card" style={{ position: 'relative', width: 'min(780px, 100%)', maxHeight: '80vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--sh-pop)', animation: 'fadeIn .14s ease both' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 18px', borderBottom: '1px solid var(--row)' }}>
           <SearchIcon size={18} strokeWidth={1.6} />
           <input ref={input} data-testid="search-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök i underlaget, kalkylen och frågorna" aria-label="Sök"
             style={{ flex: 1, minWidth: 0, border: 0, outline: 0, fontSize: 16, background: 'transparent', color: 'var(--ink)', height: 30 }} />
@@ -123,10 +124,10 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
         <div ref={list} data-testid="search-results" style={{ overflowY: 'auto', padding: '6px 8px 12px' }}>
           {empty && tries.length > 0 && (
             <>
-              <div className="lbl" style={{ padding: '14px 10px 8px' }}>Prova</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 10px 6px' }}>
+              <div className="lbl" style={{ padding: '12px 10px 8px' }}>Prova</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 10px' }}>
                 {tries.map((t) => (
-                  <button key={t} className="b hov" onClick={() => { setQ(t); input.current?.focus() }} style={{ display: 'inline-flex', alignItems: 'center', height: 32, padding: '0 13px', borderRadius: 999, fontSize: 13.5, background: '#fff', boxShadow: 'inset 0 0 0 1px var(--head)' }}>{t}</button>
+                  <button key={t} className="b hov" onClick={() => { setQ(t); input.current?.focus() }} style={{ display: 'inline-flex', alignItems: 'center', height: 30, padding: '0 12px', borderRadius: 999, fontSize: 13.5, background: '#fff', boxShadow: 'inset 0 0 0 1px var(--head)' }}>{t}</button>
                 ))}
               </div>
             </>
@@ -140,7 +141,7 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
                 const pc = calc.posts[p.nr]
                 const i = idxOf(`p:${p.nr}`)
                 return (
-                  <ResRow key={p.nr} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)}>
+                  <ResRow key={p.nr} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)}>
                     <span className="mono" style={tag}>{p.nr}</span>
                     <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={cut(p.name, qt)} /></span>
                     <LevelChip lvl={pc?.lvl ?? p.lvl} q={pc?.q} />
@@ -154,7 +155,7 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
                 const i = idxOf(`l:${k}`)
                 const label = d ? (d.pages.length > 1 ? `${d.short} s. ${l.p}` : d.short) : l.d
                 return (
-                  <ResRow key={k} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)} grid>
+                  <ResRow key={k} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)} grid>
                     <span className="mono ell" style={{ ...tag, justifySelf: 'start', maxWidth: 120 }} title={d?.name}>{label}</span>
                     <span style={{ fontSize: 13.5, lineHeight: 1.45, minWidth: 0 }}><Mark c={l.cut} /></span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
@@ -167,7 +168,7 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
               {res.asks.map((x) => {
                 const i = idxOf(x.sel)
                 return (
-                  <ResRow key={x.sel} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)}>
+                  <ResRow key={x.sel} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap', flex: 'none' }}><StatusGlyph kind={x.glyph} />{x.tag}</span>
                     <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={x.cut} /></span>
                   </ResRow>

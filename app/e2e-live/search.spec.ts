@@ -1,0 +1,53 @@
+// Sök (map §20) from the header on every screen and ⌘K, and the list's own search (map §3). The run in
+// runs/brf-lonnen is invented: "laddbox" is in post names, on page 1 of D1 and in the flag F2 that two pages disagree.
+import { test, expect } from '@playwright/test'
+
+const P = '/p/brf-lonnen'
+
+test('Sök finds a word in the posts, the tender text and the questions, and a hit opens its line in a Träff box', async ({ page }) => {
+  await page.goto(`${P}/oversikt`)
+  await expect(page.getByTestId('ov-total')).toBeVisible()
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
+  await expect(dialog.getByText('Prova')).toBeVisible()
+
+  const input = dialog.getByTestId('search-input')
+  await input.fill('zzqx')
+  await expect(dialog.getByTestId('search-summary')).toHaveText('Inga träffar. Prova ett annat ord.')
+
+  await input.fill('laddbox')
+  await expect(dialog.getByTestId('search-summary')).toHaveText(/^"laddbox" finns på 1 sida i underlaget\. /)
+  for (const group of ['Poster i kalkylen', /^I underlaget · \d+ träffar$/, 'Frågor och risker']) await expect(dialog.getByText(group)).toBeVisible()
+  await expect(dialog.getByText('Option: en sjunde laddbox', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Effekt per laddbox: 11 kW mot 22 kW')).toBeVisible()
+
+  // Escape closes and the search stays as typed; Enter opens the first line hit
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.getByTestId('search-btn').click()
+  await expect(input).toHaveValue('laddbox')
+  await expect(dialog.getByText('Frågor och risker')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
+  await expect(page.getByTestId('kallpanel').getByText('Träff', { exact: true })).toBeVisible()
+})
+
+test('the list finds a project by its name and says so when nothing matches', async ({ page }) => {
+  await page.goto('/projekt')
+  const rows = page.locator('[data-testid^="list-row-"]')
+  await expect(rows.first()).toBeVisible()
+  expect(await rows.count()).toBeGreaterThan(1)
+  await expect(page.getByTestId('search-btn')).toBeVisible()
+
+  const search = page.getByRole('textbox', { name: 'Sök projekt eller kund' })
+  await search.fill('lönnen')
+  await expect(page.getByTestId('list-row-brf-lonnen')).toBeVisible()
+  for (const row of await rows.all()) await expect(row).toContainText(/lönnen/i)
+
+  await search.fill('zzqx')
+  await expect(rows).toHaveCount(0)
+  await expect(page.getByTestId('list-no-match')).toHaveText('Inget matchar sökningen. Rensa sökningen')
+  await page.getByRole('button', { name: 'Rensa sökningen' }).click()
+  await expect(search).toHaveValue('')
+  await expect(page.getByTestId('list-row-brf-lonnen')).toBeVisible()
+})

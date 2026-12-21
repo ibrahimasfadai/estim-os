@@ -106,7 +106,7 @@ export default function ProjectList() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <label style={{ position: 'relative', display: 'flex', alignItems: 'center', width: 250, maxWidth: '100%', marginLeft: 'auto' }}>
           <Search size={15} strokeWidth={1.6} style={{ position: 'absolute', left: 14, color: 'var(--ink-2)', pointerEvents: 'none' }} />
-          <input type="search" className="in" data-testid="list-search" value={lq} onChange={(e) => setLq(e.target.value)} placeholder="Sök projekt eller kund" aria-label="Sök projekt eller kund"
+          <input className="in" data-testid="list-search" value={lq} onChange={(e) => setLq(e.target.value)} placeholder="Sök projekt eller kund" aria-label="Sök projekt eller kund"
             style={{ width: '100%', height: 38, borderRadius: 999, paddingLeft: 38, fontSize: 14 }} />
         </label>
       </div>

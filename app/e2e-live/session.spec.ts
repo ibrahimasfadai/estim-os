@@ -17,6 +17,8 @@ import { addAccount, google, routes } from './account'
 import { API, DIST } from './env'
 
 test.use({ storageState: { cookies: [], origins: [] }, channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] } })
+// The list refreshes on its own, so a played answer may still be fetching when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
 
 const P = '/p/brf-lonnen'
 const SHOTS = fileURLToPath(new URL('./out/screens/', import.meta.url))
@@ -46,13 +48,17 @@ async function signOff(page: Page, k: string) {
 }
 
 /** The private server's answer to who is logged in carries the tab's session and the person's id; this server's
- * does not, so it is played. Its list gives the person the owner's role. log-in() plays the next log-in. */
-async function playPrivate(page: Page, email: string) {
+ * does not, so it is played. Its list gives the person the owner's role. A project `refused` is left out of the list
+ * and its page refused, as the private server does a project the person has no assignment for. log-in() plays the next
+ * log-in. */
+async function playPrivate(page: Page, email: string, refused?: string) {
   const id = crypto.randomUUID()
   let session = crypto.randomUUID()
   const me = () => ({ email, id, session, firms: [] })
   await page.route('**/api/me', (r) => r.fulfill({ json: me() }))
-  await page.route('**/api/projects', async (r) => r.fulfill({ json: (await (await r.fetch()).json()).map((p: object) => ({ ...p, role: 'owner' })) }))
+  await page.route('**/api/projects', async (r) => r.fulfill({ json: (await (await r.fetch()).json())
+    .filter((p: { id: string }) => p.id !== refused).map((p: object) => ({ ...p, role: 'owner' })) }))
+  if (refused) await page.route(`**/api/projects/${refused}`, (r) => r.fulfill({ status: 403, body: '' }))
   return { id, logIn: () => page.route('**/api/login', (r) => { session = crypto.randomUUID(); return r.fulfill({ json: me() }) }) }
 }
 
@@ -307,8 +313,7 @@ test('when the server cannot say who is logged in, the page says so in one line 
 
 test('a project the server refuses a logged-in person sends them to the list, which says so once', async ({ page }) => {
   const person = await newPerson(page, 'nekad@example.com')
-  await playPrivate(page, person.email)
-  await page.route('**/api/projects/brf-lonnen', (r) => r.fulfill({ status: 403, body: '' }), { times: 1 })
+  await playPrivate(page, person.email, 'brf-lonnen')
   await page.goto(`${P}/oversikt`)
   await expect(page).toHaveURL('/projekt')
   await expect(page.getByTestId('toast')).toContainText('Du har inte åtkomst till projektet.')
@@ -335,7 +340,7 @@ test('a change that waits in a tab when another tab logs out is counted at the l
   const played = await playPrivate(page, person.email)
   await page.route('**/api/projects/brf-lonnen/changes', (r) => r.abort())
   await page.goto(`${P}/krav`)
-  await signOff(page, 'K3')
+  await signOff(page, 'K1')    // earlier tests leave the other rows signed; this sign-off never reaches the server
   await expect(page.getByTestId('save-status')).toContainText('Inte sparat')
 
   const other = await page.context().newPage()
@@ -349,7 +354,7 @@ test('a change that waits in a tab when another tab logs out is counted at the l
   await page.route('**/api/projects/brf-lonnen/changes', (r) => { sent.push(r.request().postDataJSON().by); return r.fulfill({ status: 201, json: {} }) })
   await played.logIn()
   await logIn(page, person.email, person.password)
-  await expect(page).toHaveURL(`${P}/krav?sel=k%3AK3`)
+  await expect(page).toHaveURL(`${P}/krav?sel=k%3AK1`)
   await expect.poll(() => sent).toEqual([played.id])
   await other.close()
 })

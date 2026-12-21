@@ -50,9 +50,10 @@ export default function Header() {
   const title = w.kind === 'list' ? 'Förfrågningar' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
-  // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
+  // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a
+  // closed pick, and never on Underlag, which shows its pages itself
   const panelTab = w.kind === 'project' && (w.tab === 'moment' || w.tab === 'mangder')
-  const showPanelBtn = !!pid && w.kind === 'project' && (panelTab || (panel === 'closed' && picked))
+  const showPanelBtn = !!pid && w.kind === 'project' && w.tab !== 'underlag' && (panelTab || (panel === 'closed' && picked))
   const togglePanel = () => { if (panelShown) { setUi({ panel: 'closed' }); setPeek(false) } else { setUi({ panel: 'open' }); setPeek(true) } }
 
   return (

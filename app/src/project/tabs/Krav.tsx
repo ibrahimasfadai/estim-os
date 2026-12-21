@@ -14,8 +14,9 @@ import { ONLY_REVIEW } from './parts/ov-shared'
 import { refLabel } from '../../lib/refs'
 import { plural } from '../../lib/format'
 import { INFO_LABEL, KRAV_LIST_NOTE, type KravKey, SET_ASIDE, kindLabel, kravKey, needsLine, reviewReason, signCount, signText } from '../../lib/truth'
-import type { Krav as KravRow } from '../../types/bundle'
+import type { Krav as KravRow, ProjectId } from '../../types/bundle'
 import type { Signoff } from '../../state/store'
+import { sessionMap } from '../../projects'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 
 type Filter = 'all' | 'osign' | 'fel' | KravKey
@@ -24,21 +25,23 @@ const GROUPS = [
   { line: true, id: 'line', title: 'Arbete och material', sub: 'En post i kalkylen ska ta varje rad.' },
   { line: false, id: 'own', title: 'Villkor och annat', sub: 'Bedöms var för sig. Ingen post behöver ta raden.' },
 ]
+/** The filter chosen, for the session: a way back from Underlag finds it as it was (§7.5). */
+const filterMem = sessionMap<ProjectId, Filter>()
 const matches = (f: Filter, k: KravRow, v: Signoff | undefined) => (f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : kravKey(k) === f)
 
 export default function Krav() {
-  const { b, calc, st, sel, select, doc, edits } = useProject()
+  const { id, b, calc, st, sel, select, doc, edits } = useProject()
   const toUnderlag = useOpenInUnderlag()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
   const signoff = st.signoff ?? {}
-  const [flt, setFilter] = useState<Filter>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
+  const [flt, setFilter] = useState<Filter>(() => filterMem.get(id) ?? (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
   const [params, setParams] = useSearchParams()
   const review = b.qualityReview
   const reviewing = !!review && params.get(ONLY_REVIEW[0]) === ONLY_REVIEW[1]
   const setFlt = (f: Filter | 'review') => {
-    if (f !== 'review') setFilter(f)
+    if (f !== 'review') { setFilter(f); filterMem.set(id, f) }
     if (reviewing || f === 'review') {
       const next = new URLSearchParams(params)
       if (f === 'review') next.set(...ONLY_REVIEW)

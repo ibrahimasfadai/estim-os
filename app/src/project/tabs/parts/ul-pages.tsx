@@ -112,11 +112,10 @@ export function Receipt({ b, docs, at, setAt, onOpen, onKrav }: { b: ProjectBund
 }
 
 function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: number; pg: PageInfo; open: Krav[]; onOpen: (r: Ref) => void; onKrav: (k: Krav) => void; onReport?: () => void; form: React.ReactNode }) {
-  const { doc, m, target, review } = useProject()
+  const { doc, m, review } = useProject()
   // a private reading keeps only its cited pages: an uncited page shows what it gave as text and opens nothing
   const opens = (r: Ref) => keptPages(review, r.d)?.includes(r.p) ?? true
   const num = <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>s. {p}</span>
-  const on = target?.d === d.id && target.p === p
   if (pg.duplicateOf) {
     const o = pg.duplicateOf
     return (
@@ -135,7 +134,7 @@ function Page({ d, p, pg, open, onOpen, onKrav, onReport, form }: { d: Doc; p: n
   const go = opens({ d: d.id, p }) ? () => onOpen({ d: d.id, p }) : undefined
   return (
     <>
-      <div className={go ? 'hov' : undefined} data-testid={`ul-page-${d.id}-${p}`} style={{ ...row, ...(on ? { background: 'rgba(23,22,43,.045)', boxShadow: 'inset 2px 0 0 var(--ink)' } : null) }}>
+      <div className={go ? 'hov' : undefined} data-testid={`ul-page-${d.id}-${p}`} style={row}>
         <Opens to={go} style={{ lineHeight: '20px' }}>{num}</Opens>
         <span style={{ minWidth: 0 }}>
           <Opens to={go} style={{ display: 'block', width: '100%', fontSize: 14, lineHeight: '20px', ...(pg.summary ? {} : quiet) }}>

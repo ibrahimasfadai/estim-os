@@ -49,17 +49,15 @@ export function useFileAt() {
   const opened = (state ?? {}) as Opened
   const d = params.get('doc'), p = Number(params.get('page'))
   const at: FileAt | null = d && Number.isInteger(p) && p > 0 ? { d, p } : null
-  /** Shows a page, or the list with null; `sel` is the item to show dark there, and `hit` a source on the page. */
+  /** Shows a page, or the list with null; `sel` is the item to show dark there, and `hit` a source on the page. A move
+   * within a file takes the place of its history entry; another file or the list is an entry of its own. */
   const go = (next: FileAt | null, sel: string | null = null, hit?: Ref) =>
-    setParams(search(next, sel), { replace: true, state: { back: opened.back, hit } satisfies Opened })
+    setParams(search(next, sel), { replace: !!at && at.d === next?.d, state: { back: opened.back, hit } satisfies Opened })
   return { at, back: opened.back, hit: opened.hit, go }
 }
 
-/** Back to where the link was followed from, scrolled as it was. The Källpanel there kept its source. */
+/** Back to where the link was followed from, scrolled as it was (the shell scrolls). The Källpanel there kept its source. */
 export function useGoBack() {
   const navigate = useNavigate()
-  return (back: Back) => {
-    navigate(back.to)
-    requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, back.y)))
-  }
+  return (back: Back) => navigate(back.to, { state: { y: back.y } })
 }

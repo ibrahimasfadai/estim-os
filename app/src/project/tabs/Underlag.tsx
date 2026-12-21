@@ -26,7 +26,7 @@ export default function Underlag() {
   // a private reading keeps only its cited pages: an item opens at its first kept one, and one with none opens nothing
   const keptRef = (refs: Ref[]) => refs.find((r) => keptPages(review, r.d)?.includes(r.p) ?? true)
   const openDoc = (ref: Ref) => go(ref)
-  const openAt = (key: string, refs: Ref[]) => { const r = keptRef(refs); return r ? () => go(r, key) : undefined }
+  const openAt = (key: string, refs: Ref[]) => { const r = keptRef(refs); return r ? () => go(r, key, r) : undefined }
   const openKrav = (k: Krav) => openAt(`k:${k.id}`, k.refs)?.()
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
@@ -38,9 +38,10 @@ export default function Underlag() {
     const words = [...new Set(states.flatMap((s, i) => (toReview(b, d, i + 1, s) ? elWordsOn(b, d, i + 1) : [])))]
     const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
     const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
-    // a private reading keeps only its cited pages, and a document none of whose pages it cites opens nowhere
-    const kept = keptPages(review, d.id), want = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
-    const first = !kept || kept.includes(want) ? want : kept[0] ?? null
+    // a file opens at page 1; a private reading keeps only its cited pages, and a document none of whose pages it cites
+    // opens nowhere
+    const kept = keptPages(review, d.id)
+    const first = kept ? kept[0] ?? null : 1
     return { d, c, n: nrs.length, h, first, rev, words }
   }), [b, calc, docs, review])
 

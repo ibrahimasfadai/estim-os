@@ -41,6 +41,13 @@ export function itemsOn(b: ProjectBundle, d: string, p: number): PageItem[] {
   return all.filter((x) => (seen.has(x.key) ? false : (seen.add(x.key), true)))
 }
 
+/** How the picked item's own sources on a page are tagged and named: as the page lists the item, else as a hit. */
+export function hitOn(b: ProjectBundle, d: string, p: number, sel: string | null): { tag: string; label: string } {
+  const own = itemsOn(b, d, p).find((it) => it.key === sel)
+  const tag = own?.tag ?? HIT
+  return { tag, label: !own || tag === HIT ? 'Sökträff' : own.kind === 'f' ? 'Flagga' : own.title }
+}
+
 /** Posts that point at a doc (refs or qtyRefs). */
 export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   const out = new Set<string>()

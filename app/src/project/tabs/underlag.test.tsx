@@ -34,8 +34,9 @@ function draw(node: React.ReactNode, b: ProjectBundle, at: InitialEntry, own: Pa
 }
 /** Whether the page arrows can be pressed: [Föregående sida, Nästa sida]. */
 const arrows = (html: string) => ['Föregående sida', 'Nästa sida'].map((name) => !new RegExp(`<button[^>]*disabled=""[^>]*aria-label="${name}"`).test(html))
-/** The tags of the dark boxes on the page. */
-const dark = (html: string) => [...html.matchAll(/data-focus="true"[^>]*>(?:<span[^>]*>([^<]*)<\/span>)?/g)].map((m) => m[1]).filter(Boolean)
+/** The tags of the dark or the light boxes on the page. */
+const tags = (html: string, focus: boolean) => [...html.matchAll(new RegExp(`data-focus="${focus}"[^>]*>(?:<span[^>]*>([^<]*)</span>)?`, 'g'))].map((m) => m[1]).filter(Boolean)
+const dark = (html: string) => tags(html, true)
 
 test('on a private reading the file select offers the files with kept pages, and the arrows step through those pages', () => {
   const priv = (page: number) => draw(<Underlag />, ekorren, `/p/ekorren/underlag?doc=el&page=${page}`, { review, edits: 'quantity' })
@@ -71,7 +72,23 @@ test('a link from another tab opens the file at its page with the item dark and 
   const own = draw(<Underlag />, b, '/p/ekorren/underlag?doc=el&page=11')
   expect(own).not.toContain('Tillbaka till')
   expect(dark(own)).toEqual([])
-  expect(own).toContain('>2.1</span>')
+  expect(tags(own, false)).toContain('2.1')
+
+  // two posts that quote the same words are one box, so the fills do not add up to a picked one
+  const both = { ...b, posts: b.posts.map((x) => (x.nr === '2.2' ? { ...x, refs: [box], qtyRefs: [] } : x)) }
+  expect(tags(draw(<Underlag />, both, '/p/ekorren/underlag?doc=el&page=11'), false).filter((t) => t.startsWith('2.'))).toEqual(['2.1'])
+})
+
+test('a page with only a question gave posts, and a link tags the question as a flag where a pick here keeps its number', () => {
+  const at: Ref = { d: 'el', p: 2, r: [[20, 40, 30, 2]] }
+  const b = { ...ekorren, flags: ekorren.flags.map((f) => (f.id === 'f1' ? { ...f, refs: [at] } : f)) }
+  const search = '?doc=el&page=2&sel=f%3Af1'
+  const picked = draw(<Underlag />, b, `/p/ekorren/underlag${search}`, { sel: 'f:f1' })
+  expect(picked).toContain('Den här sidan: Gav poster · 1 fråga')
+  expect(picked).toContain('Gav poster · 1 sak i kalkylen')
+  expect(dark(picked)).toEqual(['F1'])
+  const back = { label: 'Översikt', to: '/p/ekorren/oversikt', y: 0 }
+  expect(dark(draw(<Underlag />, b, { pathname: '/p/ekorren/underlag', search, state: { back, hit: at } }, { sel: 'f:f1' }))).toEqual(['!'])
 })
 
 test('the way back names the tab and what was open on it', () => {

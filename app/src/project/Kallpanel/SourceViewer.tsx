@@ -1,12 +1,12 @@
 /** Picks the viewer for the shown ref: PageView (page), DeepZoomView (deepzoom) or TableView (table). */
 import { useMemo } from 'react'
 import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react'
-import type { Doc, Rect, Ref } from '../../types/bundle'
+import type { Doc, Ref } from '../../types/bundle'
 import { useProject } from '../context'
-import { distinctPlaces, refKey, resolveQuote, samePlace, sameRef } from '../../lib/refs'
+import { distinctPlaces, refKey, refRects, samePlace, sameRef } from '../../lib/refs'
 import { useLabels, useLines, useOverlaps } from '../../viewers/data'
 import { drawingCount, markRect } from '../../lib/marks'
-import { HIT, itemsOn, keptPages, stepPage } from '../../viewers/pageIndex'
+import { hitOn, itemsOn, keptPages, stepPage } from '../../viewers/pageIndex'
 import { PageView, rectBoxes, stacked, type ViewBox } from '../../viewers/PageView'
 import { DeepZoomView } from '../../viewers/DeepZoomView'
 import { TableView } from '../../viewers/TableView'
@@ -81,7 +81,7 @@ function PagePane({ doc, p, refs, shown, pulse, header, nav, tail, zoom }: { doc
   const fk = `${sel ?? ''}#${refKey(shown)}`
   const boxes = useMemo<ViewBox[]>(() => {
     const out: ViewBox[] = []
-    const rectsOf = (r: Ref): Rect[] => r.r ?? (r.q && lines ? resolveQuote(lines, p, r.q, r.line, r.endLine) ?? [] : [])
+    const rectsOf = (r: Ref) => refRects(r, p, lines)
     const [sk, sa] = (sel ?? '').split(':')
     for (const it of itemsOn(b, doc.id, p)) {
       if (it.kind !== 'p' || it.key === sel) continue
@@ -90,9 +90,7 @@ function PagePane({ doc, p, refs, shown, pulse, header, nav, tail, zoom }: { doc
     }
     // the selection's quotes on this page, dark, the shown one first so the page opens on it; a requirement or a
     // source opened on its own is a hit
-    const own = itemsOn(b, doc.id, p).find((it) => it.key === sel)
-    const tag = own?.tag ?? HIT
-    const label = !own || tag === HIT ? 'Sökträff' : own.kind === 'f' ? 'Flagga' : own.title
+    const { tag, label } = hitOn(b, doc.id, p, sel)
     const mine = sk === 's' ? [] : refs.filter((r) => r.d === doc.id && r.p === p && !sameRef(r, shown))
     if (sk !== 's' && shown.d === doc.id && shown.p === p) mine.unshift(shown) // a section's posts are dark already
     for (const r of mine) out.push(...rectBoxes(rectsOf(r), tag, true, label))

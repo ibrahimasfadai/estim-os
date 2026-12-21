@@ -3,15 +3,15 @@
 // reading keeps only its cited pages, so only those open. No thumbnails and no page review (decision B).
 import { useState } from 'react'
 import { ArrowLeft, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
-import type { Doc, Manifest, ProjectBundle, Rect, Ref } from '../../../types/bundle'
+import type { Doc, Manifest, ProjectBundle, Ref } from '../../../types/bundle'
 import type { GlyphKind } from '../../../ui/level'
 import { refsOf, useProject } from '../../context'
 import { useFileAt, useGoBack, type Back, type FileAt } from '../../underlag'
 import { anbudLists } from '../../../lib/truth'
 import { plural } from '../../../lib/format'
-import { distinct, resolveQuote, sameRef } from '../../../lib/refs'
-import { HIT, itemsOn, keptPages, stepPage } from '../../../viewers/pageIndex'
-import { pageKind, type PageKind } from '../../../viewers/status'
+import { distinct, refRects, sameRef } from '../../../lib/refs'
+import { hitOn, keptPages, stepPage } from '../../../viewers/pageIndex'
+import { pageState } from '../../../viewers/status'
 import { useLines } from '../../../viewers/data'
 import { PageSheet, rectBoxes, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
 import { TableView } from '../../../viewers/TableView'
@@ -25,6 +25,8 @@ import { asset } from '../../../projects'
 export interface FileFirst { d: Doc; first: number | null }
 /** What a page gave that Underlag names: a post, a question or a risk, with its quotes on the page. */
 interface Thing { key: string; tag: string; name: string; kind: 'post' | 'fraga' | 'risk'; refs: Ref[] }
+/** What a page gave, as §9 names it. */
+type PageKind = 'link' | 'krav' | 'info' | 'scan'
 
 const KIND: Record<PageKind, { name: string; glyph: GlyphKind; line: (n: number) => string }> = {
   link: { name: 'Gav poster', glyph: 'check', line: (n) => `Gav poster · ${plural(n, 'sak', 'saker')} i kalkylen` },
@@ -43,13 +45,21 @@ function thingsOn(b: ProjectBundle, d: string, p: number): Thing[] {
   const on = (refs: Ref[]) => refs.filter((r) => r.d === d && r.p === p)
   const out: Thing[] = []
   for (const x of b.posts) {
-    const refs = on([...(x.qtyRefs ?? []), ...x.refs])
+    const refs = on(distinct([...(x.qtyRefs ?? []), ...x.refs]))
     if (refs.length) out.push({ key: `p:${x.nr}`, tag: x.nr, name: x.name, kind: 'post', refs })
   }
   const lists = anbudLists(b)
   lists.fragor.forEach((it, i) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `F${i + 1}`, name: it.title, kind: 'fraga', refs }) })
   lists.forbehall.forEach((it, i) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `R${i + 1}`, name: it.title, kind: 'risk', refs }) })
   return out
+}
+
+/** A scanned page whatever it gave, then a page with a post, question or risk, then one with requirements, else nothing for
+ * el. */
+function kindOf(b: ProjectBundle, m: Manifest, doc: Doc, p: number, things: Thing[]): PageKind {
+  if (m.docs[doc.id]?.ocr?.includes(p) || doc.pages[p - 1]?.status === 'image') return 'scan'
+  const s = pageState(b, doc, p)
+  return things.length || s === 'link' ? 'link' : s === 'krav' ? 'krav' : 'info'
 }
 
 export function FileSelect({ files }: { files: FileFirst[] }) {
@@ -102,7 +112,7 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
   const zoomBy = (f: number) => setZoomed({ fit, z: Math.min(ZMAX, Math.max(ZMIN, Math.round(zoom * f * 100) / 100)) })
 
   const things = thingsOn(b, doc.id, p)
-  const kind = pageKind(b, m, doc, p)
+  const kind = kindOf(b, m, doc, p, things)
   const parts = COUNT.flatMap(([k, one, many]) => { const n = things.filter((t) => t.kind === k).length; return n ? [plural(n, one, many)] : [] })
   // the sources to show dark: those of the item picked, and the one a link opened at
   const mine = distinct([...refsOf(b, sel), ...(hit ? [hit] : [])]).filter((r) => r.d === doc.id && r.p === p)
@@ -128,8 +138,8 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
           {doc.view === 'table'
             ? <TableView id={id} doc={doc} p={p} rows={mine.flatMap((r) => r.rows ?? [])} focusKey={fk} />
             : doc.view === 'deepzoom'
-              ? <DeepZoomView key={doc.id} id={id} doc={doc} header={null} codes={mine.find((r) => r.sym)?.sym?.codes} focusKey={fk} />
-              : <Page doc={doc} p={p} things={things} mine={mine} zoom={zoom} focusKey={fk} onPick={pick} />}
+              ? <DeepZoomView key={doc.id} id={id} doc={doc} header={null} open={(s, r) => go({ d: r.d, p: r.p }, s, r)} codes={mine.find((r) => r.sym)?.sym?.codes} focusKey={fk} />
+              : <Page doc={doc} p={p} things={things} mine={mine} linked={!!hit} zoom={zoom} focusKey={fk} onPick={pick} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '11px 18px', borderTop: '1px solid var(--row)', fontSize: 12.5, color: 'var(--ink-2)' }}>
           <StatusGlyph kind={KIND[kind].glyph} />{`Den här sidan: ${KIND[kind].name}${parts.length ? ` · ${parts.join(', ')}` : ''}`}
@@ -148,22 +158,24 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
 
 /** The page with a box for each thing on it, dark for the item picked, and the item's or the link's own sources as hits
  * where no thing on the page is that item. A box picks its thing. */
-function Page({ doc, p, things, mine, zoom, focusKey, onPick }: { doc: Doc; p: number; things: Thing[]; mine: Ref[]; zoom: number; focusKey: string; onPick: (key: string) => void }) {
+function Page({ doc, p, things, mine, linked, zoom, focusKey, onPick }: { doc: Doc; p: number; things: Thing[]; mine: Ref[]; linked: boolean; zoom: number; focusKey: string; onPick: (key: string) => void }) {
   const { id, b, m, sel } = useProject()
   const md = m.docs[doc.id]
   const lines = useLines(id, doc.id, !!md?.lines)
   const src = usePage(asset.page(id, doc.id, p))
-  const rectsOf = (r: Ref): Rect[] => r.r ?? (r.q && lines ? resolveQuote(lines, p, r.q, r.line, r.endLine) ?? [] : [])
+  const rectsOf = (r: Ref) => refRects(r, p, lines)
   const [sk, sa] = (sel ?? '').split(':')
   const out: ViewBox[] = []
+  // the item a link opened is tagged as the link found it, `!` for a flag and `Träff` for a requirement; one picked here
+  // keeps its own tag
+  const own = (t: Thing) => t.key === sel && !linked
   for (const t of things) {
-    const focus = t.key === sel || (sk === 's' && t.kind === 'post' && b.posts.find((x) => x.nr === t.tag)?.sec === sa)
+    if (t.key === sel && linked) continue
+    const focus = own(t) || (sk === 's' && t.kind === 'post' && b.posts.find((x) => x.nr === t.tag)?.sec === sa)
     for (const r of t.refs) out.push(...rectBoxes(rectsOf(r), t.tag, focus, t.name, focus ? undefined : () => onPick(t.key)))
   }
-  const drawn = things.filter((t) => t.key === sel).flatMap((t) => t.refs)
-  const own = itemsOn(b, doc.id, p).find((it) => it.key === sel)
-  const tag = own?.tag ?? HIT
-  const label = tag === HIT ? 'Sökträff' : own?.kind === 'f' ? 'Flagga' : own?.title ?? 'Sökträff'
+  const drawn = things.filter(own).flatMap((t) => t.refs)
+  const { tag, label } = hitOn(b, doc.id, p, sel)
   for (const r of sk === 's' ? [] : mine.filter((r) => !drawn.some((x) => sameRef(x, r)))) out.push(...rectBoxes(rectsOf(r), tag, true, label))
   return <PageSheet src={src} doc={doc} p={p} ar={md?.ar?.[p - 1] ?? 1.414} boxes={stacked(out)} focusKey={focusKey} zoom={zoom} />
 }

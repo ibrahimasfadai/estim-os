@@ -15,6 +15,8 @@ import { MoRooms, roomTable } from './parts/mo-rooms'
 
 // open sections survive tab switches (not reloads)
 const openMem = sessionMap<ProjectId, Set<string>>()
+/** The search and the view, for the session: a way back from Underlag finds them as they were (§7.5). */
+const viewMem = sessionMap<ProjectId, { q: string; view: 'sec' | 'room' }>()
 
 type G = Parameters<typeof StatusGlyph>[0]['kind']
 const LEGEND: [G, string, Lvl][] = [
@@ -38,7 +40,7 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 
 export default function Moment() {
   const { id, b, calc, st, sel, fold, edits } = useProject()
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(() => viewMem.get(id)?.q ?? '')
   const [params, setParams] = useSearchParams()
   const onlyAssumed = params.get(ONLY_ASSUMED[0]) === ONLY_ASSUMED[1]
   const assumed = useMemo(() => new Set(assumedPosts(b, calc)), [b, calc])
@@ -46,7 +48,8 @@ export default function Moment() {
   const rumT = roomTable(b.tables)
   const legend = [...LEGEND, LEG_SM, ...(Object.values(calc.posts).some((c) => c.lvl === 'SP') ? [LEG_SP] : [])].map(([g, l, lvl]) => [g, origin(lvl)?.label ?? l] as const)
   const leftOut = leftOutNote(b, calc)
-  const [view, setView] = useState<'sec' | 'room'>('sec')
+  const [view, setView] = useState<'sec' | 'room'>(() => viewMem.get(id)?.view ?? 'sec')
+  useEffect(() => { viewMem.set(id, { q, view }) }, [id, q, view])
   const byRoom = !!rumT && view === 'room'
   const selNr = sel?.startsWith('p:') ? sel.slice(2) : null
   const selSec = sel?.startsWith('s:') ? sel.slice(2) : null

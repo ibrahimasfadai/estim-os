@@ -132,12 +132,16 @@ export function rectBoxes(rs: Rect[], tag: string, focus: boolean, label: string
   return rs.map((rect, i) => ({ rect, tag: i === lead ? tag : undefined, focus, label, onClick }))
 }
 
-/** The boxes in drawing order, dark on top; a tag hidden under a dark box says nothing, so it goes. */
+/** The boxes in drawing order, dark on top. A tag hidden under a dark box says nothing, so it goes, and a light box on
+ * the very spot of another is drawn once: fills laid over each other look picked. */
 export function stacked(boxes: ViewBox[]): ViewBox[] {
-  const dark = boxes.filter((x) => x.focus).map((x) => x.rect)
-  for (const x of boxes) if (!x.focus && x.tag && dark.some((f) => overlap(f, x.rect) > 0.3)) x.tag = undefined
-  return boxes.sort((a, z) => Number(a.focus) - Number(z.focus))
+  const out = boxes.filter((x, i) => x.focus || !boxes.some((y, j) => (y.focus || j < i) && sameRect(y.rect, x.rect)))
+  const dark = out.filter((x) => x.focus).map((x) => x.rect)
+  for (const x of out) if (!x.focus && x.tag && dark.some((f) => overlap(f, x.rect) > 0.3)) x.tag = undefined
+  return out.sort((a, z) => Number(a.focus) - Number(z.focus))
 }
+
+const sameRect = (a: Rect, b: Rect) => a.every((v, i) => Math.abs(v - b[i]) < 0.05)
 
 function overlap(a: Rect, b: Rect) {
   const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])

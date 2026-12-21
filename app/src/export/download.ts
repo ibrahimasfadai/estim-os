@@ -13,9 +13,11 @@ export function download(blob: Blob, name: string) {
 }
 
 let host: HTMLDivElement | null = null
-let timer: number | undefined
+/** Takes the toast away, as when the person is logged out. */
+export const closeToast = () => host?.remove()
 
-/** reference design toast: fixed bottom centre, dark, 13.5px, close ×. Replaces any toast already shown. */
+/** reference design toast: fixed bottom centre, dark, 13.5px, close ×. Replaces any toast already shown, and stays until
+ * closed. */
 export function toast(msg: string) {
   if (!host) {
     host = document.createElement('div')
@@ -27,7 +29,7 @@ export function toast(msg: string) {
       width: 'max-content', maxWidth: 'min(560px, calc(100% - 32px))',
       display: 'flex', alignItems: 'center', gap: '14px',
       background: '#17162B', color: '#fff', borderRadius: '14px', padding: '12px 14px 12px 18px',
-      fontFamily: 'var(--font)', fontSize: '14px', lineHeight: '1.5', boxShadow: 'var(--sh-toast)',
+      fontFamily: 'var(--font)', fontSize: '13.5px', lineHeight: '1.5', boxShadow: 'var(--sh-toast)',
       animation: 'fadeIn .18s ease both',
     } satisfies Partial<CSSStyleDeclaration>)
   }
@@ -43,6 +45,4 @@ export function toast(msg: string) {
   x.onclick = () => h.remove()
   h.append(t, x)
   document.body.appendChild(h)
-  window.clearTimeout(timer)
-  timer = window.setTimeout(() => h.remove(), 5200)
 }

@@ -24,7 +24,7 @@ New private submissions use the job records below. Local folders and process IDs
 ### Invite a colleague
 
 The project owner still creates the account in Identity Platform and keeps the initial password private.
-The user can choose a password through **Första gången, eller glömt lösenordet?** on the login screen.
+The user can choose a password through **Välj lösenord** on the login screen.
 The account must be active and Google must report the email as verified before invitation and again at login.
 The app cannot create or verify an account.
 
@@ -287,13 +287,13 @@ from the environment or `$ESTIM_DATA/.env`, and does not start without them:
    logs no one in here: 502.
 
 When Google says no for another reason, the reply is 502 and the server's log says what Google said; when it does not
-answer within 10 seconds, or answers with a server error, 503. The log-in screen says each in Swedish and never says the
-password is wrong for them.
+answer within 10 seconds, or answers with a server error, 503. For each the log-in screen asks the person to try again,
+and never says the password is wrong.
 
-`POST /api/reset`, from "Första gången, eller glömt lösenordet?" on the log-in screen, asks Google to mail the person a
-link (`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's
-page, where the person sets a password; a person the owner has just added sets their first one the same way. It answers
-202 whatever Google says, also a no, such as that the email has no account, is blocked or has had too many of these
+`POST /api/reset`, from "Välj lösenord" on the log-in screen, asks Google to mail the person a link
+(`accounts:sendOobCode` with `PASSWORD_RESET`, in Swedish by `X-Firebase-Locale: sv`). The link opens Google's page,
+where the person sets a password; a person the owner has just added sets their first one the same way. It answers 202
+whatever Google says, also a no, such as that the email has no account, is blocked or has had too many of these
 emails, or that Google holds requests back; the server's log says what it said. Only when Google does not answer, 503.
 So it tells no one which emails have an account or which are blocked, and a person Google said no for learns it from
 no email arriving. It is held back as a log-in is, each request counted: after 3 for one email from one address within 15 minutes, or 10 from one address, it answers 429

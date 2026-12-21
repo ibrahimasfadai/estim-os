@@ -404,8 +404,8 @@ every log-in, and its log says what is missing (`sudo journalctl -u estim` on th
 
 What is left is the people, in a browser, signed in as an owner of the project. The owner adds, blocks and removes them
 in the Google Cloud console, Identity Platform, **Users**: **Add user** with the person's email and a password no one
-is told, disable to block, **Delete** to remove. Tell a new person to open the app and choose "Första gången, eller
-glömt lösenordet?": Google mails them a link to its page, where they choose a password of at least 8 characters. A
+is told, disable to block, **Delete** to remove. Tell a new person to open the app, type their email and choose "Välj
+lösenord": Google mails them a link to its page, where they choose a password of at least 8 characters. A
 person blocked or deleted is out within a minute. Optional: the name Google's emails are sent under, the public-facing
 name in the Firebase console's project settings, which is the firm's to choose and so not the script's.
 

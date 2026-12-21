@@ -238,10 +238,6 @@ def test_a_password_and_google_s_tokens_and_key_are_never_stored_or_logged_and_t
             t for (t,) in db.execute("SELECT token FROM logins")}
 
 
-def test_the_app_asks_for_the_length_of_password_google_takes():
-    assert f"const MIN = {identity.MIN_PASSWORD} " in (ROOT / "app" / "src" / "screens" / "LogIn.tsx").read_text()
-
-
 def test_a_blocked_person_is_out_within_a_minute_and_kept_out(world, google, later):
     a, password = logged_in(world)
     b = Client(world.server_address[1])

@@ -14,8 +14,8 @@ VITE_ESTIM_API=/ ESTIM_API=http://127.0.0.1:8787 bun run dev
 ```
 
 A 401 from the backend takes the person to `/logga-in` and back to the page after, if it is a page of this site. There
-"Första gången, eller glömt lösenordet?" asks Google to mail the link to its page that sets a password. A page shows
-nothing until the server says who is logged in. The sidebar shows the email of who is logged in, with Logga ut, and a
+"Välj lösenord" asks Google to mail the email typed above it the link to its page that sets a password. A page shows
+only the still estim mark until the server says who is logged in. The sidebar shows the email of who is logged in, with Logga ut, and a
 sign-off on Leveranskrav and a comment on a post in Moment show the email of who made it. Logga ut goes to `/logga-in`
 only when the server has ended the session, and the log-in screen clears what the browser holds of projects. A page the
 browser kept for Back is loaded anew. See Accounts in `api/README.md`.

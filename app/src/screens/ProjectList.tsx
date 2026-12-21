@@ -1,6 +1,6 @@
 // Förfrågningar: every project, the ones being read or stopped first, each with its client, status, next step,
 // amount and tender date.
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { Trash2 } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
@@ -18,6 +18,7 @@ import type { ProjectId } from '../types/bundle'
 import { nextStep, statusOf } from '../lib/truth'
 
 const ROW = { display: 'grid', gap: 18, alignItems: 'center', padding: '14px 22px', borderBottom: '1px solid var(--row)', cursor: 'pointer' } as const
+type Facts = { place?: string; client?: string; deadline?: string }
 const dot = (color: string) => <span style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: color }} />
 
 export default function ProjectList() {
@@ -72,6 +73,24 @@ export default function ProjectList() {
     onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') nav(projectPath({ id })) },
   })
 
+  // One row. A project being read has no facts yet, and a fact its result lacks shows its mark (map §3, §25); while a
+  // finished project's result loads, its cells stay empty.
+  const row = (id: string, name: string, facts: Facts | undefined, status: ReactNode, next: ReactNode, del: ReactNode) => (
+    <div key={id} data-testid={`list-row-${id}`} {...open(id)} style={{ ...ROW, ...grid }}>
+      <span style={{ minWidth: 0 }}>
+        <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>{name}</span>
+        {facts && <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }}>{facts.place || '[ADRESS]'}</span>}
+      </span>
+      <span className="ell" style={{ fontSize: 14 }}>{facts && (facts.client || '[KUND]')}</span>
+      {firms && <span className="ell" style={{ fontSize: 14 }}>{bolag[id]}</span>}
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{status}</span>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ink-2)', minWidth: 0 }}>{next}</span>
+      <span className="num" style={{ fontSize: 14, textAlign: 'right' }}>–</span>
+      <span style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{facts && ((facts.deadline && fmtDate(facts.deadline)) || '[DATUM]')}</span>
+      {del}
+    </div>
+  )
+
   return (
     <div style={{ padding: '20px 28px 64px', width: '100%' }}>
       <div className="card" style={{ overflow: 'hidden' }}><div style={{ overflowX: 'auto' }}><div style={{ minWidth: firms ? 980 : 860 }}>
@@ -81,39 +100,17 @@ export default function ProjectList() {
         </div>
         {readings.map((r) => {
           const phase = phaseOf(r.reading)
-          return (
-            <div key={r.id} data-testid={`list-row-${r.id}`} {...open(r.id)} style={{ ...ROW, ...grid }}>
-              <span className="ell" style={{ fontSize: 14, fontWeight: 500 }}>{r.name}</span>
-              <span />{firms && <span className="ell" style={{ fontSize: 14 }}>{bolag[r.id]}</span>}
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
-              <span /><span className="num" style={{ fontSize: 14, textAlign: 'right' }}>–</span><span />
-              {trash(r.id, r.name, r.removable)}
-            </div>
-          )
+          return row(r.id, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null,
+            trash(r.id, r.name, r.removable))
         })}
         {added.map((id) => {
           const b = bundles[id]
           const name = names[id] || b?.meta.name || ''
           const next = b && nextStep(b)
-          return (
-            <div key={id} data-testid={`list-row-${id}`} {...open(id)} style={{ ...ROW, ...grid }}>
-              <span style={{ minWidth: 0 }}>
-                <span className="ell" style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>{name}</span>
-                {b && <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }}>{b.meta.place || '[ADRESS]'}</span>}
-              </span>
-              <span className="ell" style={{ fontSize: 14 }}>{b && (b.meta.client || '[KUND]')}</span>
-              {firms && <span className="ell" style={{ fontSize: 14 }}>{bolag[id]}</span>}
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                {b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>}
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ink-2)', minWidth: 0 }}>
-                {next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>}
-              </span>
-              <span className="num" style={{ fontSize: 14, textAlign: 'right' }}>–</span>
-              <span style={{ fontSize: 14, whiteSpace: 'nowrap' }}>{b && ((b.meta.deadline && fmtDate(b.meta.deadline)) || '[DATUM]')}</span>
-              {b ? trash(id, name || id, !!removable[id]) : <span />}
-            </div>
-          )
+          return row(id, name, b?.meta,
+            b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
+            next && <>{dot(next.open ? '#D39484' : '#5E8A70')}<span className="ell">{next.text}</span></>,
+            b ? trash(id, name || id, !!removable[id]) : <span />)
         })}
         {empty && <div style={{ padding: '40px 22px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>Inga förfrågningar här ännu.</div>}
       </div></div></div>

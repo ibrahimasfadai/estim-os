@@ -62,10 +62,9 @@ test('a dropped tender opens at once, says what is read and what is done, keeps 
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
   await expect(page.getByTestId('reading-record')).toContainText('Listade 0 krav i underlaget')
 
-  // closed and come back: the list has it as being read and opens its wait screen
+  // closed and come back: the list has it as being read, with a mark for each fact not yet read, and opens its wait screen
   await page.goto('/projekt')
-  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Brf Lönnen')
-  await expect(page.getByTestId(`list-row-${slug}`)).toContainText('Läses')
+  await expect(page.getByTestId(`list-row-${slug}`)).toHaveText(/^Brf Lönnen\[ADRESS\]\[KUND\]Läses–\[DATUM\]/)
   await page.getByTestId(`list-row-${slug}`).click()
   await expect(now(page)).toHaveText('Lägger upp kalkylens poster')
 

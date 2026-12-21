@@ -3,7 +3,6 @@ import { useEffect } from 'react'
 import { useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import { ProjectProvider } from './context'
-import ManagedReview from './ManagedReview'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
@@ -18,10 +17,11 @@ import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
+import Komplettera from './tabs/Komplettera'
 import Kallpanel from './Kallpanel/Kallpanel'
 import { SHOW, tabShown } from '../lib/truth'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar, komplettera: Komplettera } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
@@ -38,9 +38,6 @@ export default function ProjectShell() {
   useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
-  if (job?.reading.job === 'completed' && tab && tab !== 'oversikt') {
-    return <ManagedReview key={job.run_id} entry={job} tab={tab} />
-  }
   if (job) return <ManagedReading key={job.run_id} entry={job} />
   if (reading) return <Reading key={id} slug={id} />
   if (!tab || !(tab in TABS) || !tabShown(tab)) return <Navigate to={`/p/${id}/oversikt`} replace />

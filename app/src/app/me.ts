@@ -8,8 +8,7 @@ import { flush, useSync } from '../state/sync'
 /** `upload`: the person may create tenders in the firm. */
 export interface Firm { id: string; name: string; role: 'admin' | 'member'; upload?: boolean }
 export interface Me { email: string; id?: string; session?: string; firms?: Firm[] }
-export interface Draft { slug: string; run: string; nr: string; value: string; revision: string }
-export const useMe = create<{ me: Me | null; draft?: Draft }>(() => ({ me: null }))
+export const useMe = create<{ me: Me | null }>(() => ({ me: null }))
 
 export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email
 
@@ -49,11 +48,11 @@ export async function loadMe(onExpiry: () => void): Promise<number> {
   return r?.status ?? 0
 }
 
-/** Send the person's changes that wait; how many are still not stored, a quantity being typed included. A private
+/** Send the person's changes that wait; how many are still not stored. A private
  * session loses them at log-out. The local server's browser keeps them for the person's next log-in, so 0 there. */
 export async function unsaved(): Promise<number> {
   await flush()
-  return privateSession() ? useSync.getState().outbox.length + (useMe.getState().draft ? 1 : 0) : 0
+  return privateSession() ? useSync.getState().outbox.length : 0
 }
 
 /** End the session on the server and go to the log-in screen, which clears what this browser holds of projects. False,

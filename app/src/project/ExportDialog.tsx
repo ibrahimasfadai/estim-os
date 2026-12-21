@@ -1,7 +1,7 @@
 // Owner: U1. Integration: Excel download and the systems the customer prices and buys in (reference design
 // Main.dc.html 1307–1336, systems as in Hassan's screenshot of 8 Dec 2026). Nothing is really connected.
 import { useEffect, useState } from 'react'
-import { useCanEdit, useReadings } from '../app/readings'
+import { doneRun, useCanEdit, useReadings } from '../app/readings'
 import { useStore } from '../state/store'
 import { runExport } from '../export'
 import { download, toast } from '../export/download'
@@ -38,7 +38,7 @@ function DownloadButton({ label, onClick, busy = false }: { label: string; onCli
  * leads to Komplettera instead. */
 function ReviewDownload({ onClose }: { onClose: () => void }) {
   const { id, review, reload, saved } = useProject()
-  const run = useReadings((s) => s.delivered[id]?.run_id)
+  const run = useReadings((s) => doneRun(s, id))
   const goTab = useGoTab()
   const [busy, setBusy] = useState(false)
   const [got, setGot] = useState<string>()

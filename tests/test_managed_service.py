@@ -28,6 +28,7 @@ from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from api import reading
+from api.review import replay
 from pipeline import fast_extract
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -576,22 +577,40 @@ def workbook(reply, quantity):
     assert code == 200 and headers["Cache-Control"] == "no-store"
     assert "attachment" in headers["Content-Disposition"]
     book = openpyxl.load_workbook(io.BytesIO(body), data_only=True)
+    assert book.sheetnames == ["Kalkyl", "Inköp"]
     rows = list(book["Kalkyl"].values)
     assert book["Kalkyl"].freeze_panes == "C2"
-    assert book["Källor"]["D2"].alignment.wrap_text
+    assert book["Kalkyl"]["G2"].alignment.wrap_text
     assert book["Kalkyl"]["F2"].data_type == "n"
-    assert rows[1][2:6] == (quantity, "ST", 2, quantity * 2)
-    assert rows[-1][:2] == ("Totalt", "Husen") and rows[-1][5] == quantity * 2 + 4
-    assert list(book["Inköp"].values)[1][2:4] == (quantity, "st")
-    approval = list(book["Historik"].values)[-1]
-    assert approval[2] == "Godkänd" and rows[-1][6] == f"Version {approval[6]}"
+    assert rows[1][2:8] == (quantity, "ST", 2, quantity * 2, "H1 s. 1, H1 s. 2", "Satt av dig")
+    assert rows[-1] == ("Totalt", "Husen", None, None, None, quantity * 2 + 4, None, None)
+    assert list(book["Inköp"].values)[1][:3] == ("Uttag", quantity, "st")
+
+
+def test_only_a_quantity_the_reading_did_not_give_blocks():
+    """Nothing in the app links a requirement to a post or confirms a purchase, so neither holds the download."""
+    ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
+    posts = [{"nr": nr, "sec": "1", "name": "Uttag", "unit": "st", "q": q, "t": 2, "lvl": lvl, "refs": [ref]}
+             for nr, q, lvl in (("1.1", 3, "B"), ("1.2", None, "SM"))]
+    bundle = {"posts": posts, "checklist": [], "flags": [{"id": "F1", "kind": "fraga", "internal": True}],
+              "krav": [{"id": "K1", "status": "fraga", "cat": "arbete", "posts": [], "refs": [ref]}],
+              "products": [{"id": "P1", "name": "Uttag", "posts": ["1.1"], "materialIds": [], "q": 3, "unit": "st",
+                            "refs": [ref], "lvl": "A"}]}
+
+    def at(history):
+        return replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", history)
+
+    first = at([])
+    assert first["blocked"] == ["1.2"] and [p["missing"] for p in first["posts"]] == [False, True]
+    assert first["products"][0]["q"] is None and first["hours"] == 6
+    filled = at([{"nr": "1.2", "quantity": 5, "revision": first["revision"]}])
+    assert not filled["blocked"] and filled["posts"][1]["missing"] and filled["hours"] == 16
 
 
 def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_path):
     user, url = review
     initial = status(user, url)
     assert not initial["blocked"] and initial["hours"] == 6 and not initial["approved"]
-    assert action(user, url, "export", initial)[0] == 409
     current = initial
     empty = tmp_path / "cold"
     empty.mkdir()
@@ -603,12 +622,13 @@ def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_
             assert code == 200 and updated["hours"] == 2 * q + 4
             assert updated["products"][0]["q"] == q
             assert not updated["approved"] and updated == status(user, url)
-            assert action(user, url, "approve", current)[0] == 409
+            assert action(user, url, "approve", updated)[0] == 404
             assert action(user, url, "export", current)[0] == 409
-            assert action(user, url, "export", updated)[0] == 409
-            assert action(user, url, "approve", updated)[0] == 200
+            # The owner's download approves the version on screen, and a second one records nothing.
+            workbook(action(user, url, "export", updated), q)
             current = status(other, url)
             assert current["approved"] and current["revision"] == updated["revision"]
             workbook(action(other, url, "export", current), q)
     assert status(user, url) == current
+    assert [e["nr"] for e in current["history"]] == ["1.1", None] * 3
     assert [(e["before"], e["quantity"]) for e in current["history"] if e["nr"]] == [(1, 4), (4, 8), (8, 3)]

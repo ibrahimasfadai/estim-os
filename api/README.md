@@ -154,26 +154,23 @@ every step and a remaining reading attempt.
 
 ### Review a completed reading
 
-Select **Öppna kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity
-recalculates the post and percentage bases. A purchase follows a single linked post with matching unit and
-original quantity. The app and API require whole pieces for `st` in any letter case. Blank names or units,
-ambiguous purchases and missing scope block approval and Excel. Different names alone cannot distinguish
-two purchases that claim the same material, work item, quantity, unit and source. Separate checked
-occurrences or distinct verified E-numbers can. **Historik** shows who changed or approved each version.
-
-On reconnect, focus, a conflict or a lost reply, the app reads the current version before offering approval
-or export. It keeps an unsaved quantity in the tab and asks before applying it to a newer version.
+A saved quantity recalculates the post and percentage bases. A purchase follows a single linked post with matching
+unit and original quantity. The API requires whole pieces for `st` in any letter case. Only a post whose quantity the
+reading did not give holds approval and Excel back, until a quantity is saved for it. Requirements without a priced
+post and purchases the reading could not confirm block nothing; such a purchase has no quantity. Different names
+alone cannot distinguish two purchases that claim the same material, work item, quantity, unit and source. Separate
+checked occurrences or distinct verified E-numbers can. The Excel file holds the sheets Kalkyl and Inköp, and names
+each source as the screen does.
 
 All routes below extend `/api/projects/<tender>/runs/<run_id>/review` and require the current tab session.
 The API checks tender assignment on each request. Responses use `no-store`.
 
 | Request | Access |
 | --- | --- |
-| `GET` | Read the current calculation, checked citations, blockers and audit history. |
+| `GET` | Read the current calculation, checked citations, the posts that block and the decisions. |
 | `GET /page?attempt=&d=&p=` | Open a page cited by the final result. The preview route retains its original limits. |
 | `POST /correct` | Owners and editors send `{revision, nr, quantity}`. The correction invalidates approval. |
-| `POST /approve` | The owner sends `{revision}` for a complete calculation. |
-| `POST /export` | Owners and editors send `{revision}` to download the approved calculation and purchases as Excel. |
+| `POST /export` | The owner sends `{revision}` to approve the calculation and download it as Excel. An editor downloads only an approved one. |
 
 The server serializes decisions and exports per reading. A stale revision gets 409. It binds the original
 file generations, project name, bundle, checked sources, edits and recalculation. Excel uses the authorized

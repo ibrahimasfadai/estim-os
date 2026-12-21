@@ -1,5 +1,6 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, tabShown, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, INFO_LABEL, type KravKey, SET_ASIDE, calculationHint, fieldFill, kindLabel, kravKey, machineRead, noSourceText, origin, reviewReason, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -127,7 +128,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, openRef, doc } = useProject()
+  const { id, calc, b, select, openRef, doc, review } = useProject()
   const { check, refs, qtyRefs } = postEvidence(p, b)
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
@@ -206,7 +207,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
             <span className="num">{fmtT(t)} h per {unitW} · {tSource()}</span>
-            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{tabShown('installningar') && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{!review && tabOpen('installningar', false) && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
           </span>
         </>}
         {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}

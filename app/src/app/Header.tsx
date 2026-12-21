@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useCanEdit, useReadingOf, useReadings } from './readings'
+import { doneRun, useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
 import { isProjectId } from '../projects'
 import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
@@ -35,7 +35,7 @@ export default function Header() {
   const b = useBundle(pid)
   const name = useReadings((s) => pid ? s.names[pid] : undefined)
   const canEdit = useCanEdit(pid)
-  const delivered = useReadings((s) => !!pid && !!s.delivered[pid])
+  const delivered = useReadings((s) => !!pid && !!doneRun(s, pid))
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)

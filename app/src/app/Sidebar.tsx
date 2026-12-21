@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Building2, FilePlus, FileText, LogOut, PanelLeft } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useReadings } from './readings'
+import { doneRun, useReadings } from './readings'
 import { useNarrow } from './ui'
 import { PHASE, phaseOf, uploadPhase } from './reading'
 import { useBundles } from './data'
@@ -150,7 +150,7 @@ function ProjectNav({ id }: { id: ProjectId }) {
   const loc = useLocation()
   const w = where(loc.pathname)
   const bundles = useBundles([id])
-  const delivered = useReadings((s) => !!s.delivered[id])
+  const delivered = useReadings((s) => !!doneRun(s, id))
   const tabs = projectTabs(bundles[id] ?? null, delivered)
   const cur = w.kind === 'project' ? w.tab : ''
   return (

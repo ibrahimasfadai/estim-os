@@ -10,8 +10,8 @@ export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 /** The tabs a private reading that is done opens with. Frågor och risker is its own: a run this browser keeps lists its
  * questions on Anbud. */
 export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud', 'fragor', 'installningar']
-/** Whether a project has a tab: a private reading that is done, or a run this browser keeps. */
-export const hasTab = (tab: TabKey, delivered: boolean) => (delivered ? DELIVERED_TABS.includes(tab) : tab !== 'fragor' && tabShown(tab))
+/** Whether a project opens a tab: a private reading that is done, or a run this browser keeps. */
+export const tabOpen = (key: TabKey, delivered: boolean) => (delivered ? DELIVERED_TABS.includes(key) : key !== 'fragor' && tabShown(key))
 /** The tabs that offer the Källpanel from the header. */
 export const PANEL_TABS: readonly string[] = ['moment', 'mangder', 'fragor']
 
@@ -27,7 +27,7 @@ export function projectTabs(b: ProjectBundle | null, delivered = false): TabDef[
     { key: 'fragor', label: 'Frågor och risker', Icon: MessageCircleQuestionMark },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]
-  return all.filter((t) => hasTab(t.key, delivered))
+  return all.filter((t) => tabOpen(t.key, delivered))
 }
 
 /** A project of the list, the sidebar or Start's continue link; `upload` marks one whose files are not all sent. */

@@ -1,12 +1,16 @@
 """The upgrade rehearsal of .github/workflows/check.yml. Finland's database takes SQL only by a manual apply of a
-migration file, any *.sql file but the three a fresh database is built from, and keeps the column order the apply
-leaves. For each migration file HEAD adds or changes against a base, this builds the database the file upgrades in a
-disposable PostgreSQL as Finland's was built, applies the file as estim_owner and requires pg_dump's schema of the
-result, column order included, to equal a fresh build of HEAD. Then tests/test_managed_service.py reads tenders on that
+migration file, any deploy/managed/*.sql but services.sql and wake.sql, and keeps the column order the apply leaves.
+When HEAD adds or changes a migration file against a base, this builds the database the migration files upgrade in a
+disposable PostgreSQL as Finland's was built, applies them as estim_owner and requires pg_dump's schema of the result,
+column order included, to equal a fresh build of HEAD. Then tests/test_managed_service.py reads tenders on that
 upgraded schema. A HEAD that adds or changes no migration file passes and says so.
 
-The database a file upgrades is built from the base's SQL. When the base holds the file already, so that Finland has
-not taken it yet, it is built from the SQL just before the commit that added the file.
+Which migrations Finland took is the variable APPLIED of the GitHub environment development, which a check cannot
+read. So a migration file the base holds counts as not yet taken when HEAD changes it: the database is built from the
+SQL just before main added the oldest such file, and then takes every migration file main added since, in the order it
+added them. HEAD's new migration files come last. With none of the base's files changed, the database is built from
+the base's SQL and takes HEAD's new files. An edit to drop_leftovers.sql fails here: Finland took it, and the objects
+it drops were never in any commit's SQL.
 
     .venv/bin/python -I deploy/managed/upgrade_check.py <base>
 """
@@ -25,6 +29,7 @@ import psycopg
 
 ROOT = Path(__file__).resolve().parents[2]
 FRESH = ("api/schema.sql", "deploy/managed/services.sql", "deploy/managed/wake.sql")
+MIGRATIONS = "deploy/managed/*.sql"
 # Each login and its group, as deploy/managed/check.sh makes them.
 LOGINS = (("estim_api", "estim_app"), ("broker", "estim_parts"), ("gateway", "estim_gateway"),
           ("reader", "estim_consumer"), ("observer", "estim_wake"))
@@ -34,19 +39,27 @@ def git(*args: str) -> str:
     return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True, check=True).stdout
 
 
-def upgrades(base: str) -> dict[str, list[str]]:
-    """Each commit whose SQL a migration file upgrades, with the files that upgrade it."""
+def upgrades(base: str) -> tuple[str, list[str]]:
+    """The commit whose SQL the migration files upgrade, and the files in the order they are applied. No files when
+    HEAD adds or changes none."""
     merge = git("merge-base", base, "HEAD").strip()
-    plan: dict[str, list[str]] = {}
-    changed = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", f"{merge}..HEAD", "--", "*.sql")
-    for path in sorted(set(changed.split()) - set(FRESH)):
-        start = merge
-        held = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{merge}:{path}"], capture_output=True)
-        if held.returncode == 0:
-            added = git("log", "--first-parent", "--diff-filter=A", "-1", "--format=%H", merge, "--", path).strip()
-            start = git("rev-parse", f"{added}^").strip()
-        plan.setdefault(start, []).append(path)
-    return plan
+    changed = set(git("diff", "--name-only", "--no-renames", "--diff-filter=AM", f"{merge}..HEAD", "--",
+                      MIGRATIONS).split()) - set(FRESH)
+    came: dict[str, str] = {}    # each migration file main holds, by the commit that added it, oldest first
+    commit = ""
+    for line in git("log", "--first-parent", "--reverse", "--diff-filter=A", "--name-only", "--format=commit %H",
+                    merge, "--", MIGRATIONS).splitlines():
+        if line.startswith("commit "):
+            commit = line.removeprefix("commit ")
+        elif line and line not in FRESH:
+            came.pop(line, None)
+            came[line] = commit
+    order = list(came)
+    held = [path for path in order if path in changed]
+    if not held:
+        return merge, sorted(changed)
+    since = [path for path in order[order.index(held[0]):] if (ROOT / path).is_file()]
+    return git("rev-parse", f"{came[held[0]]}^").strip(), since + sorted(changed - set(came))
 
 
 @contextmanager
@@ -91,30 +104,26 @@ def schema(url: str) -> list[str]:
 
 
 def main(base: str) -> int:
-    plan = upgrades(base)
-    if not plan:
+    start, files = upgrades(base)
+    if not files:
         print("upgrade rehearsal: HEAD adds or changes no migration file.")
         return 0
+    named = f"{start[:7]}'s SQL and then {', '.join(files)}"
     with database() as url:
         run(url, [(ROOT / path).read_text() for path in FRESH])
         fresh = schema(url)
-    failed = False
-    for start, files in plan.items():
-        named = f"{start[:7]}'s SQL and then {', '.join(files)}"
-        with database() as url:
-            run(url, [git("show", f"{start}:{path}") for path in FRESH])
-            run(url, [(ROOT / path).read_text() for path in files])
-            upgraded = schema(url)
-        diff = list(difflib.unified_diff(upgraded, fresh, named, "a fresh build of HEAD", lineterm=""))
-        print("\n".join(diff) or f"upgrade rehearsal: {named} has the schema of a fresh build of HEAD.", flush=True)
-        env = dict(os.environ, ESTIM_UPGRADE_FROM=start, ESTIM_UPGRADE_FILES=" ".join(files),
-                   ESTIM_REQUIRE_POSTGRES="1")
-        tests = subprocess.run([sys.executable, "-I", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                "tests/test_managed_service.py"], cwd=ROOT, env=env)
-        print(f"upgrade rehearsal: tests/test_managed_service.py on {named}: "
-              + ("passed." if tests.returncode == 0 else "failed."))
-        failed = failed or bool(diff) or tests.returncode != 0
-    return 1 if failed else 0
+    with database() as url:
+        run(url, [git("show", f"{start}:{path}") for path in FRESH])
+        run(url, [(ROOT / path).read_text() for path in files])
+        upgraded = schema(url)
+    diff = list(difflib.unified_diff(upgraded, fresh, named, "a fresh build of HEAD", lineterm=""))
+    print("\n".join(diff) or f"upgrade rehearsal: {named} has the schema of a fresh build of HEAD.", flush=True)
+    env = dict(os.environ, ESTIM_UPGRADE_FROM=start, ESTIM_UPGRADE_FILES=" ".join(files), ESTIM_REQUIRE_POSTGRES="1")
+    tests = subprocess.run([sys.executable, "-I", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                            "tests/test_managed_service.py"], cwd=ROOT, env=env)
+    print(f"upgrade rehearsal: tests/test_managed_service.py on {named}: "
+          + ("passed." if tests.returncode == 0 else "failed."))
+    return 1 if diff or tests.returncode else 0
 
 
 if __name__ == "__main__":

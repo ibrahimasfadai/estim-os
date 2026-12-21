@@ -12,9 +12,12 @@ export function useNarrow(): boolean {
   }, () => window.matchMedia(NARROW).matches)
 }
 
-interface ShellUi { searchOpen: boolean; exportOpen: boolean; panelPeek: boolean; summary: boolean; setSearch(open: boolean): void; setExport(open: boolean): void; setPanelPeek(on: boolean): void }
+interface ShellUi { searchOpen: boolean; exportOpen: boolean; panelPeek: boolean; summary: boolean; listTab: string; setSearch(open: boolean): void; setExport(open: boolean): void; setPanelPeek(on: boolean): void; setListTab(key: string): void }
 export const useShellUi = create<ShellUi>()((set) => ({
   searchOpen: false, exportOpen: false,
+  /** The list's status filter pill (bid.ts TABS), kept while the estimator opens a project and comes back. */
+  listTab: 'all',
+  setListTab: (listTab) => set({ listTab }),
   /** The panel opened from the header with nothing picked yet (Moment, Mängdunderlag). */
   panelPeek: false,
   /** The summary of a finished private reading is on screen, which has no export dialog (project/ProjectShell.tsx). */

@@ -7,7 +7,7 @@ import { ProjectProvider } from './context'
 import { SearchModal } from './Search'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
-import { doneRun, useReadingOf, useReadings } from '../app/readings'
+import { doneRun, openedKey, useReadingOf, useReadings } from '../app/readings'
 import ManagedReading, { type Entry } from '../screens/ManagedReading'
 import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
@@ -51,7 +51,7 @@ export default function ProjectShell() {
  * the estimate or another tab; every later open and every return lands on the tab. This browser remembers that it was
  * shown. */
 function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefined; children: ReactNode }) {
-  const key = `estim.summary.${entry.id}.${entry.run_id}`
+  const key = openedKey(entry.id, entry.run_id)
   const [on, setOn] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
   useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])
   if (on !== null && on !== (tab ?? '')) setOn(null)

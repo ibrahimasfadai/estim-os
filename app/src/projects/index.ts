@@ -1,6 +1,7 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import type { FileCheck, JobState, RunState, RunStatus } from '../app/reading'
 import type { Preview } from '../app/preview'
+import type { Bid } from '../app/bid'
 
 /**
  * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
@@ -90,8 +91,8 @@ export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
 /** One entry of GET /api/projects: a project with a finished run, a private reading that is done, one whose reading
  * has not finished, or a private upload whose files are not all sent. `removable`: the app uploaded it, so the server
- * removes it. */
-interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
+ * removes it. `bid`: the private API's bid status, null when none was set. */
+interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner'; bid?: Bid | null }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
 /** A private reading that is done opens as a finished run does. The server calculates its figures (api/review.py), and
  * its client, place and tender date are the result's. */

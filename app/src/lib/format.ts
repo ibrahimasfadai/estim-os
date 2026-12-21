@@ -27,4 +27,15 @@ export function fmtDate(iso: string, withYear = true): string {
   if (!iso || isNaN(d.getTime())) return '–' // the documents give no date
   return `${d.getDate()} ${MON[d.getMonth()]}` + (withYear ? ` ${d.getFullYear()}` : '')
 }
+/** The ISO day of a date written as fmtDate writes it, such as "21 dec 2026": null when nothing is written, undefined
+ * when the words are no such day. */
+export function parseDate(text: string): string | null | undefined {
+  const parts = text.trim().split(' ').filter(Boolean)
+  if (!parts.length) return null
+  const [d, m, y] = parts.map((p) => p.toLowerCase())
+  const month = MON.indexOf(m ?? '')
+  const day = new Date(Date.UTC(Number(y), month, Number(d)))
+  const same = day.getUTCFullYear() === Number(y) && day.getUTCMonth() === month && day.getUTCDate() === Number(d)
+  return parts.length === 3 && month >= 0 && Number(y) >= 1000 && same ? day.toISOString().slice(0, 10) : undefined
+}
 export const plural = (n: number, one: string, many: string) => `${fmtNum(n)} ${n === 1 ? one : many}`

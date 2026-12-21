@@ -248,6 +248,33 @@ CREATE POLICY edit ON changes FOR INSERT WITH CHECK (
     ) AND (firm, tender, run_id) IN (SELECT firm, id, run_id FROM tenders)
 );
 
+-- The bid status set on a tender; the newest row stands. A tender with none is new until its reading has a result and
+-- calculating after. New and calculating take nothing more. The others may take an amount in kronor and a day, which
+-- the app carries over when a bid is lost or declined, and only a lost or declined one takes a reason.
+CREATE TABLE bid_status (
+    seq bigint GENERATED ALWAYS AS IDENTITY, firm uuid, tender uuid, status text NOT NULL,
+    amount bigint CHECK (amount BETWEEN 0 AND 999999999999), day date, reason text,
+    note text CHECK (char_length(note) BETWEEN 1 AND 2000),
+    author uuid NOT NULL REFERENCES people, at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK (CASE status
+        WHEN 'new' THEN num_nonnulls(amount, day, reason, note) = 0
+        WHEN 'calculating' THEN num_nonnulls(amount, day, reason, note) = 0
+        WHEN 'submitted' THEN reason IS NULL
+        WHEN 'won' THEN reason IS NULL
+        WHEN 'lost' THEN coalesce(reason IN ('price', 'time', 'solution', 'relation', 'unknown'), true)
+        WHEN 'declined' THEN coalesce(reason IN ('capacity', 'kind', 'deadline', 'terms'), true)
+        ELSE false END),
+    PRIMARY KEY (firm, tender, seq),
+    FOREIGN KEY (firm, tender) REFERENCES tenders (firm, id) ON DELETE RESTRICT
+);
+ALTER TABLE bid_status ENABLE ROW LEVEL SECURITY;
+CREATE POLICY read_bid ON bid_status FOR SELECT USING ((firm, tender) IN (SELECT firm, tender FROM assignments));
+CREATE POLICY set_bid ON bid_status FOR INSERT WITH CHECK (
+    author = (SELECT actor()) AND (firm, tender) IN (
+        SELECT firm, tender FROM assignments WHERE role IN ('editor', 'owner')
+    )
+);
+
 -- A bucket suffix and the right to create a tender are provisioned separately from membership.
 CREATE TABLE firm_buckets (
     firm uuid PRIMARY KEY REFERENCES firms, suffix text UNIQUE NOT NULL CHECK (suffix ~ '^[0-9a-f]{20}$'),
@@ -335,11 +362,12 @@ CREATE TABLE jobs (
     reason text, attempt uuid, worker name, lease_until timestamptz,
     verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
     checked_groups jsonb NOT NULL DEFAULT '{}',
-    -- The named step the reading has reached once its files are read, as the worker last reported it.
-    step text CHECK (step IN ('facts','build','link')),
     recovered boolean NOT NULL DEFAULT false,
     -- Private from submission, including jobs that never dispatch. No runtime SELECT grant.
     trace_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    -- The named step the reading has reached once its files are read, as the worker last reported it. Last, as
+    -- reading_step.sql's ADD COLUMN puts it on an existing database.
+    step text CHECK (step IN ('facts','build','link')),
     CHECK (NOT recovered OR (state IN ('completed','stopped') AND worker IS NULL AND lease_until IS NULL
                              AND NOT dispatching AND reason IS DISTINCT FROM 'reconciliation')),
     UNIQUE (firm, id), UNIQUE (firm, tender),
@@ -597,8 +625,13 @@ CREATE VIEW job_rights AS
     WHERE a.role = 'owner'
     FOR SHARE OF m,r,a,w;
 
+-- Its columns are named, not j.*, so that a column added to jobs on an existing database leaves its shape as a fresh
+-- one has it. locked_attempt fills a row of it by position, with the same names.
 CREATE VIEW authorized_jobs AS
-    SELECT j.*, u.expires, u.state AS upload_state
+    SELECT j.firm, j.tender, j.id, j.submitted, j.sealed, j.requeued, j.progress, j.first_source, j.finished, j.refusal,
+        j.person, j.suffix, j.inputs, j.verified, j.verified_bytes, j.steps, j.dispatching, j.state, j.reason,
+        j.attempt, j.worker, j.lease_until, j.verified_files, j.files, j.preview, j.failure, j.draft,
+        j.checked_groups, j.recovered, j.trace_id, u.expires, u.state AS upload_state
     FROM job_rights JOIN uploads u USING (firm, tender, person) JOIN jobs j USING (firm, tender, person, suffix)
     WHERE login = session_user;
 
@@ -700,7 +733,11 @@ BEGIN
         AND worker = claimant;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     PERFORM FROM uploads WHERE tender = target FOR UPDATE;
-    SELECT j.*, u.expires, u.state INTO item FROM jobs j JOIN uploads u USING (firm, tender)
+    SELECT j.firm, j.tender, j.id, j.submitted, j.sealed, j.requeued, j.progress, j.first_source, j.finished, j.refusal,
+           j.person, j.suffix, j.inputs, j.verified, j.verified_bytes, j.steps, j.dispatching, j.state, j.reason,
+           j.attempt, j.worker, j.lease_until, j.verified_files, j.files, j.preview, j.failure, j.draft,
+           j.checked_groups, j.recovered, j.trace_id, u.expires, u.state
+        INTO item FROM jobs j JOIN uploads u USING (firm, tender)
         WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = claimant
         FOR UPDATE OF j;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
@@ -1104,4 +1141,6 @@ GRANT EXECUTE ON FUNCTION start_login, session_info, confirm_login, end_login, a
 GRANT SELECT ON firms, memberships, assignments, tenders, changes TO estim_app;
 GRANT SELECT ON legacy_runs, legacy_assets TO estim_app;
 GRANT INSERT (firm, tender, id, run_id, kind, key, value, author, who, post) ON changes TO estim_app;
+GRANT SELECT ON bid_status TO estim_app;
+GRANT INSERT (firm, tender, status, amount, day, reason, note, author) ON bid_status TO estim_app;
 COMMIT;

@@ -197,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise reading.Refused(413, "invalid part length")
             self._chunk = self.rfile.read(n)
         if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal,
-                      Handler.decision):
+                      Handler.decision, Handler.bid):
             self._body = self.body()
         assert token is not None
         if handle == Handler.seal:
@@ -400,6 +400,9 @@ class Handler(BaseHTTPRequestHandler):
             role = None
         self.store.assign(slug, self.server.sessions.google.project, uid, role)
         self.send(204, b"")
+
+    def bid(self, slug: str):
+        self.reply(200, self.private().set_bid(slug, self.body()))
 
     def projects(self):
         store = self.store
@@ -641,6 +644,7 @@ ROUTES = [
     ("POST", "/api/projects/<slug>/runs/<run_id>/review/<action>", Handler.decision),
     ("POST", "/api/projects/<slug>/runs/<run_id>/cancel", Handler.cancel),
     ("POST", "/api/projects/<slug>/runs/<run_id>/retry", Handler.retry),
+    ("POST", "/api/projects/<slug>/status", Handler.bid),
     ("POST", "/api/projects/<slug>/members", Handler.assignment),
     ("DELETE", "/api/projects/<slug>/members", Handler.assignment),
     ("GET", "/api/projects/<slug>/labels", Handler.labels),

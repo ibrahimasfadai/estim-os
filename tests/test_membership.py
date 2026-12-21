@@ -21,6 +21,7 @@ from standin_identity import PROJECT  # noqa: E402
 from test_login import RUN, invent  # noqa: E402
 
 from api import serve  # noqa: E402
+from api.identity import NoAccess  # noqa: E402
 from api.postgres import Database  # noqa: E402
 
 
@@ -42,7 +43,8 @@ def cluster(tmp_path_factory):
         try:
             url = f"host='{sock}' dbname=postgres"
             with psycopg.connect(url, user="postgres") as owner:
-                owner.execute("CREATE ROLE estim_app LOGIN")
+                for role in ("estim_app", "estim_consumer", "estim_parts", "estim_gateway"):
+                    owner.execute(cast(LiteralString, f"CREATE ROLE {role} LOGIN"))
             yield url
         finally:
             subprocess.run(["pg_ctl", "-D", root, "-w", "stop"], check=True)
@@ -50,10 +52,25 @@ def cluster(tmp_path_factory):
         sock.rmdir()
 
 
+# Set by deploy/managed/upgrade_check.py: a commit, and the migration files that upgrade its SQL.
+UPGRADE = os.environ.get("ESTIM_UPGRADE_FROM")
+
+
+def installed() -> list[str]:
+    """api/schema.sql, or with UPGRADE the schema and services of that commit and then the migration files: the
+    database Finland has once it took them."""
+    if not UPGRADE:
+        return [(ROOT / "api/schema.sql").read_text()]
+    old = [subprocess.run(["git", "-C", ROOT, "show", f"{UPGRADE}:{path}"], capture_output=True, text=True,
+                          check=True).stdout for path in ("api/schema.sql", "deploy/managed/services.sql")]
+    return old + [(ROOT / path).read_text() for path in os.environ["ESTIM_UPGRADE_FILES"].split()]
+
+
 @pytest.fixture
 def owner(cluster):
     with psycopg.connect(cluster, user="postgres", autocommit=True) as db:
-        db.execute(cast(LiteralString, (ROOT / "api/schema.sql").read_text()))
+        for text in installed():
+            db.execute(cast(LiteralString, text))
         db.execute("SET search_path = estim, pg_catalog")
         yield db
         db.execute("DROP SCHEMA estim CASCADE")
@@ -196,6 +213,51 @@ def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site,
     assert admin("POST", access, {"uid": uid, "role": "editor"})[0] == 403
     assert user("DELETE", access, {"uid": uid})[0] == 204
     assert admin("GET", path)[0] == 401
+
+
+def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_neither(site, owner, google, tmp_path):
+    port, data = site
+    a, b = firm(owner), firm(owner)
+    one = tender(owner, tmp_path, a)
+    pid, editor = member(owner, google, port, a, "editor")
+    view, viewer = member(owner, google, port, a, "viewer")
+    _, outsider = member(owner, google, port, b, "other")
+    assign(owner, a, one, pid)
+    assign(owner, a, one, view, "viewer")
+    status = f"/api/projects/{one}/status"
+
+    def bids(client):
+        return {p["id"]: p["bid"] for p in json.loads(client("GET", "/api/projects")[2])}
+
+    assert bids(editor) == {one: None}
+    sent = {"status": "submitted", "amount": 7826738, "day": "2026-12-21", "note": "Förbehåll om tidplanen"}
+    code, _, body = editor("POST", status, sent)
+    assert code == 200 and json.loads(body) == {**sent, "reason": None}
+    assert bids(viewer) == bids(editor) == {one: {**sent, "reason": None}}
+    assert viewer("POST", status, {"status": "won"})[0] == 403
+    assert outsider("POST", status, {"status": "won"})[0] == 403
+    assert bids(outsider) == {}
+    for wrong in ({"status": "new", "note": "Ny"}, {"status": "calculating", "amount": 1},
+                  {"status": "declined", "reason": "price"}, {"status": "sold"},
+                  {"status": "won", "day": "21 dec 2026"}, {"status": "won", "amount": 1.5},
+                  {"status": "won", "note": ""}, {"status": "won", "who": "me"}, ["won"],
+                  {"status": "won", "amount": 10**20}, {"status": "lost", "note": "a\x00b"},
+                  {"status": "lost", "reason": "capacity"}):
+        assert editor("POST", status, wrong)[0] == 400, wrong
+    # A lost or declined bid keeps the sum and day it was submitted with (map §3, §7.3).
+    lost = {"status": "lost", "amount": 7826738, "day": "2026-12-21", "reason": "price", "note": None}
+    assert editor("POST", status, lost)[0] == 200
+    assert bids(viewer)[one] == lost
+    declined = {**lost, "status": "declined", "reason": "capacity"}
+    assert editor("POST", status, declined)[0] == 200
+    assert bids(viewer)[one] == declined
+    with data.request(outsider.cookie) as scoped:
+        assert scoped.db.execute("SELECT * FROM bid_status").fetchall() == []
+        with pytest.raises(NoAccess):
+            scoped.set_bid(one, {"status": "won"})
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), data.request(viewer.cookie) as scoped:
+        scoped.db.execute("INSERT INTO bid_status (firm, tender, status, author) VALUES (%s,%s,'won',actor())",
+                          (a, one))
 
 
 @contextmanager

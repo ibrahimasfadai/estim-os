@@ -19,7 +19,7 @@ estimator's changes. The app shows the result and every source.
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
-| `.github/workflows/check.yml` | the check on every pull request; beside it, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
+| `.github/workflows/check.yml` | the check on every pull request and every push to main; beside it, on pull requests, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/rehearse.yml` | on every pull request, makes the server on the runner and proves it |
 | `.github/workflows/deploy.yml` | started by hand on `main`, puts the commit `main` was at then on the live server, and no merge starts it; a red one opens an issue that mentions the owner |
 | `.github/workflows/development.yml` | each merge to `main` puts its images on the Finland development deployment and moves it back on a failed check; a commit whose SQL, `deploy/managed/infra/` or consumer unit differs from the commit the last reviewed apply recorded in `APPLIED` stops before building; a red one opens an issue, see `deploy/managed/reader.md`, Deploys |
@@ -112,8 +112,8 @@ quality pass adds. `eval/typecheck.py` checks bundles against the whole file wit
 
 ## Check
 
-Every pull request runs `.github/workflows/check.yml` with no private data and no Google login. The same commands,
-locally:
+Every pull request and every push to main runs `.github/workflows/check.yml` with no private data and no Google
+login. The same commands, locally:
 
 ```
 .venv/bin/ruff check . && .venv/bin/pyright && .venv/bin/vulture

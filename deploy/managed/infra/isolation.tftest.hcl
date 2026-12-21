@@ -276,14 +276,14 @@ run "development" {
       alltrue([for setting in [
         "PROJECT_NUMBER=123456789012", "ENVIRONMENT=development", "GOOGLE_CLOUD_PROJECT=example-develop",
         "ESTIM_SERVICES=cloud-run", "ESTIM_ON_DEMAND=1", "MANAGED_LIMIT_USD=0"
-      ] : contains(split("\n", google_compute_instance.reader[0].metadata_startup_script), setting)]) &&
+      ] : contains(split("\n", google_compute_instance.reader[0].metadata["startup-script"]), setting)]) &&
       alltrue([for part in [
         "--private-ip --unix-socket=/cloudsql example-develop:europe-north1:estim-dev",
         "europe-north1-docker.pkg.dev/example-develop/estim/consumer@${var.release.digests.consumer}",
         "europe-north1-docker.pkg.dev/example-develop/estim/proxy@${var.release.digests.proxy}",
         "versions access 9 --secret=consumer-database-url", "versions access 6 --secret=parts-token",
         "versions access 3 --secret=gateway-token", "/run/estim/secrets:/estim/secrets:ro"
-      ] : strcontains(google_compute_instance.reader[0].metadata_startup_script, part)]) &&
+      ] : strcontains(google_compute_instance.reader[0].metadata["startup-script"], part)]) &&
       toset([for g in google_cloud_run_v2_service_iam_member.invoke : g.name]) == toset(["estim-parts-dev", "ai-gateway-dev"]) &&
       alltrue([for k, g in google_cloud_run_v2_service_iam_member.invoke :
         one(google_cloud_run_v2_service.service[k].custom_audiences) == "https://${g.name}-123456789012.europe-north1.run.app" &&

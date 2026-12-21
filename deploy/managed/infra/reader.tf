@@ -40,19 +40,22 @@ resource "google_compute_instance" "reader" {
     block-project-ssh-keys = "true"
     enable-oslogin         = "TRUE"
     serial-port-enable     = "FALSE"
+    startup-script = templatefile("${path.module}/reader.sh.tftpl", {
+      project     = local.project
+      number      = data.google_project.current.number
+      environment = var.environment
+      registry    = local.registry
+      consumer    = local.images.consumer
+      proxy       = local.images.proxy
+      connection  = google_sql_database_instance.postgres.connection_name
+      secrets     = local.settings.reader
+      versions    = var.release.versions
+      unit        = file("${path.module}/../estim-consumer.service")
+    })
   }
-  metadata_startup_script = templatefile("${path.module}/reader.sh.tftpl", {
-    project     = local.project
-    number      = data.google_project.current.number
-    environment = var.environment
-    registry    = local.registry
-    consumer    = local.images.consumer
-    proxy       = local.images.proxy
-    connection  = google_sql_database_instance.postgres.connection_name
-    secrets     = local.settings.reader
-    versions    = var.release.versions
-    unit        = file("${path.module}/../estim-consumer.service")
-  })
+  lifecycle {
+    prevent_destroy = true
+  }
   depends_on = [
     google_artifact_registry_repository_iam_member.pull, google_cloud_run_v2_service_iam_member.invoke,
     google_dns_record_set.run, google_secret_manager_secret_iam_member.runtime,

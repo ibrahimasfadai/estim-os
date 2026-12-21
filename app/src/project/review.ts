@@ -14,8 +14,8 @@ export interface Reviewed {
   reload: () => Promise<void>
   /** Saves a post's quantity. Zero, a decimal on a whole unit or the same figure changes nothing. */
   correct: (nr: string, quantity: number | null) => void
-  /** Settles once no quantity is being saved. */
-  saved: () => Promise<void>
+  /** Settles once no quantity is being saved, with the figures the server answered last. */
+  saved: () => Promise<Review | null>
 }
 
 export function useReview(id: ProjectId, run: string | undefined): Reviewed {
@@ -85,6 +85,6 @@ export function useReview(id: ProjectId, run: string | undefined): Reviewed {
     }
   }, [url, reload])
 
-  const saved = useCallback(() => queue.current, [])
+  const saved = useCallback(() => queue.current.then(() => latest.current.review), [])
   return { review, failed, reload, correct, saved }
 }

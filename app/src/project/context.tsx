@@ -48,8 +48,8 @@ export interface ProjectCtx {
   /** Saves a post's quantity: an override on a run this browser keeps, a correction on a private reading. */
   correct: (nr: string, quantity: number | null) => void
   reload: () => Promise<void>
-  /** Settles once no quantity is being saved. */
-  saved: () => Promise<void>
+  /** Settles once no quantity is being saved, with the figures the server answered last. */
+  saved: () => Promise<Review | null>
 }
 const Ctx = createContext<ProjectCtx | null>(null)
 export const useProject = () => { const c = useContext(Ctx); if (!c) throw new Error('useProject outside ProjectProvider'); return c }

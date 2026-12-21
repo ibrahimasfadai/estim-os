@@ -52,9 +52,10 @@ function ReviewDownload({ onClose }: { onClose: () => void }) {
   const take = async () => {
     setBusy(true)
     try {
-      await saved()
+      // A quantity being saved makes a new version: the download approves the one that save answered.
+      const { revision } = (await saved()) ?? review
       const r = await api(runPath(id, run) + '/review/export', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: review.revision }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision }),
         signal: AbortSignal.timeout(30000),
       })
       if (r.status === 409) {
@@ -64,7 +65,7 @@ function ReviewDownload({ onClose }: { onClose: () => void }) {
       }
       if (!r.ok) throw new Error(`export ${r.status}`)
       download(await r.blob(), file)
-      setGot(review.revision)
+      setGot(revision)
       void reload()
     } catch {
       toast(`${file} är inte nedladdad.`)

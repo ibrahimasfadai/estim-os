@@ -41,6 +41,7 @@ export default function Header() {
   const setUi = useStore((s) => s.setUi)
   const setSearch = useShellUi((s) => s.setSearch)
   const setExport = useShellUi((s) => s.setExport)
+  const summary = useShellUi((s) => s.summary)
   const peek = useShellUi((s) => s.panelPeek)
   const setPeek = useShellUi((s) => s.setPanelPeek)
 
@@ -70,7 +71,7 @@ export default function Header() {
               <Search size={15} strokeWidth={SW} />Sök
             </button>
           )}
-          {pid && canEdit && w.kind === 'project' && (
+          {pid && canEdit && !summary && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
               {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
             </button>

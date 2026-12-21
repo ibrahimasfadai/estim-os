@@ -1,5 +1,5 @@
 // Owner: U1. Layout: tab content (main) + Källpanel with splitter. Tabs are fixed file paths.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useParams, Navigate } from 'react-router'
 import { isProjectId } from '../projects'
 import type { ProjectId } from '../types/bundle'
@@ -54,7 +54,14 @@ function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefin
   const [first] = useState(() => { try { return localStorage.getItem(key) ? null : tab ?? '' } catch { return null } })
   const [closed, close] = useState(false)
   useEffect(() => { try { localStorage.setItem(key, '1') } catch { /* the summary shows again */ } }, [key])
-  if (first !== null && !closed && (tab ?? '') === first) return <ManagedReading entry={entry} onOpen={() => close(true)} />
+  const shown = first !== null && !closed && (tab ?? '') === first
+  // The download belongs to the calculation (D50 b), so the header offers none over the summary.
+  useLayoutEffect(() => {
+    if (!shown) return
+    useShellUi.setState({ summary: true })
+    return () => useShellUi.setState({ summary: false })
+  }, [shown])
+  if (shown) return <ManagedReading entry={entry} onOpen={() => close(true)} />
   return children
 }
 

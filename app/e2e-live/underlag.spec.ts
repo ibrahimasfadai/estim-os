@@ -31,6 +31,12 @@ test('Öppna i Underlag opens the page with the post dark, and the pill leads ba
   await panel.getByRole('button', { name: 'Öppna hela sidan i Underlag' }).click()
   await expect(page).toHaveURL(/\/underlag\?doc=D1&page=1&sel=p%3A1\.3$/)
   await expect(pill).toBeVisible()
+
+  // a visit by the tab starts with no search, so a post linked from elsewhere is in the list
+  const tabs = page.getByRole('navigation', { name: 'Projektets delar' })
+  await tabs.getByTestId('ptab-krav').click()
+  await tabs.getByTestId('ptab-moment').click()
+  await expect(page.getByTestId('mo-search')).toHaveValue('')
 })
 
 test('a page link on Leveranskrav opens its page with the requirement as a hit, and the pill returns to the filter and the scroll', async ({ page }) => {

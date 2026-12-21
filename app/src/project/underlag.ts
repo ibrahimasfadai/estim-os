@@ -56,8 +56,14 @@ export function useFileAt() {
   return { at, back: opened.back, hit: opened.hit, go }
 }
 
-/** Back to where the link was followed from, scrolled as it was (the shell scrolls). The Källpanel there kept its source. */
+/** What the way back leaves on the tab's history entry: the scroll it opens at, which the shell sets. */
+interface Returned { y: number }
+
+/** Back to where the link was followed from, scrolled as it was. The Källpanel there kept its source. */
 export function useGoBack() {
   const navigate = useNavigate()
-  return (back: Back) => navigate(back.to, { state: { y: back.y } })
+  return (back: Back) => navigate(back.to, { state: { y: back.y } satisfies Returned })
 }
+
+/** True on a tab the way back opened: only then does it show its filters and search as they were (§7.5). */
+export const useReturned = () => typeof (useLocation().state as Partial<Returned> | null)?.y === 'number'

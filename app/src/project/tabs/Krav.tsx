@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useProject } from '../context'
-import { useOpenInUnderlag } from '../underlag'
+import { useOpenInUnderlag, useReturned } from '../underlag'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph } from './parts/kr-status'
 import { kravMotKalkyl } from './parts/kr-mot'
@@ -25,18 +25,19 @@ const GROUPS = [
   { line: true, id: 'line', title: 'Arbete och material', sub: 'En post i kalkylen ska ta varje rad.' },
   { line: false, id: 'own', title: 'Villkor och annat', sub: 'Bedöms var för sig. Ingen post behöver ta raden.' },
 ]
-/** The filter chosen, for the session: a way back from Underlag finds it as it was (§7.5). */
+/** The filter last chosen, which the way back from Underlag shows again (§7.5). */
 const filterMem = sessionMap<ProjectId, Filter>()
 const matches = (f: Filter, k: KravRow, v: Signoff | undefined) => (f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : kravKey(k) === f)
 
 export default function Krav() {
   const { id, b, calc, st, sel, select, doc, edits } = useProject()
   const toUnderlag = useOpenInUnderlag()
+  const returned = useReturned()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
   const signoff = st.signoff ?? {}
-  const [flt, setFilter] = useState<Filter>(() => filterMem.get(id) ?? (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
+  const [flt, setFilter] = useState<Filter>(() => (returned ? filterMem.get(id) : undefined) ?? (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
   const [params, setParams] = useSearchParams()
   const review = b.qualityReview
   const reviewing = !!review && params.get(ONLY_REVIEW[0]) === ONLY_REVIEW[1]

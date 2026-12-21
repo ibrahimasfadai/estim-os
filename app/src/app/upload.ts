@@ -15,6 +15,7 @@ interface FsFile extends FsEntry { file(ok: (f: File) => void, err?: (e: unknown
 interface FsDir extends FsEntry { createReader(): { readEntries(ok: (e: FsEntry[]) => void, err?: (e: unknown) => void): void } }
 
 async function walk(entry: FsEntry, out: Picked[]): Promise<void> {
+  if (hidden(entry.fullPath)) return
   if (entry.isFile) {
     const f = await new Promise<File>((res, reject) => (entry as FsFile).file(res, () => reject(new Error('unreadable file'))))
     out.push({ path: entry.fullPath.replace(/^\//, ''), file: f })

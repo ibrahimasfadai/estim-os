@@ -5,7 +5,7 @@ import { filesFromDrop, filesFromInput, type Drop } from '../app/upload'
 
 const HIDDEN = { position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' } as const
 
-export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void }) {
+export default function DropZone({ onAccepted, onStart }: { onAccepted: (d: Drop) => void; onStart?: () => void }) {
   const folder = useRef<HTMLInputElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const scan = useRef(0)
@@ -14,6 +14,7 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
   const take = async (get: () => Promise<Drop>) => {
     const id = ++scan.current
     const href = location.href
+    onStart?.()
     const d = await get().catch(() => null)
     // Browser history changes before React unmounts the old screen.
     if (d?.files.length && scan.current === id && location.href === href) onAccepted(d)

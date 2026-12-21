@@ -101,6 +101,11 @@ export default function PrivateUpload({ tender }: { tender?: string }) {
     const id = work.current?.tender ?? tender
     if (id) run((signal) => load(id, signal))
   }
+  // a new drop clears the last one first, so one that finds nothing leaves no earlier tender ready to send
+  const clear = () => {
+    setMore(false)
+    setView((v) => v.at === 'resume' ? { at: 'resume', upload: v.upload } : { at: 'pick' })
+  }
   const pick = (d: Drop) => {
     setMore(false)
     setView((v) => v.at === 'resume' ? { ...v, drop: byPath(d), note: lacks(v.upload, d) ?? undefined } : { at: 'pick', drop: byPath(d) })
@@ -128,7 +133,7 @@ export default function PrivateUpload({ tender }: { tender?: string }) {
   return (
     <div style={COLUMN}>
       <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {rest && <DropZone onAccepted={pick} />}
+        {rest && <DropZone onStart={clear} onAccepted={pick} />}
         {view.note && <Note>{view.note}</Note>}
         {view.at === 'pick' && view.drop && (
           <section className="glass" style={{ padding: '22px 26px 24px' }}>

@@ -61,7 +61,7 @@ export function HoursCard() {
           : <span style={{ fontSize: 13.5, color: 'var(--B-fg)', whiteSpace: 'nowrap' }}>Alla moment granskade</span>}
       </div>}
 
-      {tabOpen('installningar', !!review) ? (
+      {!review && tabOpen('installningar', false) ? (
         <button className="b" data-testid="ov-tline" onClick={() => go('installningar')} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', textAlign: 'left', minHeight: 28 }}>
           <span className="num">{tLine}</span><span style={{ color: 'var(--ink)', marginLeft: 'auto', whiteSpace: 'nowrap' }}>Justera <Arrow /></span>
         </button>

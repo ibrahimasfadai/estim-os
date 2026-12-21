@@ -22,7 +22,6 @@ export interface ProjState {
   missing?: Record<string, Missing>                        // report id -> what the estimator says is missing
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
-  pl?: boolean                                             // Inställningar: price list uploaded
   ex?: { xl?: boolean; csv?: boolean } // Integration: what this browser downloaded
   by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
 }
@@ -39,7 +38,7 @@ interface Store {
   addProject(id: ProjectId): void
   removeProject(id: ProjectId): void
   patch(id: ProjectId, fn: (s: ProjState) => void): void
-  /** The synced fields, and who set them, as the backend has them; pl and ex stay as they are here. Sends nothing. */
+  /** The synced fields, and who set them, as the backend has them; ex stays as it is here. Sends nothing. */
   setServer(id: ProjectId, st: Pick<ProjState, Synced | 'by'>): void
   setUi(p: Partial<Store['ui']>): void
 }

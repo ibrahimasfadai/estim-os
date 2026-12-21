@@ -207,7 +207,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
             <span className="num">{fmtT(t)} h per {unitW} · {tSource()}</span>
-            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{tabOpen('installningar', !!review) && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{!review && tabOpen('installningar', false) && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
           </span>
         </>}
         {p.ingar && <><span style={{ color: 'var(--ink-2)' }}>Ingår</span><span style={{ lineHeight: 1.5 }}>{p.ingar}</span></>}

@@ -21,13 +21,11 @@ test('each field of the form is filled with its source or marked as the estimato
     await expect(row).toContainText(f.label)
     const chips = row.getByRole('button', { name: /s\. \d/ })
     if (f.kind === 'readonly') {
-      await expect(row.getByTestId(`anbud-who-${f.id}`)).toHaveText('Ifyllt ur underlaget')
       await expect(row.getByTestId(`anbud-field-${f.id}`)).toContainText(f.value!)
       await expect(chips, f.label).toHaveCount(2)
       await chips.nth(1).click()
       await expect(quote, `${f.label}: the value's source`).toHaveText(`”${f.valueSrc!.q}”`)
     } else {
-      await expect(row.getByTestId(`anbud-who-${f.id}`)).toHaveText('Du fyller i')
       await expect(row.getByRole('textbox', { name: f.label })).toHaveValue('')
       await expect(chips, f.label).toHaveCount(1)
     }

@@ -56,6 +56,6 @@ test('a line where code counts another number is a conflict that names both coun
   await flag.click()
   await expect(page.getByTestId('kallpanel')).toContainText(title)
   await page.goto(`${P}/anbud`)
-  await expect(page.getByText('Läsningen gav inga frågor till beställaren.')).toBeVisible()
+  await expect(page.getByTestId('anbud-fragor')).toBeVisible()
   await expect(page.getByText(title)).toHaveCount(0)
 })

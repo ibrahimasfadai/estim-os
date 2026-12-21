@@ -19,11 +19,12 @@ import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
 import Anbud from './tabs/Anbud'
 import Komplettera from './tabs/Komplettera'
+import Fragor from './tabs/Fragor'
 import Kallpanel from './Kallpanel/Kallpanel'
 import { SHOW } from '../lib/truth'
-import { tabOpen } from '../app/nav'
+import { PANEL_TABS, tabOpen } from '../app/nav'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, installningar: Installningar, komplettera: Komplettera } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, fragor: Fragor, installningar: Installningar, komplettera: Komplettera } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
@@ -33,8 +34,8 @@ export default function ProjectShell() {
   const job = useReadings(s => s.list.find(r => r.id === id && r.reading.job))
   const done = useReadings(s => id ? doneRun(s, id) : undefined)
   const setPeek = useShellUi((s) => s.setPanelPeek)
-  // an empty panel opened from the header belongs to Moment and Mängdunderlag only
-  useEffect(() => { if (tab !== 'moment' && tab !== 'mangder') setPeek(false) }, [tab, setPeek])
+  // an empty panel opened from the header belongs to the tabs that offer it
+  useEffect(() => { if (!PANEL_TABS.includes(tab ?? '')) setPeek(false) }, [tab, setPeek])
   if (!isProjectId(id)) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
   if (job && !done) return <ManagedReading key={job.run_id} entry={job} />

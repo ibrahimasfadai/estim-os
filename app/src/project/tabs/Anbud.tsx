@@ -5,7 +5,7 @@ import type { AnbudField, AnbudSection, Ref } from '../../types/bundle'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH } from '../../lib/format'
 import { refLabel } from '../../lib/refs'
-import { FIELD_FILL, SHOW, anbudLists, fieldFill, formQuestions } from '../../lib/truth'
+import { SHOW, anbudLists, formQuestions } from '../../lib/truth'
 import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
@@ -28,24 +28,22 @@ function SrcChip({ r, label, onClick }: { r: Ref; label?: string; onClick: () =>
 /** Short data lines only ("varav projektering 120 h", "Exkl. arvode"); explanatory sentences are not shown. */
 const isLabel = (t: string) => t.length <= 48 && !/[a-zåäö]\.$/.test(t)
 
-/** A field: its label with where the form prints it and, with the backend, who fills it; then the value the tender
- * gives with its source, or the estimator's input. */
+/** A field: its label with where the form prints it, then the value the tender gives with its source, or the
+ * estimator's input. */
 function FieldRow({ f, showHours }: { f: AnbudField; showHours: boolean }) {
   const { id, b, calc, st, select } = useProject()
   const patch = useStore((s) => s.patch)
   const h = liveHours(b, calc, f)
-  const who = fieldFill(f)
   const set = (v: string) => patch(id, (s) => { if (v) s.anbud[f.id] = v; else delete s.anbud[f.id] })
   return (
     <div data-testid={`anbud-row-${f.id}`} style={{ display: 'grid', gridTemplateColumns: GRID(showHours), gap: 14, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
       <div style={{ minWidth: 0 }}>
         <label htmlFor={f.kind === 'readonly' ? undefined : `anb-${f.id}`} style={{ display: 'block', fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.4 }}>{f.label}</label>
         {f.help && isLabel(f.help) && <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.help}</span>}
-        {(f.src || f.columnSrc || who) && (
+        {(f.src || f.columnSrc) && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
             {f.src && <SrcChip r={f.src} label={f.columnSrc ? 'Rad' : undefined} onClick={() => select('anbf:' + f.id, f.src)} />}
             {f.columnSrc && <SrcChip r={f.columnSrc} label="Kolumn" onClick={() => select('anbf:' + f.id, f.columnSrc)} />}
-            {who && <span data-testid={`anbud-who-${f.id}`} style={{ fontSize: 13, color: 'var(--ink-2)' }}>{FIELD_FILL[who]}</span>}
           </span>
         )}
       </div>
@@ -97,19 +95,29 @@ function Section({ s, nr }: { s: AnbudSection; nr: number }) {
 }
 
 export default function Anbud() {
-  const { b } = useProject()
+  const { b, review } = useProject()
+  if (review) return <Unpriced />
   const lists = anbudLists(b)
   return (
     <div style={MAIN}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <AnList id="fragor" title="Frågor till beställaren" items={lists.fragor}
-          sub="Det som saknas eller går isär i underlaget, och leveranskrav som är frågor." empty="Läsningen gav inga frågor till beställaren." />
-        <AnList id="forbehall" title="Förbehåll i anbudet" items={lists.forbehall}
-          sub="Noteringar ur läsningen, att skriva in i anbudet." empty="Läsningen gav inga noteringar att skriva in som förbehåll." />
-        <AnList id="internal" title="Kryssrutor att granska" items={formQuestions(b.flags)}
-          sub="För dig som kalkylerar. Kontrollera kryssrutorna i originalfilen innan du lämnar anbudet." />
+        <AnList id="fragor" title="Frågor till beställaren" items={lists.fragor} sub="Det som saknas eller går isär i underlaget." />
+        <AnList id="forbehall" title="Förbehåll i anbudet" items={lists.forbehall} sub="Noteringar ur läsningen, att skriva in i anbudet." />
+        <AnList id="internal" title="Kryssrutor att granska" items={formQuestions(b.flags)} />
       </div>
       {b.anbud.sections.length > 0 && <Form />}
+    </div>
+  )
+}
+
+/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off): the card alone,
+ * without its button, since no price can be set on one. Its questions and notes are on Frågor och risker. */
+function Unpriced() {
+  return (
+    <div style={MAIN}>
+      <div className="card" data-testid="anbud-unpriced" style={{ padding: '22px 30px' }}>
+        <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
+      </div>
     </div>
   )
 }
@@ -143,7 +151,7 @@ function Form() {
       <div style={{ backgroundColor: 'rgba(0,0,0,.05)', backgroundImage: 'radial-gradient(#DCDCE2 1px,transparent 1px)', backgroundSize: '14px 14px', borderRadius: 16, padding: '28px 20px' }}>
         <article aria-label={a.title} data-testid="anbud-doc" style={{ maxWidth: 780, margin: '0 auto', background: '#fff', borderRadius: 6, boxShadow: '0 1px 2px rgba(16,24,40,.08),0 14px 36px rgba(16,24,40,.10)', padding: '44px 48px 48px', fontSize: 14.5, lineHeight: 1.6, color: '#27272A' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, paddingBottom: 20, borderBottom: '1px solid var(--head)' }}>
-            <div style={{ fontSize: 12.5, letterSpacing: '.04em', color: 'var(--ink-2)' }}>{a.title.toUpperCase()} · {m.name.toUpperCase()}</div>
+            <div style={{ fontSize: 12.5, letterSpacing: '.04em', color: 'var(--ink-2)' }}>ANBUD {m.name.toUpperCase()}</div>
             {SHOW.formHead && <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtDate(new Date().toISOString().slice(0, 10))}</div>}
           </div>
           <h1 style={{ margin: '24px 0 4px', fontSize: 27, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink)', lineHeight: 1.2 }}>{a.docTitle}</h1>

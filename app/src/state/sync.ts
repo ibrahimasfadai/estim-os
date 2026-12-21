@@ -9,7 +9,7 @@ import { accountId } from '../app/me'
 import type { ProjectId } from '../types/bundle'
 import type { Missing, ProjState, Signoff } from './store'
 
-/** ProjState field -> change kind in the backend's log. Other fields (pl, ex) stay in this browser. */
+/** ProjState field -> change kind in the backend's log. Other fields (ex) stay in this browser. */
 export const KINDS = {
   overrides: 'override', settings: 'settings', reviewed: 'reviewed', pageReviewed: 'pageReviewed',
   accepted: 'accepted', anbud: 'anbud', checklist: 'checklist', missing: 'missing', signoff: 'signoff', notes: 'note',

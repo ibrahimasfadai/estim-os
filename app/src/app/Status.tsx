@@ -119,7 +119,7 @@ function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bi
             </div>
           )}
           {d.why && (
-            <div style={field}><span className="lbl">{d.why}</span>
+            <div style={{ ...field, gap: 8 }}><span className="lbl">{d.why}</span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {Object.entries(reasons).map(([key, label]) => (
                   <button key={key} type="button" className="b" aria-pressed={reason === key} onClick={() => setReason(reason === key ? null : key)}

@@ -151,11 +151,17 @@ def states(stored: Stored) -> list[State]:
     """Each state the reading screens tell apart (app/src/screens/ManagedReading.tsx, JobTimeline.tsx and
     app/src/app/reading.ts), from the job states and stop reasons of api/schema.sql."""
     total = sum(f["pages"] for f in stored.files)
-    some = (120, 40)
+
+    def upto(pages: int, rows: int) -> tuple[int, int]:
+        """(pages read, rows shown) of a reading that stopped part way, within a shorter tender's pages."""
+        return min(pages, total), rows
+
+    some = upto(120, 40)
     # The file the storage and size stops name: the largest one-page PDF, else the largest PDF, else the largest file.
     pdf = max(stored.files, key=lambda f: (f["kind"] == "pdf", f["pages"] == 1, f["bytes"]))
     first = stored.files[0]
-    section = stored.bundle["sections"][min(4, len(stored.bundle["sections"]) - 1)]["name"]
+    sections = stored.bundle["sections"]
+    section = sections[min(4, len(sections) - 1)]["name"] if sections else None
     copy = {"name": f"Kopior/{first['name'].rsplit('/', 1)[-1]}", "bytes": first["bytes"]}
 
     def stop(name, reason="reader_failed", **kw):
@@ -170,10 +176,10 @@ def states(stored: Stored) -> list[State]:
         State("Filkontroll i kö", "check-queued", files=None),
         State("Filkontroll pågår", "checking", files=None),
         State("Läsning i kö", "queued", files=None),
-        State("Läsning pågår", "reading", read=(180, 150)),
-        State("Dubblett i underlaget", "reading", read=(60, 40), files="duplicate",
+        State("Läsning pågår", "reading", read=upto(180, 150)),
+        State("Dubblett i underlaget", "reading", read=upto(60, 40), files="duplicate",
               extra=[(copy["name"], copy["bytes"])]),
-        stop("Avbruten", "cancelled", read=(140, 60)),
+        stop("Avbruten", "cancelled", read=upto(140, 60)),
         stop("Stopp · dagens budget", refusal="day", failure=at("list-30", "gateway"), read=some),
         stop("Stopp · månadens budget", refusal="month", failure=at("list-30", "gateway"), read=some),
         stop("Stopp · total budget", refusal="experiment", failure=at("list-30", "gateway"), read=some),

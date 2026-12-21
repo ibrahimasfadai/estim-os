@@ -4,8 +4,6 @@ import { useLocation, useNavigate } from 'react-router'
 import { useProject } from '../../context'
 import type { Seg } from '../../../types/calc'
 import { fmtNum } from '../../../lib/format'
-import { weeksFor } from '../../../lib/calc'
-import type { CalcResult } from '../../../types/calc'
 import { showPanel } from '../../../state/store'
 
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
@@ -53,15 +51,9 @@ export function parseNum(s: string): number | null {
 
 export const SEG_ORDER: Seg[] = ['B', 'R', 'I', 'A', 'S']
 export const SEG_COLOR: Record<Seg, string> = { B: 'var(--seg-B)', R: 'var(--seg-R)', I: 'var(--seg-I)', A: 'var(--seg-A)', S: 'var(--seg-S)' }
-export const SEG_LABEL: Record<Seg, [string, string]> = {
-  B: ['Står i underlaget', 'Bekräftad'],
-  R: ['Räknat ur ritning', 'Räknad'],
-  I: ['Satt av dig', 'Satt av dig'],
-  A: ['Inte i underlaget', 'Antagen'],
-  S: ['Saknas', 'Mängd saknas'],
-}
-/** Legend label of an hours segment: the five steps of the prototype's legend (map, Shared vocabulary). */
-export const segLabel = (k: Seg) => SEG_LABEL[k][0]
+/** Legend label of an hours segment: the five steps of the design's legend (map, Shared vocabulary). */
+const SEG_LABEL: Record<Seg, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning', I: 'Satt av dig', A: 'Inte i underlaget', S: 'Saknas' }
+export const segLabel = (k: Seg) => SEG_LABEL[k]
 
 /** Flex segment bar (hours hero 10px, moment rows 18px). */
 export function SegBar({ seg, height = 10, gap = 4, radius = 6, width }: { seg: Record<Seg, number>; height?: number; gap?: number; radius?: number; width?: string }) {
@@ -109,14 +101,6 @@ export function kpiUnit(label: string): string | null {
   if (/^lägenhet/.test(l) || l === 'lgh') return 'lgh'
   const M: Record<string, string> = { laddpunkter: 'laddpunkt', laddplatser: 'laddplats', laddboxar: 'laddbox', lokaler: 'lokal', bostäder: 'bostad' }
   return M[l] ?? null
-}
-
-/** Crew time for m montörer: short jobs in working days, longer ones in weeks (same rule as calc.weeks). */
-export function crewSpan(calc: CalcResult, m: number): { n: number; unit: string; short: string } {
-  const w = calc.siteHours / (Math.max(1, m) * calc.hoursPerWeek)
-  if (w < 1.5) { const d = Math.max(1, Math.ceil(w * 5)); return { n: d, unit: d === 1 ? 'arbetsdag' : 'arbetsdagar', short: 'd' } }
-  const n = m === calc.mont ? calc.weeks : weeksFor(calc, m)
-  return { n, unit: n === 1 ? 'vecka' : 'veckor', short: 'v' }
 }
 
 /** The series factor: a negative % post over the typrum (Ekorren 2.9). pct is the reduction in %, posts the posts it covers. */

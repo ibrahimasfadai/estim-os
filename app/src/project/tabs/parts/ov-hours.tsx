@@ -1,46 +1,34 @@
-// Owner: U2. Översikt: hours hero and crew card (Main.dc.html tabOv 389–436).
-import { assumedNote, kravKey, leftOutNote, tSource, unknownPosts, unknownText, unreadNote } from '../../../lib/truth'
+// Owner: U2. Översikt: the Timmar card and, beside it, Bemanning och tidplan (map §8.2, §8.3).
+import { useState } from 'react'
+import { tSource, unknownPosts, unknownText } from '../../../lib/truth'
 import { useProject } from '../../context'
 import { tabOpen } from '../../../app/nav'
 import { setSetting } from '../../../state/store'
-import { fmtH, plural } from '../../../lib/format'
-import { Arrow, Big, crewSpan, Dot, ONLY_ASSUMED, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
+import { weeksFor } from '../../../lib/calc'
+import { fmtH, fmtNum, plural } from '../../../lib/format'
+import { Arrow, Big, Dot, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
-  const { b, calc, files, st, review, edits } = useProject()
+  const { b, calc, st, review, edits } = useProject()
   const go = useGoTab()
   const legend = SEG_ORDER.filter((k) => calc.seg[k] > 0.05)
   const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
   const revN = secKeys.filter((k) => st.reviewed[k]).length
   const nextRev = secKeys.find((k) => !st.reviewed[k])
   const opts = calc.options.map((nr) => b.posts.find((p) => p.nr === nr)!).filter(Boolean)
-  const optLetters = opts.map((p) => p.option).filter(Boolean) as string[]
   const nT = b.posts.filter((p) => p.unit !== '%' && !p.outside && p.t > 0 && (calc.posts[p.nr]?.q ?? 0) > 0).length
   const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
   const kpi = b.meta.kpi
-  const tLine = `Tider per enhet: ${tSource()} för ${nT} poster` + (ser ? (ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : ` · ingen serieeffekt${kpi && kpiUnit(kpi.label) === 'lgh' ? ` för ${kpi.count} lika lägenheter` : ''}`) : '')
+  const lgh = kpi && kpiUnit(kpi.label) === 'lgh'
+  const tLine = `Tider per enhet: ${tSource()} för ${nT} poster` + (!ser ? '' : ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : lgh ? ` · ingen serieeffekt för ${kpi.count} lika lägenheter` : '')
   const unknown = unknownPosts(b, calc)
-  const assumed = assumedNote(b, calc), leftOut = leftOutNote(b, calc), unread = unreadNote(files)
-  const total = <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
-  const optTxt = optLetters.length ? (optLetters.length === 1 ? `Option ${optLetters[0]}` : `Optioner ${optLetters.slice(0, -1).join(', ')} och ${optLetters[optLetters.length - 1]}`) : plural(opts.length, 'post', 'poster')
+  const outside = `+ ${plural(opts.length, 'post', 'poster')} utanför totalen` + (calc.outside > 0 ? `, ≈ ${fmtH1(calc.outside)} h enligt schablon` : '')
+  const flag = { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30, textAlign: 'left' } as const
 
   return (
     <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
-      {assumed || leftOut || unread ? (
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px 28px', flexWrap: 'wrap' }}>
-          {total}
-          <span data-testid="ov-total-notes" className="num" style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 14, fontSize: 14, color: 'var(--ink-2)' }}>
-            {assumed && (
-              <button className="b" data-testid="ov-assumed" onClick={() => go('moment', null, ONLY_ASSUMED)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink)', textAlign: 'left', minHeight: 28 }}>
-                <StatusGlyph kind="half" /><span>{assumed}</span><Arrow />
-              </button>
-            )}
-            {leftOut && <span>{leftOut}</span>}
-            {unread && <span data-testid="ov-total-unread">{unread}</span>}
-          </span>
-        </div>
-      ) : total}
+      <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
       <div style={{ marginTop: 30 }}><SegBar seg={calc.seg} /></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(118px,1fr))', gap: 12, marginTop: 16 }}>
         {legend.map((k) => (
@@ -57,7 +45,7 @@ export function HoursCard() {
           <span style={{ display: 'block', height: '100%', width: `${secKeys.length ? (revN / secKeys.length) * 100 : 0}%`, background: 'var(--ink)', borderRadius: 4 }} />
         </span>
         {nextRev
-          ? <button className="b" onClick={() => go('moment', 's:' + nextRev)} style={{ fontSize: 13.5, whiteSpace: 'nowrap', minHeight: 32 }}>{revN ? 'Fortsätt med' : 'Börja med'} moment {nextRev} <Arrow /></button>
+          ? <button className="b" onClick={() => go('moment', 's:' + nextRev)} style={{ fontSize: 13.5, whiteSpace: 'nowrap', minHeight: 32 }}>Fortsätt med moment {nextRev} <Arrow /></button>
           : <span style={{ fontSize: 13.5, color: 'var(--B-fg)', whiteSpace: 'nowrap' }}>Alla moment granskade</span>}
       </div>}
 
@@ -70,17 +58,15 @@ export function HoursCard() {
       )}
 
       {(opts.length > 0 || unknown.length > 0) && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, marginTop: 16 }}>
           {opts.length > 0 && (
-            <button className="b" onClick={() => go('moment', 'p:' + opts[0].nr)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30 }}>
-              <StatusGlyph kind="ring" />
-              <span className="num">{optTxt} utanför totalen · {fmtH1(calc.outside)} h</span><Arrow />
+            <button className="b" data-testid="ov-outside" onClick={() => go('moment', 'p:' + opts[0].nr)} style={flag}>
+              <StatusGlyph kind="x" /><span className="num">{outside}</span><Arrow />
             </button>
           )}
           {unknown.length > 0 && (
-            <button className="b" onClick={() => go('moment', 'p:' + unknown[0])} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30 }}>
-              <StatusGlyph kind="x" />
-              <span className="num">{unknownText(unknown.length)}</span><Arrow />
+            <button className="b" data-testid="ov-unknown" onClick={() => go('moment', 'p:' + unknown[0])} style={flag}>
+              <StatusGlyph kind="x" /><span className="num">{unknownText(unknown.length)}</span><Arrow />
             </button>
           )}
         </div>
@@ -89,40 +75,37 @@ export function HoursCard() {
   )
 }
 
-/** First card on Översikt: time on site with the crew stepper, and what is missing in the documents. */
-export function TimeCard() {
+/** Beside the hours: the weeks on site for a crew the estimator tries out here, from the reading's crew. A compiled-in
+ * project and a local run keep the count as their crew setting, which the Excel's crew line reads. A Finland result
+ * saves only quantities (#226), so there the count lives on this page only, as in the design. */
+export function CrewCard() {
   const { b, calc, id, edits } = useProject()
   const setting = b.settings.flatMap((g) => g.items).find((x) => x.id === 'mont')
-  const min = setting?.min ?? 1, max = setting?.max ?? 40
-  const mont = calc.mont
-  const set = (v: number) => setSetting(id, 'mont', Math.max(min, Math.min(max, v)))
-  const span = crewSpan(calc, mont)
-  const n = (k: string) => b.flags.filter((f) => f.kind === k).length
-  const rows: [string, number][] = [['Handlingar som saknas', n('saknas')], ['Uppgifter som går isär', n('motstrid')], ['Leveranskrav utan post', b.krav.filter((k) => kravKey(k) === 'utan').length]]
-  const leftOut = leftOutNote(b, calc)
-  const ib = { width: 30, height: 30, borderRadius: 999, background: 'var(--chip)', color: 'var(--ink-2)', fontSize: 16, textAlign: 'center' as const }
+  const min = setting?.min ?? 1, max = setting?.max ?? 80
+  const [tried, setTried] = useState(calc.mont)
+  const mont = edits === 'all' ? calc.mont : tried
+  const set = (v: number) => { const m = Math.max(min, Math.min(max, v)); if (edits === 'all') setSetting(id, 'mont', m); else setTried(m) }
+  const weeks = weeksFor(calc, mont)
+  const tiles = [mont - 2, mont, mont + 2].filter((m) => m >= min && m <= max)
+  const ib = { width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', fontSize: 17, textAlign: 'center' } as const
   return (
-    <section aria-label="Tid, underlag och utskick" className="card" style={{ padding: '6px 28px 18px' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))' }}>
-        <div style={{ padding: '18px 20px 4px 0' }}>
-          <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>Tid på plats</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 8 }}>
-            <span className="num" data-testid="ov-weeks" style={{ fontSize: 30, fontWeight: 300, letterSpacing: '-0.02em' }}>≈ {span.n}</span>
-            <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>{span.unit}</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
-            {edits === 'all' && <button className="b hovp" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={ib}>−</button>}
-            <span className="num" data-testid="ov-mont" style={{ fontSize: 13.5 }}>{plural(mont, 'montör', 'montörer')} · {fmtH(calc.total)} h</span>
-            {edits === 'all' && <button className="b hovp" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={ib}>+</button>}
-          </div>
-          {leftOut && <div data-testid="ov-mont-note" className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 8 }}>{leftOut}</div>}
-        </div>
-        <div style={{ padding: '18px 20px 4px', borderLeft: '1px solid var(--line)' }}>
-          <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>Underlaget</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10, fontSize: 13.5 }}>
-            {rows.map(([l, v]) => <span key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}><span>{l}</span><span className="num">{v}</span></span>)}
-          </div>
-        </div>
+    <section aria-label="Bemanning och tidplan" className="card soft" style={{ padding: '26px 28px', height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+        <span data-testid="ov-weeks"><Big n={`≈ ${fmtNum(weeks)}`} unit={weeks === 1 ? 'vecka' : 'veckor'} size={96} unitSize={32} ls="-0.045em" /></span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, borderRadius: 999, background: '#fff', padding: 3 }}>
+          <button className="b hovp" onClick={() => set(mont - 1)} disabled={mont <= min} aria-label="Färre montörer" style={ib}>−</button>
+          <span className="num" data-testid="ov-mont" style={{ padding: '0 6px', fontSize: 14.5, fontWeight: 400, whiteSpace: 'nowrap' }}>{plural(mont, 'montör', 'montörer')}</span>
+          <button className="b hovp" onClick={() => set(mont + 1)} disabled={mont >= max} aria-label="Fler montörer" style={ib}>+</button>
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 'auto', paddingTop: 24 }}>
+        {tiles.map((m) => (
+          <button key={m} className="b" aria-pressed={m === mont} onClick={() => set(m)}
+            style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 96, padding: '11px 14px', borderRadius: 14, textAlign: 'left', fontSize: 12, color: 'var(--ink-2)', background: m === mont ? '#fff' : '#ECEBE7', boxShadow: m === mont ? 'inset 0 0 0 1.5px var(--ink)' : undefined }}>
+            <span className="num">{plural(m, 'montör', 'montörer')}</span>
+            <span className="num" style={{ fontSize: 22, fontWeight: 200, color: 'var(--ink)' }}>{fmtNum(weeksFor(calc, m))} v</span>
+          </button>
+        ))}
       </div>
     </section>
   )

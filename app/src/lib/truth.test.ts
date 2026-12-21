@@ -5,9 +5,8 @@ declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unkno
 import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
-import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
+  FIELD_FILL, anbudLists, assumedPosts, fieldFill, hasCoverage, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin,
   nextStep, screenShown, sectionUnknown, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -39,9 +38,9 @@ describe('what exists', () => {
     expect(tabShown('installningar', false)).toBe(true)
     for (const t of ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud']) expect(tabShown(t, true)).toBe(true)
   })
-  test('with the backend no search or connectors; the save status and the card on reading a result show', () => {
-    expect(shown(true)).toEqual({ search: false, connectors: false, saveStatus: true, formHead: false, howTo: true })
-    expect(shown(false)).toEqual({ search: true, connectors: true, saveStatus: false, formHead: true, howTo: false })
+  test('with the backend no search or connectors; the save status shows', () => {
+    expect(shown(true)).toEqual({ search: false, connectors: false, saveStatus: true, formHead: false })
+    expect(shown(false)).toEqual({ search: true, connectors: true, saveStatus: false, formHead: true })
   })
   test('a pipeline result is never ready to send', () => {
     expect(statusOf({ status: 'Klar att skicka' }, true)).toBe('Under kalkyl')
@@ -168,36 +167,6 @@ describe('a page read from its picture', () => {
 })
 
 describe('headline numbers', () => {
-  const b = { docs: [doc(['read', 'none', 'read']), doc(['read'])], unrendered: [{ label: 'DWG', files: 7, note: '' }] }
-  test('pages read, pages without text, files not read', () => {
-    expect(readFacts(b, null)).toEqual({ read: 3, noText: 1, unreadFiles: 7, unreadKinds: 'DWG' })
-    expect(readHeadline(b, null, true)).toEqual({ n: 3, unit: 'sidor lästa', noText: '1 sida utan text', unread: '7 filer inte lästa (DWG)' })
-    expect(readHeadline({ docs: [doc(['read'])], unrendered: [{ label: 'DWG', files: 1, note: '' }] }, null, true)).toEqual({ n: 1, unit: 'sida läst', noText: null, unread: '1 fil inte läst (DWG)' })
-    expect(readHeadline({ docs: [doc(['read'])] }, null, true)?.unread).toBeNull()
-    expect(readHeadline(b, null, false)).toBeNull()
-  })
-
-  const check: FileCheck[] = [
-    { name: 'Beskrivning.pdf', bytes: 9, kind: 'pdf', pages: 3 },
-    { name: 'Ritningar.zip/E-20-1.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
-    { name: 'Ritningar.zip/E-20-2.dwg', bytes: 9, kind: 'unread', pages: 0, reason: 'dwg' },
-    { name: 'kopia/Beskrivning.pdf', bytes: 9, kind: 'duplicate', pages: 0, duplicate_of: 'Beskrivning.pdf' },
-  ]
-  test('the files the file check did not read count, by their extension', () => {
-    expect(readHeadline({ docs: [doc(['read'])] }, check, true)?.unread).toBe('2 filer inte lästa (DWG)')
-    const picture = { label: 'TIF, bild 2 och följande', files: 1, note: '' }
-    expect(readHeadline({ docs: [doc(['read'])], unrendered: [picture] }, [...check, { name: 'Gammal', bytes: 9, kind: 'unread', pages: 0, reason: 'type' }], true)?.unread)
-      .toBe('4 filer inte lästa (DWG, TIF, bild 2 och följande)')
-  })
-  test('beside the hours total, the drawings or files that were not read', () => {
-    expect(unreadNote(check, true)).toBe('utan 2 ritningar som inte kunde läsas')
-    expect(unreadNote(check.slice(0, 2), true)).toBe('utan 1 ritning som inte kunde läsas')
-    expect(unreadNote([...check, { name: 'Trasig.pdf', bytes: 9, kind: 'unread', pages: 0, reason: 'broken' }], true)).toBe('utan 3 filer som inte kunde läsas')
-    expect(unreadNote(check.slice(0, 1), true)).toBeNull()
-    expect(unreadNote(null, true)).toBeNull()
-    expect(unreadNote(check, false)).toBeNull()
-  })
-
   const posts = [
     post({ nr: '1', q: 10, t: 1, lvl: 'B', refs: [ref] }),
     post({ nr: '2', q: 30, t: 1, lvl: 'A' }),
@@ -212,27 +181,23 @@ describe('headline numbers', () => {
     expect(calc.total).toBe(40)
     expect(unknownPosts(bb, calc, true)).toEqual(['3', '4'])
     expect(leftOutNote(bb, calc, true)).toBe('utan 2 poster med okänd mängd')
-    expect(unknownText(1, true)).toBe('1 post med okänd mängd')
     expect(leftOutNote(bundle(posts.slice(0, 2)), computeCalc(bundle(posts.slice(0, 2)), emptyProj()), true)).toBeNull()
   })
   test('an estimator quantity makes it known', () => {
     const c = computeCalc(bb, { ...emptyProj(), overrides: { '3': { q: 2 }, '4': { q: 1 } } })
     expect(unknownPosts(bb, c, true)).toEqual([])
   })
-  test('share of hours on assumed quantities, and the posts that carry them', () => {
+  test('the posts whose hours rest on assumed quantities', () => {
     expect(assumedPosts(bb, calc)).toEqual(['2'])
-    expect(assumedPct(bb, calc)).toBe(75)
-    expect(assumedNote(bb, calc, true)).toBe('75 % av timmarna bygger på antagna mängder · 1 post')
     const sm = bundle([post({ nr: '1', q: null, lvl: 'SM' })])
-    expect(assumedPct(sm, computeCalc(sm, emptyProj()))).toBeNull()
+    expect(assumedPosts(sm, computeCalc(sm, emptyProj()))).toEqual([])
   })
   test('a result with only stated or counted quantities says nothing of assumed ones', () => {
     const stated = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 5, lvl: 'R', refs: [ref] })])
     const c = computeCalc(stated, emptyProj())
     expect(assumedPosts(stated, c)).toEqual([])
-    expect(assumedNote(stated, c, true)).toBeNull()
   })
-  test('an assumed post of no hours, an option or one the estimator set does not count; a small share reads 1 %', () => {
+  test('an assumed post of no hours, an option or one the estimator set does not count', () => {
     const b2 = bundle([
       post({ nr: '1', q: 1000, lvl: 'B', refs: [ref] }),
       post({ nr: '2', q: 2, lvl: 'A' }),
@@ -242,21 +207,21 @@ describe('headline numbers', () => {
     ])
     const c = computeCalc(b2, { ...emptyProj(), overrides: { '5': { q: 40 } } })
     expect(assumedPosts(b2, c)).toEqual(['2'])
-    expect(assumedNote(b2, c, true)).toBe('1 % av timmarna bygger på antagna mängder · 1 post')
   })
-  test('a time the estimator set keeps the quantity assumed in the share, the bar and the label; a quantity set takes it out', () => {
+  test('a time the estimator set keeps the quantity assumed in the bar and the label; a quantity set takes it out', () => {
     const b2 = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 10, lvl: 'A' }), post({ nr: '3', q: 10, lvl: 'A' })])
     const c = computeCalc(b2, { ...emptyProj(), overrides: { '2': { t: 3 }, '3': { q: 10 } } })
     expect(assumedPosts(b2, c)).toEqual(['2'])
-    expect(assumedNote(b2, c, true)).toBe('60 % av timmarna bygger på antagna mängder · 1 post')
     expect(c.seg.A).toBe(assumedPosts(b2, c).reduce((s, nr) => s + c.posts[nr].h, 0))
     expect(origin(c.posts['2'].lvl, c.posts['2'].q, true)?.label).toBe('Inte i underlaget')
   })
   test('without the backend the totals carry no note, and the SM posts are the missing ones', () => {
     expect(leftOutNote(bb, calc, false)).toBeNull()
-    expect(assumedNote(bb, calc, false)).toBeNull()
     expect(unknownPosts(bb, calc, false)).toEqual(calc.missing)
-    expect(unknownText(2, false)).toBe('2 poster saknar mängd')
+  })
+  test('Översikt names the posts the total leaves out in the prototype\'s words, with and without the backend', () => {
+    expect(unknownText(1)).toBe('1 post saknar mängd')
+    expect(unknownText(2)).toBe('2 poster saknar mängd')
   })
 })
 

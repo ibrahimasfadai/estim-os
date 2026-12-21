@@ -17,8 +17,9 @@ const TABS: [string, (p: Page) => ReturnType<Page['getByTestId']>][] = [
   ['anbud', (p) => p.getByTestId('anbud-fragor')],
 ]
 const FALSE = ['alla sidor är inlästa', 'Klart att skicka', 'Klar att skicka']
-/** On every screen: that a row without a post costs nothing. Most such rows are contract terms, which can cost money. */
-const NO_COST = ['utan kostnad', 'utan egen kostnad', 'ingen kostnad']
+/** On every screen: that a row without a post costs nothing. Most such rows are contract terms, which can cost money.
+ * Översikt's row "utförandekrav utan egen kostnad" is the prototype's word (#226). */
+const NO_COST = ['utan kostnad', 'ingen kostnad']
 
 /** On Leveranskrav: texts that would say the list is complete or covered, or that the tender holds only these rows.
  * The list holds what the reading found, and about one contract term in ten is not on it. */
@@ -189,13 +190,12 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(page.getByTestId('kallpanel')).toContainText('Fråga till beställaren')
   await expect(page.getByTestId('kallpanel')).toContainText('Lastbalansering')
 
+  // Översikt counts a question with a post as linked, in the prototype's rows
   await page.goto(`${P}/oversikt`)
-  const time = page.getByRole('region', { name: 'Tid, underlag och utskick' })
-  await expect(time.getByText('Leveranskrav utan post').locator('..')).toContainText('2')
-  const read = page.getByRole('region', { name: 'Underlaget' })
+  const read = page.getByRole('region', { name: 'Vad estim har läst' })
+  await expect(read).toContainText('6leveranskrav')
+  await expect(read).toContainText('2kopplade till post, fråga eller risk')
   await expect(read).toContainText('2utan post, kan påverka priset')
-  await expect(read).toContainText('1med fråga till beställaren')
-  await expect(read).toContainText('1kopplade till kalkylen')
 })
 
 test('after its X the Källpanel opens again on a click on a post, a requirement or a source, and not on a fold', async ({ page }) => {
@@ -231,14 +231,14 @@ test('after its X the Källpanel opens again on a click on a post, a requirement
   await expect(panel.getByTestId('source-quote')).toHaveText('”6 st laddboxar monteras på vägg”')
 })
 
-test('Översikt counts the pages read and the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
+test('Översikt counts the pages and names the drawing that was not read, and Underlag names it with what to do', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
-  const read = page.getByRole('region', { name: 'Underlaget' })
-  await expect(read).toContainText(/1\s*sida läst/) // the number and its unit are apart by a margin, not a space
-  await expect(read).toContainText('1 sida utan text')
-  // the hours rest on counts, and a drawing that was not read is not in them
-  await expect(page.getByTestId('ov-total-unread')).toHaveText('utan 1 ritning som inte kunde läsas')
-  await read.getByRole('button', { name: '1 fil inte läst (DWG)' }).click()
+  const read = page.getByRole('region', { name: 'Vad estim har läst' })
+  await expect(read).toContainText(/2\s*sidor/) // the number and its unit are apart by a margin, not a space
+  const unread = read.getByTestId('ov-gap-unread')
+  await expect(unread).toContainText('Kunde inte läsas')
+  await expect(unread).toContainText('Plan garage.dwg')
+  await unread.click()
   await expect(page).toHaveURL(new RegExp(`${P}/underlag$`))
   const file = page.locator('#ul-unread').getByTestId('ul-unread-file')
   await expect(file).toHaveCount(1)
@@ -264,7 +264,9 @@ test('a result built before the file check counts its unread file once, with the
   ]))
   try {
     await page.goto('/p/brf-lonnen-fore/oversikt')
-    await expect(page.getByRole('region', { name: 'Underlaget' }).getByRole('button', { name: '1 fil inte läst (DWG)' })).toBeVisible()
+    const unread = page.getByRole('region', { name: 'Vad estim har läst' }).getByTestId('ov-gap-unread')
+    await expect(unread).toContainText('DWG')
+    await expect(unread).not.toContainText('Plan garage.dwg')
     await page.goto('/p/brf-lonnen-fore/underlag')
     await expect(page.locator('#ul-unread')).toContainText('1 fil')
     await expect(page.getByTestId('ul-unread-row')).toHaveCount(1)
@@ -331,7 +333,9 @@ test('a condition sits apart from work and material and never reads as lacking a
   await expect(page.getByTestId('kallpanel')).not.toContainText('Utan post')
 
   await page.goto(`${P}/oversikt`)
-  await expect(page.getByRole('region', { name: 'Underlaget' })).toContainText('1bedöms för sig')
+  const read = page.getByRole('region', { name: 'Vad estim har läst' })
+  await expect(read).toContainText('2utförandekrav utan egen kostnad')
+  await expect(read).toContainText('2utan post, kan påverka priset')
 })
 
 test('an open row shows each post that takes it, with its hours, and keeps the list', async ({ page }) => {
@@ -348,12 +352,13 @@ test('an open row shows each post that takes it, with its hours, and keeps the l
   await expect(page).toHaveURL(/sel=k%3AK2|sel=k:K2/)
 })
 
-test('the hours say how much rests on assumed quantities and lead to those posts; a result with none says nothing', async ({ page }) => {
+test('the hours show what rests on assumed quantities, Moment shows only those posts, and a result with none says nothing', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
-  const assumed = page.getByRole('region', { name: 'Timmar' }).getByTestId('ov-assumed')
-  await expect(assumed).toHaveText('53 % av timmarna bygger på antagna mängder · 2 poster→')
-  await assumed.click()
-  await expect(page).toHaveURL(new RegExp(`${P}/moment\\?mangd=antagen$`))
+  await expect(page.getByRole('region', { name: 'Timmar' })).toContainText('Inte i underlaget16h')
+  const before = page.getByRole('region', { name: 'Inte i underlaget' })
+  await expect(before.getByTestId('ov-before-1.2')).toContainText('40 % av totalen')
+  await expect(before.getByTestId('ov-before-1.3')).toContainText('13 % av totalen')
+  await page.goto(`${P}/moment?mangd=antagen`)
   const only = page.getByTestId('mo-assumed')
   await expect(only).toHaveAttribute('aria-pressed', 'true')
   await expect(only).toHaveText('Antagna mängder 2')
@@ -367,7 +372,7 @@ test('the hours say how much rests on assumed quantities and lead to those posts
   // every quantity of this result is stated
   await page.goto('/p/kv-asken/oversikt')
   await expect(page.getByTestId('ov-total')).toBeVisible()
-  await expect(page.getByTestId('ov-assumed')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Inte i underlaget' })).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText('antagna mängder')
   await page.goto('/p/kv-asken/moment')
   await expect(page.getByTestId('post-1.1')).toBeVisible()
@@ -379,17 +384,25 @@ test('every hours total names the post it leaves out', async ({ page }) => {
   await page.goto(`${P}/oversikt`)
   const hours = page.getByRole('region', { name: 'Timmar' })
   await expect(hours.getByTestId('ov-total')).toHaveText('30h')
-  await expect(hours).toContainText('53 % av timmarna bygger på antagna mängder')
-  await expect(hours).toContainText(note)
-  const time = page.getByRole('region', { name: 'Tid, underlag och utskick' })
-  await expect(time).toContainText('30 h')
-  await expect(time).toContainText(note)
+  await expect(hours.getByTestId('ov-unknown')).toHaveText('1 post saknar mängd→')
+  await expect(hours.getByTestId('ov-outside')).toHaveText('+ 1 post utanför totalen, ≈ 1,5 h enligt schablon→')
+  await expect(page.getByRole('region', { name: 'Inte i underlaget' })).toContainText('1 post saknar mängd')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
 
   await page.goto(`${P}/moment`)
   await expect(page.getByTestId('mo-total')).toContainText('30 h')
   await expect(page.getByTestId('mo-total')).toContainText(note)
 
+})
+
+test('Bemanning och tidplan shows the weeks for the reading\'s crew, and the crews beside it', async ({ page }) => {
+  await page.goto(`${P}/oversikt`)
+  const crew = page.getByRole('region', { name: 'Bemanning och tidplan' })
+  await expect(crew.getByTestId('ov-mont')).toHaveText('1 montör')
+  await expect(crew.getByTestId('ov-weeks')).toHaveText('≈ 1vecka')
+  await expect(crew.getByRole('button', { name: 'Färre montörer' })).toBeDisabled()
+  await expect(crew.getByRole('button', { pressed: true })).toHaveText('1 montör1 v')
+  await expect(crew.getByRole('button', { name: '3 montörer' })).toHaveText('3 montörer1 v')
 })
 
 // A line's source on a small laptop screen: the quote as text, chips told apart, the page opened on the quote.

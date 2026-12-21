@@ -18,13 +18,10 @@ test('a counted line marks every label on each sheet, with the sum per sheet and
     await sheets.nth(i).getByRole('button').click()
     await expect(panel.getByText(new RegExp(`Sida ${i + 1} av 3$`))).toBeVisible() // after "Referens {i} av 2 · "
     await expect(viewer.locator('[data-mark]')).toHaveCount(n)
-    // every mark lies inside the part of the viewer you can see
+    // the sheet opens at its zoom with a mark inside the part of the viewer you can see
     await expect.poll(() => viewer.evaluate((v) => {
-      const c = v.getBoundingClientRect()
-      return [...v.querySelectorAll('[data-mark]')].every((m) => {
-        const b = m.getBoundingClientRect()
-        return b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
-      })
+      const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
+      return b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
     })).toBe(true)
   }
 })

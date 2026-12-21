@@ -69,7 +69,7 @@ export default function Kallpanel() {
   const isDrawing = !!shown && b.docs.find((d) => d.id === shown.d)?.view === 'deepzoom'
   const sp = Math.max(split || SPLIT_DEFAULT, isDrawing ? 0.66 : 0)
   // the page keeps 300 px under the viewer's head on a small laptop screen
-  const viewerH = dims.body ? Math.round(Math.min(dims.body - 18 - 96, Math.max(sp * dims.body, 400, dims.body - 18 - dims.content - 16))) : 0
+  const viewerH = dims.body ? Math.round(Math.min(dims.body - 18 - 96, Math.max(sp * dims.body, 420, dims.body - 18 - dims.content - 16))) : 0
   const wide = panel === 'wide'
   const mode: ViewMode = wide ? 'wide' : 'narrow'
 

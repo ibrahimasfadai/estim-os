@@ -73,7 +73,34 @@ resource "google_service_account" "runtime" {
   depends_on = [google_project_service.api]
 }
 
+# The provider saves client.api_key even when only permissions are configured.
+# For an externally initialized dev project, pass only these live, non-secret fields.
+variable "verified_development_login" {
+  type = object({
+    project                = string
+    authorized_domains     = list(string)
+    email_enabled          = bool
+    password_required      = bool
+    disabled_user_signup   = bool
+    disabled_user_deletion = bool
+  })
+  default = null
+  validation {
+    condition = var.verified_development_login == null ? true : (
+      var.environment == "development" &&
+      var.verified_development_login.project == local.project &&
+      var.verified_development_login.authorized_domains == tolist([local.host]) &&
+      var.verified_development_login.email_enabled &&
+      var.verified_development_login.password_required &&
+      var.verified_development_login.disabled_user_signup &&
+      var.verified_development_login.disabled_user_deletion
+    )
+    error_message = "Verify the development project, its sole login domain, password sign-in and disabled self-service."
+  }
+}
+
 resource "google_identity_platform_config" "login" {
+  count              = var.verified_development_login == null ? 1 : 0
   project            = local.project
   authorized_domains = [local.host]
   sign_in {
@@ -89,6 +116,9 @@ resource "google_identity_platform_config" "login" {
     }
   }
   depends_on = [google_project_service.api]
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 locals {

@@ -153,6 +153,7 @@ interface Progress {
   operator?: boolean
   operations?: { job: Bills; firm: Bills; expires: string }
   state: JobState
+  running: boolean
   run_id: string
   tender: string
   own: boolean

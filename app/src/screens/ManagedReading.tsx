@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { CheckCircle2, CirclePause, WifiOff } from 'lucide-react'
-import { checkedPreview, type Preview } from '../app/preview'
-import { UNREAD } from '../app/reading'
-import { refreshProjects } from '../app/readings'
+import type { Preview } from '../app/preview'
+import { PHASE, phaseOf, UNREAD } from '../app/reading'
+import { pollJob, type Observed } from '../app/readings'
 import { fmtNum, plural } from '../lib/format'
-import { jobStatus, runAction, type Unfinished } from '../projects'
+import { jobStatus, runAction } from '../projects'
 import { JobTimeline, guidance } from './JobTimeline'
 import { FileCheck } from './Reading'
 import { ReadingPreview } from './ReadingPreview'
@@ -13,17 +13,9 @@ import { ReadingPreview } from './ReadingPreview'
 type Reply = Awaited<ReturnType<typeof jobStatus>>
 type Progress = Omit<Reply, 'preview'> & { preview?: Preview }
 
-const title = {
-  pending_verification: 'Kontrollerar filerna',
-  queued: 'Läsningen står i kö',
-  reading: 'Läser underlaget',
-  stopped: 'Läsningen har stannat',
-  completed: 'Utkastet är klart för granskning',
-}
-
 const stops: Record<string, string> = {
   cancelled: 'Läsningen avbröts. Du kan fortfarande granska de källor som hann kontrolleras.',
-  expired: 'Tiden för filkontrollen gick ut. Kontakta Estim innan du skickar in filerna igen.',
+  expired: 'Tiden för filkontrollen gick ut. Kontakta Estim. Skicka inte in igen.',
   recovery_hold: 'Läsningen är spärrad efter återställning. Kontakta Estim.',
   invalid_input: 'Det gick inte att verifiera underlaget. Kontakta Estim. Skicka inte in igen.',
   revoked: 'Behörigheten att läsa underlaget har ändrats. Kontakta projektägaren.',
@@ -102,8 +94,8 @@ export function managedNote(s: Pick<Progress, 'state' | 'reason' | 'failure' | '
 
 const card = { width: '100%', maxWidth: 700, padding: '22px clamp(16px, 4vw, 28px)' }
 
-export default function ManagedReading({ entry }: { entry: Unfinished }) {
-  const { id, run_id: run, reading: { job } } = entry
+export default function ManagedReading({ entry }: { entry: Observed }) {
+  const { id, run_id: run, reading, listChange } = entry
   const [shown, show] = useState<Progress>()
   const [offline, setOffline] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -124,13 +116,12 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
       const start = performance.now()
       let delay = 1000
       try {
-        const s = await jobStatus(id, run, prior?.version, inspect)
+        const s = await pollJob(id, run, prior, inspect, () => live)
         if (!live) return
-        if (s.tender !== id || s.run_id !== run) throw new Error('wrong reading')
-        const preview = checkedPreview(id, run, s, prior)
-        if ((s.preview && !preview) || s.requirements !== (preview?.rows.length ?? 0) ||
-            s.tallies !== (preview?.tallies?.length ?? 0) ||
-            (preview && (preview.processed !== s.processed || preview.total !== s.total))) throw new Error('inconsistent progress')
+        if (!s) {
+          timer = setTimeout(poll, delay)
+          return
+        }
         if (inspect) {
           const ttl = Date.parse(s.operations?.expires ?? '') - Date.parse(s.timeline.now) - (performance.now() - start)
           clearTimeout(expiry)
@@ -140,10 +131,9 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
             setInspect(false)
           }
         }
-        prior = preview
-        show({ ...s, preview })
+        prior = s.preview
+        show(s)
         setOffline(false)
-        if (s.state !== job) void refreshProjects().catch(() => {})
         if (s.state === 'completed' || s.state === 'stopped') delay = 10_000
       } catch {
         if (!live) return
@@ -156,7 +146,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
     }
     void poll()
     return () => { live = false; clearTimeout(timer); clearTimeout(expiry) }
-  }, [id, run, job, check, inspect])
+  }, [id, run, check, inspect, listChange])
 
   const stop = async () => {
     setStopping(true)
@@ -167,19 +157,19 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
     setStopping(false)
   }
 
-  const s = shown
+  const s = shown?.state === reading.job && shown?.running === reading.running && shown?.reason === reading.reason ? shown : undefined
   const note = s && guidance(s)
   const diagnosis = s && !note ? fileStop(s) : undefined
   const affected = new Set(diagnosis?.issues.map(i => i.name))
   const remaining = affected.size ? s?.files?.filter(f => !affected.has(f.name)) : s?.files
-  const heading = s?.state === 'pending_verification' && s.timeline.queue_seconds !== null
-    ? 'Filkontrollen står i kö' : s?.reason === 'cancelled' ? 'Läsningen är avbruten' : s && title[s.state]
+  const phase = phaseOf(reading)
+  const heading = phase === 'done' ? 'Utkastet är klart för granskning' : phase === 'failed' ? 'Läsningen har stannat' : PHASE[phase].title
   const done = s?.state === 'completed'
   const stopped = s?.state === 'stopped'
   return (
     <main data-testid="managed-reading" style={{ width: '100%', padding: '22px clamp(10px, 3vw, 28px) 64px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, overflowWrap: 'anywhere' }}>
       <section className="card" style={card}>
-        {!s ? <div role="status">{offline ? <><WifiOff size={16} /> Kontakten bröts. Vi försöker igen automatiskt.</> : 'Hämtar läsningen …'}</div> : <>
+        {!s ? <div role="status">{offline ? <><WifiOff size={16} /> Kontakten bröts. Vi försöker igen automatiskt.</> : heading}</div> : <>
           <div aria-live="polite">
             <h2 style={{ margin: 0, display: 'flex', gap: 10, alignItems: 'center', fontWeight: 500, fontSize: 19 }}>
               {done && <CheckCircle2 size={20} color="var(--B-fg)" />}
@@ -216,7 +206,7 @@ export default function ManagedReading({ entry }: { entry: Unfinished }) {
           {s.own && !done && !stopped && <>
             {check > 0 && !stopping && <p role="alert">Läsningen har inte avbrutits. Försök igen om du vill stoppa den.</p>}
             <button className="btn" disabled={stopping} onClick={() => void stop()} style={{ marginTop: 16 }}>
-              {stopping ? 'Avbryter …' : check > 0 ? 'Försök avbryta igen' : 'Avbryt läsningen'}
+              {stopping ? 'Avbryter …' : check > 0 ? 'Försök avbryta igen' : PHASE[phase].actText}
             </button>
           </>}
         </>}

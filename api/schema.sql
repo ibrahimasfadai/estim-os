@@ -432,9 +432,10 @@ CREATE VIEW job_status WITH (security_invoker = true) AS
         j.files, j.preview, j.failure, j.draft,
         j.sealed, j.progress, j.first_source, j.finished, j.refusal,
         coalesce(j.lease_until <= statement_timestamp(), false) AS expired,
-        CASE WHEN j.lease_until IS NULL AND (j.state = 'queued' OR
-            (j.state = 'pending_verification' AND u.expires > statement_timestamp()))
-            THEN coalesce(j.requeued,j.sealed,j.submitted) END AS waiting_since,
+        CASE WHEN j.lease_until > statement_timestamp() THEN NULL
+             WHEN j.state = 'queued' OR (j.state = 'reading' AND NOT j.dispatching) OR
+                  (j.state = 'pending_verification' AND u.expires > statement_timestamp())
+             THEN coalesce(j.lease_until,j.requeued,j.sealed,j.submitted) END AS waiting_since,
         u.person = actor() AS own,
         (SELECT sum(size) FROM file_versions WHERE tender = j.tender) AS total_bytes,
         (SELECT count(*) FROM file_versions WHERE tender = j.tender) AS total_files,

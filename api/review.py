@@ -39,11 +39,15 @@ def _complete(row: dict, q) -> bool:
     return bool(row["name"].strip() and unit and q and q > 0 and (unit != "st" or q % 1 == 0))
 
 
+def _sources(refs):
+    return frozenset((r["d"], r["p"], r["line"], r["endLine"], r["q"]) for r in refs)
+
+
 def _overlaps(products: list, materials: dict) -> set[str]:
     """Names and generated IDs cannot distinguish claims on the same checked evidence."""
     claims = defaultdict(list)
     for item in products:
-        refs = frozenset((r["d"], r["p"], r["line"], r["endLine"], r["q"]) for r in item["refs"])
+        refs = _sources(item["refs"])
         for key in set(item.get("materialIds", [])):
             for nr in materials.get(key, set()).intersection(item["posts"]):
                 claims[key, nr, refs, _unit(item), item["q"]].append(item)
@@ -91,6 +95,8 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
                      "corrected": nr in changes, "whole": _unit(p) == "st"}
 
     materials = {}
+    supplies = {}
+    work = defaultdict(set)
     for k in bundle["krav"]:
         if k["status"] == "ej":
             continue
@@ -99,6 +105,20 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
             blocked.append(f"{k['id']} saknar en prissatt post.")
         if k["cat"] == "material":
             materials[k["id"]] = set(k["posts"])
+            supplies[k["id"]] = _sources(k["refs"])
+        elif k["cat"] == "arbete":
+            for nr in k["posts"]:
+                work[nr].update(_sources(k["refs"]))
+
+    def follows(item, post) -> bool:
+        if _unit(item) != _unit(post) or item["q"] != post["original"]:
+            return False
+        if item["lvl"] == "R":
+            return True
+        sources = _sources(post.get("qtyRefs") or post["refs"])
+        shared = [sources & supplies[k] for k in item["materialIds"]]
+        labor = sources & work[post["nr"]]
+        return post["lvl"] == "B" and all(shared) and not labor.difference(*shared)
 
     products = []
     covered = set()
@@ -121,9 +141,8 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
         else:
             covered.update(ids)
         if q and any(p["q"] != p["original"] and p["corrected"] for p in linked):
-            post = linked[0]
-            if len(linked) == 1 and _unit(item) == _unit(post) and q == post["original"]:
-                q = post["q"]
+            if len(linked) == 1 and follows(item, linked[0]):
+                q = linked[0]["q"]
             else:
                 q = None
                 blocked.append(f"{item['id']} måste räknas om efter mängdändringen.")

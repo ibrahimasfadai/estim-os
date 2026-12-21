@@ -6,7 +6,7 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { useBundles, useSymCounts, calcOf } from '../app/data'
 import { refreshProjects, useReadings } from '../app/readings'
-import { PHASE, phaseOf } from '../app/reading'
+import { PHASE, pending, phaseOf } from '../app/reading'
 import { API, deleteProject, forgetLoaded, loadBundle } from '../projects'
 import { dropProject, serverState } from '../state/sync'
 import { useNarrow } from '../app/ui'
@@ -108,7 +108,7 @@ export default function ProjectList() {
                 <span className="ell" style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}>{narrow ? `${PHASE[phase].short} · uppladdat ${date}` : `Uppladdat ${date}`}</span>
               </span>
               <span />
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={phase === 'reading' ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</span>
               <span /><span /><span />{trash(r.id, r.name, r.removable)}
             </div>
           )

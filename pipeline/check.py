@@ -961,7 +961,17 @@ def count_flags(posts, index, dup, overlap) -> list:
 
 
 
-def place_marks(products, tables, posts, index, dup, overlap, lines=None, *, sums=()):
+def _cites_material(article: dict, requirement: dict) -> bool:
+    if (article["d"], article["p"]) != (requirement["d"], requirement["p"]):
+        return False
+    start = requirement["line"] - article["line"]
+    stop = requirement["endLine"] - article["line"] + 1
+    lines = article["q"].split("\n")
+    return (0 <= start < stop <= len(lines) == article["endLine"] - article["line"] + 1
+            and lines[start:stop] == requirement["q"].split("\n"))
+
+
+def place_marks(products, tables, posts, index, dup, overlap, lines=None, *, sums=(), krav=()):
     """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
     it. A product is no surer than the posts it names: it is A where one of them is A or SM after post_marks. A
     product quotes the schedule, not the drawing, so its own refs judge it only where it names no post: on the school
@@ -976,6 +986,19 @@ def place_marks(products, tables, posts, index, dup, overlap, lines=None, *, sum
                and p.get("nr") not in sums}
     components = {(r["d"], r["p"], r["line"]) for p in posts if sums and p["nr"] in sums
                   for r in p.get("qtyRefs", [])}
+    work = {(r["d"], r["p"], i) for k in krav if k.get("cat") == "arbete"
+            for r in k.get("refs", []) if "line" in r for i in range(r["line"], r["endLine"] + 1)}
+    material = {k["id"]: k.get("refs", []) for k in krav if k.get("cat") == "material"}
+
+    def purchase_sources(refs, ids):
+        for r in refs:
+            positions = {(r["d"], r["p"], i) for i in range(r["line"], r["endLine"] + 1)}
+            if positions & components:
+                continue
+            if ids and positions & work:
+                yield from (m for k in ids for m in material[k] if _cites_material(r, m))
+            else:
+                yield r
 
     def drawn(item):
         refs = [r for r in item.get("refs") or [] if isinstance(r, dict)]
@@ -989,11 +1012,9 @@ def place_marks(products, tables, posts, index, dup, overlap, lines=None, *, sum
                 q, c = pr.get("q"), drawn(pr)
                 if c not in (None, q) or not _stated(refs, q, lines):
                     _assume(pr, _quantity_reason(q, c))
-                elif components:
-                    purchase = [r for r in refs if not any((r["d"], r["p"], i) in components
-                                                          for i in range(r["line"], r["endLine"] + 1))]
-                    if not _stated(purchase, q, lines):
-                        _assume(pr, "Mängden för arbetet styrker inte inköpet. Kontrollera leveransansvaret.")
+                elif (components or (work and pr.get("materialIds"))) and not _stated(
+                        purchase_sources(refs, pr.get("materialIds")), q, lines):
+                    _assume(pr, "Mängden för arbetet styrker inte inköpet. Kontrollera leveransansvaret.")
             continue
         named = [lvl[str(n)] for n in pr["posts"] if str(n) in lvl] if isinstance(pr.get("posts"), list) else []
         if _numbered(refs):
@@ -1185,7 +1206,8 @@ def build(draft, intake, lines, slug, added_at, labels, overlap, *, review_posts
     rows = counted["rows"] if counted else []
     sums = review_counts(posts, tallies, rows, visible, index, dup) if review_counts else {}
     post_marks(posts, rows, index, dup, overlap, visible, sums=sums)
-    place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap, visible, sums=sums)
+    place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap, visible,
+                sums=sums, krav=bundle["krav"])
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]
     total, by_lvl, by_sec = hours(posts)

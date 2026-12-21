@@ -6,7 +6,7 @@ import { filesFromDrop, filesFromInput, type Drop } from '../app/upload'
 
 const HIDDEN = { position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' } as const
 
-export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void }) {
+export default function DropZone({ onStart, onAccepted }: { onStart?: () => void; onAccepted: (d: Drop) => void }) {
   const folder = useRef<HTMLInputElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
@@ -19,6 +19,7 @@ export default function DropZone({ onAccepted }: { onAccepted: (d: Drop) => void
   const take = async (get: () => Promise<Drop>) => {
     const id = ++scan.current
     const href = location.href
+    onStart?.()
     setBusy(true)
     setProblem('')
     try {

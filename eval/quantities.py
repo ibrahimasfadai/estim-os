@@ -356,9 +356,10 @@ def purchase_evidence(bundle, *, coverage=None):
         estimate = item.get("estimate")
         if estimate is None and item["id"] in coverage.verified and len(item["posts"]) == 1:
             p = posts[item["posts"][0]]
+            quantity_sources = _sources(p.get("qtyRefs") or p["refs"])
             if (p["lvl"] == "A" and not p.get("option") and not p.get("outside") and "%" not in p["unit"]
                     and p["unit"] == item["unit"] and p["q"] == item["q"]
-                    and _sources(item["refs"]).intersection(_sources(p.get("qtyRefs") or p["refs"]))):
+                    and all(not quantity_sources.isdisjoint(refs) for refs in coverage.verified[item["id"]])):
                 estimate = p.get("estimate")
         return (estimate and estimate["basis"].strip() and estimate["q"] == item["q"]
                 and 0 <= estimate["lo"] <= item["q"] <= estimate["hi"] and estimate["lo"] < estimate["hi"])
@@ -371,7 +372,7 @@ def purchase_evidence(bundle, *, coverage=None):
 
 class MaterialCoverage(NamedTuple):
     duplicates: set
-    verified: set
+    verified: dict[str, list[frozenset]]
     missing: dict
 
 
@@ -391,24 +392,27 @@ def _material_coverage(bundle, duplicates=()):
     clauses = {k: [lines(r) for r in row["refs"]] for k, row in due.items()}
     # Count each requirement once per printed line, even when two of its own quotes overlap.
     uses = Counter(pos for refs in clauses.values() for pos in {line[:3] for ref in refs for line in ref})
-    covered, verified = set(), set()
+    covered, verified = set(), {}
     for item in bundle["products"]:
         links = item["materialIds"]
         if len(set(links)) != len(links):
             raise ValueError("repeated material")
-        sources = [lines(r) for r in item["refs"]]
-        supported = set()
+        sources = [(r, lines(r)) for r in item["refs"]]
+        supported = []
         for key in links:
             numbers = set(due[key]["posts"]).intersection(item["posts"])
             if not numbers:
                 raise ValueError("unrelated material")
-            if (item["id"] not in duplicates and numeric(item.get("q")) and item["q"] > 0 and item["lvl"] != "SM"
-                    and any(ref <= source and any(uses[line[:3]] == 1 for line in ref)
-                            for ref in clauses[key] for source in sources)):
-                supported.add(key)
+            if item["id"] in duplicates or not numeric(item.get("q")) or item["q"] <= 0 or item["lvl"] == "SM":
+                continue
+            matches = _sources(r for r, source in sources
+                               if any(ref <= source and any(uses[line[:3]] == 1 for line in ref)
+                                      for ref in clauses[key]))
+            if matches:
+                supported.append(matches)
                 covered.update((nr, key) for nr in numbers)
-        if supported and supported == set(links):
-            verified.add(item["id"])
+        if supported and len(supported) == len(links):
+            verified[item["id"]] = supported
     included = {p["nr"] for p in bundle["posts"] if not p.get("outside") and p["lvl"] != "EXT"}
     missing = defaultdict(list)
     for key, row in due.items():

@@ -349,9 +349,10 @@ test('Underlag lists each document with what its pages gave, then the file that 
   await expect(aside).toContainText('Handlingar som saknas1')
   await expect(aside).not.toContainText('Leveranskrav utan post')
 
-  // the document opens in the Källpanel on its page that gave posts
+  // the document opens here, in the one-file view at its first page
   await d1.click()
-  await expect(page.getByTestId('kallpanel')).toContainText('Sida 1 av 2')
+  await expect(page).toHaveURL(/\/underlag\?doc=D1&page=1$/)
+  await expect(page.getByTestId('ul-view')).toContainText('Sida 1 av 2')
 })
 
 test('a requirement set aside says why, and not that another contractor does it', async ({ page }) => {

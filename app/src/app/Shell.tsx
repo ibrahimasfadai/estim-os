@@ -33,8 +33,9 @@ export default function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Each screen starts at the top; tab switches inside a project too.
-  useEffect(() => { window.scrollTo(0, 0) }, [loc.pathname])
+  // Each screen starts at the top, tab switches inside a project too, but a way back opens where it left off.
+  const backY = (loc.state as { y?: number } | null)?.y ?? 0
+  useEffect(() => { window.scrollTo(0, backY) }, [loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg)' }}>

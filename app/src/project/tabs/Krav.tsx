@@ -1,10 +1,11 @@
 // Owner: U4. Leveranskrav (reference design map §10): the check card of the compiled-in projects, the summary card,
 // the filter chips and one list card, work and material first. A row shows its page links, its status and the posts
-// it is in; a post chip opens the post in the Källpanel. On the local server a selected row opens the sign-off
-// (parts/kr-row.tsx).
+// it is in; a page link opens the page in Underlag with the row's quote as a hit, and a post chip opens the post in the
+// Källpanel. On the local server a selected row opens the sign-off (parts/kr-row.tsx).
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { useProject } from '../context'
+import { useOpenInUnderlag, useReturned } from '../underlag'
 import { showPanel } from '../../state/store'
 import { asksOf, frLists } from './Fragor'
 import { CHIP, FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
@@ -14,8 +15,9 @@ import { KravDetail } from './parts/kr-row'
 import { refLabel } from '../../lib/refs'
 import { fmtNum } from '../../lib/format'
 import { type KravKey, kravKey, needsLine, signCount, signText } from '../../lib/truth'
-import type { Krav as KravRow } from '../../types/bundle'
+import type { Krav as KravRow, ProjectId } from '../../types/bundle'
 import type { Signoff } from '../../state/store'
+import { sessionMap } from '../../projects'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 
 type Filter = 'utan' | 'kalkyl' | 'osign' | 'fel' | 'all'
@@ -27,9 +29,13 @@ const PAGE = 20
 const linked = (s: KravKey) => s === 'kalkyl' || s === 'fraga'
 const matches = (f: Filter, k: KravRow, v: Signoff | undefined) =>
   f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : f === 'kalkyl' ? linked(kravKey(k)) : kravKey(k) === f
+/** The filter last chosen, which the way back from Underlag shows again (§7.5). */
+const filterMem = sessionMap<ProjectId, Filter>()
 
 export default function Krav() {
   const { id, b, calc, st, sel, select, doc, edits, review } = useProject()
+  const toUnderlag = useOpenInUnderlag()
+  const returned = useReturned()
   const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
   // Frågor och risker is open on a private reading alone (app/nav.ts)
   const asks = useMemo(() => (review ? frLists(b, calc) : null), [b, calc, review])
@@ -37,9 +43,9 @@ export default function Krav() {
   const all = b.krav
   const signing = edits === 'all'
   const signoff: Record<string, Signoff> = (signing && st.signoff) || {}
-  const [flt, setFilter] = useState<Filter>(() => (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
+  const [flt, setFilter] = useState<Filter>(() => (returned ? filterMem.get(id) : undefined) ?? (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
   const [more, setMore] = useState(false)
-  const setFlt = (f: Filter) => { setFilter(f); setMore(false) }
+  const setFlt = (f: Filter) => { setFilter(f); filterMem.set(id, f); setMore(false) }
   const counts = Object.fromEntries(CHIPS.map(([f]) => [f, all.filter((k) => matches(f, k, signoff[k.id])).length])) as Record<Filter, number>
   const chips = CHIPS.filter(([f]) => !SIGN.includes(f) || (signing && (f === 'osign' || f === flt || counts[f] > 0)))
   const list = all.filter((k) => matches(flt, k, signoff[k.id]))
@@ -61,7 +67,7 @@ export default function Krav() {
               <span style={{ minWidth: 0 }}>
                 <span style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 10px', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-2)' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', height: 22, padding: '0 9px', borderRadius: 999, background: 'var(--chip)', color: 'var(--ink)' }}>{r.kind}</span>
-                  {r.ref && <button className="b num" onClick={() => select('k:' + r.kravId, r.ref!)} style={{ color: 'var(--ink-2)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{refLabel(r.ref, (d) => doc(d)?.short ?? d)}</button>}
+                  {r.ref && <button className="b num" onClick={() => toUnderlag(r.ref!, 'k:' + r.kravId)} style={{ color: 'var(--ink-2)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{refLabel(r.ref, (d) => doc(d)?.short ?? d)}</button>}
                 </span>
                 <button className="b" onClick={() => select('k:' + r.kravId)} style={{ display: 'block', width: '100%', marginTop: 6, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink)', textAlign: 'left' }}>{r.krav}</button>
               </span>
@@ -120,7 +126,7 @@ export default function Krav() {
               <div key={k.id} style={{ borderTop: i ? '1px solid var(--row)' : undefined, ...(on ? SEL_BG : null) }}>
                 <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" aria-expanded={signing ? on : undefined} style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
-                    {uniqRefs(k.refs, short).slice(0, 3).map((r, j) => <RefLink key={j} r={r} stop onClick={() => select('k:' + k.id, r)} />)}
+                    {uniqRefs(k.refs, short).slice(0, 3).map((r, j) => <RefLink key={j} r={r} stop onClick={() => toUnderlag(r, 'k:' + k.id)} />)}
                     {open && kk === 'utan' && <span style={{ color: 'var(--ink)' }}>Kan påverka priset</span>}
                     {(open || v) && (
                       <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>

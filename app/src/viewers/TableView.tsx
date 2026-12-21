@@ -7,7 +7,7 @@ import { useTable } from './data'
 const colName = (i: number) => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26) } return s }
 const fmtCell = (v: string | number | null) => (v == null ? '' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100).replace('.', ',')) : v)
 
-export function TableView({ id, doc, header, p, rows, focusKey }: { id: ProjectId; doc: Doc; header: ReactNode; p: number; rows?: string[]; focusKey: string }) {
+export function TableView({ id, doc, header, p, rows, focusKey }: { id: ProjectId; doc: Doc; header?: ReactNode; p: number; rows?: string[]; focusKey: string }) {
   const t = useTable(id, doc.id)
   const [sheet, setSheet] = useState(Math.max(0, p - 1))
   const scroll = useRef<HTMLDivElement>(null)
@@ -53,7 +53,7 @@ export function TableView({ id, doc, header, p, rows, focusKey }: { id: ProjectI
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}>
-      <div style={bar}>{header}</div>
+      {header && <div style={bar}>{header}</div>}
       <div ref={scroll} style={{ position: 'relative', overflow: 'auto', flex: '1 1 auto', minHeight: 0, background: 'rgba(0,0,0,.035)', padding: 14, overscrollBehavior: 'contain' }}>
         {!sh ? (
           <div style={{ background: '#fff', borderRadius: 8, height: 280, boxShadow: '0 1px 3px rgba(16,24,40,.12)' }} />

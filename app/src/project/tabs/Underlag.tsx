@@ -1,6 +1,7 @@
 // Owner: U3. Underlag (reference design tabDoc, "Allt underlag"): one card with a file picker, the document table
 // (Dokument · Sidor · Medräknat · Inte medräknat) with a row per file that was not read, the documents missing from the
-// tender, and the totals on the right. Every document and flag opens in the Källpanel.
+// tender, and the totals on the right. Every document and flag opens its page here, in the one-file view
+// (parts/ul-file.tsx).
 import { useEffect, useMemo, useState } from 'react'
 import type { Doc, Flag, Ref } from '../../types/bundle'
 import type { GlyphKind } from '../../ui/level'
@@ -8,10 +9,11 @@ import { useProject } from '../context'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { keptPages, pageKey, postsOnDoc } from '../../viewers/pageIndex'
-import { pageState } from '../../viewers/status'
 import { kravKey, unreadFiles } from '../../lib/truth'
 import { unreadLine } from '../../app/reading'
 import { orderGroups, pageKind, type PageKind } from './parts/ul-docs'
+import { BackPill, FileSelect, OneFile } from './parts/ul-file'
+import { useFileAt } from '../underlag'
 
 const BAR: Record<PageKind, string> = { link: 'rgba(23,22,43,.6)', krav: 'rgba(23,22,43,.38)', info: 'rgba(23,22,43,.10)', scan: '#B9705F' }
 const GRID = 'minmax(0,1fr) 120px 150px minmax(150px,.8fr)'
@@ -23,9 +25,11 @@ const quiet: React.CSSProperties = { fontSize: 13, color: 'var(--ink-2)' }
 const kindOf = (d: Doc) => (d.view === 'table' || d.kind === 'xlsx' ? 'Lista' : d.view === 'deepzoom' ? 'Ritning' : 'PDF')
 
 export default function Underlag() {
-  const { b, m, files, calc, select, target, sel, review } = useProject()
-  const openDoc = (ref: Ref) => select(null, ref)
-  const openFlag = (f: Flag) => select(`f:${f.id}`, f.refs[0])
+  const { b, m, files, calc, sel, review } = useProject()
+  const { at: file, back, go } = useFileAt()
+  const openDoc = (ref: Ref) => go(ref)
+  // a private reading keeps only its cited pages: a flag opens at its first kept one, and one with none opens nothing
+  const openFlag = (f: Flag) => { const r = f.refs.find((x) => keptPages(review, x.d)?.includes(x.p) ?? true); return r ? () => go(r, `f:${f.id}`, r) : undefined }
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
   const rows = useMemo(() => {
@@ -33,13 +37,13 @@ export default function Underlag() {
     return docs.map((d) => {
       const c: Record<PageKind, number> = { link: 0, krav: 0, info: 0, scan: 0 }
       d.pages.forEach((_, i) => { const k = pageKind(b, m, d, i + 1); if (k) c[k]++ })
-      const states = d.pages.map((_, i) => pageState(b, d, i + 1))
       const open = d.pages.filter((pg, i) => !pg.duplicateOf && noPost.has(pageKey(d.id, i + 1))).length
       const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
       const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
-      // a private reading keeps only its cited pages, and a document none of whose pages it cites opens nowhere
-      const kept = keptPages(review, d.id), want = Math.max(1, states.indexOf('link') + 1 || states.indexOf('krav') + 1 || 1)
-      const first = !kept || kept.includes(want) ? want : kept[0] ?? null
+      // a file opens at page 1; a private reading keeps only its cited pages, and a document none of whose pages it cites
+      // opens nowhere
+      const kept = keptPages(review, d.id)
+      const first = kept ? kept[0] ?? null : 1
       return { d, c, open, n: nrs.length, h, first }
     })
   }, [b, m, calc, docs, review])
@@ -68,28 +72,20 @@ export default function Underlag() {
     ['Skannad, svårläst', tot.scan, 'x'], ['Handlingar som saknas', saknas.length, 'x'],
   ]
 
+  const shownFile = file && rows.some((r) => r.d.id === file.d && r.first) ? file : null
   return (
     <main style={{ padding: '22px 28px 64px', minWidth: 0 }}>
-      <section className="card" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
+      {back && <BackPill back={back} />}
+      {shownFile ? <OneFile key={shownFile.d} at={shownFile} files={rows} /> : <section className="card" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
         <div style={{ flex: '999 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
-            <label style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '0 1 440px', minWidth: 0 }}>
-              <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Fil</span>
-              <select className="in" data-testid="ul-file" value={target?.d ?? '__all'} onChange={(e) => {
-                const r = rows.find((x) => x.d.id === e.target.value)
-                if (r?.first) openDoc({ d: r.d.id, p: r.first }); else select(null)
-              }} style={{ width: '100%', height: 38, paddingRight: 34, fontSize: 14, fontWeight: 500, appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}>
-                <option value="__all">Allt underlag · {plural(b.files.length, 'fil', 'filer')}</option>
-                {rows.map((r) => <option key={r.d.id} value={r.d.id} disabled={!r.first}>{r.d.name} · {r.d.view === 'table' ? 'lista' : plural(r.d.pages.length, 'sida', 'sidor')}</option>)}
-              </select>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
-            </label>
+            <FileSelect files={rows} />
           </div>
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 620 }}>
             <div style={{ ...row, padding: '10px 18px', fontSize: 12.5, color: 'var(--ink-2)' }}>
               <span>Dokument</span><span>Sidor</span><span>Medräknat</span><span>Inte medräknat</span>
             </div>
-            {shown.map((r) => <DocRow key={r.d.id} {...r} on={target?.d === r.d.id} onOpen={openDoc} />)}
+            {shown.map((r) => <DocRow key={r.d.id} {...r} onOpen={openDoc} />)}
             {rows.length > ROW_LIMIT + 4 && (
               <button className="b hov" onClick={() => setAll((x) => !x)} style={{ display: 'block', width: '100%', padding: '12px 18px', fontSize: 13, color: 'var(--ink-2)', borderBottom: '1px solid var(--row)', textAlign: 'left' }}>
                 {all ? 'Visa färre' : `Visa ${fmtNum(rows.length - ROW_LIMIT)} till`}
@@ -112,7 +108,7 @@ export default function Underlag() {
                 <span style={{ fontSize: 14, fontWeight: 500 }}>Saknas i underlaget</span>
                 <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{plural(saknas.length, 'handling', 'handlingar')}</span>
               </div>
-              {saknas.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={() => openFlag(f)} />)}
+              {saknas.map((f) => <FlagRow key={f.id} f={f} on={sel === `f:${f.id}`} onOpen={openFlag(f)} />)}
             </>}
           </div></div>
         </div>
@@ -131,7 +127,7 @@ export default function Underlag() {
             ))}
           </div>
         </aside>
-      </section>
+      </section>}
     </main>
   )
 }
@@ -144,7 +140,7 @@ function Note({ glyph, t }: { glyph: GlyphKind; t: string }) {
   )
 }
 
-function DocRow({ d, c, open, n, h, first, on, onOpen }: { d: Doc; c: Record<PageKind, number>; open: number; n: number; h: number; first: number | null; on: boolean; onOpen: (r: Ref) => void }) {
+function DocRow({ d, c, open, n, h, first, onOpen }: { d: Doc; c: Record<PageKind, number>; open: number; n: number; h: number; first: number | null; onOpen: (r: Ref) => void }) {
   const notes: [GlyphKind, string][] = []
   if (c.scan) notes.push(['x', plural(c.scan, 'sida skannad, svårläst', 'sidor skannade, svårlästa')])
   // a page that holds a requirement Leveranskrav lists under Utan post i kalkylen, whatever else the page gave
@@ -153,7 +149,7 @@ function DocRow({ d, c, open, n, h, first, on, onOpen }: { d: Doc; c: Record<Pag
   if (!notes.length) notes.push(n || c.krav ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
   return (
     <button className={first ? 'b hov' : 'b'} data-testid={`ul-doc-${d.id}`} disabled={!first} onClick={() => first && onOpen({ d: d.id, p: first })}
-      style={{ ...row, background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
+      style={row}>
       <span style={{ minWidth: 0 }}>
         <span className="ell" style={{ display: 'block', fontSize: 14, lineHeight: 1.4 }} title={d.name}>{d.name}</span>
         <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{kindOf(d)}</span>
@@ -173,13 +169,13 @@ function DocRow({ d, c, open, n, h, first, on, onOpen }: { d: Doc; c: Record<Pag
   )
 }
 
-function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen: () => void }) {
+function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen?: () => void }) {
   const { calc } = useProject()
   const ps = f.posts.filter((nr) => calc.posts[nr])
   const h = ps.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
   const nrs = ps.length > 8 ? ps.slice(0, 8).join(', ') + ' …' : ps.join(', ')
   return (
-    <button className="b hov" data-testid={`flag-${f.id}`} onClick={onOpen}
+    <button className={onOpen ? 'b hov' : 'b'} data-testid={`flag-${f.id}`} disabled={!onOpen} onClick={onOpen}
       style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '6px 24px', alignItems: 'start', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left', background: on ? 'rgba(23,22,43,.045)' : undefined, boxShadow: on ? 'inset 2px 0 0 var(--ink)' : undefined }}>
       <span style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 10, alignItems: 'start', minWidth: 0 }}>
         <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 20 }}>

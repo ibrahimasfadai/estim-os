@@ -2,6 +2,7 @@
 import { assumedPosts, sectionUnknown, tSource } from '../../lib/truth'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
+import { useReturned } from '../underlag'
 import { sessionMap } from '../../projects'
 import { Search } from 'lucide-react'
 import { useProject } from '../context'
@@ -16,6 +17,8 @@ import { MoRooms, roomTable } from './parts/mo-rooms'
 
 // open sections survive tab switches (not reloads)
 const openMem = sessionMap<ProjectId, Set<string>>()
+/** The search and the view last used, which the way back from Underlag shows again (§7.5). */
+const viewMem = sessionMap<ProjectId, { q: string; view: 'sec' | 'room' }>()
 
 const LEGEND = (['B', 'R', 'A', 'SM'] as const).map((l) => LV[l])
 /** The row of the posts outside the total, after the moments. */
@@ -34,13 +37,15 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 
 export default function Moment() {
   const { id, b, calc, st, sel, fold, edits } = useProject()
-  const [q, setQ] = useState('')
+  const kept = useReturned() ? viewMem.get(id) : undefined
+  const [q, setQ] = useState(() => kept?.q ?? '')
   const [params, setParams] = useSearchParams()
   const onlyAssumed = params.get(ONLY_ASSUMED[0]) === ONLY_ASSUMED[1]
   const assumed = useMemo(() => new Set(assumedPosts(b, calc)), [b, calc])
   const showAll = () => setParams((ps) => { const n = new URLSearchParams(ps); n.delete(ONLY_ASSUMED[0]); return n })
   const rumT = roomTable(b.tables)
-  const [view, setView] = useState<'sec' | 'room'>('sec')
+  const [view, setView] = useState<'sec' | 'room'>(() => kept?.view ?? 'sec')
+  useEffect(() => { viewMem.set(id, { q, view }) }, [id, q, view])
   const byRoom = !!rumT && view === 'room'
   const selNr = sel?.startsWith('p:') ? sel.slice(2) : null
   const selSec = sel?.startsWith('s:') ? sel.slice(2) : null

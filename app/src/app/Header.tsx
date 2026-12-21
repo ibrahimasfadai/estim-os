@@ -54,9 +54,9 @@ export default function Header() {
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
   // Moment, Mängdunderlag and Frågor och risker offer the panel from the header (as the reference design); elsewhere only to
-  // bring back a closed pick
+  // bring back a closed pick, and never on Underlag, which shows its pages itself
   const panelTab = w.kind === 'project' && PANEL_TABS.includes(w.tab)
-  const showPanelBtn = !!pid && w.kind === 'project' && (panelTab || (panel === 'closed' && picked))
+  const showPanelBtn = !!pid && w.kind === 'project' && w.tab !== 'underlag' && (panelTab || (panel === 'closed' && picked))
   const togglePanel = () => { if (panelShown) { setUi({ panel: 'closed' }); setPeek(false) } else { setUi({ panel: 'open' }); setPeek(true) } }
 
   return (

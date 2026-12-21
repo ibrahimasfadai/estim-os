@@ -1,6 +1,7 @@
 // Owner: U3. The sticky source panel: context card, splitter, source viewer. Bredda / Smalare / Dölj.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronsLeftRight, ChevronsRightLeft, X } from 'lucide-react'
+import { ChevronsLeftRight, ChevronsRightLeft, Maximize2, X } from 'lucide-react'
+import { useParams } from 'react-router'
 import { refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { Splitter, SPLIT_DEFAULT } from '../../viewers/Splitter'
@@ -8,14 +9,19 @@ import { ContextCard, sectionRefs } from './ContextCard'
 import { SourceViewer, type ViewMode } from './SourceViewer'
 import { onRequest, takePending } from './bus'
 import { useShellUi } from '../../app/ui'
+import { useFileAt, useOpenInUnderlag } from '../underlag'
 
 export default function Kallpanel() {
   const { b, sel, target, select } = useProject()
   const panel = useStore((s) => s.ui.panel)
   const peek = useShellUi((s) => s.panelPeek)
   const setPeek = useShellUi((s) => s.setPanelPeek)
+  // Underlag shows its pages itself
+  const onUnderlag = useParams().tab === 'underlag'
+  const { go } = useFileAt()
+  const toUnderlag = useOpenInUnderlag()
   // the panel takes room once something with a source is picked, or when opened from the header
-  const hidden = panel === 'closed' || (!sel && !target && !peek)
+  const hidden = onUnderlag || panel === 'closed' || (!sel && !target && !peek)
   const split = useStore((s) => s.ui.split)
   const setUi = useStore((s) => s.setUi)
   const [pulse, setPulse] = useState(false)
@@ -33,12 +39,16 @@ export default function Kallpanel() {
     return () => ro.disconnect()
   }, [hidden, panel])
 
-  // refs opened from outside the provider (search)
+  // refs opened from outside the provider (search); on Underlag their page opens there
   useEffect(() => {
-    const take = () => { const p = takePending(); if (p) select(p.sel, p.ref) }
+    const take = () => {
+      const p = takePending()
+      if (p && onUnderlag) go(p.ref, p.sel, p.ref)
+      else if (p) select(p.sel, p.ref)
+    }
     take()
     return onRequest(take)
-  }, [select])
+  }, [select, onUnderlag, go])
 
   const secRefs = useMemo(() => (sel?.startsWith('s:') ? sectionRefs(b, sel.slice(2)) : []), [b, sel])
   const refs = useMemo(() => (sel?.startsWith('s:') ? secRefs.map((x) => x.ref) : refsOf(b, sel)), [b, sel, secRefs])
@@ -80,6 +90,7 @@ export default function Kallpanel() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flex: 'none' }}>
           <span className="lbl">Källa i underlaget</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {shown && <button className="btnp" onClick={() => toUnderlag(shown, sel)} style={hb}><Maximize2 size={12} strokeWidth={1.8} />Öppna i Underlag</button>}
             <button className="btn" data-testid="panel-wide" onClick={() => setUi({ panel: wide ? 'open' : 'wide' })} aria-pressed={wide}
               aria-label={wide ? 'Gör källpanelen smalare' : 'Gör källpanelen bredare så att sidan går att läsa'} style={hb}>
               {wide ? <ChevronsRightLeft size={13} strokeWidth={1.6} /> : <ChevronsLeftRight size={13} strokeWidth={1.6} />}{wide ? 'Smalare' : 'Bredda'}

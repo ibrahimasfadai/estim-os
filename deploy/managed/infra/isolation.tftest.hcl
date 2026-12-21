@@ -43,12 +43,23 @@ mock_provider "google" {
     override_during = plan
     values          = { name = "projects/example-develop/roles/estimWakeReader" }
   }
+  override_resource {
+    target          = google_compute_global_address.public[0]
+    override_during = plan
+    values          = { address = "192.0.2.10" }
+  }
+  override_resource {
+    target          = google_certificate_manager_dns_authorization.public[0]
+    override_during = plan
+    values          = { id = "projects/example-develop/locations/global/dnsAuthorizations/estim-dev" }
+  }
 }
 
 variables {
   projects    = { development = "example-develop", production = "example-production" }
   environment = "development"
   firms       = ["0123456789abcdef0123", "aaaaaaaaaaaaaaaaaaaa"]
+  domain      = "estim.example"
   release = {
     vm_image = "estim-reader-${sha1("host")}"
     digests  = { for name in ["app", "parts", "gateway", "consumer", "proxy"] : name => "sha256:${sha256(name)}" }
@@ -100,9 +111,11 @@ run "no_early_release" {
       length(google_storage_bucket_iam_member.staging) == 0 &&
       length(google_storage_bucket_iam_member.vertex) == 0 &&
       length(google_project_iam_member.model) == 0 &&
-      !contains(keys(google_project_service.api), "aiplatform")
+      !contains(keys(google_project_service.api), "aiplatform") &&
+      output.public_address == null && length(google_compute_global_forwarding_rule.https) == 0 &&
+      !contains(keys(google_project_service.api), "certificatemanager")
     )
-    error_message = "The initial plan must leave the runtimes, their access and the model disabled."
+    error_message = "The initial plan must leave the runtimes, their access, the model and the public address disabled."
   }
 }
 
@@ -356,6 +369,28 @@ run "development_browser_entry" {
   }
   assert {
     condition = (
+      contains(keys(google_project_service.api), "certificatemanager") &&
+      google_compute_region_network_endpoint_group.app[0].cloud_run[0].service == "estim-dev" &&
+      google_compute_backend_service.app[0].load_balancing_scheme == "EXTERNAL_MANAGED" &&
+      google_certificate_manager_dns_authorization.public[0].domain == "estim.example" &&
+      google_certificate_manager_certificate.public[0].managed[0].domains == tolist(["estim.example"]) &&
+      google_certificate_manager_certificate.public[0].managed[0].dns_authorizations == tolist([
+        google_certificate_manager_dns_authorization.public[0].id
+      ]) &&
+      google_certificate_manager_certificate_map_entry.public[0].hostname == "estim.example" &&
+      { for k, r in { https = google_compute_global_forwarding_rule.https[0], http = google_compute_global_forwarding_rule.http[0] } :
+        k => [r.port_range, r.ip_address, r.load_balancing_scheme]
+        } == {
+        https = ["443", google_compute_global_address.public[0].address, "EXTERNAL_MANAGED"]
+        http  = ["80", google_compute_global_address.public[0].address, "EXTERNAL_MANAGED"]
+      } &&
+      google_compute_url_map.redirect[0].default_url_redirect[0].https_redirect &&
+      google_compute_url_map.redirect[0].default_url_redirect[0].redirect_response_code == "PERMANENT_REDIRECT"
+    )
+    error_message = "The domain must reach the app over HTTPS with a DNS-proven certificate, and plain HTTP must answer 308."
+  }
+  assert {
+    condition = (
       alltrue([for bucket in google_storage_bucket.files :
         bucket.public_access_prevention == "enforced" && bucket.uniform_bucket_level_access
       ])
@@ -371,6 +406,47 @@ run "reject_unserved_browser_origin" {
     target          = google_cloud_run_v2_service.service["app"]
     override_during = plan
     values          = { urls = ["https://estim-dev-alias.run.app"] }
+  }
+  expect_failures = [output.development_login_url]
+}
+
+run "domain_origin" {
+  command = plan
+  variables { release = merge(var.release, { public_app = true, public_host = "estim.example" }) }
+  override_resource {
+    target          = google_certificate_manager_certificate.public[0]
+    override_during = plan
+    values          = { managed = { state = "ACTIVE" } }
+  }
+  assert {
+    condition = (
+      output.development_login_url == "https://estim.example/logga-in" &&
+      [for e in google_cloud_run_v2_service.service["app"].template[0].containers[0].env :
+        e.value if e.name == "PUBLIC_ORIGIN"
+      ] == ["https://estim.example"]
+    )
+    error_message = "Once its certificate is active, the domain is the one origin Estim answers."
+  }
+}
+
+run "reject_unissued_domain_origin" {
+  command = plan
+  variables { release = merge(var.release, { public_app = true, public_host = "estim.example" }) }
+  override_resource {
+    target          = google_certificate_manager_certificate.public[0]
+    override_during = plan
+    values          = { managed = { state = "PROVISIONING" } }
+  }
+  expect_failures = [output.development_login_url]
+}
+
+run "reject_uncertified_domain_origin" {
+  command = plan
+  variables { release = merge(var.release, { public_app = true, public_host = "other.example" }) }
+  override_resource {
+    target          = google_certificate_manager_certificate.public[0]
+    override_during = plan
+    values          = { managed = { state = "ACTIVE" } }
   }
   expect_failures = [output.development_login_url]
 }
@@ -537,6 +613,7 @@ run "production" {
       alltrue([for secret in google_secret_manager_secret.setting : secret.project == "example-production"]) &&
       length(google_compute_instance.reader) == 0 && length(google_cloud_run_v2_service.service) == 0 &&
       length(google_cloud_scheduler_job.wake) == 0 && length(google_service_account.scheduler) == 0 &&
+      length(google_compute_global_address.public) == 0 && length(google_certificate_manager_certificate.public) == 0 &&
       !contains(keys(google_project_service.api), "cloudscheduler") &&
       !contains(keys(google_project_service.api), "monitoring") &&
       !contains(keys(google_project_service.api), "aiplatform") &&

@@ -247,7 +247,9 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, files
         if event["nr"] is not None:
             edits.append(event)
         event["number"] = len(edits) + 1
-    changes = {e["nr"]: e["quantity"] for e in edits}
+    # A quantity set back to the reading's is no correction.
+    read = {p["nr"]: p["q"] for p in bundle["posts"]}
+    changes = {nr: q for nr, q in {e["nr"]: e["quantity"] for e in edits}.items() if q != read.get(nr)}
     gaps = sources.get("quantityGaps", {})
     missing = set(gaps.get("posts", []))
     filled = frozenset(p["nr"] for p in bundle["posts"] if p["nr"] in missing and p["nr"] in changes

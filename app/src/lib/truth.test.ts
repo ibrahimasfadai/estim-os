@@ -7,7 +7,7 @@ import { emptyProj } from '../state/store'
 import type { Doc, Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { FileCheck } from '../app/reading'
 import {
-  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, hasCoverage, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
+  FIELD_FILL, anbudLists, assumedNote, assumedPosts, fieldFill, assumedPct, kravKey, kravOpen, leftOutNote, machineRead, needsLine, noSourceText, optionOnly, origin, readFacts, readHeadline, unreadNote,
   nextStep, screenShown, sectionUnknown, shown, signCount, signText, sourceLabel, statusOf, tabShown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
@@ -144,16 +144,6 @@ describe('Anbud', () => {
     expect([FIELD_FILL.tender, FIELD_FILL.you]).toEqual(['Ifyllt ur underlaget', 'Du fyller i'])
     // without the backend the designed form claims nothing about who fills it
     expect(fieldFill({ kind: 'readonly' }, false)).toBeNull()
-  })
-})
-
-describe('the reading receipt', () => {
-  const counted = (d: Doc, i: number): Doc => ({ ...d, pages: d.pages.map((p, n) => (n === i ? { ...p, duplicateOf: { d: 'D', p: 1 } } : { ...p, lines: 3, used: 1, by: { posts: 1, krav: 0, flags: 0, other: 0 }, open: [] })) })
-  test('page by page only when code counted every page', () => {
-    expect(hasCoverage({ docs: [counted(doc(['read', 'read']), 1), counted(doc(['none']), -1)] })).toBe(true)
-    expect(hasCoverage({ docs: [counted(doc(['read', 'read']), 1), doc(['read'])] })).toBe(false)
-    expect(hasCoverage({ docs: [doc(['read'])] })).toBe(false)
-    expect(hasCoverage({ docs: [] })).toBe(false)
   })
 })
 

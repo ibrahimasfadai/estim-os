@@ -140,7 +140,8 @@ push would then deploy code whose SQL or infrastructure is not live. After the a
 
 Google trusts the workflow through the workload identity pool `estim-dev-github`, made outside Terraform. Its provider
 takes only this file on main, in the GitHub environment `development`, for a push. That environment holds the
-project, the account, the provider and `APP_URL`, the address the check asks, as secrets.
+project, the account, the provider and `APP_URL`, the address the check asks, as secrets. `APP_URL` must name the
+host the app answers, so [a switch of that host](README.md#browser-login-in-development) sets it too.
 
 ### On-demand reader
 

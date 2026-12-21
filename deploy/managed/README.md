@@ -88,16 +88,22 @@ alone. Anyone can then reach that service over HTTPS. Parts, gateway and wake ke
 and IAM checks. Bucket grants and model limits stay unchanged. Production rejects the release.
 
 Use the `development_login_url` output. Estim checks the exact `Host` on every request and the HTTPS
-`Origin` on writes, so it answers one host, `public_host` in the release. Left out, that is the native
-`estim-dev-<project-number>.europe-north1.run.app`, which Terraform checks against Cloud Run's reported URLs.
-Cloud Run must allow its native URL and the project policy must permit this ingress and invoker setting.
+`Origin` on writes, so it answers one host, the demo address in the `domain` variable. `public_host` in the
+release overrides it. Set to the native `estim-dev-<project-number>.europe-north1.run.app`, Terraform checks it
+against Cloud Run's reported URLs. Cloud Run must allow its native URL and the project policy must permit this
+ingress and invoker setting. The run.app address answers 403 while the app answers the domain.
 
-A [global load balancer](infra/balancer.tf) also serves the demo address, the `domain` variable, and plain
-HTTP there answers 308 to HTTPS. Its Certificate Manager certificate is proven by DNS: the CNAME record in
-the `public_address` output lets it become `ACTIVE` while the A record still points elsewhere. The balancer
-passes the `Host` on, so until the switch Estim refuses the domain with 403. To switch, set `public_host` to
-the domain, which Terraform refuses until the certificate is active, and point the A record at the output's
-IP. The run.app address stops answering when `PUBLIC_ORIGIN` changes.
+A [global load balancer](infra/balancer.tf) serves the domain, and plain HTTP there answers 308 to HTTPS. Its
+Certificate Manager certificate is proven by DNS: the CNAME record in the `public_address` output lets it become
+`ACTIVE` while the A record still points elsewhere. Terraform refuses the domain as the host until then. The
+deploy's check asks `APP_URL`, a secret of the environment `development`, so it must name the host the app answers.
+
+The commit that made the domain the default host changes `infra/`, so its development run stops before building,
+and so does every later merge until `APPLIED` names it. To switch, apply from that commit's tree, point the A
+record at the output's IP, set `APP_URL` to `https://` and the domain, then set `APPLIED` to the commit.
+**To roll back the domain**, start the pilot VM if it was stopped and point the A record back at it. After one
+TTL, set `public_host` to the run.app host in the private release file and apply, then set `APP_URL` back to
+that address.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
 Add a firm and its estimators with `.venv/bin/python deploy/managed/onboard.py --project <id> --firm <name>

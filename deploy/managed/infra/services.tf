@@ -33,8 +33,8 @@ locals {
   enabled    = var.release != null && !local.production
   public_app = local.enabled ? var.release.public_app : false
   registry   = "${local.region}-docker.pkg.dev"
-  # The one host the app answers: its run.app address, or the load balancer's domain once its certificate is active.
-  public_host = local.enabled ? coalesce(var.release.public_host, local.host) : local.host
+  # The one host the app answers: the load balancer's domain, or release.public_host, which a rollback sets to run.app.
+  public_host = local.enabled ? coalesce(var.release.public_host, var.domain) : local.host
   proxy       = local.enabled ? "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/proxy@${var.release.proxy}" : null
   services = {
     app = {

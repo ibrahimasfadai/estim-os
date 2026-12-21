@@ -9,8 +9,8 @@ Which migrations Finland took is the variable APPLIED of the GitHub environment 
 read. So a migration file the base holds counts as not yet taken when HEAD changes it: the database is built from the
 SQL just before main added the oldest such file, and then takes every migration file main added since, in the order it
 added them. HEAD's new migration files come last. With none of the base's files changed, the database is built from
-the base's SQL and takes HEAD's new files. An edit to drop_leftovers.sql fails here: Finland took it, and the objects
-it drops were never in any commit's SQL.
+the base's SQL and takes HEAD's new files. A migration file HEAD no longer holds is never applied: delete one once
+Finland took it.
 
     .venv/bin/python -I deploy/managed/upgrade_check.py <base>
 """

@@ -29,7 +29,7 @@ import psycopg
 
 ROOT = Path(__file__).resolve().parents[2]
 FRESH = ("api/schema.sql", "deploy/managed/services.sql", "deploy/managed/wake.sql")
-MIGRATIONS = "deploy/managed/*.sql"
+MIGRATIONS = ":(glob)deploy/managed/*.sql"    # * stops at /, so files in subfolders are not migrations
 # Each login and its group, as deploy/managed/check.sh makes them.
 LOGINS = (("estim_api", "estim_app"), ("broker", "estim_parts"), ("gateway", "estim_gateway"),
           ("reader", "estim_consumer"), ("observer", "estim_wake"))

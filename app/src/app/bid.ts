@@ -3,6 +3,8 @@
 // tender being read decision D18's words, which put the reading under Nästa steg and the bid status in the status place.
 import { API, api } from '../projects'
 import { pending, type Phase } from './reading'
+import { useReadings } from './readings'
+import { toast } from '../export/download'
 import { fmtDate, fmtNum } from '../lib/format'
 
 export type BidStatus = 'new' | 'calculating' | 'submitted' | 'won' | 'lost' | 'declined'
@@ -98,10 +100,14 @@ export function kronor(typed: string): number | null | undefined {
   return Number(digits) <= 999_999_999_999 ? Number(digits) : undefined
 }
 
-/** Set a tender's bid status (POST /api/projects/<slug>/status); the bid as the API stored it, or null when it did not. */
-export async function setBid(id: string, bid: Bid): Promise<Bid | null> {
+/** Set a tender's bid status (POST /api/projects/<slug>/status). It stands once the API stored it, and the toast says
+ * `said`. When the API did not store it, the status before stands and the toast says so. Whether it was stored. */
+export async function saveBid(id: string, bid: Bid, said: string): Promise<boolean> {
   const r = await api(`${API}/api/projects/${encodeURIComponent(id)}/status`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bid),
   }).catch(() => null)
-  return r?.ok ? ((await r.json()) as Bid) : null
+  const stored = r?.ok ? ((await r.json().catch(() => null)) as Bid | null) : null
+  if (stored) useReadings.setState((s) => ({ bids: { ...s.bids, [id]: stored } }))
+  toast(stored ? said : 'Statusen är inte sparad.')
+  return !!stored
 }

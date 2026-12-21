@@ -1,8 +1,12 @@
 // bun test src/app/bid.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
-import { expect, test } from 'bun:test'
-import { STATUS, TABS, amountOf, bidMeta, bidStatus, bidStep, inTab, kronor, readingStep, type Bid, type BidStatus } from './bid'
+import { afterEach, expect, test } from 'bun:test'
+import { DIALOG, STATUS, TABS, amountOf, bidMeta, bidStatus, bidStep, inTab, kronor, markedAs, readingStep, saveBid, type Bid, type BidStatus } from './bid'
+import { useReadings } from './readings'
 import { fmtDate, parseDate } from '../lib/format'
+
+const real = { fetch: globalThis.fetch, document: globalThis.document }
+afterEach(() => { Object.assign(globalThis, real); useReadings.setState({ bids: {} }) })
 
 /** What the estimator reads, with the app's non-breaking spaces as plain ones. */
 const seen = (t: string | null) => t && t.replaceAll('\u00a0', ' ').replaceAll('\u202f', ' ')
@@ -69,4 +73,25 @@ test('the dialog reads a date as the app writes it, and refuses one that is no d
   expect(parseDate('')).toBeNull()
   for (const wrong of ['31 feb 2026', '21 december 2026', '2026-12-21', '21 dec', '1.5 dec 2026', '21 dec 26'])
     expect(parseDate(wrong)).toBeUndefined()
+})
+
+test('a status the API did not store leaves the one before standing and says so; one it stored stands with its line', async () => {
+  const shown: string[] = []
+  // toast() keeps one box for the whole run, so each toast is read as its text is set, never through the box.
+  const element = () => ({ style: {}, dataset: {}, setAttribute() {}, replaceChildren() {}, append() {}, remove() {}, set textContent(text: string) { shown.push(text) } })
+  Object.assign(globalThis, { document: { createElement: element, body: { appendChild() {} } } })
+  const answer = (reply: () => Response) => { globalThis.fetch = (async () => reply()) as unknown as typeof fetch }
+  const before = bid({ status: 'submitted', amount: 7826738, day: '2026-12-21' })
+  useReadings.setState({ bids: { x: before } })
+  const refusals = [() => Response.json({ error: 'refused' }, { status: 400 }), () => new Response(null, { status: 403 }), () => { throw new TypeError('offline') }, () => new Response('<html>')]
+  for (const reply of refusals) {
+    answer(reply)
+    expect(await saveBid('x', bid({ status: 'calculating' }), markedAs('Brf Lönnen', 'calculating'))).toBe(false)
+    expect(await saveBid('x', bid({ status: 'won', day: '2026-12-22' }), DIALOG.won.saved('Brf Lönnen'))).toBe(false)
+  }
+  expect({ bids: useReadings.getState().bids, shown }).toEqual({ bids: { x: before }, shown: Array(8).fill('Statusen är inte sparad.') })
+  const won = bid({ status: 'won', day: '2026-12-22' })
+  answer(() => Response.json(won))
+  expect(await saveBid('x', won, DIALOG.won.saved('Brf Lönnen'))).toBe(true)
+  expect({ bids: useReadings.getState().bids, shown: shown.at(-1) }).toEqual({ bids: { x: won }, shown: DIALOG.won.saved('Brf Lönnen') })
 })

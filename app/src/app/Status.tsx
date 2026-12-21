@@ -3,9 +3,8 @@
 import { useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
-import { DIALOG, REASONS, STATUS, STATUSES, asked, bidMeta, kronor, markedAs, setBid, bidStatus, type Asked, type Bid, type BidStatus } from './bid'
+import { DIALOG, REASONS, STATUS, STATUSES, asked, bidMeta, kronor, markedAs, saveBid, bidStatus, type Asked, type Bid, type BidStatus } from './bid'
 import { useReadings } from './readings'
-import { toast } from '../export/download'
 import { fmtDate, fmtNum, parseDate } from '../lib/format'
 
 /** A status's 7 px dot; Ny's is a ring. */
@@ -26,19 +25,10 @@ export function StatusPill({ id, name, result }: { id: string; name: string; res
   const status = bidStatus(bid, result)
   const meta = bidMeta(bid)
 
-  // The status stands once the API stored it; when it did not, the pill keeps the one before.
-  const save = async (next: Bid, said: string) => {
-    const stored = await setBid(id, next)
-    if (stored) {
-      useReadings.setState((s) => ({ bids: { ...s.bids, [id]: stored } }))
-      toast(said)
-    }
-    return !!stored
-  }
   const pick = (s: BidStatus) => {
     setOpen(false)
     if (asked(s)) setAsk(s)
-    else void save({ ...NONE, status: s }, markedAs(name, s))
+    else void saveBid(id, { ...NONE, status: s }, markedAs(name, s))
   }
 
   return (
@@ -68,7 +58,7 @@ export function StatusPill({ id, name, result }: { id: string; name: string; res
         </>
       )}
       {ask && <Dialog s={ask} name={name} bid={bid ?? null} onCancel={() => setAsk(null)}
-        onSave={async (b) => { if (await save(b, DIALOG[ask].saved(name))) setAsk(null) }} />}
+        onSave={async (b) => { if (await saveBid(id, b, DIALOG[ask].saved(name))) setAsk(null) }} />}
     </span>
   )
 }

@@ -615,6 +615,24 @@ def test_a_proposal_blocks_nothing_and_the_file_names_it_as_moment_does():
     assert saved["hours"] == 10 and rows[1][5:] == (10, "D1 s. 1", "Satt av dig")
 
 
+def test_the_file_names_a_level_as_the_screen_does_and_a_colleagues_quantity_as_a_colleagues():
+    """The Säkerhet column says what Moment's chip says to the person who downloads the file."""
+    ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
+    posts = [{"nr": f"1.{i}", "sec": "1", "name": "Uttag", "unit": "st", "q": 4, "t": 1, "lvl": lvl, "refs": [ref]}
+             for i, lvl in enumerate(["B", "R", "A"], 1)]
+    bundle = {"posts": posts, "checklist": [], "flags": [], "krav": [], "products": []}
+    first = replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", [])
+    result = replay("run", "Husen", "1", bundle, {"refs": [ref]}, b"", [
+        {"nr": "1.3", "quantity": 5, "revision": first["revision"], "who": "kollega@firma.se"}])
+
+    def column(who):
+        rows = list(openpyxl.load_workbook(io.BytesIO(excel(result, [], who)), data_only=True)["Kalkyl"].values)
+        return [r[7] for r in rows[1:-1]]
+
+    assert column("du@firma.se") == ["Står i underlaget", "Räknat ur ritning", "Satt av en kollega"]
+    assert column("kollega@firma.se")[2] == "Satt av dig"
+
+
 def test_the_purchase_list_holds_the_rows_and_columns_of_inkop():
     """Swedish separators, so a spreadsheet in Sweden opens it in columns; a purchase with no count leaves it empty."""
     rows = purchases({"products": [{"name": "Kabel", "q": 12.5, "unit": "m", "enr": "24 803 65"},

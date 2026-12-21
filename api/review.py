@@ -263,7 +263,7 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
                 raise Refused(409, "incomplete estimate")
             if action == "export":
                 _record(db, slug, run, result, who, None, None, None)
-        return excel(result, bundle["docs"]) if action == "export" else purchases(result)
+        return excel(result, bundle["docs"], who) if action == "export" else purchases(result)
     p = next((p for p in result["posts"] if p["nr"] == body["nr"]), None)
     q = body["quantity"]
     if (not p or not p["included"] or p["unit"] == "%" or type(q) not in (int, float)
@@ -280,10 +280,10 @@ def _record(db: Connection, slug: str, run: str, result: dict, who: str, nr, bef
     """, (len(result["history"]) + 1, who, result["revision"], nr, before, quantity, slug, run))
 
 
-# Where a quantity comes from, in the words a private reading's screen uses (app/src/lib/truth.ts, origin, and
-# Moment's legend for a proposal). Every level of a post the calculation includes has its word.
-LEVELS = {"B": "Mängd angiven", "R": "Mängd räknad", "A": "Mängd antagen", "SM": "Mängd okänd", "SP": "Förslag",
-          "I": "Satt av dig"}
+# Where a quantity comes from, in the words of the screen (app/src/ui/level.ts, LV). Every level of a post the
+# calculation includes has its word; a saved quantity is the downloader's own or a colleague's, as truth.ts origin says.
+LEVELS = {"B": "Står i underlaget", "R": "Räknat ur ritning", "A": "Inte i underlaget", "SM": "Saknar mängd",
+          "SP": "Förslag"}
 
 
 def purchases(result: dict) -> bytes:
@@ -302,9 +302,9 @@ def purchases(result: dict) -> bytes:
     return ("\ufeff" + out.getvalue()).encode()
 
 
-def excel(result: dict, docs: list) -> bytes:
+def excel(result: dict, docs: list, who: str | None = None) -> bytes:
     """Numeric values from the same calculation as the approved screen. Treat all tender text as literal. Name
-    each source as the screen does, with no page for a document of one page."""
+    each source and level as the screen does for the person who downloads, with no page for a document of one page."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -326,6 +326,13 @@ def excel(result: dict, docs: list) -> bytes:
             cell.font = Font(bold=True, color="FFFFFF")
         return ws
 
+    last = {e["nr"]: e.get("who") for e in result["history"] if e["nr"] is not None}
+
+    def level(post):
+        if not post["corrected"]:
+            return LEVELS[post["lvl"]]
+        return "Satt av en kollega" if who and last.get(post["nr"]) not in (None, who) else "Satt av dig"
+
     def sources(row):
         def label(ref):
             short, pages = names.get(ref["d"], (ref["d"], 0))
@@ -335,7 +342,7 @@ def excel(result: dict, docs: list) -> bytes:
     estimate = sheet("Kalkyl", "C2", ["Nr", "Post", "Mängd", "Enhet", "Tid/enhet", "Timmar", "Källa", "Säkerhet"],
                      [12, 45, 15, 11, 14, 15, 32, 22], (
                          [p["nr"], p["name"], p["q"], p["unit"], p["t"], p["h"], sources(p),
-                          LEVELS["I" if p["corrected"] else p["lvl"]]] for p in result["posts"] if p["included"]))
+                          level(p)] for p in result["posts"] if p["included"]))
     estimate.append(["Totalt", result["name"], None, None, None, result["hours"]])
     for cell in estimate[estimate.max_row]:
         cell.font = Font(bold=True)

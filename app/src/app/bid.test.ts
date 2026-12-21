@@ -52,7 +52,12 @@ test('each filter pill counts the statuses it holds, and Alla counts every row',
 test('Belopp is the typed sum in whole kronor, else a dash', () => {
   expect(kronor('7 826 738')).toBe(7826738)
   expect(kronor('3 310 000 kr')).toBe(3310000)
+  expect(kronor('7\u00a0826\u00a0738')).toBe(7826738)
   expect(kronor('  ')).toBeNull()
+  expect(kronor('999 999 999 999')).toBe(999999999999)
+  // öre, another unit or a sum past the API's limit is refused rather than read as more kronor
+  for (const wrong of ['7 826 738,50', '3 310 000,00 kr', '7.826.738', '1 000 000 000 000', '12 tkr', '-5'])
+    expect(kronor(wrong)).toBeUndefined()
   expect(seen(amountOf(bid({ status: 'submitted', amount: kronor('7 826 738') })))).toBe('7 826 738 kr')
   expect(amountOf(bid({ status: 'calculating' }))).toBe('–')
   expect(amountOf(undefined)).toBe('–')

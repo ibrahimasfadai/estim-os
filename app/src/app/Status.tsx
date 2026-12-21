@@ -86,10 +86,11 @@ function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bi
   const [note, setNote] = useState(bid?.note ?? '')
   const [busy, setBusy] = useState(false)
   const iso = d.sum ? parseDate(day) : null
+  const amount = d.sum ? kronor(sum) : null
   const save = async () => {
-    if (busy || iso === undefined) return
+    if (busy || iso === undefined || amount === undefined) return
     setBusy(true)
-    await onSave({ status: s, amount: d.sum ? kronor(sum) : null, day: iso, reason: d.why ? reason : null, note: note.trim() || null })
+    await onSave({ status: s, amount, day: iso, reason: d.why ? reason : null, note: note.trim() || null })
     setBusy(false)
   }
   const field = { display: 'flex', flexDirection: 'column', gap: 6 } as const
@@ -109,7 +110,7 @@ function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bi
             <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 12 }}>
               <label style={field}><span className="lbl">{d.sum}</span>
                 <span style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <input className="in num" data-testid="status-sum" inputMode="numeric" value={sum} onChange={(e) => setSum(e.target.value)} style={{ width: '100%', paddingRight: 36 }} />
+                  <input className="in num" data-testid="status-sum" inputMode="numeric" value={sum} onChange={(e) => setSum(e.target.value)} aria-invalid={amount === undefined} style={{ width: '100%', paddingRight: 36 }} />
                   <span style={{ position: 'absolute', right: 12, fontSize: 13, color: 'var(--ink-2)' }}>kr</span>
                 </span>
               </label>
@@ -135,7 +136,7 @@ function Dialog({ s, name, bid, onCancel, onSave }: { s: Asked; name: string; bi
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '16px 24px 22px' }}>
           <button type="button" className="btn" onClick={onCancel}>Avbryt</button>
-          <button type="submit" className="btnp" data-testid="status-save" disabled={busy || iso === undefined}>{d.save}</button>
+          <button type="submit" className="btnp" data-testid="status-save" disabled={busy || iso === undefined || amount === undefined}>{d.save}</button>
         </div>
       </form>
     </div>,

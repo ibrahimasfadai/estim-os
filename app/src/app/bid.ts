@@ -87,10 +87,15 @@ export function bidMeta(bid: Bid | null | undefined): string | null {
 /** Belopp in the list: the amount a bid was submitted or won for, else none. */
 export const amountOf = (bid: Bid | null | undefined) => (bid?.amount == null ? '–' : `${fmtNum(bid.amount)} kr`)
 
-/** The whole kronor in what the estimator typed, null for none. */
-export function kronor(typed: string): number | null {
-  const digits = [...typed].filter((c) => c >= '0' && c <= '9').join('')
-  return digits ? Number(digits) : null
+/** The whole kronor the estimator typed, digits and spaces with or without kr after them: null for nothing, undefined
+ * for anything else, öre and amounts past the API's limit included. */
+export function kronor(typed: string): number | null | undefined {
+  const text = typed.trim()
+  const chars = [...(text.toLowerCase().endsWith('kr') ? text.slice(0, -2) : text)]
+  if (!chars.every((c) => (c >= '0' && c <= '9') || c.trim() === '')) return undefined
+  const digits = chars.filter((c) => c >= '0' && c <= '9').join('')
+  if (!digits) return null
+  return Number(digits) <= 999_999_999_999 ? Number(digits) : undefined
 }
 
 /** Set a tender's bid status (POST /api/projects/<slug>/status); the bid as the API stored it, or null when it did not. */

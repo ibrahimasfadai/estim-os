@@ -335,11 +335,12 @@ CREATE TABLE jobs (
     reason text, attempt uuid, worker name, lease_until timestamptz,
     verified_files integer NOT NULL DEFAULT 0, files jsonb, preview jsonb, failure jsonb, draft jsonb,
     checked_groups jsonb NOT NULL DEFAULT '{}',
-    -- The named step the reading has reached once its files are read, as the worker last reported it.
-    step text CHECK (step IN ('facts','build','link')),
     recovered boolean NOT NULL DEFAULT false,
     -- Private from submission, including jobs that never dispatch. No runtime SELECT grant.
     trace_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    -- The named step the reading has reached once its files are read, as the worker last reported it. Last, as
+    -- reading_step.sql's ADD COLUMN puts it on an existing database.
+    step text CHECK (step IN ('facts','build','link')),
     CHECK (NOT recovered OR (state IN ('completed','stopped') AND worker IS NULL AND lease_until IS NULL
                              AND NOT dispatching AND reason IS DISTINCT FROM 'reconciliation')),
     UNIQUE (firm, id), UNIQUE (firm, tender),
@@ -597,8 +598,13 @@ CREATE VIEW job_rights AS
     WHERE a.role = 'owner'
     FOR SHARE OF m,r,a,w;
 
+-- Its columns are named, not j.*, so that a column added to jobs on an existing database leaves its shape as a fresh
+-- one has it. locked_attempt fills a row of it by position, with the same names.
 CREATE VIEW authorized_jobs AS
-    SELECT j.*, u.expires, u.state AS upload_state
+    SELECT j.firm, j.tender, j.id, j.submitted, j.sealed, j.requeued, j.progress, j.first_source, j.finished, j.refusal,
+        j.person, j.suffix, j.inputs, j.verified, j.verified_bytes, j.steps, j.dispatching, j.state, j.reason,
+        j.attempt, j.worker, j.lease_until, j.verified_files, j.files, j.preview, j.failure, j.draft,
+        j.checked_groups, j.recovered, j.trace_id, u.expires, u.state AS upload_state
     FROM job_rights JOIN uploads u USING (firm, tender, person) JOIN jobs j USING (firm, tender, person, suffix)
     WHERE login = session_user;
 
@@ -700,7 +706,11 @@ BEGIN
         AND worker = claimant;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
     PERFORM FROM uploads WHERE tender = target FOR UPDATE;
-    SELECT j.*, u.expires, u.state INTO item FROM jobs j JOIN uploads u USING (firm, tender)
+    SELECT j.firm, j.tender, j.id, j.submitted, j.sealed, j.requeued, j.progress, j.first_source, j.finished, j.refusal,
+           j.person, j.suffix, j.inputs, j.verified, j.verified_bytes, j.steps, j.dispatching, j.state, j.reason,
+           j.attempt, j.worker, j.lease_until, j.verified_files, j.files, j.preview, j.failure, j.draft,
+           j.checked_groups, j.recovered, j.trace_id, u.expires, u.state
+        INTO item FROM jobs j JOIN uploads u USING (firm, tender)
         WHERE j.firm = company AND j.id = run AND j.attempt = ticket AND j.worker = claimant
         FOR UPDATE OF j;
     IF NOT FOUND THEN RAISE insufficient_privilege; END IF;

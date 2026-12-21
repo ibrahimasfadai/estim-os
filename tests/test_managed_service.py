@@ -18,11 +18,10 @@ from pathlib import Path
 from typing import LiteralString, cast
 
 import openpyxl
-import psycopg
 import pytest
 from client import Client
 from standin_identity import PROJECT, TOKEN
-from test_membership import firm, member, replica
+from test_membership import UPGRADE, firm, member, replica
 from test_rerun import pdf
 from test_workers import a4_pdf
 
@@ -38,17 +37,10 @@ CHUNK = 4 << 20
 NOTE = "Villkor arbetet i hus ett"
 
 
-@pytest.fixture(scope="module")
-def roles(cluster):
-    with psycopg.connect(cluster, user="postgres") as db:
-        db.execute("CREATE ROLE estim_consumer LOGIN")
-        db.execute("CREATE ROLE estim_parts LOGIN")
-        db.execute("CREATE ROLE estim_gateway LOGIN")
-
-
 @pytest.fixture
-def services(owner, roles, cluster):
-    owner.execute(cast(LiteralString, (ROOT / "deploy/managed/services.sql").read_text()))
+def services(owner, cluster):
+    if not UPGRADE:    # an upgraded schema holds its services already
+        owner.execute(cast(LiteralString, (ROOT / "deploy/managed/services.sql").read_text()))
     return {name: cluster + " user=estim_" + name for name in ("parts", "gateway", "consumer")}
 
 

@@ -128,6 +128,12 @@ of development is in progress, because a run reads `APPLIED` once, before it bui
 are the files it applied. When a difference needs no apply, such as a change to a comment alone, record
 the commit after review.
 
+The apply runs a migration file of `deploy/managed`, any `*.sql` file there but `services.sql` and `wake.sql`. The
+check of a pull request rehearses each one it adds or changes with [upgrade_check.py](upgrade_check.py). The
+database the file upgrades, once it took the file, must have a fresh build's schema, column order included, and pass
+`tests/test_managed_service.py`. Finland keeps the column order an apply leaves, so a new column goes last in
+`api/schema.sql` too.
+
 ```sh
 gh variable set APPLIED --env development --body <the commit's full hash>
 gh variable get APPLIED --env development

@@ -42,7 +42,8 @@ def cluster(tmp_path_factory):
         try:
             url = f"host='{sock}' dbname=postgres"
             with psycopg.connect(url, user="postgres") as owner:
-                owner.execute("CREATE ROLE estim_app LOGIN")
+                for role in ("estim_app", "estim_consumer", "estim_parts", "estim_gateway"):
+                    owner.execute(cast(LiteralString, f"CREATE ROLE {role} LOGIN"))
             yield url
         finally:
             subprocess.run(["pg_ctl", "-D", root, "-w", "stop"], check=True)
@@ -50,10 +51,25 @@ def cluster(tmp_path_factory):
         sock.rmdir()
 
 
+# Set by deploy/managed/upgrade_check.py: a commit, and the migration files that upgrade its SQL.
+UPGRADE = os.environ.get("ESTIM_UPGRADE_FROM")
+
+
+def installed() -> list[str]:
+    """api/schema.sql, or with UPGRADE the schema and services of that commit and then the migration files: the
+    database Finland has once it took them."""
+    if not UPGRADE:
+        return [(ROOT / "api/schema.sql").read_text()]
+    old = [subprocess.run(["git", "-C", ROOT, "show", f"{UPGRADE}:{path}"], capture_output=True, text=True,
+                          check=True).stdout for path in ("api/schema.sql", "deploy/managed/services.sql")]
+    return old + [(ROOT / path).read_text() for path in os.environ["ESTIM_UPGRADE_FILES"].split()]
+
+
 @pytest.fixture
 def owner(cluster):
     with psycopg.connect(cluster, user="postgres", autocommit=True) as db:
-        db.execute(cast(LiteralString, (ROOT / "api/schema.sql").read_text()))
+        for text in installed():
+            db.execute(cast(LiteralString, text))
         db.execute("SET search_path = estim, pg_catalog")
         yield db
         db.execute("DROP SCHEMA estim CASCADE")

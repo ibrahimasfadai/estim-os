@@ -52,7 +52,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           <div className="lbl" style={{ margin: '2px 0 8px' }}>Ladda ner</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 14, border: '1px solid #EBEAE6', borderRadius: 14 }}>
             <span style={{ width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><img src="/brand/export/excel.webp" alt="" style={{ display: 'block', width: 34, height: 'auto' }} /></span>
-            <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>Excel <span style={{ fontWeight: 400, color: 'var(--ink-2)' }}>.xlsx</span></span></span>
+            <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>Kalkyl i Excel <span style={{ fontWeight: 400, color: 'var(--ink-2)' }}>.xlsx</span></span></span>
             <button className="btnp" data-testid="export-xlsx" onClick={xlsx} style={{ height: 36, padding: '0 14px', fontSize: 13, flex: 'none' }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14" /></svg>{ex.xl ? 'Nedladdad' : 'Ladda ner'}
             </button>

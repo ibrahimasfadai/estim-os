@@ -22,7 +22,7 @@ import { Calculation, postEvidence } from './Calculation'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
 import { TableContext } from './TableContext'
 
-export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Utan post', fraga: 'Fråga till beställaren', info: INFO_LABEL, ej: 'Annan entreprenad' }
+export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: INFO_LABEL, ej: 'Annan entreprenad' }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
 const Q_SRC: Record<string, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', SM: 'Saknar mängd', SP: 'Förslag', EXT: 'Utanför timmar', I: 'Satt av dig', SC: 'Mängd satt av dig' }
 

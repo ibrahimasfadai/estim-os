@@ -170,7 +170,7 @@ test('each post states where its quantity comes from and whether it has a source
   await expect(page.getByRole('heading', { name: 'Antagna mängder' })).toBeVisible()
 })
 
-test('a requirement says "Utan post" only when no post is linked', async ({ page }) => {
+test('a requirement says "Ingen egen post" only when no post is linked', async ({ page }) => {
   await page.goto(`${P}/krav`)
   await expect(page.getByTestId('krav-flt-utan')).toHaveText('Utan post i kalkylen2')
   await expect(page.getByTestId('krav-flt-fraga')).toHaveText('Fråga till beställaren1')
@@ -179,11 +179,11 @@ test('a requirement says "Utan post" only when no post is linked', async ({ page
   await expect(page.getByTestId('krav-K1')).toContainText('Kopplad')
   await expect(page.getByTestId('krav-K2')).toContainText('Fråga till beställaren')
   await expect(page.getByTestId('krav-K2')).toContainText('1.3 Lastbalansering')
-  await expect(page.getByTestId('krav-K3')).toContainText('Utan post')
-  await expect(page.getByTestId('krav-K4')).toContainText('Utan post')
+  await expect(page.getByTestId('krav-K3')).toContainText('Ingen egen post')
+  await expect(page.getByTestId('krav-K4')).toContainText('Ingen egen post')
   for (const row of await page.locator('[data-testid^="krav-K"]').all()) {
     const t = await row.innerText()
-    expect(t.includes('Utan post') && t.includes('Finns i'), t).toBe(false)
+    expect(t.includes('Ingen egen post') && t.includes('Finns i'), t).toBe(false)
   }
   await page.getByTestId('krav-K2').click()
   await expect(page.getByTestId('kallpanel')).toContainText('Fråga till beställaren')
@@ -297,7 +297,7 @@ test('Underlag lists the unread files, then every page with what it gave', async
   await p1.getByTestId('ul-open-K3').click()
   const panel = page.getByTestId('kallpanel')
   await expect(panel).toContainText('Laddplatserna skyltas enligt beställarens anvisning.')
-  await expect(panel).toContainText('Utan post')
+  await expect(panel).toContainText('Ingen egen post')
   await expect(panel).toContainText('Sida 1 av 2')
   await expect(panel.locator('[data-box="1"][data-focus="true"]')).toHaveCount(1)
 })
@@ -323,12 +323,12 @@ test('a condition sits apart from work and material and never reads as lacking a
   const k6 = page.getByTestId('krav-K6')
   await expect(k6).toContainText('Villkor')
   await expect(k6).toContainText('Bedöms för sig')
-  await expect(k6).not.toContainText('Utan post')
+  await expect(k6).not.toContainText('Ingen egen post')
   await k6.click()
   await expect(page.getByTestId('krav-detail-K6')).toContainText('Ingen post tar raden. Raden bedöms för sig.')
   await expect(page.getByTestId('kallpanel')).toContainText('Leveranskrav · Villkor')
   await expect(page.getByTestId('kallpanel')).toContainText('Bedöms för sig')
-  await expect(page.getByTestId('kallpanel')).not.toContainText('Utan post')
+  await expect(page.getByTestId('kallpanel')).not.toContainText('Ingen egen post')
 
   await page.goto(`${P}/oversikt`)
   await expect(page.getByRole('region', { name: 'Underlaget' })).toContainText('1bedöms för sig')
@@ -463,7 +463,7 @@ test.describe('Anbud', () => {
     for (const it of items) {
       const row = page.getByTestId(`anbud-${it.sel}`)
       await expect(row).toContainText(it.title)
-      const links = row.getByRole('button')
+      const links = row.getByTestId('inkop-src').getByRole('button')
       await expect(links, it.sel).toHaveCount(it.refs.length)
       for (const [i, r] of it.refs.entries()) {
         await links.nth(i).click()
@@ -510,26 +510,28 @@ test.describe('Anbud', () => {
 // found on a real result: a product whose post reads as labour, a charger whose name says kabel, and labour that no
 // product names.
 test.describe('Inköpslista', () => {
-  type Product = { id: string; code: string; name: string; enr?: string; q: number | null; unit: string; lvl: string; refs: { q: string }[] }
+  type Product = { id: string; code: string; name: string; maker?: string; posts: string[]; q: number | null; unit: string; lvl: string; refs: { q: string }[] }
   const result = async (page: Page) => (await (await page.request.get('/api/projects/brf-lonnen')).json()) as { products: Product[]; posts: { nr: string; name: string }[] }
 
-  test('opens from the menu, and every product is a row with its count, its E-nummer and sources that open on the quote', async ({ page }) => {
+  test('opens from the menu, and every product is a row with its posts, its count, its make and sources that open on the quote', async ({ page }) => {
     const { products } = await result(page)
     expect(products.map((p) => p.id)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5'])
     await page.goto(`${P}/oversikt`)
     await page.getByRole('navigation', { name: 'Projektets delar' }).getByTestId('ptab-inkop').click()
     await expect(page).toHaveURL(new RegExp(`${P}/inkop$`))
-    await expect(page.getByTestId('inkop-list')).toContainText('5 produkter, 2 med E-nummer')
+    await expect(page.getByTestId('inkop-list')).toContainText('5 produkter')
+    await expect(page.getByTestId('inkop-list')).not.toContainText('E-nummer')
 
     const panel = page.getByTestId('kallpanel')
     expect(await page.getByTestId('inkop-list').locator('[data-testid^="inkop-P"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid))).toEqual(products.map((p) => `inkop-${p.id}`))
     for (const p of products) {
       const row = page.getByTestId(`inkop-${p.id}`)
       await expect(row).toContainText(p.name)
-      await expect(row.getByTestId('inkop-enr'), p.id).toHaveText(p.enr ?? '–')
-      await expect(row.getByTestId('inkop-q'), p.id).toHaveText(p.q == null || p.lvl === 'SM' ? 'Okänd' : String(p.q))
+      await expect(row.getByTestId('inkop-nr'), p.id).toHaveText(p.posts.join(''))
+      await expect(row.getByTestId('inkop-q'), p.id).toHaveText(p.q == null || p.lvl === 'SM' ? '–' : String(p.q))
+      await expect(row, p.id).toContainText(p.maker ?? 'Fabrikat anges inte')
       await expect(row).toContainText(p.unit)
-      const links = row.getByRole('button')
+      const links = row.getByTestId('inkop-src').getByRole('button')
       await expect(links, p.id).toHaveCount(p.refs.length)
       for (const [i, r] of p.refs.entries()) {
         await links.nth(i).click()
@@ -538,34 +540,33 @@ test.describe('Inköpslista', () => {
         await expect(panel).toContainText(p.name)
       }
     }
-    await expect(page.getByTestId('inkop-P2')).toContainText('Mängd antagen')
+    await expect(page.getByTestId('inkop-P2')).toContainText('Inte i underlaget')
     // a code shows only where a quote of the product prints it: in the row, on the page and on the card
-    await expect(page.getByTestId('inkop-P1')).toContainText('Home 11 · Volta')
+    await expect(page.getByTestId('inkop-P1')).toContainText('Home 11')
     await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
     for (const [id, tag, onCard] of [['P1', 'Home 11', 1], ['P3', '·', 0]] as const) {
       const { name, code } = products.find((p) => p.id === id) as Product
-      await page.getByTestId(`inkop-${id}`).getByRole('button').first().click()
+      await page.getByTestId(`inkop-${id}`).getByTestId('inkop-src').getByRole('button').first().click()
       await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][title="${name}"]`), `${id} tag on the page`).toHaveText(tag)
       const card = panel.locator('.card').filter({ has: page.getByText(name, { exact: true }) })
       await expect(card, `${id} card`).toHaveCount(1)
       await expect(card.getByText(code, { exact: true }), `${id} code on the card`).toHaveCount(onCard)
     }
     await expect(page.getByTestId('inkop-P4')).toContainText('Ingen källa, egen bedömning')
-    // an unknown count says so, and not that a post is left out of the total
-    await expect(page.getByTestId('inkop-P4').getByText('Mängd okänd', { exact: true })).not.toHaveAttribute('title', /Posten/)
-    // a count the reading marks unknown (SM) reads as unknown, also when it carries a number
-    await expect(page.getByTestId('inkop-P4').getByTestId('inkop-q')).toHaveText('Okänd')
+    // a count the reading marks unknown (SM) reads as missing, also when it carries a number
+    await expect(page.getByTestId('inkop-P4').getByText('Mängd saknas', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('inkop-P4').getByTestId('inkop-q')).toHaveText('–')
     await expect(page.getByTestId('inkop-P5')).toContainText('Option, utanför totalen')
     await expect(page.getByTestId('inkop-P1')).not.toContainText('Option')
   })
 
-  test('December review: a product whose post reads as labour is on the list with its E-nummer', async ({ page }) => {
+  test('December review: a product whose post reads as labour is on the list under that post', async ({ page }) => {
     const { posts } = await result(page)
     expect(posts.find((p) => p.nr === '1.5')?.name).toBe('Håltagning och montage av vägghållare')
     await page.goto(`${P}/inkop`)
     await expect(page.getByRole('heading', { name: 'Vad behöver köpas in' })).toBeVisible()
     await expect(page.getByText('Vägghållare Volta VH 2', { exact: true })).toBeVisible()
-    await expect(page.getByTestId('inkop-P2').getByTestId('inkop-enr')).toHaveText('18 422 11')
+    await expect(page.getByTestId('inkop-P2').getByTestId('inkop-nr')).toHaveText('1.5')
   })
 
   test('December review: no product is put in a group the result does not give, such as a charger under Kabel', async ({ page }) => {

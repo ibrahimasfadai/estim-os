@@ -63,7 +63,7 @@ export default function Header() {
           {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && <SaveStatus />}
+          {SHOW.saveStatus && pid && canEdit && <SaveStatus />}
           {pid && SHOW.search && (
             <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
               <Search size={15} strokeWidth={SW} />Sök

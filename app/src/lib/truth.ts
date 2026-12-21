@@ -151,7 +151,7 @@ export function reviewReason(review: QualityReview | undefined, k: Krav): string
  * With the backend: a row of work or material without a linked post is "utan" whatever the model said; a question
  * with linked posts is a question. A row of another kind is never "utan": no post has to take it. The check step
  * (pipeline/check.py take) gives such a row 'kalkyl' only with a post and never 'fraga'.
- * Without it every 'fraga' reads "Utan post", as designed.
+ * Without it every 'fraga' reads "Ingen egen post", as designed.
  */
 export type KravKey = 'utan' | 'fraga' | 'kalkyl' | 'info' | 'ej'
 export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>, live = LIVE): KravKey {

@@ -103,6 +103,40 @@ run "no_early_release" {
   }
 }
 
+run "verified_external_login" {
+  command = plan
+  variables {
+    release = null
+    verified_development_login = {
+      project                = "example-develop"
+      authorized_domains     = ["estim-dev-123456789012.europe-north1.run.app"]
+      email_enabled          = true
+      password_required      = true
+      disabled_user_signup   = true
+      disabled_user_deletion = true
+    }
+  }
+  assert {
+    condition     = length(google_identity_platform_config.login) == 0 && contains(keys(google_project_service.api), "identitytoolkit")
+    error_message = "Keep the provider's computed client key out of state for an externally configured development login."
+  }
+}
+
+run "reject_external_signup" {
+  command = plan
+  variables {
+    verified_development_login = {
+      project                = "example-develop"
+      authorized_domains     = ["estim-dev-123456789012.europe-north1.run.app"]
+      email_enabled          = true
+      password_required      = true
+      disabled_user_signup   = false
+      disabled_user_deletion = true
+    }
+  }
+  expect_failures = [var.verified_development_login]
+}
+
 run "reject_production_release" {
   command = plan
   variables { environment = "production" }
@@ -304,11 +338,11 @@ run "development_browser_entry" {
         GOOGLE_CLOUD_PROJECT = "example-develop"
         PUBLIC_ORIGIN        = "https://estim-dev-123456789012.europe-north1.run.app"
       } &&
-      google_identity_platform_config.login.project == "example-develop" &&
-      one(google_identity_platform_config.login.authorized_domains) == "estim-dev-123456789012.europe-north1.run.app" &&
-      google_identity_platform_config.login.sign_in[0].email[0].enabled &&
-      google_identity_platform_config.login.sign_in[0].email[0].password_required &&
-      google_identity_platform_config.login.client[0].permissions[0].disabled_user_signup
+      google_identity_platform_config.login[0].project == "example-develop" &&
+      one(google_identity_platform_config.login[0].authorized_domains) == "estim-dev-123456789012.europe-north1.run.app" &&
+      google_identity_platform_config.login[0].sign_in[0].email[0].enabled &&
+      google_identity_platform_config.login[0].sign_in[0].email[0].password_required &&
+      google_identity_platform_config.login[0].client[0].permissions[0].disabled_user_signup
     )
     error_message = "Use one HTTPS origin for Estim and manually provisioned development accounts."
   }
@@ -491,8 +525,8 @@ run "production" {
       google_sql_database_instance.postgres.settings[0].backup_configuration[0].point_in_time_recovery_enabled &&
       google_sql_database_instance.postgres.settings[0].connector_enforcement == "REQUIRED" &&
       !google_sql_database_instance.postgres.settings[0].ip_configuration[0].ipv4_enabled &&
-      google_identity_platform_config.login.client[0].permissions[0].disabled_user_signup &&
-      google_identity_platform_config.login.project == "example-production" &&
+      google_identity_platform_config.login[0].client[0].permissions[0].disabled_user_signup &&
+      google_identity_platform_config.login[0].project == "example-production" &&
       alltrue([for secret in google_secret_manager_secret.setting : secret.project == "example-production"]) &&
       length(google_compute_instance.reader) == 0 && length(google_cloud_run_v2_service.service) == 0 &&
       length(google_cloud_scheduler_job.wake) == 0 && length(google_service_account.scheduler) == 0 &&

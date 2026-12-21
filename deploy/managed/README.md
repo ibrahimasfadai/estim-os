@@ -112,7 +112,13 @@ an external browser. Closing ingress leaves existing sessions intact.
    Map [each firm](../../api/README.md#private-uploads) to its unique suffix. Verify that the app cannot
    list, replace or delete objects. Only the broker gets additional read access under that prefix.
    The reader and gateway get no originals. Backup buckets get no runtime grants.
-2. Configure the [password policy](../golive.sh#L197) separately in each Identity Platform project. The provider
+2. Provider 8.12.0 saves the Identity Platform client key in state. To keep it out of a new development
+   state, first review and apply a plan with `-target=google_project_service.api` and no release.
+   Initialize Identity Platform separately and configure the development host, email and password
+   sign-in, and disabled user signup and deletion.
+   On every subsequent plan, pass only the six [verified_development_login](infra/main.tf) fields from
+   a fresh config read. Never pass the full response or import the login resource.
+   Configure the [password policy](../golive.sh#L197) separately in each Identity Platform project. The provider
    does not expose that policy. Verify forced upgrades and at least eight characters at sign-in. Populate secret
    versions outside Terraform. Never reuse login keys, tokens or passwords across projects.
 3. Use the [service roles and connection settings](reader.md#development-release) for a fresh database.

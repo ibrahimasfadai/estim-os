@@ -93,8 +93,8 @@ Terraform checks `PUBLIC_ORIGIN` against Cloud Run's reported URLs. Estim checks
 on every request and the HTTPS `Origin` on writes, so avoid aliases. No custom DNS or proxy is required.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
-Provision the account manually in the development Identity Platform project, verify the email and
-[arrange firm membership and tender assignment](../../api/README.md#invite-a-colleague). Before inviting
+Add a firm and its estimators with `.venv/bin/python deploy/managed/onboard.py --project <id> --firm <name>
+--suffix <bucket-id> --person <email> member <password-file> --dry-run`, then without `--dry-run`. Before inviting
 estimators, test the exact URL from a desktop with a test account. Check secure cookies, logout, denial
 of anonymous file requests and login throttling from separate networks. The app trusts forwarded
 addresses only from loopback, so check that users do not share one proxy limit.

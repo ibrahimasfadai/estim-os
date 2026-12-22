@@ -8,7 +8,8 @@ export type Mark = 'wait' | 'active' | 'done' | 'warn'
 export type Icon = 'doc' | 'drw' | 'lst'
 /** A file row: its name, the path it has in the upload, what it is or how far it is read, and how much of it is read. */
 export interface FileLine { name: string; path: string; icon: Icon; sub: string; mark: Mark; part: number }
-export interface StepLine { label: string; mark: Mark }
+/** A step after the files, and the grey line a done step shows beside its name. */
+export interface StepLine { label: string; mark: Mark; detail?: string }
 export interface Card {
   heading: string
   percent: number
@@ -21,10 +22,12 @@ export interface Card {
 }
 export interface Stopped { heading: string; line?: string; rows: FileLine[]; upload: boolean }
 
-/** The steps after the files, in order, by the step the worker reports. Map §6.1 gives a done step a fixed line of what
- * it found; the card shows none, since it has only the job's status and such a line claims a project fact or a source
- * that a result can lack. */
-const STEPS = [['facts', 'Hittar projektuppgifter'], ['build', 'Bygger kalkylen'], ['link', 'Kopplar posterna till underlaget']] as const
+/** The steps after the files, in order, by the step the worker reports, and the line each shows once done (map §6.1). */
+const STEPS: [id: string, label: string, done?: string][] = [
+  ['facts', 'Hittar projektuppgifter', 'Projektnamn, beställare, adress och sista anbudsdag'],
+  ['build', 'Bygger kalkylen'],
+  ['link', 'Kopplar posterna till underlaget'],
+]
 /** Where the bar stands: unpacking takes it to 8 %, reading the files to 70 %, then each named step. */
 const BAR = { unpacked: 8, read: 70, facts: 70, build: 80, link: 90 }
 
@@ -78,9 +81,9 @@ export function card(s: Progress): Card {
     }
   })
   const reached = done ? STEPS.length : STEPS.findIndex(([id]) => id === s.step)
-  const steps = STEPS.map(([, label], i): StepLine => ({
-    label, mark: i < reached ? 'done' : i === reached && running ? 'active' : 'wait',
-  }))
+  const steps = STEPS.map(([, label, detail], i): StepLine => i < reached
+    ? { label, mark: 'done', ...(detail ? { detail } : {}) }
+    : { label, mark: i === reached && running ? 'active' : 'wait' })
   const filesRead = !!files && !left.length
   const heading = done ? 'Underlaget är inläst' : paused ? 'Läsningen är pausad' : !files || !running ? 'Packar upp'
     : !filesRead ? `Läser fil ${Math.min(readable.length, readable.length - left.length + 1)} av ${readable.length}` : 'Bygger kalkylen'

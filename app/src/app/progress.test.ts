@@ -57,15 +57,21 @@ test('after the last page the card names the step the reading has reached', () =
   expect(subs(building).map(r => r[2])).toEqual(['done', 'done', 'done', 'done'])
 })
 
-test('a done step shows only its tick and name: the card has none of the facts a detail would claim', () => {
+test("the facts step shows the prototype's grey detail once it is done, and no other step does (map §6.1)", () => {
   const read = { 'A/Rambeskrivning.pdf': 33, 'A/Plan 5.pdf': 1, 'Lista.xlsx': 2 }
+  const facts = { label: 'Hittar projektuppgifter', mark: 'done', detail: 'Projektnamn, beställare, adress och sista anbudsdag' }
+  expect(card(job({ processed: 36, read, step: 'facts' })).steps).toEqual([
+    { label: 'Hittar projektuppgifter', mark: 'active' },
+    { label: 'Bygger kalkylen', mark: 'wait' },
+    { label: 'Kopplar posterna till underlaget', mark: 'wait' },
+  ])
   expect(card(job({ processed: 36, read, step: 'build' })).steps).toEqual([
-    { label: 'Hittar projektuppgifter', mark: 'done' },
+    facts,
     { label: 'Bygger kalkylen', mark: 'active' },
     { label: 'Kopplar posterna till underlaget', mark: 'wait' },
   ])
   expect(card(job({ state: 'completed', running: false, step: 'link' })).steps).toEqual([
-    { label: 'Hittar projektuppgifter', mark: 'done' },
+    facts,
     { label: 'Bygger kalkylen', mark: 'done' },
     { label: 'Kopplar posterna till underlaget', mark: 'done' },
   ])

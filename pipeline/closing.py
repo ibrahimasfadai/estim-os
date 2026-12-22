@@ -494,18 +494,13 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
                       "posts": numbers, "refs": _refs(refs)}
         draft["flags"].append(flags[key])
 
-    corrections = corrections or {}
-    conflict = corrections.get("frame", {}).get("conflict")
     assigned = {k for p in posts.values() for k in p["krav"]} | {r["id"] for r in draft["aside"]}
     disputed = set(advice.get("priceReview", [])) - assigned
     for row in draft["krav"]:
         k = row["id"]
         if quality and row["cat"] in PRICED and k not in assigned:
             disputed.add(k)
-        if k == conflict:
-            review("review-frame", f"Ska {k} ingå i kalkylen?",
-                   f"Planen både tog med och undantog kravet. Kopplingen är öppen. {row['text']}", [], row["refs"])
-        elif k in disputed:
+        if k in disputed:
             review(f"price-{k}", f"Ska {k} prissättas?", f"Kravet saknar kalkylpost. {row['text']}", [], row["refs"])
         numbers = [nr for nr, p in posts.items() if k in p["krav"] and not p.get("outside") and p["lvl"] != "EXT"]
         if row["cat"] in PRICED and len(numbers) > 1:
@@ -513,15 +508,11 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
                    internal=False)
 
     products = {p["id"]: p for p in draft["products"]}
-    for step, change in sorted(corrections.items()):
+    for step, change in sorted((corrections or {}).items()):
         for key in change.get("links", ()):
             item = products[f"{step.removeprefix('posts-')}/{key}"]
             review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}", "", item["posts"], item["refs"],
                    internal=False)
-        if nr := change.get("unused_pct"):
-            review(f"review-{step}", f"Kontrollera beräkningen i {nr}",
-                   "En procentrubrik utan beräkningsunderlag togs bort. Kontrollera mängd och enhetstid.",
-                   [nr], posts[nr].get("qtyRefs") or posts[nr]["refs"])
 
     delivered = Counter(tally_key(t) for t in draft["tallies"] if t["posts"] and t["what"].strip()
                         and t["n"] is not None and (t.get("src") or t["refs"]))

@@ -1,6 +1,5 @@
 """Private service roles, authenticated loopback requests and disposable PostgreSQL."""
 import collections
-import email.message
 import hashlib
 import io
 import json
@@ -29,9 +28,13 @@ from test_rerun import pdf
 from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
+from ai_gateway.fake import invented as answer
+from ai_gateway.fake import model_step
+from ai_gateway.fake import outline as outline  # tests/test_repairs.py takes these three from here
+from ai_gateway.fake import ref as ref
+from ai_gateway.fake import reply as reply
 from api import reading, worker
 from api.review import excel, named, purchases, replay, takes
-from pipeline import fast_extract
 from tools import monitoring
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -110,124 +113,20 @@ def expire(owner):
     owner.execute("UPDATE jobs SET lease_until = clock_timestamp() - interval '1 second'")
 
 
-class Bucket:
-    def __init__(self):
-        self.objects = {}
-
-    def request(self, req, **kwargs):
-        url = urllib.parse.urlsplit(req.full_url)
-        assert url.scheme == "https" and url.netloc == "storage.googleapis.com"
-        if req.get_header("Authorization") != "Bearer " + TOKEN:
-            raise urllib.error.HTTPError(req.full_url, 401, "expired", email.message.Message(), None)
-        query = urllib.parse.parse_qs(url.query)
-        bucket, _, path = url.path.split("/storage/v1/b/")[1].partition("/o")
-        if req.get_method() == "POST":
-            assert url.path.startswith("/upload/") and query["uploadType"] == ["media"]
-            assert query["ifGenerationMatch"] == ["0"]
-            key = bucket, query["name"][0]
-            if key in self.objects:
-                raise urllib.error.HTTPError(req.full_url, 412, "exists", email.message.Message(), None)
-            self.objects[key] = (100 + len(self.objects), req.data)
-        else:
-            assert req.get_method() == "GET"
-            key = bucket, urllib.parse.unquote(path[1:])
-        if key not in self.objects:
-            raise urllib.error.HTTPError(req.full_url, 404, "absent", email.message.Message(), None)
-        gen, raw = self.objects[key]
-        if query.get("ifGenerationMatch", [str(gen)])[0] not in ("0", str(gen)):
-            raise urllib.error.HTTPError(req.full_url, 412, "changed", email.message.Message(), None)
-        meta = {"bucket": bucket, "name": key[1], "generation": str(gen), "size": str(len(raw))}
-        if query.get("alt") == ["media"]:
-            assert query["ifGenerationMatch"] == [str(gen)]
-            return io.BytesIO(raw)
-        return io.BytesIO(json.dumps(meta).encode())
-
-
 @pytest.fixture
 def bucket(monkeypatch):
-    objects = Bucket()
+    objects = fake.Bucket(TOKEN)
     open_local = urllib.request.urlopen
 
     def intercept(req, *args, **kwargs):
         if getattr(req, "host", None) == "storage.googleapis.com":
-            return objects.request(req, **kwargs)
+            assert req.type == "https"
+            return objects.urlopen(req)
         return open_local(req, *args, **kwargs)
 
     monkeypatch.setattr(urllib.request, "urlopen", intercept)
     monkeypatch.setattr(reading, "start", lambda *args: pytest.fail("managed transfer launched a reader"))
     return objects
-
-
-def ref(i: int) -> dict:
-    return {"d": f"D{i}", "p": 1, "line": 1, "endLine": 1, "q": f"Installera {i} uttag"}
-
-
-def outline(i: int) -> dict:
-    return {"nr": f"{i}.1", "sec": str(i), "name": f"Uttag hus {i}", "krav": [f"K{i}"]}
-
-
-def reply(step, request) -> dict:
-    if step == "list-1":
-        text = request["contents"][0]["parts"][1]["text"]
-        docs = [i for i in (1, 2) if f"--- D{i} sida 1" in text]
-        return {"docs": [{"id": f"D{i}", "name": f"Hus {i}", "short": f"H{i}", "group": "EL",
-                          "type": "Beskrivning", "relevant": True, "pages": [{"p": 1, "summary": f"Hus {i}"}]}
-                         for i in docs],
-                "krav": [{"cat": "arbete", "text": f"Montera i hus {i}", "refs": [ref(i)]} for i in docs],
-                "sidor": [{"d": f"D{i}", "p": 1, "summary": "Uttag", "bild": False, "form": i == 2} for i in docs],
-                "tallies": []}
-    if step == "form-1":
-        return {"form": [{"section": "Pris", "label": "Uttag", "kind": "price", "unit": "kr", "refs": [ref(2)],
-                          "answer": None, "cell": f"B{i}"} for i in (3, 4)]}
-    if step == "frame":
-        return {"meta": {"name": "Husen", "client": "", "kind": "", "deadline": "", "contract": "", "role": "",
-                         "kpi": {"label": "hus", "count": 2}},
-                "overview": {"scopeIn": [], "scopeOut": [], "lead": ""}, "crew": {"mont": 2, "hoursPerWeek": 40},
-                "sections": [{"k": str(i), "name": f"Hus {i}"} for i in (1, 2)],
-                "tables": [], "fill": [], "outline": [outline(1), outline(2)], "aside": [],
-                "pages": {"all": [], "sections": [{"k": str(i), "pages": [{"d": f"D{i}", "p": [1]}]}
-                                                  for i in (1, 2)]}}
-    if step == "review":
-        return {"flags": [], "checklist": [{"id": "C1", "label": "Uttag", "state": "med",
-                                            "posts": ["1.1", "2.1"], "refs": [ref(1), ref(2)]}]}
-    i = int(step[-1])
-    return {"posts": [{**outline(i), "q": i, "unit": "st", "t": 2, "lvl": "B", "refs": [ref(i)]}],
-            "products": [{"id": "P1", "code": "", "name": "Uttag", "q": i, "unit": "st", "materialIds": [],
-                          "lvl": "B", "refs": [ref(i)], "posts": [f"{i}.1"]}],
-            "tallies": [{"what": "Uttag", "n": i, "how": "Angivet", "src": ref(i), "refs": [ref(i)],
-                         "guide": None, "posts": [f"{i}.1"]}]}
-
-
-def model_step(body):
-    fields = body["generationConfig"]["responseSchema"]["properties"]
-    if "sidor" in fields:
-        return "list-1"
-    if "form" in fields:
-        return "form-1"
-    if "outline" in fields:
-        return "frame"
-    if "posts" in fields:
-        ram = json.loads(body["contents"][0]["parts"][-2]["text"].partition("\n")[2])
-        return "posts-" + ram["krav"][0]["id"][-1]
-    assert "checklist" in fields, fields.keys()
-    return "review"
-
-
-def answer(body):
-    step = model_step(body)
-    result = reply(step, body)
-    if step == "list-1":
-        text = body["contents"][0]["parts"][1]["text"]
-        if "--- D1 sida 2" in text:
-            doc = next(d for d in result["docs"] if d["id"] == "D1")
-            doc["pages"].append(dict(p=2, summary="Villkor"))
-            result["sidor"].append(dict(d="D1", p=2, summary="Villkor", bild=False, form=False))
-        if "--- D1 sida 1" in text:
-            result["tallies"].append(dict(what="Uttag hus 1", n=1, how="Angivet", src=ref(1), refs=[], posts=[],
-                                          guide=None))
-        result = fast_extract.compact("extract_fast", result, quality=True)
-    return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(result)}]}, "finishReason": "STOP"}],
-                 "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 2, "totalTokenCount": 13}}
 
 
 def sized_pdf(data, size):
@@ -266,89 +165,6 @@ def snapshot(user, url, pages=2):
     return s
 
 
-class Cloud(fake.Cloud):
-    def __init__(self, bucket):
-        super().__init__(answer)
-        self.bucket = bucket
-        self.reads = []
-        self.identities = []
-        self.staged = {}
-        self.uploaded = []
-        self.seen = []
-        self.generation = 1
-
-    def storage(self, method, path, query, body):
-        with self.lock:
-            if method == "POST":
-                assert query["ifGenerationMatch"] == ["0"]
-                if path.endswith("/compose"):
-                    key = path.split("/")[-2]
-                    pieces = json.loads(body)["sourceObjects"]
-                    assert 2 <= len(pieces) <= 32
-                    for part in pieces:
-                        generation = str(self.staged[part["name"]][0])
-                        assert part["generation"] == part["objectPreconditions"]["ifGenerationMatch"] == generation
-                    body = b"".join(self.staged[p["name"]][1] for p in pieces)
-                else:
-                    key = query["name"][0]
-                    assert 0 < len(body) <= CHUNK
-                    self.uploaded.append(len(body))
-                assert key.startswith("managed-") and key not in self.staged
-                self.generation += 1
-                self.staged[key] = self.generation, body
-            else:
-                key = path.split("/")[-1]
-                if key not in self.staged:
-                    return 404, b""
-                generation, body = self.staged[key]
-                if query["ifGenerationMatch"] != [str(generation)]:
-                    return 412, b""
-                if method == "DELETE":
-                    assert query["generation"] == [str(generation)]
-                    del self.staged[key]
-                    return 204, b""
-                if query.get("alt") == ["media"]:
-                    assert query["generation"] == [str(generation)]
-                    return 200, body
-                return 200, {"generation": str(generation)}
-            return 200, {"bucket": f"{PROJECT}-staging", "name": key, "size": str(len(body)),
-                         "generation": str(self.generation)}
-
-    def read_files(self, req):
-        files = []
-        assert len(json.dumps(req, separators=(",", ":")).encode()) <= serve.ASKED
-        for part in req["contents"][0]["parts"]:
-            assert not {"inlineData", "inline_data", "attachment"} & part.keys()
-            if "fileData" in part:
-                uri = part["fileData"]["fileUri"]
-                assert uri.startswith(f"gs://{PROJECT}-staging/managed-")
-                generation, data = self.staged[uri.rsplit("/", 1)[1]]
-                files.append((generation, len(data), hashlib.sha256(data).hexdigest()))
-        self.seen.append(files)
-        return ""
-
-    def handle(self, method, url, body):
-        location = urllib.parse.urlsplit(url)
-        query = urllib.parse.parse_qs(location.query)
-        if location.path.endswith("/identity"):
-            self.identities.extend(query["audience"])
-            return 200, b"loopback-id"
-        if f"/storage/v1/b/{PROJECT}-staging/" in location.path:
-            return self.storage(method, location.path, query, body)
-        if "/storage/v1/b/" in location.path:
-            assert method == "GET" and query["alt"] == ["media"]
-            name, key = location.path.split("/storage/v1/b/")[1].split("/o/")
-            part = self.bucket.objects.get((name, urllib.parse.unquote(key)))
-            if part is None:
-                return 404, b""
-            expected, raw = part
-            self.reads.append((name, key, expected))
-            if query["ifGenerationMatch"] != [str(expected)]:
-                return 412, b""
-            return 200, raw
-        return super().handle(method, url, body)
-
-
 @contextmanager
 def process(role, env, *args):
     with subprocess.Popen([sys.executable, "-I", ENTRY, role, *args], env=env, stdout=subprocess.PIPE,
@@ -370,7 +186,7 @@ def ready(child):
 
 @pytest.fixture
 def environment(services, owner, bucket, tmp_path):
-    cloud = Cloud(bucket)
+    cloud = fake.Private(bucket, PROJECT)
     server = fake.server(cloud, 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:

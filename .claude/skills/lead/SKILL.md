@@ -26,6 +26,8 @@ disable-model-invocation: true
 3. **Plan, approved once.**
    - `EnterPlanMode`, write the plan file, `ExitPlanMode`. No subagents run in plan mode.
    - The plan names the proof of the issue and of each unit.
+   - The plan also shows the user the exact Swedish of each new text an estimator reads, as a table of where, now and
+     proposed.
    - After approval, ask the user only about money, deleting data, a production deploy, or changing the issue. Ask with
      `AskUserQuestion`.
 4. **Build.**

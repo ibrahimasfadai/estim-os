@@ -11,7 +11,6 @@ Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--sta
 """
 import argparse
 import errno
-import ipaddress
 import json
 import mimetypes
 import os
@@ -43,6 +42,7 @@ from api.identity import (  # noqa: E402
     Sessions,
     Throttled,
     Unreachable,
+    counted,
 )
 from api.objects import Objects  # noqa: E402
 from api.postgres import Database, Tenders  # noqa: E402
@@ -240,12 +240,17 @@ class Handler(BaseHTTPRequestHandler):
             return False
 
     def address(self) -> str:
-        """Whom the request is from, for the guess limit: the connection's address, or behind the proxy the one the
-        proxy wrote last in X-Forwarded-For, which only a connection from this machine may name."""
-        peer = self.client_address[0]
-        if not (self.server.public and ipaddress.ip_address(peer).is_loopback):
-            return peer
-        return ",".join(self.headers.get_all("X-Forwarded-For", [])).rsplit(",", 1)[-1].strip() or peer
+        """Whom the request is from, for the guess limit: with --public the second entry from the end of
+        X-Forwarded-For. Google's load balancer writes the visitor's address and then its own last, so what a visitor
+        writes stands further forward. With fewer than two entries, or without --public, the connection's address."""
+        entries = ",".join(self.headers.get_all("X-Forwarded-For", [])).split(",")
+        return entries[-2].strip() if self.server.public and len(entries) > 1 else self.client_address[0]
+
+    def throttled(self, error: str):
+        """429, and a line in the log with the address the tries were counted by, to compare with the visitor's in
+        Cloud Run's own log. An entry that is no address is cut short, and log_message escapes a line break in it."""
+        self.log_message("too many tries, counted by %.64s", counted(self.address()))
+        self.reply(429, {"error": error})
 
     def set_cookie(self, value: str, age: int) -> tuple[str, str]:
         """The session cookie, Secure behind the proxy and unless the request is addressed to this machine."""
@@ -306,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
-            return self.reply(429, {"error": "too many wrong passwords; wait a quarter of an hour"})
+            return self.throttled("too many wrong passwords; wait a quarter of an hour")
         except Blocked:
             return self.reply(403, {"error": "this account is blocked"})
         except (Said, Unreachable) as e:
@@ -327,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
         except reading.Refused as e:
             return self.reply(e.status, {"error": str(e)})
         except Throttled:
-            return self.reply(429, {"error": "too many requests for the email; wait a quarter of an hour"})
+            return self.throttled("too many requests for the email; wait a quarter of an hour")
         except Unreachable as e:
             return self.google(e)
         except ValueError as e:
@@ -752,8 +757,8 @@ def main(argv=None):
                     "outside /api/ and /b/")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
-    ap.add_argument("--public", type=public_origin, help="the https origin the app is opened at, through a proxy on "
-                    "this machine (see Behind a proxy in api/README.md)")
+    ap.add_argument("--public", type=public_origin, help="the https origin the app is opened at, through "
+                    "Google's load balancer (see Behind a proxy in api/README.md)")
     a = ap.parse_intermixed_args(argv)
     url = os.environ.get("DATABASE_URL")
     if url is not None and a.cmd and a.cmd != ["routes"]:
@@ -804,7 +809,7 @@ def main(argv=None):
         ap.error(f"no runs folder {a.runs}")
     cloud = os.environ.get("K_SERVICE")
     if a.public and a.host != "127.0.0.1" and not (cloud and url and a.host == "0.0.0.0"):
-        ap.error("--public listens on 127.0.0.1 only, for the proxy on this machine; leave out --host")
+        ap.error("--public listens on 127.0.0.1 only outside Cloud Run; leave out --host")
     if not a.public and (cloud or (url and a.host not in ("127.0.0.1", "localhost"))):
         ap.error("a remote PostgreSQL-backed listener needs --public")
     if not url and (cloud or url is not None or urlsplit(setting("IDENTITY_URL") or "").hostname != "127.0.0.1"):

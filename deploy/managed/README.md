@@ -103,13 +103,16 @@ and so does every later merge until `APPLIED` names it. To switch, apply from th
 record at the output's IP, set `APP_URL` to `https://` and the domain, then set `APPLIED` to the commit.
 **To roll back the domain**, start the pilot VM if it was stopped and point the A record back at it. After one
 TTL, set `public_host` to the run.app host in the private release file and apply, then set `APP_URL` back to
-that address.
+that address. A request straight to the run.app address carries one entry from Google in `X-Forwarded-For`, the
+visitor's. So first change `address()` in the [app](../../api/serve.py) to read the last entry. With the second from
+the end, visitors share one login limit, and one who writes an entry chooses the address it is counted by.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
 Firms and their estimators are added with a private tool outside this repository. Before inviting
 estimators, test the exact URL from a desktop with a test account. Check secure cookies, logout, denial
-of anonymous file requests and login throttling from separate networks. The app trusts forwarded
-addresses only from loopback, so check that users do not share one proxy limit.
+of anonymous file requests and login throttling from separate networks. The app counts each visitor by the
+address the load balancer writes ([Behind a proxy](../../api/README.md#behind-a-proxy)), and its log names
+that address when it refuses a try. Compare it with the visitor's address in Cloud Run's request log.
 
 **To roll back**, set `public_app = false` on the same release. The URL check can fail after the service
 changes, so roll back on a mismatch. Verify internal ingress, restored invoker checks and denial from

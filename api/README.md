@@ -365,7 +365,8 @@ takes two minutes, as the system takes the reply in at once.
 Guessing is held back. After 5 wrong passwords for one email from one address within 15 minutes, or 20 from one address,
 a log-in is refused with 429 and Google is not asked, until the oldest is 15 minutes old. A try Google gives no verdict
 on, 502 or 503, is not counted, and Google's own limit (`TOO_MANY_ATTEMPTS_TRY_LATER`) also gets 429. So wrong passwords
-from another address never keep the email's owner out. A right password starts the count of the email from that address
+from another address never keep the email's owner out. Each 429, also for the password email, leaves a line in the
+server's log with the address the try was counted by. A right password starts the count of the email from that address
 again, and an email is counted as one however it is typed. An IPv6 address is counted by its /64, which one home or
 mobile line owns whole, and an IPv4 address as itself, also when written as IPv6. It does not stop many addresses that
 each guess one email fewer than five times in 15 minutes. An email with no account takes the same answer as a wrong
@@ -381,26 +382,25 @@ A first start of this server on a `estim.db` made before adds the empty tables i
 
 ## Behind a proxy
 
-The firm opens the app at one public https origin. A proxy on the same machine takes the https and passes each request
-on to this server, which listens on 127.0.0.1 only and is told that origin:
+Estimators open the app at one public https origin. Google's load balancer takes the https and passes each request on
+to this server on Cloud Run, which is told that origin:
 
 ```
 .venv/bin/python -I api/serve.py --public https://estim.example.se
 ```
 
 With `--public` the server takes a request only when its `Host` is the origin's host (`estim.example.se`, with its port
-unless 443), and answers any other, none or two with 403. Who a log-in is from, for the guess limit, is the last entry
-of `X-Forwarded-For`, the address the proxy wrote, and only on a connection from this machine; on any other connection
-it is the connection's address. The cookie is `__Host-estim_session` (see Accounts), every reply says
-`Strict-Transport-Security`, and `--host` cannot be given with it.
+unless 443), and answers any other, none or two with 403. The cookie is `__Host-estim_session` (see Accounts), and every
+reply says `Strict-Transport-Security`. Outside Cloud Run the server then listens on 127.0.0.1 only.
 
-The proxy must:
+Who a log-in is from, for the guess limit, is the second entry from the end of `X-Forwarded-For`, its lines joined. The
+load balancer [adds two entries last](https://docs.cloud.google.com/load-balancing/docs/https), the visitor's address
+and then its own, so what a visitor writes in the header stands further forward. With fewer than two entries it is the
+connection's address, which on Cloud Run is the same for everyone.
 
-- pass `Host` on as the browser sent it;
-- append the address its connection came from to `X-Forwarded-For` as its last entry, or set the header to it alone
-  (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). A proxy that passes the browser's header on
-  unchanged lets the browser choose the address it is counted as;
-- be the only way to the port from outside. Whatever runs on this machine reaches the port and can write the header.
+That holds only for a request through the load balancer. Straight to the service's run.app address Google adds one
+entry, as others have measured, so there a visitor could write the entry that is counted. The app refuses the run.app
+`Host` with 403.
 
 ## Upload
 

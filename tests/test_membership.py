@@ -21,7 +21,7 @@ from standin_identity import PROJECT  # noqa: E402
 from test_login import RUN, invent  # noqa: E402
 
 from api import serve  # noqa: E402
-from api.identity import NoAccess  # noqa: E402
+from api.identity import NoAccess, Sessions, Throttled  # noqa: E402
 from api.postgres import Database  # noqa: E402
 
 
@@ -258,6 +258,15 @@ def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_n
     with pytest.raises(psycopg.errors.InsufficientPrivilege), data.request(viewer.cookie) as scoped:
         scoped.db.execute("INSERT INTO bid_status (firm, tender, status, author) VALUES (%s,%s,'won',actor())",
                           (a, one))
+
+
+def test_twenty_wrong_passwords_from_one_address_stop_no_other(site, google):
+    sessions = Sessions(site[1], google.google())
+    for i in range(20):
+        assert sessions.login(f"n{i}@example.test", "wrong", "203.0.113.5") is None, i
+    with pytest.raises(Throttled):
+        sessions.login("bo@example.test", "wrong", "203.0.113.5")
+    assert sessions.login("bo@example.test", "wrong", "198.51.100.7") is None
 
 
 @contextmanager

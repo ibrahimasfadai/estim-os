@@ -9,7 +9,7 @@ import type { ProjState } from '../state/store'
 import { fmtDate, fmtH, fmtT } from '../lib/format'
 import { refLabel } from '../lib/refs'
 import { LV } from '../ui/level'
-import { leftOutNote, noSourceText, origin } from '../lib/truth'
+import { leftOutNote, noSourceText, origin, partialText } from '../lib/truth'
 
 export type ExportKind = AnbudSpec['exports'][number]
 
@@ -49,7 +49,7 @@ export interface AnbudDocModel {
   sections: ModelSection[]
   totalHours: number
   totalHoursText: string
-  uncounted?: string
+  partial: string
   weeks: number
   mont: number
   calcRows: ModelCalcRow[]
@@ -175,7 +175,7 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     date: fmtDate(now.toISOString().slice(0, 10)),
     sections,
     totalHours: calc.total,
-    uncounted: b.uncounted,
+    partial: partialText(b),
     totalHoursText: [`${fmtH(calc.total)} h`, leftOutNote(b, calc)].filter(Boolean).join(' '),
     weeks: calc.weeks,
     mont: calc.mont,

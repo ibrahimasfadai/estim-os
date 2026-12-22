@@ -671,7 +671,7 @@ def test_a_reading_that_counted_nothing_keeps_its_requirements_and_has_no_file(s
     once(env)
     assert status(user, url)["state"] == "completed", status(user, url)
     result = json.loads(user("GET", url + "/review")[2])
-    assert result["uncounted"] == "estim kunde inte göra någon kalkyl."
+    assert not any(p["included"] for p in result["posts"])
     assert [(len(k["refs"]), k["posts"]) for k in result["krav"]] == [(1, []), (1, [])]
     assert [action(user, url + "/review", kind, result)[0] for kind in ("export", "purchases")] == [409, 409]
 

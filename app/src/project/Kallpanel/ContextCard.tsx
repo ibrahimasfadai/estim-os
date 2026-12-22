@@ -329,7 +329,7 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
   return (
     <>
       <div className="card" style={{ padding: 16 }}>
-        <Kind glyph="check" label={`Avsnitt ${s.k}`} />
+        <Kind glyph={ps.every(uncountedPost) ? 'ring' : 'check'} label={`Avsnitt ${s.k}`} />
         <h2 style={h2}>{s.name}</h2>
         {s.scope && <p style={note}>{s.scope}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 12 }}>

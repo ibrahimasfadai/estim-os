@@ -1,5 +1,5 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
-import { assumedPosts, sectionUnknown, tSource } from '../../lib/truth'
+import { assumedPosts, sectionUnknown, tSource, uncountedPost } from '../../lib/truth'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { useReturned } from '../underlag'
@@ -26,7 +26,7 @@ const OUT = '–'
 
 function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>['calc'] }) {
   const c = { B: 0, RI: 0, A: 0, S: 0 }
-  for (const p of ps) { const l = calc.posts[p.nr]?.lvl; if (l === 'B') c.B++; else if (l === 'R' || l === 'I' || l === 'SC') c.RI++; else if (l === 'SM') c.S++; else c.A++ }
+  for (const p of ps) { const l = calc.posts[p.nr]?.lvl; if (l === 'B') c.B++; else if (l === 'R' || l === 'I' || l === 'SC') c.RI++; else if (l === 'SM') c.S++; else if (!uncountedPost(p)) c.A++ }
   const w = (n: number, col: string) => (n ? <span style={{ flex: n, background: col }} /> : null)
   return (
     <span style={{ display: 'flex', width: 72, height: 6, borderRadius: 999, overflow: 'hidden', gap: 1, flex: 'none', background: 'rgba(0,0,0,.05)' }}>

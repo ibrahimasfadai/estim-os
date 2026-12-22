@@ -282,8 +282,6 @@ def named(b: dict, reading: dict, checkpoint: list | None) -> dict:
     out = b | {key: [shape(row) for row in b[key]] for key, shape in rows.items() if key in b}
     if "overview" in b:
         out["overview"] = b["overview"] | {k: [text(s) for s in b["overview"][k]] for k in ("scopeIn", "scopeOut")}
-    if "uncounted" in b:
-        out["uncounted"] = text(b["uncounted"])
     return out
 
 
@@ -339,8 +337,7 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, finge
     approved = bool(history and history[-1]["nr"] is None and history[-1]["revision"] == revision)
     return {**calc, "attempt": attempt, "revision": revision, "approved": approved, "history": history,
             "sources": sources["refs"], "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
-            "checklist": bundle["checklist"],
-            **({"uncounted": bundle["uncounted"]} if "uncounted" in bundle else {})}
+            "checklist": bundle["checklist"]}
 
 
 def confirms(p: dict) -> bool:
@@ -458,7 +455,9 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
                      [12, 45, 15, 11, 14, 15, 32, 22], (
                          [p["nr"], p["name"], p["q"], p["unit"], p["t"], p["h"], sources(p),
                           level(p)] for p in result["posts"] if p["included"]))
-    estimate.append(["Totalt", result["name"], None, None, None, result["hours"], result.get("uncounted")])
+    units = [p["unit"] for p in result["posts"] if p.get("outside") or not p["unit"]]
+    outside = f"{len(units)} post{'er' if len(units) > 1 else ''} utanför totalen"
+    estimate.append(["Totalt", result["name"], None, None, None, result["hours"], None if all(units) else outside])
     for cell in estimate[estimate.max_row]:
         cell.font = Font(bold=True)
     sheet("Inköp", "B2", ["Artikel", "Mängd", "Enhet", "E-nummer", "Poster", "Källa"],

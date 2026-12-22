@@ -82,6 +82,7 @@ def test_a_requirement_on_two_posts_stays_on_both_and_a_note_names_them(reading)
     assert [k["posts"] for k in reading.bundle["krav"]] == [["1.1", "2.1"], ["2.1"], ["1.1"], []]
     note = reading.told["shared-K1"]
     assert note["posts"] == ["1.1", "2.1"] and "1.1, 2.1" in note["title"] and note["refs"] == [ref(1)]
+    assert not note["desc"]
     assert "reconcile" not in reading.asked
 
 
@@ -96,8 +97,8 @@ def test_a_possible_double_count_names_every_post_of_a_requirement():
 
 def test_a_purchase_loses_its_wrong_link_alone_and_a_note_names_it(reading):
     assert [p["materialIds"] for p in reading.bundle["products"]] == [["K3"], []]
-    assert {k: f["posts"] for k, f in reading.told.items() if k.startswith("link-")} == {
-        "link-1/P1": ["1.1"], "link-2/P1": ["2.1"]}
+    assert {k: (f["posts"], f["desc"]) for k, f in reading.told.items() if k.startswith("link-")} == {
+        "link-1/P1": (["1.1"], ""), "link-2/P1": (["2.1"], "")}
 
 
 def test_a_repaired_reading_asks_each_step_once_and_is_rebuilt_from_its_answers(reading):
@@ -105,20 +106,13 @@ def test_a_repaired_reading_asks_each_step_once_and_is_rebuilt_from_its_answers(
     assert rebuilt(reading.folder)
 
 
-def test_the_mark_names_an_option_that_lost_hours_and_no_post_that_kept_them():
-    """Option 2.1 is a percentage of the missing section 1, and post 3.1 one of section 2, where no option counts."""
-    def post(nr, unit, *secs, **more):
-        return {"nr": nr, "sec": nr[0], "unit": unit, "lvl": "A", "pctOf": {"secs": secs}, **more}
-
-    posts = [post("1.1", "", lvl="EXT"), post("2.1", "%", "1", outside=True), post("2.2", "st"), post("3.1", "%", "2")]
-    text = closing.uncounted({"sections": [{"k": "1", "name": "Hus 1"}], "posts": posts})
-    assert "Post 2.1 får" in text and "3.1" not in text
-
-
 @pytest.mark.parametrize("basis", ["S1", "Beskrivningen"])
-def test_a_section_refused_twice_is_named_and_the_rest_is_delivered(tmp_path, basis):
-    """Post 2.2 is a percentage of the missing section 1. The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only
-    a post 2.1 that rests on something else is a conflict to settle."""
+def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delivered(tmp_path, basis):
+    """The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only a post 2.1 that rests on something else is a
+    conflict to settle. A percentage of the missing section 1 or of such a percentage stands outside the total too, and
+    so does an option, which gives no hours to post 2.5."""
+    rates = {"2.2": {"secs": ["1"]}, "2.3": {"posts": ["2.2"]}, "2.4": {"secs": ["1"]}, "2.5": {"posts": ["2.4"]}}
+
     def answer(step, body):
         if step == "reconcile":
             issue, = json.loads(body["contents"][0]["parts"][2]["text"].partition("\n")[2])
@@ -130,7 +124,7 @@ def test_a_section_refused_twice_is_named_and_the_rest_is_delivered(tmp_path, ba
             for page in a["sidor"]:
                 page["form"] = False
         if step == "frame":
-            a["outline"].append({"nr": "2.2", "sec": "2", "name": "Provning", "krav": []})
+            a["outline"] += [{"nr": nr, "sec": "2", "name": "Provning", "krav": []} for nr in rates]
             cells = [{"k": "value", "number": 2}, {"k": "unit", "text": "st"}]
             a["tables"] = [{"id": "shared", "title": "Gemensamt", "cols": [{"k": c["k"], "label": ""} for c in cells],
                             "rows": [{"id": "S1", "cells": cells, "lvl": "B", "refs": [2], "posts": ["1.1", "2.1"]}]}]
@@ -140,18 +134,17 @@ def test_a_section_refused_twice_is_named_and_the_rest_is_delivered(tmp_path, ba
             a["checklist"][0]["posts"] = ["1.1"]
         if step == "posts-2":
             a["posts"][0]["basis"] = basis
-            a["posts"].append({"nr": "2.2", "sec": "2", "name": "Provning", "krav": [], "q": None, "unit": "%",
-                               "t": 0.1, "lvl": "A", "basis": "Praxis", "refs": [],
-                               "pctOf": {"secs": ["1"], "label": "Hus 1"}})
+            a["posts"] += [{"nr": nr, "sec": "2", "name": "Provning", "krav": [], "q": None, "unit": "%", "t": 0.1,
+                            "lvl": "A", "basis": "Praxis", "refs": [], "outside": nr == "2.4",
+                            "pctOf": {**base, "label": "Hus 1"}} for nr, base in rates.items()]
         return a
 
     got = whole(tmp_path, answer)
     b = got.bundle
     assert got.asked.count("posts-1") == 2 and ("reconcile" in got.asked) == (basis != "S1") and rebuilt(got.folder)
-    assert b["uncounted"] == ("Totalen och inköpen är ofullständiga. estim kunde inte räkna moment 1 Hus 1. "
-                              "Post 2.2 får för få timmar, eftersom procenten räknas på timmar som inte är med.")
+    assert [p["nr"] for p in b["posts"] if not p["unit"]] == ["1.1", "2.2", "2.3", "2.4"]
     assert [k["posts"] for k in b["krav"]] == [[], ["2.1"]] and b["checklist"][0]["state"] == "saknas"
     result = replay("run", "Husen", "1", b, {"refs": []}, b"", [])
     assert not result["blocked"] and not takes(result["posts"][0], 5)
     total = list(load_workbook(io.BytesIO(excel(result, b["docs"])))["Kalkyl"].values)[-1]
-    assert total == ("Totalt", "Husen", None, None, None, 4, b["uncounted"], None)
+    assert total == ("Totalt", "Husen", None, None, None, 4, "4 poster utanför totalen", None)

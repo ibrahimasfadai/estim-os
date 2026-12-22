@@ -7,7 +7,7 @@ import { runExport } from '../export'
 import { download, toast } from '../export/download'
 import { fileSafe } from '../export/model'
 import { purchaseCsv } from '../export/purchases'
-import { hasCalc } from '../lib/truth'
+import { hasCalc, partialText } from '../lib/truth'
 import { api, runPath } from '../projects'
 import { useProject } from './context'
 import { useGoTab } from './tabs/parts/ov-shared'
@@ -133,9 +133,9 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           </button>
         </div>
         <div style={{ overflowY: 'auto', padding: '0 22px 20px' }}>
-          <div className="lbl" style={{ margin: '2px 0 0' }}>Ladda ner</div>
-          {b.uncounted && <p data-testid="export-uncounted" style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--danger)' }}>{b.uncounted}</p>}
           {hasCalc(b) && <>
+            <div className="lbl" style={{ margin: '2px 0 0' }}>Ladda ner</div>
+            {partialText(b) && <p data-testid="export-outside" className="num" style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--danger)' }}>{partialText(b)}</p>}
             <FileRow icon={<span style={{ ...square, background: 'none' }}><img src="/brand/export/excel.webp" alt="" style={{ display: 'block', width: 34, height: 'auto' }} /></span>}
               title="Kalkyl i Excel" ext="xlsx" sub="Moment, timmar och priser. Går att läsa in i Wikells.">
               {review ? <ReviewDownload action="export" onClose={onClose} /> : <DownloadButton action="export" label={ex.xl ? 'Nedladdad' : 'Ladda ner'} onClick={() => void xlsx()} />}

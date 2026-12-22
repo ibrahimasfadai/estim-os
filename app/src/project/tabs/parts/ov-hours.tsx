@@ -6,7 +6,7 @@ import { tabOpen } from '../../../app/nav'
 import { setSetting } from '../../../state/store'
 import { weeksFor } from '../../../lib/calc'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
-import { Arrow, Big, Dot, SEG_COLOR, SEG_ORDER, SegBar, fmtQ, kpiUnit, outsideText, segLabel, serieOf, useGoTab } from './ov-shared'
+import { Arrow, Big, Dot, FLAG, OutsideFlag, SEG_COLOR, SEG_ORDER, SegBar, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
@@ -16,26 +16,22 @@ export function HoursCard() {
   const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
   const revN = secKeys.filter((k) => st.reviewed[k]).length
   const nextRev = secKeys.find((k) => !st.reviewed[k])
-  const opts = calc.options.map((nr) => b.posts.find((p) => p.nr === nr)!).filter(Boolean)
   const nT = b.posts.filter((p) => p.unit !== '%' && !p.outside && p.t > 0 && (calc.posts[p.nr]?.q ?? 0) > 0).length
   const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
   const kpi = b.meta.kpi
   const lgh = kpi && kpiUnit(kpi.label) === 'lgh'
   const tLine = `Tider per enhet: ${tSource()} för ${nT} poster` + (!ser ? '' : ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : lgh ? ` · ingen serieeffekt för ${kpi.count} lika lägenheter` : '')
   const unknown = unknownPosts(b, calc)
-  const outside = outsideText(opts.length, calc.outside)
-  const flag = { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30, textAlign: 'left' } as const
 
-  if (b.uncounted && !hasCalc(b)) return (
+  if (!hasCalc(b)) return (
     <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
-      <p data-testid="ov-total" style={{ margin: 0, fontSize: 28, fontWeight: 300, letterSpacing: '-0.02em', lineHeight: 1.25 }}>{b.uncounted}</p>
-      <button className="b" onClick={() => go('krav')} style={{ ...flag, marginTop: 16 }}>Leveranskraven med källor <Arrow /></button>
+      <div data-testid="ov-total"><Big n="–" unit="" size={96} unitSize={32} /></div>
+      <button className="b" onClick={() => go('krav')} style={{ ...FLAG, marginTop: 16 }}>Visa leveranskrav <Arrow /></button>
     </section>
   )
   return (
     <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
       <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
-      {b.uncounted && <p data-testid="ov-uncounted" style={{ margin: '10px 0 0', fontSize: 13.5, color: 'var(--danger)' }}>{b.uncounted}</p>}
       <div style={{ marginTop: 30 }}><SegBar seg={calc.seg} /></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(118px,1fr))', gap: 12, marginTop: 16 }}>
         {legend.map((k) => (
@@ -64,15 +60,11 @@ export function HoursCard() {
         <div data-testid="ov-tline" className="num" style={{ display: 'flex', alignItems: 'center', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', minHeight: 28 }}>{tLine}</div>
       )}
 
-      {(opts.length > 0 || unknown.length > 0) && (
+      {(calc.options.length > 0 || unknown.length > 0) && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, marginTop: 16 }}>
-          {opts.length > 0 && (
-            <button className="b" data-testid="ov-outside" onClick={() => go('moment', 'p:' + opts[0].nr)} style={flag}>
-              <StatusGlyph kind="x" /><span className="num">{outside}</span><Arrow />
-            </button>
-          )}
+          <OutsideFlag />
           {unknown.length > 0 && (
-            <button className="b" data-testid="ov-unknown" onClick={() => go('moment', 'p:' + unknown[0])} style={flag}>
+            <button className="b" data-testid="ov-unknown" onClick={() => go('moment', 'p:' + unknown[0])} style={FLAG}>
               <StatusGlyph kind="x" /><span className="num">{unknownText(unknown.length)}</span><Arrow />
             </button>
           )}

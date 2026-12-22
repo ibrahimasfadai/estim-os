@@ -5,6 +5,7 @@ import { useProject } from '../../context'
 import type { Seg } from '../../../types/calc'
 import { fmtNum, plural } from '../../../lib/format'
 import { showPanel } from '../../../state/store'
+import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
  * assumedPosts). */
@@ -36,6 +37,17 @@ export function fmtH1(n: number): string {
 }
 /** The flag for the posts outside the total, in the Timmar card and under Inte i underlaget (map §8.2, §8.4). */
 export const outsideText = (n: number, h: number) => `+ ${plural(n, 'post', 'poster')} utanför totalen` + (h > 0 ? `, ≈ ${fmtH1(h)} h enligt schablon` : '')
+export const FLAG: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30, textAlign: 'left' }
+/** The flag at a total. It opens the first of the posts. */
+export function OutsideFlag() {
+  const { calc } = useProject()
+  const go = useGoTab()
+  return calc.options.length > 0 && (
+    <button className="b" data-testid="ov-outside" onClick={() => go('moment', 'p:' + calc.options[0])} style={FLAG}>
+      <StatusGlyph kind="x" /><span className="num">{outsideText(calc.options.length, calc.outside)}</span><Arrow />
+    </button>
+  )
+}
 /** Quantities: up to two decimals, no trailing zeros. */
 export function fmtQ(n: number): string {
   const r = Math.round(n * 100) / 100

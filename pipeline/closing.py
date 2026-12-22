@@ -132,34 +132,8 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
     return missing
 
 
-def uncounted(draft: dict) -> str:
-    """What estim could not count, in the words the total, the Excel file and the export dialog show. Only a post of a
-    missing section has no unit. A percentage of such a post, or of a percentage of one, is too low. An option can be
-    too low, and gives no hours to another percentage."""
-    def listed(names):
-        return " och ".join(filter(None, (", ".join(names[:-1]), names[-1])))
-
-    low = []
-    for p in draft["posts"]:
-        base = p.get("pctOf") or {}
-        if not p["unit"] or (p["lvl"] not in ("EXT", "SM", "SP") and any(
-                b["nr"] in base.get("posts", []) or b["sec"] in base.get("secs", [])
-                for b in low if not b.get("outside"))):
-            low.append(p)
-    lost = {p["sec"] for p in low if not p["unit"]}
-    if lost == {p["sec"] for p in draft["posts"]}:
-        return "estim kunde inte göra någon kalkyl."
-    if not lost:
-        return ""
-    sections = listed([f"moment {s['k']} {s['name']}" for s in draft["sections"] if s["k"] in lost])
-    text = f"Totalen och inköpen är ofullständiga. estim kunde inte räkna {sections}."
-    if rates := [p["nr"] for p in low if p["unit"]]:
-        text += f" Post {listed(rates)} får för få timmar, eftersom procenten räknas på timmar som inte är med."
-    return text
-
-
 def _shared_rows(draft: dict):
-    """The plan's shared quantities, without the posts of a missing section and the rows only such posts share."""
+    """The plan's shared quantities, without the posts estim could not count and the rows only such posts share."""
     lost = {p["nr"] for p in draft["posts"] if not p["unit"]}
     for table in draft["tables"]:
         for row in table["rows"] if table["id"] == "shared" else ():
@@ -535,17 +509,14 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
             review(f"price-{k}", f"Ska {k} prissättas?", f"Kravet saknar kalkylpost. {row['text']}", [], row["refs"])
         numbers = [nr for nr, p in posts.items() if k in p["krav"] and not p.get("outside") and p["lvl"] != "EXT"]
         if row["cat"] in PRICED and len(numbers) > 1:
-            review(f"shared-{k}", f"Möjlig dubbelräkning i {', '.join(numbers)}",
-                   f"Posterna delar ett krav som kan vara räknat flera gånger. {row['text']}", numbers, row["refs"],
+            review(f"shared-{k}", f"Möjlig dubbelräkning i {', '.join(numbers)}", "", numbers, row["refs"],
                    internal=False)
 
     products = {p["id"]: p for p in draft["products"]}
     for step, change in sorted(corrections.items()):
         for key in change.get("links", ()):
             item = products[f"{step.removeprefix('posts-')}/{key}"]
-            review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}",
-                   "Inköpet var kopplat till ett krav som inte är ett materialkrav på dess poster. Kopplingen är "
-                   "borttagen. Kontrollera vara, mängd och leveransansvar.", item["posts"], item["refs"],
+            review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}", "", item["posts"], item["refs"],
                    internal=False)
         if nr := change.get("unused_pct"):
             review(f"review-{step}", f"Kontrollera beräkningen i {nr}",

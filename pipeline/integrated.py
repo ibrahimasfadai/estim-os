@@ -478,6 +478,28 @@ def form_review_flag(review: dict) -> dict:
             "title": title, "desc": f"{place} {detail}"}
 
 
+def uncounted(post: dict) -> dict:
+    """A post estim could not count. It stands outside the total, and it alone has no unit, which is its mark."""
+    kept = {k: post[k] for k in ("nr", "sec", "name", "refs", "qtyRefs", "note", "outside", "option", "krav")
+            if k in post}
+    return {"refs": [], **kept, "q": None, "unit": "", "t": 0, "lvl": "EXT"}
+
+
+def without_low_rates(posts: list) -> list:
+    """A percentage of a post estim could not count would be too low, so it is not counted either. An option gives no
+    hours to a percentage."""
+    out, lost = [], []
+    for post in posts:
+        base = post.get("pctOf") or {}
+        if post["lvl"] != "EXT" and any(
+                p["nr"] in base.get("posts", []) or p["sec"] in base.get("secs", []) for p in lost):
+            post = uncounted(post)
+        if not post["unit"] and not post.get("outside"):
+            lost.append(post)
+        out.append(post)
+    return out
+
+
 def sections(ops: Operations, pool: ThreadPoolExecutor, frame: dict, rows: list, lists: tuple, tallies: list,
              routes: dict | None = None) -> dict:
     if not frame["outline"]:
@@ -576,18 +598,16 @@ där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och l
     jobs = {i: pool.submit(posts, i, frame["sections"][i]) for i in order}
     replies = [jobs[i].result() for i in range(len(jobs))]
     draft = {**context, **reviewed.result()}
-    # No section or review still reads the plan, so it can change. The posts of a missing section stand outside the
-    # total: they have no hours, and a quantity would add none. A requirement no other post has is open.
+    # No section or review still reads the plan, so it can change. A requirement only a missing section has is open.
     for section, reply in zip(frame["sections"], replies, strict=True):
         if not reply:
             planned = [o for o in frame["outline"] if o["sec"] == section["k"]]
-            reply.update(products=[], tallies=[], posts=[
-                {"nr": o["nr"], "sec": o["sec"], "name": o["name"], "q": None, "unit": "", "t": 0, "lvl": "EXT",
-                 "note": "estim kunde inte räkna posten.", "refs": [], "krav": o["krav"]} for o in planned])
+            reply.update(products=[], tallies=[], posts=[uncounted(o) for o in planned])
             for o in planned:
                 o["krav"] = []
     for key in ("posts", "tallies", "products"):
         draft[key] = [entry for reply in replies for entry in reply[key]]
+    draft["posts"] = without_low_rates(draft["posts"])
     for section, reply in zip(frame["sections"], replies, strict=True):
         for product in reply["products"]:
             product["id"] = section["k"] + "/" + product["id"]
@@ -853,8 +873,6 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
              "unsourced": [r["id"] for r in rows if not r["refs"]], "conflicts": len(issues)}
     if trace is not None:
         audit["tally_plan"] = trace
-    if uncounted := closing.uncounted(draft):
-        draft["uncounted"] = uncounted
     return {**draft, "form": fields, "docs": docs, "_audit": audit,
             "dropped": [d for step in sorted(ops.dropped) for d in ops.dropped[step]]}
 

@@ -50,10 +50,11 @@ const missingQty = (p: Pick<Post, 'outside' | 'lvl' | 'unit' | 'q'>) => !p.outsi
  * with nothing open, D18 a's words on a private result and elsewhere a word that is not a finished calculation with
  * the backend. A private result leaves what Komplettera lists (D51 b): the quantities it was read without and the krav
  * without a post. A quantity filled in later still counts here, since the list has only the stored result. Any other
- * result leaves its missing documents, conflicts and krav without a post or with a question. A result with something
+ * result leaves its missing documents, conflicts and krav without a post or with a question. A result with posts
  * estim could not count says that first: it is never complete. */
-export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav' | 'posts' | 'uncounted'>, live = LIVE, priv = privateSession()) {
-  if (b.uncounted) return { open: true, text: hasCalc(b) ? 'Ofullständig kalkyl' : 'Ingen kalkyl' }
+export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav' | 'posts'>, live = LIVE, priv = privateSession()) {
+  const partial = hasCalc(b) ? partialText(b) : 'Läsningen stannade'
+  if (partial) return { open: true, text: partial }
   const n = priv
     ? b.posts.filter(missingQty).length + b.krav.filter((k) => kravKey(k, live) === 'utan').length
     : b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => kravOpen(k, live)).length
@@ -96,8 +97,11 @@ export function byColleague(review: Pick<Review, 'history'> | null | undefined, 
 export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')
 /** Whether any post counts in the total. Without one there is no calculation to show or to download. */
 export const hasCalc = (b: Pick<ProjectBundle, 'posts'>) => b.posts.some((p) => !p.outside && p.lvl !== 'EXT')
-/** A post of a section estim could not count: only such a post has no unit. The tender may well give its quantity. */
+/** A post estim could not count: only such a post has no unit. The tender may well give its quantity. */
 export const uncountedPost = (p: Pick<Post, 'unit'>) => !p.unit
+/** "4 poster utanför totalen", options too, for a result with posts estim could not count. Empty for any other. */
+export const partialText = (b: Pick<ProjectBundle, 'posts'>) =>
+  b.posts.some(uncountedPost) ? `${plural(b.posts.filter((p) => p.outside || uncountedPost(p)).length, 'post', 'poster')} utanför totalen` : ''
 /** With the backend: every post of the moment that could count has an unknown quantity, or estim could not count the
  * moment, so it shows "–", not "0 h". */
 export function sectionUnknown(ps: Pick<Post, 'nr' | 'outside' | 'lvl' | 'unit'>[], calc: CalcResult, live = LIVE): boolean {

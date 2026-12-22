@@ -195,7 +195,7 @@ function summarize(b: ProjectBundle, posts: Record<string, PostCalc>, settings: 
   const missing: string[] = []
   for (const p of b.posts) {
     const c = posts[p.nr]
-    if (p.outside) { outside += c.hRaw; options.push(p.nr) }
+    if (p.outside || !p.unit) { outside += c.hRaw; options.push(p.nr) }
     if (c.lvl === 'SM') missing.push(p.nr)
   }
   const offsite = offsiteSections(b)

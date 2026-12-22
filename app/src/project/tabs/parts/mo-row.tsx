@@ -9,7 +9,7 @@ import type { PostCalc } from '../../../types/calc'
 import { fmtNum, fmtT } from '../../../lib/format'
 import { setOverride } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
-import { byColleague, noSourceText, unknownQty } from '../../../lib/truth'
+import { byColleague, noSourceText, uncountedPost, unknownQty } from '../../../lib/truth'
 import { fmtH1, fmtQ } from './ov-shared'
 import { NumInput } from './mo-input'
 import { useGuides } from '../../../viewers/data'
@@ -24,6 +24,7 @@ const qUnit = (q: number, unit: string) => `${fmtQ(q)} ${unit}`
 
 /** "825 st × 0,55 h = 453,8 h" and friends. */
 export function formulaText(p: Post, c: PostCalc): string {
+  if (uncountedPost(p)) return ''
   if (p.lvl === 'EXT') return p.note || 'Ingår inte i timmarna'
   if (p.pctOf) return `${fmtRate(c.t)} % av ${fmtH1(c.q ?? 0)} h = ${fmtH1(c.hRaw)} h`
   if (c.q == null || unknownQty(c)) return 'Mängd saknas i underlaget'

@@ -192,9 +192,9 @@ The gateway holds the bill. A rejected answer with a known bill can be tried onc
 with an unreadable receipt stops the reading. Inspect the ledger and the outstanding holds before resuming.
 
 When our own check rejects both answers to the plan (`frame`) or to a section (`posts-<k>`), the reading goes on
-without it. `missing` under `integrated` holds the step and the check's words. `uncounted` in `bundle.json` is what the
-estimator reads at the total, in the export dialog and in the Excel file's total row. The posts of a missing section
-stand outside the total as `EXT`, with no unit, and no requirement is linked to them. Without a plan the result has its
+without it. `missing` under `integrated` holds the step and the check's words. The posts of a missing
+section stand outside the total as `EXT` with no unit, and no requirement is linked to them. A percentage of such a post
+loses its unit too. The app and the Excel file count the posts without a unit. Without a plan the result has its
 requirements and no posts. Every other step whose answer is rejected twice stops the reading.
 
 Each new integrated run starts with a `.replaceable` file. The API removes it before listing a finished run.

@@ -112,13 +112,12 @@ def unavailable(bundle: dict, *, quality: bool = False) -> dict[str, str]:
 def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
     sections = defaultdict(list)
     missing = {}
-    # check_section enforces the calculation order. A section contributes only its in-scope posts.
-    for p in bundle["posts"]:
+    # Percentages are worked out last, in the plan's order. A section contributes only its in-scope posts.
+    for p in sorted(bundle["posts"], key=lambda p: p["unit"] == "%"):
         nr = p["nr"]
         if p.get("outside") or p["lvl"] == "EXT":
             missing[nr] = "outside" if p["unit"] else "missing"
             continue
-        sections[p["sec"]].append(nr)
         if not _included(p) or (p["q"] is None and p["unit"] != "%"):
             missing[nr] = "missing"
         elif p["t"] <= 0 or p["q"] == 0:
@@ -129,7 +128,8 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
                 any(n in missing for n in base.get("posts", []))
                 or any(not sections[s] or any(n in missing for n in sections[s]) for s in base.get("secs", []))):
             missing[nr] = "base"
-    return missing
+        sections[p["sec"]].append(nr)
+    return {p["nr"]: missing[p["nr"]] for p in bundle["posts"] if p["nr"] in missing}
 
 
 def _shared_rows(draft: dict):

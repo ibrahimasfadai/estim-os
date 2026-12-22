@@ -423,12 +423,12 @@ def _material_coverage(bundle, duplicates=()):
 
 
 def unavailable_posts(bundle, *, missing=None):
-    """Independently follow delivered quantities, purchases and earlier percentage bases in calculation order."""
+    """Independently follow delivered quantities and purchases, and then the percentages in the plan's order."""
     material = {nr for r in bundle["krav"] if r["cat"] == "material" for nr in r["posts"]}
     bought = {nr for p in bundle["products"] if numeric(p.get("q")) and p["q"] > 0 for nr in p["posts"]}
     unpurchased = material - bought if missing is None else set(missing)
     sections, unavailable = defaultdict(list), {}
-    for post in bundle["posts"]:
+    for post in sorted(bundle["posts"], key=lambda p: p["unit"] == "%"):
         nr, qty, time = post["nr"], post["q"], post["t"]
         if post.get("outside") or post["lvl"] == "EXT":
             unavailable[nr] = "outside" if post["unit"] else "missing"

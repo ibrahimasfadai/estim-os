@@ -197,6 +197,9 @@ section stand outside the total as `EXT` with no unit, and so does a percentage 
 linked to a post without a unit, and the app and the Excel file count these posts. Without a plan the result has its
 requirements and no posts. Every other step whose answer is rejected twice stops the reading.
 
+Percentages are worked out after all other posts, in the plan's order, so one can stand above the posts it is a
+percentage of. The app and the API follow the same order.
+
 Each new integrated run starts with a `.replaceable` file. The API removes it before listing a finished run.
 The reader protects finished runs without this file, including older results. Older API versions leave
 the file in place. Use `--from` with a new run ID to change an estimate the app has served. This copies

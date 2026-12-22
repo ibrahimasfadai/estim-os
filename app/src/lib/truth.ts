@@ -5,7 +5,7 @@
  *
  * The pure functions take `live` so both cases can be tested; the app passes nothing and gets LIVE.
  */
-import { API } from '../projects'
+import { API, privateSession } from '../projects'
 import type {
   AnbudField, Flag, FlagKind, Krav, Meta, Post, Product, ProjectBundle, Ref, RuntimeLvl, Table,
 } from '../types/bundle'
@@ -42,11 +42,19 @@ export const SHOW = shown(LIVE)
 export const tSource = () => 'estims schablon'
 /** Nothing marks a pipeline result ready to send. */
 export const statusOf = (meta: Pick<Meta, 'status'>, live = LIVE) => (live ? 'Under kalkyl' : meta.status)
-/** A project's next step in the list, and on Start after its name: what is left to complete before the tender
- * (missing documents, conflicts and krav without a post), or, with nothing open, a word that is not a finished
- * calculation with the backend. */
-export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav'>, live = LIVE) {
-  const n = b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => kravOpen(k, live)).length
+/** A post of a private result whose quantity holds its download back until it is filled in (api/review.py, calculate:
+ * missing): one that counts, not a percentage, and SM or with no quantity above zero, whole on a whole unit. */
+const missingQty = (p: Pick<Post, 'outside' | 'lvl' | 'unit' | 'q'>) => !p.outside && p.lvl !== 'EXT' && p.unit !== '%'
+  && (p.lvl === 'SM' || p.q == null || p.q <= 0 || (p.unit.trim().toLowerCase() === 'st' && p.q % 1 !== 0))
+/** A project's next step in the list, and on Start after its name: what is left to complete before the tender, or,
+ * with nothing open, a word that is not a finished calculation with the backend. A private result leaves what
+ * Komplettera lists (D51 b): the quantities it was read without and the krav without a post. A quantity filled in
+ * later still counts here, since the list has only the stored result. Any other result leaves its missing documents,
+ * conflicts and krav without a post or with a question. */
+export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav' | 'posts'>, live = LIVE, priv = privateSession()) {
+  const n = priv
+    ? b.posts.filter(missingQty).length + b.krav.filter((k) => kravKey(k, live) === 'utan').length
+    : b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => kravOpen(k, live)).length
   return { open: n > 0, text: n ? `${n} att komplettera` : live ? 'Inga öppna punkter' : 'Klart' }
 }
 

@@ -25,6 +25,12 @@ test('before the file check the card unpacks the upload', () => {
   expect(card(job({ state: 'queued', files: null, total: null })).percent).toBe(8)
 })
 
+test('once every byte is checked the unpack line is done while the reading waits for a reader (D49 b)', () => {
+  expect(card(job({ state: 'queued', files: null, total: null })).unpack).toEqual({ text: '3 filer i uppladdningen', done: true })
+  expect(card(job({ state: 'pending_verification', files: null, total: null, verified_bytes: 399 })).unpack.done).toBe(false)
+  expect(card(job({ state: 'pending_verification', files: null, total: null, total_bytes: 0, verified_bytes: 0 })).unpack.done).toBe(false)
+})
+
 test('while files are read the card names the file and its page', () => {
   const c = card(job({ processed: 20, read: { 'A/Rambeskrivning.pdf': 20 } }))
   expect([c.heading, c.percent, c.unpack]).toEqual(['Läser fil 1 av 3', 42, { text: '4 filer i uppladdningen', done: true }])
@@ -49,6 +55,15 @@ test('after the last page the card names the step the reading has reached', () =
   expect([building.heading, building.percent, steps(building)]).toEqual(['Bygger kalkylen', 80, ['done', 'active', 'wait']])
   expect(building.steps.map(s => s.label)).toEqual(['Hittar projektuppgifter', 'Bygger kalkylen', 'Kopplar posterna till underlaget'])
   expect(subs(building).map(r => r[2])).toEqual(['done', 'done', 'done', 'done'])
+})
+
+test('the facts step, once done, says what it found beside its name, and no other step does (map §6.1)', () => {
+  const read = { 'A/Rambeskrivning.pdf': 33, 'A/Plan 5.pdf': 1, 'Lista.xlsx': 2 }
+  const details = (c: ReturnType<typeof card>) => c.steps.map(s => s.detail)
+  expect(details(card(job({ processed: 36, read, step: 'facts' })))).toEqual([undefined, undefined, undefined])
+  expect(details(card(job({ processed: 36, read, step: 'build' })))).toEqual(['Projektnamn, beställare, adress och sista anbudsdag', undefined, undefined])
+  expect(details(card(job({ state: 'completed', running: false, step: 'link' }))))
+    .toEqual(['Projektnamn, beställare, adress och sista anbudsdag', undefined, undefined])
 })
 
 test('a finished reading is read in full', () => {

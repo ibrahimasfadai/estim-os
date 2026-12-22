@@ -16,7 +16,7 @@ import { dropProject } from '../state/sync'
 import { fmtDate } from '../lib/format'
 import type { ProjectId } from '../types/bundle'
 import { nextStep, statusOf } from '../lib/truth'
-import { STATUS, TABS, amountOf, bidStatus, bidStep, inTab, live, readingStep, resultStep, type Bid, type BidStatus, type Step } from '../app/bid'
+import { STATUS, TABS, UPLOAD_STEP, amountOf, bidStatus, bidStep, inTab, live, readingStep, resultStep, type Bid, type BidStatus, type Step } from '../app/bid'
 import { StatusDot } from '../app/Status'
 import { useShellUi } from '../app/ui'
 
@@ -146,7 +146,7 @@ export default function ProjectList() {
           <span>Projekt</span><span>Kund</span>{firms && <span>Bolag</span>}<span>Status</span><span>Nästa steg</span>
           <span style={{ textAlign: 'right' }}>Belopp</span><span>Anbudsdag</span><span />
         </div>
-        {shown.unsent.map((u) => row(u, u.name, {}, word('new'), <>{dot('var(--faint)')}<span className="ell">Ladda upp underlaget</span></>, <span />))}
+        {shown.unsent.map((u) => row(u, u.name, {}, word('new'), step(UPLOAD_STEP), <span />))}
         {shown.readings.map((r) => {
           const phase = phaseOf(r.reading)
           if (!priv) return row(r, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null, trash(r.id, r.name, r.removable))

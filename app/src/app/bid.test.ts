@@ -35,6 +35,10 @@ test('Nästa steg names the reading while there is no result, and Ej öppnat onc
   expect(resultStep(undefined, true)).toBeNull()
 })
 
+test('a reading held for its bill reads as paused in grey, as its card does, and not as stopped (D37 b)', () => {
+  expect(readingStep('paused', false)).toEqual({ text: 'Läsningen är pausad', color: 'var(--faint)' })
+})
+
 test('a finished reading is opened once this browser has shown it, as the summary of D52 records', () => {
   const kept: Record<string, string> = { [openedKey('x', '20261221-120000')]: '1' }
   Object.assign(globalThis, { localStorage: { getItem: (key: string) => kept[key] ?? null } })

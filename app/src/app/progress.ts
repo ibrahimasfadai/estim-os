@@ -2,13 +2,14 @@
 // is done, and one stop card with only what the estimator can fix once it stops.
 import { plural } from '../lib/format'
 import type { Progress } from '../projects'
-import { extKind, unreadLine, type FileCheck } from './reading'
+import { extKind, phaseOf, unreadLine, type FileCheck } from './reading'
 
 export type Mark = 'wait' | 'active' | 'done' | 'warn'
 export type Icon = 'doc' | 'drw' | 'lst'
 /** A file row: its name, the path it has in the upload, what it is or how far it is read, and how much of it is read. */
 export interface FileLine { name: string; path: string; icon: Icon; sub: string; mark: Mark; part: number }
-export interface StepLine { label: string; mark: Mark }
+/** A step after the files; one that is done may say what it found beside its name. */
+export interface StepLine { label: string; mark: Mark; detail?: string }
 export interface Card {
   heading: string
   percent: number
@@ -21,8 +22,13 @@ export interface Card {
 }
 export interface Stopped { heading: string; line?: string; rows: FileLine[]; upload: boolean }
 
-/** The steps after the files, in order, by the step the worker reports. */
-const STEPS = [['facts', 'Hittar projektuppgifter'], ['build', 'Bygger kalkylen'], ['link', 'Kopplar posterna till underlaget']] as const
+/** The steps after the files, in order, by the step the worker reports, and what each says once done (map §6.1). The
+ * link step says nothing: map §6.1's "Varje post har sida och rad" is false for a post without a source. */
+const STEPS: [id: string, label: string, done?: string][] = [
+  ['facts', 'Hittar projektuppgifter', 'Projektnamn, beställare, adress och sista anbudsdag'],
+  ['build', 'Bygger kalkylen'],
+  ['link', 'Kopplar posterna till underlaget'],
+]
 /** Where the bar stands: unpacking takes it to 8 %, reading the files to 70 %, then each named step. */
 const BAR = { unpacked: 8, read: 70, facts: 70, build: 80, link: 90 }
 
@@ -53,7 +59,8 @@ export function card(s: Progress): Card {
   const running = s.state === 'reading'
   const files = s.files
   const count = files ? files.length : s.total_files
-  const unpack = { text: `${plural(count, 'fil', 'filer')} i uppladdningen`, done: done || !!files }
+  // the files are checked once every byte is (D49 b), and read in once the reader names them
+  const unpack = { text: `${plural(count, 'fil', 'filer')} i uppladdningen`, done: done || !!files || (s.total_bytes > 0 && s.verified_bytes >= s.total_bytes) }
   const readable = (files ?? []).filter(f => f.kind !== 'duplicate' && f.kind !== 'unread' && f.pages > 0)
   const finished = (f: FileCheck) => done || (s.read[f.name] ?? 0) >= f.pages
   const left = readable.filter(f => !finished(f))
@@ -75,8 +82,8 @@ export function card(s: Progress): Card {
     }
   })
   const reached = done ? STEPS.length : STEPS.findIndex(([id]) => id === s.step)
-  const steps = STEPS.map(([, label], i): StepLine => ({
-    label, mark: i < reached ? 'done' : i === reached && running ? 'active' : 'wait',
+  const steps = STEPS.map(([, label, detail], i): StepLine => ({
+    label, mark: i < reached ? 'done' : i === reached && running ? 'active' : 'wait', ...(i < reached && detail ? { detail } : {}),
   }))
   const filesRead = !!files && !left.length
   const heading = done ? 'Underlaget är inläst' : paused ? 'Läsningen är pausad' : !files || !running ? 'Packar upp'
@@ -100,7 +107,7 @@ export function summary(s: Progress): { unread: string[]; line: string } {
 }
 
 /** A reading that waits for its bill to be settled stays on the progress card; it goes on by itself. */
-export const isPaused = (s: Pick<Progress, 'state' | 'reason'>) => s.state === 'stopped' && s.reason === 'reconciliation'
+export const isPaused = (s: Pick<Progress, 'state' | 'reason'>) => phaseOf({ running: false, end: null, job: s.state, reason: s.reason }) === 'paused'
 
 /** The stop card: a heading, a line only for the one thing the estimator can fix, the files that stopped the reading,
  * and a new upload for the uploader while nothing of the tender was read. */

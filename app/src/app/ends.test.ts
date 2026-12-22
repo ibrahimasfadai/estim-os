@@ -2,7 +2,7 @@
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
 import type { Unfinished } from '../projects'
-import type { RunEvent } from './reading'
+import type { JobState, RunEvent } from './reading'
 import { settle, tabTitle } from './ends'
 
 const end = (outcome: RunEvent['outcome'], reason?: string): RunEvent => ({ at: '2026-12-17T10:00:00Z', step: 'run', event: 'end', outcome, reason })
@@ -30,6 +30,14 @@ test('a reading with no process and no end is told as stopped once it stays so f
   expect(settle(gone.watched, [entry('d', true)], [], 30_000)).toEqual({ watched, ended: [] })
   expect(settle(gone.watched, [entry('d', false)], [], 59_000).ended).toEqual([])
   expect(settle(gone.watched, [entry('d', false)], [], 60_000)).toEqual({ watched: [], ended: [{ id: 'd', name: 'Projekt d', phase: 'gone' }] })
+})
+
+test('a reading held for its bill has not ended: it stays watched and untold until it ends (D37 b)', () => {
+  const job = (state: JobState, reason: string | null = null): Unfinished => ({ ...entry('a', false), reading: { running: false, end: null, job: state, reason } })
+  const watched = [{ id: 'a', name: 'Projekt a', run: 'r1' }]
+  expect(settle(watched, [job('stopped', 'reconciliation')], [], 0)).toEqual({ watched, ended: [] })
+  expect(settle(watched, [job('reading')], [], 10_000)).toEqual({ watched, ended: [] })
+  expect(settle(watched, [job('stopped', 'reader_failed')], [], 20_000)).toEqual({ watched: [], ended: [{ id: 'a', name: 'Projekt a', phase: 'failed' }] })
 })
 
 test('the tab says the latest end not seen, else the open project\'s reading, else the first, and its own name with none', () => {

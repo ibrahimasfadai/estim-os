@@ -45,6 +45,7 @@ function Step({ s }: { s: StepLine }) {
       {s.mark === 'done' ? <Tick /> : s.mark === 'active' ? <Spin size={13} /> : <span style={{ width: 13, display: 'flex', justifyContent: 'center' }}><Dot size={5} /></span>}
       <span style={{ fontSize: 13.5, color: s.mark === 'wait' ? GREY : 'var(--ink)', fontWeight: s.mark === 'active' ? 500 : 400 }}>{s.label}</span>
       {s.mark === 'active' && <span className="ell" style={{ color: GREY }}>Pågår…</span>}
+      {s.detail && <span className="ell" style={{ color: GREY }}>{s.detail}</span>}
     </div>
   )
 }
@@ -166,6 +167,7 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
   const end = s?.state === 'stopped' && !isPaused(s) ? stopped(s) : undefined
   const c = s && !end ? card(s) : undefined
   const running = s?.state === 'pending_verification' || s?.state === 'queued' || s?.state === 'reading'
+  // until the first reply only a waiting reading has words for its card (D45 b, D49 b); any other draws no card
   const heading = (offline ? last : undefined) ?? (waiting ? 'Packar upp' : undefined)
   return (
     <main data-testid="managed-reading" style={{ width: '100%', padding: end ? '22px 28px 64px' : '40px 24px 80px', display: 'flex', flexDirection: 'column', alignItems: end ? 'flex-start' : 'center', gap: 16, overflowWrap: 'anywhere' }}>
@@ -188,12 +190,12 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
             <button className="btn" disabled={stopping} onClick={() => setAsking(true)}>Stoppa läsningen</button>
           </div>}
         </ProgressCard>
-      ) : (
+      ) : heading || offline ? (
         <section className="glass" role="status" data-testid="reading-card" style={shell}>
           {heading && <Heading text={heading} />}
           {offline && <p style={{ margin: '8px 0 0', fontSize: 13.5, color: GREY }}>Kontakten bröts.</p>}
         </section>
-      )}
+      ) : null}
       {asking && <StopDialog cancel={() => setAsking(false)} stop={() => void stop()} />}
     </main>
   )

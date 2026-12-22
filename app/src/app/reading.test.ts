@@ -85,6 +85,11 @@ test('each way a reading ends has its own state, and only those that can go on o
   expect(end({ outcome: 'cancelled' }).record).toEqual(RECORD)
 })
 
+test('a job held for its bill is paused, and every other stop of a job but a cancel has failed (D37 b)', () => {
+  const stop = (reason: string) => phaseOf({ running: false, end: null, job: 'stopped', reason })
+  expect(['reconciliation', 'cancelled', 'reader_failed', 'attempts_exhausted'].map(stop)).toEqual(['paused', 'cancelled', 'failed', 'failed'])
+})
+
 test('a reading stopped by an answer cut at the answer limit says why in the estimator\'s words, and can be tried again', () => {
   const end = (reason: string) => view(status([...upToFrame, ev('frame', 'fail', { reason }), ev('run', 'end', { outcome: 'stopped', reason })], false))
   expect(end('cut')).toMatchObject({

@@ -7,7 +7,7 @@ import { useStore } from '../state/store'
 import { doneRun, opened, useReadings } from './readings'
 import { useNarrow } from './ui'
 import { PHASE, phaseOf, uploadPhase } from './reading'
-import { bidStatus, live, readingStep, type Step } from './bid'
+import { UPLOAD_STEP, bidStatus, live, readingStep, type Step } from './bid'
 import { privateSession } from '../projects'
 import { useBundles } from './data'
 import { projectPath, projectTabs, where } from './nav'
@@ -49,9 +49,10 @@ export default function Sidebar() {
   const newProject = () => nav('/nytt')
   const onNew = w.kind === 'upload'
   const priv = privateSession()
-  // In private mode a reading's grey line is D18's words for it, and the count is of the tenders still Ny or Räknas.
+  // In private mode the grey line of a tender with no result is its Nästa steg (D18 a, D28 a), and the count is of the
+  // tenders still Ny or Räknas.
   type Waiting = { id: string; name: string; short?: string; step?: Step | null; upload?: 'open'; live: boolean }
-  const waiting: Waiting[] = [...unsent.map((u) => ({ id: u.id, name: u.name, short: 'Ny', upload: u.upload, live: true })),
+  const waiting: Waiting[] = [...unsent.map((u) => ({ id: u.id, name: u.name, step: UPLOAD_STEP, upload: u.upload, live: true })),
     ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short, live: true })),
     ...readings.filter((r) => !sending[r.id]).map((r) => {
       const phase = phaseOf(r.reading)
@@ -100,12 +101,14 @@ export default function Sidebar() {
         <>
           <div style={{ padding: '14px 10px 6px', fontSize: 13, color: 'var(--ink-2)', flex: 'none' }}>Senaste projekt</div>
           {waiting.map((q) => {
+            // an open tender with no result is a dark pill (map §1.1)
             const open = openId === q.id
             return (
-              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(projectPath(q))} aria-current={open ? 'true' : undefined} style={row}>
+              <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(projectPath(q))} aria-current={open ? 'true' : undefined}
+                style={open ? { ...row, background: 'var(--primary)', color: '#fff' } : row}>
                 <span style={{ flex: 1, minWidth: 0 }}>
-                  <span className="ell" style={{ display: 'block', fontSize: 13.5, fontWeight: open ? 500 : 400 }}>{q.name}</span>
-                  <span className="ell" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-2)' }}>
+                  <span className="ell" style={{ display: 'block', fontSize: 13.5 }}>{q.name}</span>
+                  <span className="ell" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: open ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>
                     {q.step ? <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: q.step.color }} /> : q.short && <StatusGlyph kind="ring" size={9} />}
                     {[q.step?.text ?? q.short, bolag[q.id]].filter(Boolean).join(' · ')}
                   </span>

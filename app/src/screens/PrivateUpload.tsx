@@ -145,7 +145,7 @@ export default function PrivateUpload({ tender }: { tender?: string }) {
           <section className="glass" style={{ padding: '22px 26px 24px' }}>
             <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(view.drop.files.length, 'fil', 'filer')}</div>
             <div style={{ marginTop: 6 }}>
-              {(more ? view.drop.files : view.drop.files.slice(0, 5)).map(({ path }) => (
+              <Folded more={more} onMore={() => setMore(!more)} rows={view.drop.files.map(({ path }) => (
                 <div key={path} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, borderBottom: '1px solid var(--row)' }}>
                   <span className="ell" style={{ flex: 1, minWidth: 0, fontSize: 13.5 }}>{baseName(path)}</span>
                   <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{kindOf(path)}</span>
@@ -158,12 +158,7 @@ export default function PrivateUpload({ tender }: { tender?: string }) {
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                   </button>
                 </div>
-              ))}
-              {view.drop.files.length > 5 && (
-                <button className="b" onClick={() => setMore(!more)} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 40 }}>
-                  {more ? 'Visa färre' : `${plural(view.drop.files.length - 5, 'fil', 'filer')} till`}
-                </button>
-              )}
+              ))} />
             </div>
             {firms.length > 1 && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 22, fontSize: 13, color: 'var(--ink-2)' }}>Bolag
@@ -177,16 +172,38 @@ export default function PrivateUpload({ tender }: { tender?: string }) {
           </section>
         )}
         {view.at === 'resume' && (
-          <section className="glass" style={{ padding: '22px 26px 24px' }}>
-            <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(view.upload.files.length, 'fil', 'filer')}</div>
-            <div style={{ marginTop: 6 }}>
-              {progressOf(view.upload).map((f) => <Row key={f.path} path={f.path} state={f.stored === f.parts ? 'done' : 'waiting'} />)}
-            </div>
-            {(!rest || (view.drop && !view.note)) && read}
-          </section>
+          <Saved upload={view.upload} more={more} onMore={() => setMore(!more)}>{(!rest || (view.drop && !view.note)) && read}</Saved>
         )}
       </div>
     </div>
+  )
+}
+
+/** The first five rows, then a toggle to the rest (map §5, U1b and U1c). */
+function Folded({ rows, more, onMore }: { rows: ReactNode[]; more: boolean; onMore: () => void }) {
+  return (
+    <>
+      {more ? rows : rows.slice(0, 5)}
+      {rows.length > 5 && (
+        <button className="b" onClick={onMore} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 40 }}>
+          {more ? 'Visa färre' : `${plural(rows.length - 5, 'fil', 'filer')} till`}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** An upload whose files are not all sent, reopened: each saved file checked and each missing one dimmed (D28 a),
+ * folded as a new pick is. */
+export function Saved({ upload, more, onMore, children }: { upload: Upload; more: boolean; onMore: () => void; children?: ReactNode }) {
+  return (
+    <section className="glass" style={{ padding: '22px 26px 24px' }}>
+      <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{plural(upload.files.length, 'fil', 'filer')}</div>
+      <div style={{ marginTop: 6 }}>
+        <Folded more={more} onMore={onMore} rows={progressOf(upload).map((f) => <Row key={f.path} path={f.path} state={f.stored === f.parts ? 'done' : 'waiting'} />)} />
+      </div>
+      {children}
+    </section>
   )
 }
 

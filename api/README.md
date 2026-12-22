@@ -140,8 +140,11 @@ them with the same model, route and body to recover the stored answer. PDF cuts 
 the reader reuses the same bytes. Distinct steps can overlap. Concurrent callers for the same step
 wait for the first reply. A settled reply can be recovered with no budget left. The gateway checks budgets
 and commits each new dispatch before sending. A temporary hold can cause one wait before reservation.
-After a confirmed zero-cost 429, 500 or 503, the same step may retry once after a second, with a new
-reservation and receipt. An unconfirmed cancellation prompts the estimator to retry only if a fresh read still shows
+After a confirmed zero-cost 429, 500 or 503, the step waits and tries again with a new reservation and
+receipt, 8 tries in all: 15 s doubled per try up to 300 s, each wait up to a quarter longer at random, about 18
+minutes. Other steps go on meanwhile, and a cancel ends the wait within a second. A wait leaves no request open, so a
+delivery that reaches its 1800 s while a step waits ends cleanly, and the next attempt goes on from that step's
+next try. An unconfirmed cancellation prompts the estimator to retry only if a fresh read still shows
 an active job.
 
 Any other refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and

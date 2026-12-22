@@ -122,8 +122,9 @@ position and content to the request fingerprint. There is no shared file lookup.
 The project list gives the job ID as `run_id`. The reading status route gives the file check as `files`, the pages
 checked so far by file name as `read`, and any failure step or section. Once a reading's files are read, `step` names
 how far it has come: `facts`, `build` or `link`. The consumer reports it within a second of a pipeline step starting,
-and a new claim clears it. An `unsupported` intake stop
-identifies unread entries by their relative names and reason codes in `files`, including paths inside archives.
+and a new claim clears it. A file that is not read does not stop the reading: `files` names it by its relative
+path, also inside an archive, with its reason code, while the reading runs and in the finished result. A tender with
+no page to read stops at intake as `unsupported`, before any model request.
 The submitting owner can upload a corrected copy of the complete tender as a new project. An oversized
 single-page PDF is named in `failure.file`. A missing, changed or corrupt stored original gives
 `failure.reason` of `input-unavailable` and the original's relative name in `failure.file`. Contact support
@@ -148,7 +149,9 @@ next try. An unconfirmed cancellation prompts the estimator to retry only if a f
 an active job.
 
 Any other refusal, block or invalid answer stops the job. PostgreSQL keeps the gateway status, receipt and
-actual cost, including zero. The job identifies the failing step and its section when available. Settlement and
+actual cost, including zero. The job identifies the failing step and its section when available. When the reader's own
+check rejected the answer twice, `jobs.failure` also holds that check's words as `error`, for whoever investigates the
+stop. The status route leaves `error` out. Settlement and
 reconciliation record the digest of the entire answer including usage. Replay and publication verify it.
 Unknown usage leaves the cost empty. A matching, fully billed answer arriving after lease expiry
 can be replayed by an authorized replacement. Cancellation or withdrawal of access allows only the

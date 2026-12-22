@@ -165,7 +165,8 @@ def job(db: Connection, slug: str, run_id: str) -> dict:
             'processed', coalesce((preview->>'processed')::int, 0),
             'total', coalesce((preview->>'total')::int, (SELECT sum((f->>'pages')::int)
                 FROM jsonb_array_elements(files) f)),
-            'read', coalesce(preview->'read', '{}'), 'files', files, 'failure', failure)
+            'read', coalesce(preview->'read', '{}'), 'files', files,
+            'failure', failure - 'error')
         FROM job_status WHERE tender = %s AND id::text = %s
     """, (slug, run_id)).fetchone()
     if not row:

@@ -11,11 +11,11 @@ import { opened, refreshProjects, useReadings } from '../app/readings'
 import { PHASE, pending, phaseOf } from '../app/reading'
 import { projectPath, type Openable } from '../app/nav'
 import { toast } from '../export/download'
-import { API, deleteProject, forgetLoaded, privateSession } from '../projects'
+import { deleteProject, forgetLoaded, privateSession } from '../projects'
 import { dropProject } from '../state/sync'
 import { fmtDate } from '../lib/format'
 import type { ProjectId } from '../types/bundle'
-import { nextStep, statusOf } from '../lib/truth'
+import { RESULT_STATUS, nextStep } from '../lib/truth'
 import { STATUS, TABS, UPLOAD_STEP, amountOf, bidStatus, bidStep, inTab, live, readingStep, resultStep, type Bid, type BidStatus, type Step } from '../app/bid'
 import { StatusDot } from '../app/Status'
 import { useShellUi } from '../app/ui'
@@ -47,27 +47,25 @@ export default function ProjectList() {
   const [lq, setLq] = useState('')
 
   // a reading may have ended or begun in another tab since the list was read
-  useEffect(() => { if (API) refreshProjects().catch(() => {}) }, [])
+  useEffect(() => { refreshProjects().catch(() => {}) }, [])
 
   const confirmDelete = async () => {
     if (!ask || busy) return
     const id = ask.id as ProjectId
-    if (API) {
-      setBusy(true)
-      const status = await deleteProject(id)
-      setBusy(false)
-      if (status === 409) return setWhy('Projektet läses just nu. Avbryt läsningen först, sedan kan du ta bort det.')
-      if (status !== 204 && status !== 404) return setWhy('Det gick inte att ta bort projektet. Försök igen.')
-      dropProject(id)
-      forgetLoaded(id)
-      await refreshProjects().catch(() => {})
-    }
+    setBusy(true)
+    const status = await deleteProject(id)
+    setBusy(false)
+    if (status === 409) return setWhy('Projektet läses just nu. Avbryt läsningen först, sedan kan du ta bort det.')
+    if (status !== 204 && status !== 404) return setWhy('Det gick inte att ta bort projektet. Försök igen.')
+    dropProject(id)
+    forgetLoaded(id)
+    await refreshProjects().catch(() => {})
     removeProject(id)
     toast(`${ask.name} är borttaget.`)
     setAsk(null)
   }
-  // with the backend only a project the app uploaded is removed; without it, a project is removed from this browser
-  const trash = (id: string, name: string, can: boolean) => API && !can ? <span /> : (
+  // only a project the app uploaded is removed
+  const trash = (id: string, name: string, can: boolean) => !can ? <span /> : (
     <button className="ib" data-testid={`delete-${id}`} aria-label={`Ta bort ${name}`} title="Ta bort projekt"
       onClick={(e) => { e.stopPropagation(); setAsk({ id, name }); setWhy('') }}
       style={{ width: 32, height: 32, color: 'var(--ink-2)' }}>
@@ -159,7 +157,7 @@ export default function ProjectList() {
           const next = b && nextStep(b)
           const bid = bids[id], s = bidStatus(bid, true)
           return row({ id }, name, factsOf(id),
-            priv ? word(s) : b && <><StatusGlyph kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />{statusOf(b.meta)}</>,
+            priv ? word(s) : b && <><StatusGlyph kind="ring" />{RESULT_STATUS}</>,
             step(bid && !live(s) ? bidStep(bid) : resultStep(next, !priv || opened(id, delivered[id]?.run_id))),
             b ? trash(id, name || id, !!removable[id]) : <span />, bid)
         })}

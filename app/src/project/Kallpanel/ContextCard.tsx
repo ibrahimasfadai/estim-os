@@ -1,6 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
 import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sectionUnknown, sourceLabel, tSource, uncountedPost, unknownQty } from '../../lib/truth'
-import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Flag, Post, ProjectBundle, Ref } from '../../types/bundle'
@@ -8,7 +7,7 @@ import type { PostCalc } from '../../types/calc'
 import { anbudField, refsOf, useProject } from '../context'
 import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
-import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
+import { fmtH1, fmtQ, serieOf } from '../tabs/parts/ov-shared'
 import { KR_ST } from '../tabs/parts/kr-status'
 import { chipNames, distinctPlaces, quoted, refKey, refLabel, samePlace, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
@@ -81,7 +80,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
         const f = anbudField(b, a); if (!f) return null
         const who = fieldFill(f)
         return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips(refsOf(b, sel))}>
-          <Facts rows={[['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
+          <Facts rows={[['Fylls i', FIELD_FILL[who]], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
         </Card>
       }
       case 'prod': {
@@ -155,7 +154,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const formula = postFormula(p, pc)
   const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
   const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
-  const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? LV[lvl].label
+  const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, colleague)?.label ?? LV[lvl].label
   // a changed quantity says what estim had (D61); an assumed one what estim counted with (reference design §19)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
   const told = basisText(p, b.tables)
@@ -174,7 +173,6 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     else done()
   }
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
-  const goTab = useGoTab()
   const t = pc?.t ?? p.t
   const unitW = p.unit === 'lgh' ? 'lägenhet' : p.unit === 'st' ? 'styck' : p.unit
   const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
@@ -224,7 +222,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
             <span className="num">{fmtT(t)} h per {unitW} · {tSource()}</span>
-            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{!review && tabOpen('installningar', false) && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}</span>
           </span>
         </>}
         {p.pctOf && <><span style={{ color: 'var(--ink-2)' }}>Räknas på</span><span style={{ lineHeight: 1.5 }}>{p.pctOf.label}</span></>}

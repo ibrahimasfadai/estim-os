@@ -82,7 +82,7 @@ test('every shown text field gets the name, and refs, ids and numbers do not cha
 
 test('the copy of a list and the exported calculation file name the document', () => {
   const b = nameDocs(bundle({ flags: [flag('Giltighetstid saknas i D4', 'Enligt D4 s. 12 gäller inget datum')], posts: [post({ name: 'Uttag enligt D1', basis: 'Antal från D1 s. 3' })] }), '')
-  const copied = listText('Frågor', anbudLists(b, true).fragor, (d) => b.docs.find((x) => x.id === d)?.name ?? d)
+  const copied = listText('Frågor', anbudLists(b).fragor, (d) => b.docs.find((x) => x.id === d)?.name ?? d)
   expect(copied).toBe('Frågor\n\n1. Giltighetstid saknas i Administrativa föreskrifter\nEnligt Administrativa föreskrifter s. 12 gäller inget datum\nKälla: Administrativa föreskrifter s. 12')
   const row = anbudModel(b, computeCalc(b, emptyProj(), {}), emptyProj()).calcRows[0]
   expect([row.name, row.norm]).toEqual(['Uttag enligt Rambeskrivning el', 'Antal från Rambeskrivning el s. 3'])

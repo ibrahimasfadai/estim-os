@@ -1,10 +1,10 @@
 /**
- * With the backend (VITE_ESTIM_API), every estimator change goes to POST /api/projects/<id>/changes, one change per key
+ * Every estimator change goes to POST /api/projects/<id>/changes, one change per key
  * (api/README.md). Private changes wait in memory for this login. The local simulator keeps its offline outbox.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { API, api, privateSession, runOf } from '../projects'
+import { api, privateSession, runOf } from '../projects'
 import { accountId } from '../app/me'
 import type { ProjectId } from '../types/bundle'
 import type { ProjState, Signoff } from './store'
@@ -84,7 +84,7 @@ async function send() {
     const p = mine(useSync.getState().outbox).find((x) => !x.replaced)
     if (!p) break
     const id = p.change.id
-    const status = await api(`${API}/api/projects/${encodeURIComponent(p.slug)}/changes`, {
+    const status = await api(`/api/projects/${encodeURIComponent(p.slug)}/changes`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...p.change, by: p.by }),
     }).then((r) => r.status, () => 0)
     if (privateSession() && (status === 401 || status === 403)) return
@@ -124,7 +124,7 @@ export async function serverState(slug: ProjectId): Promise<Pick<ProjState, Sync
   await flush()
   if (mine(useSync.getState().outbox).some((x) => x.slug === slug && !x.replaced)) return null
   try {
-    const r = await api(`${API}/api/projects/${encodeURIComponent(slug)}/state`)
+    const r = await api(`/api/projects/${encodeURIComponent(slug)}/state`)
     if (!r.ok) return null
     const { state, by, run_id } = await r.json()
     if (runOf(slug) && runOf(slug) !== run_id) return null

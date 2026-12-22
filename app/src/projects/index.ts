@@ -3,15 +3,7 @@ import type { FileCheck, JobState, RunState, RunStatus } from '../app/reading'
 import type { Preview } from '../app/preview'
 import type { Bid } from '../app/bid'
 
-/**
- * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
- * it, as serve.py does in a deploy and vite's proxy does in ./dev. Set, the app lists and opens only the backend's
- * projects, to a logged-in person. Unset, the three compiled-in projects.
- */
-export const API: string | null = import.meta.env.VITE_ESTIM_API
-  ? new URL(import.meta.env.VITE_ESTIM_API, location.origin).href.replace(/\/+$/, '')
-  : null
-const B = API ?? ''
+// The app's own origin serves the API and the results (api/serve.py): serve.py itself in a deploy, vite's proxy in ./dev.
 
 /** The screens a person who is not logged in reaches: log in, where they also ask Google for the email that sets a
  * password. */
@@ -72,22 +64,13 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
   if (session && r.status === 403 && denied) {
-    const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))
+    const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith('/api/projects/') || url.startsWith('/b/'))
     if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
     leave(denied)
   }
   signIn(r.status)
   return r
 }
-
-/** Lazy-loaded bundles, one chunk per project. Each module default-exports a ProjectBundle. A build for the backend
- * has none: its files are served to anyone, and only the backend gives out a project, to a logged-in person. */
-const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = import.meta.env.VITE_ESTIM_API ? {} : {
-  kolven: () => import('./kolven'),
-  ekorren: () => import('./ekorren'),
-  fageln: () => import('./fageln'),
-}
-export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
 /** One entry of GET /api/projects: a project with a finished run, a private reading that is done, one whose reading
  * has not finished, or a private upload whose files are not all sent. `removable`: the app uploaded it, so the server
@@ -105,9 +88,9 @@ export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const isUnsent = (p: Listed): p is Unsent => 'upload' in p
 // A stalled connection must retire live progress just as a failed request does.
 const statusTimeout = () => AbortSignal.timeout(15_000)
-export const listProjects = (): Promise<Listed[]> => getJson(`${API}/api/projects`, undefined, statusTimeout())
+export const listProjects = (): Promise<Listed[]> => getJson('/api/projects', undefined, statusTimeout())
 
-export const runPath = (slug: string, run: string) => `${API}/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
+export const runPath = (slug: string, run: string) => `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
 /** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). `sent`
  * is told the part of the bytes sent, from 0 to 1, as it grows; fetch tells none, so XMLHttpRequest sends it. The
  * status, and the run id once its reading has started (202); 409 when the slug is taken. 0 when nothing answered. */
@@ -126,7 +109,7 @@ export function uploadTender(slug: string, name: string, files: { path: string; 
       }
     }
     try {
-      x.open('POST', `${API}/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`)
+      x.open('POST', `/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`)
       x.send(body)
     } catch {
       done({ status: 0 })
@@ -174,7 +157,7 @@ export const runAction = (slug: string, run: string, act: 'cancel' | 'retry', at
 /** Remove a project and all the server keeps of it (DELETE /api/projects/<slug>): 204 when removed, 404 when there was
  * nothing, 409 while it is read; 0 when nothing answered. */
 export const deleteProject = (slug: string): Promise<number> =>
-  api(`${API}/api/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' }).then((r) => r.status, () => 0)
+  api(`/api/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' }).then((r) => r.status, () => 0)
 
 const runs = sessionMap<ProjectId, string>()
 /** The run a backend bundle came from (X-Run-Id). Every change names it. */
@@ -194,20 +177,18 @@ function cached<T>(cache: Map<ProjectId, Promise<T>>, id: ProjectId, load: () =>
 const cache = sessionMap<ProjectId, Promise<ProjectBundle>>()
 /** The header, sidebar and open project share this request. Retry a lost result once for all three. */
 async function backendBundle(id: ProjectId): Promise<ProjectBundle> {
-  const read = () => getJson<ProjectBundle>(`${API}/api/projects/${encodeURIComponent(id)}`, (r) => runs.set(id, r.headers.get('X-Run-Id') ?? ''), statusTimeout())
+  const read = () => getJson<ProjectBundle>(`/api/projects/${encodeURIComponent(id)}`, (r) => runs.set(id, r.headers.get('X-Run-Id') ?? ''), statusTimeout())
   try { return await read() } catch {
     await new Promise((resolve) => setTimeout(resolve, 1000))
     return read()
   }
 }
 export function loadBundle(id: ProjectId): Promise<ProjectBundle> {
-  return cached(cache, id, API
-    ? () => backendBundle(id)
-    : () => loaders[id]().then((m) => m.default))
+  return cached(cache, id, () => backendBundle(id))
 }
 const mcache = sessionMap<ProjectId, Promise<Manifest>>()
 export function loadManifest(id: ProjectId): Promise<Manifest> {
-  return cached(mcache, id, () => getJson(`${B}/b/${id}/manifest.json`))
+  return cached(mcache, id, () => getJson(`/b/${id}/manifest.json`))
 }
 /** Forget what this tab loaded of a removed project, so a new project of the same slug is loaded anew. */
 export function forgetLoaded(id: ProjectId) {
@@ -217,17 +198,15 @@ export function forgetLoaded(id: ProjectId) {
 }
 /** Asset URLs by convention (pipeline output). Pages are 1-based. */
 export const asset = {
-  page: (id: ProjectId, doc: string, p: number) => `${B}/b/${id}/pages/${doc}-${p}.webp`,
-  lines: (id: ProjectId, doc: string) => `${B}/b/${id}/lines/${doc}.json`,
-  dzi: (id: ProjectId, doc: string) => `${B}/b/${id}/tiles/${doc}.dzi`,
-  sym: (id: ProjectId, doc: string) => `${B}/b/${id}/sym/${doc}.json`,
-  table: (id: ProjectId, doc: string) => `${B}/b/${id}/tables/${doc}.json`,
+  page: (id: ProjectId, doc: string, p: number) => `/b/${id}/pages/${doc}-${p}.webp`,
+  lines: (id: ProjectId, doc: string) => `/b/${id}/lines/${doc}.json`,
+  dzi: (id: ProjectId, doc: string) => `/b/${id}/tiles/${doc}.dzi`,
+  sym: (id: ProjectId, doc: string) => `/b/${id}/sym/${doc}.json`,
+  table: (id: ProjectId, doc: string) => `/b/${id}/tables/${doc}.json`,
   /** The file check the result was built with (pipeline/README.md, b/files.json); a result built before has none. */
-  files: (id: ProjectId) => `${B}/b/${id}/files.json`,
+  files: (id: ProjectId) => `/b/${id}/files.json`,
   /** The pages that overlap that the result was built with (pipeline/README.md, b/overlaps.json); a result built before has none. */
-  overlaps: (id: ProjectId) => `${B}/b/${id}/overlaps.json`,
+  overlaps: (id: ProjectId) => `/b/${id}/overlaps.json`,
   /** The guide counts and the posts that rest on them (pipeline/README.md, b/guides.json); a result built before has none. */
-  guides: (id: ProjectId) => `${B}/b/${id}/guides.json`,
+  guides: (id: ProjectId) => `/b/${id}/guides.json`,
 }
-/** With the backend any slug may be a project; the backend answers 404 for one it does not have. */
-export const isProjectId = (s: string | undefined): s is ProjectId => !!s && (!!API || PROJECT_IDS.includes(s))

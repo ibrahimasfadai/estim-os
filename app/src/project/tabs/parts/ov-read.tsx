@@ -9,7 +9,7 @@ import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
 import { kravMotKalkyl } from './kr-mot'
 import { pageKind } from './ul-docs'
-import { LIVE, anbudLists, type KravKey, kravKey, unreadFiles } from '../../../lib/truth'
+import { anbudLists, type KravKey, kravKey, unreadFiles } from '../../../lib/truth'
 
 const PAGE_C = { post: '#5E8A70', krav: '#B4CBBC', el: '#D6BFA0', other: '#E4E3DF', image: '#D39484' }
 
@@ -22,8 +22,8 @@ const KRAV_C: Record<KravRow, string> = { linked: '#5E8A70', own: '#E4E3DF', uta
 const KRAV_ORDER: KravRow[] = ['linked', 'own', 'utan']
 
 /** Each row with its count, in the design's order. */
-export function kravRows(krav: Pick<Krav, 'status' | 'posts' | 'cat'>[], live = LIVE): [KravRow, number][] {
-  return KRAV_ORDER.map((r) => [r, krav.filter((k) => ROW_OF[kravKey(k, live)] === r).length])
+export function kravRows(krav: Pick<Krav, 'status' | 'posts' | 'cat'>[]): [KravRow, number][] {
+  return KRAV_ORDER.map((r) => [r, krav.filter((k) => ROW_OF[kravKey(k)] === r).length])
 }
 
 /** Every page once, as Underlag counts it (pageKind), so a page read from its picture is scanned whatever it gave. An

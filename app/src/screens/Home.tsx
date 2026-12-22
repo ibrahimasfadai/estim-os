@@ -1,10 +1,9 @@
 // Start: the greeting, the drop zone that hands a tender to Nytt projekt, and the way back to the latest project.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { EstimIcon } from '../ui/Brand'
 import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
-import { preloadKolven } from '../app/preload'
 import { useReadings } from '../app/readings'
 import { phaseOf } from '../app/reading'
 import { UPLOAD_STEP, readingStep } from '../app/bid'
@@ -26,7 +25,6 @@ export default function Home() {
   const latest = useStore((s) => s.added[0])
   const bundles = useBundles(latest ? [latest] : [])
   const bundle = latest ? bundles[latest] : undefined
-  useEffect(() => { preloadKolven() }, [])
 
   const hr = new Date().getHours()
   const greeting = hr < 10 ? 'God morgon' : hr < 17 ? 'God eftermiddag' : 'God kväll'

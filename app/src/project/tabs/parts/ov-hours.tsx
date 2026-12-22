@@ -2,7 +2,6 @@
 import { useState } from 'react'
 import { hasCalc, tSource, unknownPosts, unknownText } from '../../../lib/truth'
 import { useProject } from '../../context'
-import { tabOpen } from '../../../app/nav'
 import { setSetting } from '../../../state/store'
 import { weeksFor } from '../../../lib/calc'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
@@ -10,7 +9,7 @@ import { Arrow, Big, Dot, FLAG, OutsideFlag, SEG_COLOR, SEG_ORDER, SegBar, fmtQ,
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
-  const { b, calc, st, review, edits } = useProject()
+  const { b, calc, st, edits } = useProject()
   const go = useGoTab()
   const legend = SEG_ORDER.filter((k) => calc.seg[k] > 0.05)
   const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
@@ -52,13 +51,7 @@ export function HoursCard() {
           : <span style={{ fontSize: 13.5, color: 'var(--B-fg)', whiteSpace: 'nowrap' }}>Alla moment granskade</span>}
       </div>}
 
-      {!review && tabOpen('installningar', false) ? (
-        <button className="b" data-testid="ov-tline" onClick={() => go('installningar')} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', textAlign: 'left', minHeight: 28 }}>
-          <span className="num">{tLine}</span><span style={{ color: 'var(--ink)', marginLeft: 'auto', whiteSpace: 'nowrap' }}>Justera <Arrow /></span>
-        </button>
-      ) : (
-        <div data-testid="ov-tline" className="num" style={{ display: 'flex', alignItems: 'center', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', minHeight: 28 }}>{tLine}</div>
-      )}
+      <div data-testid="ov-tline" className="num" style={{ display: 'flex', alignItems: 'center', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', minHeight: 28 }}>{tLine}</div>
 
       {(calc.options.length > 0 || unknown.length > 0) && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, marginTop: 16 }}>
@@ -74,9 +67,9 @@ export function HoursCard() {
   )
 }
 
-/** Beside the hours: the weeks on site for a crew the estimator tries out here, from the reading's crew. A compiled-in
- * project and a local run keep the count as their crew setting, which the Excel's crew line reads. A Finland result
- * saves only quantities (#226), so there the count lives on this page only, as in the design. */
+/** Beside the hours: the weeks on site for a crew the estimator tries out here, from the reading's crew. A local run
+ * keeps the count as its crew setting, which the Excel's crew line reads. A Finland result saves only quantities (#226),
+ * so there the count lives on this page only, as in the design. */
 export function CrewCard() {
   const { b, calc, id, edits } = useProject()
   const setting = b.settings.flatMap((g) => g.items).find((x) => x.id === 'mont')

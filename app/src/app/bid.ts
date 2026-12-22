@@ -1,7 +1,7 @@
 // A tender's bid status in private mode, as the API keeps it (api/schema.sql, bid_status), and what the list, the
 // project header and the sidebar say of it: the statuses of map §Shared vocabulary, §3, §7.2 and §7.3, and for a
 // tender being read decision D18's words, which put the reading under Nästa steg and the bid status in the status place.
-import { API, api } from '../projects'
+import { api } from '../projects'
 import { pending, type Phase } from './reading'
 import { useReadings } from './readings'
 import { toast } from '../export/download'
@@ -131,7 +131,7 @@ export function dialogBid(s: Asked, h: Held): Bid | undefined {
 /** Set a tender's bid status (POST /api/projects/<slug>/status). It stands once the API stored it, and the toast says
  * `said`. When the API did not store it, the status before stands and the toast says so. Whether it was stored. */
 export async function saveBid(id: string, bid: Bid, said: string): Promise<boolean> {
-  const r = await api(`${API}/api/projects/${encodeURIComponent(id)}/status`, {
+  const r = await api(`/api/projects/${encodeURIComponent(id)}/status`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bid),
   }).catch(() => null)
   const stored = r?.ok ? ((await r.json().catch(() => null)) as Bid | null) : null

@@ -691,7 +691,7 @@ def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay()
         return {"id": i, "name": name, "short": name, "file": f"{name}.pdf",
                 "pages": [{"status": "read", "summary": summary}]}
 
-    ref = {"d": "D1", "p": 3, "line": 0, "endLine": 0, "q": "Uttag i D1"}
+    ref = {"d": "D1", "p": 3, "line": 0, "endLine": 0, "q": "Uttag"}
     estimate = {"q": 4, "lo": 2, "hi": 6, "basis": "D16 rad 4"}
     docs = [doc("D1", "Rambeskrivning el", "Hänvisar till D16"), doc("D4", "Administrativa föreskrifter"),
             doc("D16", "Armaturlista")]
@@ -735,9 +735,10 @@ def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay()
 def test_no_chip_text_or_excel_cell_shows_a_code_of_the_reading():
     """As Finland's reading of the 402-page tender has them. Its short "E-61-01-1110 (D84)" for the file
     EL/E-61-01-1100.pdf holds the reading's code, so chips and the Excel name the file. The tender prints D70 only in
-    "Glamox D70-S195", yet a count or a quantity that cites the drawing D70 is named, and the product stays whole. A
-    post's prose that names a shared row or a requirement listing the post puts it as the place of its source. The
-    tender's own S1, which the post quotes, and K3 in "YD11-K3" stay, as does the id of a row with no source."""
+    "Glamox D70-S195", yet a count or a quantity that cites the drawing D70 is named. A post's prose that names a shared
+    row or a requirement listing the post puts it as the place of its source. A word a quote of the row prints, or a
+    hyphen joins to a code, is the tender's and stays: the product that cites D70, a door type D70 its post quotes, S1
+    and K3 in "YD11-K3". The id of a row with no source stays too."""
     def doc(i, file, short, pages=1):
         return {"id": i, "name": f"EL/{file}", "file": file, "short": short,
                 "pages": [{"status": "read", "summary": ""}] * pages}
@@ -763,8 +764,10 @@ def test_no_chip_text_or_excel_cell_shows_a_code_of_the_reading():
                    {"nr": "4.4", "name": "Sensorer", "note": "11 st slavsensorer S1 vid YD11-K3.",
                     "refs": [ref("D90", q="Slavsensor S1")]},
                    {"nr": "5.5", "name": "Dörrautomatik", "basis": "Räknat på ritning D70.", "refs": [ref("D94", 12)],
-                    "qtyRefs": [ref("D70")]}],
-         "products": [{"id": "p1", "name": "Glamox D70-S195 G2", "refs": [ref("D90")]}],
+                    "qtyRefs": [ref("D70")]},
+                   {"nr": "5.6", "name": "Dörrtyp", "note": "Dörr D70 typ 2 enligt ritning.",
+                    "refs": [ref("D70", q="Dörr D70 typ 2")]}],
+         "products": [{"id": "p1", "name": "Glamox D70-S195 G2", "refs": [ref("D70", q="Armatur L10t")]}],
          "krav": [{"id": "K468", "text": "20 h inventering", "posts": ["1.1"], "refs": [ref("D94", 13)]},
                   {"id": "K3", "text": "Dörrautomatik", "posts": ["4.4"], "refs": [ref("D70")]}],
          "tables": [{"id": "shared", "title": "Gemensamma", "cols": [], "rows": [
@@ -780,7 +783,8 @@ def test_no_chip_text_or_excel_cell_shows_a_code_of_the_reading():
     assert [(p["nr"], p.get("basis"), p.get("note")) for p in out["posts"]] == [
         ("1.1", None, "Inventering enligt krav E-BSK s. 13."), ("1.3", "S4", None),
         ("1.9", None, "Med 4 h driftutbildning (E-BSK s. 28) samt DU-pärm."), ("1.10", None, "Fyra besök (S6)."),
-        ("4.4", None, "11 st slavsensorer S1 vid YD11-K3."), ("5.5", f"Räknat på ritning {drawing}.", None)]
+        ("4.4", None, "11 st slavsensorer S1 vid YD11-K3."), ("5.5", f"Räknat på ritning {drawing}.", None),
+        ("5.6", None, "Dörr D70 typ 2 enligt ritning.")]
     post = {"nr": "2.2", "sec": "2", "name": "Golvbox", "unit": "st", "q": 4, "t": 1, "lvl": "R",
             "refs": [ref("D94", 11)], "qtyRefs": [ref("D84")]}
     result = replay("run", "Bilia", "1", {"posts": [post], "checklist": [], "flags": [], "krav": [], "products": []},

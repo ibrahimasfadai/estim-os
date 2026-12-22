@@ -217,15 +217,19 @@ def named(b: dict, reading: dict, checkpoint: list | None) -> dict:
     """b with the reading's own codes put as what the estimator can find, in each prose field and document short that
     the screens, the Excel and the purchase list read. Refs, quotes and figures do not change.
 
+    A word of the reading's is the tender's where a quote of the row prints it or a hyphen joins it to a code, as K3 in
+    "YD11-K3" or D70 in "Glamox D70-S195".
+
     The reading calls the documents D1, D2 ... A code that stands as a word is put as its document's name. A text keeps
-    every code when it holds one the tender prints and the row does not cite: there the word may be the tender's, a door
-    type "D4". checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py, _sources), which say
-    whether the tender's page text prints a code as a word; with none, every code counts as printed.
+    every code when it holds one the tender prints and that is not plainly the row's own source: a code of a document
+    the row cites, and not the tender's by the rule above. There the word may be the tender's, a door type "D4".
+    checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py, _sources), which say whether the
+    tender's page text prints a code as a word; with none, every code counts as printed.
 
     A post's prose may name a requirement or a shared row that lists the post by its id, as "enligt krav K468" or "(ref
-    shared S5)". The id is put as the place of the row's first source. It stays where a quote of the post prints it or
-    a hyphen joins it to a code, as K3 in "YD11-K3", since there the word is the tender's. A basis that is only a shared
-    row's id stays too: the app shows that row's page as a chip in its place (app/src/lib/truth.ts, basisText)."""
+    shared S5)". Unless the word is the tender's, the id is put as the place of the row's first source. A basis that is
+    only a shared row's id stays: the app shows that row's page as a chip in its place (app/src/lib/truth.ts,
+    basisText)."""
     names = {d["id"]: d["name"] for d in reading["docs"]}
     printed = {d["id"] for d in checkpoint if d["printed"]} if checkpoint else set(names)
     places = _places(reading["docs"])
@@ -243,27 +247,28 @@ def named(b: dict, reading: dict, checkpoint: list | None) -> dict:
         for key in own:
             s = s.replace(f"ref shared {key}", key)
         words = _words(s)
-        kept = (printed - cited).intersection(words)
+        kept = any(w in printed and (w not in cited or _joined(words, i)) for i, w in enumerate(words))
         return "".join(own[w] if w in own and not _joined(words, i) else w if kept else names.get(w, w)
                        for i, w in enumerate(words))
 
     def prose(row: dict, keys: tuple, cited=frozenset(), own=None) -> dict:
         return row | {k: text(row[k], cited, own) for k in keys if k in row}
 
-    def sources(row: dict) -> list:
-        return (row.get("refs") or []) + (row.get("qtyRefs") or [])
+    def sources(row: dict) -> tuple[frozenset, set]:
+        """The documents a row cites but its quotes do not print, and the words its quotes print."""
+        refs = (row.get("refs") or []) + (row.get("qtyRefs") or [])
+        quoted = {w for r in refs for w in _words(r.get("q") or "")}
+        return frozenset(r["d"] for r in refs) - quoted, quoted
 
     def item(row: dict, keys: tuple, own=None) -> dict:
-        """A row with sources: a code of a document it cites is the reading's, an id its quotes print the tender's."""
-        cited = frozenset(r["d"] for r in sources(row))
-        quoted = {w for r in sources(row) for w in _words(r.get("q") or "")}
+        cited, quoted = sources(row)
         own = {k: label for k, label in (own or {}).items() if k not in quoted}
         out = prose(row, keys, cited, own)
         return out | {"estimate": prose(row["estimate"], ("basis",), cited, own)} if row.get("estimate") else out
 
     def table(x: dict) -> dict:
         return prose(x, ("title", "note")) | {"cols": [prose(c, ("label",)) for c in x["cols"]], "rows": [
-            r | {"cells": {k: text(v, frozenset(ref["d"] for ref in sources(r))) if isinstance(v, str) else v
+            r | {"cells": {k: text(v, sources(r)[0]) if isinstance(v, str) else v
                            for k, v in r["cells"].items()}}
             for r in x["rows"]]}
 

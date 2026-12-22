@@ -16,7 +16,6 @@ export interface ProjState {
   settings: Record<string, number>                         // setting id -> value
   reviewed: Record<string, string>                         // section key -> ISO time
   pageReviewed: Record<string, string>                     // "doc:page" -> ISO time
-  accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
@@ -26,7 +25,7 @@ export interface ProjState {
 }
 /** "Stämmer": the lines that take the row cover it. "Stämmer inte": they do not, and text says what is missing. */
 export type Signoff = { ok: true } | { ok: false; text: string }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, signoff: {}, notes: {} })
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, anbud: {}, checklist: {}, signoff: {}, notes: {} })
 
 interface Store {
   added: ProjectId[]                 // projects in the list, newest first

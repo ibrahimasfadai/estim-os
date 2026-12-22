@@ -1,19 +1,14 @@
 // Owner: U4. Anbud: the questions to ask the client and the reservations to write into the offer, each with its
-// source and ready to copy. With a tender form in the result, the form follows (reference design tabAnb 1012–1093,
-// design-spec §4): hours come from the calc, every price is typed by the estimator, nothing here computes kronor.
+// source and ready to copy. With a tender form in the result, the form follows (reference design tabAnb 1012–1093):
+// every price is typed by the estimator, nothing here computes kronor.
 import type { AnbudField, AnbudSection, Ref } from '../../types/bundle'
 import { useStore } from '../../state/store'
-import { fmtH } from '../../lib/format'
 import { refLabel } from '../../lib/refs'
 import { anbudLists, formQuestions } from '../../lib/truth'
-import { liveHours } from '../../export/model'
 import { useProject } from '../context'
 import { MAIN } from './parts/an-ui'
 import { AnInput } from './parts/an-input'
-import { FormExport } from './parts/an-export'
 import { AnList } from './parts/an-lists'
-
-const GRID = (hours: boolean) => `minmax(0,1fr) ${hours ? '86px ' : ''}228px`
 
 function SrcChip({ r, label, onClick }: { r: Ref; label?: string; onClick: () => void }) {
   const { doc } = useProject()
@@ -25,21 +20,16 @@ function SrcChip({ r, label, onClick }: { r: Ref; label?: string; onClick: () =>
   )
 }
 
-/** Short data lines only ("varav projektering 120 h", "Exkl. arvode"); explanatory sentences are not shown. */
-const isLabel = (t: string) => t.length <= 48 && !/[a-zåäö]\.$/.test(t)
-
 /** A field: its label with where the form prints it, then the value the tender gives with its source, or the
  * estimator's input. */
-function FieldRow({ f, showHours }: { f: AnbudField; showHours: boolean }) {
-  const { id, b, calc, st, select } = useProject()
+function FieldRow({ f }: { f: AnbudField }) {
+  const { id, st, select } = useProject()
   const patch = useStore((s) => s.patch)
-  const h = liveHours(b, calc, f)
   const set = (v: string) => patch(id, (s) => { if (v) s.anbud[f.id] = v; else delete s.anbud[f.id] })
   return (
-    <div data-testid={`anbud-row-${f.id}`} style={{ display: 'grid', gridTemplateColumns: GRID(showHours), gap: 14, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
+    <div data-testid={`anbud-row-${f.id}`} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 228px', gap: 14, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--row)' }}>
       <div style={{ minWidth: 0 }}>
         <label htmlFor={f.kind === 'readonly' ? undefined : `anb-${f.id}`} style={{ display: 'block', fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.4 }}>{f.label}</label>
-        {f.help && isLabel(f.help) && <span style={{ display: 'block', fontSize: 13, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>{f.help}</span>}
         {(f.src || f.columnSrc) && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
             {f.src && <SrcChip r={f.src} label={f.columnSrc ? 'Rad' : undefined} onClick={() => select('anbf:' + f.id, f.src)} />}
@@ -47,7 +37,6 @@ function FieldRow({ f, showHours }: { f: AnbudField; showHours: boolean }) {
           </span>
         )}
       </div>
-      {showHours && <span className="num" data-testid={`anbud-hours-${f.id}`} style={{ textAlign: 'right', fontSize: 14, color: h != null ? 'var(--ink-2)' : 'transparent' }}>{h != null ? `${fmtH(h)} h` : ''}</span>}
       {f.kind === 'readonly' ? (
         <span data-testid={`anbud-field-${f.id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', minHeight: 40 }}>
           <span className={/^[\d−-]/.test(f.value ?? '') ? 'num' : undefined} style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)', lineHeight: 1.4, minWidth: 0 }}>{f.value}{f.unit && /^[\d−-]/.test(f.value ?? '') ? ` ${f.unit}` : ''}</span>
@@ -61,34 +50,14 @@ function FieldRow({ f, showHours }: { f: AnbudField; showHours: boolean }) {
 }
 
 function Section({ s, nr }: { s: AnbudSection; nr: number }) {
-  const { b, calc, select } = useProject()
   const fields = s.fields ?? []
-  const showHours = fields.some((f) => liveHours(b, calc, f) != null)
   return (
     <section id={`anb-sec-${s.id}`} data-testid={`anbud-sec-${s.id}`} style={{ marginTop: 34, scrollMarginTop: 24 }}>
       <h2 style={{ margin: '0 0 8px', fontSize: 16.5, fontWeight: 500, color: 'var(--ink)' }}>{nr} · {s.title}</h2>
       {fields.length > 0 && (
         <div style={{ borderTop: '1px solid rgba(0,0,0,.12)' }}>
-          {showHours && (
-            <div style={{ display: 'grid', gridTemplateColumns: GRID(true), gap: 14, padding: '7px 0 0', fontSize: 12.5, color: 'var(--ink-2)' }}>
-              <span /><span style={{ textAlign: 'right' }}>Timmar</span><span />
-            </div>
-          )}
-          {fields.map((f) => <FieldRow key={f.id} f={f} showHours={showHours} />)}
+          {fields.map((f) => <FieldRow key={f.id} f={f} />)}
         </div>
-      )}
-      {s.lines && s.lines.length > 0 && (
-        <ul style={{ margin: fields.length ? '12px 0 0' : 0, paddingLeft: 20, fontSize: 14.5, lineHeight: 1.6 }}>
-          {s.lines.map((l, i) => <li key={i} style={{ margin: '4px 0' }}>{l}</li>)}
-        </ul>
-      )}
-      {s.quote && (
-        <figure style={{ margin: '12px 0 0', padding: '12px 16px 12px 18px', background: 'var(--soft)', borderLeft: '2px solid #B4CBBC', borderRadius: '0 10px 10px 0' }}>
-          <blockquote style={{ margin: 0, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>”{s.quote.text}”</blockquote>
-          <figcaption style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ink-2)' }}>
-            Citat ur <SrcChip r={s.quote.ref} onClick={() => select('anb:' + s.id, s.quote!.ref)} />
-          </figcaption>
-        </figure>
       )}
     </section>
   )
@@ -128,16 +97,15 @@ function Form() {
   const a = b.anbud
   return (
     <div style={{ marginTop: 28 }}>
-      {(a.sections.length > 3 || a.exports.includes('xlsx-form')) && (
+      {a.sections.length > 3 && (
         <nav aria-label="Avsnitt" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-          {a.sections.length > 3 && a.sections.map((s, i) => (
+          {a.sections.map((s, i) => (
             <button key={s.id} type="button" className="b" data-testid={`anbud-nav-${s.id}`}
               onClick={() => document.getElementById(`anb-sec-${s.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 32, padding: '0 12px', borderRadius: 999, background: 'var(--chip)', fontSize: 13.5, color: 'var(--ink)', whiteSpace: 'nowrap' }}>
               <span className="num" style={{ color: 'var(--ink-2)' }}>{i + 1}</span>{s.title}
             </button>
           ))}
-          <span style={{ marginLeft: 'auto' }}><FormExport /></span>
         </nav>
       )}
       <div style={{ backgroundColor: 'rgba(0,0,0,.05)', backgroundImage: 'radial-gradient(#DCDCE2 1px,transparent 1px)', backgroundSize: '14px 14px', borderRadius: 16, padding: '28px 20px' }}>

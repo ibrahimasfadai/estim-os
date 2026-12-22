@@ -1,0 +1,73 @@
+/** An invented project for the tests that draw a whole one: files of each kind, a post of each level, two shares, the
+ * questions and notes Frågor och risker lists, and a tender form with a sum in it. */
+import type { Doc, Post, ProjectBundle, Ref } from '../types/bundle'
+
+const doc = (id: string, name: string, short: string, group: string, pages: number, o: Partial<Doc> = {}): Doc => ({
+  id, name, short, group, type: '', file: `${name}.pdf`, kind: 'pdf', view: 'page', relevant: true,
+  pages: Array.from({ length: pages }, () => ({ status: 'read', summary: '' })), ...o,
+})
+const post = (nr: string, name: string, q: number | null, unit: string, t: number, o: Partial<Post>): Post =>
+  ({ nr, sec: nr.split('.')[0], name, q, unit, t, lvl: 'B', refs: [], ...o })
+const el = (p: number, q: string): Ref => ({ d: 'el', p, q })
+const OBJ: Ref = { d: 'obj', p: 1, q: 'Hus 1' }
+
+export const invented: ProjectBundle = {
+  meta: {
+    id: 'kv-tallen', name: 'Kv. Tallen', client: 'Bostads AB Tallen', kind: 'Stambyte', deadline: '2026-03-02', contract: 'Totalentreprenad',
+    role: 'Underentreprenör', status: 'Under kalkyl', kpi: { label: 'lägenheter', count: 82 }, addedAt: '2026-01-05T09:00:00',
+  },
+  docs: [
+    doc('el', 'Beskrivning el', 'El', 'EL', 33),
+    doc('af', 'Administrativa föreskrifter', 'AF', 'AF', 28),
+    doc('e301', 'Belysningsplan trapphus', 'E-3-01', 'EL', 1, { sheet: { code: 'E-3-01', title: 'Plan 3' } }),
+    doc('kut', 'Kulvertritning', 'Kulvert', 'Övriga', 1),
+    doc('flytt', 'Flyttinformation', 'Flytt', 'Övriga', 2),
+    doc('obj', 'Objektslista', 'Objekt', 'Övriga', 1, { kind: 'xlsx', file: 'Objektslista.xlsx' }),
+    doc('lgh', 'Lägenhetsförteckning', 'Lägenhetsförteckning', 'Övriga', 1, { kind: 'xlsx', file: 'Lägenhetsförteckning.xlsx' }),
+  ],
+  files: [
+    { name: 'Beskrivning el.pdf', pages: 33, doc: 'el' }, { name: 'Administrativa föreskrifter.pdf', pages: 28, doc: 'af' },
+    { name: 'Belysningsplan trapphus.pdf', pages: 1, doc: 'e301' }, { name: 'Kulvertritning.pdf', pages: 1, doc: 'kut' },
+    { name: 'Flyttinformation.pdf', pages: 2, doc: 'flytt' }, { name: 'Objektslista.xlsx', pages: 1, doc: 'obj' },
+    { name: 'Lägenhetsförteckning.xlsx', pages: 1, doc: 'lgh' },
+  ],
+  sections: [{ k: '1', name: 'Lägenheter' }, { k: '2', name: 'Badrum' }, { k: '5', name: 'Kulvert' }, { k: '6', name: 'Trapphus' }, { k: '7', name: 'Hissar' }, { k: '10', name: 'Arbetsledning' }],
+  posts: [
+    post('1.1', 'Mätarskåp i trapphus', 6, 'st', 4, { refs: [el(20, 'Mätarskåp byts i samtliga trapphus'), OBJ] }),
+    post('1.2', 'Provning och driftsättning', 82, 'lgh', 6, { lvl: 'A', basis: 'Bedömt: sex timmar per lägenhet.', refs: [el(31, 'Varje lägenhet provas'), OBJ] }),
+    post('1.3', 'Ny lägenhetscentral', 82, 'st', 9.56, { refs: [el(24, '82 st lägenhetscentraler')] }),
+    post('2.1', 'Uttag i badrum', 90, 'st', 0.8, { lvl: 'R', refs: [el(9, 'Badrum förses med ett uttag'), OBJ], qtyRefs: [{ d: 'lgh', p: 1, q: 'Badrum' }] }),
+    post('2.2', 'Golvvärme i badrum', 90, 'st', 1.5, { lvl: 'R', refs: [el(10, 'Golvvärme i badrum'), OBJ], qtyRefs: [{ d: 'lgh', p: 1, q: 'Badrum' }] }),
+    post('2.6', 'Rivning av äldre ledningar', 90, 'rum', 0.5, { lvl: 'A', basis: 'Ingår vid stambyte.' }),
+    post('2.8', 'Efterlagning', null, '%', 0.05, { pctOf: { secs: ['2'], label: 'moment 2' }, refs: [el(9, 'Efterlagning ingår')] }),
+    post('5.1', 'Kabelstege i kulvert', 120, 'm', 0.4, { refs: [{ d: 'kut', p: 1, q: 'Kabelstege 120 m' }, OBJ] }),
+    post('6.1', 'Armatur vid entré', 35, 'st', 0.7, { lvl: 'A', basis: 'Antaget: en armatur per trapphusplan', refs: [el(12, 'Entréer förses med armatur'), OBJ] }),
+    post('6.3', 'Armatur i trapphus', 60, 'st', 0.7, { lvl: 'A', estimate: { q: 60, lo: 30, hi: 100, basis: 'Cirka 15 armaturer per trapphus.' }, refs: [el(12, 'Trapphus förses med armaturer')] }),
+    post('7.2', 'Hissmaskin', 1, 'st', 0, { lvl: 'EXT', refs: [el(28, 'Hissmaskin levereras av annan'), OBJ] }),
+    post('10.1', 'Arbetsledning och samordning', null, '%', 0.1, { lvl: 'A', pctOf: { secs: ['1', '2', '5', '6'], label: 'moment 1–6' }, refs: [{ d: 'af', p: 17, q: 'Entreprenören samordnar arbetet' }] }),
+  ],
+  settings: [], crew: { mont: 4, hoursPerWeek: 40 },
+  flags: [
+    { id: 'f1', kind: 'saknas', title: 'Ritning över källaren saknas', desc: 'Beskrivningen hänvisar till en ritning som inte följer med.', refs: [el(28, 'se ritning E-0-01')], posts: ['5.1'] },
+    { id: 'f2', kind: 'saknas', title: 'Arbetstider framgår inte', desc: 'Tider för tyst arbete anges inte.', refs: [{ d: 'af', p: 17, q: 'Arbetstider enligt beställaren' }], posts: [] },
+    { id: 'f3', kind: 'motstrid', title: 'Antalet hus går isär', desc: 'Listan och beskrivningen anger olika antal.', refs: [OBJ], posts: ['1.1'] },
+    { id: 'f8', kind: 'notering', title: 'Kulverten är trång', desc: 'Arbetet kräver avstängning.', refs: [{ d: 'kut', p: 1, q: 'Fri höjd 1,9 m' }], posts: ['5.1'] },
+    { id: 'f9', kind: 'notering', title: 'Boende är kvar under arbetet', desc: 'Lägenheterna är bebodda.', refs: [{ d: 'af', p: 17, q: 'Boende är kvar' }], posts: [] },
+  ],
+  krav: [
+    { id: 'k1', text: 'Lägenhetscentraler monteras i hallen.', cat: 'arbete', status: 'kalkyl', refs: [el(24, 'Centralen monteras i hallen')], posts: ['1.3'] },
+    { id: 'k2', text: 'Beställaren tömmer kulverten.', cat: 'arbete', status: 'ej', refs: [{ d: 'kut', p: 1, q: 'Kulverten töms' }] },
+  ],
+  checklist: [],
+  tables: [{ id: 'hus', title: 'Hus', cols: [{ k: 'hus', label: 'Hus' }, { k: 'n', label: 'Antal', num: true }], rows: [{ id: 'h1', cells: { hus: 'Hus 1', n: 82 }, refs: [OBJ], posts: ['1.3'] }] }],
+  products: [{ id: 'L1', code: 'L1', name: 'Armatur för trapphus', q: 60, unit: 'st', lvl: 'A', refs: [el(12, 'Trapphus förses med armaturer')], posts: ['6.3'] }],
+  overview: { scopeIn: [], scopeOut: [], lead: '' }, reading: { rows: [], steps: [], summary: [] }, fill: [],
+  anbud: {
+    title: 'Anbudsformulär', docTitle: 'Anbudsformulär', recipient: '', exports: [],
+    sections: [{ id: 's1', title: 'Priser', fields: [
+      { id: 'A1', label: 'Anbudssumma', kind: 'price', unit: 'kr', src: { d: 'af', p: 20, q: 'Anbudssumma' } },
+      { id: 'A2', label: 'Vite per vecka', kind: 'readonly', value: '50 000 kr', src: { d: 'af', p: 20, q: 'Vite per vecka' }, valueSrc: { d: 'af', p: 21, q: '50 000 kr' } },
+    ] }],
+  },
+  copy: {}, search: { suggest: [] },
+}

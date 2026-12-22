@@ -1,6 +1,6 @@
-/** Cached fetches for viewer assets (lines, tables). Each file is fetched once per session. */
+/** Cached fetches for viewer assets (lines, counts). Each file is fetched once per session. */
 import { useEffect, useState } from 'react'
-import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
+import type { LinesFile, ProjectId } from '../types/bundle'
 import type { Guides, LabelIndex, Overlaps } from '../lib/marks'
 import { api, asset, sessionMap } from '../projects'
 
@@ -35,7 +35,6 @@ function useJson<T>(url: string | null, missing: T | null = null): T | null {
 
 /** Lines of a doc, or null while loading / when the doc has no text layer. */
 export const useLines = (id: ProjectId, doc: string | null, has = true) => useJson<LinesFile>(doc && has ? asset.lines(id, doc) : null)
-export const useTable = (id: ProjectId, doc: string | null) => useJson<TableFile>(doc ? asset.table(id, doc) : null)
 /** The run's label index, or null while loading. */
 export const useLabels = (id: ProjectId) => useJson<LabelIndex>(`/api/projects/${encodeURIComponent(id)}/labels`)
 const NO_OVERLAPS: Overlaps = {}

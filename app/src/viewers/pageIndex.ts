@@ -69,7 +69,7 @@ export function hitOn(b: ProjectBundle, d: string, p: number, sel: string | null
 /** Posts that point at a doc (refs or qtyRefs). */
 export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   const out = new Set<string>()
-  for (const p of b.posts) if ([...(p.qtyRefs ?? []), ...p.refs].some((r) => r.d === d) || p.qFrom?.doc === d) out.add(p.nr)
+  for (const p of b.posts) if ([...(p.qtyRefs ?? []), ...p.refs].some((r) => r.d === d)) out.add(p.nr)
   return [...out]
 }
 
@@ -83,5 +83,5 @@ export function stepPage(kept: number[] | null, n: number, p: number, dir: -1 | 
   return (dir > 0 ? kept.find((x) => x > p) : kept.findLast((x) => x < p)) ?? null
 }
 
-/** A sheet of drawings: a deep-zoom drawing, or a page wider than it is tall. */
-export const onDrawing = (doc: Pick<Doc, 'id' | 'view'>, m: Manifest, p: number) => doc.view === 'deepzoom' || (m.docs[doc.id]?.ar?.[p - 1] ?? 1.414) < 1
+/** A sheet of drawings: a page wider than it is tall. */
+export const onDrawing = (doc: Pick<Doc, 'id'>, m: Manifest, p: number) => (m.docs[doc.id]?.ar?.[p - 1] ?? 1.414) < 1

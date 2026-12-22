@@ -55,7 +55,7 @@ export default function Underlag() {
   const tot = rows.reduce((a, r) => ({ link: a.link + r.c.link, krav: a.krav + r.c.krav, info: a.info + r.c.info, scan: a.scan + r.c.scan }), { link: 0, krav: 0, info: 0, scan: 0 })
   const lists = b.docs.filter(isList).length
   const pages = b.docs.filter((d) => !isList(d)).reduce((a, d) => a + d.pages.filter((pg) => !pg.duplicateOf).length, 0)
-  const linked = b.posts.filter((p) => p.refs.length || p.qtyRefs?.length || p.qFrom).length
+  const linked = b.posts.filter((p) => p.refs.length || p.qtyRefs?.length).length
   const saknas = b.flags.filter((f) => f.kind === 'saknas' && !f.internal)
 
   const [all, setAll] = useState(rows.length <= ROW_LIMIT + 4)

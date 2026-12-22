@@ -198,15 +198,15 @@ describe('a moment with only unknown quantities', () => {
   const posts = [post({ nr: '1.1', q: null, lvl: 'SM' }), post({ nr: '1.2', q: null, lvl: 'SM', outside: true })]
   test('shows no hours', () => {
     const b = bundle(posts)
-    const calc = computeCalc(b, emptyProj(), {})
+    const calc = computeCalc(b, emptyProj())
     expect(sectionUnknown(b.posts, calc)).toBe(true)
   })
   test('one known post gives the moment hours', () => {
     const b = bundle([...posts, post({ nr: '1.3', q: 2 })])
-    expect(sectionUnknown(b.posts, computeCalc(b, emptyProj(), {}))).toBe(false)
+    expect(sectionUnknown(b.posts, computeCalc(b, emptyProj()))).toBe(false)
   })
   test('a moment of posts outside the hours has 0 h, and one estim could not count shows no hours', () => {
-    const shown = ['st', ''].map((unit) => { const b = bundle([post({ nr: '1.1', q: null, lvl: 'EXT', unit })]); return sectionUnknown(b.posts, computeCalc(b, emptyProj(), {})) })
+    const shown = ['st', ''].map((unit) => { const b = bundle([post({ nr: '1.1', q: null, lvl: 'EXT', unit })]); return sectionUnknown(b.posts, computeCalc(b, emptyProj())) })
     expect(shown).toEqual([false, true])
   })
 })

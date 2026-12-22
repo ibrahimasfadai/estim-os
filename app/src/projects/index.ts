@@ -200,9 +200,6 @@ export function forgetLoaded(id: ProjectId) {
 export const asset = {
   page: (id: ProjectId, doc: string, p: number) => `/b/${id}/pages/${doc}-${p}.webp`,
   lines: (id: ProjectId, doc: string) => `/b/${id}/lines/${doc}.json`,
-  dzi: (id: ProjectId, doc: string) => `/b/${id}/tiles/${doc}.dzi`,
-  sym: (id: ProjectId, doc: string) => `/b/${id}/sym/${doc}.json`,
-  table: (id: ProjectId, doc: string) => `/b/${id}/tables/${doc}.json`,
   /** The file check the result was built with (pipeline/README.md, b/files.json); a result built before has none. */
   files: (id: ProjectId) => `/b/${id}/files.json`,
   /** The pages that overlap that the result was built with (pipeline/README.md, b/overlaps.json); a result built before has none. */

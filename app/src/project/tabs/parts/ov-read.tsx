@@ -2,12 +2,11 @@
 // missing, what could not be read and what disagrees.
 import { useMemo } from 'react'
 import { useProject } from '../../context'
-import { pageState, toReview } from '../../../viewers/status'
+import { toReview } from '../../../viewers/status'
 import type { Krav, Manifest, ProjectBundle } from '../../../types/bundle'
 import type { FileCheck } from '../../../app/reading'
 import { fmtNum, plural } from '../../../lib/format'
 import { Arrow, useGoTab } from './ov-shared'
-import { kravMotKalkyl } from './kr-mot'
 import { pageKind } from './ul-docs'
 import { anbudLists, type KravKey, kravKey, unreadFiles } from '../../../lib/truth'
 
@@ -39,7 +38,7 @@ export function pageRows(b: ProjectBundle, m: Manifest, files: FileCheck[] | nul
     else if (k === 'link') n.post++
     else if (k === 'krav') n.krav++
     else if (k === 'scan') n.image++
-    else if (toReview(b, d, i + 1, pageState(b, d, i + 1))) n.el++
+    else if (toReview(d)) n.el++
     else n.other++
   })
   const docPages = n.post + n.krav + n.el + n.other + n.image
@@ -64,14 +63,13 @@ function Row({ n, label, c, onClick }: { n: number; label: string; c: string; on
   )
 }
 
-function Col({ n, unit, link, onLink, sub, children }: { n: number; unit: string; link?: string; onLink?: () => void; sub?: string; children?: React.ReactNode }) {
+function Col({ n, unit, link, onLink, children }: { n: number; unit: string; link: string; onLink: () => void; children: React.ReactNode }) {
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
         <span className="num" style={{ fontSize: 40, fontWeight: 200, letterSpacing: '-0.03em', lineHeight: 1 }}>{fmtNum(n)}<span style={{ fontSize: 15, fontWeight: 300, letterSpacing: 0, marginLeft: 7 }}>{unit}</span></span>
-        {link && <button className="b" onClick={onLink} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 28, whiteSpace: 'nowrap' }}>{link} <Arrow /></button>}
+        <button className="b" onClick={onLink} style={{ fontSize: 13, color: 'var(--ink-2)', minHeight: 28, whiteSpace: 'nowrap' }}>{link} <Arrow /></button>
       </div>
-      {sub && <div className="lbl num" style={{ marginTop: 6 }}>{sub}</div>}
       {children}
     </div>
   )
@@ -92,16 +90,13 @@ function useGoUnderlag() {
 }
 
 export function ReadCard() {
-  const { b, m, files, st, sym, calc } = useProject()
-  const kmot = useMemo(() => kravMotKalkyl(b, calc), [b, calc])
+  const { b, m, files, st } = useProject()
   const go = useGoTab()
   const toUnderlag = useGoUnderlag()
 
   const pages = useMemo(() => pageRows(b, m, files), [b, m, files])
   const reviewed = Object.keys(st.pageReviewed).length
   const kravBy = kravRows(b.krav)
-  const symBoxes = Object.values(sym).reduce((a, f) => a + f.boxes.length, 0)
-  const symSheets = Object.values(sym).filter((f) => f.boxes.length > 0).length
 
   // what Anbud asks the client about: not an internal check, not code's count against the reading's
   const asked = new Set(anbudLists(b).fragor.map((i) => i.sel))
@@ -109,8 +104,6 @@ export function ReadCard() {
   const motstrid = b.flags.filter((f) => f.kind === 'motstrid' && asked.has(`f:${f.id}`))
   const unread = [...unreadFiles(files).map((f) => f.name.slice(f.name.lastIndexOf('/') + 1)), ...(b.unrendered ?? []).map((u) => u.label)]
   const gaps: { k: string; t: string; sub: string; go: () => void }[] = []
-  if (kmot.nDev) gaps.push({ k: 'kmot', t: kmot.title, sub: kmot.rows.filter((r) => !r.ok).slice(0, 2).map((r) => `${r.post}: ${r.msg.toLowerCase()}`).join(' · '), go: () => go('krav') })
-  if (b.kravNotRead?.length) gaps.push({ k: 'krav', t: `Leveranskraven är bara hämtade ${b.kravSrc ?? 'ur en handling'}`, sub: `Inte genomgångna för leveranskrav: ${b.kravNotRead.join(', ')}`, go: () => go('krav') })
   if (saknas.length) gaps.push({ k: 'saknas', t: plural(saknas.length, 'handling saknas', 'handlingar saknas') + ' i underlaget', sub: firstTwo(saknas.map((f) => f.title)), go: () => toUnderlag('ul-saknas') })
   if (unread.length) gaps.push({ k: 'unread', t: 'Kunde inte läsas', sub: firstTwo(unread), go: () => toUnderlag('ul-unread') })
   if (motstrid.length) gaps.push({ k: 'motstrid', t: plural(motstrid.length, 'uppgift går', 'uppgifter går') + ' isär mellan dokumenten', sub: firstTwo(motstrid.map((f) => f.title)), go: () => go('underlag') })
@@ -132,21 +125,12 @@ export function ReadCard() {
           </div>
         </Col>
 
-        {b.krav.length > 0 ? (
+        {b.krav.length > 0 && (
           <Col n={b.krav.length} unit="leveranskrav" link="Visa alla" onLink={() => go('krav')}>
             <div style={{ display: 'flex', gap: 3, height: 8, marginTop: 14 }}>{kravBy.map(([r, n]) => <Seg key={r} n={n} c={KRAV_C[r]} />)}</div>
             <div style={{ marginTop: 8 }}>{kravBy.filter(([, n]) => n > 0).map(([r, n]) => <Row key={r} n={n} label={KRAV_L[r]} c={KRAV_C[r]} onClick={() => go('krav')} />)}</div>
-            {kmot.rows.length > 0 && (
-              <button className="b" data-testid="ov-kmot" onClick={() => go('krav')} style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', minHeight: 32, marginTop: 6, paddingTop: 8, borderTop: '1px solid var(--div)', fontSize: 13, color: 'var(--ink)', textAlign: 'left' }}>
-                <span aria-hidden style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', flex: 'none', boxShadow: `inset 0 0 0 1.5px ${kmot.nDev ? '#D39484' : '#5E8A70'}` }} />
-                <span className="num">{kmot.nDev ? `${kmot.nDev} av ${kmot.rows.length} kontroller mot kalkylen avviker` : `Kontrollerat mot kalkylen: ${kmot.nOk} av ${kmot.rows.length} stämmer`}</span>
-                <span style={{ color: 'var(--arrow)', marginLeft: 'auto' }}>→</span>
-              </button>
-            )}
           </Col>
-        ) : symBoxes > 0 ? (
-          <Col n={symBoxes} unit="beteckningar" link="Mängdunderlag" onLink={() => go('mangder')} sub={`på ${plural(symSheets, 'ritning', 'ritningar')}`} />
-        ) : null}
+        )}
       </div>
 
       {gaps.length > 0 && (

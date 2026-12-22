@@ -1,12 +1,12 @@
 /**
- * Project context: bundle, manifest, symbol counts, calc and selection. Lead-owned contract;
+ * Project context: bundle, manifest, calc and selection. Lead-owned contract;
  * agents read from it and ask the lead for changes.
  * Selection keys (URL ?sel=): p:<post nr> | s:<section k> | q:<question id> | r:<risk id> | t:<term id>
- *   | f:<flag id> | k:<krav id> | c:<check id> | row:<table id>:<row id> | sym:<doc>:<code> | prod:<id>
+ *   | f:<flag id> | k:<krav id> | c:<check id> | row:<table id>:<row id> | prod:<id>
  */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import type { Manifest, ProjectBundle, ProjectId, Ref, SymFile } from '../types/bundle'
+import type { Manifest, ProjectBundle, ProjectId, Ref } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
 import type { Review } from '../types/review'
 import { api, asset, loadBundle, loadManifest } from '../projects'
@@ -29,8 +29,6 @@ export interface ProjectCtx {
   files: FileCheck[] | null
   st: ProjState
   calc: CalcResult
-  sym: Record<string, SymFile>                 // loaded sym files by doc id
-  symCounts: Record<string, Record<string, number>>
   doc: (id: string) => ProjectBundle['docs'][number] | undefined
   sel: string | null
   /** Picks a selection, or a source with none, and opens the Källpanel on it, also after its X. */
@@ -74,7 +72,6 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
     case 'prod': return b.products.find((x) => x.id === a)?.refs ?? []
     case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.columnSrc, f.valueSrc].filter((r): r is Ref => !!r) : [] }
     case 'row': return b.tables.find((t) => t.id === a)?.rows.find((r) => r.id === c)?.refs ?? []
-    case 'sym': return [{ d: a, p: 1, sym: { codes: [c] } }]
     default: return []
   }
 }
@@ -112,14 +109,13 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
   const [attempt, setAttempt] = useState(0)
   const [m, setM] = useState<Manifest | null>(null)
   const [files, setFiles] = useState<FileCheck[] | null>(null)
-  const [sym, setSym] = useState<Record<string, SymFile>>({})
   const [params, setParams] = useSearchParams()
   const [chosen, setChosen] = useState<Ref | null>(null)
   const st = useProj(id)
 
   useEffect(() => {
     let live = true
-    setB(null); setM(null); setFiles(null); setSym({}); setUnavailable(undefined)
+    setB(null); setM(null); setFiles(null); setUnavailable(undefined)
     if (run) {
       // A private reading's figures and its documents' names are the server's (project/review.ts, reviewed()).
       Promise.all([loadBundle(id), loadManifest(id), api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null))])
@@ -136,35 +132,21 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
       const tender = await tenderText(id, bb, mm)
       if (!live) return
       setB(tender == null ? bb : nameDocs(bb, tender)); setM(mm); setFiles(ff)
-      const entries = await Promise.all(Object.entries(mm.docs).filter(([, d]) => d.sym).map(async ([doc]) => {
-        try { return [doc, (await (await api(asset.sym(id, doc))).json()) as SymFile] as const } catch { return null }
-      }))
-      if (live) setSym(Object.fromEntries(entries.filter(Boolean) as (readonly [string, SymFile])[]))
     }).catch(() => { if (live) setUnavailable(id) })
     return () => { live = false }
   }, [id, run, attempt])
 
-  const symCounts = useMemo(() => {
-    const out: Record<string, Record<string, number>> = {}
-    for (const [doc, f] of Object.entries(sym)) {
-      const c: Record<string, number> = {}
-      for (const bx of f.boxes) { const code = f.legend[bx[4]]?.code; if (code) c[code] = (c[code] ?? 0) + 1 }
-      out[doc] = c
-    }
-    return out
-  }, [sym])
-
   const sel = params.get('sel')
   const value = useMemo<ProjectCtx | null>(() => {
     if (!b || !m || (run && !review)) return null
-    const calc = review ? reviewCalc(b, review) : computeCalc(b, st, symCounts)
+    const calc = review ? reviewCalc(b, review) : computeCalc(b, st)
     const first = refsOf(b, sel)[0] ?? null
     const pick = (s: string | null, ref?: Ref) => {
       setChosen(ref ?? null)
       setParams((p) => { const n = new URLSearchParams(p); if (s) n.set('sel', s); else n.delete('sel'); return n }, { replace: true })
     }
     return {
-      id, b, m, files, st, calc, sym, symCounts,
+      id, b, m, files, st, calc,
       doc: (d) => b.docs.find((x) => x.id === d),
       sel,
       select: (s, ref) => { pick(s, ref); if (s || ref) showPanel() },
@@ -176,7 +158,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
       correct: review ? correct : (nr, q) => setOverride(id, nr, { q: q ?? undefined }),
       reload, saved,
     }
-  }, [b, m, files, st, symCounts, sym, sel, chosen, id, setParams, run, review, correct, reload, saved])
+  }, [b, m, files, st, sel, chosen, id, setParams, run, review, correct, reload, saved])
 
   // D53 b: one grey line. Without a finished run the list may be out of date (an upload just sealed), so it is read
   // again first, or every retry asks for a result the shell does not know yet.

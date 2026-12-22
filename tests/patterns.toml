@@ -11,75 +11,12 @@
 # entry: ask the model and check its quote.
 
 [[debt]]
-file = "app/src/export/xlsx-form.ts"
-reason = "Fills the client's Excel form by matching field labels and section titles to its rows and columns with words (företag, kontakt, riktpris, plåt, ombud, central ...), and picks this layout when four labels match an area; a wrong match puts a price or a name in the wrong cell."
-removed_by = "Each anbud field carries the cell of the client's form it belongs in, read from the form by the model with its quote, and the export writes by that."
-patterns = [
-  '/plåt/i',
-  '/service/i',
-  '/nybil\s*a\b|nybil-a|volvo/i',
-  '/nybil\s*b\b|nybil-b|nissan/i',
-  '/begagn/i',
-  '/lager/i',
-  '/plan\s*2|plan2/i',
-  '/riktpris|områden?\b/i',
-  '/företag/i',
-  '/org/i',
-  '/kontaktperson|kontakt/i',
-  '/tel|e-post|mejl/i',
-  '/tel/i',
-  '/e-post|epost|mejl/i',
-  '/optioner i elhandling|elhandling/i',
-  '/kylanläggning enl\.? rör|kyla enl\.? rör|kylanläggning(?!.*\bel\b)/i',
-  '/el till kyl/i',
-  '/fläktluft/i',
-  '/arvode.*\bUE\b|\bUE\b/i',
-  '/material/i',
-  '/tillhandah/i',
-  '/träarbetare|snickare/i',
-  '/ombud/i',
-  '/projektchef|arbetschef/i',
-  '/projekteringsledare/i',
-  '/produktionschef|platschef/i',
-  '/installationssamordnare/i',
-  '/bas-?p\b/i',
-  '/bas-?u\b/i',
-  '/övrig/i',
-  '/risker\s*&?\s*(och\s*)?möjligheter/i',
-  '/central/i',
-]
-
-[[debt]]
 file = "app/src/lib/calc.ts"
 reason = "Decides which sections are off-site work from the words off, offsite or projektering in their group or name, which changes the weeks estimate."
 removed_by = "An off-site mark per section in bundle.ts, set by the model with its quote, read by offsiteSections."
 patterns = [
   '/^(off|offsite|projektering)$/i',
   '/^projektering/i',
-]
-
-[[debt]]
-file = "app/src/project/tabs/parts/kr-mot.ts"
-reason = "Reads each krav's text with word lists (samtliga, varje, badrum, kök, golvvärme, ska inte rivas, ingår inte ...) to decide which count it demands and what it excludes, then tells the estimator the calc has too few or includes something excluded."
-removed_by = "Per krav in the bundle, the count it demands, the posts it covers and what it excludes, set by the model with its quote; kr-mot then only compares numbers."
-patterns = [
-  '/badrum/i',
-  '/sovrum/i',
-  '/\bwc\b/i',
-  '/kök/i',
-  '/lägenhet/i',
-  '/golvvärme/i',
-  '/handdukstork/i',
-  '/mätar/i',
-  '/brandvarnare/i',
-  '/termostat/i',
-  '/spegelskåp/i',
-  '/(?<![\p{L}])(samtliga|varje|alla)(?![\p{L}])/iu',
-  '/(skall|ska) (ej|inte) (rivas|demonteras|utföras|ingå)|ingår (ej|inte)/i',
-  '/^(system|anläggning|anläggningar|installation|installationer|följande|delar|befintlig|befintliga)$/i',
-  '/^option/i',
-  '/rivas|demonteras/i',
-  '/riv|demont/i',
 ]
 
 [[debt]]
@@ -138,11 +75,6 @@ reason = "Splits a quote on a drawing into its words at white space, so each wor
 patterns = ['/\s+/']
 
 [[format]]
-file = "app/src/export/xlsx-form.ts"
-reason = "Drops the 'El · ' prefix from a field label used as a column heading."
-patterns = ['/^El\s*·\s*/']
-
-[[format]]
 file = "app/src/lib/calc.ts"
 reason = "The formula parser: operator signs, whitespace, numbers, names and q_ variable ids."
 patterns = [
@@ -188,9 +120,8 @@ patterns = ['/\s+/g']
 
 [[format]]
 file = "app/src/project/tabs/Anbud.tsx"
-reason = "Shows a field's help only when it is a short line rather than a sentence ending in a full stop, and uses the number font for a value that starts with a digit or a minus."
+reason = "Uses the number font for a value that starts with a digit or a minus."
 patterns = [
-  '/[a-zåäö]\.$/',
   '/^[\d−-]/',
 ]
 
@@ -205,53 +136,9 @@ patterns = [
 ]
 
 [[format]]
-file = "app/src/project/tabs/parts/kr-mot.ts"
-reason = "Cuts a long text at a word for display, and splits text into words at spaces and punctuation; the words feed the debt above and go with it."
-patterns = [
-  '/\s+\S*$/',
-  '/[.,]/g',
-  '/\s+/',
-]
-
-[[format]]
 file = "app/src/project/tabs/parts/ov-shared.tsx"
 reason = "Parses a typed percent or hours value."
 patterns = ['/\s|%|h/g']
-
-[[format]]
-file = "app/src/projects/ekorren/check.ts"
-reason = "A developer check run by hand on the hand-built demo bundle; nothing in the app imports it, so no match here reaches the screen. Its patterns are the forbidden words and kronor amounts it looks for, so the list names the file and does not copy them."
-patterns = "all"
-
-[[format]]
-file = "app/src/projects/ekorren/posts.ts"
-reason = "Hand-built Ekorren demo: takes the flats whose room-type code has a bathroom part (B1, B2 ...) as sources for the towel-rail count."
-patterns = ['/B\d/']
-
-[[format]]
-file = "app/src/projects/fageln/check.ts"
-reason = "A developer check run by hand on the hand-built demo bundle; nothing in the app imports it, so no match here reaches the screen. Its patterns are the forbidden words and kronor amounts it looks for, so the list names the file and does not copy them."
-patterns = "all"
-
-[[format]]
-file = "app/src/projects/index.ts"
-reason = "Drops trailing slashes from the API address."
-patterns = ['/\/+$/']
-
-[[format]]
-file = "app/src/projects/kolven/check.ts"
-reason = "A developer check run by hand on the hand-built demo bundle; nothing in the app imports it, so no match here reaches the screen. Its patterns are the forbidden words and kronor amounts it looks for, so the list names the file and does not copy them."
-patterns = "all"
-
-[[format]]
-file = "app/src/projects/kolven/tables.ts"
-reason = "Hand-built Kolven demo: a legend code with another last letter falls back to its p variant (L2i to L2p)."
-patterns = ['/[a-z]$/']
-
-[[format]]
-file = "app/src/viewers/DeepZoomView.tsx"
-reason = "Shows a numeric symbol code differently from a lettered one."
-patterns = ['/^\d+$/']
 
 [[format]]
 file = "eval/scorecard.py"

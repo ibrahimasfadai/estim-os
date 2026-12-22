@@ -44,7 +44,7 @@ function answer(b: ProjectBundle, hours: Record<string, number>, total: number):
 function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits: ProjectCtx['edits'] = 'quantity', sel: string | null = null) {
   const calc = reviewCalc(b, review ?? answer(b, {}, 0))
   const ctx: ProjectCtx = {
-    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st: emptyProj(), calc, sym: {}, symCounts: {},
+    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st: emptyProj(), calc,
     doc: (d) => b.docs.find((x) => x.id === d), sel, select: () => {}, fold: () => {}, target: null, openRef: () => {},
     review, edits, correct: () => {}, reload: async () => {}, saved: async () => null,
   }

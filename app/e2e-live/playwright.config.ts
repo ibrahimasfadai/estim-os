@@ -9,7 +9,7 @@ import { API, API_PORT, DIST, GATEWAY, GATEWAY_PORT, IDENTITY, IDENTITY_KEY, IDE
 /**
  * The app against a real backend (api/serve.py at the repository root) on a copy of the invented runs in e2e-live/runs.
  *   bun run e2e:live
- * Builds the app with VITE_ESTIM_API=/ into out/dist and starts its own backend, which serves it, on a new scratch dir
+ * Builds the app into out/dist and starts its own backend, which serves it, on a new scratch dir
  * that holds the copy, the uploaded projects and the state; the stand-in AI gateway (tests/standin.py) that an
  * upload's reading asks; and the stand-in of Google's log-in service (tests/standin_identity.py) that holds the
  * accounts. login.setup.ts logs an invented account in first; out/state.json keeps its session for the other specs.
@@ -59,7 +59,7 @@ export default defineConfig({
       // a reading asks the stand-in, a log-in the stand-in of Google's, and no answer key or address of the owner's data is
       // read
       env: {
-        VITE_ESTIM_API: '/', ESTIM_DATA: scratch, AI_GATEWAY_URL: GATEWAY, AI_GATEWAY_TOKEN: 'e2e-live',
+        ESTIM_DATA: scratch, AI_GATEWAY_URL: GATEWAY, AI_GATEWAY_TOKEN: 'e2e-live',
         GOOGLE_CLOUD_PROJECT: IDENTITY_PROJECT, IDENTITY_API_KEY: IDENTITY_KEY, IDENTITY_URL: IDENTITY, GCE_METADATA_HOST: new URL(IDENTITY).host,
       },
       url: `${API}/logga-in`,

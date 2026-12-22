@@ -14,12 +14,13 @@ from pipeline import closing, fast_extract, integrated, load, read, run
 
 
 def faulty(step, body):
-    """K1 is on both posts. K3 is material of post 1.1. K4 is on post 2.1 and set aside too. D3 cannot be read."""
+    """K1 is on both posts. K3 is material of post 1.1. K4 is on post 2.1 and set aside too, K5 only set aside. Post 2.2
+    is an option with a quantity, a time and a percentage field that names nothing. D3 cannot be read."""
     a = reply(step, body)
     if step == "list-1":
         a["docs"].append({**a["docs"][0], "id": "D3", "name": "Plan", "pages": []})
         a["krav"] += [{"cat": cat, "text": text, "refs": [ref(1)]}
-                      for cat, text in (("material", "Leverera uttag"), ("arbete", "Besiktiga"))]
+                      for cat, text in (("material", "Leverera uttag"), ("arbete", "Besiktiga"), ("arbete", "Skylta"))]
         for page in a["sidor"]:
             page["form"] = False
     if step == "frame":
@@ -28,13 +29,16 @@ def faulty(step, body):
                 row[field] = "0" + row[field]
         a["outline"][0]["krav"] = ["K1", "K3"]
         a["outline"][1]["krav"] = ["K2", "K1", "K4"]
-        a["aside"] = [{"id": "K4", "why": "Oklart ansvar"}]
+        a["outline"].append({"nr": "2.2", "sec": "02", "name": "Dimmer", "krav": []})
+        a["aside"] = [{"id": k, "why": "Beställaren skyltar"} for k in ("K4", "K5")]
     if step == "posts-1":
         a["posts"][0]["krav"] = ["K1", "K3"]
         a["products"][0]["materialIds"] = ["K3", "K1"]
         a["products"][0]["refs"].append(ref(1) | {"q": "Står inte där"})
     if step == "posts-2":
-        a["posts"][0]["krav"] = ["K2", "K1"]
+        a["posts"][0]["krav"] = ["K2", "K1", "K4"]
+        a["posts"].append({**a["posts"][0], "nr": "2.2", "name": "Dimmer", "krav": [], "outside": True,
+                           "option": "Dimmer", "pctOf": {"label": "Option"}})
         a["products"][0]["materialIds"] = ["K3"]
     return a
 
@@ -88,11 +92,11 @@ def test_a_file_that_cannot_be_read_is_named_as_not_read_when_the_model_lists_it
 
 def test_sections_named_01_hold_the_posts_numbered_1(reading):
     assert [(s["k"], s["name"]) for s in reading.bundle["sections"]] == [("1", "Hus 1"), ("2", "Hus 2")]
-    assert [(p["nr"], p["sec"]) for p in reading.bundle["posts"]] == [("1.1", "1"), ("2.1", "2")]
+    assert [(p["nr"], p["sec"]) for p in reading.bundle["posts"]] == [("1.1", "1"), ("2.1", "2"), ("2.2", "2")]
 
 
 def test_a_requirement_on_two_posts_stays_on_both_and_a_note_names_them(reading):
-    assert [k["posts"] for k in reading.bundle["krav"]] == [["1.1", "2.1"], ["2.1"], ["1.1"], []]
+    assert [k["posts"] for k in reading.bundle["krav"]] == [["1.1", "2.1"], ["2.1"], ["1.1"], ["2.1"], []]
     note = reading.told["shared-K1"]
     assert note["posts"] == ["1.1", "2.1"] and "1.1, 2.1" in note["title"] and note["refs"] == [ref(1)]
     assert not note["desc"]
@@ -128,7 +132,8 @@ def percentage(nr, base, **more):
 def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delivered(tmp_path, basis):
     """The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only a post 2.1 that rests on something else is a
     conflict to settle. A percentage of the missing section 1 or of such a percentage stands outside the total too, and
-    so does an option, which gives no hours to post 2.5. Of the posts the plan gives K1, only 2.5 takes it."""
+    so does an option, which gives no hours to post 2.5. Of the posts the plan gives K1, only 2.5 takes it. K3 is on
+    post 1.1 and set aside too, so it is open."""
     rates = {"2.2": {"secs": ["1"]}, "2.3": {"posts": ["2.2"]}, "2.4": {"secs": ["1"]}, "2.5": {"posts": ["2.4"]}}
 
     def answer(step, body):
@@ -139,9 +144,12 @@ def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delive
                     "tallies": []}
         a = reply(step, body)
         if step == "list-1":
+            a["krav"].append({"cat": "arbete", "text": "Besiktiga", "refs": [ref(1)]})
             for page in a["sidor"]:
                 page["form"] = False
         if step == "frame":
+            a["outline"][0]["krav"].append("K3")
+            a["aside"] = [{"id": "K3", "why": "Ingår i post 1.1"}]
             a["outline"] += [{"nr": nr, "sec": "2", "name": "Provning", "krav": ["K1"]} for nr in rates]
             cells = [{"k": "value", "number": 2}, {"k": "unit", "text": "st"}]
             a["tables"] = [{"id": "shared", "title": "Gemensamt", "cols": [{"k": c["k"], "label": ""} for c in cells],
@@ -159,7 +167,8 @@ def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delive
     b = got.bundle
     assert got.asked.count("posts-1") == 2 and ("reconcile" in got.asked) == (basis != "S1") and rebuilt(got.folder)
     assert [p["nr"] for p in b["posts"] if not p["unit"]] == ["1.1", "2.2", "2.3", "2.4"]
-    assert [k["posts"] for k in b["krav"]] == [["2.5"], ["2.1"]] and b["checklist"][0]["state"] == "saknas"
+    assert [k["posts"] for k in b["krav"]] == [["2.5"], ["2.1"], []] and b["checklist"][0]["state"] == "saknas"
+    assert b["krav"][2]["status"] == "fraga"
     result = replay("run", "Husen", "1", b, {"refs": []}, b"", [])
     assert not result["blocked"] and not takes(result["posts"][0], 5)
     total = list(load_workbook(io.BytesIO(excel(result, b["docs"])))["Kalkyl"].values)[-1]

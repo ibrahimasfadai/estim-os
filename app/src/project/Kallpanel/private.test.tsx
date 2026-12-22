@@ -207,3 +207,46 @@ test('an empty purchase list shows its card head and no sentence of its own', ()
   expect(html).toContain('Vad behöver köpas in')
   expect(html).not.toContain('Läsningen tog inte fram några produkter.')
 })
+
+/** The part of html from the first a to the first z after it. */
+const between = (html: string, a: string, z: string) => { const i = html.indexOf(a); return html.slice(i, html.indexOf(z, i)) }
+const chipCount = (html: string) => html.split('aria-pressed').length - 1
+
+test("a post's Leveranskravet shows its text pages, and Antalet the pages its quantity rests on by level (reference design §19)", () => {
+  // an assumed quantity: a drawing is not a text page, and nothing in the tender states the count
+  const b = { ...ekorren, posts: ekorren.posts.map((x) => (x.nr === '6.3' ? { ...x, refs: [...x.refs, { d: 'e301', p: 1 }] } : x)) }
+  const a = card('p:6.3', b)
+  expect(between(a, '>Leveranskravet<', '>Antalet<')).toContain('>El s. 12<')
+  expect(between(a, '>Leveranskravet<', '>Antalet<')).not.toContain('>E-3-01<')
+  expect(chipCount(between(a, '>Antalet<', '>Tiden<'))).toEqual(0)
+  // a count from a list: the list, four pages at most
+  const r = between(card('p:2.1'), '>Antalet<', '>Tiden<')
+  expect(r).toContain('>Lägenhetsförteckning<')
+  expect(chipCount(r) <= 4).toEqual(true)
+  // a stated quantity: the text pages
+  expect(between(card('p:1.3'), '>Antalet<', '>Tiden<')).toContain('>El s. 24<')
+})
+
+test("Mer från samma sida lists the page's posts, questions and risks, tagged as Frågor och risker numbers them (reference design §19)", () => {
+  const same = (sel: string, shown: Ref) => { const h = draw(<ContextCard sel={sel} shown={shown} onPulse={() => {}} sectionRefs={[]} />, ekorren); return h.slice(h.indexOf('Mer från samma sida')) }
+  const title = (id: string) => ekorren.flags.find((f) => f.id === id)!.title
+  const af17 = { d: 'af', p: 17 }
+  expect(same('f:f9', af17)).toContain(`>F5</span><span class="ell" style="flex:1">${title('f5')}<`)
+  expect(same('f:f5', af17)).toContain(`>R2</span><span class="ell" style="flex:1">${title('f9')}<`)
+  expect(same('f:f5', af17)).toContain('>10.1 Arbetsledning och samordning<')
+  expect(same('f:f3', { d: 'obj', p: 1 })).not.toContain('Visa ')
+})
+
+test('a post card shows no time formula; the Moment row has it (reference design §19)', () => {
+  expect(card('p:1.3')).not.toContain('82 st × 9,56 h = 783,9 h')
+})
+
+test('an assumed quantity with no estimate says what estim counted with, before its basis or alone (reference design §19)', () => {
+  expect(card('p:6.1')).toContain('estim har räknat med 35 st. Antaget: en armatur per trapphusplan')
+  const b = { ...ekorren, posts: ekorren.posts.map((x) => (x.nr === '6.1' ? { ...x, basis: undefined } : x)) }
+  expect(card('p:6.1', b)).toContain('estim har räknat med 35 st.<')
+})
+
+test('a question or a risk card shows its text and pages, and no posts (reference design §19, shot 098)', () => {
+  for (const sel of ['f:f3', 'f:f8']) expect(card(sel)).not.toContain(' i kalkylen</div>')
+})

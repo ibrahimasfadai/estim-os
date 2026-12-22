@@ -110,3 +110,31 @@ test('the way back names the tab and what was open on it', () => {
   expect(backLabel(b, 'oversikt', 'p:2.1')).toBe('Översikt')
   expect(backLabel(b, 'inkop', 'prod:L1')).toBe('föregående vy')
 })
+
+/** A document's row on the list of files, from its name to the end of its notes. */
+const docRow = (html: string, id: string) => { const a = html.indexOf(`data-testid="ul-doc-${id}"`); return html.slice(a, html.indexOf('</button>', a)) }
+
+test('a drawing is typed Ritning on the list of files, as the viewer names it, by its sheet', () => {
+  const html = draw(<Underlag />, ekorren, '/p/ekorren/underlag')
+  expect(docRow(html, 'e301')).toContain('>Ritning</span>')
+  expect(docRow(html, 'el')).toContain('>PDF</span>')
+})
+
+test('a file that gave no post reads Inget för el, even where its pages gave requirements', () => {
+  const k = { id: 'kx', text: 'Flytten sköts av beställaren.', cat: 'villkor', status: 'info' as const, refs: [{ d: 'flytt', p: 1 }, { d: 'flytt', p: 2 }] }
+  const html = draw(<Underlag />, { ...ekorren, krav: [...ekorren.krav, k] }, '/p/ekorren/underlag')
+  expect(docRow(html, 'flytt')).toContain('Inget för el')
+  expect(docRow(html, 'flytt')).not.toContain('Allt medräknat')
+  expect(docRow(html, 'kut')).toContain('Allt medräknat')
+})
+
+test('an Excel file is a list, not pages, in its row, the file select and the totals, as a pipeline result types it', () => {
+  // the pipeline gives an Excel file the page view (pipeline/check.py), the demo the table view
+  const paged = { ...ekorren, docs: ekorren.docs.map((d) => (d.kind === 'xlsx' ? { ...d, view: 'page' as const } : d)) }
+  const html = draw(<Underlag />, paged, '/p/ekorren/underlag').replaceAll('<!-- -->', '')
+  const head = (h: string) => h.slice(h.indexOf('aria-label="Sidan"'), h.indexOf(' poster är kopplade'))
+  expect(head(html)).toEqual(head(draw(<Underlag />, ekorren, '/p/ekorren/underlag').replaceAll('<!-- -->', '')))
+  expect(head(html)).toContain(' + 2 listor')
+  expect(docRow(html, 'obj')).not.toContain('sida')
+  expect(html).toContain(`>${doc('obj').name} · lista</option>`)
+})

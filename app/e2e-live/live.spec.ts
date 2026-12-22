@@ -95,14 +95,21 @@ test('Integration downloads the calculation and the purchase list, and says that
   await expect(toast).toHaveText('Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.')
   await expect(dialog.getByTestId('export-csv')).toHaveText('Nedladdad')
 
-  // no system is connected, and a click says so; no logo of theirs is shown
+  // no system is connected, and a click says so; each shows its logo
   const apps = dialog.getByTestId('export-app')
-  await expect(apps).toHaveText(['Wikells Byggberäkningar', 'Hantverksdata', 'Projektportalen', 'Symbrio'].map((a) => `${a}Inte anslutenAnslut`))
-  await expect(apps.getByRole('img')).toHaveCount(0)
+  await expect(apps).toHaveCount(4)
+  await expect(apps).toContainText(['Wikells Byggberäkningar', 'Hantverksdata', 'Projektportalen', 'Symbrio'].map((a) => `${a}Inte anslutenAnslut`))
+  await expect(apps.getByRole('img')).toHaveCount(2)
+  for (const img of await apps.getByRole('img').all()) await expect.poll(() => img.evaluate((e) => (e as HTMLImageElement).naturalWidth), `${await img.getAttribute('alt')} loads`).toBeGreaterThan(0)
   for (const app of ['Wikells Byggberäkningar', 'Symbrio']) {
     await apps.filter({ hasText: app }).getByRole('button', { name: 'Anslut' }).click()
     await expect(toast).toHaveText(`${app} går inte att ansluta än.`)
   }
+  // the toast is above the dialog: its × closes the toast, and the dialog stays
+  const x = (await toast.getByRole('button', { name: 'Stäng' }).boundingBox())!
+  await page.mouse.click(x.x + x.width / 2, x.y + x.height / 2)
+  await expect(toast).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 })
 
 test('Start leads back to the project added last, with what is left to complete', async ({ page }) => {
@@ -235,6 +242,7 @@ test('a requirement says "Ingen egen post" only when no post is linked', async (
   await expect(page.getByTestId('krav-K1')).toContainText('Kopplad till kalkylen')
   await expect(page.getByTestId('krav-K2')).toContainText('Kopplad till kalkylen')
   await expect(page.getByTestId('krav-K2')).toContainText('1.3 Lastbalansering')
+  for (const k of ['K1', 'K2']) await expect(page.getByTestId(`krav-${k}`)).toContainText('Kan påverka priset')
   for (const k of ['K3', 'K4']) {
     await expect(page.getByTestId(`krav-${k}`)).toContainText('Ingen egen post')
     await expect(page.getByTestId(`krav-${k}`)).toContainText('Kan påverka priset')
@@ -242,7 +250,6 @@ test('a requirement says "Ingen egen post" only when no post is linked', async (
   for (const row of await page.locator('[data-testid^="krav-K"]').all()) {
     const t = await row.innerText()
     expect(t.includes('Ingen egen post') && t.includes('Finns i'), t).toBe(false)
-    expect(t.includes('Kopplad till kalkylen') && t.includes('Kan påverka priset'), t).toBe(false)
     expect(t, 'no internal id on a row').not.toMatch(/\bK\d/)
   }
   await page.getByTestId('krav-K2').click()
@@ -372,13 +379,13 @@ test('Underlag lists each document with what its pages gave, then the file that 
   await expect(page.getByTestId('ul-view')).toContainText('Sida 1 av 2')
 })
 
-test('a requirement set aside says why, and not that another contractor does it', async ({ page }) => {
+test('a requirement set aside says why in the Källpanel, and not that another contractor does it', async ({ page }) => {
   await page.goto(`${P}/krav`)
   await page.getByTestId('krav-flt-all').click()
   const k5 = page.getByTestId('krav-K5')
   await expect(k5).toContainText('Ingen egen post')
   await expect(k5).not.toContainText('Annan entreprenad')
-  await expect(page.getByTestId('krav-why-K5')).toHaveText('Beställaren numrerar platserna själv.')
+  await expect(k5).not.toContainText('Beställaren numrerar platserna själv.')
   await k5.click()
   await expect(page.getByTestId('kallpanel')).toContainText('Beställaren numrerar platserna själv.')
 })
@@ -625,9 +632,11 @@ test.describe('Inköpslista', () => {
       await expect(row.getByTestId('inkop-q'), p.id).toHaveText(p.q == null || p.lvl === 'SM' ? '–' : String(p.q))
       await expect(row, p.id).toContainText(p.maker ?? 'Fabrikat anges inte')
       await expect(row).toContainText(p.unit)
+      // the pages show under a known make
+      const refs = p.maker ? p.refs : []
       const links = row.getByTestId('inkop-src').getByRole('button')
-      await expect(links, p.id).toHaveCount(p.refs.length)
-      for (const [i, r] of p.refs.entries()) {
+      await expect(links, p.id).toHaveCount(refs.length)
+      for (const [i, r] of refs.entries()) {
         await links.nth(i).click()
         const sheet = `${docs.find((d) => d.id === r.d)!.name}, sida ${r.p}`
         await expect(panel.getByLabel(sheet), `${p.id} source ${i + 1}`).toBeVisible()
@@ -636,18 +645,17 @@ test.describe('Inköpslista', () => {
       }
     }
     await expect(page.getByTestId('inkop-P2')).toContainText('Inte i underlaget')
-    // a code shows only where a quote of the product prints it: in the row, on the page and on the card
-    await expect(page.getByTestId('inkop-P1')).toContainText('Home 11')
+    // a code shows only where a quote of the product prints it: on the page and on the card, and never in the row
     await expect(page.getByTestId('inkop-P3')).not.toContainText('JFB typ B')
     for (const [id, tag, onCard] of [['P1', 'Home 11', 1], ['P3', 'Träff', 0]] as const) {
       const { name, code } = products.find((p) => p.id === id) as Product
-      await page.getByTestId(`inkop-${id}`).getByTestId('inkop-src').getByRole('button').first().click()
+      await page.getByTestId(`inkop-${id}`).getByText(name, { exact: true }).click()
       await expect(panel.getByTestId('source-page').locator(`[data-focus="true"][aria-label="${tag === 'Träff' ? 'Sökträff' : name}"]`).first(), `${id} tag on the page`).toHaveText(tag)
       const card = panel.locator('.card').filter({ has: page.getByText(name, { exact: true }) })
       await expect(card, `${id} card`).toHaveCount(1)
       await expect(card.getByText(code, { exact: true }), `${id} code on the card`).toHaveCount(onCard)
     }
-    await expect(page.getByTestId('inkop-P4')).toContainText('Ingen källa kopplad')
+    await expect(page.getByTestId('inkop-P4')).not.toContainText('Ingen källa kopplad')
     // a count the reading marks unknown (SM) reads as missing, also when it carries a number
     await expect(page.getByTestId('inkop-P4').getByText('Mängd saknas', { exact: true })).toBeVisible()
     await expect(page.getByTestId('inkop-P4').getByTestId('inkop-q')).toHaveText('–')

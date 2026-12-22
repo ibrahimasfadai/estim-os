@@ -1,5 +1,6 @@
-// What a finished private reading shows on Mängdunderlag, Anbud, Frågor och risker and Inställningar, and the links
-// from Leveranskrav into Frågor och risker, from a stored bundle and the figures the server calculated for it.
+// What a finished private reading shows on Översikt, Moment, Leveranskrav, Inköpslista, Mängdunderlag, Anbud, Frågor och
+// risker and Inställningar, and the links from Leveranskrav into Frågor och risker, from a stored bundle and the figures
+// the server calculated for it.
 // bun test injects describe/test/expect as globals; declared here so the app tsconfig (no bun types) stays clean.
 interface Expect { toEqual(x: unknown): void; toContain(x: unknown): void }
 declare const describe: (name: string, fn: () => void) => void
@@ -17,9 +18,12 @@ import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
 import Anbud from './Anbud'
 import Fragor, { asksOf, frLists } from './Fragor'
+import Inkop from './Inkop'
 import Installningar from './Installningar'
 import Krav from './Krav'
 import Mangder from './Mangder'
+import Moment from './Moment'
+import { BeforeCard } from './parts/ov-before'
 
 const stored = (slug: string): ProjectBundle =>
   JSON.parse(readFileSync(new URL(`../../../e2e-live/runs/${slug}/20260101-120000/bundle.json`, import.meta.url), 'utf8'))
@@ -48,6 +52,10 @@ function tag(html: string, id: string) {
   const at = html.indexOf(`data-testid="${id}"`)
   return at < 0 ? '' : html.slice(html.lastIndexOf('<', at), html.indexOf('</', at))
 }
+
+/** Each row whose test id starts with prefix, by the rest of its id, up to the next such row. */
+const rowsOf = (html: string, prefix: string): Record<string, string> =>
+  Object.fromEntries(html.split(`data-testid="${prefix}`).slice(1).map((s) => [s.slice(0, s.indexOf('"')), s]))
 
 describe('a finished private reading', () => {
   test('opens with the prototype tabs, and Frågor och risker in no navigation', () => {
@@ -146,6 +154,62 @@ describe('a finished private reading', () => {
     expect(rows).toContain('Påverkar 1.4 · pris saknas')
     expect(rows).not.toContain('Påverkar 0 h')
     expect(rows).not.toContain('Påverkar 9 h')
+  })
+
+  test('Inte i underlaget ends with the posts outside the total, as the Timmar card names them', () => {
+    const b = stored('brf-lonnen')
+    const html = show(BeforeCard, b, answer(b, { '1.2': 12, '1.3': 4 }, 25))
+    const out = '+ 1 post utanför totalen, ≈ 1,5 h enligt schablon'
+    expect(html).toContain(out)
+    expect(html.indexOf(out) < html.indexOf('1 post saknar mängd')).toEqual(true)
+  })
+
+  test("Moment gives the hours outside the total as estimated, as Översikt does", () => {
+    const b = stored('brf-lonnen')
+    const html = show(Moment, b, answer(b, { '1.2': 12, '1.3': 4 }, 25))
+    expect(html.slice(html.indexOf('data-testid="mo-options"'))).toContain('>≈ 1,5 h<')
+  })
+
+  /** brf-lonnen with each question linked, so the list opens on Alla. Without the server a question reads as a row
+   * without a post. */
+  const linked = () => { const b = stored('brf-lonnen'); return { ...b, krav: b.krav.map((k) => (k.status === 'fraga' ? { ...k, status: 'kalkyl' as const } : k)) } }
+
+  test('Leveranskrav tags a work row a post takes as one that can change the price', () => {
+    const b = linked()
+    const row = rowsOf(show(Krav, b, answer(b, {}, 0)), 'krav-K')
+    expect(row['1']).toContain('Kopplad till kalkylen')
+    expect(row['1']).toContain('Kan påverka priset')
+    // a work row the reading set aside, and a condition, are not the calculation's to price
+    expect(row['5']).toContain('Laddplatserna numreras.')
+    expect(row['5']).not.toContain('Kan påverka priset')
+    expect(row['6']).not.toContain('Kan påverka priset')
+    // Utan post i kalkylen, where the list opens while a row has no post, shows no tag
+    const stock = stored('brf-lonnen')
+    expect(show(Krav, stock, answer(stock, {}, 0))).not.toContain('Kan påverka priset')
+  })
+
+  test("Leveranskrav shows no reason under a row; the Källpanel's card keeps it", () => {
+    const b = linked()
+    const html = show(Krav, b, answer(b, {}, 0))
+    expect(html).toContain('Laddplatserna numreras.')
+    expect(html).not.toContain('Beställaren numrerar platserna själv.')
+  })
+
+  test('Inköpslista shows the name alone under Produkt', () => {
+    const b = stored('brf-lonnen')
+    const row = rowsOf(show(Inkop, b, answer(b, {}, 0)), 'inkop-P')
+    expect(row['1']).toContain('Laddbox Volta Home 11 kW med fast kabel')
+    expect(row['1']).not.toContain('>Home 11<')
+    expect(row['2']).not.toContain('>VH 2<')
+  })
+
+  test('Inköpslista shows page links only under a known make', () => {
+    const b = stored('brf-lonnen')
+    const row = rowsOf(show(Inkop, b, answer(b, {}, 0)), 'inkop-P')
+    expect(row['1']).toContain('Beskr. s. 1')
+    expect(row['3']).toContain('Fabrikat anges inte')
+    expect(row['3']).not.toContain('Beskr. s. 1')
+    expect(row['4']).not.toContain('Ingen källa kopplad')
   })
 
   test('Inställningar shows the hours the server calculated, and no rate to save', () => {

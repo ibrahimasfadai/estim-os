@@ -480,6 +480,8 @@ def form_review_flag(review: dict) -> dict:
 
 def sections(ops: Operations, pool: ThreadPoolExecutor, frame: dict, rows: list, lists: tuple, tallies: list,
              routes: dict | None = None) -> dict:
+    if not frame["outline"]:
+        return {"krav": rows, **frame, **{k: [] for k in ("posts", "tallies", "products", "flags", "checklist")}}
     pages = frame["pages"]
     originals = {(f["id"], p["p"]): p["original"] for f in ops.reader.intake["files"] for p in f["pages"]
                  if "original" in p}
@@ -574,6 +576,16 @@ där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och l
     jobs = {i: pool.submit(posts, i, frame["sections"][i]) for i in order}
     replies = [jobs[i].result() for i in range(len(jobs))]
     draft = {**context, **reviewed.result()}
+    # No section or review still reads the plan, so it can change. The posts of a missing section stand outside the
+    # total: they have no hours, and a quantity would add none. A requirement no other post has is open.
+    for section, reply in zip(frame["sections"], replies, strict=True):
+        if not reply:
+            planned = [o for o in frame["outline"] if o["sec"] == section["k"]]
+            reply.update(products=[], tallies=[], posts=[
+                {"nr": o["nr"], "sec": o["sec"], "name": o["name"], "q": None, "unit": "", "t": 0, "lvl": "EXT",
+                 "note": "estim kunde inte räkna posten.", "refs": [], "krav": o["krav"]} for o in planned])
+            for o in planned:
+                o["krav"] = []
     for key in ("posts", "tallies", "products"):
         draft[key] = [entry for reply in replies for entry in reply[key]]
     for section, reply in zip(frame["sections"], replies, strict=True):
@@ -596,7 +608,7 @@ def reconcile(ops: Operations, draft: dict, issues: list) -> None:
         for key in ("flags", "checklist", "products"):
             ids(draft[key] + answer[key])
 
-    steps = ("frame", "review", *("posts-" + section["k"] for section in draft["sections"]))
+    steps = ("frame", "review", *("posts-" + s["k"] for s in draft["sections"] if "posts-" + s["k"] not in ops.missing))
     context = {k: draft[k] for k in ("posts", "tables", *keys)}
     result = ops.generate(7_000_000, "reconcile", "reconcile", RULES + CALCULATED, RECONCILE, frozenset(),
                           [part("KALKYL", context, ops.workbooks), conflicts], steps, verify,
@@ -785,7 +797,11 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
 
     if ops.quality:
         tallies = measurements.fields(tallies, reader.intake, ops.lines)
-    frame = pool.submit(plan_frame, ops, rows, advice, tallies, pages, every).result()
+    # Without a plan nothing is counted, and the requirements still have their sources.
+    frame = pool.submit(plan_frame, ops, rows, advice, tallies, pages, every).result() or {
+        "meta": {**dict.fromkeys(("name", "client", "kind", "deadline", "contract", "role"), ""),
+                 "kpi": {"label": "", "count": 0}},
+        **{k: [] for k in ("sections", "tables", "fill", "outline", "aside")}}
     routes = routing.plan(frame, tallies) if ops.quality else None
     frame.pop("tallyPlan", None)
     draft = sections(ops, pool, frame, rows, lists, tallies, routes)
@@ -837,6 +853,8 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
              "unsourced": [r["id"] for r in rows if not r["refs"]], "conflicts": len(issues)}
     if trace is not None:
         audit["tally_plan"] = trace
+    if uncounted := closing.uncounted(draft):
+        draft["uncounted"] = uncounted
     return {**draft, "form": fields, "docs": docs, "_audit": audit,
             "dropped": [d for step in sorted(ops.dropped) for d in ops.dropped[step]]}
 

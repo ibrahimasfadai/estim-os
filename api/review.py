@@ -282,6 +282,8 @@ def named(b: dict, reading: dict, checkpoint: list | None) -> dict:
     out = b | {key: [shape(row) for row in b[key]] for key, shape in rows.items() if key in b}
     if "overview" in b:
         out["overview"] = b["overview"] | {k: [text(s) for s in b["overview"][k]] for k in ("scopeIn", "scopeOut")}
+    if "uncounted" in b:
+        out["uncounted"] = text(b["uncounted"])
     return out
 
 
@@ -337,7 +339,8 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, finge
     approved = bool(history and history[-1]["nr"] is None and history[-1]["revision"] == revision)
     return {**calc, "attempt": attempt, "revision": revision, "approved": approved, "history": history,
             "sources": sources["refs"], "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
-            "checklist": bundle["checklist"]}
+            "checklist": bundle["checklist"],
+            **({"uncounted": bundle["uncounted"]} if "uncounted" in bundle else {})}
 
 
 def confirms(p: dict) -> bool:
@@ -355,7 +358,7 @@ def takes(p: dict, q) -> bool:
 
 def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> dict | bytes:
     """The owner's Excel download approves the revision on screen, and the owner's purchase list approves nothing.
-    Anyone else downloads either file only of an approved revision."""
+    Anyone else downloads either file only of an approved revision. A result with nothing counted has neither file."""
     if action not in ("correct", "export", "purchases"):
         raise Refused(404, "unknown action")
     fields = {"revision", "nr", "quantity"} if action == "correct" else {"revision"}
@@ -370,6 +373,8 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
     if result["revision"] != body["revision"]:
         raise Refused(409, "stale revision")
     if action != "correct":
+        if not any(p["included"] for p in result["posts"]):
+            raise Refused(409, "no calculation")
         if not result["approved"]:
             if result["role"] != "owner":
                 raise Refused(409, "approval required")
@@ -453,7 +458,7 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
                      [12, 45, 15, 11, 14, 15, 32, 22], (
                          [p["nr"], p["name"], p["q"], p["unit"], p["t"], p["h"], sources(p),
                           level(p)] for p in result["posts"] if p["included"]))
-    estimate.append(["Totalt", result["name"], None, None, None, result["hours"]])
+    estimate.append(["Totalt", result["name"], None, None, None, result["hours"], result.get("uncounted")])
     for cell in estimate[estimate.max_row]:
         cell.font = Font(bold=True)
     sheet("Inköp", "B2", ["Artikel", "Mängd", "Enhet", "E-nummer", "Poster", "Källa"],

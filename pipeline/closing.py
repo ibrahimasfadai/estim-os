@@ -116,7 +116,7 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
     for p in bundle["posts"]:
         nr = p["nr"]
         if p.get("outside") or p["lvl"] == "EXT":
-            missing[nr] = "outside"
+            missing[nr] = "outside" if p["unit"] else "missing"
             continue
         sections[p["sec"]].append(nr)
         if not _included(p) or (p["q"] is None and p["unit"] != "%"):
@@ -132,8 +132,38 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
     return missing
 
 
+def uncounted(draft: dict) -> str:
+    """What estim could not count, in the words the total, the Excel file and the export dialog show. Only a post of a
+    missing section has no unit. A percentage of such a post, or of a percentage of one, is too low."""
+    def listed(names):
+        return " och ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+    low = []
+    for p in draft["posts"]:
+        base = p.get("pctOf") or {}
+        if not p["unit"] or (_included(p) and any(
+                b["nr"] in base.get("posts", []) or b["sec"] in base.get("secs", []) for b in low)):
+            low.append(p)
+    lost = {p["sec"] for p in low if not p["unit"]}
+    if lost == {p["sec"] for p in draft["posts"]}:
+        return "estim kunde inte göra någon kalkyl."
+    if not lost:
+        return ""
+    sections = listed([f"moment {s['k']} {s['name']}" for s in draft["sections"] if s["k"] in lost])
+    text = f"Totalen och inköpen är ofullständiga. estim kunde inte räkna {sections}."
+    if rates := [p["nr"] for p in low if p["unit"]]:
+        text += f" Post {listed(rates)} får för få timmar, eftersom procenten räknas på timmar som inte är med."
+    return text
+
+
 def _shared_rows(draft: dict):
-    return (row for table in draft["tables"] if table["id"] == "shared" for row in table["rows"])
+    """The plan's shared quantities, without the posts of a missing section and the rows only such posts share."""
+    lost = {p["nr"] for p in draft["posts"] if not p["unit"]}
+    for table in draft["tables"]:
+        for row in table["rows"] if table["id"] == "shared" else ():
+            kept = [nr for nr in row["posts"] if nr not in lost]
+            if kept or not row["posts"]:
+                yield {**row, "posts": kept}
 
 
 def _shared(row: dict, posts: dict) -> bool:

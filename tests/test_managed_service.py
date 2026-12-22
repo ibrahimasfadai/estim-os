@@ -631,25 +631,49 @@ def test_a_tender_no_file_of_which_can_be_read_stops_before_any_request_and_list
     assert not cloud.asked and state["steps"] == 0
 
 
+def rejected(*steps):
+    """The model's answers, but our own check refuses every answer to a step whose name starts with one of steps."""
+    def wrong(body):
+        code, out = answer(body)
+        if model_step(body).startswith(steps):
+            out["candidates"][0]["content"]["parts"][0]["text"] = "{}"
+        return code, out
+    return wrong
+
+
 def test_an_answer_rejected_twice_keeps_the_checks_words_on_the_server_only(submitted, owner, environment):
+    """The reading goes on without section 2, and its failure names the step that stopped it, not the section."""
     company, _, user, url, _ = submitted
     cloud, env = environment
     authorize(owner, company)
 
     def wrong(body):
-        code, out = answer(body)
-        if model_step(body) == "frame":
-            part = out["candidates"][0]["content"]["parts"][0]
-            part["text"] = part["text"].replace('"nr": "2.1"', '"nr": "9.1"')
-        return code, out
+        if model_step(body) == "review":
+            wait_for(lambda: len(tries(owner, "posts-2")) == 2)
+        return rejected("posts-2", "review")(body)
 
     cloud.model = wrong
     once(env)
     once(env)
     state = status(user, url)
-    shown = {"step": "frame", "section": None, "reason": "incomplete"}
+    shown = {"step": "review", "section": None, "reason": "incomplete"}
     assert state["state"] == "stopped" and state["failure"] == shown, state
-    assert owner.execute("SELECT failure FROM jobs").fetchone() == ({**shown, "error": "wrong post section"},)
+    assert owner.execute("SELECT failure FROM jobs").fetchone() == ({**shown, "error": "wrong object fields"},)
+
+
+@pytest.mark.parametrize("step", ["frame", "posts-"])
+def test_a_reading_that_counted_nothing_keeps_its_requirements_and_has_no_file(submitted, owner, environment, step):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    cloud.model = rejected(step)
+    once(env)
+    once(env)
+    assert status(user, url)["state"] == "completed", status(user, url)
+    result = json.loads(user("GET", url + "/review")[2])
+    assert result["uncounted"] == "estim kunde inte göra någon kalkyl."
+    assert [(len(k["refs"]), k["posts"]) for k in result["krav"]] == [(1, []), (1, [])]
+    assert [action(user, url + "/review", kind, result)[0] for kind in ("export", "purchases")] == [409, 409]
 
 
 def test_an_answer_of_unknown_cost_after_a_refusal_stops_the_reading_for_reconciliation(submitted, owner,

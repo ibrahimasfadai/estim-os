@@ -67,7 +67,7 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
     const { revision } = r.request().postDataJSON()
     exported.push(revision)
     const now = review()
-    if (revision !== now.revision || now.blocked.length || role !== 'owner') return r.fulfill({ status: 409, json: { error: 'stale revision' } })
+    if (revision !== now.revision || now.blocked.length || !now.posts.some((p) => p.included) || role !== 'owner') return r.fulfill({ status: 409, json: { error: 'stale revision' } })
     approved = revision
     return r.fulfill({ body: 'xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   })
@@ -75,7 +75,7 @@ async function playFinished(page: Page, role: 'owner' | 'viewer', saved: Correct
     const { revision } = r.request().postDataJSON()
     listed.push(revision)
     const now = review()
-    if (revision !== now.revision || now.blocked.length || (role !== 'owner' && !now.approved)) return r.fulfill({ status: 409, json: { error: 'stale revision' } })
+    if (revision !== now.revision || now.blocked.length || !now.posts.some((p) => p.included) || (role !== 'owner' && !now.approved)) return r.fulfill({ status: 409, json: { error: 'stale revision' } })
     return r.fulfill({ body: '\ufeffArtikel;Mängd;Enhet;E-nummer\r\n', contentType: 'text/csv; charset=utf-8' })
   })
   return { sent, exported, listed, history }

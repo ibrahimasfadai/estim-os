@@ -297,6 +297,7 @@ class Operations:
         self.dependencies: dict[str, list] = {}
         self.splits: dict[str, dict] = {}
         self.dropped: dict[str, list] = {}
+        self.missing: dict[str, str] = {}
         self.failed: BaseException | None = None
         self.sources: dict[str, tuple[int, str]] = {}
         self.lists: tuple = ()
@@ -452,6 +453,12 @@ class Operations:
                 with r.lock:
                     self.splits[step] = committed
                 raise Split
+        if r.stored and not record:
+            missing = load(r.run / "report.json")["integrated"].get("missing", {})
+            if step in missing:
+                with r.lock:
+                    self.missing[step] = missing[step]
+                return {}
         with r.lock:
             self.dependencies[step] = list(takes)
         same = record and record["request"] == request and record["model"] == model
@@ -509,6 +516,8 @@ class Operations:
 
     def live(self, path: Path, old: Path | None, step: str, model: str, request: dict, takes: tuple,
              check: Callable[[dict], dict], split: bool) -> dict:
+        """The checked answer. The plan or a section whose two answers our own check refused has none: the reading goes
+        on without it, and missing holds the check's words."""
         r, gateway = self.reader, self.gateway()
         bad = path.with_suffix(".incomplete.json")
 
@@ -523,6 +532,7 @@ class Operations:
 
         digest = input_digest(request, takes)
         first_form = None
+        refused = 0
         for attempt in range(2):
             trace = gateway.begin(attempt, digest)
             trace.update(kind=ROUTES.get(model, "generate"), takes=list(takes))
@@ -573,6 +583,12 @@ class Operations:
                     if divide:
                         self.commit_split(step, kept, old)
                         raise Split from None
+                    refused += record["finish"].startswith("STOP")
+                    if refused == 2 and not r.only and (step == "frame" or step.startswith("posts-")):
+                        with r.lock:
+                            self.missing[step] = str(error)
+                            del self.dependencies[step]
+                        return {}
                     if attempt or not record["finish"].startswith("STOP"):
                         raise Stop("cut" if cut else "incomplete", f"{step}: {error}, raw reply in {kept}") from None
                 else:
@@ -613,6 +629,8 @@ class Operations:
                     "splits": dict(sorted(self.splits.items()))}
         if self.quality:
             manifest["corrections"] = dict(sorted(self.corrections.items()))
+        if self.missing:
+            manifest["missing"] = dict(sorted(self.missing.items()))
         if r.stored:
             audit = load(r.run / "report.json")["integrated"]
             if any(audit.get(k) != v for k, v in manifest.items()):

@@ -13,6 +13,7 @@ import { MemoryRouter } from 'react-router'
 import type { ProjectBundle } from '../../types/bundle'
 import type { Review } from '../../types/review'
 import { projectTabs, tabOpen } from '../../app/nav'
+import { useReadings } from '../../app/readings'
 import { reviewCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
@@ -23,7 +24,9 @@ import Installningar from './Installningar'
 import Krav from './Krav'
 import Mangder from './Mangder'
 import Moment from './Moment'
+import { ExportDialog } from '../ExportDialog'
 import { BeforeCard } from './parts/ov-before'
+import { HoursCard } from './parts/ov-hours'
 
 const stored = (slug: string): ProjectBundle =>
   JSON.parse(readFileSync(new URL(`../../../e2e-live/runs/${slug}/20260101-120000/bundle.json`, import.meta.url), 'utf8'))
@@ -63,6 +66,21 @@ describe('a finished private reading', () => {
       'Översikt', 'Underlag', 'Leveranskrav', 'Moment', 'Inköpslista', 'Mängdunderlag', 'Anbud', 'Inställningar',
     ])
     expect([tabOpen('fragor', true), tabOpen('fragor', false)]).toEqual([true, false])
+  })
+
+  test('what estim could not count stands at the total and over the files, and with nothing counted in their place', () => {
+    const Both = () => <><HoursCard /><ExportDialog open onClose={() => {}} /></>
+    const b = { ...stored('brf-lonnen'), uncounted: 'estim kunde inte räkna moment 1.' }
+    useReadings.getInitialState().editable[b.meta.id] = true // the dialog opens for those who may edit
+    const part = show(Both, b, null)
+    expect(part.split(b.uncounted).length).toEqual(3)
+    expect(tag(part, 'ov-total')).toContain('0')
+    expect(part).toContain('Kalkyl i Excel')
+    const none = show(Both, { ...b, posts: b.posts.map((p) => ({ ...p, lvl: 'EXT' as const })) }, null)
+    expect(tag(none, 'ov-total')).toContain(b.uncounted)
+    expect(none).toContain('Leveranskraven med källor')
+    expect(none).not.toContain('Kalkyl i Excel')
+    expect(none).not.toContain('Mängdlista för inköp')
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {

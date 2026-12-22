@@ -18,9 +18,9 @@ the request it would send now, to the same model, is the one its call record hol
 and the record it replaces moves to `calls-<time>/`. The model and the thinking level stay the run's, because
 `--run-id` and `--from` refuse other flags, unless a step names its own. A request carries the answers of the steps
 it takes, so each step that takes a changed answer is asked again too. A finished run with unchanged code makes no
-model request and writes the same `bundle.json`. A record that no step uses any more also moves aside, so the result
-is built from every record in `calls/`, and `report.json` lists those records by their sha256. Add `--fresh` to redo
-intake and ask every step again.
+model request, except for a step it lacks, and writes the same `bundle.json`. A record that no step uses any more also
+moves aside, so the result is built from every record in `calls/`, and `report.json` lists those records by their
+sha256. Add `--fresh` to redo intake and ask every step again.
 The old records move to `calls-<time>/`.
 
 Four flags work on a stored run:
@@ -190,6 +190,12 @@ can still lack a quantity. Check `missing_quantities` for post numbers and `unre
 without a quantified in-scope post or an explicit reason for setting them aside. Token totals cover known usage.
 The gateway holds the bill. A rejected answer with a known bill can be tried once more. A rejected answer
 with an unreadable receipt stops the reading. Inspect the ledger and the outstanding holds before resuming.
+
+When our own check rejects both answers to the plan (`frame`) or to a section (`posts-<k>`), the reading goes on
+without it. `missing` under `integrated` holds the step and the check's words. `uncounted` in `bundle.json` is what the
+estimator reads at the total, in the export dialog and in the Excel file's total row. The posts of a missing section
+stand outside the total as `EXT`, with no unit, and no requirement is linked to them. Without a plan the result has its
+requirements and no posts. Every other step whose answer is rejected twice stops the reading.
 
 Each new integrated run starts with a `.replaceable` file. The API removes it before listing a finished run.
 The reader protects finished runs without this file, including older results. Older API versions leave

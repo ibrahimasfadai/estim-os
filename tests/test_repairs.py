@@ -1,12 +1,15 @@
 """A small fault in an answer is repaired and the estimator is told, instead of the reading being stopped. One invented
 tender is read whole through the reader's in-process transport. No gateway or model needed."""
+import io
 import json
 from types import SimpleNamespace
 
 import pytest
+from openpyxl import load_workbook
 from test_managed_service import outline, ref, reply
 from test_rerun import pdf
 
+from api.review import excel, replay, takes
 from pipeline import closing, fast_extract, load, read, run
 
 
@@ -18,7 +21,6 @@ def faulty(step, body):
                       for cat, text in (("material", "Leverera uttag"), ("arbete", "Besiktiga"))]
         for page in a["sidor"]:
             page["form"] = False
-        return fast_extract.compact("extract_fast", a, quality=True)
     if step == "frame":
         for rows, field in ((a["sections"], "k"), (a["pages"]["sections"], "k"), (a["outline"], "sec")):
             for row in rows:
@@ -36,9 +38,9 @@ def faulty(step, body):
     return a
 
 
-@pytest.fixture(scope="module")
-def reading(tmp_path_factory):
-    tmp, asked = tmp_path_factory.mktemp("reading"), []
+def whole(tmp, answer):
+    """The tender's finished reading. answer gives each step its reply."""
+    asked = []
     (tmp / "tender").mkdir()
     for i in (1, 2):
         (tmp / f"tender/Hus {i}.pdf").write_bytes(pdf([ref(i)["q"]]))
@@ -48,7 +50,8 @@ def reading(tmp_path_factory):
         if route != "generate":
             return json.dumps({"probabilities": dict.fromkeys(body["questions"], 0.0), "usage": {
                 "prompt": 1, "cached": 0, "output": 0, "thoughts": 0}}).encode()
-        parts = [{"text": json.dumps(faulty(step, body))}]
+        a = answer(step, body)
+        parts = [{"text": json.dumps(fast_extract.compact("extract_fast", a, quality=True) if step == "list-1" else a)}]
         return json.dumps({"candidates": [{"content": {"parts": parts}, "finishReason": "STOP"}],
                            "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}).encode()
 
@@ -56,9 +59,18 @@ def reading(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("ESTIM_DATA", str(tmp / "data"))
         folder = run.main([str(tmp / "tender"), "hus", "--integrated", "--fast", "--quality"], direct=direct)
-        bundle = load(folder / "bundle.json")
-        told = {f["id"]: f for f in bundle["flags"] if not f["internal"]}
-        yield SimpleNamespace(folder=folder, asked=asked, bundle=bundle, told=told)
+    return SimpleNamespace(folder=folder, asked=asked, bundle=load(folder / "bundle.json"))
+
+
+@pytest.fixture(scope="module")
+def reading(tmp_path_factory):
+    got = whole(tmp_path_factory.mktemp("reading"), faulty)
+    got.told = {f["id"]: f for f in got.bundle["flags"] if not f["internal"]}
+    return got
+
+
+def rebuilt(folder):
+    return all((folder / name).read_bytes() == data for name, data in run.rebuild(folder).items())
 
 
 def test_sections_named_01_hold_the_posts_numbered_1(reading):
@@ -90,4 +102,46 @@ def test_a_purchase_loses_its_wrong_link_alone_and_a_note_names_it(reading):
 
 def test_a_repaired_reading_asks_each_step_once_and_is_rebuilt_from_its_answers(reading):
     assert len(reading.asked) == len(set(reading.asked))
-    assert all((reading.folder / name).read_bytes() == data for name, data in run.rebuild(reading.folder).items())
+    assert rebuilt(reading.folder)
+
+
+@pytest.mark.parametrize("basis", ["S1", "Beskrivningen"])
+def test_a_section_refused_twice_is_named_and_the_rest_is_delivered(tmp_path, basis):
+    """Post 2.2 is a percentage of the missing section 1. The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only
+    a post 2.1 that rests on something else is a conflict to settle."""
+    def answer(step, body):
+        if step == "reconcile":
+            issue, = json.loads(body["contents"][0]["parts"][2]["text"].partition("\n")[2])
+            flag = {"id": issue["id"], "kind": "notering", "title": "Mängd", "desc": "Kontrollera mängden."}
+            return {"flags": [flag | {k: issue[k] for k in ("posts", "refs")}], "checklist": [], "products": [],
+                    "tallies": []}
+        a = reply(step, body)
+        if step == "list-1":
+            for page in a["sidor"]:
+                page["form"] = False
+        if step == "frame":
+            a["outline"].append({"nr": "2.2", "sec": "2", "name": "Provning", "krav": []})
+            cells = [{"k": "value", "number": 2}, {"k": "unit", "text": "st"}]
+            a["tables"] = [{"id": "shared", "title": "Gemensamt", "cols": [{"k": c["k"], "label": ""} for c in cells],
+                            "rows": [{"id": "S1", "cells": cells, "lvl": "B", "refs": [2], "posts": ["1.1", "2.1"]}]}]
+        if step == "posts-1":
+            a["posts"] = []
+        if step == "review":
+            a["checklist"][0]["posts"] = ["1.1"]
+        if step == "posts-2":
+            a["posts"][0]["basis"] = basis
+            a["posts"].append({"nr": "2.2", "sec": "2", "name": "Provning", "krav": [], "q": None, "unit": "%",
+                               "t": 0.1, "lvl": "A", "basis": "Praxis", "refs": [],
+                               "pctOf": {"secs": ["1"], "label": "Hus 1"}})
+        return a
+
+    got = whole(tmp_path, answer)
+    b = got.bundle
+    assert got.asked.count("posts-1") == 2 and ("reconcile" in got.asked) == (basis != "S1") and rebuilt(got.folder)
+    assert b["uncounted"] == ("Totalen och inköpen är ofullständiga. estim kunde inte räkna moment 1 Hus 1. "
+                              "Post 2.2 får för få timmar, eftersom procenten räknas på timmar som inte är med.")
+    assert [k["posts"] for k in b["krav"]] == [[], ["2.1"]] and b["checklist"][0]["state"] == "saknas"
+    result = replay("run", "Husen", "1", b, {"refs": []}, b"", [])
+    assert not result["blocked"] and not takes(result["posts"][0], 5)
+    total = list(load_workbook(io.BytesIO(excel(result, b["docs"])))["Kalkyl"].values)[-1]
+    assert total == ("Totalt", "Husen", None, None, None, 4, b["uncounted"], None)

@@ -1,6 +1,6 @@
 // Owner: U2. Översikt: the Timmar card and, beside it, Bemanning och tidplan (map §8.2, §8.3).
 import { useState } from 'react'
-import { tSource, unknownPosts, unknownText } from '../../../lib/truth'
+import { hasCalc, tSource, unknownPosts, unknownText } from '../../../lib/truth'
 import { useProject } from '../../context'
 import { tabOpen } from '../../../app/nav'
 import { setSetting } from '../../../state/store'
@@ -26,9 +26,16 @@ export function HoursCard() {
   const outside = outsideText(opts.length, calc.outside)
   const flag = { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30, textAlign: 'left' } as const
 
+  if (b.uncounted && !hasCalc(b)) return (
+    <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
+      <p data-testid="ov-total" style={{ margin: 0, fontSize: 28, fontWeight: 300, letterSpacing: '-0.02em', lineHeight: 1.25 }}>{b.uncounted}</p>
+      <button className="b" onClick={() => go('krav')} style={{ ...flag, marginTop: 16 }}>Leveranskraven med källor <Arrow /></button>
+    </section>
+  )
   return (
     <section aria-label="Timmar" className="card" style={{ padding: '28px 32px 26px', height: '100%' }}>
       <span data-testid="ov-total"><Big n={fmtH(calc.total)} size={96} unitSize={32} ls="-0.045em" /></span>
+      {b.uncounted && <p data-testid="ov-uncounted" style={{ margin: '10px 0 0', fontSize: 13.5, color: 'var(--danger)' }}>{b.uncounted}</p>}
       <div style={{ marginTop: 30 }}><SegBar seg={calc.seg} /></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(118px,1fr))', gap: 12, marginTop: 16 }}>
         {legend.map((k) => (

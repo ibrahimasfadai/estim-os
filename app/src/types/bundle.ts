@@ -272,6 +272,9 @@ export interface Product {
 
 export interface ProjectBundle {
   qualityReview?: QualityReview
+  /** What estim could not count, as the total, the Excel file and the export dialog say it. Only when something is
+   * missing. The posts of a missing section are outside the total, with no unit. */
+  uncounted?: string
 }
 
 export type ReviewReason = 'unassigned' | 'purchase' | 'outside' | 'missing' | 'zero' | 'base'

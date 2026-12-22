@@ -49,6 +49,7 @@ export interface AnbudDocModel {
   sections: ModelSection[]
   totalHours: number
   totalHoursText: string
+  uncounted?: string
   weeks: number
   mont: number
   calcRows: ModelCalcRow[]
@@ -174,6 +175,7 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     date: fmtDate(now.toISOString().slice(0, 10)),
     sections,
     totalHours: calc.total,
+    uncounted: b.uncounted,
     totalHoursText: [`${fmtH(calc.total)} h`, leftOutNote(b, calc)].filter(Boolean).join(' '),
     weeks: calc.weeks,
     mont: calc.mont,

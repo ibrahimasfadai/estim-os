@@ -431,7 +431,7 @@ def unavailable_posts(bundle, *, missing=None):
     for post in bundle["posts"]:
         nr, qty, time = post["nr"], post["q"], post["t"]
         if post.get("outside") or post["lvl"] == "EXT":
-            unavailable[nr] = "outside"
+            unavailable[nr] = "outside" if post["unit"] else "missing"
             continue
         if post["lvl"] in ("SM", "SP") or not numeric(time) or (post["unit"] != "%" and not numeric(qty)):
             unavailable[nr] = "missing"

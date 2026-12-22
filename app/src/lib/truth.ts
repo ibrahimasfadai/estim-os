@@ -92,10 +92,12 @@ export function byColleague(review: Pick<Review, 'history'> | null | undefined, 
 
 /** With the backend: the quantity is unknown, so the post shows no quantity and no hours. Without it: always false. */
 export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>, live = LIVE) => live && (c.q == null || c.lvl === 'SM')
-/** With the backend: every post of the moment that could count has an unknown quantity, so the moment shows "–", not "0 h". */
+/** Whether any post counts in the total. Without one there is no calculation to show or to download. */
+export const hasCalc = (b: Pick<ProjectBundle, 'posts'>) => b.posts.some((p) => !p.outside && p.lvl !== 'EXT')
+/** With the backend: no post of the moment has a known quantity that counts, so the moment shows "–", not "0 h". */
 export function sectionUnknown(ps: Pick<Post, 'nr' | 'outside' | 'lvl'>[], calc: CalcResult, live = LIVE): boolean {
-  const own = ps.filter((p) => !p.outside && p.lvl !== 'EXT')
-  return live && own.length > 0 && own.every((p) => !!calc.posts[p.nr] && unknownQty(calc.posts[p.nr], live))
+  const own = ps.filter((p) => !p.outside)
+  return live && own.length > 0 && own.every((p) => p.lvl === 'EXT' || (!!calc.posts[p.nr] && unknownQty(calc.posts[p.nr], live)))
 }
 /** The label over a post's source chips. */
 export const sourceLabel = () => 'Leveranskravet'

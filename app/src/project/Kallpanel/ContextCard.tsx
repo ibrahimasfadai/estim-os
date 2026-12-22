@@ -1,7 +1,7 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
 import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
-import type { CSSProperties, ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Flag, Post, ProjectBundle, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
@@ -10,7 +10,7 @@ import { useStore } from '../../state/store'
 import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
 import { KR_ST } from '../tabs/parts/kr-status'
-import { chipNames, distinctPlaces, quoted, refKey, refLabel, samePlace } from '../../lib/refs'
+import { chipNames, distinctPlaces, quoted, refKey, refLabel, samePlace, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
 import { useMe } from '../../app/me'
 import { NormChip } from '../../ui/NormChip'
@@ -235,10 +235,42 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           {edits === 'all' && <button className="b hov" onClick={() => document.querySelector<HTMLInputElement>(`[data-testid="time-${CSS.escape(p.nr)}"]`)?.focus()} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>}
         </div>
       )}
+      {/* a key of its own: with Comment's, React adds another list at each render */}
+      <PostKrav key={`krav-${p.nr}`} nr={p.nr} />
       {all.length ? <div data-testid="post-refs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips(all)}</div> : <NoPage />}
       <Comment key={p.nr} p={p} />
       {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
       {!review && checks.length > 0 && <Related items={checks} title="Noteringar" />}
+    </div>
+  )
+}
+
+/** The requirements the reading linked to the post, in the result's order, three until the estimator asks for all. A link
+ * does not say that the quantity and the time cover the requirement, so nothing here marks one as covered (#139). */
+function PostKrav({ nr }: { nr: string }) {
+  const { b, openRef, target, doc } = useProject()
+  const [all, setAll] = useState(false)
+  const krav = b.krav.filter((k) => k.posts?.includes(nr))
+  if (!krav.length) return null
+  const shown = all ? krav : krav.slice(0, 3)
+  const name = (r: Ref) => refLabel(r, (d) => doc(d)?.short ?? d, (d) => doc(d)?.pages.length ?? 0)
+  return (
+    <div data-testid="post-krav" style={{ marginTop: 16, borderTop: '1px solid var(--row)', paddingTop: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13.5, fontWeight: 500 }}><span>Kopplade leveranskrav</span><span className="num" style={{ color: 'var(--ink-2)', fontWeight: 400 }}>{krav.length}</span></div>
+      <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>De hör till posten. Kontrollera att antalet och tiden täcker dem.</div>
+      {shown.map((k) => {
+        const on = k.refs.some((r) => sameRef(r, target))
+        return (
+          <div key={k.id} style={{ margin: '4px -8px 0', padding: '6px 8px', borderRadius: 8, background: on ? 'rgba(94,125,87,.08)' : undefined }}>
+            <div id={`post-krav-${k.id}`} style={{ fontSize: 13, lineHeight: 1.45 }}>{k.text}</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 10px', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>
+              {distinctPlaces(k.refs).map((r, i) => <button key={i} className="b" onClick={() => openRef(r)} aria-pressed={on && samePlace(r, target)} aria-describedby={`post-krav-${k.id}`} style={{ textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{name(r)}</button>)}
+              {!k.refs.length && 'Ingen sida kopplad'}
+            </div>
+          </div>
+        )
+      })}
+      {(all || shown.length < krav.length) && <button className="b num" aria-expanded={all} onClick={() => setAll(!all)} style={{ marginTop: 8, fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3 }}>{all ? 'Visa färre' : `Visa alla ${krav.length}`}</button>}
     </div>
   )
 }

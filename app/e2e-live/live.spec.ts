@@ -495,7 +495,7 @@ test.describe('a line\'s source at 1280×720', () => {
   test('two sources of one line on one page are one chip in each row of the panel and one name on the Moment row', async ({ page }) => {
     const panel = await open(page)
     // Leveranskravet and the row of every source under the card
-    const chips = panel.getByRole('button', { name: /^Beskr\. s\. 1/ })
+    const chips = panel.getByTitle(/^Beskr\. s\. 1/)
     await expect(chips).toHaveText(['Beskr. s. 1', 'Beskr. s. 1'])
     for (const chip of await chips.all()) await expect(chip).toHaveAttribute('aria-pressed', 'true')
     await expect(panel.getByTestId('post-refs').getByRole('button')).toHaveText(['Beskr. s. 1'])

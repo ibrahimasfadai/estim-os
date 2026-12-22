@@ -33,8 +33,8 @@ locals {
   enabled    = var.release != null && !local.production
   public_app = local.enabled ? var.release.public_app : false
   registry   = "${local.region}-docker.pkg.dev"
-  # The one host the app answers: its run.app address, or the load balancer's domain once its certificate is active.
-  public_host = local.enabled ? coalesce(var.release.public_host, local.host) : local.host
+  # The one host the app answers: the load balancer's domain, or release.public_host, which a rollback sets to run.app.
+  public_host = local.enabled ? coalesce(var.release.public_host, var.domain) : local.host
   proxy       = local.enabled ? "${local.registry}/${local.project}/${google_artifact_registry_repository.images.repository_id}/proxy@${var.release.proxy}" : null
   services = {
     app = {
@@ -173,6 +173,15 @@ resource "google_cloud_run_v2_service" "service" {
   # After creation .github/workflows/development.yml moves the image, and gcloud names itself as the client.
   lifecycle {
     ignore_changes = [client, client_version, template[0].containers[0].image]
+    # The app answers a host other than run.app only once the balancer's certificate for it is active. The reference
+    # orders the certificate first, so a new one stops the apply before Cloud Run changes.
+    precondition {
+      condition = each.key != "app" || local.public_host == local.host ? true : (
+        google_certificate_manager_certificate.public[0].managed[0].domains == tolist([local.public_host]) &&
+        google_certificate_manager_certificate.public[0].managed[0].state == "ACTIVE"
+      )
+      error_message = "Set release.public_host to the run.app host until the domain's certificate is ACTIVE."
+    }
   }
 }
 
@@ -188,16 +197,13 @@ data "google_artifact_registry_docker_image" "newest" {
 
 output "development_login_url" {
   value = local.public_app ? "${local.services.app.env.PUBLIC_ORIGIN}/logga-in" : null
-  # Cloud Run's primary URI can be an alias, and the domain needs an issued certificate. Estim accepts only the
-  # configured Host and Origin.
+  # Cloud Run's primary URI can be an alias, so the run.app host must be one of its URLs. The app's precondition
+  # checks any other host. Estim accepts only the configured Host and Origin.
   precondition {
-    condition = !local.public_app ? true : (
-      local.public_host == local.host
-      ? contains(google_cloud_run_v2_service.service["app"].urls, local.services.app.env.PUBLIC_ORIGIN)
-      : google_certificate_manager_certificate.public[0].managed[0].domains == tolist([local.public_host]) &&
-      google_certificate_manager_certificate.public[0].managed[0].state == "ACTIVE"
+    condition = !local.public_app || local.public_host != local.host ? true : contains(
+      google_cloud_run_v2_service.service["app"].urls, local.services.app.env.PUBLIC_ORIGIN
     )
-    error_message = "Serve the configured HTTPS origin from Cloud Run, or from the load balancer once its certificate is active, before sharing the development login URL."
+    error_message = "Serve the configured run.app origin from Cloud Run before sharing the development login URL."
   }
 }
 

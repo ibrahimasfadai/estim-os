@@ -1328,7 +1328,7 @@ def test_a_step_google_was_too_busy_for_gets_eight_new_tries_and_keeps_every_rec
     assert receiver.payloads[0].count(b'"langfuse.observation.metadata.retry"') == 16
 
 
-@pytest.mark.parametrize("why", ["unknown cost", "refused request", "lost file checks"])
+@pytest.mark.parametrize("why", ["unknown cost", "refused request", "cut answer", "lost file checks"])
 def test_a_stop_that_cannot_go_on_offers_nothing_and_a_click_changes_nothing(submitted, owner, services, environment,
                                                                             why):
     company, _, user, url, _ = submitted
@@ -1340,7 +1340,10 @@ def test_a_stop_that_cannot_go_on_offers_nothing_and_a_click_changes_nothing(sub
         if model_step(body) == "frame":
             if why == "refused request":
                 return refused(400)
-            del out["usageMetadata"]
+            if why == "cut answer":
+                out["candidates"][0]["finishReason"] = "MAX_TOKENS"
+            else:
+                del out["usageMetadata"]
         return code, out
 
     cloud.model = wrong
@@ -1352,7 +1355,7 @@ def test_a_stop_that_cannot_go_on_offers_nothing_and_a_click_changes_nothing(sub
     once(env)
     once(env)
     reason = {"unknown cost": "reconciliation", "refused request": "provider_refused",
-              "lost file checks": "attempts_exhausted"}[why]
+              "cut answer": "reader_failed", "lost file checks": "attempts_exhausted"}[why]
     for expected in (reason, "cancelled"):
         state, before = status(user, url), stored(owner)
         assert (state["state"], state["reason"], state["resumable"]) == ("stopped", expected, False), state

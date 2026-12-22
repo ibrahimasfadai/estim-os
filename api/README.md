@@ -116,10 +116,12 @@ queue, by a continue or by a late or reconciled answer, and resubmission does no
 failures take precedence.
 
 `resume_job` continues a stopped reading under its own job, so that every stored answer is checked again for free
-before a new one is asked for. The database function `resumable` names the stops it takes: a gateway limit, pause or
-fault, three lost claims, a step Google refused 8 times and a step whose answers the reader's own check refused. That
-last step may ask for one answer more per continue, counted in `jobs.extra`. After 8 free refusals a step gets 8 new
-tries, and the old ones keep their receipts under numbers below 0. A section missing before the stop stays missing. A
+before a new one is asked for. The database function `resumable` decides which stops it takes. It refuses a file
+that cannot be used, an answer cut off at the output limit, an answer Google blocked or whose cost is unknown, and a
+stop by a person. Every other stop of the reader goes on from the first answer it lacks. A step whose answers the
+reader's own check refused may ask for one answer more per continue, counted in `jobs.extra`. After 8 free refusals
+a step gets 8 new tries, and the old ones keep their receipts under numbers below 0. A fault in the reader itself
+stops the reading again at no cost until a release repairs it. A section missing before the stop stays missing. A
 reading whose requests a release changed after the stop stops again at no cost.
 
 The consumer's [reader](../tools/managed_reader.py) runs the integrated fast quality reader on a private tender

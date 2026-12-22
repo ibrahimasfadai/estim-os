@@ -577,13 +577,14 @@ BEGIN
 END $$;
 
 -- Whether resume_job takes the job, for the button and for the click. A step with no answer may be asked again only if
--- each of its tries was refused for free. A file that cannot be used would stop the reading again.
+-- each of its tries was refused for free. A file that cannot be used, or an answer cut off at the output limit,
+-- would stop the reading again.
 CREATE FUNCTION resumable(run uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
     SELECT EXISTS (SELECT FROM jobs j JOIN uploads u USING (firm, tender) WHERE j.id = run AND u.person = actor()
         AND j.state = 'stopped' AND NOT j.recovered AND u.state = 'sealed'
         AND j.reason IN ('reader_failed','attempts_exhausted','provider_refused')
-        AND coalesce(j.failure->>'reason','') NOT IN ('unsupported','too-large','input-unavailable')
+        AND coalesce(j.failure->>'reason','') NOT IN ('unsupported','too-large','input-unavailable','cut')
         AND NOT EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL AND
             (NOT p.late AND p.receipt <> '' AND p.status IN (429,500,503) AND p.usd = 0) IS NOT TRUE))
 $$;

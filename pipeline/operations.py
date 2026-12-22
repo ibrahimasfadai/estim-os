@@ -421,7 +421,7 @@ class Operations:
                     error = UnverifiedForm if self.quality and extra else ValueError
                     raise error("missing or unverified form label or answer")
             # Only the checked copy can change. Keep the provider reply intact for replay, including failed attempts.
-            change = correct(result) if self.quality and correct and not dropped else None
+            change = correct(result) if self.quality and correct else None
             validate(result)
             if self.quality and task == "extract_fast" and table and not any(p["form"] for p in result["sidor"]):
                 # Never replace a failed citation. A rejection on another row cannot erase this one's context.

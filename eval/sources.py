@@ -7,7 +7,7 @@ from datetime import datetime
 from importlib import import_module
 
 from eval.scorecard import strict_json
-from pipeline import check, operations, workbook
+from pipeline import check, integrated, operations, workbook
 from pipeline.check import PRICED
 from pipeline.intake import whole_cells
 
@@ -460,42 +460,45 @@ def fields(bundle, report, answers, out, boxes, intake, calls, *, quality=False,
 
 
 def corrected_answers(answers, bundle, report):
-    """Derive the two permitted local edits from the original replies, never from their declared corrections."""
+    """Derive the permitted local edits from the original replies, never from their declared corrections."""
     audit = report["integrated"]
-    expected, result = {}, dict(answers)
-    frame = answers["frame"]
+    result = answers | {"frame": deepcopy(answers["frame"])}
+    frame = result["frame"]
+    expected = {"frame": {"sections": names}} if (names := integrated.align_sections(frame)) else {}
     assigned = Counter(k for p in frame["outline"] for k in p["krav"])
     aside = Counter(r["id"] for r in frame["aside"])
     if assigned & aside:
         key, = assigned & aside
         due = {r["id"]: r for r in bundle["krav"] if r["cat"] in PRICED}
-        if (max(assigned.values()) != 1 or max(aside.values()) != 1 or not due.keys() <= (assigned | aside).keys()
+        if (max(aside.values()) != 1 or not due.keys() <= (assigned | aside).keys()
                 or not due[key]["refs"] or due[key]["status"] != "fraga" or due[key]["posts"]
                 or key not in audit["unresolved"] or key not in audit["unmapped"]
                 or any(not r["why"].strip() for r in frame["aside"])):
             raise ValueError("unverified conflict")
-        result["frame"] = fixed = deepcopy(frame)
-        for item in fixed["outline"]:
+        for item in frame["outline"]:
             if key in item["krav"]:
                 item["krav"].remove(key)
                 if not item["krav"]:
                     raise ValueError("correction emptied a post")
-        fixed["aside"] = [r for r in fixed["aside"] if r["id"] != key]
-        expected["frame"] = {"conflict": key}
+        frame["aside"] = [r for r in frame["aside"] if r["id"] != key]
+        expected.setdefault("frame", {})["conflict"] = key
 
-    for step, answer in answers.items():
+    material = {r["id"] for r in bundle["krav"] if r["cat"] == "material" and r["refs"]}
+    for step in answers:
         if stage(step) != "posts":
             continue
-        for i, p in enumerate(answer["posts"]):
+        result[step] = answer = deepcopy(answers[step])
+        if links := integrated.drop_links(answer, frame, material):
+            expected[step] = {"links": links}
+        for p in answer["posts"]:
             if "pctOf" not in p or p["unit"] == "%":
                 continue
-            if (step in expected or p["pctOf"].keys() != {"label"} or "%" in p["unit"] or p.get("outside")
-                    or p["lvl"] not in ("A", "B", "R") or not (p["refs"] or p.get("qtyRefs"))
+            if ("unused_pct" in expected.get(step, {}) or p["pctOf"].keys() != {"label"} or "%" in p["unit"]
+                    or p.get("outside") or p["lvl"] not in ("A", "B", "R") or not (p["refs"] or p.get("qtyRefs"))
                     or not numeric(p["q"]) or p["q"] <= 0 or p["t"] <= 0):
                 raise ValueError("unsafe percentage correction")
-            expected[step] = {"unused_pct": p["nr"]}
-            result[step] = deepcopy(answer)
-            del result[step]["posts"][i]["pctOf"]
-    if audit["corrections"] != expected or any(d["item"] in expected for d in report["dropped"]):
-        raise ValueError("correction or source inventory mismatch")
+            expected.setdefault(step, {})["unused_pct"] = p["nr"]
+            del p["pctOf"]
+    if audit["corrections"] != expected:
+        raise ValueError("correction mismatch")
     return result

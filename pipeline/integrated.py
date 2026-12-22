@@ -180,13 +180,13 @@ def local_correction(task: str, answer: dict, rows: list) -> dict | None:
         assigned = [k for post in answer["outline"] for k in post["krav"]]
         aside = [row["id"] for row in answer["aside"]]
         conflicts = set(assigned).intersection(aside)
-        if len(conflicts) != 1 or len(set(assigned)) != len(assigned) or len(set(aside)) != len(aside):
+        if len(conflicts) != 1 or len(set(aside)) != len(aside):
             return None
         key, = conflicts
         priced = {r["id"]: r for r in rows if r["cat"] in PRICED}
         if (key in priced and priced[key]["refs"] and priced.keys() <= set(assigned).union(aside)
                 and all(a["why"].strip() for a in answer["aside"])
-                and all(p["krav"] != [key] for p in answer["outline"])):
+                and all(p["krav"] != [key] and p["krav"].count(key) < 2 for p in answer["outline"])):
             return {"conflict": key}
     elif task == "posts":
         candidates = [p for p in answer["posts"] if p["unit"] != "%" and "pctOf" in p]
@@ -211,11 +211,32 @@ def apply_correction(answer: dict, correction: dict) -> None:
                 del post["pctOf"]
 
 
-def _correct(task: str, answer: dict, rows: list) -> dict | None:
-    change = local_correction(task, answer, rows)
-    if change:
+def align_sections(frame: dict) -> dict:
+    """Name each section as its posts are numbered where only leading zeros differ, as 01 beside 1.1."""
+    names = {o["sec"]: number for o in frame["outline"]
+             if (number := o["nr"].partition(".")[0]) != o["sec"] and number.lstrip("0") == o["sec"].lstrip("0")}
+    for rows, field in ((frame["sections"], "k"), (frame["pages"]["sections"], "k"), (frame["outline"], "sec")):
+        for row in rows:
+            row[field] = names.get(row[field], row[field])
+    return names
+
+
+def drop_links(answer: dict, frame: dict, material_ids: set[str]) -> dict:
+    """Take off each link of a purchase that names no sourced material requirement of its own posts."""
+    planned = {o["nr"]: o["krav"] for o in frame["outline"]}
+    dropped = {}
+    for item in answer["products"]:
+        allowed = material_ids & {k for nr in item["posts"] for k in planned.get(nr, [])}
+        if wrong := [k for k in item["materialIds"] if k not in allowed]:
+            item["materialIds"] = [k for k in item["materialIds"] if k in allowed]
+            dropped[item["id"]] = wrong
+    return dropped
+
+
+def _correct(task: str, answer: dict, rows: list, **repaired: dict) -> dict | None:
+    if change := local_correction(task, answer, rows):
         apply_correction(answer, change)
-    return change
+    return {k: v for k, v in (repaired | (change or {})).items() if v} or None
 
 
 def check_group(answer: dict, batch: Batch) -> None:
@@ -252,11 +273,15 @@ def check_frame(frame: dict, rows: list, every: frozenset[Page]) -> None:
     pages["sections"] = {x["k"]: x["pages"] for x in pages["sections"]}
     for scope in (pages["all"], *pages["sections"].values()):
         links([(p["d"], n) for p in scope for n in p["p"]], set(every))
-    assigned = [key for o in outline for key in o["krav"]] + [row["id"] for row in frame["aside"]]
-    links(assigned, ids(rows))
+    # A requirement can hold for several posts. closing.finalize tells the estimator that it may be counted twice.
+    known, aside = ids(rows), [row["id"] for row in frame["aside"]]
+    for o in outline:
+        links(o["krav"], known)
+    assigned = {key for o in outline for key in o["krav"]}
+    links(aside, known - assigned)
     require(all(item["why"].strip() for item in frame["aside"]), "missing disposition")
-    require(any(o["krav"] for o in outline) or not any(row["cat"] in PRICED and row["id"] not in assigned
-                                                       for row in rows), "outline omitted all priced requirements")
+    require(assigned or not any(row["cat"] in PRICED and row["id"] not in aside for row in rows),
+            "outline omitted all priced requirements")
     require("counts" not in ids(frame["tables"]), "reserved table ID")
     for table in frame["tables"]:
         keys = ids(table["cols"], "k")
@@ -531,7 +556,8 @@ där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och l
                             instruction, shown, [part("RAM", ram, ops.workbooks)], takes,
                             lambda a: check_section(a, frame, k, material_ids=material_ids),
                             section=name, reused=citations(ram),
-                            correct=lambda a: _correct("posts", a, []))
+                            correct=lambda a: _correct("posts", a, [],
+                                                       links=drop_links(a, frame, material_ids or set())))
 
     if ops.reader.only == "review":
         review()
@@ -651,7 +677,8 @@ För summerade mängder, namnge posten med arbetsmoment, vara och utförande i d
         head, instruction, shown, reused = WHOLE, PLAN, every, frozenset()
     return ops.generate(5_000_000, "frame", "frame", rules + head, instruction, shown, given,
                         (*ops.lists, *sorted(ops.decisions)), lambda a: check_frame(a, rows, every), reused=reused,
-                        selections=selections, correct=lambda a: _correct("frame", a, rows))
+                        selections=selections,
+                        correct=lambda a: _correct("frame", a, rows, sections=align_sections(a)))
 
 
 def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,

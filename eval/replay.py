@@ -213,7 +213,8 @@ def read_calls(run, names, out, fast_intake=None, *, quality=False):
     out["checks"]["stage_coverage"] = (
         {"list", "frame", "posts", "review"} <= kinds.keys() and bool(sections)
         and "frame" in calls and "review" in calls and kinds["frame"] == kinds["review"] == 1
-        and {"posts-" + k for k in sections} == {s for s in calls if stage(s) == "posts"}
+        and {k.lstrip("0") for k in sections} == {s.removeprefix("posts-").lstrip("0")
+                                                  for s in calls if stage(s) == "posts"}
         and not copied and not near and len(calls) == len(names))
     advice = {"form", "decision"}
     if fast_intake is None:

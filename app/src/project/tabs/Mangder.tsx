@@ -8,7 +8,7 @@ import { MaQty, MaRecon, countFlags } from './parts/ma-qty'
 import { roomTable } from './parts/mo-rooms'
 
 export default function Mangder() {
-  const { b, sym } = useProject()
+  const { b, sym, review } = useProject()
   const hasSym = Object.values(sym).some((f) => f.boxes.length > 0)
   // A table that only lists symbol counts of a sheet whose sym file is loaded is shown live by MaSymbols instead.
   const symDoc = (t: (typeof b.tables)[number]) => {
@@ -18,7 +18,10 @@ export default function Mangder() {
   // the room table is shown as "Mängder", with the count conflicts under it
   const rum = roomTable(b.tables)
   const recon = rum ? countFlags(b.flags) : []
-  const tables = b.tables.filter((t) => t !== rum).filter((t) => { const d = symDoc(t); return !(d && sym[d]?.boxes.length) })
+  // a private reading leaves out the pipeline's register of measures without a post (closing.py), which the reference
+  // design does not have and whose column only says to check them
+  const tables = b.tables.filter((t) => t !== rum && !(review && t.id.startsWith('observations')))
+    .filter((t) => { const d = symDoc(t); return !(d && sym[d]?.boxes.length) })
   const empty = !hasSym && tables.length === 0 && !rum
   return (
     <div style={MAIN}>

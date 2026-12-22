@@ -1,8 +1,8 @@
 """The delivered reading is immutable. Replay its tender's decisions for both the screen and Excel."""
+import csv
 import hashlib
 import io
 import json
-import math
 from collections import Counter, defaultdict
 
 from psycopg import Connection
@@ -34,9 +34,12 @@ def _unit(row: dict) -> str:
     return "st" if unit.casefold() == "st" else unit
 
 
+def _counted(row: dict, q) -> bool:
+    return q is not None and q > 0 and (_unit(row) != "st" or q % 1 == 0)
+
+
 def _complete(row: dict, q) -> bool:
-    unit = _unit(row)
-    return bool(row["name"].strip() and unit and q and q > 0 and (unit != "st" or q % 1 == 0))
+    return bool(row["name"].strip() and _unit(row) and _counted(row, q))
 
 
 def _sources(refs):
@@ -62,22 +65,12 @@ def _overlaps(products: list, materials: dict) -> set[str]:
     return ambiguous
 
 
-def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset()) -> dict:
-    """Managed readings give ordered quantities and percentage bases. Never scale an ambiguous purchase."""
+def calculate(bundle: dict, changes: dict) -> dict:
+    """Managed readings give ordered quantities and percentage bases. Never scale an ambiguous purchase. Only a
+    quantity the reading did not give blocks: the estimator fills it in, and nothing else here can be settled."""
     posts = {}
     sections: dict[str, float] = defaultdict(float)
     blocked = []
-    quality = bundle["qualityReview"]
-    resolved = {k["id"] for k in bundle["krav"] if quality["unresolved"].get(k["id"]) == "missing"
-                and k["posts"] and filled.issuperset(k["posts"])}
-    if quality["unresolved"].keys() - resolved or quality["missingMaterials"]:
-        blocked.append("Krav eller material saknar täckning i kalkylen.")
-    if (quality["unresolvedTallies"] or quality["undocumentedAssumptions"] or quality["assumedPurchases"]
-            or any(c["status"] != "supported" for c in quality.get("calculations", {}).values())):
-        blocked.append("Osäkra mängder eller antaganden behöver kontrolleras.")
-    if (any(c["state"] == "saknas" for c in bundle["checklist"])
-            or any(f.get("internal") or f["kind"] != "notering" for f in bundle["flags"])):
-        blocked.append("Öppna frågor finns kvar i granskningen.")
     for p in bundle["posts"]:
         nr = p["nr"]
         included = not p.get("outside") and p["lvl"] != "EXT"
@@ -86,12 +79,12 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
             base = p.get("pctOf", {})
             q = sum(sections[s] for s in base.get("secs", [])) + sum(
                 posts[n]["h"] for n in base.get("posts", []))
-        pending = p["lvl"] == "SP" or (p["lvl"] == "SM" and nr not in filled)
-        if included and (not _complete(p, q) or p["t"] <= 0 or not p["refs"] or pending):
-            blocked.append(f"{nr} saknar namn, enhet, säker mängd, tid eller källa.")
+        missing = included and p["unit"] != "%" and (p["lvl"] == "SM" or not _counted(p, p["q"]))
+        if missing and nr not in changes:
+            blocked.append(nr)
         h = (q or 0) * p["t"] if included and (nr in changes or p["lvl"] not in ("SP", "SM")) else 0
         sections[p["sec"]] += h
-        posts[nr] = {**p, "q": q, "h": h, "included": included, "original": p["q"],
+        posts[nr] = {**p, "q": q, "h": h, "included": included, "original": p["q"], "missing": missing,
                      "corrected": nr in changes, "whole": _unit(p) == "st"}
 
     materials = {}
@@ -100,9 +93,6 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
     for k in bundle["krav"]:
         if k["status"] == "ej":
             continue
-        if k["status"] == "fraga" or (k["cat"] in ("arbete", "material") and
-                                     not any(posts[n]["h"] > 0 for n in k["posts"])):
-            blocked.append(f"{k['id']} saknar en prissatt post.")
         if k["cat"] == "material":
             materials[k["id"]] = set(k["posts"])
             supplies[k["id"]] = _sources(k["refs"])
@@ -121,7 +111,6 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
         return post["lvl"] == "B" and all(shared) and not labor.difference(*shared)
 
     products = []
-    covered = set()
     overlaps = _overlaps(bundle["products"], materials)
     for item in bundle["products"]:
         linked = [posts[n] for n in item["posts"] if posts[n]["included"]]
@@ -132,26 +121,12 @@ def calculate(bundle: dict, changes: dict, *, filled: frozenset[str] = frozenset
         supported = (ids and all(materials.get(k, set()).intersection(item["posts"]) for k in ids)
                      and linked and len(linked) == len(item["posts"]) and item["refs"]
                      and item["lvl"] in ("B", "R") and item["id"].strip() and _complete(item, q))
-        if item["id"] in overlaps:
-            blocked.append(f"{item['id']} kan vara ett dubbelt inköp.")
+        if item["id"] in overlaps or not supported:
             q = None
-        elif not supported:
-            blocked.append(f"{item['id']} saknar bekräftat inköp.")
-            q = None
-        else:
-            covered.update(ids)
         if q and any(p["q"] != p["original"] and p["corrected"] for p in linked):
-            if len(linked) == 1 and follows(item, linked[0]):
-                q = linked[0]["q"]
-            else:
-                q = None
-                blocked.append(f"{item['id']} måste räknas om efter mängdändringen.")
+            q = linked[0]["q"] if len(linked) == 1 and follows(item, linked[0]) else None
         products.append({**item, "q": q})
-    if materials.keys() - covered:
-        blocked.append("Materialkrav saknar inköp.")
     hours = sum(p["h"] for p in posts.values())
-    if not hours or not math.isfinite(hours):
-        blocked.append("Kalkylen saknar timmar.")
     return {"posts": list(posts.values()), "hours": hours, "products": products, "blocked": blocked}
 
 
@@ -159,16 +134,16 @@ def current(db: Connection, slug: str, run: str) -> dict:
     # A reconnect after a lost reply must wait for an in-flight correction to commit or roll back.
     db.execute("""SELECT pg_advisory_xact_lock_shared(hashtextextended(id::text, 2)) FROM jobs
                   WHERE tender = %s AND id::text = %s""", (slug, run))
-    return _review(db, slug, run)
+    return _review(db, slug, run)[0]
 
 
-def _review(db: Connection, slug: str, run: str) -> dict:
+def _review(db: Connection, slug: str, run: str) -> tuple[dict, dict]:
     row = db.execute("""
-        SELECT a.role, t.name, r.attempt::text, r.bundle, r.sources, j.files, r.fingerprint,
+        SELECT a.role, t.name, r.attempt::text, r.bundle, r.sources, r.fingerprint,
             r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files) AND NOT EXISTS (
                 SELECT FROM jsonb_each_text(r.sources->'pages') s
                 LEFT JOIN reading_pages p ON (p.firm,p.job,p.attempt,p.path) = (r.firm,r.job,r.attempt,s.key)
-                WHERE encode(p.digest,'hex') IS DISTINCT FROM s.value)
+                WHERE encode(p.digest,'hex') IS DISTINCT FROM s.value), j.preview->'docs'
         FROM jobs j JOIN assignments a USING (firm, tender)
         JOIN tenders t ON (t.firm, t.id) = (j.firm, j.tender)
         JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
@@ -176,13 +151,16 @@ def _review(db: Connection, slug: str, run: str) -> dict:
     """, (slug, run)).fetchone()
     if not row:
         raise Refused(404, "no completed estimate")
-    role, name, attempt, bundle, sources, files, fingerprint, intact = row
+    role, name, attempt, bundle, sources, fingerprint, intact, docs = row
     if not intact:
         raise Refused(409, "source changed")
     found = ((bundle.get("meta") or {}).get("name") or "").strip() or name
+    # The document codes the tender's page text prints as words, as the reading's checkpoint found them
+    # (pipeline/preview.py, _sources). The app names a document in prose only where none could be the tender's own.
+    printed = [d["id"] for d in docs if d["printed"]] if docs else None
     # The revision keeps the name the tender was opened under, so an approval given before stays valid.
-    return {"role": role, **replay(run, name, attempt, bundle, sources, files, fingerprint, events(db, run)),
-            "name": found}
+    return {"role": role, **replay(run, name, attempt, bundle, sources, fingerprint, events(db, run)),
+            "name": found, "printed": printed}, bundle
 
 
 def events(db: Connection, run: str) -> list:
@@ -193,14 +171,61 @@ def events(db: Connection, run: str) -> list:
     """, (run,))]
 
 
-def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, files, fingerprint: bytes,
+A4 = 2 ** 0.5  # height over width of a page no citation gives the shape of
+
+
+def delivered(db: Connection, slug: str) -> tuple[str, dict, dict, list | None]:
+    """A private tender's finished reading while it is as published: its job, bundle, final sources and file check.
+    The bundle is the project's, so it carries the tender's id."""
+    row = db.execute("""
+        SELECT j.id::text, r.bundle, r.sources, j.files FROM jobs j
+        JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
+        WHERE j.tender = %s AND r.bundle ? 'qualityReview'
+        AND r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files)
+    """, (slug,)).fetchone()
+    if not row:
+        raise Refused(404, "no completed estimate")
+    run, bundle, sources, files = row
+    return run, {**bundle, "meta": {**bundle["meta"], "id": slug}}, sources, files
+
+
+def manifest(slug: str, bundle: dict, sources: dict) -> dict:
+    """Every page of each document, with the shape and machine reading of each page a final citation names. No other
+    page has an image: a private reading keeps only the cited pages."""
+    cited = {(r["d"], r["p"]): r for r in sources["refs"]}
+    docs = {}
+    for doc in bundle["docs"]:
+        pages = [cited.get((doc["id"], n)) for n in range(1, len(doc["pages"]) + 1)]
+        docs[doc["id"]] = {"pages": len(pages), "ar": [r["ar"] if r else A4 for r in pages], "lines": False,
+                           "ocr": [n for n, r in enumerate(pages, 1) if r and r["ocr"]]}
+    return {"id": slug, "docs": docs}
+
+
+def cited(db: Connection, slug: str, name: str) -> bytes:
+    """The image of a page a final citation of the finished reading names, while reading and page are as published."""
+    stem, _, kind = name.rpartition(".")
+    doc, _, number = stem.rpartition("-")
+    if kind != "webp" or not doc.isalnum() or not number.isdecimal():
+        raise Refused(404, "no such file")
+    row = db.execute("""
+        SELECT p.image FROM jobs j JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
+        JOIN reading_pages p ON (p.firm, p.job, p.attempt, p.path) = (r.firm, r.job, r.attempt, %s)
+        WHERE j.tender = %s AND r.bundle ? 'qualityReview' AND r.sources->'pages'->>p.path = encode(p.digest, 'hex')
+        AND r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files)
+    """, (name, slug)).fetchone()
+    if not row:
+        raise Refused(404, "no such file")
+    return row[0]
+
+
+def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, fingerprint: bytes,
            history: list) -> dict:
-    edits = []
-    for event in history:
-        if event["nr"] is not None:
-            edits.append(event)
-        event["number"] = len(edits) + 1
-    changes = {e["nr"]: e["quantity"] for e in edits}
+    edits = [event for event in history if event["nr"] is not None]
+    # A quantity set back to the reading's is no correction; an assumed one confirmed as it stands is (confirms).
+    read = {p["nr"]: p["q"] for p in bundle["posts"]}
+    last = {e["nr"]: e for e in edits}
+    changes = {nr: e["quantity"] for nr, e in last.items()
+               if e["quantity"] != read.get(nr) or e.get("before") == e["quantity"]}
     gaps = sources.get("quantityGaps", {})
     missing = set(gaps.get("posts", []))
     filled = frozenset(p["nr"] for p in bundle["posts"] if p["nr"] in missing and p["nr"] in changes
@@ -210,23 +235,32 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, files
         restored = {key for key, rows in gaps["checklist"].items() if rows and filled.issuperset(rows)}
         checklist = [c | {"state": "med"} if c["id"] in restored else c for c in bundle["checklist"]]
         bundle = bundle | {"checklist": checklist}
-    calc = calculate(bundle, changes, filled=filled)
-    complete = sources["complete"] or (bool(filled) and filled == missing)
-    if (not complete or not files or any(f["kind"] == "unread" for f in files)
-            or bundle.get("kravNotRead") or bundle.get("unrendered")
-            or any(p["status"] == "none" for d in bundle["docs"] for p in d["pages"])):
-        calc["blocked"].append("Läsningen har luckor i underlaget eller i kontrollen.")
+    calc = calculate(bundle, changes)
     content = json.dumps([run, attempt, name, edits, calc], sort_keys=True).encode()
     revision = hashlib.sha256(fingerprint + content).hexdigest()
     approved = bool(history and history[-1]["nr"] is None and history[-1]["revision"] == revision)
-    return {**calc, "attempt": attempt, "revision": revision, "number": len(edits) + 1,
-            "approved": approved, "history": history, "sources": sources["refs"],
-            "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
+    return {**calc, "attempt": attempt, "revision": revision, "approved": approved, "history": history,
+            "sources": sources["refs"], "name": name, "krav": bundle["krav"], "flags": bundle["flags"],
             "checklist": bundle["checklist"]}
 
 
+def confirms(p: dict) -> bool:
+    """An assumed quantity nobody has changed, which the person may take as theirs as it stands (reference design §19,
+    Bekräfta): the one correction that keeps the figure."""
+    return p["lvl"] == "A" and not p["corrected"] and p["q"] is not None
+
+
+def takes(p: dict, q) -> bool:
+    """Whether a post of the result takes q as a correction (app/src/project/review.ts, takes): a counted post, a
+    number above zero, whole on a whole unit, and another figure than the post has unless it confirms an assumed one."""
+    return bool(p["included"] and p["unit"] != "%" and type(q) in (int, float) and 0 < q <= 1_000_000_000
+                and (q != p["q"] or confirms(p)) and not (p["whole"] and q % 1))
+
+
 def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> dict | bytes:
-    if action not in ("approve", "correct", "export"):
+    """The owner's Excel download approves the revision on screen, and the owner's purchase list approves nothing.
+    Anyone else downloads either file only of an approved revision."""
+    if action not in ("correct", "export", "purchases"):
         raise Refused(404, "unknown action")
     fields = {"revision", "nr", "quantity"} if action == "correct" else {"revision"}
     if not isinstance(body, dict) or set(body) != fields:
@@ -234,46 +268,71 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
     # Serialize writers and downloads across instances. Read a fresh snapshot after obtaining the lock.
     db.execute("""SELECT pg_advisory_xact_lock(hashtextextended(id::text, 2)) FROM jobs
                   WHERE tender = %s AND id::text = %s""", (slug, run))
-    result = _review(db, slug, run)
-    if result["role"] == "viewer" or (action == "approve" and result["role"] != "owner"):
+    result, bundle = _review(db, slug, run)
+    if result["role"] == "viewer":
         raise NoAccess
     if result["revision"] != body["revision"]:
         raise Refused(409, "stale revision")
-    before = None
-    if action == "correct":
-        p = next((p for p in result["posts"] if p["nr"] == body["nr"]), None)
-        q = body["quantity"]
-        if (not p or not p["included"] or p["unit"] == "%" or type(q) not in (int, float)
-                or not 0 < q <= 1_000_000_000 or q == p["q"] or (p["whole"] and q % 1)):
-            raise Refused(400, "invalid correction")
-        before = p["q"]
-    elif result["blocked"]:
-        raise Refused(409, "incomplete estimate")
-    elif action == "export":
+    if action != "correct":
         if not result["approved"]:
-            raise Refused(409, "approval required")
-        return excel(result)
-    elif result["approved"]:
-        return result
+            if result["role"] != "owner":
+                raise Refused(409, "approval required")
+            if result["blocked"]:
+                raise Refused(409, "incomplete estimate")
+            if action == "export":
+                _record(db, slug, run, result, who, None, None, None)
+        return excel(result, bundle["docs"], who) if action == "export" else purchases(result)
+    p = next((p for p in result["posts"] if p["nr"] == body["nr"]), None)
+    q = body["quantity"]
+    if not p or not takes(p, q):
+        raise Refused(400, "invalid correction")
+    _record(db, slug, run, result, who, body["nr"], p["q"], q)
+    return _review(db, slug, run)[0]
+
+
+def _record(db: Connection, slug: str, run: str, result: dict, who: str, nr, before, quantity) -> None:
     db.execute("""
         INSERT INTO review_events (firm, job, seq, author, who, revision, nr, before, quantity)
         SELECT firm, id, %s, actor(), %s, %s, %s, %s, %s FROM jobs WHERE tender = %s AND id::text = %s
-    """, (len(result["history"]) + 1, who, result["revision"], body.get("nr"), before, body.get("quantity"), slug, run))
-    return _review(db, slug, run)
+    """, (len(result["history"]) + 1, who, result["revision"], nr, before, quantity, slug, run))
 
 
-def excel(result: dict) -> bytes:
-    """Numeric values from the same calculation as the approved screen. Treat all tender text as literal."""
+# Where a quantity comes from, in the words of the screen (app/src/ui/level.ts, LV). Every level of a post the
+# calculation includes has its word; a saved quantity is the downloader's own or a colleague's, as truth.ts origin says.
+LEVELS = {"B": "Står i underlaget", "R": "Räknat ur ritning", "A": "Inte i underlaget", "SM": "Saknar mängd",
+          "SP": "Förslag"}
+
+
+def purchases(result: dict) -> bytes:
+    """The purchase list for Symbrio: the rows and the first four columns of Inköp in the Excel file. Swedish
+    separators, so a spreadsheet in Sweden opens it in columns, and a byte order mark, so it reads the letters.
+    A spreadsheet runs a cell that starts as a formula does, so such tender text starts with an apostrophe."""
+    def text(s: str) -> str:
+        return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+    out = io.StringIO()
+    rows = csv.writer(out, delimiter=";", lineterminator="\r\n")
+    rows.writerow(["Artikel", "Mängd", "Enhet", "E-nummer"])
+    for p in result["products"]:
+        q = "" if p["q"] is None else format(p["q"], "f").rstrip("0").rstrip(".").replace(".", ",")
+        rows.writerow([text(p["name"]), q, text(p["unit"]), text(p.get("enr") or "")])
+    return ("\ufeff" + out.getvalue()).encode()
+
+
+def excel(result: dict, docs: list, who: str | None = None) -> bytes:
+    """Numeric values from the same calculation as the approved screen. Treat all tender text as literal. Name
+    each source and level as the screen does for the person who downloads, with no page for a document of one page."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
+    names = {d["id"]: (d["short"], len(d["pages"])) for d in docs}
     book = Workbook()
     book.remove(book.worksheets[0])
 
-    def sheet(name, headers, widths, rows):
+    def sheet(name, freeze, headers, widths, rows):
         ws = book.create_sheet(name)
-        ws.freeze_panes = "C2"
+        ws.freeze_panes = freeze
         ws.append(headers)
         for i, width in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = width
@@ -284,26 +343,30 @@ def excel(result: dict) -> bytes:
             cell.font = Font(bold=True, color="FFFFFF")
         return ws
 
-    def sources(row):
-        return ", ".join(dict.fromkeys(f"{r['d']} s. {r['p']}" for r in row.get("qtyRefs", []) + row["refs"]))
+    last = {e["nr"]: e.get("who") for e in result["history"] if e["nr"] is not None}
 
-    estimate = sheet("Kalkyl", ["Nr", "Post", "Mängd", "Enhet", "Tid/enhet", "Timmar", "Källa", "Underlag"],
-                     [12, 45, 15, 11, 14, 15, 32, 19], (
+    def level(post):
+        if not post["corrected"]:
+            return LEVELS[post["lvl"]]
+        return "Satt av en kollega" if who and last.get(post["nr"]) not in (None, who) else "Satt av dig"
+
+    def sources(row):
+        def label(ref):
+            short, pages = names.get(ref["d"], (ref["d"], 0))
+            return short if pages == 1 else f"{short} s. {ref['p']}"
+        return ", ".join(dict.fromkeys(label(r) for r in row.get("qtyRefs", []) + row["refs"]))
+
+    estimate = sheet("Kalkyl", "C2", ["Nr", "Post", "Mängd", "Enhet", "Tid/enhet", "Timmar", "Källa", "Säkerhet"],
+                     [12, 45, 15, 11, 14, 15, 32, 22], (
                          [p["nr"], p["name"], p["q"], p["unit"], p["t"], p["h"], sources(p),
-                          "Ändrad" if p["corrected"] else p["lvl"]] for p in result["posts"] if p["included"]))
-    estimate.append(["Totalt", result["name"], None, None, None, result["hours"], f"Version {result['number']}"])
+                          level(p)] for p in result["posts"] if p["included"]))
+    estimate.append(["Totalt", result["name"], None, None, None, result["hours"]])
     for cell in estimate[estimate.max_row]:
         cell.font = Font(bold=True)
-    sheet("Inköp", ["Rad", "Artikel", "Mängd", "Enhet", "E-nummer", "Poster", "Källa"],
-          [12, 45, 15, 11, 15, 24, 32], (
-              [p["id"], p["name"], p["q"], p["unit"], p.get("enr"), ", ".join(p["posts"]), sources(p)]
+    sheet("Inköp", "B2", ["Artikel", "Mängd", "Enhet", "E-nummer", "Poster", "Källa"],
+          [45, 15, 11, 15, 24, 32], (
+              [p["name"], p["q"], p["unit"], p.get("enr"), ", ".join(p["posts"]), sources(p)]
               for p in result["products"]))
-    sheet("Källor", ["Id", "Fil", "Sida", "Citat"], [12, 40, 10, 85],
-          ([r["d"], r["name"], r["p"], r["q"]] for r in result["sources"]))
-    sheet("Historik", ["Tid", "Av", "Beslut", "Post", "Från", "Till", "Version", "Granskat underlag"],
-          [36, 34, 20, 12, 12, 12, 12, 72], (
-              [e["at"], e["who"], "Mängdändring" if e["nr"] else "Godkänd", e["nr"],
-               e["before"], e["quantity"], e["number"], e["revision"]] for e in result["history"]))
     # Apply to every sheet after all rows, including the project title in the total.
     for ws in book:
         for line in ws:

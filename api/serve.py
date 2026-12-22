@@ -50,6 +50,9 @@ from api.store import Invalid, Stale, Store, authors, fold, label_index  # noqa:
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
+# The files a private reading's review downloads, by action (api/review.py, decide): their type and name.
+FILES = {"export": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Kalkyl.xlsx"),
+         "purchases": ("text/csv; charset=utf-8", "Inkop.csv")}
 COOKIE = "estim_session"
 # behind the proxy (--public) the browser keeps this cookie only from https, for this host alone and every path, so no
 # other host of the site can set it; and it is told to reach the app by https only for a year
@@ -194,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise reading.Refused(413, "invalid part length")
             self._chunk = self.rfile.read(n)
         if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal,
-                      Handler.decision):
+                      Handler.decision, Handler.bid):
             self._body = self.body()
         assert token is not None
         if handle == Handler.seal:
@@ -215,7 +218,8 @@ class Handler(BaseHTTPRequestHandler):
             if slug := params.get("slug"):
                 self.submission = self.store.require(slug, self.command)
                 if self.submission and not tab and handle in (
-                        Handler.status, Handler.preview_page, Handler.review, Handler.source):
+                        Handler.status, Handler.preview_page, Handler.review, Handler.source, Handler.bundle,
+                        Handler.asset):
                     raise NoAccess
             handle(self, **params)
             # Do not publish a result if access ended during a file read, or before a write commits.
@@ -397,6 +401,9 @@ class Handler(BaseHTTPRequestHandler):
         self.store.assign(slug, self.server.sessions.google.project, uid, role)
         self.send(204, b"")
 
+    def bid(self, slug: str):
+        self.reply(200, self.private().set_bid(slug, self.body()))
+
     def projects(self):
         store = self.store
         if isinstance(store, Tenders):
@@ -411,6 +418,9 @@ class Handler(BaseHTTPRequestHandler):
                   "application/x-ndjson; charset=utf-8")
 
     def bundle(self, slug: str):
+        if isinstance(self.store, Tenders) and self.submission:
+            run, bundle, _, _ = review.delivered(self.store.db, slug)
+            return self.send(200, json.dumps(bundle, ensure_ascii=False).encode(), headers=[("X-Run-Id", run)])
         if run := self.pinned(slug):
             if isinstance(self.store, Tenders) and self.store.imported:
                 bundle = self.store.asset(slug, run, "bundle.json")
@@ -494,8 +504,8 @@ class Handler(BaseHTTPRequestHandler):
     def decision(self, slug: str, run_id: str, action: str):
         result = review.decide(self.private().db, slug, run_id, action, self.body(), self.who["email"])
         if isinstance(result, bytes):
-            return self.send(200, result, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers=[("Content-Disposition", 'attachment; filename="Kalkyl.xlsx"')])
+            kind, name = FILES[action]
+            return self.send(200, result, kind, headers=[("Content-Disposition", f'attachment; filename="{name}"')])
         self.reply(200, result)
 
     def cancel(self, slug: str, run_id: str):
@@ -560,6 +570,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, b"")
 
     def asset(self, slug: str, path: list[str]):
+        if isinstance(self.store, Tenders) and self.submission:
+            return self.delivered(slug, path)
         if run := self.pinned(slug):
             if isinstance(self.store, Tenders) and self.store.imported:
                 if any(p in ("", ".", "..") or "/" in p or "\\" in p or "\x00" in p for p in path):
@@ -567,6 +579,16 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.store.asset(slug, run, "b/" + "/".join(path))
                 return self.send(200, data, mimetypes.guess_type(path[-1])[0] or "application/octet-stream")
             self.file((self.store.runs / slug / run / "b").resolve(), path, None, kept=False)
+
+    def delivered(self, slug: str, path: list[str]):
+        """A finished private reading's manifest, file check and cited pages, at the paths of a finished run's."""
+        db = self.private().db
+        if path == ["manifest.json"] or path == ["files.json"]:
+            _, bundle, sources, files = review.delivered(db, slug)
+            return self.reply(200, review.manifest(slug, bundle, sources) if path[0] == "manifest.json" else files)
+        if len(path) == 2 and path[0] == "pages":
+            return self.send(200, review.cited(db, slug, path[1]), "image/webp")
+        raise reading.Refused(404, "no such file")
 
     def app(self, path: list[str]):
         """A file of the built app, or its index.html for any other path, which the app's router reads."""
@@ -622,6 +644,7 @@ ROUTES = [
     ("POST", "/api/projects/<slug>/runs/<run_id>/review/<action>", Handler.decision),
     ("POST", "/api/projects/<slug>/runs/<run_id>/cancel", Handler.cancel),
     ("POST", "/api/projects/<slug>/runs/<run_id>/retry", Handler.retry),
+    ("POST", "/api/projects/<slug>/status", Handler.bid),
     ("POST", "/api/projects/<slug>/members", Handler.assignment),
     ("DELETE", "/api/projects/<slug>/members", Handler.assignment),
     ("GET", "/api/projects/<slug>/labels", Handler.labels),

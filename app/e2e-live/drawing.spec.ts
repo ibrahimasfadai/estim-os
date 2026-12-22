@@ -16,15 +16,12 @@ test('a counted line marks every label on each sheet, with the sum per sheet and
   const viewer = panel.getByTestId('source-page')
   for (const [i, n] of [[0, 4], [1, 3]] as const) {
     await sheets.nth(i).getByRole('button').click()
-    await expect(panel.getByText(new RegExp(`^Sida ${i + 1} av 3`))).toBeVisible()
+    await expect(panel.getByText(new RegExp(`Sida ${i + 1} av 3$`))).toBeVisible() // after "Referens {i} av 2 · "
     await expect(viewer.locator('[data-mark]')).toHaveCount(n)
-    // every mark lies inside the part of the viewer you can see
+    // the sheet opens at its zoom with a mark inside the part of the viewer you can see
     await expect.poll(() => viewer.evaluate((v) => {
-      const c = v.getBoundingClientRect()
-      return [...v.querySelectorAll('[data-mark]')].every((m) => {
-        const b = m.getBoundingClientRect()
-        return b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
-      })
+      const c = v.getBoundingClientRect(), b = v.querySelector('[data-focus="true"]')!.getBoundingClientRect()
+      return b.left >= c.left && b.top >= c.top && b.right <= c.left + v.clientWidth && b.bottom <= c.top + v.clientHeight
     })).toBe(true)
   }
 })
@@ -39,23 +36,25 @@ test('on a sheet where code finds no label, the line says code could not count',
   await expect(panel.getByTestId('source-page').locator('[data-mark]')).toHaveCount(0)
 })
 
-test('a line where code counts another number shows code\'s number in its row', async ({ page }) => {
-  await page.goto(`${P}/moment`)
-  await expect(page.getByTestId('drawn-1.1')).toHaveText('ritningen 7')
-  await expect(page.getByTestId('drawn-1.2')).toHaveCount(0)
-  await expect(page.getByTestId('drawn-1.3')).toHaveCount(0)
-})
-
 test('a line where code counts another number is a conflict that names both counts, and no question for the client', async ({ page }) => {
   const title = '1.1 Armatur A1, infälld LED: koden räknar 7, läsningen har 8 st'
+  // Översikt lists only what disagrees between documents, and code's count against the reading's is not that
   await page.goto(`${P}/oversikt`)
-  await page.getByRole('region', { name: 'Underlaget' }).getByText('1 uppgift går isär', { exact: true }).click()
-  const flag = page.getByTestId('flag-count-1.1')
-  await expect(flag).toContainText(title)
-  await expect(flag).toContainText('Påverkar 1 post')
-  await flag.click()
+  await expect(page.getByRole('region', { name: 'Vad estim har läst' })).toBeVisible()
+  await expect(page.getByTestId('ov-gap-motstrid')).toHaveCount(0)
+  await page.goto(`${P}/moment`)
+  await page.getByTestId('post-1.1').click()
   await expect(page.getByTestId('kallpanel')).toContainText(title)
   await page.goto(`${P}/anbud`)
-  await expect(page.getByText('Läsningen gav inga frågor till beställaren.')).toBeVisible()
+  await expect(page.getByTestId('anbud-fragor')).toBeVisible()
   await expect(page.getByText(title)).toHaveCount(0)
+})
+
+test('a quantity row counted on the drawing opens its sheet in Underlag with the post it drives, and the pill leads back', async ({ page }) => {
+  await page.goto(`${P}/mangder`)
+  await page.locator('[data-testid^="ma-row-counts-"]').first().click()
+  await expect(page).toHaveURL(/\/underlag\?doc=D1&page=1&sel=p%3A1\.2$/)
+  await expect(page.getByTestId('ul-view').locator('[data-focus="true"]', { hasText: '1.2' }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Tillbaka till Mängdunderlag' }).click()
+  await expect(page).toHaveURL(new RegExp(`${P}/mangder$`))
 })

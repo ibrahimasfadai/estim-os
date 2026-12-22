@@ -4,9 +4,11 @@ import { useLocation, useNavigate } from 'react-router'
 import { Building2, FilePlus, FileText, LogOut, PanelLeft } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useReadings } from './readings'
+import { doneRun, opened, useReadings } from './readings'
 import { useNarrow } from './ui'
 import { PHASE, phaseOf, uploadPhase } from './reading'
+import { bidStatus, live, readingStep, type Step } from './bid'
+import { privateSession } from '../projects'
 import { useBundles } from './data'
 import { projectPath, projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
@@ -30,6 +32,7 @@ export default function Sidebar() {
   const loaded = useReadings((s) => s.loaded)
   const sending = useReadings((s) => s.sending)
   const unsent = useReadings((s) => s.unsent)
+  const bids = useReadings((s) => s.bids)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const bundles = useBundles(added)
@@ -45,9 +48,16 @@ export default function Sidebar() {
   const row: CSSProperties = { display: 'flex', alignItems: 'center', width: '100%', minHeight: 40, padding: '0 10px', borderRadius: 999, color: 'var(--ink)', flex: 'none' }
   const newProject = () => nav('/nytt')
   const onNew = w.kind === 'upload'
-  const waiting = [...unsent.map((u) => ({ id: u.id, name: u.name, short: 'Ny', upload: u.upload })),
-    ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short })),
-    ...readings.filter((r) => !sending[r.id]).map((r) => ({ id: r.id, name: r.name, short: PHASE[phaseOf(r.reading)].short }))]
+  const priv = privateSession()
+  // In private mode a reading's grey line is D18's words for it, and the count is of the tenders still Ny or Räknas.
+  type Waiting = { id: string; name: string; short?: string; step?: Step | null; upload?: 'open'; live: boolean }
+  const waiting: Waiting[] = [...unsent.map((u) => ({ id: u.id, name: u.name, short: 'Ny', upload: u.upload, live: true })),
+    ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short, live: true })),
+    ...readings.filter((r) => !sending[r.id]).map((r) => {
+      const phase = phaseOf(r.reading)
+      return { id: r.id, name: r.name, ...(priv ? { step: readingStep(phase, r.id === openId || opened(r.id, r.run_id)) } : { short: PHASE[phase].short }), live: live(bidStatus(bids[r.id], phase === 'done')) }
+    })]
+  const count = priv ? waiting.filter((q) => q.live).length + added.filter((id) => live(bidStatus(bids[id], true))).length : added.length + waiting.length
 
   return (
     <nav aria-label="Huvudmeny" className="tabs" style={{
@@ -77,7 +87,7 @@ export default function Sidebar() {
       )}
       <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Förfrågningar" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Förfrågningar'}>
         <FileText size={17} strokeWidth={SW} />
-        {full && <><span style={{ flex: 1 }}>Förfrågningar</span>{loaded && <span className="num" style={{ fontSize: 12, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{added.length + waiting.length}</span>}</>}
+        {full && <><span style={{ flex: 1 }}>Förfrågningar</span>{loaded && <span className="num" style={{ fontSize: 12, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{count}</span>}</>}
       </button>
       {canUpload && (
         <button className="b" data-testid="nav-new" onClick={newProject} aria-label="Nytt projekt" aria-current={onNew ? 'page' : undefined} style={item(onNew)} title={full ? undefined : 'Nytt projekt'}>
@@ -95,7 +105,10 @@ export default function Sidebar() {
               <button key={q.id} className={open ? 'b' : 'b hov'} data-testid={`nav-project-${q.id}`} onClick={() => nav(projectPath(q))} aria-current={open ? 'true' : undefined} style={row}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span className="ell" style={{ display: 'block', fontSize: 13.5, fontWeight: open ? 500 : 400 }}>{q.name}</span>
-                  <span className="ell" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-2)' }}><StatusGlyph kind="ring" size={9} />{[q.short, bolag[q.id]].filter(Boolean).join(' · ')}</span>
+                  <span className="ell" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-2)' }}>
+                    {q.step ? <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: q.step.color }} /> : q.short && <StatusGlyph kind="ring" size={9} />}
+                    {[q.step?.text ?? q.short, bolag[q.id]].filter(Boolean).join(' · ')}
+                  </span>
                 </span>
               </button>
             )
@@ -149,8 +162,8 @@ function ProjectNav({ id }: { id: ProjectId }) {
   const nav = useNavigate()
   const loc = useLocation()
   const w = where(loc.pathname)
-  const bundles = useBundles([id])
-  const tabs = projectTabs(bundles[id] ?? null)
+  const delivered = useReadings((s) => !!doneRun(s, id))
+  const tabs = projectTabs(delivered)
   const cur = w.kind === 'project' ? w.tab : ''
   return (
     <div role="navigation" aria-label="Projektets delar" style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: '4px 0 10px' }}>

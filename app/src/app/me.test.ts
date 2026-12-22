@@ -1,7 +1,7 @@
 // bun test src/app/me.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { backTo, unsaved, useMe } from './me'
+import { backTo, unsaved } from './me'
 import { bindSession } from '../projects'
 import { useSync } from '../state/sync'
 
@@ -22,11 +22,10 @@ test('a link to log in never sends the person to another site', () => {
   for (const to of away) expect(backTo(`?till=${encodeURIComponent(to)}`, SITE), JSON.stringify(to)).toBe('/')
 })
 
-test('log-out counts the changes a private session would lose, a quantity being typed included', async () => {
+test('log-out counts the changes a private session would lose', async () => {
   expect(await unsaved()).toBe(0)
   bindSession('s1', () => {})
   expect(await unsaved()).toBe(0)
   useSync.setState({ outbox: [{ slug: 'brf-lonnen', by: 'someone-else', change: { id: 'c1' } }] as never })
-  useMe.setState({ draft: { slug: 'brf-lonnen', run: 'r1', nr: '1.1', value: '12', revision: 'v1' } })
-  expect(await unsaved()).toBe(2)
+  expect(await unsaved()).toBe(1)
 })

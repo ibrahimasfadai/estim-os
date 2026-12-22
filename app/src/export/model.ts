@@ -117,7 +117,7 @@ export function normText(p: ProjectBundle['posts'][number]): string {
 }
 
 /** Strip characters that would make file names awkward. */
-const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()
+export const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, now = new Date()): AnbudDocModel {
   const a = b.anbud
@@ -180,7 +180,7 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     calcRows, moments,
     files: {
       xlsxForm: `Anbudsformulär – ${base}.xlsx`,
-      xlsxCalc: `Kalkyl – ${base}.xlsx`,
+      xlsxCalc: `${base}.xlsx`,
     },
   }
 }

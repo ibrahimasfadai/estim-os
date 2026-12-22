@@ -1,13 +1,21 @@
 // Owner: U1. Project tab navigation (sidebar sub-menu and the collapsed-sidebar tab bar).
 import { Calculator, ShoppingCart, FilePenLine, LayoutGrid, Ruler, ScanLine, Settings, Upload, type LucideIcon } from 'lucide-react'
 import { matchPath } from 'react-router'
-import type { ProjectBundle } from '../types/bundle'
 import type { TabKey } from '../project/ProjectShell'
 import { tabShown } from '../lib/truth'
 
 export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
-export function projectTabs(b: ProjectBundle | null): TabDef[] {
+/** The tabs a private reading that is done opens. Frågor och risker and Komplettera are their own, and in no
+ * navigation, as in the reference design (map §16, §17): links lead there. A run this browser keeps lists its questions
+ * on Anbud. */
+export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud', 'fragor', 'installningar', 'komplettera']
+/** Whether a project opens a tab: a private reading that is done, or a run this browser keeps. */
+export const tabOpen = (key: TabKey, delivered: boolean) => (delivered ? DELIVERED_TABS.includes(key) : key !== 'fragor' && tabShown(key))
+/** The tabs that offer the Källpanel from the header. */
+export const PANEL_TABS: readonly string[] = ['moment', 'mangder', 'fragor']
+
+export function projectTabs(delivered = false): TabDef[] {
   const all: TabDef[] = [
     { key: 'oversikt', label: 'Översikt', Icon: LayoutGrid },
     { key: 'underlag', label: 'Underlag', Icon: Upload },
@@ -15,10 +23,10 @@ export function projectTabs(b: ProjectBundle | null): TabDef[] {
     { key: 'moment', label: 'Moment', Icon: Calculator },
     { key: 'inkop', label: 'Inköpslista', Icon: ShoppingCart },
     { key: 'mangder', label: 'Mängdunderlag', Icon: Ruler },
-    { key: 'anbud', label: b?.anbud.title || 'Anbud', Icon: FilePenLine },
+    { key: 'anbud', label: 'Anbud', Icon: FilePenLine },
     { key: 'installningar', label: 'Inställningar', Icon: Settings },
   ]
-  return all.filter((t) => tabShown(t.key))
+  return all.filter((t) => tabOpen(t.key, delivered))
 }
 
 /** A project of the list, the sidebar or Start's continue link; `upload` marks one whose files are not all sent. */

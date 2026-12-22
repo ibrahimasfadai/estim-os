@@ -4,15 +4,11 @@ import { useLocation, useNavigate } from 'react-router'
 import { useProject } from '../../context'
 import type { Seg } from '../../../types/calc'
 import { fmtNum } from '../../../lib/format'
-import { weeksFor } from '../../../lib/calc'
-import type { CalcResult } from '../../../types/calc'
-import { segOrigin } from '../../../lib/truth'
 import { showPanel } from '../../../state/store'
 
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
  * assumedPosts). */
 export const ONLY_ASSUMED = ['mangd', 'antagen'] as const
-export const ONLY_REVIEW = ['granska', '1'] as const
 
 /** Navigate to another project tab, optionally with a selection, and to Moment with only the assumed posts. Keeps the
  * other query params. */
@@ -20,11 +16,11 @@ export function useGoTab() {
   const { id } = useProject()
   const nav = useNavigate()
   const loc = useLocation()
-  return (tab: string, sel?: string | null, filter?: typeof ONLY_ASSUMED | typeof ONLY_REVIEW) => {
+  return (tab: string, sel?: string | null, filter?: typeof ONLY_ASSUMED) => {
     const p = new URLSearchParams(loc.search)
     if (sel !== undefined) { if (sel) p.set('sel', sel); else p.delete('sel') }
     if (sel) showPanel()
-    p.delete('doc'); p.delete('p'); p.delete(ONLY_ASSUMED[0]); p.delete(ONLY_REVIEW[0])
+    p.delete('doc'); p.delete('p'); p.delete(ONLY_ASSUMED[0])
     if (filter) p.set(filter[0], filter[1])
     const qs = p.toString()
     nav(`/p/${id}/${tab}${qs ? '?' + qs : ''}`)
@@ -54,15 +50,9 @@ export function parseNum(s: string): number | null {
 
 export const SEG_ORDER: Seg[] = ['B', 'R', 'I', 'A', 'S']
 export const SEG_COLOR: Record<Seg, string> = { B: 'var(--seg-B)', R: 'var(--seg-R)', I: 'var(--seg-I)', A: 'var(--seg-A)', S: 'var(--seg-S)' }
-export const SEG_LABEL: Record<Seg, [string, string]> = {
-  B: ['Står i underlaget', 'Bekräftad'],
-  R: ['Räknat ur ritning', 'Räknad'],
-  I: ['Satt av dig', 'Satt av dig'],
-  A: ['Inte i underlaget', 'Antagen'],
-  S: ['Saknas', 'Mängd saknas'],
-}
-/** Legend label of an hours segment. */
-export const segLabel = (k: Seg) => segOrigin(k)?.label ?? SEG_LABEL[k][0]
+/** Legend label of an hours segment: the five steps of the design's legend (map, Shared vocabulary). */
+const SEG_LABEL: Record<Seg, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning', I: 'Satt av dig', A: 'Inte i underlaget', S: 'Saknas' }
+export const segLabel = (k: Seg) => SEG_LABEL[k]
 
 /** Flex segment bar (hours hero 10px, moment rows 18px). */
 export function SegBar({ seg, height = 10, gap = 4, radius = 6, width }: { seg: Record<Seg, number>; height?: number; gap?: number; radius?: number; width?: string }) {
@@ -90,13 +80,6 @@ export function Big({ n, unit = 'h', size, unitSize, ls = '-0.03em', style }: { 
   )
 }
 
-/** Small grey chip used for refs and post numbers. */
-export function MiniChip({ children, onClick, title, testId, mono }: { children: ReactNode; onClick?: (e: React.MouseEvent) => void; title?: string; testId?: string; mono?: boolean }) {
-  const st: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 9px', borderRadius: mono ? 6 : 999, background: 'var(--chip)', fontSize: 12.5, color: 'var(--ink)', whiteSpace: 'nowrap', boxShadow: mono ? 'inset 0 0 0 1px rgba(0,0,0,.07)' : undefined }
-  if (!onClick) return <span className="num" style={st} title={title} data-testid={testId}>{children}</span>
-  return <button type="button" className="b num hovp" style={st} title={title} data-testid={testId} onClick={(e) => { e.stopPropagation(); onClick(e) }}>{children}</button>
-}
-
 /** "6 dec kl 14.05" */
 export function revWhen(iso: string): string {
   const t = new Date(iso); if (isNaN(+t)) return ''
@@ -110,14 +93,6 @@ export function kpiUnit(label: string): string | null {
   if (/^lägenhet/.test(l) || l === 'lgh') return 'lgh'
   const M: Record<string, string> = { laddpunkter: 'laddpunkt', laddplatser: 'laddplats', laddboxar: 'laddbox', lokaler: 'lokal', bostäder: 'bostad' }
   return M[l] ?? null
-}
-
-/** Crew time for m montörer: short jobs in working days, longer ones in weeks (same rule as calc.weeks). */
-export function crewSpan(calc: CalcResult, m: number): { n: number; unit: string; short: string } {
-  const w = calc.siteHours / (Math.max(1, m) * calc.hoursPerWeek)
-  if (w < 1.5) { const d = Math.max(1, Math.ceil(w * 5)); return { n: d, unit: d === 1 ? 'arbetsdag' : 'arbetsdagar', short: 'd' } }
-  const n = m === calc.mont ? calc.weeks : weeksFor(calc, m)
-  return { n, unit: n === 1 ? 'vecka' : 'veckor', short: 'v' }
 }
 
 /** The series factor: a negative % post over the typrum (Ekorren 2.9). pct is the reduction in %, posts the posts it covers. */

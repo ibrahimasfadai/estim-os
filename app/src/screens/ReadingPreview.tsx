@@ -84,7 +84,7 @@ function PreviewList({ preview, kind }: { preview: Preview; kind: 'tallies' | 'r
   )
 }
 
-export function Citation({ source: r, url, version, open, toggle }: { source: Source; url: string; version: string; open: boolean; toggle: () => void }) {
+function Citation({ source: r, url, version, open, toggle }: { source: Source; url: string; version: string; open: boolean; toggle: () => void }) {
   const [missing, setMissing] = useState(false)
   const [image, setImage] = useState<string>()
   const src = privateSession() ? image : url

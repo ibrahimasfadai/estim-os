@@ -1,81 +1,130 @@
-// Owner: U3. Global search over the open project (reference design 1308–1362, 2788–2812). Works inside or outside
-// the ProjectProvider: it reads the project from the URL and loads the bundle itself.
+// Sök (map §20), from the header on every screen and ⌘K. It searches the open project, or on a screen without one
+// the newest project of the list, and loads what it reads itself: a run this browser keeps gives its lines files, a
+// private reading the quotes of its final citations and the server's figures.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router'
 import { Search as SearchIcon } from 'lucide-react'
-import type { LinesFile, Manifest, ProjectBundle, ProjectId } from '../types/bundle'
-import { isProjectId, loadBundle, loadManifest } from '../projects'
-import { showPanel, useProj } from '../state/store'
-import { computeCalc } from '../lib/calc'
+import type { LinesFile, ProjectBundle, ProjectId } from '../types/bundle'
+import type { Review } from '../types/review'
+import { api, isProjectId, loadBundle, loadManifest, runPath } from '../projects'
+import { showPanel, useProj, useStore } from '../state/store'
+import { useNamedBundle } from '../app/data'
+import { doneRun, useReadingOf, useReadings } from '../app/readings'
+import { useShellUi } from '../app/ui'
+import { where } from '../app/nav'
+import { computeCalc, reviewCalc } from '../lib/calc'
 import { fmtH, fmtNum } from '../lib/format'
-import { cut, search, type Cut, type Results } from '../lib/search'
+import { coverage, cut, linesCorpus, normQ, quotesCorpus, search, type Corpus, type Cut, type Results } from '../lib/search'
 import { loadLines } from '../viewers/data'
 import { LevelChip } from '../ui/LevelChip'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { requestOpen } from './Kallpanel/bus'
+import { underlagLink } from './underlag'
+import { reviewed } from './context'
 
-const pidOf = (path: string): ProjectId | null => { const m = /^\/p\/([^/]+)/.exec(path); return m && isProjectId(m[1]) ? m[1] : null }
-
-export function SearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const loc = useLocation()
-  const pid = pidOf(loc.pathname)
-  if (!open) return null
-  return createPortal(<Dialog key={pid ?? '-'} pid={pid} onClose={onClose} />, document.body)
+/** The project Sök searches: the open one once its result is there, on a screen without one the newest of the list,
+ * else none, and then every word finds nothing (map §1.2: Sök opens on every screen). */
+function useSearchTarget(): ProjectId | null {
+  const w = where(useLocation().pathname)
+  const added = useStore((s) => s.added)
+  const loaded = useReadings((s) => s.loaded)
+  const here = w.kind === 'project' && isProjectId(w.id) ? w.id : undefined
+  const reading = useReadingOf(here)
+  const done = useReadings((s) => (here ? doneRun(s, here) : undefined))
+  if (!loaded) return null
+  if (w.kind !== 'project') return added[0] ?? null
+  return here && (done || !reading) ? here : null
 }
 
-type Row = { key: string; go: () => void }
+export function SearchModal() {
+  const open = useShellUi((s) => s.searchOpen)
+  const pid = useSearchTarget()
+  if (!open) return null
+  return createPortal(<Dialog key={pid ?? '-'} pid={pid} />, document.body)
+}
 
-function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }) {
-  const nav = useNavigate()
-  const loc = useLocation()
-  const [b, setB] = useState<ProjectBundle | null>(null)
-  const [m, setM] = useState<Manifest | null>(null)
-  const [lines, setLines] = useState<Record<string, LinesFile>>({})
-  const [q, setQ] = useState('')
-  const [active, setActive] = useState(0)
-  const input = useRef<HTMLInputElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const st = useProj(pid ?? 'kolven')
+type Searched = { b: ProjectBundle; corpus: Corpus; review: Review | null }
 
-  useEffect(() => { input.current?.focus() }, [])
+/** What the search reads in one project: null while it loads, 'failed' when a part of it could not be fetched. */
+function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed' | null {
+  const run = useReadings((s) => (pid ? doneRun(s, pid) : undefined))
+  const [found, setFound] = useState<Searched | 'failed' | null>(null)
   useEffect(() => {
     if (!pid) return
     let live = true
-    loadBundle(pid).then((x) => live && setB(x))
-    loadManifest(pid).then((x) => live && setM(x)).catch(() => {})
-    return () => { live = false }
-  }, [pid])
-  // fetch the text layer lazily, once per doc
-  useEffect(() => {
-    if (!pid || !m) return
-    let live = true
-    for (const [d, md] of Object.entries(m.docs)) {
-      if (!md.lines) continue
-      loadLines(pid, d).then((lf) => { if (live && lf) setLines((o) => (o[d] ? o : { ...o, [d]: lf })) })
+    setFound(null)
+    const linesOf = async (d: string): Promise<LinesFile> => {
+      const f = await loadLines(pid, d)
+      if (!f) throw new Error(`no lines for ${d}`)
+      return f
     }
+    const text = async (b: ProjectBundle): Promise<Searched> => {
+      if (run) {
+        const r = await api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
+        if (!r.ok) throw new Error(`${r.status}`)
+        const review = (await r.json()) as Review
+        return { b: reviewed(b, review), corpus: quotesCorpus(review.sources), review }
+      }
+      const m = await loadManifest(pid)
+      const files: Record<string, LinesFile> = {}
+      await Promise.all(Object.entries(m.docs).filter(([, d]) => d.lines).map(async ([d]) => { files[d] = await linesOf(d) }))
+      return { b, corpus: linesCorpus(b, files), review: null }
+    }
+    loadBundle(pid).then(text).then((x) => { if (live) setFound(x) }, () => { if (live) setFound('failed') })
     return () => { live = false }
-  }, [pid, m])
+  }, [pid, run, attempt])
+  const b = useNamedBundle(found && found !== 'failed' ? found.b : null)
+  return found === 'failed' ? found : found && b ? { ...found, b } : null
+}
 
-  const calc = useMemo(() => (b ? computeCalc(b, st) : null), [b, st])
-  const res: Results | null = useMemo(() => (b ? search(b, q, lines) : null), [b, q, lines])
-  useEffect(() => setActive(0), [q])
+type Row = { key: string; go: () => void }
+const NONE: Results = { posts: [], lines: [], asks: [], nLines: 0, pages: 0, linked: 0 }
 
-  const close = () => onClose()
+function Dialog({ pid }: { pid: ProjectId | null }) {
+  const nav = useNavigate()
+  const loc = useLocation()
+  const close = () => useShellUi.getState().setSearch(false)
+  const q = useShellUi((s) => s.query)
+  const setQuery = useShellUi((s) => s.setQuery)
+  // the row Enter opens: the one hovered or reached by the arrows, else the first text hit
+  const [picked, setPicked] = useState<number | null>(null)
+  const setQ = (v: string) => { setQuery(v); setPicked(null) }
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const [attempt, setAttempt] = useState(0)
+  const got = useSearched(pid, attempt)
+  const data = got === 'failed' ? null : got
+  const st = useProj(pid ?? '')
+  const b = data?.b ?? null
+
+  useEffect(() => { input.current?.select() }, [])
+  const calc = useMemo(() => (data ? (data.review ? reviewCalc(data.b, data.review) : computeCalc(data.b, st)) : null), [data, st])
+  const tries = b?.search.suggest ?? []
+  const res: Results | null = useMemo(() => (data ? search(data.b, q, data.corpus) : pid ? null : NONE), [data, q, pid])
+
   const go = (tab: string, sel: string) => { close(); showPanel(); nav(`/p/${pid}/${tab}?sel=${encodeURIComponent(sel)}`) }
-
   const rows: Row[] = []
-  if (res && b) {
+  if (res) {
     res.posts.forEach((p) => rows.push({ key: `p:${p.nr}`, go: () => go('moment', `p:${p.nr}`) }))
-    res.lines.forEach((l, i) => rows.push({ key: `l:${i}`, go: () => { close(); const onTab = /^\/p\/[^/]+\/[^/]+/.test(loc.pathname); if (!onTab) nav(`/p/${pid}/underlag`); requestOpen({ d: l.d, p: l.p, r: [l.box], label: 'Träff' }, null) } }))
-    res.qr.forEach((x) => rows.push({ key: `${x.kind}:${x.id}`, go: () => go('underlag', `${x.kind}:${x.id}`) }))
+    // a text hit opens its page in Underlag with a way back; on Underlag the Källpanel hands it to the open file
+    res.lines.forEach((l, i) => rows.push({ key: `l:${i}`, go: () => {
+      close()
+      const hit = { d: l.d, p: l.p, q: l.q, line: l.line, endLine: l.endLine, r: l.boxes, label: 'Träff' }
+      if (loc.pathname === `/p/${pid}/underlag`) requestOpen(hit, null)
+      else nav(...underlagLink(pid!, data!.b, loc, hit, null))
+    } }))
+    // on a private reading Frågor och risker opens with the panel on the item (map §20); a run this browser keeps has
+    // no such tab (app/nav.ts)
+    res.asks.forEach((x) => rows.push({ key: x.sel, go: () => go(data?.review ? 'fragor' : x.sel.startsWith('k:') ? 'krav' : 'underlag', x.sel) }))
   }
   const idxOf = (key: string) => rows.findIndex((r) => r.key === key)
+  const active = picked ?? Math.max(0, rows.findIndex((r) => r.key.startsWith('l:')))
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(rows.length - 1, a + 1)) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(0, a - 1)) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setPicked(Math.min(rows.length - 1, active + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setPicked(Math.max(0, active - 1)) }
     else if (e.key === 'Enter') { e.preventDefault(); rows[active]?.go() }
   }
   useEffect(() => {
@@ -84,49 +133,50 @@ function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }
   }, [active])
 
   const short = (d: string) => b?.docs.find((x) => x.id === d)
-  const qt = q.trim()
+  const qt = normQ(q)
   const empty = qt.length < 2
-  const unl = res ? res.pages - res.linked : 0
-  const summary = !res ? '' : !res.nLines
-    ? (res.posts.length || res.qr.length ? '' : 'Inga träffar')
-    : `${fmtNum(res.pages)} ${res.pages === 1 ? 'sida' : 'sidor'} · ${fmtNum(res.linked)} kopplade` + (unl ? ` · ${fmtNum(unl)} utan koppling` : '')
+  const summary = res && !empty ? coverage(res, q) : null
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 90, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '9vh 16px 16px' }} onKeyDown={onKey}>
       <button className="b" onClick={close} aria-label="Stäng sökningen" tabIndex={-1} style={{ position: 'fixed', inset: 0, background: 'rgba(24,24,27,.34)', cursor: 'default', animation: 'fadeIn .14s ease both' }} />
       <div role="dialog" aria-modal="true" aria-label="Sök i underlaget" className="card" style={{ position: 'relative', width: 'min(780px, 100%)', maxHeight: '80vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--sh-pop)', animation: 'fadeIn .14s ease both' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--row)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 18px', borderBottom: '1px solid var(--row)' }}>
           <SearchIcon size={18} strokeWidth={1.6} />
-          <input ref={input} data-testid="search-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök i underlaget och kalkylen" aria-label="Sök"
+          <input ref={input} data-testid="search-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sök i underlaget, kalkylen och frågorna" aria-label="Sök"
             style={{ flex: 1, minWidth: 0, border: 0, outline: 0, fontSize: 16, background: 'transparent', color: 'var(--ink)', height: 30 }} />
           <button className="b mono" onClick={close} style={{ fontSize: 11, border: '1px solid var(--head)', borderRadius: 6, padding: '2px 7px', color: 'var(--ink-2)' }}>Esc</button>
         </div>
-        <div ref={list} style={{ overflowY: 'auto', padding: '6px 8px 12px' }}>
-          {!pid && <div style={{ padding: '18px 10px', fontSize: 14, color: 'var(--ink-2)' }}>Inget projekt öppet</div>}
-          {pid && empty && b && b.search.suggest.length > 0 && (
+        <div ref={list} data-testid="search-results" style={{ overflowY: 'auto', padding: '6px 8px 12px' }}>
+          {got === 'failed' && (
+            <p data-testid="search-failed" style={{ margin: 0, padding: '28px 16px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>
+              Kalkylen kunde inte hämtas. <button className="b" onClick={() => setAttempt((n) => n + 1)} style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Försök igen</button>
+            </p>
+          )}
+          {empty && tries.length > 0 && (
             <>
-              <div className="lbl" style={{ padding: '14px 10px 8px' }}>Prova</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 10px 6px' }}>
-                {b.search.suggest.map((w) => (
-                  <button key={w} className="b hov" onClick={() => { setQ(w); input.current?.focus() }} style={{ display: 'inline-flex', alignItems: 'center', height: 32, padding: '0 13px', borderRadius: 999, fontSize: 13.5, background: '#fff', boxShadow: 'inset 0 0 0 1px var(--head)' }}>{w}</button>
+              <div className="lbl" style={{ padding: '12px 10px 8px' }}>Prova</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 10px' }}>
+                {tries.map((t) => (
+                  <button key={t} className="b hov" onClick={() => { setQ(t); input.current?.focus() }} style={{ display: 'inline-flex', alignItems: 'center', height: 30, padding: '0 12px', borderRadius: 999, fontSize: 13.5, background: '#fff', boxShadow: 'inset 0 0 0 1px var(--head)' }}>{t}</button>
                 ))}
               </div>
             </>
           )}
-          {pid && !empty && res && b && calc && (
+          {!empty && res && (
             <>
-              {summary && <div className="num" style={{ margin: '8px 8px 4px', fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '10px 12px', background: 'var(--chip)' }}>{summary}</div>}
-              {res.posts.length > 0 && <Lbl>Poster i kalkylen</Lbl>}
-              {res.posts.map((h) => {
+              {summary && <div data-testid="search-summary" className="num" style={{ margin: '8px 8px 4px', fontSize: 13.5, lineHeight: 1.5, borderRadius: 10, padding: '10px 12px', background: 'var(--chip)' }}>{summary}</div>}
+              {res.posts.length > 0 && b && calc && <Lbl>Poster i kalkylen</Lbl>}
+              {b && calc && res.posts.map((h) => {
                 const p = b.posts.find((x) => x.nr === h.nr)!
                 const pc = calc.posts[p.nr]
                 const i = idxOf(`p:${p.nr}`)
                 return (
-                  <ResRow key={p.nr} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)}>
+                  <ResRow key={p.nr} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)}>
                     <span className="mono" style={tag}>{p.nr}</span>
-                    <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={cut(p.name, qt.toLocaleLowerCase('sv'))} /></span>
-                    <LevelChip lvl={pc?.lvl ?? p.lvl} />
-                    <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)', width: 84, textAlign: 'right' }}>{pc?.inTotal ? `${fmtH(pc.h)} h` : 'utanför'}</span>
+                    <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={cut(p.name, qt)} /></span>
+                    <LevelChip lvl={pc?.lvl ?? p.lvl} q={pc?.q} />
+                    <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)', width: 84, textAlign: 'right' }}>{pc?.inTotal ? `${fmtH(pc.h)} h` : '–'}</span>
                   </ResRow>
                 )
               })}
@@ -136,22 +186,21 @@ function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }
                 const i = idxOf(`l:${k}`)
                 const label = d ? (d.pages.length > 1 ? `${d.short} s. ${l.p}` : d.short) : l.d
                 return (
-                  <ResRow key={k} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)} grid>
+                  <ResRow key={k} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)} grid>
                     <span className="mono ell" style={{ ...tag, justifySelf: 'start', maxWidth: 120 }} title={d?.name}>{label}</span>
                     <span style={{ fontSize: 13.5, lineHeight: 1.45, minWidth: 0 }}><Mark c={l.cut} /></span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: l.link === 'post' ? '#5E8A70' : l.link === 'other' ? '#B4CBBC' : '#D6BFA0' }} />
-                      {l.link === 'post' ? 'I kalkylen' : l.link === 'other' ? 'Leveranskrav' : 'Ingen koppling'}
+                      <StatusGlyph kind={l.linked ? 'check' : 'half'} />{l.linked ? 'I kalkylen' : 'Ingen koppling'}
                     </span>
                   </ResRow>
                 )
               })}
-              {res.qr.length > 0 && <Lbl>Noteringar</Lbl>}
-              {res.qr.map((x) => {
-                const i = idxOf(`${x.kind}:${x.id}`)
+              {res.asks.length > 0 && <Lbl>Frågor och risker</Lbl>}
+              {res.asks.map((x) => {
+                const i = idxOf(x.sel)
                 return (
-                  <ResRow key={x.kind + x.id} active={i === active} onClick={rows[i].go} onHover={() => setActive(i)}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap', width: 92, flex: 'none' }}><StatusGlyph kind="ring" />{x.tag}</span>
+                  <ResRow key={x.sel} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap', flex: 'none' }}><StatusGlyph kind={x.glyph} />{x.tag}</span>
                     <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={x.cut} /></span>
                   </ResRow>
                 )
@@ -160,7 +209,7 @@ function Dialog({ pid, onClose }: { pid: ProjectId | null; onClose: () => void }
           )}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 18px', borderTop: '1px solid var(--row)', fontSize: 12.5, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
-          <span />
+          <span>Klicka på en träff för att öppna sidan med raden markerad.</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#5E8A70' }} />Finns i kalkylen
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#D6BFA0', marginLeft: 8 }} />Ingen koppling

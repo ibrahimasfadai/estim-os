@@ -104,8 +104,8 @@ function exempt(label: string, line: string, at: number, len: number, mode: Mode
     // attribute or property name: placeholder=, placeholder:, ::placeholder, "placeholder"
     if (/^\s*[=:?]/.test(after) || /::$/.test(before) || (/["'`]$/.test(before) && /^["'`]/.test(after))) return true
   }
-  // the Exportera dialog names the estimating program as an export target, as in the reference design
-  if (label === 'Wikells' && mode !== 'doc' && /^ Byggberäkningar/.test(line.slice(at + len, at + len + 16))) return true
+  // the Integration dialog names the estimating program as an export target, as in the reference design
+  if (label === 'Wikells' && mode !== 'doc' && (/^ Byggberäkningar/.test(line.slice(at + len, at + len + 16)) || /läsa in i $/.test(line.slice(Math.max(0, at - 10), at)))) return true
   // reference design copy: the "Exempeldata" pill on Koncernöversikt and the prompt's "Till exempel:"
   if (label === 'exempel' && mode === 'code' && (/^data[<"'`]/.test(line.slice(at + len, at + len + 5)) || /Till $/.test(line.slice(Math.max(0, at - 5), at)))) return true
   if (label === 'Volt' && mode === 'doc' && /\d\s*$/.test(line.slice(Math.max(0, at - 6), at))) return true // "230 volt", the unit
@@ -595,6 +595,8 @@ function selftest(): never {
     ["{p.contact || '[NAMN]'}", 'code', true, 'src/screens/ProjectList.tsx:90'],
     ["{p.date || '[DATUM] saknas'}", 'code', true, 'src/screens/ProjectList.tsx:91'],
     ["{b.meta.client ?? '[KUND]'}", 'code', true, 'src/screens/ProjectList.tsx:92'],
+    ['sub="Moment, timmar och priser. Går att läsa in i Wikells."', 'code', false],
+    ["const s = 'Kalkyl från Wikells'", 'code', true],
   ]
   let bad = 0
   for (const [txt, mode, want, where = 'selftest'] of cases) {

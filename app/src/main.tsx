@@ -17,9 +17,9 @@ const root = createRoot(document.getElementById('root')!)
 const show = () => root.render(<StrictMode><App /></StrictMode>)
 
 function expired() {
-  const { me, draft } = useMe.getState()
+  const { me } = useMe.getState()
   const { outbox } = useSync.getState()
-  if (!me?.id || (!draft && !outbox.length)) return leave(logInHere())
+  if (!me?.id || !outbox.length) return leave(logInHere())
   const back = location.pathname + location.search + location.hash
   const apply = async (fresh: Me) => {
     if (!fresh.session || fresh.id !== me.id) return leave('/projekt')
@@ -29,9 +29,8 @@ function expired() {
     if (!projects) throw new Error()
     const editable = (slug: string, run: string) => projects.some(p => p.id === slug && p.run_id === run &&
       (p.role === 'editor' || p.role === 'owner'))
-    if (draft && editable(draft.slug, draft.run)) useMe.setState({ draft })
     useSync.setState({ outbox: outbox.filter(p => p.by === fresh.id && editable(p.slug, p.change.run_id)) })
-    if (!useMe.getState().draft && !useSync.getState().outbox.length) return leave('/projekt')
+    if (!useSync.getState().outbox.length) return leave('/projekt')
     history.replaceState(null, '', back)
     show()
     void flush()
@@ -39,7 +38,7 @@ function expired() {
   history.replaceState(null, '', '/logga-in')
   document.title = 'estim'
   closeToast()
-  flushSync(() => root.render(<LogIn resume={{ waiting: outbox.length + (draft ? 1 : 0), apply }} />))
+  flushSync(() => root.render(<LogIn resume={{ waiting: outbox.length, apply }} />))
   useSync.setState(useSync.getInitialState())
   useMe.setState(useMe.getInitialState())
   useReadings.setState(useReadings.getInitialState())

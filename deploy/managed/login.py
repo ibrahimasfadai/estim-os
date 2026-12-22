@@ -54,7 +54,7 @@ Path(os.environ["ESTIM_DATA"], "runs").mkdir(parents=True, exist_ok=True)
 legacy = subprocess.run([sys.executable, "-I", "api/serve.py", "--public", origin],
                         env={"ESTIM_DATA": os.environ["ESTIM_DATA"]}, capture_output=True, timeout=10)
 assert legacy.returncode == 2 and b"DATABASE_URL is required" in legacy.stderr
-workbook = review.excel(dict(name="Demo", posts=[], hours=0, number=1, products=[], sources=[], history=[]))
+workbook = review.excel(dict(name="Demo", posts=[], hours=0, products=[], history=[]), [])
 assert openpyxl.load_workbook(io.BytesIO(workbook))["Kalkyl"]["B2"].value == "Demo"
 
 identity = Identity(port=9192)

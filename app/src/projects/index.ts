@@ -1,6 +1,7 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
 import type { FileCheck, JobState, RunState, RunStatus } from '../app/reading'
 import type { Preview } from '../app/preview'
+import type { Bid } from '../app/bid'
 
 /**
  * The backend that serves pipeline results (api/serve.py), from VITE_ESTIM_API: `/` when the app's own origin serves
@@ -59,8 +60,8 @@ function signIn(status: number) {
     location.assign(logInHere())
   }
 }
-/** fetch for the backend. */
-export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' = '/projekt'): Promise<Response> {
+/** fetch for the backend. A 403 leaves for `denied`; null stays, for a page of a project already open (D62). */
+export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' | null = '/projekt'): Promise<Response> {
   const headers = new Headers(init?.headers)
   const tab = session
   let signal = init?.signal
@@ -70,7 +71,7 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
   }
   const r = await fetch(url, { ...init, headers, signal })
   if (tab !== session || tab?.controller.signal.aborted) return new Response(null, { status: 401 })
-  if (session && r.status === 403) {
+  if (session && r.status === 403 && denied) {
     const read = (init?.method ?? 'GET') === 'GET' && (url.startsWith(`${B}/api/projects/`) || url.startsWith(`${B}/b/`))
     if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
     leave(denied)
@@ -88,13 +89,18 @@ const loaders: Record<ProjectId, () => Promise<{ default: ProjectBundle }>> = im
 }
 export const PROJECT_IDS: ProjectId[] = ['kolven', 'ekorren', 'fageln']
 
-/** One entry of GET /api/projects: a project with a finished run, one whose reading has not finished, or a private
- * upload whose files are not all sent. `removable`: the app uploaded it, so the server removes it. */
-interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner' }
+/** One entry of GET /api/projects: a project with a finished run, a private reading that is done, one whose reading
+ * has not finished, or a private upload whose files are not all sent. `removable`: the app uploaded it, so the server
+ * removes it. `bid`: the private API's bid status, null when none was set. */
+interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner'; bid?: Bid | null }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
+/** A private reading that is done opens as a finished run does. The server calculates its figures (api/review.py), and
+ * its client, place and tender date are the result's. */
+export interface Delivered extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; managed: true; client: string; place: string; deadline: string }
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export interface Unsent extends Access { id: ProjectId; name: string; run_id: null; addedAt: string; removable: boolean; upload: 'open' }
-export type Listed = Finished | Unfinished | Unsent
+export type Listed = Finished | Delivered | Unfinished | Unsent
+export const isDelivered = (p: Listed): p is Delivered => 'managed' in p
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const isUnsent = (p: Listed): p is Unsent => 'upload' in p
 // A stalled connection must retire live progress just as a failed request does.
@@ -212,7 +218,6 @@ export function forgetLoaded(id: ProjectId) {
 /** Asset URLs by convention (pipeline output). Pages are 1-based. */
 export const asset = {
   page: (id: ProjectId, doc: string, p: number) => `${B}/b/${id}/pages/${doc}-${p}.webp`,
-  thumb: (id: ProjectId, doc: string, p: number) => `${B}/b/${id}/thumbs/${doc}-${p}.webp`,
   lines: (id: ProjectId, doc: string) => `${B}/b/${id}/lines/${doc}.json`,
   dzi: (id: ProjectId, doc: string) => `${B}/b/${id}/tiles/${doc}.dzi`,
   sym: (id: ProjectId, doc: string) => `${B}/b/${id}/sym/${doc}.json`,

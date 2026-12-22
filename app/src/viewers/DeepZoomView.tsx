@@ -6,7 +6,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import OpenSeadragon from 'openseadragon'
 import { Check, ListTree, Maximize, Minus, Plus } from 'lucide-react'
-import type { Doc, ProjectId, Rect, SymFile } from '../types/bundle'
+import type { Doc, ProjectId, Rect, Ref, SymFile } from '../types/bundle'
 import { asset, sessionMap } from '../projects'
 import { useProject } from '../project/context'
 import { useStore } from '../state/store'
@@ -18,6 +18,10 @@ interface Props {
   id: ProjectId
   doc: Doc
   header: ReactNode
+  /** Buttons after the zoom. */
+  tail?: ReactNode
+  /** Opens an item, or a source with no item; the Källpanel's own by default. */
+  open?: (sel: string | null, ref: Ref) => void
   codes?: string[]          // codes to highlight (from the target ref)
   preset?: string
   focusKey: string          // changes when the target changes: fly again
@@ -26,8 +30,9 @@ interface Props {
 type Box = { x: number; y: number; w: number; h: number; code: string; ci: number; sp: boolean }
 const saved = sessionMap<string, { focusKey: string; b: OpenSeadragon.Rect }>()
 
-export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props) {
+export function DeepZoomView({ id, doc, header, tail, open: openIt, codes, preset, focusKey }: Props) {
   const { m, sym, b, st, select, calc, openRef } = useProject()
+  const pick = openIt ?? ((s: string | null, r: Ref) => (s ? select(s, r) : openRef(r)))
   const patch = useStore((s) => s.patch)
   const md = m.docs[doc.id]
   const sf: SymFile | undefined = sym[doc.id]
@@ -271,8 +276,8 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
   const onBox = (code: string) => {
     const nrs = postsByCode.get(code)
     const p = nrs?.[0] && b.posts.find((x) => x.nr === nrs[0])
-    if (p) select(`p:${p.nr}`, { d: doc.id, p: 1, sym: { codes: p.qFrom!.codes } })
-    else select(`sym:${doc.id}:${code}`, { d: doc.id, p: 1, sym: { codes: [code] } })
+    if (p) pick(`p:${p.nr}`, { d: doc.id, p: 1, sym: { codes: p.qFrom!.codes } })
+    else pick(`sym:${doc.id}:${code}`, { d: doc.id, p: 1, sym: { codes: [code] } })
   }
   const onBoxRef = useRef(onBox); onBoxRef.current = onBox
 
@@ -305,7 +310,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
     return { on: hl.has(r.code), allSp, acc, lvl: (allSp ? (acc ? 'I' : 'SP') : 'R') as 'I' | 'SP' | 'R', post, pc: post ? calc.posts[post.nr] : undefined }
   }
   const postLink = (post: import('../types/bundle').Post, pc: import('../types/calc').PostCalc) => (
-    <button className="b" onClick={() => select(`p:${post.nr}`, { d: doc.id, p: 1, sym: { codes: post.qFrom!.codes } })} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.3)', textUnderlineOffset: 3, whiteSpace: 'nowrap' }}>
+    <button className="b" onClick={() => pick(`p:${post.nr}`, { d: doc.id, p: 1, sym: { codes: post.qFrom!.codes } })} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.3)', textUnderlineOffset: 3, whiteSpace: 'nowrap' }}>
       <span className="num">Post {post.nr} · {fmtNum(pc.q ?? 0)} {post.unit} × {fmtT(pc.t)} h = {fmtH(pc.h)} h</span>
     </button>
   )
@@ -334,7 +339,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
           const sp = allSp && !acc
           return (
             <button key={r.code} className="b" data-testid={`dz-code-${r.code}`} aria-pressed={on} onClick={() => pickCode(r.code)}
-              title={`${r.label} · ${sp ? 'Beteckningen kan betyda flera saker. Granska innan du använder antalet.' : 'Räknat ur ritningens text.'}`}
+              title={r.label}
               style={{ ...chip(on), gap: 7, paddingLeft: 10 }}>
               {swatch(on, sp)}
               <span className="num">{/^\d+$/.test(r.code) ? `${r.code} · ${fmtNum(r.n)}` : `${r.code} ${fmtNum(r.n)}`}{sp ? ' · Förslag' : acc && allSp ? ' · Godkänt' : ''}</span>
@@ -352,7 +357,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
             <span style={{ fontSize: 13.5, fontWeight: 500 }}>Teckenförklaring</span>
             {hl.size > 0 && <button className="b" onClick={() => setLocal([])} style={{ fontSize: 12.5, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Alla beteckningar</button>}
           </div>
-          <LegendSource sf={sf} short={(d) => b.docs.find((x) => x.id === d)?.short ?? d} openRef={openRef} />
+          <LegendSource sf={sf} short={(d) => b.docs.find((x) => x.id === d)?.short ?? d} openRef={(r) => pick(null, r)} />
         </div>
         <div style={{ overflowY: 'auto', flex: '1 1 auto', padding: '4px 0' }}>
           {rows.map((r) => {
@@ -360,7 +365,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
             return (
               <div key={r.code} style={{ background: on ? 'rgba(94,125,87,.08)' : undefined, boxShadow: on ? 'inset 3px 0 0 #5E8A70' : undefined }}>
                 <button className="b hov" data-testid={`dz-code-${r.code}`} aria-pressed={on} onClick={() => pickCode(r.code)}
-                  title={allSp ? 'Beteckningen kan betyda flera saker. Granska innan du använder antalet.' : 'Räknat ur ritningens text.'}
+                  title={allSp ? undefined : 'Räknat ur ritningens text.'}
                   style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr) auto', gap: 9, alignItems: 'center', width: '100%', padding: '7px 14px', background: on ? 'transparent' : undefined }}>
                   {swatch(on, allSp && !acc)}
                   <span style={{ minWidth: 0 }}>
@@ -389,6 +394,7 @@ export function DeepZoomView({ id, doc, header, codes, preset, focusKey }: Props
         <span style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 'none' }}>
           <button className="ib" style={ib} onClick={() => zoomBy(0.8)} aria-label="Zooma ut"><Minus size={14} strokeWidth={1.6} /></button>
           <button className="ib" style={ib} onClick={() => zoomBy(1.25)} aria-label="Zooma in"><Plus size={14} strokeWidth={1.6} /></button>
+          {tail}
         </span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderBottom: '1px solid var(--row)', flex: 'none', overflowX: 'auto', scrollbarWidth: 'none', maskImage: 'linear-gradient(90deg, #000 calc(100% - 28px), transparent)', WebkitMaskImage: 'linear-gradient(90deg, #000 calc(100% - 28px), transparent)' }}>

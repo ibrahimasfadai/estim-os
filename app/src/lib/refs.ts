@@ -129,7 +129,17 @@ export const refKey = (r: Ref | null | undefined) =>
 
 export const sameRef = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && refKey(a) === refKey(b)
 
+/** Where a source shows: its page, and on a drawing or a list the symbols or rows it lights. */
+const placeKey = (r: Ref) => [r.d, r.p, (r.sym?.codes ?? []).join('+'), r.sym?.preset ?? '', (r.rows ?? []).join('+')].join('|')
+export const samePlace = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && placeKey(a) === placeKey(b)
+
+/** Each page once, by its first source, in order: a chip and a step of the viewer each. */
+export const distinctPlaces = (refs: Ref[]) => refs.filter((r, i) => refs.findIndex((x) => samePlace(x, r)) === i)
+
 /** Each source once, in order. */
+/** A source's rects on page `p`: its own, else its quote found in the page's lines. */
+export const refRects = (r: Ref, p: number, lines: LinesFile | null | undefined): Rect[] =>
+  r.r ?? (r.q && lines ? resolveQuote(lines, p, r.q, r.line, r.endLine) ?? [] : [])
 export const distinct = (refs: Ref[]) => refs.filter((r, i) => refs.findIndex((x) => sameRef(x, r)) === i)
 
 /** The chip name of each source of one line, by refKey. Sources that would share a name are numbered in order,

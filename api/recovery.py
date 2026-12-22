@@ -170,8 +170,8 @@ def verify(db: Connection, tender: str, root: Path):
             OR j.steps <> (SELECT count(*) FROM provider_steps p WHERE p.job=j.id AND p.answer IS NOT NULL)
         )
     """, (tender,)).fetchone(), "reconcile inputs, receipts and published result")
-    for run, ticket, preview, sources, name, bundle, files, fingerprint in db.execute("""
-        SELECT j.id,j.attempt,j.preview,r.sources,t.name,r.bundle,j.files,r.fingerprint FROM jobs j
+    for run, ticket, preview, sources, name, bundle, fingerprint in db.execute("""
+        SELECT j.id,j.attempt,j.preview,r.sources,t.name,r.bundle,r.fingerprint FROM jobs j
         JOIN tenders t ON t.id=j.tender LEFT JOIN reading_results r ON r.job=j.id
         WHERE j.tender=%s
     """, (tender,)):
@@ -187,7 +187,7 @@ def verify(db: Connection, tender: str, root: Path):
                     "recover cited evidence")
             require(bundle["meta"]["id"] == tender and "qualityReview" in bundle, "review managed result")
             history = review.events(db, str(run))
-            args = str(run), name, str(ticket), bundle, sources, files, fingerprint
+            args = str(run), name, str(ticket), bundle, sources, fingerprint
             result = review.replay(*args, [])
             for i, event in enumerate(history, 1):
                 require(event["seq"] == i and event["revision"] == result["revision"], "reconcile approval history")
@@ -197,7 +197,7 @@ def verify(db: Connection, tender: str, root: Path):
                     require(any(p["nr"] == event["nr"] and p["q"] == event["before"] for p in result["posts"]),
                             "reconcile correction history")
                 result = review.replay(*args, history[:i])
-            return {k: result[k] for k in ("revision", "approved", "hours", "number")}
+            return {k: result[k] for k in ("revision", "approved", "hours")}
 
 
 def capture(db: Connection, data: Path, archive: Path) -> dict:

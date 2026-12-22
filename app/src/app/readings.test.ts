@@ -3,7 +3,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import type { Listed } from '../projects'
 import { PHASE, uploadPhase } from './reading'
-import { refreshProjects, send, useReadings } from './readings'
+import { doneRun, refreshProjects, send, useReadings } from './readings'
 import { useMe } from './me'
 import type { Drop } from './upload'
 
@@ -124,4 +124,15 @@ test('a person in two or more firms sees each project\'s firm by name, and a per
   api([], [list])
   await refreshProjects()
   expect(useReadings.getState().bolag).toEqual({})
+})
+
+test('a private reading seen to end in this tab opens as done, even when the list that gives it as done does not answer', () => {
+  const job = (state: string) => ({ id: 'bilia', run_id: 'r1', reading: { job: state, running: false, reason: null, end: null } }) as never
+  useReadings.setState({ list: [job('running')], delivered: {} })
+  expect(doneRun(useReadings.getState(), 'bilia')).toBeUndefined()
+  useReadings.setState({ list: [job('completed')] })
+  expect(doneRun(useReadings.getState(), 'bilia')).toBe('r1')
+  useReadings.setState({ list: [], delivered: { bilia: { run_id: 'r2' } as never } })
+  expect(doneRun(useReadings.getState(), 'bilia')).toBe('r2')
+  useReadings.setState({ delivered: {} })
 })

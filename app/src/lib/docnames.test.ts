@@ -8,6 +8,8 @@ import { anbudLists } from './truth'
 import { listText } from '../project/tabs/parts/an-lists'
 import { anbudModel } from '../export/model'
 import { nameDocs } from './docnames'
+import { reviewed } from '../project/context'
+import type { Review } from '../types/review'
 
 const doc = (id: string, name: string): Doc => ({ id, name, short: id, group: 'EL', type: '', file: `${id}.pdf`, kind: 'pdf', view: 'page', relevant: true, pages: [{ status: 'read', summary: '' }] })
 const DOCS = [doc('D1', 'Rambeskrivning el'), doc('D4', 'Administrativa föreskrifter'), doc('D16', 'Armaturlista')]
@@ -86,4 +88,25 @@ test('the copy of a list and the exported calculation file name the document', (
   expect(copied).toBe('Frågor\n\n1. Giltighetstid saknas i Administrativa föreskrifter\nEnligt Administrativa föreskrifter s. 12 gäller inget datum\nKälla: Administrativa föreskrifter s. 12')
   const row = anbudModel(b, computeCalc(b, emptyProj(), {}), emptyProj()).calcRows[0]
   expect([row.name, row.norm]).toEqual(['Uttag enligt Rambeskrivning el', 'Antal från Rambeskrivning el s. 3'])
+})
+
+test("a private reading names its documents against the codes its tender prints, in its own prose and in the server's purchases and checklist, whose figures stay the server's", () => {
+  const before = bundle({
+    posts: [post({ name: 'Elslutbleck dörr D4', basis: 'Uttag redovisade på planritning D1' })], flags: [flag('Brandlarm saknas i D1')],
+    products: [{ id: 'p1', code: 'A1', name: 'Armatur', q: 3, unit: 'st', lvl: 'B', refs: [], posts: [] }],
+    checklist: [{ id: 'c1', label: 'Kanalisation', state: 'saknas' }],
+  })
+  // the tender prints D4 as a door type and D16 as a luminaire type, though no quote holds either
+  const review = (printed: string[] | null) => ({
+    products: [{ id: 'p1', code: 'A1', name: 'Armatur ur D1', data: 'D16 rad 1', q: 7, unit: 'st', lvl: 'B', refs: [], posts: [] }],
+    checklist: [{ id: 'c1', label: 'D1 kanalisation', state: 'med', note: 'Se D1' }], printed,
+    sources: [{ d: 'D4', p: 2, q: 'Elslutbleck ansluts', line: 0, endLine: 0, name: '', boxes: [], ar: 1.414, ocr: false }],
+  }) as unknown as Review
+  const b = reviewed(before, review(['D4', 'D16']))
+  expect([b.posts[0].name, b.posts[0].basis, b.flags[0].title]).toEqual(['Elslutbleck dörr D4', 'Uttag redovisade på planritning Rambeskrivning el', 'Brandlarm saknas i Rambeskrivning el'])
+  expect([b.products[0].name, b.products[0].data, b.products[0].q]).toEqual(['Armatur ur Rambeskrivning el', 'D16 rad 1', 7])
+  expect([b.checklist[0].label, b.checklist[0].note, b.checklist[0].state]).toEqual(['Rambeskrivning el kanalisation', 'Se Rambeskrivning el', 'med'])
+  // a reading with no checkpoint says nothing of what its tender prints: its codes stay, its figures are the server's
+  const old = reviewed(before, review(null))
+  expect([old.posts[0].basis, old.products[0].name, old.products[0].q, old.checklist[0].state]).toEqual(['Uttag redovisade på planritning D1', 'Armatur ur D1', 7, 'med'])
 })

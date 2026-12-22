@@ -17,6 +17,9 @@ export function FilterChip({ on, label, n, onClick, testId }: { on: boolean; lab
   )
 }
 
+/** A chip that leads to a post, a question or a risk (reference design §10, Linked). */
+export const CHIP: CSSProperties = { fontSize: 13, color: 'var(--ink-2)', background: 'var(--chip)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.07)', borderRadius: 6, padding: '2px 8px', maxWidth: 260 }
+
 /** Post number chip (radius 6, inset ring). Selects the post. */
 export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop?: boolean }) {
   const { select, b } = useProject()
@@ -25,18 +28,18 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
   return (
     <button type="button" className="b num" title={`${p.nr} ${p.name}`}
       onClick={(e) => { if (stop) e.stopPropagation(); select('p:' + nr) }}
-      style={{ fontSize: 13, color: 'var(--ink-2)', background: 'var(--chip)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.07)', borderRadius: 6, padding: '2px 8px', maxWidth: 260 }}>
+      style={CHIP}>
       <span className="ell" style={{ display: 'block' }}>{label ?? nr}</span>
     </button>
   )
 }
 
 /** "ca" before a count taken from a drawing the tender calls a guide, and before a line that rests on one
- * (b/guides.json): a click selects the line sel and shows why, the tender's line that says so. */
+ * (b/guides.json): a click selects the line sel and opens the page that says so. No quote shows, tooltip included (D63). */
 export function GuideMark({ sel, why }: { sel: string; why: Ref }) {
   const { select } = useProject()
   return (
-    <button type="button" className="b" data-testid="guide" title={`Underlaget kallar ritningen vägledande: ”${why.q}”`}
+    <button type="button" className="b" data-testid="guide" title="Underlaget kallar ritningen vägledande"
       onClick={(e) => { e.stopPropagation(); select(sel, why) }} onKeyDown={(e) => e.stopPropagation()}
       style={{ fontSize: 'inherit', color: 'inherit', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.28)', textUnderlineOffset: 3 }}>
       ca

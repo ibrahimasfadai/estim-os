@@ -182,16 +182,8 @@ patterns = [
 
 [[format]]
 file = "app/src/lib/search.ts"
-reason = "Collapses whitespace in a search query."
+reason = "Collapses whitespace in a search query and in a quote it is matched against."
 patterns = ['/\s+/g']
-
-[[format]]
-file = "app/src/project/Search.tsx"
-reason = "Reads the project id and the tab from the URL path."
-patterns = [
-  '/^\/p\/([^/]+)/',
-  '/^\/p\/[^/]+\/[^/]+/',
-]
 
 [[format]]
 file = "app/src/project/tabs/Anbud.tsx"
@@ -219,11 +211,6 @@ patterns = [
   '/[.,]/g',
   '/\s+/',
 ]
-
-[[format]]
-file = "app/src/project/tabs/parts/ov-read.tsx"
-reason = "Counts Excel files by their extension."
-patterns = ['/\.xlsx?$/i']
 
 [[format]]
 file = "app/src/project/tabs/parts/ov-shared.tsx"

@@ -2,7 +2,7 @@
 // what the estimator can fix once the reading stops. What each card says is app/progress.ts.
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { card, isPaused, stopped, type Card, type FileLine, type Icon, type StepLine } from '../app/progress'
+import { card, isPaused, stopped, summary, type Card, type FileLine, type Icon, type StepLine } from '../app/progress'
 import { phaseOf } from '../app/reading'
 import { pollJob, type Observed } from '../app/readings'
 import { runAction, type Progress } from '../projects'
@@ -45,6 +45,23 @@ function Step({ s }: { s: StepLine }) {
       {s.mark === 'done' ? <Tick /> : s.mark === 'active' ? <Spin size={13} /> : <span style={{ width: 13, display: 'flex', justifyContent: 'center' }}><Dot size={5} /></span>}
       <span style={{ fontSize: 13.5, color: s.mark === 'wait' ? GREY : 'var(--ink)', fontWeight: s.mark === 'active' ? 500 : 400 }}>{s.label}</span>
       {s.mark === 'active' && <span className="ell" style={{ color: GREY }}>Pågår…</span>}
+    </div>
+  )
+}
+
+/** What the reading read: everything in the upload, or the files it could not read (D52). */
+function Read({ s }: { s: Progress }) {
+  const r = summary(s)
+  return (
+    <div data-testid="reading-summary" style={{ display: 'flex', gap: 14, alignItems: 'flex-start', marginTop: 18, padding: '18px 20px', borderRadius: 14, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)' }}>
+      {r.unread.length
+        ? <span aria-hidden style={{ width: 28, height: 28, flex: 'none', borderRadius: '50%', background: '#F6EEE4', color: '#B89A70', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 600 }}>!</span>
+        : <span aria-hidden style={{ width: 28, height: 28, flex: 'none', borderRadius: '50%', background: 'var(--B-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Tick /></span>}
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 14.5, fontWeight: 500 }}>{r.unread.length ? 'Kunde inte läsas' : 'Allt i uppladdningen kom med'}</div>
+        <div className="num" style={{ fontSize: 13, color: GREY, marginTop: 4 }}>{r.line}</div>
+        {r.unread.length > 0 && <div style={{ fontSize: 13, marginTop: 6 }}>{r.unread.join(', ')}</div>}
+      </div>
     </div>
   )
 }
@@ -97,7 +114,10 @@ function StopDialog({ cancel, stop }: { cancel: () => void; stop: () => void }) 
   )
 }
 
-export default function ManagedReading({ entry }: { entry: Observed }) {
+/** A reading in the list, or one that is done and listed as a project. */
+export type Entry = Pick<Observed, 'id' | 'run_id' | 'reading' | 'listChange'>
+
+export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen?: () => void }) {
   const { id, run_id: run, reading, listChange } = entry
   const [shown, show] = useState<Progress>()
   const [offline, setOffline] = useState(false)
@@ -161,7 +181,8 @@ export default function ManagedReading({ entry }: { entry: Observed }) {
         </section>
       ) : c ? (
         <ProgressCard c={c}>
-          {c.done && <Link className="btnp" style={{ ...plain, marginTop: 18 }} to={`/p/${id}/moment`}>Öppna kalkylen</Link>}
+          {c.done && s && <Read s={s} />}
+          {c.done && <Link className="btnp" style={{ ...plain, marginTop: 18 }} to={`/p/${id}/oversikt`} onClick={onOpen}>Öppna kalkylen</Link>}
           {s?.own && running && <div style={{ marginTop: 18 }}>
             {check > 0 && !stopping && <p role="alert" style={{ margin: '0 0 10px', fontSize: 13.5, color: GREY }}>Läsningen stoppades inte.</p>}
             <button className="btn" disabled={stopping} onClick={() => setAsking(true)}>Stoppa läsningen</button>

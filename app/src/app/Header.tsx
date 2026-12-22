@@ -1,17 +1,19 @@
-// Owner: U1. Page header: H1, status pill, Sök, Integration, Källpanel toggle; tab bar when the sidebar is collapsed.
+// Owner: U1. Page header: H1, status pill, Sök on every screen, Integration, Källpanel toggle; tab bar when the sidebar is
+// collapsed.
 import { useLocation, useNavigate } from 'react-router'
-import { Download, PanelRight, Plug, Plus, Search } from 'lucide-react'
+import { PanelRight, Plug, Plus, Search } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { useCanEdit, useReadingOf, useReadings } from './readings'
+import { doneRun, useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
-import { isProjectId } from '../projects'
-import { SHOW, exportLabel, screenShown, statusOf } from '../lib/truth'
+import { isProjectId, privateSession } from '../projects'
+import { SHOW, screenShown, statusOf } from '../lib/truth'
 import { useBundle } from './data'
-import { projectTabs, where } from './nav'
+import { PANEL_TABS, projectTabs, where } from './nav'
 import { useShellUi } from './ui'
 import { SaveStatus } from './SaveStatus'
 import { useCanUpload } from './me'
+import { StatusPill } from './Status'
 
 const SW = 1.6
 
@@ -35,11 +37,13 @@ export default function Header() {
   const b = useBundle(pid)
   const name = useReadings((s) => pid ? s.names[pid] : undefined)
   const canEdit = useCanEdit(pid)
+  const delivered = useReadings((s) => !!pid && !!doneRun(s, pid))
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
   const setSearch = useShellUi((s) => s.setSearch)
   const setExport = useShellUi((s) => s.setExport)
+  const summary = useShellUi((s) => s.summary)
   const peek = useShellUi((s) => s.panelPeek)
   const setPeek = useShellUi((s) => s.setPanelPeek)
 
@@ -49,9 +53,10 @@ export default function Header() {
   const title = w.kind === 'list' ? 'Förfrågningar' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
-  // Moment and Mängdunderlag offer the panel from the header (as the reference design); elsewhere only to bring back a closed pick
-  const panelTab = w.kind === 'project' && (w.tab === 'moment' || w.tab === 'mangder')
-  const showPanelBtn = !!pid && w.kind === 'project' && (panelTab || (panel === 'closed' && picked))
+  // Moment, Mängdunderlag and Frågor och risker offer the panel from the header (as the reference design); elsewhere only to
+  // bring back a closed pick, and never on Underlag, which shows its pages itself
+  const panelTab = w.kind === 'project' && PANEL_TABS.includes(w.tab)
+  const showPanelBtn = !!pid && w.kind === 'project' && w.tab !== 'underlag' && (panelTab || (panel === 'closed' && picked))
   const togglePanel = () => { if (panelShown) { setUi({ panel: 'closed' }); setPeek(false) } else { setUi({ panel: 'open' }); setPeek(true) } }
 
   return (
@@ -59,19 +64,19 @@ export default function Header() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: w.kind === 'list' ? 'wrap' : undefined }}>
         <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6, minHeight: 40 }}>
           {title && <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>}
-          {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
-          {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
+          {privateSession() && w.kind === 'project' && (reading || b) ? <StatusPill id={w.id} name={title} result={!reading || reading.phase === 'done'} /> : <>
+            {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
+            {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
+          </>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {pid && !canEdit ? <span>Endast läsning</span> : SHOW.saveStatus && pid && <SaveStatus />}
-          {pid && SHOW.search && (
-            <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} title="Sök (⌘K)">
-              <Search size={15} strokeWidth={SW} />Sök
-            </button>
-          )}
-          {pid && canEdit && w.kind === 'project' && (
+          {SHOW.saveStatus && pid && canEdit && !delivered && <SaveStatus />}
+          <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} aria-haspopup="dialog">
+            <Search size={15} strokeWidth={SW} />Sök
+          </button>
+          {pid && canEdit && !summary && w.kind === 'project' && (
             <button className="btn" data-testid="export-btn" onClick={() => setExport(true)} aria-haspopup="dialog">
-              {SHOW.connectors ? <Plug size={15} strokeWidth={SW} /> : <Download size={15} strokeWidth={SW} />}{exportLabel()}
+              <Plug size={15} strokeWidth={SW} />Integration
             </button>
           )}
           {showPanelBtn && (
@@ -88,7 +93,7 @@ export default function Header() {
       </div>
       {pid && collapsed && w.kind === 'project' && (
         <div role="tablist" className="tabs" style={{ display: 'flex', gap: 2, marginTop: 20, overflowX: 'auto', paddingBottom: 2 }}>
-          {projectTabs(b).map((t) => {
+          {projectTabs(delivered).map((t) => {
             const on = w.tab === t.key
             return (
               <button key={t.key} role="tab" aria-selected={on} data-testid={`ptab-${t.key}`} className={on ? 'b' : 'b hovp'} onClick={() => nav(`/p/${pid}/${t.key}`)}

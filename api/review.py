@@ -5,6 +5,7 @@ import io
 import json
 from collections import Counter, defaultdict
 from itertools import groupby
+from pathlib import Path
 
 from psycopg import Connection
 
@@ -159,7 +160,7 @@ def _review(db: Connection, slug: str, run: str) -> tuple[dict, dict]:
     # The revision keeps the name the tender was opened under and the reading's own prose, so an approval given before
     # stays valid.
     result = replay(run, name, attempt, bundle, sources, fingerprint, events(db, run))
-    return {"role": role, **named(result, bundle["docs"], checkpoint), "name": found}, bundle
+    return {"role": role, **named(result, bundle, checkpoint), "name": found}, bundle
 
 
 def events(db: Connection, run: str) -> list:
@@ -185,43 +186,83 @@ def delivered(db: Connection, slug: str) -> tuple[str, dict, dict, list | None]:
     if not row:
         raise Refused(404, "no completed estimate")
     run, bundle, sources, files, checkpoint = row
-    return run, named({**bundle, "meta": {**bundle["meta"], "id": slug}}, bundle["docs"], checkpoint), sources, files
+    return run, named({**bundle, "meta": {**bundle["meta"], "id": slug}}, bundle, checkpoint), sources, files
 
 
-def named(b: dict, docs: list, checkpoint: list | None) -> dict:
-    """b with each document code that stands as a word in a prose field put as that document's name: the reading calls
-    the documents D1, D2 ... in its prose, which no estimator or client knows. The screens, the Excel and the purchase
-    list all read this text. checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py,
-    _sources), which say whether the tender's page text prints a code as a word: a text that holds one stays as it is,
-    since there the word may be the tender's, a door type "D4". A reading with no checkpoint keeps its codes. Only prose
-    changes; refs, quotes and figures do not."""
-    if not checkpoint:
-        return b
-    names = {d["id"]: d["name"] for d in docs}
-    printed = {d["id"] for d in checkpoint if d["printed"]}
+def _words(s: str) -> list[str]:
+    """s as runs of letters and digits and the runs between them, so "D1" is not a word of "D16" or "AD1"."""
+    return ["".join(run) for _, run in groupby(s, str.isalnum)]
 
-    def text(s):
-        if not s:
+
+def _places(docs: list) -> dict:
+    """Each document's chip name and page count. A short that holds a document code, as "E-61-01-1110 (D84)", names
+    nothing the estimator can find, so the document goes by its file's name."""
+    ids = {d["id"] for d in docs}
+    return {d["id"]: (Path(d["file"]).stem if ids.intersection(_words(d["short"])) else d["short"], len(d["pages"]))
+            for d in docs}
+
+
+def _label(places: dict, ref: dict) -> str:
+    """A source as its chip names it, with no page for a document of one page."""
+    short, pages = places.get(ref["d"], (ref["d"], 0))
+    return short if pages == 1 else f"{short} s. {ref['p']}"
+
+
+def named(b: dict, reading: dict, checkpoint: list | None) -> dict:
+    """b with the reading's own codes put as what the estimator can find, in each prose field and document short that
+    the screens, the Excel and the purchase list read. Refs, quotes and figures do not change.
+
+    The reading calls the documents D1, D2 ... A code that stands as a word is put as its document's name. A text keeps
+    every code when it holds one the tender prints and the row does not cite: there the word may be the tender's, a door
+    type "D4". checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py, _sources), which say
+    whether the tender's page text prints a code as a word; with none, every code counts as printed.
+
+    A post's prose may name a requirement or a shared row that lists the post by its id, as "enligt krav K468" or "(ref
+    shared S5)". The id is put as the place of its first source. A basis that is only a shared row's id stays, since the
+    app shows that row's page as a chip in its place (app/src/lib/truth.ts, basisText)."""
+    names = {d["id"]: d["name"] for d in reading["docs"]}
+    printed = {d["id"] for d in checkpoint if d["printed"]} if checkpoint else set(names)
+    places = _places(reading["docs"])
+    shared = {r["id"]: r for t in reading.get("tables", []) if t["id"] == "shared" for r in t["rows"]}
+    linked = defaultdict(dict)
+    for key, row in (shared | {k["id"]: k for k in reading["krav"]}).items():
+        for nr in row.get("posts") or []:
+            linked[nr][key] = _label(places, row["refs"][0]) if row["refs"] else ""
+
+    def text(s, cited=frozenset(), own=None):
+        if not s or s.strip() in shared:
             return s
-        words = ["".join(run) for _, run in groupby(s, str.isalnum)]
-        return s if printed.intersection(words) else "".join(names.get(w, w) for w in words)
+        own = own or {}
+        for key in own:
+            s = s.replace(f"ref shared {key}", key)
+        words = _words(s)
+        kept = (printed - cited).intersection(words)
+        return "".join(own[w] if w in own else w if kept else names.get(w, w) for w in words)
 
-    def prose(row: dict, *keys: str) -> dict:
-        return row | {k: text(row[k]) for k in keys if k in row}
+    def prose(row: dict, keys: tuple, cited=frozenset(), own=None) -> dict:
+        return row | {k: text(row[k], cited, own) for k in keys if k in row}
 
-    def estimated(row: dict) -> dict:
-        return row | {"estimate": prose(row["estimate"], "basis")} if row.get("estimate") else row
+    def cites(row: dict) -> frozenset:
+        return frozenset(r["d"] for r in (row.get("refs") or []) + (row.get("qtyRefs") or []))
+
+    def item(row: dict, keys: tuple, own=None) -> dict:
+        """A row with sources: a code of a document it cites is the reading's."""
+        cited = cites(row)
+        out = prose(row, keys, cited, own)
+        return out | {"estimate": prose(row["estimate"], ("basis",), cited, own)} if row.get("estimate") else out
 
     def table(x: dict) -> dict:
-        return prose(x, "title", "note") | {"cols": [prose(c, "label") for c in x["cols"]], "rows": [
-            r | {"cells": {k: text(v) if isinstance(v, str) else v for k, v in r["cells"].items()}} for r in x["rows"]]}
+        return prose(x, ("title", "note")) | {"cols": [prose(c, ("label",)) for c in x["cols"]], "rows": [
+            r | {"cells": {k: text(v, cites(r)) if isinstance(v, str) else v for k, v in r["cells"].items()}}
+            for r in x["rows"]]}
 
-    rows = {"sections": lambda s: prose(s, "name", "scope"),
-            "posts": lambda p: estimated(prose(p, "name", "basis", "ingar", "note")),
-            "flags": lambda f: prose(f, "title", "desc"), "krav": lambda k: prose(k, "text", "why"),
-            "checklist": lambda c: prose(c, "label", "note"), "tables": table,
-            "products": lambda p: estimated(prose(p, "name", "data")),
-            "docs": lambda d: d | {"pages": [prose(page, "summary") for page in d["pages"]]}}
+    rows = {"sections": lambda s: prose(s, ("name", "scope")),
+            "posts": lambda p: item(p, ("name", "basis", "ingar", "note"), linked.get(p["nr"])),
+            "flags": lambda f: item(f, ("title", "desc")), "krav": lambda k: item(k, ("text", "why")),
+            "checklist": lambda c: prose(c, ("label", "note")), "tables": table,
+            "products": lambda p: item(p, ("name", "data")),
+            "docs": lambda d: d | {"short": places[d["id"]][0],
+                                   "pages": [prose(page, ("summary",)) for page in d["pages"]]}}
     out = b | {key: [shape(row) for row in b[key]] for key, shape in rows.items() if key in b}
     if "overview" in b:
         out["overview"] = b["overview"] | {k: [text(s) for s in b["overview"][k]] for k in ("scopeIn", "scopeOut")}
@@ -365,7 +406,7 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    names = {d["id"]: (d["short"], len(d["pages"])) for d in docs}
+    places = _places(docs)
     book = Workbook()
     book.remove(book.worksheets[0])
 
@@ -390,10 +431,7 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
         return "Satt av en kollega" if who and last.get(post["nr"]) not in (None, who) else "Satt av dig"
 
     def sources(row):
-        def label(ref):
-            short, pages = names.get(ref["d"], (ref["d"], 0))
-            return short if pages == 1 else f"{short} s. {ref['p']}"
-        return ", ".join(dict.fromkeys(label(r) for r in row.get("qtyRefs", []) + row["refs"]))
+        return ", ".join(dict.fromkeys(_label(places, r) for r in row.get("qtyRefs", []) + row["refs"]))
 
     estimate = sheet("Kalkyl", "C2", ["Nr", "Post", "Mängd", "Enhet", "Tid/enhet", "Timmar", "Källa", "Säkerhet"],
                      [12, 45, 15, 11, 14, 15, 32, 22], (

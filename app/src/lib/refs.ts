@@ -116,8 +116,18 @@ export function resolveQuote(lines: LinesFile, page: number, quote: string, line
   return null
 }
 
-/** A quote of refs prints text, by the matching of resolveQuote. */
-export const quoted = (text: string, refs: Ref[]) => !!norm(text) && refs.some((r) => !!r.q && norm(r.q).includes(norm(text)))
+/** A quote of refs prints text, by the matching of resolveQuote, from the start of a word to the end of one: a code
+ * the reading made by shortening a word, "BRANDTÄTN" of "brandtätning", is not printed. */
+export function quoted(text: string, refs: Ref[]) {
+  const target = norm(text)
+  return !!target && refs.some((r) => {
+    let all = ''
+    const edges = new Set([0])
+    for (const piece of r.q?.replace(/­/g, '').match(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu) ?? []) edges.add((all += norm(piece)).length)
+    for (let at = all.indexOf(target); at >= 0; at = all.indexOf(target, at + 1)) if (edges.has(at) && edges.has(at + target.length)) return true
+    return false
+  })
+}
 
 /** Chip text: the ref's own label, else "E-BSK s. 13". Pass pages to drop "s. 1" on single-page docs (drawings). */
 export const refLabel = (r: Ref, short: (doc: string) => string, pages?: (doc: string) => number) =>

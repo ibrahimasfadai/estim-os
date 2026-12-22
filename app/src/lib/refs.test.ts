@@ -46,6 +46,15 @@ test('a text is quoted when a quote of the refs prints it, as resolveQuote match
   expect(quoted('', refs)).toBe(false)
 })
 
+test('a code the reading shortened from a word of the quote is not quoted', () => {
+  const refs: Ref[] = [{ d: 'D1', p: 1, q: 'Brandtätning av genomföringar' }, { d: 'D2', p: 1, q: 'Glamox D70-S195 G2' }]
+  expect(quoted('BRANDTÄTN', refs)).toBe(false)
+  expect(quoted('Brandtätning', refs)).toBe(true)
+  expect(quoted('D70-S195', refs)).toBe(true)
+  expect(quoted('D70', refs)).toBe(true)
+  expect(quoted('S19', refs)).toBe(false)
+})
+
 test('a word broken over two lines, quoted joined as the check step keeps it, is boxed on both lines', () => {
   const lines: LinesFile = [[[10, 34, 60, 2, 'Kabelstegen monteras under bjälk'], [10, 37, 55, 2, 'laget i hela korridoren.']]]
   expect(resolveQuote(lines, 1, 'monteras under bjälklaget i hela')?.map((r) => r[1])).toEqual([34, 37])

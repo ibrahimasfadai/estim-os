@@ -685,11 +685,13 @@ def test_the_purchase_list_writes_tender_text_that_looks_like_a_formula_as_text(
 
 def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay():
     """The prose of a private reading as the screens and both files read it. A text that holds a code the tender
-    prints, here D4 as a door type, stays whole; a reading with no checkpoint keeps every code."""
+    prints and the row does not cite, here D4 as a door type, stays whole. With no checkpoint every code counts as
+    printed, so only a code of a document the row cites is named."""
     def doc(i, name, summary=""):
-        return {"id": i, "name": name, "short": i, "pages": [{"status": "read", "summary": summary}]}
+        return {"id": i, "name": name, "short": name, "file": f"{name}.pdf",
+                "pages": [{"status": "read", "summary": summary}]}
 
-    ref = {"d": "D1", "p": 3, "line": 0, "endLine": 0, "q": "Uttag i D1"}
+    ref = {"d": "D1", "p": 3, "line": 0, "endLine": 0, "q": "Uttag"}
     estimate = {"q": 4, "lo": 2, "hi": 6, "basis": "D16 rad 4"}
     docs = [doc("D1", "Rambeskrivning el", "Hänvisar till D16"), doc("D4", "Administrativa föreskrifter"),
             doc("D16", "Armaturlista")]
@@ -706,7 +708,7 @@ def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay()
          "products": [{"id": "p1", "name": "Armatur ur D16", "data": "D16 rad 1", "q": 7, "refs": [ref],
                        "estimate": estimate}],
          "overview": {"scopeIn": ["Uttag enligt D1"], "scopeOut": ["Allt i D16"], "lead": "D1"}, "docs": docs}
-    out = named(b, docs, [{"id": d["id"], "printed": d["id"] == "D4"} for d in docs])
+    out = named(b, b, [{"id": d["id"], "printed": d["id"] == "D4"} for d in docs])
     el, lista = "Rambeskrivning el", "Armaturlista"
     post = out["posts"][0]
     assert [out["sections"][0]["name"], out["sections"][0]["scope"]] == [f"{el} uttag", f"Enligt {el}"]
@@ -726,7 +728,69 @@ def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay()
     assert out["overview"] == {"scopeIn": [f"Uttag enligt {el}"], "scopeOut": [f"Allt i {lista}"], "lead": "D1"}
     assert out["docs"][0]["pages"][0]["summary"] == f"Hänvisar till {lista}"
     assert [d["name"] for d in out["docs"]] == [d["name"] for d in docs] and out["flags"][0]["refs"] == [ref]
-    assert named(b, docs, None) is b
+    unknown = named(b, b, None)
+    assert [unknown["posts"][0][k] for k in ("name", "ingar")] == [f"Uttag enligt {el}", "Allt i D16"]
+
+
+def test_no_chip_text_or_excel_cell_shows_a_code_of_the_reading():
+    """As Finland's reading of the 402-page tender has them. Its short "E-61-01-1110 (D84)" for the file
+    EL/E-61-01-1100.pdf holds the reading's code, so chips and the Excel name the file. The tender prints D70 only in
+    "Glamox D70-S195", yet a count or a quantity that cites the drawing D70 is named. A post's prose that names a shared
+    row or a requirement listing the post puts it as the place of its source. A word a quote of the row prints, or a
+    hyphen joins to a code, is the tender's and stays: the product that cites D70, a door type D70 its post quotes, S1
+    and K3 in "YD11-K3". The id of a row with no source stays too."""
+    def doc(i, file, short, pages=1):
+        return {"id": i, "name": f"EL/{file}", "file": file, "short": short,
+                "pages": [{"status": "read", "summary": ""}] * pages}
+
+    def ref(d, p=1, q="Uttag"):
+        return {"d": d, "p": p, "line": 1, "endLine": 1, "q": q}
+
+    def row(i, posts, *source):
+        return {"id": i, "posts": posts, "cells": {}} | ({"refs": list(source)} if source else {})
+
+    docs = [doc("D84", "E-61-01-1100.pdf", "E-61-01-1110 (D84)"),
+            doc("D70", "A-48-1-05-1100 DÖRRTYPER.pdf", "Dörrar botten/källare"),
+            doc("D90", "E-63-01-1100.pdf", "E-63-01-1100"), doc("D94", "E-BSK.pdf", "E-BSK", 30)]
+    count = {"id": "n60", "refs": [ref("D70")], "cells": {"how": "Räknade dörrar med symbol A på ritning D70 sida 1."}}
+    b = {"docs": docs,
+         "posts": [{"nr": "1.1", "name": "Projektering", "note": "Inventering enligt krav K468.",
+                    "estimate": {"q": 1, "lo": 1, "hi": 1, "basis": "Med 20 h centralinventering (S2)."},
+                    "refs": [ref("D94", 13)]},
+                   {"nr": "1.3", "name": "Inventering", "basis": "S4", "refs": [ref("D94", 13)]},
+                   {"nr": "1.9", "name": "Drift", "note": "Med 4 h driftutbildning (ref shared S5) samt DU-pärm.",
+                    "refs": [ref("D94", 28)]},
+                   {"nr": "1.10", "name": "Service", "note": "Fyra besök (S6).", "refs": [ref("D94", 28)]},
+                   {"nr": "4.4", "name": "Sensorer", "note": "11 st slavsensorer S1 vid YD11-K3.",
+                    "refs": [ref("D90", q="Slavsensor S1")]},
+                   {"nr": "5.5", "name": "Dörrautomatik", "basis": "Räknat på ritning D70.", "refs": [ref("D94", 12)],
+                    "qtyRefs": [ref("D70")]},
+                   {"nr": "5.6", "name": "Dörrtyp", "note": "Dörr D70 typ 2 enligt ritning.",
+                    "refs": [ref("D70", q="Dörr D70 typ 2")]}],
+         "products": [{"id": "p1", "name": "Glamox D70-S195 G2", "refs": [ref("D70", q="Armatur L10t")]}],
+         "krav": [{"id": "K468", "text": "20 h inventering", "posts": ["1.1"], "refs": [ref("D94", 13)]},
+                  {"id": "K3", "text": "Dörrautomatik", "posts": ["4.4"], "refs": [ref("D70")]}],
+         "tables": [{"id": "shared", "title": "Gemensamma", "cols": [], "rows": [
+                        row("S1", ["4.4"], ref("D94", 3)), row("S2", ["1.1"], ref("D94", 3)),
+                        row("S4", ["1.3"], ref("D94", 13)), row("S5", ["1.9"], ref("D94", 28)), row("S6", ["1.10"])]},
+                    {"id": "counts", "title": "Antal", "cols": [], "rows": [count]}]}
+    out = named(b, b, [{"id": d["id"], "printed": d["id"] == "D70"} for d in docs])
+    assert [d["short"] for d in out["docs"]] == ["E-61-01-1100", "Dörrar botten/källare", "E-63-01-1100", "E-BSK"]
+    drawing = "EL/A-48-1-05-1100 DÖRRTYPER.pdf"
+    assert out["tables"][1]["rows"][0]["cells"]["how"] == f"Räknade dörrar med symbol A på ritning {drawing} sida 1."
+    assert out["products"][0]["name"] == "Glamox D70-S195 G2"
+    assert out["posts"][0]["estimate"]["basis"] == "Med 20 h centralinventering (E-BSK s. 3)."
+    assert [(p["nr"], p.get("basis"), p.get("note")) for p in out["posts"]] == [
+        ("1.1", None, "Inventering enligt krav E-BSK s. 13."), ("1.3", "S4", None),
+        ("1.9", None, "Med 4 h driftutbildning (E-BSK s. 28) samt DU-pärm."), ("1.10", None, "Fyra besök (S6)."),
+        ("4.4", None, "11 st slavsensorer S1 vid YD11-K3."), ("5.5", f"Räknat på ritning {drawing}.", None),
+        ("5.6", None, "Dörr D70 typ 2 enligt ritning.")]
+    post = {"nr": "2.2", "sec": "2", "name": "Golvbox", "unit": "st", "q": 4, "t": 1, "lvl": "R",
+            "refs": [ref("D94", 11)], "qtyRefs": [ref("D84")]}
+    result = replay("run", "Bilia", "1", {"posts": [post], "checklist": [], "flags": [], "krav": [], "products": []},
+                    {"refs": [ref("D84")]}, b"", [])
+    rows = list(openpyxl.load_workbook(io.BytesIO(excel(result, docs)), data_only=True)["Kalkyl"].values)
+    assert rows[1][6] == "E-61-01-1100, E-BSK s. 11"
 
 
 def test_the_purchase_list_follows_the_excel_files_rights(review, owner, site, google):

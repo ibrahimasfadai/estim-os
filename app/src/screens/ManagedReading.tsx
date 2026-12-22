@@ -45,6 +45,7 @@ function Step({ s }: { s: StepLine }) {
       {s.mark === 'done' ? <Tick /> : s.mark === 'active' ? <Spin size={13} /> : <span style={{ width: 13, display: 'flex', justifyContent: 'center' }}><Dot size={5} /></span>}
       <span style={{ fontSize: 13.5, color: s.mark === 'wait' ? GREY : 'var(--ink)', fontWeight: s.mark === 'active' ? 500 : 400 }}>{s.label}</span>
       {s.mark === 'active' && <span className="ell" style={{ color: GREY }}>Pågår…</span>}
+      {s.detail && <span className="ell" style={{ color: GREY }}>{s.detail}</span>}
     </div>
   )
 }

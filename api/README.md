@@ -2,7 +2,7 @@
 
 ## Private tenders
 
-Use the [offline recovery drill](../deploy/recovery.md) for pilot migration, managed backups and rollback.
+Use the [offline recovery drill](../deploy/recovery.md) for managed backups and rollback.
 The SQLite commands below cover only the pilot database. Never reopen the shared pilot for invited users.
 
 Set `DATABASE_URL` in the API environment to a PostgreSQL connection URI or libpq connection string.
@@ -12,13 +12,9 @@ no ownership, superuser or row security bypass rights. The API checks the role a
 or falls back to SQLite after a connection error.
 
 The migration owner seeds firms, the initial admin membership and the initial tender owner assignment.
-A person is identified by the Google project and UID. The [offline import](../deploy/recovery.md) stores
-estimate summaries, bundles and screen evidence in PostgreSQL. Each API instance can start with an empty
-data directory. Row security limits imported runs and assets to the current assignment and pinned run.
-An incomplete or damaged published set blocks opening and editing that estimate. Imported tenders never
-fall back to disk. Keep the full private project and run trees separately for recovery.
+A person is identified by the Google project and UID. Each API instance can start with an empty data directory.
 
-Older local fixtures without the `imported` flag still use `runs/<uuid>/<run_id>` and `projects/<uuid>`.
+Older local fixtures still use `runs/<uuid>/<run_id>` and `projects/<uuid>`.
 New private submissions use the job records below. Local folders and process IDs have no authority over them.
 
 ### Invite a colleague

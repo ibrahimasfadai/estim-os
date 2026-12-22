@@ -1,4 +1,4 @@
-"""SQLite pilot backups and the shared checks for offline migration and recovery."""
+"""SQLite pilot backups and the shared checks for offline recovery."""
 import fcntl
 import hashlib
 import json
@@ -177,7 +177,8 @@ def isolated(output: Path) -> Iterator[Path]:
         stage.rename(output)
 
 
-# In foreign key order. Unknown tables require an explicit retention decision.
+# In foreign key order. Unknown tables require an explicit retention decision. Nothing writes the four legacy_ tables,
+# but the database holds them until #273 drops them.
 GLOBAL = {"firms": "id", "people": "id", "firm_buckets": "firm", "legacy_removals": "slug,at"}
 PROJECT = {"tenders": "id", "legacy_imports": "tender", "legacy_runs": "run_id", "legacy_assets": "run_id,path",
            "changes": "seq", "bid_status": "seq", "uploads": "tender",

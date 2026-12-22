@@ -20,7 +20,7 @@ export function MomentsCard() {
       </div>
       {secs.map((s) => {
         const ps = b.posts.filter((p) => p.sec === s.k && !p.outside)
-        const nOut = b.posts.filter((p) => p.sec === s.k && p.outside).length
+        const nOut = s.posts.filter((nr) => calc.options.includes(nr)).length
         const nMiss = ps.filter((p) => unknown.has(p.nr)).length
         const big = ps.map((p) => ({ name: p.name, h: calc.posts[p.nr]?.h ?? 0 })).sort((x, y) => y.h - x.h)[0]
         const revd = !!st.reviewed[s.k]

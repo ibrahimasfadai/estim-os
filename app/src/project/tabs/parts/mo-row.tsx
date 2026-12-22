@@ -55,7 +55,7 @@ export function PostRow({ p, selected }: { p: Post; selected: boolean }) {
   const qtyTxt = p.pctOf ? `${fmtH1(c.q ?? 0)} h` : unknown || c.q == null ? '–' : (c.lvl === 'SM' ? '≈ ' : '') + fmtQ(c.q)
   const srcRefs = [...(p.qtyRefs ?? []), ...p.refs]
   const srcTxt = srcRefs.length ? [...new Set(srcRefs.map(refText))].slice(0, 3).join(' · ') : ''
-  const noSrc = noSourceText(p)
+  const noSrc = uncountedPost(p) ? null : noSourceText(p)
   const stripe = selected ? 'inset 3px 0 0 var(--ink)' : `inset 3px 0 0 ${c.lvl === 'I' || c.lvl === 'SC' ? '#4A4870' : c.lvl === 'B' ? '#5E8A70' : c.lvl === 'R' ? '#B4CBBC' : c.lvl === 'SM' ? '#D39484' : c.lvl === 'A' ? '#D6BFA0' : 'transparent'}`
 
   return (
@@ -89,7 +89,7 @@ export function PostRow({ p, selected }: { p: Post; selected: boolean }) {
             : <>{guide && c.q != null && !c.qOverridden && !unknown && <><GuideMark sel={'p:' + p.nr} why={guide} /> </>}{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
-        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}><LevelChip lvl={c.lvl} q={c.q} colleague={byColleague(review, p.nr, me)} /></span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}>{!uncountedPost(p) && <LevelChip lvl={c.lvl} q={c.q} colleague={byColleague(review, p.nr, me)} />}</span>
       </div>
     </div>
   )

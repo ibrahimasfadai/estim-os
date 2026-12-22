@@ -150,7 +150,8 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const lev = (said.length ? said : distinctPlaces([...p.refs, ...qtyRefs])).slice(0, 4)
   const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : []).slice(0, 4)
   const pct = p.unit === '%'
-  const unknown = !!pc && !uncountedPost(p) && unknownQty(pc)
+  const lost = uncountedPost(p)
+  const unknown = !!pc && !lost && unknownQty(pc)
   const formula = postFormula(p, pc)
   const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
   const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
@@ -184,18 +185,20 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Kind glyph="ring-dark" label={`Post ${p.nr}`} />
-        <LevelChip lvl={lvl} q={pc?.q} colleague={colleague} />
+        {!lost && <LevelChip lvl={lvl} q={pc?.q} colleague={colleague} />}
       </div>
       <h2 style={h2}>{p.name}</h2>
       {p.note && <p style={note}>{p.note}</p>}
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
       {!formula && (lvl === 'SM' || unknown) && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>{origin(lvl, pc?.q)?.label ?? 'Saknar mängd'}</div>}
-      <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
-        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
-        <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-          {lev.length ? chips(lev, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p)}</span>}
-        </span>
-        <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
+      {(!lost || lev.length > 0 || p.outside) && <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
+        {(!lost || lev.length > 0) && <>
+          <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
+          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+            {lev.length ? chips(lev, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p)}</span>}
+          </span>
+        </>}
+        {!lost && <><span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ display: 'flex', gap: 8, alignItems: 'flex-start', lineHeight: 1.45, paddingTop: 3 }}>
             <span style={{ paddingTop: 4 }}><StatusGlyph kind={lvl === 'B' ? 'check' : lvl === 'R' ? 'check-light' : lvl === 'SM' ? 'x' : lvl === 'I' || lvl === 'SC' ? 'ring-dark' : lvl === 'A' ? 'half' : 'ring'} /></span>
@@ -211,7 +214,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
               <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>eller ändra mängden nedan</span>
             </span>
           )}
-        </span>
+        </span></>}
         {guide && pc?.q != null && !pc.qOverridden && !unknown && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Vägledande ritning</span>
           <Why refs={guide} chips={chips} />
@@ -226,7 +229,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
         </>}
         {p.pctOf && <><span style={{ color: 'var(--ink-2)' }}>Räknas på</span><span style={{ lineHeight: 1.5 }}>{p.pctOf.label}</span></>}
         {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}utanför totalen</span></>}
-      </div>
+      </div>}
       <Quantity p={p} />
       {!pct && p.lvl !== 'EXT' && !(t > 0) && (
         <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
@@ -237,7 +240,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       )}
       {/* a key of its own: with Comment's, React adds another list at each render */}
       <PostKrav key={`krav-${p.nr}`} nr={p.nr} />
-      {all.length ? <div data-testid="post-refs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips(all)}</div> : <NoPage />}
+      {all.length ? <div data-testid="post-refs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips(all)}</div> : !lost && <NoPage />}
       <Comment key={p.nr} p={p} />
       {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
       {!review && checks.length > 0 && <Related items={checks} title="Noteringar" />}
@@ -323,13 +326,14 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
   const sc = calc.sections.find((x) => x.k === k)
   if (!s || !sc) return null
   const ps = b.posts.filter((p) => p.sec === k)
+  const lost = ps.every(uncountedPost)
   const counts = { BR: 0, A: 0, S: 0 }
   for (const p of ps) { const l = calc.posts[p.nr]?.lvl; if (l === 'B' || l === 'R' || l === 'I' || l === 'SC') counts.BR++; else if (l === 'SM') counts.S++; else if (!uncountedPost(p)) counts.A++ }
   const segs: [number, string][] = [[sc.seg.B, 'var(--seg-B)'], [sc.seg.R + sc.seg.I, 'var(--seg-R)'], [sc.seg.A, '#D6BFA0'], [sc.seg.S, 'var(--seg-S)']]
   return (
     <>
       <div className="card" style={{ padding: 16 }}>
-        <Kind glyph={ps.every(uncountedPost) ? 'ring' : 'check'} label={`Avsnitt ${s.k}`} />
+        <Kind glyph={lost ? 'ring' : 'check'} label={`Avsnitt ${s.k}`} />
         <h2 style={h2}>{s.name}</h2>
         {s.scope && <p style={note}>{s.scope}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 12 }}>
@@ -339,7 +343,7 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
         <div style={{ display: 'flex', height: 6, borderRadius: 999, overflow: 'hidden', gap: 1, marginTop: 10, background: 'var(--row)' }}>
           {segs.filter(([v]) => v > 0).map(([v, col], i) => <span key={i} style={{ flex: `${v} 1 0`, background: col }} />)}
         </div>
-        <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6 }}>{counts.BR} bekräftade eller räknade, {counts.A} antagna{counts.S ? `, ${counts.S} saknas` : ''}.</div>
+        {!lost && <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 6 }}>{counts.BR} bekräftade eller räknade, {counts.A} antagna{counts.S ? `, ${counts.S} saknas` : ''}.</div>}
       </div>
       {refs.length > 0 && (
         <div className="card" style={{ marginTop: 12, overflow: 'hidden' }}>

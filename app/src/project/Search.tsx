@@ -18,6 +18,7 @@ import { fmtH, fmtNum } from '../lib/format'
 import { coverage, cut, linesCorpus, normQ, quotesCorpus, search, type Corpus, type Cut, type Results } from '../lib/search'
 import { loadLines } from '../viewers/data'
 import { LevelChip } from '../ui/LevelChip'
+import { uncountedPost } from '../lib/truth'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { requestOpen } from './Kallpanel/bus'
 import { underlagLink } from './underlag'
@@ -175,7 +176,7 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
                   <ResRow key={p.nr} active={i === active} onClick={rows[i].go} onHover={() => setPicked(i)}>
                     <span className="mono" style={tag}>{p.nr}</span>
                     <span className="ell" style={{ flex: 1, fontSize: 14 }}><Mark c={cut(p.name, qt)} /></span>
-                    <LevelChip lvl={pc?.lvl ?? p.lvl} q={pc?.q} />
+                    {!uncountedPost(p) && <LevelChip lvl={pc?.lvl ?? p.lvl} q={pc?.q} />}
                     <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)', width: 84, textAlign: 'right' }}>{pc?.inTotal ? `${fmtH(pc.h)} h` : '–'}</span>
                   </ResRow>
                 )

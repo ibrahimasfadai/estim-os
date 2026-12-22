@@ -81,9 +81,8 @@ describe('a finished private reading', () => {
     const none = show(All, { ...b, posts: lost(b.posts) }, null)
     expect(tag(none, 'ov-total')).toContain('–')
     expect(none).toContain('Visa leveranskrav')
-    expect(none).toContain('0 bekräftade eller räknade, 0 antagna.')
     expect(tag(none, 'in-total')).toContain('–')
-    for (const gone of ['Ladda ner', 'utanför totalen', 'veckor', 'Saknar mängd']) expect(none).not.toContain(gone)
+    for (const gone of ['Ladda ner', 'utanför totalen', 'veckor', 'Saknar mängd', 'bekräftade', 'Antalet', 'Utanför timmar']) expect(none).not.toContain(gone)
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {

@@ -184,7 +184,7 @@ export default function Moment() {
           </div>
         )}
 
-        {visible.length === 0 && optVisible.length === 0 && <div style={{ padding: '32px 16px', fontSize: 14, color: 'var(--ink-2)' }}>Inga poster matchar filtret.</div>}
+        {filtering && visible.length === 0 && optVisible.length === 0 && <div style={{ padding: '32px 16px', fontSize: 14, color: 'var(--ink-2)' }}>Inga poster matchar filtret.</div>}
       </div>
       )}
     </main>

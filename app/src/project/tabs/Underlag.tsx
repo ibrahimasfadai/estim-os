@@ -9,7 +9,7 @@ import { useProject } from '../context'
 import { fmtH, fmtNum, plural } from '../../lib/format'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { keptPages, pageKey, postsOnDoc } from '../../viewers/pageIndex'
-import { kravKey, unreadFiles } from '../../lib/truth'
+import { kravKey, uncountedPost, unreadFiles } from '../../lib/truth'
 import { unreadLine } from '../../app/reading'
 import { isDrawing, isList, orderGroups, pageKind, type PageKind } from './parts/ul-docs'
 import { BackPill, FileSelect, OneFile } from './parts/ul-file'
@@ -170,7 +170,7 @@ function DocRow({ d, c, open, n, h, first, onOpen }: { d: Doc; c: Record<PageKin
 }
 
 function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen?: () => void }) {
-  const { calc } = useProject()
+  const { b, calc } = useProject()
   const ps = f.posts.filter((nr) => calc.posts[nr])
   const h = ps.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
   const nrs = ps.length > 8 ? ps.slice(0, 8).join(', ') + ' …' : ps.join(', ')
@@ -188,7 +188,7 @@ function FlagRow({ f, on, onOpen }: { f: Flag; on: boolean; onOpen?: () => void 
       </span>
       {ps.length > 0
         ? <span className="num" style={{ textAlign: 'right', fontSize: 13.5, whiteSpace: 'nowrap' }}>
-            <span style={{ display: 'block', lineHeight: '20px' }}>Påverkar {plural(ps.length, 'post', 'poster')} · {fmtH(h)} h <span style={{ color: 'var(--arrow)' }}>→</span></span>
+            <span style={{ display: 'block', lineHeight: '20px' }}>Påverkar {plural(ps.length, 'post', 'poster')} · {b.posts.some((p) => uncountedPost(p) && ps.includes(p.nr)) ? '–' : `${fmtH(h)} h`} <span style={{ color: 'var(--arrow)' }}>→</span></span>
             <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>{nrs}</span>
           </span>
         : <span style={{ fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>Ingen post kopplad</span>}

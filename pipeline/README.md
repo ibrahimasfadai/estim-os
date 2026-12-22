@@ -193,8 +193,8 @@ with an unreadable receipt stops the reading. Inspect the ledger and the outstan
 
 When our own check rejects both answers to the plan (`frame`) or to a section (`posts-<k>`), the reading goes on
 without it. `missing` under `integrated` holds the step and the check's words. The posts of a missing
-section stand outside the total as `EXT` with no unit, and no requirement is linked to them. A percentage of such a post
-loses its unit too. The app and the Excel file count the posts without a unit. Without a plan the result has its
+section stand outside the total as `EXT` with no unit, and so does a percentage of such a post. No requirement is
+linked to a post without a unit, and the app and the Excel file count these posts. Without a plan the result has its
 requirements and no posts. Every other step whose answer is rejected twice stops the reading.
 
 Each new integrated run starts with a `.replaceable` file. The API removes it before listing a finished run.

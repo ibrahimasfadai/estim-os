@@ -599,16 +599,18 @@ där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och l
     jobs = {i: pool.submit(posts, i, frame["sections"][i]) for i in order}
     replies = [jobs[i].result() for i in range(len(jobs))]
     draft = {**context, **reviewed.result()}
-    # No section or review still reads the plan, so it can change. A requirement only a missing section has is open.
     for section, reply in zip(frame["sections"], replies, strict=True):
         if not reply:
-            planned = [o for o in frame["outline"] if o["sec"] == section["k"]]
-            reply.update(products=[], tallies=[], posts=[uncounted(o) for o in planned])
-            for o in planned:
-                o["krav"] = []
+            reply.update(products=[], tallies=[],
+                         posts=[uncounted(o) for o in frame["outline"] if o["sec"] == section["k"]])
     for key in ("posts", "tallies", "products"):
         draft[key] = [entry for reply in replies for entry in reply[key]]
     draft["posts"] = without_low_rates(draft["posts"])
+    # No section or review still reads the plan, so it can change. A requirement only such posts have is open.
+    lost = {p["nr"] for p in draft["posts"] if not p["unit"]}
+    for o in frame["outline"]:
+        if o["nr"] in lost:
+            o["krav"] = []
     for section, reply in zip(frame["sections"], replies, strict=True):
         for product in reply["products"]:
             product["id"] = section["k"] + "/" + product["id"]

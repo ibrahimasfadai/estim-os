@@ -163,7 +163,7 @@ def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delive
     result = replay("run", "Husen", "1", b, {"refs": []}, b"", [])
     assert not result["blocked"] and not takes(result["posts"][0], 5)
     total = list(load_workbook(io.BytesIO(excel(result, b["docs"])))["Kalkyl"].values)[-1]
-    assert total == ("Totalt", "Husen", None, None, None, 4, "4 poster utanför totalen", None)
+    assert total == ("Totalt", "Husen", None, None, None, 4, "4 poster utanför kalkylen", None)
 
 
 @pytest.mark.parametrize("missing", [False, True])
@@ -196,4 +196,4 @@ def test_a_percentage_above_the_posts_it_rests_on_has_their_hours(tmp_path, miss
         (nr, 0 if nr in outside else pytest.approx(h)) for nr, h in hours.items()]
     assert result["hours"] == pytest.approx(closed["hours"]) == pytest.approx(2.42 if missing else 6.8842)
     total = list(load_workbook(io.BytesIO(excel(result, got.bundle["docs"])))["Kalkyl"].values)[-1]
-    assert total[6] == ("3 poster utanför totalen" if missing else None)
+    assert total[6] == ("3 poster utanför kalkylen" if missing else None)

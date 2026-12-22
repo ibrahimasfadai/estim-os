@@ -37,7 +37,7 @@ export function MomentsCard() {
               <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3, minWidth: 0 }}>
                 <span className="num">{plural(ps.length, 'post', 'poster')}</span>
                 {nMiss > 0 && <span className="num" style={{ color: 'var(--danger)' }}>{nMiss} saknar mängd</span>}
-                {nOut > 0 && <span className="num" style={{ color: 'var(--danger)' }}>{nOut} utanför totalen</span>}
+                {nOut > 0 && <span className="num" style={{ color: 'var(--danger)' }}>{nOut} utanför kalkylen</span>}
                 {big && big.h > 0 && ps.length > 1 && <span className="ell num" style={{ minWidth: 0, maxWidth: '100%' }}>störst: {big.name}, {fmtH1(big.h)} h</span>}
               </span>
             </span>

@@ -268,8 +268,8 @@ describe('words that would claim too much', () => {
     expect(resultStep(done, true)).toEqual({ text: 'Komplett, redo att skicka', color: '#5E8A70' })
     const lost = post({ nr: '2', q: null, lvl: 'EXT', unit: '' })
     const partial = (posts: Post[]) => nextStep({ flags: [], krav: [], posts }, true, true).text
-    expect(partial([post({ nr: '1', q: 2 }), lost])).toBe('1 post utanför totalen')
-    expect(partial([post({ nr: '1', q: 2 }), lost, post({ nr: '3', q: 2, outside: true })])).toBe('2 poster utanför totalen')
+    expect(partial([post({ nr: '1', q: 2 }), lost])).toBe('1 post utanför kalkylen')
+    expect(partial([post({ nr: '1', q: 2 }), lost, post({ nr: '3', q: 2, outside: true })])).toBe('2 poster utanför kalkylen')
     expect([partial([lost]), partial([])]).toEqual(['Läsningen stannade', 'Läsningen stannade'])
   })
 })

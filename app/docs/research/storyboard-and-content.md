@@ -479,7 +479,7 @@ The old questions about A-ritningar, T1 and spis are deleted; the documents answ
 | "Utkast" on every project | Kolven "Under kalkyl", Ekorren "Frågor skickade", Fågeln "Klar att skicka" |
 | "Lägg på era priser…", "4 förbehåll saknar pris", "Lärt av Volt · Inga regler än", "Saknar pris", "Offert från konstruktör", "Projektering via konstruktör ingår inte i timmarna" | Delete |
 | "estims schablon", "Tid (estims schablon)", "Antagen av estim" | "Tid per enhet" with the norm chip; "Antagen · bedömd, står inte i underlaget" |
-| "Prissatt med schablon" | "Mängd saknas · räknas utanför totalen" |
+| "Prissatt med schablon" | "Mängd saknas · räknas utanför kalkylen" |
 | Column "Säkerhet" | "Status" |
 | "63 av 82 lägenheter är antagna eftersom A-ritningarna saknas" | "82 lägenheter · rumstyper ur A-ritningarna" (after the recount) |
 | "Inte genomgångna: Administrativa föreskrifter…" | Delete |

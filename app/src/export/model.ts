@@ -149,7 +149,7 @@ export function anbudModel(b: ProjectBundle, calc: CalcResult, st: ProjState, no
     const c = calc.posts[p.nr]
     const h = c ? (c.q == null ? 0 : c.q * c.t) : 0
     const lvl = c?.lvl ?? p.lvl
-    const status = p.outside ? (p.option ? `Option ${p.option} · utanför totalen` : 'Utanför totalen') : (origin(lvl, c ? c.q : p.q) ?? LV[lvl]).label
+    const status = p.outside ? (p.option ? `Option ${p.option} · utanför kalkylen` : 'Utanför kalkylen') : (origin(lvl, c ? c.q : p.q) ?? LV[lvl]).label
     return {
       nr: p.nr, sec: p.sec, name: p.name,
       q: c?.q ?? p.q, unit: p.unit, t: c?.t ?? p.t, h: Math.round(h * 100) / 100,

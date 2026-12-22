@@ -30,7 +30,7 @@ function Row({ p }: { p: Product }) {
       </span>
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', color: 'var(--ink)', lineHeight: 1.4 }}>{p.name}</span>
-        {optionOnly(p, b.posts) && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>Option, utanför totalen</span>}
+        {optionOnly(p, b.posts) && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>Option, utanför kalkylen</span>}
       </span>
       <span style={{ textAlign: 'right' }}>
         <span className="num" data-testid="inkop-q" style={{ display: 'block', color: 'var(--ink)' }}>{missing ? '–' : fmtQ(p.q!)}</span>

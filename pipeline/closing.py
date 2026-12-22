@@ -300,7 +300,7 @@ def _quantity_issue(tally: dict, route: dict, posts: dict, uses: dict, planned: 
     if len(uses[nr]) != 1 or planned[nr] - {route["index"]}:
         return "Flera antal hänvisar till samma post. Kontrollera hur de ska räknas ihop."
     if post.get("outside") or post.get("option") or "%" in post["unit"] or post["t"] <= 0:
-        return "Posten är utanför totalen eller saknar direkt beräknad arbetstid."
+        return "Posten är utanför kalkylen eller saknar direkt beräknad arbetstid."
     if tally["n"] != post["q"] or tally["n"] <= 0:
         return f"Post {nr} har mängden {post['q'] if post['q'] is not None else 'okänd'}. Kontrollera avvikelsen."
     stated = tally.get("src")

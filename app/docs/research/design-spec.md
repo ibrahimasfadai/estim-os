@@ -333,7 +333,7 @@ Translucent inks such as `rgba(23,22,43,.6/.45/.38/.28/.12/.10/.045)` are used f
     - Right side: "Står i underlaget" at 44px, sub "av X h är bekräftat eller räknat ur ritning".
     - "Varifrån timmarna kommer": a 10px bar and legend tiles (auto-fit min 118). Each tile has a dot + label, hours at 28/200 and a sub. Labels: Bekräftad / Räknad / Satt av dig / Antagen / Saknas, with subs "Står i underlaget", "Ur ritning eller lista", "Bekräftad eller ändrad av dig", "Inte i underlaget, kan ändras", "Prissatt med schablon".
     - Review strip (`#F6F5F2`, radius 14): "Granskat av dig · n av 9 moment", a 4px bar, and "Fortsätt med moment k →" or "Alla moment granskade" in green.
-    - Flag link: "+ N poster utanför totalen, ≈ X h enligt schablon →".
+    - Flag link: "+ N poster utanför kalkylen, ≈ X h enligt schablon →".
   - **Bemanning** (`card soft`, **Baggen only**: `tidOn:!isK`): the −/+ stepper and the sub "40 h per montör och vecka, etapper och väntetider ej inräknade".
     - "≈ {veck}" at 72px + "veckor", where `veck = round(hoursIn/(mont*40))`.
     - "Jämför bemanning": three tiles for mont−2, mont and mont+2. Tile: radius 14, padding 11px 14px, bg `#ECEBE7`. The selected tile is white with `inset 1.5px #17162B`.
@@ -351,7 +351,7 @@ Translucent inks such as `rgba(23,22,43,.6/.45/.38/.28/.12/.10/.045)` are used f
   - Legend at line 489.
   - Nine rows, grid `26px minmax(180px,280px) 1fr 80px 96px 14px`, min-height 62.
     - Number, or a black 20px check circle once reviewed.
-    - Name 15/400 with meta ("N poster", red "N utanför totalen", "störst: …, X h").
+    - Name 15/400 with meta ("N poster", red "N utanför kalkylen", "störst: …, X h").
     - Segment bar.
     - "X h/lgh" (sections 1–4 only).
     - Hours 24/200.
@@ -387,7 +387,7 @@ Translucent inks such as `rgba(23,22,43,.6/.45/.38/.28/.12/.10/.045)` are used f
     - Mängd: qty + unit. Timmar. Säkerhet: glyph + label.
     - Clicking a row runs `pick('p',nr)`, which opens the panel.
   - **Per section footer** (bg `#FBFAF8`, right-aligned): a pill button (white, `inset 1px #DAD8D3`, 40h) with a 20px ring that gets a check. Text "Markera moment k som granskat" / "Du har gått igenom posterna och källorna". Once reviewed: "Granskat av dig 6 dec kl 14.05" / "Klicka för att ångra". It is saved to localStorage.
-  - An extra section "Utanför totalen: saknar mängd eller väntar på offert" (Baggen, `OUTON`) holds the SC/SP/EXT posts, with meta "Räknas inte in i totalen · …".
+  - An extra section "Utanför kalkylen: saknar mängd eller väntar på offert" (Baggen, `OUTON`) holds the SC/SP/EXT posts, with meta "Räknas inte in i totalen · …".
   - Empty state: "Inga poster matchar filtret."
 - **Per rum** (586–610): grid `24px 1fr 90px 120px 120px` with columns Rum, Antal, Tid per rum, Timmar.
   - Room rows have bg `rgba(23,22,43,.022)` and expand into a sub-table (`44px 1fr 90px 100px 110px 120px`: Nr, Ingår per rum, Antal, Tid per st, Tid per rum, Säkerhet). Footer: calculation "N × X h = Y h" and source text.
@@ -730,7 +730,7 @@ These icons are computed but never rendered: NAVI (House, Menu, CircleHelp, Buil
 - Reading card: "Vad estim har läst", "sidor", "Sida för sida →", "Varje sida har en status.", "krav", "Krav för krav →".
 - Row labels: "gav poster i kalkylen", "med krav och villkor", "lästa, inget för el", "att kontrollera", "skannade, behöver granskas", "granskade av dig", "kopplade till post, fråga eller risk", "styr material i befintliga poster", "utförandekrav utan egen kostnad", "markerade som täckta av dig", "utan post, kan påverka priset", "markerade som saknade".
 - Gaps: "N handlingar saknas i underlaget", "N uppgifter går isär mellan dokumenten".
-- Hours card: "Beräknad arbetstid", "h per lgh · N poster", "Står i underlaget", "av X h är bekräftat eller räknat ur ritning", "Varifrån timmarna kommer", "Granskat av dig · n av 9 moment", "Fortsätt med moment k →", "Alla moment granskade", "+ N poster utanför totalen, ≈ X h enligt schablon", "Projektering via konstruktör ingår inte i timmarna."
+- Hours card: "Beräknad arbetstid", "h per lgh · N poster", "Står i underlaget", "av X h är bekräftat eller räknat ur ritning", "Varifrån timmarna kommer", "Granskat av dig · n av 9 moment", "Fortsätt med moment k →", "Alla moment granskade", "+ N poster utanför kalkylen, ≈ X h enligt schablon", "Projektering via konstruktör ingår inte i timmarna."
 - Crew card: "Bemanning och tidplan", "40 h per montör och vecka, etapper och väntetider ej inräknade", "Färre montörer" / "Fler montörer", "N montörer", "≈ N veckor", "Jämför bemanning", "N v".
 - Assumptions: "Innan du lämnar anbud", "Det timmarna vilar på som inte står i underlaget", "N % av totalen".
 - Quantities: "Grundmängder" / "Mängder i projektet", "Räknade ur objektlista och ritningar" / "Det timmarna bygger på", "Övriga mängder", "N poster i kalkylen →", plus the `OVA` labels.
@@ -744,7 +744,7 @@ These icons are computed but never rendered: NAVI (House, Menu, CircleHelp, Buil
 - Columns: "Nr", "Post och källa", "Mängd", "Timmar", "Säkerhet".
 - Row text: "N poster", "Granskat", "Ingen källa kopplad", "Mängd saknas i underlaget", "1 post = X h".
 - Review: "Markera moment k som granskat", "Du har gått igenom posterna och källorna", "Granskat av dig {date}", "Klicka för att ångra".
-- Out-of-total section: "Utanför totalen: saknar mängd eller väntar på offert", "Räknas inte in i totalen".
+- Out-of-total section: "Utanför kalkylen: saknar mängd eller väntar på offert", "Räknas inte in i totalen".
 - Empty: "Inga poster matchar filtret."
 - Per rum: "Rum", "Antal", "Tid per rum", "Ingår per rum", "Tid per st", "Lägenhet, gemensamt", "Kök", "Badrum", "Separat WC", "Sovrum och halvrum", "Brandvarnare", "Fastighet, servis, provisorier och dokumentation", "Totalt".
 

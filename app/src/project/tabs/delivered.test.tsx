@@ -76,13 +76,13 @@ describe('a finished private reading', () => {
     const lost = (ps: Post[]) => ps.map((p) => ({ ...p, lvl: 'EXT' as const, q: null, unit: '', outside: undefined, pctOf: undefined }))
     useReadings.getInitialState().editable[b.meta.id] = true // the dialog opens for those who may edit
     const part = show(All, { ...b, posts: [...lost(b.posts.slice(0, 1)), ...b.posts.slice(1)] }, null)
-    expect(part.split('2 poster utanför totalen').length).toEqual(4)
+    expect(part.split('2 poster utanför kalkylen').length).toEqual(4)
     expect(part).toContain('Kalkyl i Excel')
     const none = show(All, { ...b, posts: lost(b.posts) }, null)
     expect(tag(none, 'ov-total')).toContain('–')
     expect(none).toContain('Visa leveranskrav')
     expect(tag(none, 'in-total')).toContain('–')
-    for (const gone of ['Ladda ner', 'utanför totalen', 'veckor', 'Saknar mängd', 'bekräftade', 'Antalet', 'Utanför timmar']) expect(none).not.toContain(gone)
+    for (const gone of ['Ladda ner', 'utanför kalkylen', 'veckor', 'Saknar mängd', 'bekräftade', 'Antalet', 'Utanför timmar']) expect(none).not.toContain(gone)
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {
@@ -179,7 +179,7 @@ describe('a finished private reading', () => {
   test('Inte i underlaget ends with the posts outside the total, as the Timmar card names them', () => {
     const b = stored('brf-lonnen')
     const html = show(BeforeCard, b, answer(b, { '1.2': 12, '1.3': 4 }, 25))
-    const out = '+ 1 post utanför totalen, ≈ 1,5 h enligt schablon'
+    const out = '+ 1 post utanför kalkylen, ≈ 1,5 h enligt schablon'
     expect(html).toContain(out)
     expect(html.indexOf(out) < html.indexOf('1 post saknar mängd')).toEqual(true)
   })

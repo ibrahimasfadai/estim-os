@@ -241,14 +241,18 @@ describe('a moment with only unknown quantities', () => {
     const b = bundle([...posts, post({ nr: '1.3', q: 2 })])
     expect(sectionUnknown(b.posts, computeCalc(b, emptyProj(), {}), true)).toBe(false)
   })
+  test('a moment of posts outside the hours has 0 h, and one estim could not count shows no hours', () => {
+    const shown = ['st', ''].map((unit) => { const b = bundle([post({ nr: '1.1', q: null, lvl: 'EXT', unit })]); return sectionUnknown(b.posts, computeCalc(b, emptyProj(), {}), true) })
+    expect(shown).toEqual([false, true])
+  })
 })
 
 describe('words that would claim too much', () => {
   test('a list row with nothing open is not called done with the backend, and one with open items counts them', () => {
-    expect(nextStep({ flags: [], krav: [], posts: [] }, true, false)).toEqual({ open: false, text: 'Inga öppna punkter' })
-    expect(nextStep({ flags: [], krav: [], posts: [] }, false, false)).toEqual({ open: false, text: 'Klart' })
+    expect(nextStep({ flags: [], krav: [], posts: [post({ nr: '1', q: 2 })] }, true, false)).toEqual({ open: false, text: 'Inga öppna punkter' })
+    expect(nextStep({ flags: [], krav: [], posts: [post({ nr: '1', q: 2 })] }, false, false)).toEqual({ open: false, text: 'Klart' })
     const flags = (['saknas', 'motstrid', 'notering'] as const).map((kind) => ({ kind }) as Flag)
-    expect(nextStep({ flags, krav: [], posts: [] }, true, false)).toEqual({ open: true, text: '2 att komplettera' })
+    expect(nextStep({ flags, krav: [], posts: [post({ nr: '1', q: 2 })] }, true, false)).toEqual({ open: true, text: '2 att komplettera' })
   })
   test('a private result counts what Komplettera lists: the quantities read without one and the krav without a post (D51 b)', () => {
     const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
@@ -262,6 +266,11 @@ describe('words that would claim too much', () => {
     const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
     const done = nextStep({ flags, krav: [krav('fraga', ['1']), krav('kalkyl', ['1'])], posts: [post({ nr: '1', q: 2 })] }, true, true)
     expect(resultStep(done, true)).toEqual({ text: 'Komplett, redo att skicka', color: '#5E8A70' })
+    const lost = post({ nr: '2', q: null, lvl: 'EXT', unit: '' })
+    const partial = (posts: Post[]) => nextStep({ flags: [], krav: [], posts }, true, true).text
+    expect(partial([post({ nr: '1', q: 2 }), lost])).toBe('1 post utanför totalen')
+    expect(partial([post({ nr: '1', q: 2 }), lost, post({ nr: '3', q: 2, outside: true })])).toBe('2 poster utanför totalen')
+    expect([partial([lost]), partial([])]).toEqual(['Läsningen stannade', 'Läsningen stannade'])
   })
 })
 

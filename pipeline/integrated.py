@@ -478,8 +478,33 @@ def form_review_flag(review: dict) -> dict:
             "title": title, "desc": f"{place} {detail}"}
 
 
+def uncounted(post: dict) -> dict:
+    """A post estim could not count. It stands outside the total, and it alone has no unit, which is its mark."""
+    out = {"refs": [], **post, "q": None, "unit": "", "t": 0, "lvl": "EXT"}
+    out.pop("pctOf", None)
+    out.pop("basis", None)
+    return out
+
+
+def without_low_rates(posts: list) -> list:
+    """A percentage of a post estim could not count would be too low, so it is not counted either. An option gives no
+    hours to a percentage."""
+    out, lost = [], []
+    for post in posts:
+        base = post.get("pctOf") or {}
+        if post["lvl"] != "EXT" and any(
+                p["nr"] in base.get("posts", []) or p["sec"] in base.get("secs", []) for p in lost):
+            post = uncounted(post)
+        if not post["unit"] and not post.get("outside"):
+            lost.append(post)
+        out.append(post)
+    return out
+
+
 def sections(ops: Operations, pool: ThreadPoolExecutor, frame: dict, rows: list, lists: tuple, tallies: list,
              routes: dict | None = None) -> dict:
+    if not frame["outline"]:
+        return {"krav": rows, **frame, **{k: [] for k in ("posts", "tallies", "products", "flags", "checklist")}}
     pages = frame["pages"]
     originals = {(f["id"], p["p"]): p["original"] for f in ops.reader.intake["files"] for p in f["pages"]
                  if "original" in p}
@@ -574,8 +599,18 @@ där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och l
     jobs = {i: pool.submit(posts, i, frame["sections"][i]) for i in order}
     replies = [jobs[i].result() for i in range(len(jobs))]
     draft = {**context, **reviewed.result()}
+    for section, reply in zip(frame["sections"], replies, strict=True):
+        if not reply:
+            reply.update(products=[], tallies=[],
+                         posts=[uncounted(o) for o in frame["outline"] if o["sec"] == section["k"]])
     for key in ("posts", "tallies", "products"):
         draft[key] = [entry for reply in replies for entry in reply[key]]
+    draft["posts"] = without_low_rates(draft["posts"])
+    # No section or review still reads the plan, so it can change. A requirement only such posts have is open.
+    lost = {p["nr"] for p in draft["posts"] if not p["unit"]}
+    for o in frame["outline"]:
+        if o["nr"] in lost:
+            o["krav"] = []
     for section, reply in zip(frame["sections"], replies, strict=True):
         for product in reply["products"]:
             product["id"] = section["k"] + "/" + product["id"]
@@ -596,7 +631,7 @@ def reconcile(ops: Operations, draft: dict, issues: list) -> None:
         for key in ("flags", "checklist", "products"):
             ids(draft[key] + answer[key])
 
-    steps = ("frame", "review", *("posts-" + section["k"] for section in draft["sections"]))
+    steps = ("frame", "review", *("posts-" + s["k"] for s in draft["sections"] if "posts-" + s["k"] not in ops.missing))
     context = {k: draft[k] for k in ("posts", "tables", *keys)}
     result = ops.generate(7_000_000, "reconcile", "reconcile", RULES + CALCULATED, RECONCILE, frozenset(),
                           [part("KALKYL", context, ops.workbooks), conflicts], steps, verify,
@@ -785,7 +820,11 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
 
     if ops.quality:
         tallies = measurements.fields(tallies, reader.intake, ops.lines)
-    frame = pool.submit(plan_frame, ops, rows, advice, tallies, pages, every).result()
+    # Without a plan nothing is counted, and the requirements still have their sources.
+    frame = pool.submit(plan_frame, ops, rows, advice, tallies, pages, every).result() or {
+        "meta": {**dict.fromkeys(("name", "client", "kind", "deadline", "contract", "role"), ""),
+                 "kpi": {"label": "", "count": 0}},
+        **{k: [] for k in ("sections", "tables", "fill", "outline", "aside")}}
     routes = routing.plan(frame, tallies) if ops.quality else None
     frame.pop("tallyPlan", None)
     draft = sections(ops, pool, frame, rows, lists, tallies, routes)

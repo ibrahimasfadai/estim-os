@@ -188,7 +188,7 @@ The API checks tender assignment on each request. Responses use `no-store`.
 | `GET` | Read the current calculation, checked citations, the posts that block and the decisions. |
 | `GET /page?attempt=&d=&p=` | Open a page cited by the final result. The preview route retains its original limits. |
 | `POST /correct` | Owners and editors send `{revision, nr, quantity}`. The correction invalidates approval. A quantity set back to the reading's is no correction. |
-| `POST /export` | The owner sends `{revision}` to approve the calculation and download it as Excel. An editor downloads only an approved one. |
+| `POST /export` | The owner sends `{revision}` to approve the calculation and download it as Excel. An editor downloads only an approved one. A result in which no post counts has no file, here or from `/purchases`, and gets 409. |
 | `POST /purchases` | The purchase list as CSV, with the rows and first four columns of the Excel file's Inköp. Who may download it is as for `/export`, and it approves nothing. |
 
 The server serializes decisions and exports per reading. A stale revision gets 409. It binds the original

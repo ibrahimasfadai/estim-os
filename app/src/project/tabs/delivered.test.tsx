@@ -10,9 +10,10 @@ import { readFileSync } from 'node:fs'
 import type { ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
-import type { ProjectBundle } from '../../types/bundle'
+import type { Post, ProjectBundle } from '../../types/bundle'
 import type { Review } from '../../types/review'
 import { projectTabs, tabOpen } from '../../app/nav'
+import { useReadings } from '../../app/readings'
 import { reviewCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
@@ -23,7 +24,10 @@ import Installningar from './Installningar'
 import Krav from './Krav'
 import Mangder from './Mangder'
 import Moment from './Moment'
-import { BeforeCard } from './parts/ov-before'
+import { ExportDialog } from '../ExportDialog'
+import { ContextCard } from '../Kallpanel/ContextCard'
+import { BeforeCard, GrundCard } from './parts/ov-before'
+import { CrewCard, HoursCard } from './parts/ov-hours'
 
 const stored = (slug: string): ProjectBundle =>
   JSON.parse(readFileSync(new URL(`../../../e2e-live/runs/${slug}/20260101-120000/bundle.json`, import.meta.url), 'utf8'))
@@ -63,6 +67,22 @@ describe('a finished private reading', () => {
       'Översikt', 'Underlag', 'Leveranskrav', 'Moment', 'Inköpslista', 'Mängdunderlag', 'Anbud', 'Inställningar',
     ])
     expect([tabOpen('fragor', true), tabOpen('fragor', false)]).toEqual([true, false])
+  })
+
+  test('the posts estim could not count stand at each total and over the files, and none reads as assumed or without a quantity', () => {
+    const All = () => <><HoursCard /><CrewCard /><GrundCard /><Installningar /><ExportDialog open onClose={() => {}} />
+      {['s:1', 'p:1.1'].map((sel) => <ContextCard key={sel} sel={sel} shown={null} onPulse={() => {}} sectionRefs={[]} />)}</>
+    const b = stored('brf-lonnen')
+    const lost = (ps: Post[]) => ps.map((p) => ({ ...p, lvl: 'EXT' as const, q: null, unit: '', outside: undefined, pctOf: undefined }))
+    useReadings.getInitialState().editable[b.meta.id] = true // the dialog opens for those who may edit
+    const part = show(All, { ...b, posts: [...lost(b.posts.slice(0, 1)), ...b.posts.slice(1)] }, null)
+    expect(part.split('2 poster utanför totalen').length).toEqual(4)
+    expect(part).toContain('Kalkyl i Excel')
+    const none = show(All, { ...b, posts: lost(b.posts) }, null)
+    expect(tag(none, 'ov-total')).toContain('–')
+    expect(none).toContain('Visa leveranskrav')
+    expect(tag(none, 'in-total')).toContain('–')
+    for (const gone of ['Ladda ner', 'utanför totalen', 'veckor', 'Saknar mängd', 'bekräftade', 'Antalet', 'Utanför timmar']) expect(none).not.toContain(gone)
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {

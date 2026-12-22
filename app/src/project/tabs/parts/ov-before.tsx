@@ -5,7 +5,7 @@ import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { refLabel } from '../../../lib/refs'
 import { LV } from '../../../ui/level'
 import type { RuntimeLvl } from '../../../types/bundle'
-import { assumedPosts, unknownPosts, unknownQty, unknownText } from '../../../lib/truth'
+import { assumedPosts, uncountedPost, unknownPosts, unknownQty, unknownText } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { Arrow, Chev, H3, fmtQ, outsideText, useGoTab } from './ov-shared'
 
@@ -78,7 +78,7 @@ export function GrundCard() {
     .filter((p) => !p.outside && !p.pctOf && p.unit !== '%' && p.unit !== 'h' && (calc.posts[p.nr]?.lvl === 'R' || calc.posts[p.nr]?.lvl === 'B') && (calc.posts[p.nr]?.q ?? 0) > 1)
     .sort((a, c) => calc.posts[c.nr].h - calc.posts[a.nr].h)
     .slice(0, 6), [b, calc])
-  const inTotal = b.posts.filter((p) => !p.outside)
+  const inTotal = b.posts.filter((p) => !p.outside && !uncountedPost(p))
   const chipOf = (nr: string, lvl: RuntimeLvl): Chip => { const c = calc.posts[nr]; return c && unknownQty(c) ? 'SM' : CHIP_OF[c?.lvl ?? lvl] }
   const by = (Object.keys(CHIP) as Chip[]).map((l) => [l, inTotal.filter((p) => chipOf(p.nr, p.lvl) === l).length] as const).filter(([, n]) => n > 0)
   return (

@@ -54,7 +54,7 @@ export async function buildCalcXlsx(m: AnbudDocModel): Promise<Blob> {
     row.getCell(2).alignment = { wrapText: true, vertical: 'top' }
     row.getCell(9).alignment = { wrapText: true, vertical: 'top' }
   }
-  const tot = k.addRow(['', 'Totalt', null, null, null, m.totalHours])
+  const tot = k.addRow(['', 'Totalt', null, null, null, m.totalHours, m.partial])
   tot.font = { bold: true, color: { argb: INK } }
   tot.getCell(6).numFmt = HOURS
   tot.eachCell((c) => { c.border = { top: { style: 'thin', color: { argb: INK } } } })

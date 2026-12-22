@@ -116,7 +116,7 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
     for p in bundle["posts"]:
         nr = p["nr"]
         if p.get("outside") or p["lvl"] == "EXT":
-            missing[nr] = "outside"
+            missing[nr] = "outside" if p["unit"] else "missing"
             continue
         sections[p["sec"]].append(nr)
         if not _included(p) or (p["q"] is None and p["unit"] != "%"):
@@ -133,7 +133,13 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
 
 
 def _shared_rows(draft: dict):
-    return (row for table in draft["tables"] if table["id"] == "shared" for row in table["rows"])
+    """The plan's shared quantities, without the posts estim could not count and the rows only such posts share."""
+    lost = {p["nr"] for p in draft["posts"] if not p["unit"]}
+    for table in draft["tables"]:
+        for row in table["rows"] if table["id"] == "shared" else ():
+            kept = [nr for nr in row["posts"] if nr not in lost]
+            if kept or not row["posts"]:
+                yield {**row, "posts": kept}
 
 
 def _shared(row: dict, posts: dict) -> bool:
@@ -503,17 +509,14 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
             review(f"price-{k}", f"Ska {k} prissättas?", f"Kravet saknar kalkylpost. {row['text']}", [], row["refs"])
         numbers = [nr for nr, p in posts.items() if k in p["krav"] and not p.get("outside") and p["lvl"] != "EXT"]
         if row["cat"] in PRICED and len(numbers) > 1:
-            review(f"shared-{k}", f"Möjlig dubbelräkning i {', '.join(numbers)}",
-                   f"Posterna delar ett krav som kan vara räknat flera gånger. {row['text']}", numbers, row["refs"],
+            review(f"shared-{k}", f"Möjlig dubbelräkning i {', '.join(numbers)}", "", numbers, row["refs"],
                    internal=False)
 
     products = {p["id"]: p for p in draft["products"]}
     for step, change in sorted(corrections.items()):
         for key in change.get("links", ()):
             item = products[f"{step.removeprefix('posts-')}/{key}"]
-            review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}",
-                   "Inköpet var kopplat till ett krav som inte är ett materialkrav på dess poster. Kopplingen är "
-                   "borttagen. Kontrollera vara, mängd och leveransansvar.", item["posts"], item["refs"],
+            review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}", "", item["posts"], item["refs"],
                    internal=False)
         if nr := change.get("unused_pct"):
             review(f"review-{step}", f"Kontrollera beräkningen i {nr}",

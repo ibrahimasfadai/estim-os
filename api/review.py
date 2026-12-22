@@ -355,7 +355,7 @@ def takes(p: dict, q) -> bool:
 
 def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> dict | bytes:
     """The owner's Excel download approves the revision on screen, and the owner's purchase list approves nothing.
-    Anyone else downloads either file only of an approved revision."""
+    Anyone else downloads either file only of an approved revision. A result with nothing counted has neither file."""
     if action not in ("correct", "export", "purchases"):
         raise Refused(404, "unknown action")
     fields = {"revision", "nr", "quantity"} if action == "correct" else {"revision"}
@@ -370,6 +370,8 @@ def decide(db: Connection, slug: str, run: str, action: str, body, who: str) -> 
     if result["revision"] != body["revision"]:
         raise Refused(409, "stale revision")
     if action != "correct":
+        if not any(p["included"] for p in result["posts"]):
+            raise Refused(409, "no calculation")
         if not result["approved"]:
             if result["role"] != "owner":
                 raise Refused(409, "approval required")
@@ -453,7 +455,9 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
                      [12, 45, 15, 11, 14, 15, 32, 22], (
                          [p["nr"], p["name"], p["q"], p["unit"], p["t"], p["h"], sources(p),
                           level(p)] for p in result["posts"] if p["included"]))
-    estimate.append(["Totalt", result["name"], None, None, None, result["hours"]])
+    units = [p["unit"] for p in result["posts"] if p.get("outside") or not p["unit"]]
+    outside = f"{len(units)} post{'er' if len(units) > 1 else ''} utanför totalen"
+    estimate.append(["Totalt", result["name"], None, None, None, result["hours"], None if all(units) else outside])
     for cell in estimate[estimate.max_row]:
         cell.font = Font(bold=True)
     sheet("Inköp", "B2", ["Artikel", "Mängd", "Enhet", "E-nummer", "Poster", "Källa"],

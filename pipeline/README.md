@@ -195,7 +195,9 @@ When our own check rejects both answers to the plan (`frame`) or to a section (`
 without it. `missing` under `integrated` holds the step and the check's words. The posts of a missing
 section stand outside the total as `EXT` with no unit, and so does a percentage of such a post. No requirement is
 linked to a post without a unit, and the app and the Excel file count these posts. Without a plan the result has its
-requirements and no posts. Every other step whose answer is rejected twice stops the reading.
+requirements and no posts. Every other step whose answer is rejected twice stops the reading. On the live site its
+uploader can continue it, which checks the stored answers again and then asks that step once more (`api/README.md`,
+Managed jobs).
 
 Percentages are worked out after all other posts, in the plan's order, so one can stand above the posts it is a
 percentage of. The app and the API follow the same order.

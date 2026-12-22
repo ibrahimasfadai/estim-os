@@ -1161,33 +1161,42 @@ def resumed(user, url, env, state="completed"):
     return after
 
 
-def test_a_reading_stopped_by_a_pause_goes_on_for_its_uploader_and_pays_no_answer_twice(submitted, owner, site, google,
-                                                                                        environment):
+def test_a_reading_stopped_by_a_money_limit_goes_on_for_its_uploader_and_pays_no_answer_twice(submitted, owner, site,
+                                                                                              google, environment):
     company, _, user, url, _ = submitted
     cloud, env = environment
     authorize(owner, company)
     colleague, other = member(owner, google, site[0], company, "colleague")
     owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,'editor')", (company, url.split("/")[3], colleague))
     outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
-    control = f"projects/{PROJECT}/databases/ai-gateway-dev/documents/{serve.CONTROL}"
 
-    def pause(body):
+    def today(**counts):
+        """Set what the gateway counts of its limit for the day, 12 here, as another writer would."""
+        day, = (name for name in cloud.docs if "/documents/days/" in name)
+        cloud.docs[day].update({name: serve.encode(count) for name, count in counts.items()})
+        cloud.times[day] += "'"
+
+    def spend(body):
         if model_step(body) == "frame":
-            cloud.docs[control]["paused"] = {"booleanValue": True}
+            today(spent_usd=12.0)
         return answer(body)
 
-    cloud.model = pause
+    cloud.model = spend
     once(env)
     once(env)
     stopped = status(user, url)
-    assert (stopped["state"], stopped["refusal"], stopped["resumable"]) == ("stopped", "paused", True), stopped
+    assert (stopped["state"], stopped["refusal"], stopped["resumable"]) == ("stopped", "day", True), stopped
     paid, before = len(cloud.asked), stored(owner)
     assert paid and not status(other, url)["resumable"]
+    google.set({"outage": True})    # the sign-in is confirmed anew for a click, as for a submission
+    assert user("POST", url + "/retry")[0] == 503 and stored(owner) == before
+    google.set({"outage": False})
     assert [c("POST", url + "/retry")[0] for c in (other, outsider)] == [403, 403] and stored(owner) == before
 
-    # The pause still holds: the reading stops again, and nothing new is paid.
-    assert resumed(user, url, env, "stopped")["refusal"] == "paused" and len(cloud.asked) == paid
-    cloud.docs[control]["paused"] = {"booleanValue": False}
+    # The limit still holds: the reading stops again, and nothing new is paid.
+    assert resumed(user, url, env, "stopped")["refusal"] == "day" and len(cloud.asked) == paid
+    today(spent_usd=0.0, held_usd=0.0, booked_units=0, spent_floor_units=0)
+    cloud.model = answer
     assert user("POST", url + "/retry")[0] == 202
     queued = stored(owner)
     assert user("POST", url + "/retry")[0] == 409 and stored(owner) == queued

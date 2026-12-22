@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from collections import Counter, defaultdict
+from itertools import groupby
 
 from psycopg import Connection
 
@@ -151,16 +152,14 @@ def _review(db: Connection, slug: str, run: str) -> tuple[dict, dict]:
     """, (slug, run)).fetchone()
     if not row:
         raise Refused(404, "no completed estimate")
-    role, name, attempt, bundle, sources, fingerprint, intact, docs = row
+    role, name, attempt, bundle, sources, fingerprint, intact, checkpoint = row
     if not intact:
         raise Refused(409, "source changed")
     found = ((bundle.get("meta") or {}).get("name") or "").strip() or name
-    # The document codes the tender's page text prints as words, as the reading's checkpoint found them
-    # (pipeline/preview.py, _sources). The app names a document in prose only where none could be the tender's own.
-    printed = [d["id"] for d in docs if d["printed"]] if docs else None
-    # The revision keeps the name the tender was opened under, so an approval given before stays valid.
-    return {"role": role, **replay(run, name, attempt, bundle, sources, fingerprint, events(db, run)),
-            "name": found, "printed": printed}, bundle
+    # The revision keeps the name the tender was opened under and the reading's own prose, so an approval given before
+    # stays valid.
+    result = replay(run, name, attempt, bundle, sources, fingerprint, events(db, run))
+    return {"role": role, **named(result, bundle["docs"], checkpoint), "name": found}, bundle
 
 
 def events(db: Connection, run: str) -> list:
@@ -176,17 +175,57 @@ A4 = 2 ** 0.5  # height over width of a page no citation gives the shape of
 
 def delivered(db: Connection, slug: str) -> tuple[str, dict, dict, list | None]:
     """A private tender's finished reading while it is as published: its job, bundle, final sources and file check.
-    The bundle is the project's, so it carries the tender's id."""
+    The bundle is the project's, so it carries the tender's id, and names its documents as the screens do."""
     row = db.execute("""
-        SELECT j.id::text, r.bundle, r.sources, j.files FROM jobs j
+        SELECT j.id::text, r.bundle, r.sources, j.files, j.preview->'docs' FROM jobs j
         JOIN reading_results r ON (r.firm, r.job) = (j.firm, j.id)
         WHERE j.tender = %s AND r.bundle ? 'qualityReview'
         AND r.fingerprint = review_fingerprint(j.tender, r.bundle, r.sources, j.files)
     """, (slug,)).fetchone()
     if not row:
         raise Refused(404, "no completed estimate")
-    run, bundle, sources, files = row
-    return run, {**bundle, "meta": {**bundle["meta"], "id": slug}}, sources, files
+    run, bundle, sources, files, checkpoint = row
+    return run, named({**bundle, "meta": {**bundle["meta"], "id": slug}}, bundle["docs"], checkpoint), sources, files
+
+
+def named(b: dict, docs: list, checkpoint: list | None) -> dict:
+    """b with each document code that stands as a word in a prose field put as that document's name: the reading calls
+    the documents D1, D2 ... in its prose, which no estimator or client knows. The screens, the Excel and the purchase
+    list all read this text. checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py,
+    _sources), which say whether the tender's page text prints a code as a word: a text that holds one stays as it is,
+    since there the word may be the tender's, a door type "D4". A reading with no checkpoint keeps its codes. Only prose
+    changes; refs, quotes and figures do not."""
+    if not checkpoint:
+        return b
+    names = {d["id"]: d["name"] for d in docs}
+    printed = {d["id"] for d in checkpoint if d["printed"]}
+
+    def text(s):
+        if not s:
+            return s
+        words = ["".join(run) for _, run in groupby(s, str.isalnum)]
+        return s if printed.intersection(words) else "".join(names.get(w, w) for w in words)
+
+    def prose(row: dict, *keys: str) -> dict:
+        return row | {k: text(row[k]) for k in keys if k in row}
+
+    def estimated(row: dict) -> dict:
+        return row | {"estimate": prose(row["estimate"], "basis")} if row.get("estimate") else row
+
+    def table(x: dict) -> dict:
+        return prose(x, "title", "note") | {"cols": [prose(c, "label") for c in x["cols"]], "rows": [
+            r | {"cells": {k: text(v) if isinstance(v, str) else v for k, v in r["cells"].items()}} for r in x["rows"]]}
+
+    rows = {"sections": lambda s: prose(s, "name", "scope"),
+            "posts": lambda p: estimated(prose(p, "name", "basis", "ingar", "note")),
+            "flags": lambda f: prose(f, "title", "desc"), "krav": lambda k: prose(k, "text", "why"),
+            "checklist": lambda c: prose(c, "label", "note"), "tables": table,
+            "products": lambda p: estimated(prose(p, "name", "data")),
+            "docs": lambda d: d | {"pages": [prose(page, "summary") for page in d["pages"]]}}
+    out = b | {key: [shape(row) for row in b[key]] for key, shape in rows.items() if key in b}
+    if "overview" in b:
+        out["overview"] = b["overview"] | {k: [text(s) for s in b["overview"][k]] for k in ("scopeIn", "scopeOut")}
+    return out
 
 
 def manifest(slug: str, bundle: dict, sources: dict) -> dict:

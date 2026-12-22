@@ -27,7 +27,7 @@ from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from api import reading
-from api.review import excel, purchases, replay, takes
+from api.review import excel, named, purchases, replay, takes
 from pipeline import fast_extract
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
@@ -519,13 +519,15 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
 
 def supply(body):
     """Material obligations, a final-only citation on page 2, and "ST" on the first work item but "st" on its
-    linked purchase and on the second item."""
+    linked purchase and on the second item. The second item and its purchase name the first document by its code D1,
+    and the first purchase holds D2, which the first document prints as a door type."""
     step = model_step(body)
     code, result = answer(body)
     part = result["candidates"][0]["content"]["parts"][0]
     value = json.loads(part["text"].replace("Installera", "Leverera och montera"))
     if step == "frame":
         value["pages"]["sections"][0]["pages"][0]["p"] = [1, 2]
+        value["outline"][1]["name"] += " enligt D1"
     if step == "list-1":
         value["tallies"] = []
         for row in value["krav"]:
@@ -535,6 +537,10 @@ def supply(body):
     if step == "posts-1":
         value["posts"][0]["unit"] = "ST"
         value["posts"][0]["refs"].append(dict(d="D1", p=2, line=1, endLine=1, q=NOTE))
+        value["products"][0]["name"] = "Uttag vid D2 enligt D1"
+    if step == "posts-2":
+        value["posts"][0]["name"] += " enligt D1"
+        value["products"][0]["name"] = "Uttag enligt D1"
     part["text"] = json.dumps(value)
     return code, result
 
@@ -576,7 +582,10 @@ def workbook(reply, quantity):
     assert book["Kalkyl"]["F2"].data_type == "n"
     assert rows[1][2:8] == (quantity, "ST", 2, quantity * 2, "H1 s. 1, H1 s. 2", "Satt av dig")
     assert rows[-1] == ("Totalt", "Husen", None, None, None, quantity * 2 + 4, None, None)
-    assert list(book["Inköp"].values)[1][:3] == ("Uttag", quantity, "st")
+    # The reading's D1 is the document Hus 1, as on screen; a text that holds the tender's own D2 stays as it is.
+    assert [row[1] for row in rows[1:-1]] == ["Uttag hus 1", "Uttag hus 2 enligt Hus 1"]
+    assert [row[:3] for row in list(book["Inköp"].values)[1:]] == [
+        ("Uttag vid D2 enligt D1", quantity, "st"), ("Uttag enligt Hus 1", 2, "st")]
 
 
 def test_only_a_quantity_the_reading_did_not_give_blocks():
@@ -674,6 +683,50 @@ def test_the_purchase_list_writes_tender_text_that_looks_like_a_formula_as_text(
     assert rows.decode("utf-8-sig").splitlines()[1:] == ["'=1+1;2;'@st;'+46", "'-Kabel;1;m;'\t24"]
 
 
+def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay():
+    """The prose of a private reading as the screens and both files read it. A text that holds a code the tender
+    prints, here D4 as a door type, stays whole; a reading with no checkpoint keeps every code."""
+    def doc(i, name, summary=""):
+        return {"id": i, "name": name, "short": i, "pages": [{"status": "read", "summary": summary}]}
+
+    ref = {"d": "D1", "p": 3, "line": 0, "endLine": 0, "q": "Uttag i D1"}
+    estimate = {"q": 4, "lo": 2, "hi": 6, "basis": "D16 rad 4"}
+    docs = [doc("D1", "Rambeskrivning el", "Hänvisar till D16"), doc("D4", "Administrativa föreskrifter"),
+            doc("D16", "Armaturlista")]
+    b = {"sections": [{"k": "1", "name": "D1 uttag", "scope": "Enligt D1"}],
+         "posts": [{"nr": "1.1", "name": "Uttag enligt D1", "basis": "Antal från D1 s. 3", "ingar": "Allt i D16",
+                    "note": "Dörr D4 i D1", "q": 4, "refs": [ref], "estimate": estimate}],
+         "flags": [{"id": "f1", "title": "D16 saknar datum", "desc": "D16 s. 12", "refs": [ref]}],
+         "krav": [{"id": "k1", "text": "Enligt D1 ska", "why": "Se D16", "refs": [ref]}],
+         "checklist": [{"id": "c1", "label": "D1 kanalisation", "note": "Se D1", "state": "med"}],
+         "tables": [{"id": "t1", "title": "Armaturer ur D16", "note": "D16 s. 1",
+                     "cols": [{"k": "typ", "label": "Typ i D16"}],
+                     "rows": [{"id": "r1", "cells": {"typ": "Se D16", "n": 7}, "refs": [ref]}]}],
+         "products": [{"id": "p1", "name": "Armatur ur D16", "data": "D16 rad 1", "q": 7, "refs": [ref],
+                       "estimate": estimate}],
+         "overview": {"scopeIn": ["Uttag enligt D1"], "scopeOut": ["Allt i D16"], "lead": "D1"}, "docs": docs}
+    out = named(b, docs, [{"id": d["id"], "printed": d["id"] == "D4"} for d in docs])
+    el, lista = "Rambeskrivning el", "Armaturlista"
+    post = out["posts"][0]
+    assert [out["sections"][0]["name"], out["sections"][0]["scope"]] == [f"{el} uttag", f"Enligt {el}"]
+    assert [post[k] for k in ("name", "basis", "ingar", "note")] == [
+        f"Uttag enligt {el}", f"Antal från {el} s. 3", f"Allt i {lista}", "Dörr D4 i D1"]
+    assert post["estimate"] == {**estimate, "basis": f"{lista} rad 4"} and post["q"] == 4 and post["refs"] == [ref]
+    assert [out["flags"][0]["title"], out["flags"][0]["desc"], out["krav"][0]["text"], out["krav"][0]["why"]] == [
+        f"{lista} saknar datum", f"{lista} s. 12", f"Enligt {el} ska", f"Se {lista}"]
+    assert [out["checklist"][0]["label"], out["checklist"][0]["note"]] == [f"{el} kanalisation", f"Se {el}"]
+    table = out["tables"][0]
+    assert [table["title"], table["note"], table["cols"][0]["label"], table["rows"][0]["cells"]] == [
+        f"Armaturer ur {lista}", f"{lista} s. 1", f"Typ i {lista}", {"typ": f"Se {lista}", "n": 7}]
+    product = out["products"][0]
+    assert [product["name"], product["data"], product["estimate"]["basis"], product["q"]] == [
+        f"Armatur ur {lista}", f"{lista} rad 1", f"{lista} rad 4", 7]
+    assert out["overview"] == {"scopeIn": [f"Uttag enligt {el}"], "scopeOut": [f"Allt i {lista}"], "lead": "D1"}
+    assert out["docs"][0]["pages"][0]["summary"] == f"Hänvisar till {lista}"
+    assert [d["name"] for d in out["docs"]] == [d["name"] for d in docs] and out["flags"][0]["refs"] == [ref]
+    assert named(b, docs, None) is b
+
+
 def test_the_purchase_list_follows_the_excel_files_rights(review, owner, site, google):
     """The owner downloads it without approving, an editor only an approved version, and a viewer never."""
     user, url = review
@@ -688,7 +741,8 @@ def test_the_purchase_list_follows_the_excel_files_rights(review, owner, site, g
     code, headers, body = action(user, url, "purchases", initial)
     assert code == 200 and headers["Content-Type"] == "text/csv; charset=utf-8"
     assert headers["Cache-Control"] == "no-store" and "attachment" in headers["Content-Disposition"]
-    assert body.decode("utf-8-sig").splitlines() == ["Artikel;Mängd;Enhet;E-nummer", "Uttag;1;st;", "Uttag;2;st;"]
+    assert body.decode("utf-8-sig").splitlines() == [
+        "Artikel;Mängd;Enhet;E-nummer", "Uttag vid D2 enligt D1;1;st;", "Uttag enligt Hus 1;2;st;"]
     assert not status(user, url)["approved"]
     assert action(user, url, "export", initial)[0] == 200 and status(user, url)["approved"]
     code, _, again = action(editor, url, "purchases", initial)
@@ -702,12 +756,16 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
     assert row["managed"] and "reading" not in row and {"client", "place", "deadline"} <= row.keys()
     shown = status(user, url)
     cited = shown["sources"][0]
-    # A private reading keeps no page text: the app checks its codes against those the tender prints, here D2 on D1.
-    assert shown["printed"] == ["D2"]
+    # A private reading keeps no page text: its checkpoint says the tender prints D2, on D1, and not D1. The bundle and
+    # the calculation name D1 as the screens show it and keep a text that holds D2 as it is.
+    assert [p["name"] for p in shown["posts"]] == ["Uttag hus 1", "Uttag hus 2 enligt Hus 1"]
+    assert [p["name"] for p in shown["products"]] == ["Uttag vid D2 enligt D1", "Uttag enligt Hus 1"]
     paths = [f"/api/projects/{slug}", f"/b/{slug}/manifest.json", f"/b/{slug}/files.json",
              f"/b/{slug}/pages/{cited['d']}-{cited['p']}.webp"]
     code, headers, body = user("GET", paths[0])
-    assert code == 200 and json.loads(body)["meta"]["id"] == slug and headers["X-Run-Id"] == row["run_id"]
+    bundle = json.loads(body)
+    assert code == 200 and bundle["meta"]["id"] == slug and headers["X-Run-Id"] == row["run_id"]
+    assert [p["name"] for p in bundle["posts"]] == ["Uttag hus 1", "Uttag hus 2 enligt Hus 1"]
     assert status(user, paths[1])["docs"][cited["d"]]["pages"] >= cited["p"] and status(user, paths[2])
     code, headers, body = user("GET", paths[3])
     assert code == 200 and headers["Content-Type"] == "image/webp" and body[:4] == b"RIFF"
@@ -774,3 +832,4 @@ def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_
     assert status(user, url) == current
     assert [e["nr"] for e in current["history"]] == ["1.1", None] * 3
     assert [(e["before"], e["quantity"]) for e in current["history"] if e["nr"]] == [(1, 4), (4, 8), (8, 3)]
+

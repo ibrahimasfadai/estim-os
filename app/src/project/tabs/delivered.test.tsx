@@ -18,7 +18,6 @@ import { ProjectContext, type ProjectCtx } from '../context'
 import Anbud from './Anbud'
 import Fragor, { asksOf, frLists } from './Fragor'
 import Installningar from './Installningar'
-import Komplettera from './Komplettera'
 import Krav from './Krav'
 import Mangder from './Mangder'
 
@@ -30,7 +29,7 @@ function answer(b: ProjectBundle, hours: Record<string, number>, total: number):
   return {
     role: 'owner', revision: 'r1', approved: false, attempt: 'a1', blocked: [], hours: total,
     posts: b.posts.map((p) => ({ ...p, h: hours[p.nr] ?? 0, included: true, corrected: false, whole: false, original: p.q, missing: false })),
-    products: b.products, sources: [], printed: null, history: [], name: b.meta.name, krav: b.krav, flags: b.flags, checklist: b.checklist,
+    products: b.products, sources: [], history: [], name: b.meta.name, krav: b.krav, flags: b.flags, checklist: b.checklist,
   }
 }
 
@@ -158,16 +157,5 @@ describe('a finished private reading', () => {
     expect(html).not.toContain('Tillägg i kalkylen')
     const kept = show(Installningar, rate, null, 'all')
     expect(kept).toContain('Tillägg i kalkylen')
-  })
-
-  test("Komplettera names a post as every other screen does, with the document's name for its code", () => {
-    const b = stored('brf-lonnen'), nr = b.posts[0].nr
-    const as = (name: string) => ({ ...b, posts: b.posts.map((p) => (p.nr === nr ? { ...p, name } : p)) })
-    // the server's posts keep the reading's code; the bundle the screens read has the name (context.tsx, reviewed)
-    const raw = answer(as('Uttag enligt D1'), {}, 0)
-    const review = { ...raw, blocked: [nr], posts: raw.posts.map((p) => (p.nr === nr ? { ...p, q: null, missing: true } : p)) }
-    const html = show(Komplettera, as('Uttag enligt Rambeskrivning el'), review)
-    expect(html).toContain('Uttag enligt Rambeskrivning el')
-    expect(html).not.toContain('Uttag enligt D1')
   })
 })

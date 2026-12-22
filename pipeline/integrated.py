@@ -242,7 +242,10 @@ def _correct(task: str, answer: dict, rows: list, **repaired: dict) -> dict | No
 def check_group(answer: dict, batch: Batch) -> None:
     pages = answer["sidor"]
     require(Counter((s["d"], s["p"]) for s in pages) == Counter(batch), "mismatched page dispositions")
-    require(ids(answer["docs"]) == {d for d, _ in batch}, "mismatched documents")
+    # The request names each file that could not be read, so the model may list it. The result names it from intake.
+    own = {d for d, _ in batch}
+    answer["docs"] = [d for d in answer["docs"] if d["id"] in own or d["pages"]]
+    require(ids(answer["docs"]) == own, "mismatched documents")
     summaries = [(d["id"], p) for d in answer["docs"] for p in d["pages"]]
     require(Counter((d, p["p"]) for d, p in summaries) == Counter(batch), "mismatched summaries")
     require(all(p["summary"].strip() for _, p in summaries) and all(p["summary"].strip() for p in pages),

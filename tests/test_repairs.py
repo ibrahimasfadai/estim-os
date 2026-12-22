@@ -10,13 +10,14 @@ from test_managed_service import outline, ref, reply
 from test_rerun import pdf
 
 from api.review import excel, replay, takes
-from pipeline import closing, fast_extract, load, read, run
+from pipeline import closing, fast_extract, integrated, load, read, run
 
 
 def faulty(step, body):
-    """K1 is on both posts. K3 is material of post 1.1. K4 is on post 2.1 and set aside too."""
+    """K1 is on both posts. K3 is material of post 1.1. K4 is on post 2.1 and set aside too. D3 cannot be read."""
     a = reply(step, body)
     if step == "list-1":
+        a["docs"].append({**a["docs"][0], "id": "D3", "name": "Plan", "pages": []})
         a["krav"] += [{"cat": cat, "text": text, "refs": [ref(1)]}
                       for cat, text in (("material", "Leverera uttag"), ("arbete", "Besiktiga"))]
         for page in a["sidor"]:
@@ -44,6 +45,7 @@ def whole(tmp, answer):
     (tmp / "tender").mkdir()
     for i in (1, 2):
         (tmp / f"tender/Hus {i}.pdf").write_bytes(pdf([ref(i)["q"]]))
+    (tmp / "tender/Plan.dwg").write_bytes(b"AC1032")
 
     def prepare(step, retry, segment, route, model, body, files):
         asked.append(step)
@@ -71,6 +73,17 @@ def reading(tmp_path_factory):
 
 def rebuilt(folder):
     return all((folder / name).read_bytes() == data for name, data in run.rebuild(folder).items())
+
+
+def test_a_file_that_cannot_be_read_is_named_as_not_read_when_the_model_lists_it_too(reading):
+    """Another file is still refused in a group's answer when it is listed with pages."""
+    assert [(f["name"], f["kind"]) for f in load(reading.folder / "b/files.json")] == [
+        ("Hus 1.pdf", "pdf"), ("Hus 2.pdf", "pdf"), ("Plan.dwg", "unread")]
+    assert [d["name"] for d in reading.bundle["docs"]] == ["Hus 1", "Hus 2"]
+    page = {"p": 1, "summary": "Plan"}
+    with pytest.raises(ValueError, match="mismatched documents"):
+        integrated.check_group({"docs": [{"id": d, "pages": [page]} for d in ("D1", "D3")], "krav": [], "tallies": [],
+                                "sidor": [{"d": "D1", **page}]}, (("D1", 1),))
 
 
 def test_sections_named_01_hold_the_posts_numbered_1(reading):

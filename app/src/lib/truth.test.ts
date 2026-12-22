@@ -2,6 +2,7 @@
 declare const describe: (name: string, fn: () => void) => void
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void; toBeNull(): void; toBeUndefined(): void }
+import { resultStep } from '../app/bid'
 import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Flag, Krav, Post, ProjectBundle } from '../types/bundle'
@@ -244,10 +245,23 @@ describe('a moment with only unknown quantities', () => {
 
 describe('words that would claim too much', () => {
   test('a list row with nothing open is not called done with the backend, and one with open items counts them', () => {
-    expect(nextStep({ flags: [], krav: [] }, true)).toEqual({ open: false, text: 'Inga öppna punkter' })
-    expect(nextStep({ flags: [], krav: [] }, false)).toEqual({ open: false, text: 'Klart' })
+    expect(nextStep({ flags: [], krav: [], posts: [] }, true, false)).toEqual({ open: false, text: 'Inga öppna punkter' })
+    expect(nextStep({ flags: [], krav: [], posts: [] }, false, false)).toEqual({ open: false, text: 'Klart' })
     const flags = (['saknas', 'motstrid', 'notering'] as const).map((kind) => ({ kind }) as Flag)
-    expect(nextStep({ flags, krav: [] }, true)).toEqual({ open: true, text: '2 att komplettera' })
+    expect(nextStep({ flags, krav: [], posts: [] }, true, false)).toEqual({ open: true, text: '2 att komplettera' })
+  })
+  test('a private result counts what Komplettera lists: the quantities read without one and the krav without a post (D51 b)', () => {
+    const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
+    const krv = [krav('kalkyl'), krav('kalkyl'), krav('fraga', ['1']), krav('kalkyl', ['1'])]
+    expect(nextStep({ flags, krav: krv, posts: [post({ nr: '1', q: 2 })] }, true, true)).toEqual({ open: true, text: '2 att komplettera' })
+    const missing = [post({ nr: '2', q: null }), post({ nr: '3', lvl: 'SM', q: 4 }), post({ nr: '4', q: 0 }), post({ nr: '5', unit: 'St', q: 1.5 })]
+    const counts = [post({ nr: '6', q: null, outside: true }), post({ nr: '7', q: null, lvl: 'EXT' }), post({ nr: '8', q: null, unit: '%' }), post({ nr: '9', unit: 'm', q: 1.5 })]
+    expect(nextStep({ flags, krav: krv, posts: [...missing, ...counts] }, true, true)).toEqual({ open: true, text: '6 att komplettera' })
+  })
+  test('a private result with nothing left to complete reads Komplett, redo att skicka with a green dot (D18 a)', () => {
+    const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
+    const done = nextStep({ flags, krav: [krav('fraga', ['1']), krav('kalkyl', ['1'])], posts: [post({ nr: '1', q: 2 })] }, true, true)
+    expect(resultStep(done, true)).toEqual({ text: 'Komplett, redo att skicka', color: '#5E8A70' })
   })
 })
 

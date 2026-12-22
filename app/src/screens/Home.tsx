@@ -7,7 +7,7 @@ import { useBundles } from '../app/data'
 import { preloadKolven } from '../app/preload'
 import { useReadings } from '../app/readings'
 import { phaseOf } from '../app/reading'
-import { readingStep } from '../app/bid'
+import { UPLOAD_STEP, readingStep } from '../app/bid'
 import { handOver } from '../app/dropped'
 import { projectPath } from '../app/nav'
 import { nextStep } from '../lib/truth'
@@ -33,7 +33,7 @@ export default function Home() {
   const done = latest && bundle ? { id: latest, name: names[latest] || bundle.meta.name, meta: nextStep(bundle).text } : null
   // the newest tender without a result: one being read, or an upload whose files are not all sent (D28, D31)
   const read = reading && { id: reading.id, name: reading.name, meta: readingStep(phaseOf(reading.reading), true)?.text ?? '', addedAt: reading.addedAt }
-  const unsent = upload && { id: upload.id, name: upload.name, meta: 'Ladda upp underlaget', addedAt: upload.addedAt, upload: upload.upload }
+  const unsent = upload && { id: upload.id, name: upload.name, meta: UPLOAD_STEP.text, addedAt: upload.addedAt, upload: upload.upload }
   const begun = read && (!unsent || read.addedAt >= unsent.addedAt) ? read : unsent
   const cont = begun && (!latest || (bundle && begun.addedAt >= bundle.meta.addedAt)) ? begun : done
 

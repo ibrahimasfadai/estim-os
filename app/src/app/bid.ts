@@ -61,12 +61,16 @@ export const live = (s: BidStatus) => s === 'new' || s === 'calculating'
 
 const ROSE = '#D39484'
 const NOT_OPENED: Step = { text: 'Ej öppnat', color: ROSE }
+/** What a tender whose files are not all sent asks for next (D28 a, D31 a): under Nästa steg, on Start and in the
+ * sidebar. */
+export const UPLOAD_STEP: Step = { text: 'Ladda upp underlaget', color: 'var(--faint)' }
 /** D18's words for a reading, under Nästa steg, on Start and in the sidebar: Läser through every queue, check and
- * reading step, else how it stopped. A finished one reads Ej öppnat until this browser `opened` it, then nothing here:
- * its result's step is resultStep's. */
+ * reading step, the pause of its card while it waits for its bill (D37 b), else how it stopped. A finished one reads
+ * Ej öppnat until this browser `opened` it, then nothing here: its result's step is resultStep's. */
 export function readingStep(phase: Phase, opened: boolean): Step | null {
   if (pending(phase)) return { text: 'Läser', color: 'var(--faint)' }
   if (phase === 'done') return opened ? null : NOT_OPENED
+  if (phase === 'paused') return { text: 'Läsningen är pausad', color: 'var(--faint)' }
   return { text: phase === 'cancelled' ? 'Läsningen är stoppad' : 'Läsningen stannade', color: ROSE }
 }
 

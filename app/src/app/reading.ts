@@ -95,7 +95,8 @@ export const uploadPhase = (failed: number | null): Phase => (failed === null ? 
 /** While a process reads the run it is being read, also in the moment its last event is written. */
 export function phaseOf({ running, end, job, reason: jobReason }: RunState): Phase {
   if (job === 'pending_verification') return running ? 'verifying' : 'verification-queue'
-  if (job === 'stopped') return jobReason === 'cancelled' ? 'cancelled' : 'failed'
+  // a job held for its bill goes on by itself once it is settled (D37 b)
+  if (job === 'stopped') return jobReason === 'cancelled' ? 'cancelled' : jobReason === 'reconciliation' ? 'paused' : 'failed'
   if (job) return job === 'completed' ? 'done' : job
   if (running) return 'reading'
   if (!end) return 'gone'

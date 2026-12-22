@@ -22,9 +22,9 @@ const NORMAL = 'estim'
 interface Watched { id: string; name: string; run: string; gone?: number }
 interface Told { id: string; name: string; phase: Phase }
 
-/** The readings seen running, at `now`, once the list changed: one that runs, or has had no end for less than GONE,
- * stays; one that ended is told; a removed one is dropped; and one that runs now is added. A finished project leaves
- * the list for the store's `added`. */
+/** The readings seen running, at `now`, once the list changed: one that runs, is held for its bill, or has had no end
+ * for less than GONE, stays; one that ended is told; a removed one is dropped; and one that runs now is added. A
+ * finished project leaves the list for the store's `added`. */
 export function settle(watched: Watched[], list: Unfinished[], added: string[], now: number): { watched: Watched[]; ended: Told[] } {
   const next: Watched[] = []
   const ended: Told[] = []
@@ -32,7 +32,9 @@ export function settle(watched: Watched[], list: Unfinished[], added: string[], 
     const entry = list.find((r) => r.id === w.id)
     const phase = entry ? phaseOf(entry.reading) : added.includes(w.id) ? 'done' : null
     const gone = phase === 'gone' ? w.gone ?? now : undefined
-    if (entry && (pending(phase) || (gone !== undefined && now - gone < GONE))) next.push({ ...w, run: entry.run_id, gone })
+    // a job held for its bill has not ended: it goes on by itself once the bill is settled (D37 b)
+    const held = phase === 'paused' && !!entry?.reading.job
+    if (entry && (pending(phase) || held || (gone !== undefined && now - gone < GONE))) next.push({ ...w, run: entry.run_id, gone })
     else if (phase) ended.push({ id: w.id, name: w.name, phase })
   }
   for (const r of list) if (pending(phaseOf(r.reading)) && !next.some((w) => w.id === r.id)) next.push({ id: r.id, name: r.name, run: r.run_id })

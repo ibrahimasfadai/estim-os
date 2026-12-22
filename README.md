@@ -13,13 +13,14 @@ estimator's changes. The app shows the result and every source.
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
-| `tests/` | the Python tests |
+| `tests/` | the Python tests, and in `tests/tender` the invented tender `./dev` reads |
 | `setup`, `dev` | the commands below |
 | `deploy/` | Finland's deployment in `deploy/managed/`: its images, infrastructure, deploy script and check; the recovery and archive drills; see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
 | `.github/workflows/check.yml` | the check on every pull request and every push to main; beside it, on pull requests, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
+| `.github/workflows/product.yml` | on every pull request and every push to main, `./dev` starts the product on a clean machine and a browser goes from log in to the downloaded calculation; the run's artifact `product-pictures` holds a picture of each step |
 | `.github/workflows/development.yml` | each merge to `main` puts its images on the Finland development deployment and moves it back on a failed check; a commit whose SQL, `deploy/managed/infra/` or consumer unit differs from the commit the last reviewed apply recorded in `APPLIED` stops before building; a red one opens an issue, see `deploy/managed/reader.md`, Deploys |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
 | `.github/workflows/dev-gateway.yml` | started by `tools/dev-gateway.sh`, seals the development AI gateway's address and token with that run's key |
@@ -31,8 +32,7 @@ estimator's changes. The app shows the result and every source.
 ```
 ./setup                                                   # once, and after a dependency changes
 tools/dev-gateway.sh                                      # once: the development AI gateway in $ESTIM_DATA/.env
-./dev                                                     # the API on your data and the app, until Ctrl-C
-.venv/bin/python -I tools/private_dev.py                  # private mode with a finished reading and every state
+./dev                                                     # the product on invented data, until Ctrl-C
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
 
@@ -47,21 +47,20 @@ run once with gh signed in, writes its address and token, `AI_GATEWAY_URL` and `
 `$ESTIM_DATA/.env`: a workflow seals them with a key the script made for that run, and the script opens them here, so
 the token is never shown. It writes nothing unless that AI gateway names itself `ai-gateway-dev` to that token.
 
-`./dev` starts the API on `$ESTIM_DATA`, the app, which sends `/api` and `/b` to it, and the stand-in of Google's
-log-in service, `tests/standin_identity.py`, which holds the accounts; then it prints the address to open and how to add
-an account to the stand-in (Accounts in `api/README.md`). Ctrl-C stops all three. `API_PORT` (default 8787), `APP_PORT`
-(default 5173) and `ID_PORT` (default 8785) change the ports.
+`./dev` starts the product as Finland runs it: PostgreSQL, the API, the AI gateway, the file service, the worker with
+the live reader and the app. It needs PostgreSQL installed, and no data folder, key or network. Google and its model are
+stand-ins, `ai_gateway/fake.py` and `tests/standin_identity.py`, and the API, the services and the worker may reach only
+127.0.0.1. It uploads the invented tender in `tests/tender`, the worker reads it, and then the terminal shows the
+address, the account to log in with and a link to the finished tender. The stand-in has answers to that tender alone:
+upload it again to see a reading run. The reading of any other tender stops. Ctrl-C stops everything and deletes what
+it made. The app opens on port 5173; `--port` gives another, for a second checkout beside the first. Vite runs once
+per checkout.
 
-`tools/private_dev.py` shows private mode as Finland runs it, with no model request. It starts PostgreSQL in a
-temporary folder (`initdb` and `pg_ctl` on PATH), the API on it, the stand-in and the app, makes one invented firm
-with one account, and prints how to log in and a link to each tender. One tender is a finished reading: today's code
-builds it again from the answers of a stored run of the integrated reader, and it holds what a managed run keeps, the
-bundle, the final citations and the cited pages. The default run is the reading of 19 Dec of the 402-page tender that
-Finland read on 21 Dec; `--run` names another. The other tenders hold one reading each in every state the reading
-screens tell apart: a file check or reading in the queue or running, a reading past its last page, a duplicate
-file, an upload not yet sent, a cancelled reading and each kind of stop. No worker runs, the AI gateway's address is a
-closed local port, and the process may reach only 127.0.0.1. Ctrl-C stops it and deletes everything it made.
-`--app-port` (default 5175), `--api-port` (8777) and `--id-port` (8775) change the ports.
+`./dev --run <run folder>` also shows a stored reading, in a second firm with an account of its own that the terminal
+prints. Today's code builds the reading again from the stored answers, so it must be one that today's reader can still
+build. The firm's other tenders hold one reading each in every state the reading screens tell apart: a file check or
+reading in the queue or running, a reading past its last page, a duplicate file, an upload not yet sent, a cancelled
+reading and each kind of stop. The worker has no access to that firm, so they stay as they are.
 
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 
@@ -107,13 +106,13 @@ quality pass adds. `eval/typecheck.py` checks bundles against the whole file wit
 
 ## Check
 
-Every pull request and every push to main runs `.github/workflows/check.yml` with no private data and no Google
-login. The same commands, locally:
+Every pull request and every push to main runs `.github/workflows/check.yml` and `.github/workflows/product.yml` with no
+private data and no Google login. The same commands, locally:
 
 ```
 .venv/bin/ruff check . && .venv/bin/pyright && .venv/bin/vulture
 .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
-cd app && bun run typecheck && bun run lint && bun run unused && bun run test && bun run validate && bun run e2e:live
+cd app && bun run typecheck && bun run lint && bun run unused && bun run test && bun run validate && bun run e2e:live && bun run e2e
 ```
 
 The check also scans every commit of the pull request for secrets.
@@ -152,6 +151,10 @@ The Python tests build their own invented tenders. `e2e:live` starts its own API
 copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py` and the stand-in of
 Google's log-in `tests/standin_identity.py`, logs in an invented account, and uploads the invented tender in
 `app/e2e-live/tender`. `ESTIM_E2E_PORT` moves it off ports 8797, 8796 and 8795.
+
+`e2e` starts `./dev`, which reads the invented tender in `tests/tender`, and goes through the product in a browser: log
+in, upload, wait, open the estimate, click a source and download the calculation. Its pictures are in `app/e2e/out`.
+`ESTIM_E2E_PORT` moves it off port 8798. Stop a `./dev` in the same checkout first.
 
 ## Act as the agent
 

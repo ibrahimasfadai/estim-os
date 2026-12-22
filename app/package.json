@@ -11,6 +11,7 @@
     "test": "bun test src",
     "validate": "bun scripts/validate.ts --selftest && bun scripts/validate.ts",
     "unused": "knip",
+    "e2e": "playwright test -c e2e",
     "e2e:live": "playwright test -c e2e-live",
     "preview": "vite preview --port 4173"
   },

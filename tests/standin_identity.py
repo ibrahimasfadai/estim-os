@@ -5,8 +5,8 @@ It holds two projects, ours and another, each with its own API key and accounts,
 Google grants the machine's identity a role in its own project. An error is {"error": {"code", "message", "errors"}}
 with the code in its message, as Google's documentation shows. Email enumeration protection is on unless turned off:
 then a wrong email and a wrong password get answers of their own, and a reset for an email with no account is refused
-EMAIL_NOT_FOUND, and for a blocked one USER_DISABLED. The project ids, keys and token are invented. tests/ drive it in
-Python, and app/e2e-live and ./dev over HTTP:
+EMAIL_NOT_FOUND, and for a blocked one USER_DISABLED. The project ids, keys and token are invented. tests/ and
+./dev drive it in Python, and app/e2e-live over HTTP:
 
     .venv/bin/python -I tests/standin_identity.py <port>
     POST /standin {"add": {"email": e, "password": p}}      the owner adds a person in Google's console

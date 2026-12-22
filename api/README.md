@@ -398,9 +398,10 @@ load balancer [adds two entries last](https://docs.cloud.google.com/load-balanci
 and then its own, so what a visitor writes in the header stands further forward. With fewer than two entries it is the
 connection's address, which on Cloud Run is the same for everyone.
 
-That holds only for a request through the load balancer. Straight to the service's run.app address Google adds one
-entry, as others have measured, so there a visitor could write the entry that is counted. The app refuses the run.app
-`Host` with 403.
+That holds only behind this load balancer. Where one entry is added, as by most other proxies, a visitor could write the
+entry that is counted. Others have measured that Google adds one entry at the service's run.app address. The app answers
+403 there while it answers the domain
+([Browser login in development](../deploy/managed/README.md#browser-login-in-development)).
 
 ## Upload
 

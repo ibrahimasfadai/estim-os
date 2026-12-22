@@ -106,6 +106,7 @@ TTL, set `public_host` to the run.app host in the private release file and apply
 that address. A request straight to the run.app address carries one entry from Google in `X-Forwarded-For`, the
 visitor's. So first change `address()` in the [app](../../api/serve.py) to read the last entry. With the second from
 the end, visitors share one login limit, and one who writes an entry chooses the address it is counted by.
+The same holds in a new environment until the app answers the domain, so invite nobody there before that.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
 Firms and their estimators are added with a private tool outside this repository. Before inviting

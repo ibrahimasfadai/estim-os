@@ -134,15 +134,17 @@ def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
 
 def uncounted(draft: dict) -> str:
     """What estim could not count, in the words the total, the Excel file and the export dialog show. Only a post of a
-    missing section has no unit. A percentage of such a post, or of a percentage of one, is too low."""
+    missing section has no unit. A percentage of such a post, or of a percentage of one, is too low. An option can be
+    too low, and gives no hours to another percentage."""
     def listed(names):
         return " och ".join(filter(None, (", ".join(names[:-1]), names[-1])))
 
     low = []
     for p in draft["posts"]:
         base = p.get("pctOf") or {}
-        if not p["unit"] or (_included(p) and any(
-                b["nr"] in base.get("posts", []) or b["sec"] in base.get("secs", []) for b in low)):
+        if not p["unit"] or (p["lvl"] not in ("EXT", "SM", "SP") and any(
+                b["nr"] in base.get("posts", []) or b["sec"] in base.get("secs", [])
+                for b in low if not b.get("outside"))):
             low.append(p)
     lost = {p["sec"] for p in low if not p["unit"]}
     if lost == {p["sec"] for p in draft["posts"]}:

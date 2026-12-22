@@ -105,6 +105,16 @@ def test_a_repaired_reading_asks_each_step_once_and_is_rebuilt_from_its_answers(
     assert rebuilt(reading.folder)
 
 
+def test_the_mark_names_an_option_that_lost_hours_and_no_post_that_kept_them():
+    """Option 2.1 is a percentage of the missing section 1, and post 3.1 one of section 2, where no option counts."""
+    def post(nr, unit, *secs, **more):
+        return {"nr": nr, "sec": nr[0], "unit": unit, "lvl": "A", "pctOf": {"secs": secs}, **more}
+
+    posts = [post("1.1", "", lvl="EXT"), post("2.1", "%", "1", outside=True), post("2.2", "st"), post("3.1", "%", "2")]
+    text = closing.uncounted({"sections": [{"k": "1", "name": "Hus 1"}], "posts": posts})
+    assert "Post 2.1 får" in text and "3.1" not in text
+
+
 @pytest.mark.parametrize("basis", ["S1", "Beskrivningen"])
 def test_a_section_refused_twice_is_named_and_the_rest_is_delivered(tmp_path, basis):
     """Post 2.2 is a percentage of the missing section 1. The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only

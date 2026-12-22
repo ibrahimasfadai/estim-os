@@ -90,6 +90,7 @@ export function CrewCard() {
   const setting = b.settings.flatMap((g) => g.items).find((x) => x.id === 'mont')
   const min = setting?.min ?? 1, max = setting?.max ?? 80
   const [tried, setTried] = useState(calc.mont)
+  if (!hasCalc(b)) return null
   const mont = edits === 'all' ? calc.mont : tried
   const set = (v: number) => { const m = Math.max(min, Math.min(max, v)); if (edits === 'all') setSetting(id, 'mont', m); else setTried(m) }
   const weeks = weeksFor(calc, mont)

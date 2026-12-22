@@ -1,5 +1,5 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
+import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sectionUnknown, sourceLabel, tSource, uncountedPost, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
 import type { CSSProperties, ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
@@ -150,7 +150,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const lev = (said.length ? said : distinctPlaces([...p.refs, ...qtyRefs])).slice(0, 4)
   const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : []).slice(0, 4)
   const pct = p.unit === '%'
-  const unknown = !!pc && unknownQty(pc)
+  const unknown = !!pc && !uncountedPost(p) && unknownQty(pc)
   const formula = postFormula(p, pc)
   const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
   const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
@@ -290,8 +290,9 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
   const s = b.sections.find((x) => x.k === k)
   const sc = calc.sections.find((x) => x.k === k)
   if (!s || !sc) return null
+  const ps = b.posts.filter((p) => p.sec === k)
   const counts = { BR: 0, A: 0, S: 0 }
-  for (const nr of sc.posts) { const l = calc.posts[nr]?.lvl; if (l === 'B' || l === 'R' || l === 'I' || l === 'SC') counts.BR++; else if (l === 'SM') counts.S++; else counts.A++ }
+  for (const p of ps) { const l = calc.posts[p.nr]?.lvl; if (l === 'B' || l === 'R' || l === 'I' || l === 'SC') counts.BR++; else if (l === 'SM') counts.S++; else if (!uncountedPost(p)) counts.A++ }
   const segs: [number, string][] = [[sc.seg.B, 'var(--seg-B)'], [sc.seg.R + sc.seg.I, 'var(--seg-R)'], [sc.seg.A, '#D6BFA0'], [sc.seg.S, 'var(--seg-S)']]
   return (
     <>
@@ -301,7 +302,7 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
         {s.scope && <p style={note}>{s.scope}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 12 }}>
           <Stat label="Poster" val={fmtNum(sc.posts.length)} />
-          <Stat label="Timmar" val={`${fmtH(sc.h)} h`} />
+          <Stat label="Timmar" val={sectionUnknown(ps, calc) ? '–' : `${fmtH(sc.h)} h`} />
         </div>
         <div style={{ display: 'flex', height: 6, borderRadius: 999, overflow: 'hidden', gap: 1, marginTop: 10, background: 'var(--row)' }}>
           {segs.filter(([v]) => v > 0).map(([v, col], i) => <span key={i} style={{ flex: `${v} 1 0`, background: col }} />)}

@@ -25,8 +25,9 @@ import Krav from './Krav'
 import Mangder from './Mangder'
 import Moment from './Moment'
 import { ExportDialog } from '../ExportDialog'
-import { BeforeCard } from './parts/ov-before'
-import { HoursCard } from './parts/ov-hours'
+import { ContextCard } from '../Kallpanel/ContextCard'
+import { BeforeCard, GrundCard } from './parts/ov-before'
+import { CrewCard, HoursCard } from './parts/ov-hours'
 
 const stored = (slug: string): ProjectBundle =>
   JSON.parse(readFileSync(new URL(`../../../e2e-live/runs/${slug}/20260101-120000/bundle.json`, import.meta.url), 'utf8'))
@@ -68,19 +69,21 @@ describe('a finished private reading', () => {
     expect([tabOpen('fragor', true), tabOpen('fragor', false)]).toEqual([true, false])
   })
 
-  test('what estim could not count stands at the total and over the files, and with nothing counted in their place', () => {
-    const Both = () => <><HoursCard /><ExportDialog open onClose={() => {}} /></>
+  test('what estim could not count stands at each total and over the files, and no post of it reads as assumed or without a quantity', () => {
+    const All = () => <><HoursCard /><CrewCard /><GrundCard /><Installningar /><ExportDialog open onClose={() => {}} />
+      {['s:1', 'p:1.1'].map((sel) => <ContextCard key={sel} sel={sel} shown={null} onPulse={() => {}} sectionRefs={[]} />)}</>
     const b = { ...stored('brf-lonnen'), uncounted: 'estim kunde inte räkna moment 1.' }
     useReadings.getInitialState().editable[b.meta.id] = true // the dialog opens for those who may edit
-    const part = show(Both, b, null)
-    expect(part.split(b.uncounted).length).toEqual(3)
+    const part = show(All, b, null)
+    expect(part.split(b.uncounted).length).toEqual(4)
     expect(tag(part, 'ov-total')).toContain('0')
     expect(part).toContain('Kalkyl i Excel')
-    const none = show(Both, { ...b, posts: b.posts.map((p) => ({ ...p, lvl: 'EXT' as const })) }, null)
+    const none = show(All, { ...b, posts: b.posts.map((p) => ({ ...p, lvl: 'EXT' as const, q: null, unit: '' })) }, null)
     expect(tag(none, 'ov-total')).toContain(b.uncounted)
     expect(none).toContain('Leveranskraven med källor')
-    expect(none).not.toContain('Kalkyl i Excel')
-    expect(none).not.toContain('Mängdlista för inköp')
+    expect(none).toContain('0 bekräftade eller räknade, 0 antagna.')
+    expect(tag(none, 'in-total')).toContain('–')
+    for (const gone of ['Kalkyl i Excel', 'Mängdlista för inköp', 'veckor', 'Saknar mängd']) expect(none).not.toContain(gone)
   })
 
   test('Mängdunderlag shows each table the reading wrote', () => {

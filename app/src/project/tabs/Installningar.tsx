@@ -2,6 +2,7 @@
 import { RotateCcw } from 'lucide-react'
 import { useProject } from '../context'
 import { fmtH } from '../../lib/format'
+import { hasCalc } from '../../lib/truth'
 import { setOverride } from '../../state/store'
 import { NumInput } from './parts/mo-input'
 import { fmtH1, fmtQ } from './parts/ov-shared'
@@ -32,7 +33,8 @@ export default function Installningar() {
       <div>
         <div className="card" style={{ padding: '16px 20px', display: 'flex', flexWrap: 'wrap', gap: '8px 24px', alignItems: 'baseline' }}>
           <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>Timmar totalt</span>
-          <span className="num" data-testid="in-total" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em' }}>{fmtH(calc.total)} h</span>
+          <span className="num" data-testid="in-total" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.02em' }}>{hasCalc(b) ? `${fmtH(calc.total)} h` : '–'}</span>
+          {b.uncounted && <span data-testid="in-uncounted" style={{ fontSize: 13.5, color: 'var(--danger)' }}>{b.uncounted}</span>}
         </div>
 
         {/* The setting groups (Bemanning, …) show only with prices on in the reference design; montörer are set on Översikt. */}

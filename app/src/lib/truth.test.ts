@@ -241,6 +241,10 @@ describe('a moment with only unknown quantities', () => {
     const b = bundle([...posts, post({ nr: '1.3', q: 2 })])
     expect(sectionUnknown(b.posts, computeCalc(b, emptyProj(), {}), true)).toBe(false)
   })
+  test('a moment of posts outside the hours has 0 h, and one estim could not count shows no hours', () => {
+    const shown = ['st', ''].map((unit) => { const b = bundle([post({ nr: '1.1', q: null, lvl: 'EXT', unit })]); return sectionUnknown(b.posts, computeCalc(b, emptyProj(), {}), true) })
+    expect(shown).toEqual([false, true])
+  })
 })
 
 describe('words that would claim too much', () => {
@@ -262,6 +266,9 @@ describe('words that would claim too much', () => {
     const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
     const done = nextStep({ flags, krav: [krav('fraga', ['1']), krav('kalkyl', ['1'])], posts: [post({ nr: '1', q: 2 })] }, true, true)
     expect(resultStep(done, true)).toEqual({ text: 'Komplett, redo att skicka', color: '#5E8A70' })
+    const partial = (posts: Post[]) => nextStep({ flags: [], krav: [], posts, uncounted: 'estim kunde inte räkna moment 1.' }, true, true)
+    expect(partial([post({ nr: '1', q: 2 })])).toEqual({ open: true, text: 'Ofullständig kalkyl' })
+    expect(partial([])).toEqual({ open: true, text: 'Ingen kalkyl' })
   })
 })
 

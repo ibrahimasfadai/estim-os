@@ -480,9 +480,10 @@ def form_review_flag(review: dict) -> dict:
 
 def uncounted(post: dict) -> dict:
     """A post estim could not count. It stands outside the total, and it alone has no unit, which is its mark."""
-    kept = {k: post[k] for k in ("nr", "sec", "name", "refs", "qtyRefs", "note", "outside", "option", "krav")
-            if k in post}
-    return {"refs": [], **kept, "q": None, "unit": "", "t": 0, "lvl": "EXT"}
+    out = {"refs": [], **post, "q": None, "unit": "", "t": 0, "lvl": "EXT"}
+    out.pop("pctOf", None)
+    out.pop("basis", None)
+    return out
 
 
 def without_low_rates(posts: list) -> list:

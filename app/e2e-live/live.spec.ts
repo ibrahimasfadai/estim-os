@@ -492,11 +492,13 @@ test.describe('a line\'s source at 1280×720', () => {
     for (const q of QUOTES) await expect(panel).not.toContainText(q)
   })
 
-  test('two sources of one line on one page are one chip in the panel and one name on the Moment row', async ({ page }) => {
+  test('two sources of one line on one page are one chip in each row of the panel and one name on the Moment row', async ({ page }) => {
     const panel = await open(page)
+    // Leveranskravet and the row of every source under the card
     const chips = panel.getByRole('button', { name: /^Beskr\. s\. 1/ })
-    await expect(chips).toHaveText(['Beskr. s. 1'])
-    await expect(chips).toHaveAttribute('aria-pressed', 'true')
+    await expect(chips).toHaveText(['Beskr. s. 1', 'Beskr. s. 1'])
+    for (const chip of await chips.all()) await expect(chip).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByTestId('post-refs').getByRole('button')).toHaveText(['Beskr. s. 1'])
     const row = page.getByTestId('post-1.3')
     await expect(row).toContainText('Beskr. s. 1')
     await expect(row).not.toContainText(/Beskr\. s\. 1 · \d/)

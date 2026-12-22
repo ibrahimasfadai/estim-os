@@ -8,10 +8,12 @@ import { renderToString } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import type { ReactNode } from 'react'
 import ekorren from '../../projects/ekorren'
+import kolven from '../../projects/kolven'
 import { computeCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { stepPage } from '../../viewers/pageIndex'
-import type { ProjectBundle, Ref } from '../../types/bundle'
+import type { Post, ProjectBundle, Ref } from '../../types/bundle'
+import { distinctPlaces } from '../../lib/refs'
 import type { Cited, Review } from '../../types/review'
 import { ProjectContext, type ProjectCtx } from '../context'
 import { ContextCard } from './ContextCard'
@@ -225,6 +227,53 @@ test("a post's Leveranskravet shows its text pages, and Antalet the pages its qu
   expect(chipCount(r) <= 4).toEqual(true)
   // a stated quantity: the text pages
   expect(between(card('p:1.3'), '>Antalet<', '>Tiden<')).toContain('>El s. 24<')
+})
+
+/** Each page a post has a source on: the drawing its count is taken from, where its quantity is stated, its requirement. */
+const sourcesOf = (p: Post) => distinctPlaces([...(p.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : []), ...(p.qtyRefs ?? []), ...p.refs])
+/** Ekorren states and lists its counts, here with 6.3 counted on a page nothing else quotes; Kolven counts on drawings it
+ * also quotes. */
+const PROJECTS = [['ekorren', { ...ekorren, posts: ekorren.posts.map((x) => (x.nr === '6.3' ? { ...x, qFrom: { doc: 'el', codes: ['L6'] } } : x)) }], ['kolven', kolven]] as const
+/** A post's card, as the post reads or after its quantity is changed. */
+const postCard = (id: string, b: ProjectBundle, p: Post, shown: Ref | null = null, changed = false) => {
+  const st = { ...emptyProj(), overrides: changed ? { [p.nr]: { q: 7 } } : {} }
+  return draw(<ContextCard sel={`p:${p.nr}`} shown={shown} onPulse={() => {}} sectionRefs={[]} />, b, { id: id as ProjectCtx['id'], st, calc: computeCalc(b, st) })
+}
+
+test('a post card keeps a chip for every source the post has, as it reads and after its quantity is changed (CLAUDE.md, reference design §19)', () => {
+  const lost = PROJECTS.flatMap(([id, b]) => b.posts.flatMap((p) => sourcesOf(p).flatMap((r) => [false, true]
+    .filter((changed) => !postCard(id, b, p, r, changed).includes('aria-pressed="true"'))
+    .map((changed) => `${id} ${p.nr}${changed ? ' changed' : ''}: ${r.d} s. ${r.p}`))))
+  expect(lost).toEqual([])
+})
+
+test('Leveranskravet shows the pages a post has when none of them is a text page, and a post with sources never reads as having none', () => {
+  const only = (nr: string, refs: Ref[], qtyRefs?: Ref[]) => ({ ...ekorren, posts: ekorren.posts.map((x) => (x.nr === nr ? { ...x, refs, qtyRefs } : x)) })
+  const lev = (html: string) => between(html, '>Leveranskravet<', '>Antalet<')
+  // a requirement quoted on a drawing only
+  expect(lev(card('p:6.3', only('6.3', [{ d: 'e301', p: 1 }])))).toContain('>E-3-01<')
+  // no requirement page, a count from a list
+  const list = ekorren.posts.find((x) => x.nr === '2.1')!.qtyRefs
+  expect(lev(card('p:2.1', only('2.1', [], list)))).toContain('>Lägenhetsförteckning<')
+  const none = ['Ingen sida kopplad', 'Ingen källa kopplad', 'Ingen sida i underlaget är kopplad hit.']
+  const said = PROJECTS.flatMap(([id, b]) => b.posts.filter((p) => sourcesOf(p).length > 0)
+    .flatMap((p) => none.filter((t) => postCard(id, b, p).includes(t)).map((t) => `${id} ${p.nr}: ${t}`)))
+  expect(said).toEqual([])
+})
+
+test('the chips under a post card each have a name of their own, numbered in the order they show (lib/refs chipNames)', () => {
+  const names = (p: Post) => between(postCard('kolven', kolven, p), 'data-testid="post-refs"', '</div>').split('</svg>').slice(1).map((x) => x.slice(0, x.indexOf('</button>')))
+  const post = (nr: string) => kolven.posts.find((x) => x.nr === nr)!
+  // a count from a drawing and a quote on the same sheet
+  expect(names(post('5.7'))).toEqual(['E-61-01-1100 · 1', 'E-61-01-1100 · 2'])
+  expect(names(post('5.9'))).toEqual(['E-61-01-1100 · 1', 'E-61-01-1100 · 2'])
+  const twice = kolven.posts.filter((p) => new Set(names(p)).size < names(p).length).map((p) => p.nr)
+  expect(twice).toEqual([])
+})
+
+test('a stated quantity shows under Antalet the text page that states it (reference design §19)', () => {
+  const b = { ...ekorren, posts: ekorren.posts.map((x) => (x.nr === '1.3' ? { ...x, qtyRefs: [{ d: 'el', p: 30 }, ...(x.qtyRefs ?? [])] } : x)) }
+  expect(between(card('p:1.3', b), '>Antalet<', '>Tiden<')).toContain('>El s. 30<')
 })
 
 test("Mer från samma sida lists the page's posts, questions and risks, tagged as Frågor och risker numbers them (reference design §19)", () => {

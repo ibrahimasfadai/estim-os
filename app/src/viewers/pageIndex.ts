@@ -1,5 +1,6 @@
 /** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
-import { quoted } from '../lib/refs'
+import { distinct, quoted } from '../lib/refs'
+import { anbudLists } from '../lib/truth'
 import type { Doc, Manifest, ProjectBundle, Ref } from '../types/bundle'
 import type { Review } from '../types/review'
 
@@ -39,6 +40,23 @@ export function itemsOn(b: ProjectBundle, d: string, p: number): PageItem[] {
   const all = pageIndex(b).get(pageKey(d, p)) ?? []
   const seen = new Set<string>()
   return all.filter((x) => (seen.has(x.key) ? false : (seen.add(x.key), true)))
+}
+
+/** What a page gave that Underlag and the Källpanel name: a post, a question or a risk, with its quotes on the page. */
+export interface Thing { key: string; tag: string; name: string; kind: 'post' | 'fraga' | 'risk'; refs: Ref[] }
+
+/** The posts, questions and risks that quote a page. A question or a risk is numbered as Frågor och risker numbers it. */
+export function thingsOn(b: ProjectBundle, d: string, p: number): Thing[] {
+  const on = (refs: Ref[]) => refs.filter((r) => r.d === d && r.p === p)
+  const out: Thing[] = []
+  for (const x of b.posts) {
+    const refs = on(distinct([...(x.qtyRefs ?? []), ...x.refs]))
+    if (refs.length) out.push({ key: `p:${x.nr}`, tag: x.nr, name: x.name, kind: 'post', refs })
+  }
+  const lists = anbudLists(b)
+  lists.fragor.forEach((it) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `F${it.n}`, name: it.title, kind: 'fraga', refs }) })
+  lists.forbehall.forEach((it) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `R${it.n}`, name: it.title, kind: 'risk', refs }) })
+  return out
 }
 
 /** How the picked item's own sources on a page are tagged and named: as the page lists the item, else as a hit. */

@@ -7,11 +7,10 @@ import type { Doc, Manifest, ProjectBundle, Ref } from '../../../types/bundle'
 import type { GlyphKind } from '../../../ui/level'
 import { refsOf, useProject } from '../../context'
 import { useFileAt, useGoBack, type Back, type FileAt } from '../../underlag'
-import { anbudLists } from '../../../lib/truth'
 import { plural } from '../../../lib/format'
 import { distinct, refRects, sameRef } from '../../../lib/refs'
-import { hitOn, keptPages, onDrawing, stepPage } from '../../../viewers/pageIndex'
-import { pageKind, type PageKind } from './ul-docs'
+import { hitOn, keptPages, onDrawing, stepPage, thingsOn, type Thing } from '../../../viewers/pageIndex'
+import { isList, pageKind, type PageKind } from './ul-docs'
 import { useLines } from '../../../viewers/data'
 import { PageSheet, rectBoxes, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
 import { TableView } from '../../../viewers/TableView'
@@ -23,8 +22,6 @@ import { asset } from '../../../projects'
 
 /** A file of the select and the page it opens at, null where a private reading keeps none of its pages. */
 export interface FileFirst { d: Doc; first: number | null }
-/** What a page gave that Underlag names: a post, a question or a risk, with its quotes on the page. */
-interface Thing { key: string; tag: string; name: string; kind: 'post' | 'fraga' | 'risk'; refs: Ref[] }
 
 const KIND: Record<PageKind, { name: string; glyph: GlyphKind; line: (n: number) => string }> = {
   link: { name: 'Gav poster', glyph: 'check', line: (n) => `Gav poster · ${plural(n, 'sak', 'saker')} i kalkylen` },
@@ -37,20 +34,6 @@ const MORE = 6
 const ZMIN = 0.5, ZMAX = 4
 
 const pagesOf = (m: Manifest, d: Doc) => m.docs[d.id]?.pages ?? d.pages.length
-
-/** The posts, questions and risks that quote a page. A question or a risk is numbered as Frågor och risker numbers it. */
-function thingsOn(b: ProjectBundle, d: string, p: number): Thing[] {
-  const on = (refs: Ref[]) => refs.filter((r) => r.d === d && r.p === p)
-  const out: Thing[] = []
-  for (const x of b.posts) {
-    const refs = on(distinct([...(x.qtyRefs ?? []), ...x.refs]))
-    if (refs.length) out.push({ key: `p:${x.nr}`, tag: x.nr, name: x.name, kind: 'post', refs })
-  }
-  const lists = anbudLists(b)
-  lists.fragor.forEach((it) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `F${it.n}`, name: it.title, kind: 'fraga', refs }) })
-  lists.forbehall.forEach((it) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `R${it.n}`, name: it.title, kind: 'risk', refs }) })
-  return out
-}
 
 /** What the page gave, as the list of files counts it (pageKind); a copy of an earlier page as that page. */
 function kindOf(b: ProjectBundle, m: Manifest, doc: Doc, p: number): PageKind {
@@ -69,7 +52,7 @@ export function FileSelect({ files }: { files: FileFirst[] }) {
         go(f?.first ? { d: f.d.id, p: f.first } : null)
       }} style={{ width: '100%', height: 38, paddingRight: 34, fontSize: 14, fontWeight: 500, appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}>
         <option value="__all">{`Allt underlag · ${plural(b.files.length, 'fil', 'filer')}`}</option>
-        {files.filter((f) => f.first).map(({ d }) => <option key={d.id} value={d.id}>{`${d.name} · ${d.view === 'table' ? 'lista' : plural(pagesOf(m, d), 'sida', 'sidor')}`}</option>)}
+        {files.filter((f) => f.first).map(({ d }) => <option key={d.id} value={d.id}>{`${d.name} · ${isList(d) ? 'lista' : plural(pagesOf(m, d), 'sida', 'sidor')}`}</option>)}
       </select>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5F5E6B" strokeWidth="1.8" aria-hidden="true" style={{ position: 'absolute', right: 12, pointerEvents: 'none' }}><path d="M6 9l6 6 6-6" /></svg>
     </label>

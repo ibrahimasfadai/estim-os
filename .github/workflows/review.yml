@@ -64,6 +64,11 @@ jobs:
             refuse, a hole in security, a break of a rule in CLAUDE.md (quote the rule). Leave out style, taste, and
             what was wrong before this pull request.
 
+            A new text that an estimator reads, on a screen, in a file or in a note, is a fault too when neither
+            app/docs/prototype/Main.dc.html nor the app on main has its words. It can also come from the Python code in
+            pipeline/ and api/. Quote the text and, where the prototype has a fitting phrase, name that phrase. You
+            cannot know what the user approved, so report the text and the lead answers the comment.
+
             review.comments.jsonl holds the line comments you posted on earlier heads of this pull request, one JSON
             object a line; its line is null where those lines have changed since. A fault one of them names that the
             head still has gets no new line comment; list it in the summary only.

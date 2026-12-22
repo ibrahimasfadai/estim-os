@@ -158,7 +158,8 @@ def supervise(url, local, once):
             pass
     idle_since = None
     keys = ("ESTIM_SERVICES", "DATABASE_URL", "GOOGLE_CLOUD_PROJECT", "PROJECT_NUMBER", "ENVIRONMENT",
-            "PARTS_TOKEN", "AI_GATEWAY_TOKEN", "MANAGED_LIMIT_USD", "PARTS_URL", "AI_GATEWAY_URL", "LOCAL_CLOUD")
+            "PARTS_TOKEN", "AI_GATEWAY_TOKEN", "MANAGED_LIMIT_USD", "PARTS_URL", "AI_GATEWAY_URL", "LOCAL_CLOUD",
+            "ESTIM_FIRST_WAIT")
     env = {k: os.environ[k] for k in keys if k in os.environ}
     env["ESTIM_INTAKE_WORKERS"] = "1"
     while True:

@@ -1,6 +1,8 @@
 """One PostgreSQL delivery at a time. The reader gets a private tender, run folder and scoped model call."""
 import hashlib
 import json
+import os
+import random
 import tempfile
 import threading
 import time
@@ -28,6 +30,14 @@ Reader = Callable[[Path, Path, "Calls"], None]
 
 # One generation-pinned compose can join 32 original-size chunks.
 MAX_ATTACHMENT = 32 * CHUNK
+# A step Google refuses for free waits before its next try, 8 tries in all as provider_steps allows: 15 s doubled per
+# try up to 300 s, about 18 minutes, as the local reader waits (pipeline/README.md). Each wait is up to a quarter
+# longer at random, so steps refused together do not come back together. The tests shorten it.
+FIRST_WAIT = float(os.getenv("ESTIM_FIRST_WAIT", "15"))
+
+
+def backoff(retry: int) -> float:
+    return min(FIRST_WAIT * 2 ** (retry - 1), FIRST_WAIT * 20) * random.uniform(1, 1.25)
 
 
 class FileStop(Exception):
@@ -211,6 +221,18 @@ class Calls:
     def failure(self):
         return reading.failure(self.run) | {"refusal": self.refusal}
 
+    def pause(self, seconds: float):
+        """Wait, and stop within a second of a cancel or a lost lease."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            time.sleep(min(left, 1))
+            try:
+                self.attempt.renew()
+            except psycopg.errors.InsufficientPrivilege:
+                raise reading.Refused(409, "model step stopped") from None
+            except psycopg.OperationalError:
+                pass    # The heartbeat decides whether a lost connection lost the lease.
+
     def checkpoint(self):
         inventory, snapshot, pages = reading.checkpoint(self.run, self.saved)
         if snapshot:
@@ -310,23 +332,25 @@ class Calls:
 
         def send() -> bytes:
             with lock:
-                waited = False
+                waited, paused = False, 0
                 while True:
                     # An earlier delivery may have settled while waiting for budget or the step lock.
                     if prior := call.lookup():
                         return prior[1]
-                    retry = call.retry
-                    if retry:
-                        time.sleep(1)
+                    if call.retry > paused:
+                        paused = call.retry
+                        self.pause(backoff(call.retry))
+                        continue
+                    tried = call.retry
                     headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": MANAGED}
                     status, reply, answer = self.gateway.ask(route, model, raw, headers, scope=call)
                     if status == 200 and call.settled == answer:
                         return answer
-                    if not retry and status in (429, 500, 503):
+                    if status in (429, 500, 503):
                         with suppress(psycopg.errors.InsufficientPrivilege, psycopg.errors.RaiseException):
                             if prior := call.lookup():
                                 return prior[1]
-                            if call.retry:
+                            if call.retry > tried:
                                 continue
                     delay = reply.get("Retry-After", "")
                     if (waited or status != 429 or answer != BUSY.encode()
@@ -339,7 +363,7 @@ class Calls:
                                 self.refusal = "busy"
                         break
                     waited = True
-                    time.sleep(int(delay))
+                    self.pause(int(delay))
                 raise reading.Refused(status if status != 200 else 409, "model step stopped")
 
         return send
@@ -353,18 +377,22 @@ class PaidCall:
     section: str | None
     sources: tuple[Source, ...] = ()
     settled: bytes | None = None
-    retry: bool = False
+    retry: int = 0
 
     @property
     def key(self):
-        first = uuid5(self.attempt.run, self.step)
-        return uuid5(first, "retry") if self.retry else first
+        """The first try's key comes from the step, and each later try's from the try before."""
+        key = uuid5(self.attempt.run, self.step)
+        for _ in range(self.retry):
+            key = uuid5(key, "retry")
+        return key
 
     def lookup(self):
+        """The step's answer, or None for the try to send now. A try with no answer was refused for free."""
         row = self.attempt.db.execute("SELECT * FROM replay_step(%s,%s,%s,%s,%s,%s)",
                                       (*self.attempt.key, self.step, self.key, self.fingerprint)).fetchone()
-        if row and row[1] is None and not self.retry:
-            self.retry = True
+        if row and row[1] is None:
+            self.retry += 1
             return self.lookup()
         return row
 

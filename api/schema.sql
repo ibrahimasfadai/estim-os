@@ -399,8 +399,9 @@ CREATE TABLE provider_steps (
     model text, reserved_usd numeric, settled timestamptz, late boolean NOT NULL DEFAULT false,
     input_tokens integer, output_tokens integer, trace_id uuid NOT NULL DEFAULT gen_random_uuid(),
     section text, receipt text, status integer, usd numeric, answer bytea, answer_sha256 bytea,
-    retry boolean NOT NULL DEFAULT false,
-    retryable boolean GENERATED ALWAYS AS (NOT retry AND NOT late AND settled IS NOT NULL AND
+    -- The step's try, 0 to 7: a free 429, 500 or 503 lets the next try go out with its own reservation and receipt.
+    retry integer NOT NULL DEFAULT 0,
+    retryable boolean GENERATED ALWAYS AS (retry < 7 AND NOT late AND settled IS NOT NULL AND
         receipt <> '' AND status IN (429,500,503) AND usd IS NOT DISTINCT FROM 0) STORED NOT NULL,
     PRIMARY KEY (firm, job, step, retry),
     CHECK ((receipt IS NULL) = (status IS NULL)),
@@ -891,7 +892,7 @@ CREATE FUNCTION dispatch_for(claimant name, company uuid, run uuid, ticket uuid,
                              reserve boolean, part text, engine text DEFAULT NULL, hold numeric DEFAULT NULL)
 RETURNS TABLE (request_key uuid, answer bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
-DECLARE prior provider_steps; again boolean := false;
+DECLARE prior provider_steps; again integer := 0;
 BEGIN
     PERFORM claimed_job(claimant, company, run, ticket, 'reading', true);
     -- Other steps may still be in flight on this ticket. A failed response,
@@ -899,11 +900,15 @@ BEGIN
     IF EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL AND NOT p.retryable
                AND (p.attempt <> ticket OR p.status IS NOT NULL OR p.step = label))
         THEN RAISE EXCEPTION 'unresolved provider step'; END IF;
-    SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label AND NOT retry;
-    IF prior.retryable AND prior.request_key <> key THEN
-        IF prior.fingerprint IS DISTINCT FROM hash THEN RAISE EXCEPTION 'changed step'; END IF;
-        again := true;
-        SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label AND retry;
+    -- A key names one try. A new key after a try that may be repeated is the step's next try.
+    SELECT * INTO prior FROM provider_steps p WHERE p.job = run AND p.step = label AND p.request_key = key;
+    IF NOT FOUND THEN
+        SELECT * INTO prior FROM provider_steps WHERE job = run AND step = label ORDER BY retry DESC LIMIT 1;
+        IF prior.retryable THEN
+            IF prior.fingerprint IS DISTINCT FROM hash THEN RAISE EXCEPTION 'changed step'; END IF;
+            again := prior.retry + 1;
+            prior := NULL;
+        END IF;
     END IF;
     IF prior.request_key IS NOT NULL THEN
         IF prior.fingerprint IS DISTINCT FROM hash OR prior.request_key <> key OR reserve

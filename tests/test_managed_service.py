@@ -1,4 +1,5 @@
 """Private service roles, authenticated loopback requests and disposable PostgreSQL."""
+import collections
 import email.message
 import hashlib
 import io
@@ -15,9 +16,11 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import LiteralString, cast
+from types import SimpleNamespace
+from typing import Any, LiteralString, cast
 
 import openpyxl
+import psycopg
 import pytest
 from client import Client
 from standin_identity import PROJECT, TOKEN
@@ -26,9 +29,10 @@ from test_rerun import pdf
 from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
-from api import reading
+from api import reading, worker
 from api.review import excel, named, purchases, replay, takes
 from pipeline import fast_extract
+from tools import monitoring
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
 ROOT = Path(__file__).resolve().parents[1]
@@ -516,6 +520,173 @@ def test_replace_worker_after_dispatch(submitted, owner, environment):
     assert owner.execute("SELECT count(*) FROM job_attempts").fetchone() == (3,)
     assert owner.execute("SELECT count(*) FROM reading_results").fetchone() == (1,)
 
+
+
+def refused(code=429):
+    return code, {"error": {"code": code, "status": "RESOURCE_EXHAUSTED" if code == 429 else "UNAVAILABLE"}}
+
+
+def holds(cloud):
+    return [name for name in cloud.docs if "/documents/holds/" in name]
+
+
+def tries(owner, step):
+    return owner.execute("SELECT retry, status, usd > 0, answer IS NOT NULL, receipt IS NOT NULL FROM provider_steps"
+                         " WHERE step LIKE %s ORDER BY retry", (step + ":%",)).fetchall()
+
+
+def test_a_step_google_refuses_three_times_waits_and_the_reading_completes(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    once(env)
+    asked, held, answered, refused_once = collections.Counter(), [], threading.Event(), threading.Event()
+
+    def busy(body):
+        step = model_step(body)
+        asked[step] += 1
+        if step == "frame":
+            held.append(len(holds(cloud)))
+            if asked[step] <= 3:
+                return refused()
+        if step == "posts-1" and not answered.is_set():
+            refused_once.set()
+            return refused()
+        if step == "posts-2":
+            # Answer only once posts-1 waits: the other steps go on while one step waits.
+            assert refused_once.wait(10)
+            answered.set()
+        return answer(body)
+
+    cloud.model = busy
+    states = []
+    with process("consumer", dict(env, ESTIM_FIRST_WAIT="0.2")):
+        while (state := status(user, url))["state"] != "completed":
+            assert state["state"] in ("queued", "reading"), state
+            if 1 <= asked["frame"] <= 3:
+                states.append(state["state"])
+            time.sleep(0.05)
+    assert set(states) == {"reading"}
+    assert snapshot(user, url)["steps"] == 8 and asked["frame"] == 4 and asked["posts-1"] >= 2
+    refusal = (429, False, False, True)
+    assert tries(owner, "frame") == [(0, *refusal), (1, *refusal), (2, *refusal), (3, 200, True, True, True)]
+    # Each try held room only while Google had it, and each step was paid once.
+    assert held == [1, 1, 1, 1] and not holds(cloud)
+    assert owner.execute("SELECT DISTINCT count(*) FILTER (WHERE usd > 0) FROM provider_steps GROUP BY step"
+                         ).fetchall() == [(1,)]
+    receiver = monitoring.MemoryReceiver()
+    assert monitoring.rehearse(owner, receiver, job=uuid.UUID(url.rsplit("/", 1)[1])) == 1
+    retried = receiver.payloads[0].count(b'"langfuse.observation.metadata.retry"')
+    assert retried == 3 + asked["posts-1"] - 1
+
+
+@pytest.mark.parametrize("code", [429, 503])
+def test_a_step_refused_eight_times_stops_the_reading_as_one_refused_twice_did(submitted, owner, environment, code):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    asked = collections.Counter()
+
+    def busy(body):
+        asked[model_step(body)] += 1
+        return refused(code) if model_step(body) == "frame" else answer(body)
+
+    cloud.model = busy
+    env = dict(env, ESTIM_FIRST_WAIT="0.01")
+    once(env)
+    once(env)
+    state = status(user, url)
+    assert state["state"] == "stopped" and state["failure"] == {"step": "frame", "section": None,
+                                                                "reason": "provider_refused"}, state
+    assert asked["frame"] == 8
+    assert tries(owner, "frame") == [(n, code, False, False, True) for n in range(8)]
+    assert not holds(cloud)
+
+
+
+def test_an_answer_of_unknown_cost_after_a_refusal_stops_the_reading_for_reconciliation(submitted, owner,
+                                                                                         environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    asked = collections.Counter()
+
+    def busy(body):
+        step = model_step(body)
+        asked[step] += 1
+        if step != "frame":
+            return answer(body)
+        if asked[step] == 1:
+            return refused()
+        code, out = answer(body)
+        del out["usageMetadata"]    # the cost of this answer cannot be counted
+        return code, out
+
+    cloud.model = busy
+    env = dict(env, ESTIM_FIRST_WAIT="0.01")
+    once(env)
+    once(env)
+    state = status(user, url)
+    assert state["state"] == "stopped" and state["failure"]["reason"] == "reconciliation", state
+    assert asked["frame"] == 2 and [row[:2] for row in tries(owner, "frame")] == [(0, 429), (1, 502)]
+    assert owner.execute("SELECT usd FROM provider_steps WHERE step LIKE 'frame:%' AND retry = 1").fetchone() == (None,)
+
+def test_a_cancel_while_a_step_waits_ends_the_reading_within_seconds(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    asked = collections.Counter()
+
+    def busy(body):
+        asked[model_step(body)] += 1
+        return refused() if model_step(body) == "frame" else answer(body)
+
+    cloud.model = busy
+    env = dict(env, ESTIM_FIRST_WAIT="30")
+    once(env)
+    with process("consumer", env, "--once") as consumer:
+        wait_for(lambda: [row[:2] for row in tries(owner, "frame")] == [(0, 429)])
+        time.sleep(3)    # past the heartbeat's report of the step, which would also end it
+        began = time.monotonic()
+        assert user("POST", url + "/cancel")[0] == 202
+        consumer.wait(timeout=10)
+    assert time.monotonic() - began < 2 and asked["frame"] == 1
+    assert status(user, url)["state"] == "stopped"
+
+
+
+def test_a_lost_database_connection_during_a_wait_leaves_the_lease_to_the_heartbeat():
+    blips = iter([psycopg.OperationalError("connection lost")])
+
+    def renew():
+        if blip := next(blips, None):
+            raise blip
+
+    calls = worker.Calls(cast(worker.Attempt, SimpleNamespace(renew=renew)), cast(Any, None), Path(), Path())
+    calls.pause(1.1)
+    assert next(blips, None) is None
+
+def test_the_gateways_own_refusal_while_a_step_waits_stops_the_reading_at_once(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    asked = collections.Counter()
+
+    def busy(body):
+        asked[model_step(body)] += 1
+        if model_step(body) != "frame":
+            return answer(body)
+        cloud.docs[f"projects/{PROJECT}/databases/ai-gateway-dev/documents/{serve.CONTROL}"]["paused"] = {
+            "booleanValue": True}
+        return refused()
+
+    cloud.model = busy
+    env = dict(env, ESTIM_FIRST_WAIT="0.01")
+    once(env)
+    once(env)
+    state = status(user, url)
+    assert state["state"] == "stopped" and state["refusal"] == "paused", state
+    assert asked["frame"] == 1 and tries(owner, "frame") == [(0, 429, False, False, True)]
 
 def supply(body):
     """Material obligations, a final-only citation on page 2, and "ST" on the first work item but "st" on its

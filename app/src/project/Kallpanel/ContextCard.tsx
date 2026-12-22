@@ -36,7 +36,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
-  const places = distinctPlaces(refsOf(b, sel))
+  const places = distinctPlaces([...countFrom(b.posts.find((x) => sel === `p:${x.nr}`)), ...refsOf(b, sel)])
   const names = chipNames(places, (r) => refLabel(r, short, pages))
   const name = (r: Ref) => names.get(refKey(places.find((x) => samePlace(x, r)) ?? r)) ?? refLabel(r, short, pages)
   const summary = (r: Ref) => docOf(r.d)?.pages[r.p - 1]?.summary
@@ -130,20 +130,25 @@ function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; 
 
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
+/** The drawing a post's count is taken from, a chip like any page: a click shows it with the counted symbols marked. */
+const countFrom = (p: Post | undefined): Ref[] => (p?.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : [])
+
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { id, calc, b, select, review, edits, correct, saved, doc } = useProject()
   const me = useMe((s) => s.me?.email)
   const colleague = byColleague(review, p.nr, me)
-  // The drawing a count is taken from is a chip like any page: a click shows it with the counted symbols marked.
-  const qtyRefs = [...(p.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : []), ...(p.qtyRefs ?? [])]
+  const qtyRefs = [...countFrom(p), ...(p.qtyRefs ?? [])]
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
-  // Leveranskravet shows the text pages, four at most; Antalet the pages a quantity is stated on, and the lists and
-  // drawings one is counted from (reference design §19)
+  // Every source shows in the chip row at the card's foot. Leveranskravet shows up to four text pages, or with none the
+  // post's other pages; Antalet, for a stated count its text pages and for a counted one its lists and drawings
+  // (reference design §19)
+  const all = [...qtyRefs, ...p.refs]
   const counted = (r: Ref) => { const d = doc(r.d); return !!r.sym || !!r.rows || (!!d && (isList(d) || isDrawing(d))) }
-  const said = distinctPlaces(p.refs.filter((r) => !counted(r))).slice(0, 4)
-  const from = lvl === 'B' ? said : lvl === 'R' ? distinctPlaces([...qtyRefs, ...p.refs].filter(counted)).slice(0, 4) : []
+  const said = distinctPlaces(p.refs.filter((r) => !counted(r)))
+  const lev = (said.length ? said : distinctPlaces([...p.refs, ...qtyRefs])).slice(0, 4)
+  const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : []).slice(0, 4)
   const pct = p.unit === '%'
   const unknown = !!pc && unknownQty(pc)
   const formula = postFormula(p, pc)
@@ -188,7 +193,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-          {said.length ? chips(said, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
+          {lev.length ? chips(lev, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p)}</span>}
         </span>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -230,8 +235,8 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           {edits === 'all' && <button className="b hov" onClick={() => document.querySelector<HTMLInputElement>(`[data-testid="time-${CSS.escape(p.nr)}"]`)?.focus()} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>}
         </div>
       )}
+      {all.length ? <div data-testid="post-refs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips(all)}</div> : <NoPage />}
       <Comment key={p.nr} p={p} />
-      {!refsOf(b, 'p:' + p.nr).length && !p.qFrom && <NoPage />}
       {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
       {!review && checks.length > 0 && <Related items={checks} title="Noteringar" />}
     </div>

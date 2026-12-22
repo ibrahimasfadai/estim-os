@@ -67,8 +67,8 @@ function staleJob(old: Observed, next: RunState, order: number) {
   if (next.job === 'stopped') return job === 'stopped' && reason !== next.reason &&
     (next.reason === 'reconciliation' || next.reason === 'expired')
   if (next.job === 'pending_verification') return job !== next.job || (overlap && running && !next.running)
-  if (job === 'stopped') return reason !== 'reconciliation' || overlap
-  return overlap && job === 'reading' && next.job === 'queued'
+  // A stopped reading that was continued is queued again.
+  return overlap && (job === 'stopped' || (job === 'reading' && next.job === 'queued'))
 }
 
 const sameJobState = (a: RunState, b: RunState) => a.job === b.job && a.running === b.running && a.reason === b.reason

@@ -628,7 +628,7 @@ def test_a_tender_no_file_of_which_can_be_read_stops_before_any_request_and_list
     assert state["state"] == "stopped" and state["failure"] == {"reason": "unsupported", "step": "intake"}, state
     assert [(f["name"], f["kind"], f["reason"]) for f in state["files"]] == [
         ("Plan 1.dwg", "unread", "dwg"), ("Plan 2.dwg", "unread", "dwg")]
-    assert not cloud.asked and state["steps"] == 0
+    assert not cloud.asked and state["steps"] == 0 and not state["resumable"]
 
 
 def rejected(*steps):
@@ -1142,3 +1142,212 @@ def test_reopen_and_recalculate_on_an_independent_instance(review, cluster, tmp_
     assert [e["nr"] for e in current["history"]] == ["1.1", None] * 3
     assert [(e["before"], e["quantity"]) for e in current["history"] if e["nr"]] == [(1, 4), (4, 8), (8, 3)]
 
+
+
+def stored(owner):
+    """Everything a refused continue must leave as it was."""
+    return owner.execute("SELECT (SELECT jsonb_agg(to_jsonb(j)) FROM jobs j),"
+                         " (SELECT jsonb_agg(to_jsonb(p) ORDER BY step, retry) FROM provider_steps p)").fetchone()
+
+
+def resumed(user, url, env, state="completed"):
+    """Click Fortsätt läsa and let the reader take the job once."""
+    assert status(user, url)["resumable"], status(user, url)
+    code, _, body = user("POST", url + "/retry")
+    assert code == 202 and json.loads(body)["state"] == "queued", body
+    once(env)
+    after = status(user, url)
+    assert after["state"] == state, after
+    return after
+
+
+def test_a_reading_stopped_by_a_pause_goes_on_for_its_uploader_and_pays_no_answer_twice(submitted, owner, site, google,
+                                                                                        environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    colleague, other = member(owner, google, site[0], company, "colleague")
+    owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,'editor')", (company, url.split("/")[3], colleague))
+    outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
+    control = f"projects/{PROJECT}/databases/ai-gateway-dev/documents/{serve.CONTROL}"
+
+    def pause(body):
+        if model_step(body) == "frame":
+            cloud.docs[control]["paused"] = {"booleanValue": True}
+        return answer(body)
+
+    cloud.model = pause
+    once(env)
+    once(env)
+    stopped = status(user, url)
+    assert (stopped["state"], stopped["refusal"], stopped["resumable"]) == ("stopped", "paused", True), stopped
+    paid, before = len(cloud.asked), stored(owner)
+    assert paid and not status(other, url)["resumable"]
+    assert [c("POST", url + "/retry")[0] for c in (other, outsider)] == [403, 403] and stored(owner) == before
+
+    # The pause still holds: the reading stops again, and nothing new is paid.
+    assert resumed(user, url, env, "stopped")["refusal"] == "paused" and len(cloud.asked) == paid
+    cloud.docs[control]["paused"] = {"booleanValue": False}
+    assert user("POST", url + "/retry")[0] == 202
+    queued = stored(owner)
+    assert user("POST", url + "/retry")[0] == 409 and stored(owner) == queued
+    once(env)
+    final = snapshot(user, url)
+    assert final["state"] == "completed" and not final["resumable"] and final["steps"] == len(cloud.asked) == 8
+    assert status(user, url + "/review")["posts"]
+    finished = stored(owner)
+    assert user("POST", url + "/retry")[0] == 409 and stored(owner) == finished
+
+
+def test_a_refused_answer_is_checked_again_for_free_and_each_click_buys_that_step_one_more(owner, site, google,
+                                                                                             environment):
+    """The second group of pages is refused three times, section 2 and the review twice each."""
+    cloud, env = environment
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "owner")
+    grant(owner, company, pid)
+    authorize(owner, company)
+    url = uploaded(user, company, {
+        "0.pdf": a4_pdf([["Leverera och montera 1 uttag"], [NOTE, "Dorrtyp D2"]]),
+        "1.pdf": a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])})
+    asked = collections.Counter()
+
+    def wrong(body):
+        step = model_step(body)
+        if step == "list-1" and "--- D1 " not in body["contents"][0]["parts"][1]["text"]:
+            step = "list-2"
+        asked[step] += 1
+        if step == "review":
+            wait_for(lambda: len(tries(owner, "posts-2")) == 2)
+        refuse = step in ("posts-2", "review") or (step == "list-2" and asked[step] <= 3)
+        return rejected(model_step(body))(body) if refuse else supply(body)
+
+    cloud.model = wrong
+    once(env)
+    once(env)
+    assert status(user, url)["failure"] == {"step": "list-2", "section": None, "reason": "incomplete"}
+    assert asked == {"list-1": 1, "list-2": 2}
+    assert resumed(user, url, env, "stopped")["failure"]["step"] == "list-2" and asked["list-2"] == 3
+    # The fourth answer is accepted. The reading goes on without section 2, and the review stops it.
+    assert resumed(user, url, env, "stopped")["failure"]["step"] == "review"
+    once_each = {"list-1": 1, "form-1": 1, "frame": 1, "posts-1": 1}
+    assert asked == {**once_each, "list-2": 4, "posts-2": 2, "review": 2}
+
+    # As after a repaired check: the review's second answer is one the check accepts, so no third is bought.
+    raw, = owner.execute("SELECT answer FROM provider_steps WHERE step = 'review:1:1'").fetchone()
+    raw = json.dumps(json.loads(raw) | supply(cloud.asked[-1])[1]).encode()
+    owner.execute("UPDATE provider_steps SET answer = %s, answer_sha256 = sha256(%s) WHERE step = 'review:1:1'",
+                  (raw, raw))
+    resumed(user, url, env)
+    assert asked == {**once_each, "list-2": 4, "posts-2": 2, "review": 2}
+    assert [p["included"] for p in status(user, url + "/review")["posts"]] == [True, False]
+    receiver = monitoring.MemoryReceiver()
+    assert monitoring.rehearse(owner, receiver, job=uuid.UUID(url.rsplit("/", 1)[1])) == 1
+    assert receiver.payloads[0].count(b'"langfuse.observation.metadata.retry"') == 3 + 1 + 1
+
+
+def test_a_reading_goes_on_with_three_new_deliveries_after_three_were_lost(submitted, owner, services, environment):
+    """An answer that comes after its delivery was lost also puts the reading back, with three new ones."""
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    once(env)
+    entered, finish = threading.Event(), threading.Event()
+
+    def hold(body):
+        if model_step(body) == "frame":
+            entered.set()
+            assert finish.wait(15)
+        return answer(body)
+
+    def lose(deliveries):
+        with psycopg.connect(services["consumer"], autocommit=True) as reader:
+            for _ in range(deliveries):
+                assert reader.execute("SELECT run FROM estim.claim_job(true)").fetchone()
+                expire(owner)
+
+    cloud.model = hold
+    try:
+        with process("consumer", env) as consumer:
+            assert entered.wait(12)
+            consumer.terminate()
+            assert consumer.wait(timeout=5) == 0
+        expire(owner)
+    finally:
+        finish.set()
+    wait_for(lambda: status(user, url)["state"] == "queued")
+    paid = len(cloud.asked)
+    lose(3)
+    once(env)
+    stopped = status(user, url)
+    assert (stopped["state"], stopped["reason"]) == ("stopped", "attempts_exhausted"), stopped
+    assert user("POST", url + "/retry")[0] == 202
+    lose(2)
+    assert len(cloud.asked) == paid
+    once(env)
+    final = snapshot(user, url)
+    assert final["state"] == "completed" and final["steps"] == len(cloud.asked) == 8
+    assert status(user, url + "/review")["posts"]
+
+
+def test_a_step_google_was_too_busy_for_gets_eight_new_tries_and_keeps_every_receipt(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    asked = collections.Counter()
+
+    def busy(body):
+        step = model_step(body)
+        asked[step] += 1
+        return refused() if step == "frame" and asked[step] <= 16 else answer(body)
+
+    cloud.model = busy
+    short = dict(env, ESTIM_FIRST_WAIT="0.01")
+    once(env)
+    once(short)
+    assert status(user, url)["reason"] == "provider_refused" and asked["frame"] == 8
+    resumed(user, url, short, "stopped")
+    assert asked["frame"] == 16
+    # The first new try goes out at once: a wait of 30 s would outlast the delivery.
+    resumed(user, url, dict(env, ESTIM_FIRST_WAIT="30"))
+    refusal = (429, False, False, True)
+    assert tries(owner, "frame") == [*((n, *refusal) for n in range(-16, 0)), (0, 200, True, True, True)]
+    assert asked == {"list-1": 1, "form-1": 1, "frame": 17, "posts-1": 1, "posts-2": 1, "review": 1}
+    assert snapshot(user, url)["steps"] == 8 and status(user, url + "/review")["posts"]
+    receiver = monitoring.MemoryReceiver()
+    assert monitoring.rehearse(owner, receiver, job=uuid.UUID(url.rsplit("/", 1)[1])) == 1
+    assert receiver.payloads[0].count(b'"langfuse.observation.metadata.retry"') == 16
+
+
+@pytest.mark.parametrize("why", ["unknown cost", "refused request", "lost file checks"])
+def test_a_stop_that_cannot_go_on_offers_nothing_and_a_click_changes_nothing(submitted, owner, services, environment,
+                                                                            why):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+
+    def wrong(body):
+        code, out = answer(body)
+        if model_step(body) == "frame":
+            if why == "refused request":
+                return refused(400)
+            del out["usageMetadata"]
+        return code, out
+
+    cloud.model = wrong
+    if why == "lost file checks":
+        with psycopg.connect(services["consumer"], autocommit=True) as reader:
+            for _ in range(3):
+                assert reader.execute("SELECT run FROM estim.claim_job(true)").fetchone()
+                expire(owner)
+    once(env)
+    once(env)
+    reason = {"unknown cost": "reconciliation", "refused request": "provider_refused",
+              "lost file checks": "attempts_exhausted"}[why]
+    for expected in (reason, "cancelled"):
+        state, before = status(user, url), stored(owner)
+        assert (state["state"], state["reason"], state["resumable"]) == ("stopped", expected, False), state
+        assert user("POST", url + "/retry")[0] == 409 and stored(owner) == before
+        assert user("POST", url + "/cancel")[0] == 202
+        if why != "unknown cost":
+            break

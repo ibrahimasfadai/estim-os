@@ -13,7 +13,7 @@ const FILES: FileCheck[] = [
 ]
 const job = (over: Partial<Progress>): Progress => ({
   state: 'reading', running: true, run_id: 'r', tender: 't', own: true, reason: null, steps: 0, step: null, refusal: null,
-  failure: null, total_bytes: 400, verified_bytes: 400, total_files: 3, processed: 0, total: 36, read: {}, files: FILES, ...over,
+  resumable: false, failure: null, total_bytes: 400, verified_bytes: 400, total_files: 3, processed: 0, total: 36, read: {}, files: FILES, ...over,
 })
 const subs = (c: ReturnType<typeof card>) => c.rows.map(r => [r.name, r.sub, r.mark])
 const steps = (c: ReturnType<typeof card>) => c.steps.map(s => s.mark)
@@ -116,6 +116,14 @@ test('a stopped reading says only what the estimator can fix', () => {
   expect(stop({ reason: 'invalid_input', failure: { reason: 'input-unavailable', file: 'A/Plan 5.pdf' } }))
     .toEqual({ heading: 'Läsningen stannade', rows: [], upload: true })
   expect(stop({ reason: 'attempts_exhausted', own: false })).toEqual({ heading: 'Läsningen stannade', rows: [], upload: false })
+})
+
+test('a stopped reading that can go on is continued, not uploaded again', () => {
+  const on = { heading: 'Läsningen stannade', rows: [], upload: false, resume: true }
+  expect(stop({ reason: 'reader_failed', resumable: true, steps: 57, failure: { step: 'list-3', reason: 'incomplete' } })).toEqual(on)
+  expect(stop({ reason: 'reader_failed', resumable: true, refusal: 'day', failure: { reason: 'gateway' } })).toEqual(on)
+  expect(stop({ reason: 'attempts_exhausted', resumable: true })).toEqual(on)
+  expect(stop({ reason: 'provider_refused', resumable: true })).toEqual(on)
 })
 
 test('files that stopped the reading are listed with why each is not read', () => {

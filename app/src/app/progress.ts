@@ -20,7 +20,7 @@ export interface Card {
   done: boolean
   paused: boolean
 }
-export interface Stopped { heading: string; line?: string; rows: FileLine[]; upload: boolean }
+export interface Stopped { heading: string; line?: string; rows: FileLine[]; upload: boolean; resume?: boolean }
 
 /** The steps after the files, in order, by the step the worker reports, and the line each shows once done (map §6.1). */
 const STEPS: [id: string, label: string, done?: string][] = [
@@ -113,11 +113,12 @@ export function summary(s: Progress): { unread: string[]; line: string } {
 export const isPaused = (s: Pick<Progress, 'state' | 'reason'>) => phaseOf({ running: false, end: null, job: s.state, reason: s.reason }) === 'paused'
 
 /** The stop card: a heading, a line only for the one thing the estimator can fix, the files that stopped the reading,
- * and a new upload for the uploader while nothing of the tender was read. */
+ * and for the uploader the way on: to continue the reading, or a new upload while nothing of the tender was read. */
 export function stopped(s: Progress): Stopped {
   const upload = s.own && s.steps === 0
   const failure = s.failure ?? {}
   if (s.reason === 'cancelled') return { heading: 'Läsningen är stoppad', rows: [], upload: s.own }
+  if (s.resumable) return { heading: 'Läsningen stannade', rows: [], upload: false, resume: true }
   if (s.reason === 'reader_failed' && s.refusal) return { heading: 'Läsningen stannade', rows: [], upload: false }
   if (s.reason === 'reader_failed' && failure.step === 'intake') {
     const files = s.files ?? []

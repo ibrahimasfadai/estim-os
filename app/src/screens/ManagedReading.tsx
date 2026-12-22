@@ -123,7 +123,8 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
   const [shown, show] = useState<Progress>()
   const [offline, setOffline] = useState(false)
   const [asking, setAsking] = useState(false)
-  const [stopping, setStopping] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<'cancel' | 'retry'>()
   const [check, setCheck] = useState(0)
 
   useEffect(() => {
@@ -149,14 +150,15 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
     return () => { live = false; clearTimeout(timer) }
   }, [id, run, check, listChange])
 
-  const stop = async () => {
+  const act = async (action: 'cancel' | 'retry') => {
     setAsking(false)
-    setStopping(true)
-    await runAction(id, run, 'cancel', '')
+    setBusy(true)
+    const answer = await runAction(id, run, action, '')
     // A lost response is ambiguous. Read the job again before offering another action.
     show(undefined)
     setCheck(n => n + 1)
-    setStopping(false)
+    setFailed(answer === 202 ? undefined : action)
+    setBusy(false)
   }
 
   const matches = shown?.state === reading.job && shown?.running === reading.running && shown?.reason === reading.reason
@@ -176,7 +178,9 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
           <h2 data-testid="reading-heading" style={{ margin: 0, fontSize: 16, fontWeight: 500 }}>{end.heading}</h2>
           {end.line && <p style={{ margin: '8px 0 0', fontSize: 13.5, lineHeight: 1.6, color: GREY }}>{end.line}</p>}
           {end.rows.length > 0 && <div style={{ marginTop: 8 }}>{end.rows.map(r => <Row key={r.path} r={r} />)}</div>}
+          {end.resume && failed === 'retry' && !busy && <p role="alert" style={{ margin: '18px 0 -8px', fontSize: 13.5, color: GREY }}>Läsningen fortsatte inte.</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
+            {end.resume && <button className="btnp" disabled={busy} onClick={() => void act('retry')}>Fortsätt läsa</button>}
             {end.upload && <Link className="btnp" style={plain} to="/nytt">Ladda upp igen</Link>}
             <Link className="btn" style={plain} to="/projekt">Till aktiva projekt</Link>
           </div>
@@ -186,8 +190,8 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
           {c.done && s && <Read s={s} />}
           {c.done && <Link className="btnp" style={{ ...plain, marginTop: 18 }} to={`/p/${id}/oversikt`} onClick={onOpen}>Öppna kalkylen</Link>}
           {s?.own && running && <div style={{ marginTop: 18 }}>
-            {check > 0 && !stopping && <p role="alert" style={{ margin: '0 0 10px', fontSize: 13.5, color: GREY }}>Läsningen stoppades inte.</p>}
-            <button className="btn" disabled={stopping} onClick={() => setAsking(true)}>Stoppa läsningen</button>
+            {failed === 'cancel' && !busy && <p role="alert" style={{ margin: '0 0 10px', fontSize: 13.5, color: GREY }}>Läsningen stoppades inte.</p>}
+            <button className="btn" disabled={busy} onClick={() => setAsking(true)}>Stoppa läsningen</button>
           </div>}
         </ProgressCard>
       ) : heading || offline ? (
@@ -196,7 +200,7 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
           {offline && <p style={{ margin: '8px 0 0', fontSize: 13.5, color: GREY }}>Kontakten bröts.</p>}
         </section>
       ) : null}
-      {asking && <StopDialog cancel={() => setAsking(false)} stop={() => void stop()} />}
+      {asking && <StopDialog cancel={() => setAsking(false)} stop={() => void act('cancel')} />}
     </main>
   )
 }

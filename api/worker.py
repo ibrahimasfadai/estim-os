@@ -34,6 +34,7 @@ MAX_ATTACHMENT = 32 * CHUNK
 # try up to 300 s, about 18 minutes, as the local reader waits (pipeline/README.md). Each wait is up to a quarter
 # longer at random, so steps refused together do not come back together. The tests shorten it.
 FIRST_WAIT = float(os.getenv("ESTIM_FIRST_WAIT", "15"))
+TRIES = 8
 
 
 def backoff(retry: int) -> float:
@@ -276,6 +277,12 @@ class Calls:
             path.write_bytes(pdf)
             self.allowed[path] = ("application/pdf", hashlib.sha256(pdf).hexdigest())
 
+    def extra(self) -> dict[str, int]:
+        """How many answers beyond two each step may ask for, from the times the stopped reading was put back."""
+        row = self.attempt.db.execute("SELECT job_extra(%s,%s,%s)", self.attempt.key).fetchone()
+        assert row
+        return row[0]
+
     def save_cut(self, original: Path, path: Path, data: bytes):
         if len(data) > MAX_ATTACHMENT:
             raise reading.Refused(413, "cut too large")
@@ -339,7 +346,9 @@ class Calls:
                         return prior[1]
                     if call.retry > paused:
                         paused = call.retry
-                        self.pause(backoff(call.retry))
+                        # The eighth refusal stopped the reading. A reading put back begins with eight new tries.
+                        if paused % TRIES:
+                            self.pause(backoff(paused % TRIES))
                         continue
                     tried = call.retry
                     headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": MANAGED}

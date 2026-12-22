@@ -29,6 +29,7 @@ from eval.sources import (
     stage,
     timestamp,
 )
+from pipeline.integrated import align_sections
 from pipeline.read import Choice, spans, tender_parts
 
 
@@ -209,11 +210,15 @@ def read_calls(run, names, out, fast_intake=None, *, quality=False):
     kinds = Counter(stage(s) for s in calls)
     out["records"] = {"by_stage": kinds, "questions": questions, "examples_copied": copied,
                       "near_limit": near, "incomplete": len(paths)}
-    sections = {s["k"] for s in answers.get("frame", {}).get("sections", [])}
+    frame = deepcopy(answers.get("frame", {}))
+    if quality and frame:
+        align_sections(frame)
+    # A list, so that two sections whose names become the same still need two answers.
+    sections = sorted("posts-" + s["k"] for s in frame.get("sections", []))
     out["checks"]["stage_coverage"] = (
         {"list", "frame", "posts", "review"} <= kinds.keys() and bool(sections)
         and "frame" in calls and "review" in calls and kinds["frame"] == kinds["review"] == 1
-        and {"posts-" + k for k in sections} == {s for s in calls if stage(s) == "posts"}
+        and sections == sorted(s for s in calls if stage(s) == "posts")
         and not copied and not near and len(calls) == len(names))
     advice = {"form", "decision"}
     if fast_intake is None:

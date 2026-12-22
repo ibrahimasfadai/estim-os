@@ -692,7 +692,7 @@ def measure(run: Path, obs: dict, scan: bool, detail: bool, manifest=None, commi
                 checks["local_corrections"] = False
                 gaps.append("unverified local correction")
             try:
-                checks["tally_routes"] = tally_routes(calls, answers["frame"], proof, report["integrated"],
+                checks["tally_routes"] = tally_routes(calls, effective["frame"], proof, report["integrated"],
                                                       redacted, bundle, boxes, intake)
             except (*BAD_DATA, ImportError):
                 checks["tally_routes"] = False

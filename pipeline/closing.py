@@ -160,7 +160,10 @@ def _shared(row: dict, posts: dict) -> bool:
 def conflicts(draft: dict, advice: dict, lines: dict | None = None) -> list:
     """A checked identity or corroborated disagreement is a question, never a decision to merge two rows."""
     posts = {p["nr"]: p for p in draft["posts"]}
-    taken = {k: nr for nr, p in posts.items() if _included(p) for k in p["krav"]}
+    taken = defaultdict(list)
+    for nr, p in posts.items():
+        for k in p["krav"] if _included(p) else []:
+            taken[k].append(nr)
     rows = {r["id"]: r for r in draft["krav"] if r["id"] in taken}
     used = {f["id"] for f in draft["flags"]}
     ids = (f"closing-{i}" for i in count(1) if f"closing-{i}" not in used)
@@ -214,8 +217,8 @@ def conflicts(draft: dict, advice: dict, lines: dict | None = None) -> list:
             add(f"Möjlig dubbelräkning av {name}", numbers, sources(numbers))
 
     def duplicate(keys, common=()):
-        numbers = [taken[k] for k in keys]
-        if len(set(numbers)) > 1:
+        numbers = [nr for k in keys for nr in taken[k]]
+        if any(taken[k] != taken[keys[0]] for k in keys):
             refs = common or [r for k in keys for r in rows[k]["refs"][:1]] or sources(numbers)
             add("Möjlig dubbelräkning av " + ", ".join(keys), numbers, refs,
                 krav={k: rows[k]["text"] for k in keys})
@@ -228,10 +231,10 @@ def conflicts(draft: dict, advice: dict, lines: dict | None = None) -> list:
     for a, b, _ in advice.get("possibleDuplicates", []):
         if a not in rows or b not in rows or rows[a]["text"] == rows[b]["text"]:
             continue
-        left, right = posts[taken[a]], posts[taken[b]]
+        pairs = [(posts[m], posts[n]) for m in taken[a] for n in taken[b] if m != n]
         common = ([r for r in rows[a]["refs"] if r in rows[b]["refs"]]
-                  or [r for r in left["refs"] if r in right["refs"]])
-        if common or all(left[k] == right[k] for k in ("name", "unit", "q")):
+                  or [r for left, right in pairs for r in left["refs"] if r in right["refs"]])
+        if common or any(all(left[k] == right[k] for k in ("name", "unit", "q")) for left, right in pairs):
             duplicate([a, b], common)
     return issues
 
@@ -478,10 +481,10 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
         flag["internal"] = True
         flag["title"] = f"{issue['reason']} – {flag['title']}"
 
-    def review(key, title, desc, numbers, refs):
+    def review(key, title, desc, numbers, refs, *, internal=True):
         while key in flags:
             key += "-"
-        flags[key] = {"id": key, "kind": "notering", "internal": True, "title": title, "desc": desc,
+        flags[key] = {"id": key, "kind": "notering", "internal": internal, "title": title, "desc": desc,
                       "posts": numbers, "refs": _refs(refs)}
         draft["flags"].append(flags[key])
 
@@ -498,8 +501,20 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
                    f"Planen både tog med och undantog kravet. Kopplingen är öppen. {row['text']}", [], row["refs"])
         elif k in disputed:
             review(f"price-{k}", f"Ska {k} prissättas?", f"Kravet saknar kalkylpost. {row['text']}", [], row["refs"])
+        numbers = [nr for nr, p in posts.items() if k in p["krav"] and not p.get("outside") and p["lvl"] != "EXT"]
+        if row["cat"] in PRICED and len(numbers) > 1:
+            review(f"shared-{k}", f"Möjlig dubbelräkning i {', '.join(numbers)}",
+                   f"Posterna delar ett krav som kan vara räknat flera gånger. {row['text']}", numbers, row["refs"],
+                   internal=False)
 
+    products = {p["id"]: p for p in draft["products"]}
     for step, change in sorted(corrections.items()):
+        for key in change.get("links", ()):
+            item = products[f"{step.removeprefix('posts-')}/{key}"]
+            review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}",
+                   "Inköpet var kopplat till ett krav som inte är ett materialkrav på dess poster. Kopplingen är "
+                   "borttagen. Kontrollera vara, mängd och leveransansvar.", item["posts"], item["refs"],
+                   internal=False)
         if nr := change.get("unused_pct"):
             review(f"review-{step}", f"Kontrollera beräkningen i {nr}",
                    "En procentrubrik utan beräkningsunderlag togs bort. Kontrollera mängd och enhetstid.",

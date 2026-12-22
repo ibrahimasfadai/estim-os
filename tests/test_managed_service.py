@@ -16,9 +16,11 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import LiteralString, cast
+from types import SimpleNamespace
+from typing import Any, LiteralString, cast
 
 import openpyxl
+import psycopg
 import pytest
 from client import Client
 from standin_identity import PROJECT, TOKEN
@@ -27,7 +29,7 @@ from test_rerun import pdf
 from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
-from api import reading
+from api import reading, worker
 from api.review import excel, named, purchases, replay, takes
 from pipeline import fast_extract
 from tools import monitoring
@@ -651,6 +653,18 @@ def test_a_cancel_while_a_step_waits_ends_the_reading_within_seconds(submitted, 
     assert time.monotonic() - began < 2 and asked["frame"] == 1
     assert status(user, url)["state"] == "stopped"
 
+
+
+def test_a_lost_database_connection_during_a_wait_leaves_the_lease_to_the_heartbeat():
+    blips = iter([psycopg.OperationalError("connection lost")])
+
+    def renew():
+        if blip := next(blips, None):
+            raise blip
+
+    calls = worker.Calls(cast(worker.Attempt, SimpleNamespace(renew=renew)), cast(Any, None), Path(), Path())
+    calls.pause(1.1)
+    assert next(blips, None) is None
 
 def test_the_gateways_own_refusal_while_a_step_waits_stops_the_reading_at_once(submitted, owner, environment):
     company, _, user, url, _ = submitted

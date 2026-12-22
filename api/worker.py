@@ -230,6 +230,8 @@ class Calls:
                 self.attempt.renew()
             except psycopg.errors.InsufficientPrivilege:
                 raise reading.Refused(409, "model step stopped") from None
+            except psycopg.OperationalError:
+                pass    # The heartbeat decides whether a lost connection lost the lease.
 
     def checkpoint(self):
         inventory, snapshot, pages = reading.checkpoint(self.run, self.saved)

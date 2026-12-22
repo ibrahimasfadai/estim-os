@@ -381,7 +381,8 @@ def final_sources(run: Path, bundle: dict, report: dict, saved: set[str]) -> tup
 
 
 def failure(run: Path) -> dict:
-    """Identify the first failed operation and its section without exposing model errors."""
+    """The first failed operation, its section and, when our check rejected its answer twice, the check's own words as
+    error. Never the event's why, which can hold Google's whole answer."""
     if linked_run(run):
         return {"reason": "record"}
     log = events(run)
@@ -390,7 +391,12 @@ def failure(run: Path) -> dict:
     failed = next((e for e in log if e["event"] == "fail"), log[-1] if log else {})
     step = failed.get("step")
     start = next((e for e in log if e["step"] == step and e["event"] == "start"), {})
-    return {"step": step, "section": start.get("section"), "reason": failed.get("reason")}
+    told = {"step": step, "section": start.get("section"), "reason": failed.get("reason")}
+    if told["reason"] == "incomplete":
+        kept = (json.loads(p.read_bytes()) for p in (run / "calls").glob("*.incomplete.json"))
+        last = max((c for c in kept if c["step"] == step), key=lambda c: c.get("retry", 0), default={})
+        told["error"] = last.get("invalid")
+    return told
 
 
 def preview(store: Store, run: Path, told: list[dict]) -> dict | None:

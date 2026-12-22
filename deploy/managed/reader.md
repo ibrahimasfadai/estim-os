@@ -34,7 +34,7 @@ and ordered binary attachments. Replies stay in PostgreSQL. There is no model fi
 ## Reading large submissions
 
 The existing 4 GiB upload limit applies to the tender. A model call has a separate 4 MiB JSON
-limit, checked again after the gateway inserts file references. Unreadable submissions and single
+limit, checked again after the gateway inserts file references. Submissions with no page to read and single
 pages over the staging limit stop at intake. A selected PDF, cut or rendered image can use up to 32
 pieces of 4 MiB each (128 MiB), the limit for one compose operation. Larger multipage originals
 can still supply smaller cuts. A larger attachment stops its request before any charge.

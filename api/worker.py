@@ -242,7 +242,7 @@ class Calls:
             Jsonb(snapshot) if snapshot else None, list(pages), list(pages.values())))
         self.saved.update(pages)
         if inventory is not None:
-            if not inventory or any(f["kind"] == "unread" for f in inventory):
+            if not any(f["pages"] for f in inventory):
                 raise reading.Refused(415, "unreadable submission")
             self.index_inputs()
 

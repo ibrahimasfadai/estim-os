@@ -230,8 +230,8 @@ def file_check(stored: Stored, kind: str | None) -> list[dict] | None:
         return [*stored.files, {"name": name, "bytes": first["bytes"], "kind": "duplicate", "pages": 0,
                                 "duplicate_of": first["name"]}]
     if kind == "unread":
-        return [*stored.files, *({"name": name, "bytes": 48213 + i, "kind": "unread", "pages": 0, "reason": why}
-                                 for i, (name, why) in enumerate(UNREAD))]
+        return [{"name": name, "bytes": 48213 + i, "kind": "unread", "pages": 0, "reason": why}
+                for i, (name, why) in enumerate(UNREAD)]
     return stored.files
 
 

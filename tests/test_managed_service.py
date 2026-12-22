@@ -40,6 +40,7 @@ ENTRY = ROOT / "tools/managed_service.py"
 NAME = "Private tender"
 CHUNK = 4 << 20
 NOTE = "Villkor arbetet i hus ett"
+DWG = b"AC1032 invented drawing"
 
 
 @pytest.fixture
@@ -88,6 +89,15 @@ def submit(user, upload):
     job = json.loads(reply)
     assert job["tender"] == upload["tender"] and job["state"] == "pending_verification"
     return base(upload) + "/runs/" + job["run_id"]
+
+
+def uploaded(user, company, files):
+    """Send a small tender of {path: bytes}, in path order, and submit it."""
+    upload = start(user, company, {"name": NAME, "request": str(uuid.uuid4()),
+                                   "files": [describe(*file) for file in files.items()]})
+    for i, raw in enumerate(files.values()):
+        assert send(user, upload, raw, i) == 204
+    return submit(user, upload)
 
 
 def status(user, url):
@@ -604,6 +614,44 @@ def test_a_step_refused_eight_times_stops_the_reading_as_one_refused_twice_did(s
 
 
 
+def test_a_tender_no_file_of_which_can_be_read_stops_before_any_request_and_lists_its_files(owner, site, google,
+                                                                                               environment):
+    cloud, env = environment
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "drawings")
+    grant(owner, company, pid)
+    authorize(owner, company)
+    url = uploaded(user, company, {"Plan 1.dwg": DWG + b" 1", "Plan 2.dwg": DWG + b" 2"})
+    once(env)
+    once(env)
+    state = status(user, url)
+    assert state["state"] == "stopped" and state["failure"] == {"reason": "unsupported", "step": "intake"}, state
+    assert [(f["name"], f["kind"], f["reason"]) for f in state["files"]] == [
+        ("Plan 1.dwg", "unread", "dwg"), ("Plan 2.dwg", "unread", "dwg")]
+    assert not cloud.asked and state["steps"] == 0
+
+
+def test_an_answer_rejected_twice_keeps_the_checks_words_on_the_server_only(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+
+    def wrong(body):
+        code, out = answer(body)
+        if model_step(body) == "frame":
+            part = out["candidates"][0]["content"]["parts"][0]
+            part["text"] = part["text"].replace('"nr": "2.1"', '"nr": "9.1"')
+        return code, out
+
+    cloud.model = wrong
+    once(env)
+    once(env)
+    state = status(user, url)
+    shown = {"step": "frame", "section": None, "reason": "incomplete"}
+    assert state["state"] == "stopped" and state["failure"] == shown, state
+    assert owner.execute("SELECT failure FROM jobs").fetchone() == ({**shown, "error": "wrong post section"},)
+
+
 def test_an_answer_of_unknown_cost_after_a_refusal_stops_the_reading_for_reconciliation(submitted, owner,
                                                                                          environment):
     company, _, user, url, _ = submitted
@@ -725,10 +773,8 @@ def review(owner, site, google, environment):
     authorize(owner, company)
     docs = [a4_pdf([["Leverera och montera 1 uttag", "Angebud", "Pris kr"], [NOTE, "Dorrtyp D2"]]),
             a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])]
-    upload = start(user, company, intent(*docs))
-    for i, data in enumerate(docs):
-        assert send(user, upload, data, i) == 204
-    url = submit(user, upload)
+    # The drawing is not read: the reading completes without it and its file check names it.
+    url = uploaded(user, company, {"folder/0.pdf": docs[0], "folder/1.pdf": docs[1], "folder/Plan.dwg": DWG})
     once(env)
     assert user("GET", url + "/review")[0] == 404
     cloud.model = supply
@@ -1003,7 +1049,9 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
     bundle = json.loads(body)
     assert code == 200 and bundle["meta"]["id"] == slug and headers["X-Run-Id"] == row["run_id"]
     assert [p["name"] for p in bundle["posts"]] == ["Uttag hus 1", "Uttag hus 2 enligt Hus 1"]
-    assert status(user, paths[1])["docs"][cited["d"]]["pages"] >= cited["p"] and status(user, paths[2])
+    assert status(user, paths[1])["docs"][cited["d"]]["pages"] >= cited["p"]
+    assert [(f["name"], f["reason"]) for f in status(user, paths[2]) if f["kind"] == "unread"] == [
+        ("folder/Plan.dwg", "dwg")]
     code, headers, body = user("GET", paths[3])
     assert code == 200 and headers["Content-Type"] == "image/webp" and body[:4] == b"RIFF"
     # A file a finished run has and a private reading does not keep is missing, never refused: the app leaves on 403.

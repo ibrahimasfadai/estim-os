@@ -126,7 +126,8 @@ def _sources(run: Path, attempt: str) -> tuple[dict, list[dict], dict]:
         for p in f["pages"]:
             page = lines[p["p"] - 1]
             pages[doc, p["p"]] = (f["name"], p["h"] / p["w"], p.get("ocr", False), lines)
-            # docnames.ts WORD is a run of letters and numbers. Intake gives each document a D code.
+            # A word is a run of letters and numbers, as api/review.py named and docnames.ts WORD split prose.
+            # Intake gives each document a D code.
             for *_, text in page:
                 if "D" in text:
                     printed.update(ids.intersection("".join(word) for alnum, word in groupby(text, str.isalnum)

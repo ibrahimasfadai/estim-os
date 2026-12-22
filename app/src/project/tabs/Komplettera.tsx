@@ -41,8 +41,6 @@ export default function Komplettera() {
   const open = new Set(review.blocked)
   const posts = review.posts.filter((p) => p.missing).sort((x, y) => Number(!open.has(x.nr)) - Number(!open.has(y.nr)))
   const left = posts.filter((p) => open.has(p.nr)).length
-  // the name as every screen shows it, with each document's name for its code (context.tsx, reviewed)
-  const named = new Map(b.posts.map((p) => [p.nr, p.name]))
   const krav = b.krav.filter((k) => kravKey(k) === 'utan').length
   return (
     <div style={MAIN} data-testid="komplettera">
@@ -67,13 +65,13 @@ export default function Komplettera() {
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
                     <span className="num" style={{ flex: 'none', fontSize: 12, color: 'var(--ink-2)', background: 'var(--chip)', borderRadius: 6, padding: '1px 6px' }}>{p.nr}</span>
-                    <span className="ell" style={TITLE}>{named.get(p.nr) ?? p.name}</span>
+                    <span className="ell" style={TITLE}>{p.name}</span>
                   </span>
                   {done && p.q != null && <span className="num" style={{ display: 'block', ...SUB }}>Ifylld {fmtQ(p.q)} {p.unit}</span>}
                 </span>
                 {!done && edits !== 'none' && (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
-                    <NumInput value={null} format={fmtQ} placeholder="Saknas" label={`Mängd för ${named.get(p.nr) ?? p.name}`} testId={`komp-q-${p.nr}`} width={96} style={{ height: 34 }}
+                    <NumInput value={null} format={fmtQ} placeholder="Saknas" label={`Mängd för ${p.name}`} testId={`komp-q-${p.nr}`} width={96} style={{ height: 34 }}
                       onCommit={(q) => correct(p.nr, q)} />
                     <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-2)', background: '#F3F2EF', borderRadius: 6, padding: '3px 8px' }}>{p.unit}</span>
                   </span>

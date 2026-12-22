@@ -162,7 +162,10 @@ holds approval and Excel back, until a quantity is saved for it. Requirements wi
 the reading could not confirm block nothing; such a purchase has no quantity. Different names alone cannot
 distinguish two purchases that claim the same material, work item, quantity, unit and source. Separate checked
 occurrences or distinct verified E-numbers can. The Excel file holds the sheets Kalkyl and Inköp, and names each
-source as the screen does.
+source as the screen does. The bundle, the calculation and both files put each document's name where the reading's
+prose has its code, D1 to Dn, so the screens and the files read one text. A text that holds a code the tender also
+prints as a word, as the reading's last checkpoint found, stays as it is, and a reading with no checkpoint keeps its
+codes.
 
 A finished reading opens in the project tabs as a finished run does, at the same paths and with the tab session:
 `GET /api/projects/<tender>` gives its stored bundle with `X-Run-Id`, and `GET /b/<tender>/manifest.json`,
@@ -436,7 +439,8 @@ unknown), `how`, `countSource` and `refs`. A true `countSource` means the first 
 for the count. Both lists cite checked quotes with document names, pages, line ranges and highlight
 boxes. Only pages cited in these lists can open for this attempt. Unexpected fields invalidate the preview.
 The `docs` list gives each document's id, filename without extension
-and whether the id occurs as a word in the tender, so the app can name documents without changing printed codes.
+and whether the id occurs as a word in the tender, so the app, and the server once the reading has finished, can name
+documents without changing printed codes.
 The screen sends the version as `?preview=<version>` on its next poll.
 If the snapshot is unchanged the server returns just that version in `preview`. An absent preview clears the list.
 An ordinary upload can supply work and material rows during listing, with no provisional counts or spreadsheet

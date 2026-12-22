@@ -81,10 +81,9 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
 
 const citation = (r: Ref) => JSON.stringify([r.d, r.p, r.line, r.endLine, r.q])
 
-/** A private reading's result as the screens read it: its purchases and checklist as the server calculated them, each
- * document's code in its prose as the document's name (lib/docnames.ts, against the codes its page text prints, which
- * the server sends in place of that text; with none known nothing is named), and every citation with the boxes of its
- * quote, found as the reader found them (pipeline/preview.py, final_sources). */
+/** A private reading's result as the screens read it: its purchases and checklist as the server calculated them, with
+ * its documents named as the server names them for the screens and both files (api/review.py, named), and every
+ * citation with the boxes of its quote, found as the reader found them (pipeline/preview.py, final_sources). */
 export function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
   const boxes = new Map(review.sources.map((r) => [citation(r), r.boxes]))
   const box = (node: unknown): unknown => {
@@ -94,8 +93,7 @@ export function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
     if ('d' in o && 'p' in o && 'q' in o) { const r = boxes.get(citation(o as unknown as Ref)); return r ? { ...o, r } : o }
     return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k === 'cells' ? v : box(v)]))
   }
-  const own = { ...b, products: review.products, checklist: review.checklist }
-  return box(review.printed ? nameDocs(own, review.printed.join(' ')) : own) as ProjectBundle
+  return box({ ...b, products: review.products, checklist: review.checklist }) as ProjectBundle
 }
 
 /** The tender's page text, every line of every document, or null when a document's lines could not be read. */
@@ -123,7 +121,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     let live = true
     setB(null); setM(null); setFiles(null); setSym({}); setUnavailable(undefined)
     if (run) {
-      // A private reading's figures are the server's (project/review.ts); reviewed() names its documents.
+      // A private reading's figures and its documents' names are the server's (project/review.ts, reviewed()).
       Promise.all([loadBundle(id), loadManifest(id), api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null))])
         .then(([bb, mm, ff]) => { if (live) { setB(bb); setM(mm); setFiles(ff) } })
         .catch(() => { if (live) setUnavailable(id) })

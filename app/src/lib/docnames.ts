@@ -1,7 +1,8 @@
 /**
  * A document's name in place of the reading's code for it. The reading calls each document of a tender D1, D2 ... and
  * writes that code in its prose, but a client who gets a question copied from Anbud has no "D4". The project context
- * puts the name in where a result enters the app, so every screen, the copy and the export read it.
+ * puts the name in where a run this browser keeps enters the app, so every screen, the copy and the export read it. A
+ * private reading comes named by the server, for its screens and both its files (api/review.py, named).
  */
 import type { ProjectBundle } from '../types/bundle'
 

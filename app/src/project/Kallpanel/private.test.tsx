@@ -299,3 +299,17 @@ test('an assumed quantity with no estimate says what estim counted with, before 
 test('a question or a risk card shows its text and pages, and no posts (reference design §19, shot 098)', () => {
   for (const sel of ['f:f3', 'f:f8']) expect(card(sel)).not.toContain(' i kalkylen</div>')
 })
+
+test("a post's card lists the first three of its linked requirements with the number of all, and nothing for a post with none", () => {
+  const linked = (n: number) => ({ ...ekorren, krav: Array.from({ length: n }, (_, i) => ({ id: `t${i}`, text: `Krav nummer ${i}.`, cat: 'arbete', status: 'kalkyl' as const, refs: i === 1 ? [] : [{ d: 'el', p: 4 }], posts: ['1.3'] })) })
+  const seen = (html: string) => [...html.matchAll(/Krav nummer (\d)/g)].map((m) => m[1]).join('')
+  const five = card('p:1.3', linked(5))
+  expect(five).toMatch(/>Kopplade leveranskrav<.*?>5</)
+  expect([seen(five), five.includes('Visa alla 5')]).toEqual(['012', true])
+  // three fit without a button
+  const three = card('p:1.3', linked(3))
+  expect([seen(three), three.includes('Visa alla')]).toEqual(['012', false])
+  // the one without a page says so, and only that one
+  expect(three.split('Ingen sida kopplad').length - 1).toEqual(1)
+  expect(card('p:1.1', linked(5))).not.toContain('Kopplade leveranskrav')
+})

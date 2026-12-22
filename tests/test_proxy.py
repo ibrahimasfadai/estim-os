@@ -1,9 +1,10 @@
-"""Behind the proxy (--public) the server answers only as the public origin, counts wrong passwords against the address
-the proxy wrote, keeps its session in a __Host- cookie and tells the browser to stay on https. Driven over real HTTP
-against api/serve.py started with --public as a process of its own; each test's client stands where the proxy on this
-machine does, so it writes X-Forwarded-For as the proxy would. A connection from another machine is the one thing a
-process bound to 127.0.0.1 cannot be given, so that test hands the server a connection as if it had accepted one from
-afar. The accounts are invented, in the stand-in log-in service, and each password is made fresh by the test."""
+"""Behind Google's load balancer (--public) the server answers only as the public origin, counts wrong passwords against
+the address the balancer wrote for the visitor, keeps its session in a __Host- cookie and tells the browser to stay on
+https. Driven over real HTTP against api/serve.py started with --public as a process of its own; each test's client
+stands where the balancer does, so it ends X-Forwarded-For as the balancer does, with the visitor's address and then its
+own. On Cloud Run every connection comes from one link-local address, which a process bound to 127.0.0.1 cannot be
+given, so those tests hand the server a connection as if it had accepted one from there. The accounts are invented, in
+the stand-in log-in service, and each password is made fresh by the test."""
 import argparse
 import json
 import os
@@ -33,8 +34,8 @@ HSTS = "max-age=31536000"
 RUN = "20260101-000000"
 EMAIL, OTHER = "testa@example.com", "prova@example.com"
 INDEX = b"<!doctype html><title>Estim</title>"
-# an address of the browser the proxy writes last in X-Forwarded-For, and another
-HERE, THERE = "203.0.113.5", "198.51.100.7"
+# two visitors, the load balancer, and the one address every connection comes from on Cloud Run
+HERE, THERE, BALANCER, INSIDE = "203.0.113.5", "198.51.100.7", "192.0.2.10", "169.254.1.1"
 
 
 def invent(root: Path) -> list[str]:
@@ -73,9 +74,9 @@ def public(tmp_path, google):
 
 
 def browser(port: int, addr: str = HERE) -> Client:
-    """A browser at addr that opens the app at the public origin, as the proxy passes its requests on: addressed to the
-    public host, with addr written last in X-Forwarded-For."""
-    return Client(port, origin=PUBLIC, name=COOKIE, headers={"Host": HOST, "X-Forwarded-For": addr})
+    """A browser at addr that opens the app at the public origin, as the load balancer passes its requests on: addressed
+    to the public host, with addr and then the balancer's address last in X-Forwarded-For."""
+    return Client(port, origin=PUBLIC, name=COOKIE, headers={"Host": HOST, "X-Forwarded-For": f"{addr}, {BALANCER}"})
 
 
 def person(port: int, google: Identity, email=EMAIL, addr=HERE) -> tuple[Client, str]:
@@ -200,26 +201,14 @@ def test_every_reply_tells_the_browser_to_stay_on_https(public):
     assert [s for s in said if s[1] != HSTS] == []
 
 
-def test_the_address_is_the_one_the_proxy_wrote_last_and_not_one_the_browser_wrote_before_it(public):
-    port, google = public
-    _, password = person(port, google)
-    for i in range(20):
-        made_up = browser(port, f"10.0.{i}.1, {HERE}")
-        assert made_up.login(f"n{i}@example.com", secrets.token_urlsafe(16)) == 401, i
-    assert browser(port, f"10.0.99.1, {HERE}").login(EMAIL, password) == 429
-    assert browser(port, HERE).login(EMAIL, password) == 429
-    assert browser(port, f"{HERE}, {THERE}").login(EMAIL, password) == 200     # another browser
-
-
-def test_of_two_header_lines_the_address_is_the_last_entry_of_the_proxy_s_line_after_the_browser_s(public):
+def test_of_two_header_lines_the_address_is_the_one_the_balancer_wrote_after_the_browser_s_line(public):
     port, google = public
     _, password = person(port, google)
     for i in range(5):                                        # the browser's own line first, a new address each time
-        lines = (f"X-Forwarded-For: 10.0.{i}.1", f"X-Forwarded-For: {HERE}")
+        lines = (f"X-Forwarded-For: 10.0.{i}.1", f"X-Forwarded-For: {HERE}, {BALANCER}")
         assert by_hand(port, log_in(HOST, PUBLIC, EMAIL, secrets.token_urlsafe(16), *lines).decode())[0] == 401, i
-    lines = ("X-Forwarded-For: 10.0.99.1", f"X-Forwarded-For: {HERE}")
-    assert by_hand(port, log_in(HOST, PUBLIC, EMAIL, password, *lines).decode())[0] == 429
-    lines = (f"X-Forwarded-For: {HERE}", f"X-Forwarded-For: {THERE}")
+    assert browser(port, HERE).login(EMAIL, password) == 429  # one visitor, on one line or two
+    lines = (f"X-Forwarded-For: {HERE}", f"X-Forwarded-For: {THERE}, {BALANCER}")
     assert by_hand(port, log_in(HOST, PUBLIC, EMAIL, password, *lines).decode())[0] == 200
 
 
@@ -275,14 +264,40 @@ def in_process(tmp_path):
     srv.server_close()
 
 
-def test_a_connection_from_another_machine_has_no_say_through_the_header(in_process, google):
-    password = secrets.token_urlsafe(16)
-    google.add(EMAIL, password)
-    named = f"X-Forwarded-For: {HERE}"                      # each try names as its address the browser at HERE
+def test_twenty_wrong_passwords_stop_that_visitor_whatever_it_writes_and_no_other(in_process, google, capsys):
+    google.add(EMAIL, password := secrets.token_urlsafe(16))
+
+    def login(email: str, given: str, visitor: str) -> int:
+        line = f"X-Forwarded-For: {visitor}, {BALANCER}"
+        return from_afar(in_process, INSIDE, log_in(HOST, PUBLIC, email, given, line))[0]
     for i in range(20):
-        assert from_afar(in_process, THERE, log_in(HOST, PUBLIC, f"n{i}@example.com", "wrong", named))[0] == 401, i
-    assert from_afar(in_process, THERE, log_in(HOST, PUBLIC, EMAIL, password, named))[0] == 429
-    assert browser(in_process.server_address[1], HERE).login(EMAIL, password) == 200
+        assert login(f"n{i}@example.com", "wrong", f"10.0.{i}.1, {HERE}") == 401, i     # a new one each time
+    assert login(EMAIL, password, f"10.0.99.1, {HERE}") == 429
+    assert login(EMAIL, password, HERE) == 429
+    assert login(EMAIL, password, THERE) == 200
+    assert login(EMAIL, password, f"{HERE}, {THERE}") == 200     # it names HERE in front of its own
+    assert capsys.readouterr().err.count(f"counted by {HERE}\n") == 2
+
+
+def test_with_fewer_than_two_entries_the_connection_s_address_counts(in_process, google):
+    google.add(EMAIL, password := secrets.token_urlsafe(16))
+
+    def login(peer: str, given: str, *lines: str) -> int:
+        return from_afar(in_process, peer, log_in(HOST, PUBLIC, EMAIL, given, *lines))[0]
+    for i in range(5):
+        assert login(HERE, "wrong", f"X-Forwarded-For: 10.0.{i}.1") == 401, i
+    assert login(HERE, password, f"X-Forwarded-For: {THERE}") == 429
+    assert login(HERE, password) == 429
+    assert login(THERE, password, f"X-Forwarded-For: {HERE}") == 200
+
+
+def test_a_refused_password_email_is_logged_on_one_line_with_the_address_it_was_counted_by(in_process, capsys):
+    """An entry that is no address, which the load balancer never writes, can neither add a line nor fill the log."""
+    port = in_process.server_address[1]
+    for visitor, logged in [(HERE, HERE), (THERE, THERE), ("a\r\n b", r"a\x0d\x0a b"), ("c" * 1000, "c" * 64)]:
+        asked = [browser(port, visitor)("POST", "/api/reset", {"email": EMAIL})[0] for _ in range(4)]
+        assert asked == [202, 202, 202, 429], logged
+        assert f"counted by {logged}\n" in capsys.readouterr().err
 
 
 def test_without_public_five_wrong_passwords_stop_that_email_from_that_address_only(tmp_path):
@@ -297,10 +312,10 @@ def test_without_public_five_wrong_passwords_stop_that_email_from_that_address_o
             assert from_afar(srv, HERE, log_in(local, f"http://{local}", EMAIL, "wrong"))[0] == 401
         assert from_afar(srv, HERE, log_in(local, f"http://{local}", EMAIL, password))[0] == 429
         assert from_afar(srv, THERE, log_in(local, f"http://{local}", EMAIL, password))[0] == 200
-        for i in range(5):                          # from this machine, a new address named each time: no proxy here
-            named = Client(port, headers={"X-Forwarded-For": f"10.0.{i}.1"})
+        for i in range(5):                          # a new address named each time: no load balancer here
+            named = Client(port, headers={"X-Forwarded-For": f"10.0.{i}.1, {BALANCER}"})
             assert named.login(EMAIL, secrets.token_urlsafe(16)) == 401, i
-        assert Client(port, headers={"X-Forwarded-For": "10.0.99.1"}).login(EMAIL, password) == 429
+        assert Client(port, headers={"X-Forwarded-For": f"10.0.99.1, {BALANCER}"}).login(EMAIL, password) == 429
     finally:
         srv.shutdown()
         srv.server_close()

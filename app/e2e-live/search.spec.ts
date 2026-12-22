@@ -46,11 +46,15 @@ test('a result with no words of its own offers no Prova row', async ({ page }) =
   await expect(dialog.getByRole('button', { name: 'laddbox', exact: true })).toHaveCount(0)
 })
 
-test('Sök opens on a screen with nothing to search, and a word finds nothing there', async ({ page }) => {
+test('Sök opens by ⌘K from the first frame that shows it, on a screen with nothing to search, and a word finds nothing there', async ({ page }) => {
+  // the key comes in the same task that first puts Sök on the page, before any later effect could listen
+  await page.addInitScript(() => new MutationObserver((_, seen) => {
+    if (!document.querySelector('[data-testid="search-btn"]')) return
+    seen.disconnect()
+    dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+  }).observe(document, { childList: true, subtree: true }))
   await page.route('**/api/projects', (route) => route.fulfill({ json: [] }))
   await page.goto('/projekt')
-  await expect(page.getByTestId('search-btn')).toBeEnabled()
-  await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: 'Sök i underlaget' })
   await dialog.getByTestId('search-input').fill('kabel')
   await expect(dialog.getByTestId('search-summary')).toHaveText('Inga träffar. Prova ett annat ord.')

@@ -1,5 +1,5 @@
 // Owner: U1. Sidebar + header + outlet + search, and tells the end of a reading (ends.ts).
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import Sidebar from './Sidebar'
 import Header from './Header'
@@ -22,10 +22,11 @@ export default function Shell() {
     return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
   }, [])
 
-  // ⌘K / Ctrl+K opens search on every screen.
+  // ⌘K / Ctrl+K opens search on every screen, from the first frame that shows the header: a passive effect may run
+  // after that paint and lose a key pressed in between.
   const screen = where(loc.pathname).kind
   const inProject = screen === 'project'
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); useShellUi.getState().setSearch(true) }
     }

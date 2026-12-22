@@ -316,9 +316,12 @@ def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str]
     check_links(answer, set(expected))
     order = [s["k"] for s in frame["sections"]]
     earlier = set(order[:order.index(key)])
-    prior = {o["nr"] for o in frame["outline"] if o["sec"] in earlier}
     posts = {p["nr"]: p for p in answer["posts"]}
     answer["posts"] = [posts[n] for n in expected]
+    # Percentages are worked out last, in the plan's order. One that stands first in a section of only percentages has
+    # no base in it, and which posts of a later section are percentages is not known here.
+    prior = ({o["nr"] for o in frame["outline"] if o["sec"] in earlier}
+             | {n for n in expected if posts[n]["unit"] != "%"})
     for post in answer["posts"]:
         item = expected[post["nr"]]
         require(post["sec"] == key and post["name"] == item["name"], "mismatched post")
@@ -328,7 +331,7 @@ def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str]
             base = post.get("pctOf") or {}
             secs, named_posts = base.get("secs", []), base.get("posts", [])
             require(secs or named_posts, "missing percentage base")
-            links(secs, earlier)
+            links(secs, set(order) if prior & expected.keys() else set(order) - {key})
             links(named_posts, prior)
             require(not any(o["sec"] in secs and o["nr"] in named_posts for o in frame["outline"]),
                     "double-counted percentage base")
@@ -489,16 +492,16 @@ def uncounted(post: dict) -> dict:
 def without_low_rates(posts: list) -> list:
     """A percentage of a post estim could not count would be too low, so it is not counted either. An option gives no
     hours to a percentage."""
-    out, lost = [], []
-    for post in posts:
+    out, lost = {p["nr"]: p for p in posts}, []
+    for post in sorted(posts, key=lambda p: p["unit"] == "%"):
         base = post.get("pctOf") or {}
         if post["lvl"] != "EXT" and any(
                 p["nr"] in base.get("posts", []) or p["sec"] in base.get("secs", []) for p in lost):
             post = uncounted(post)
         if not post["unit"] and not post.get("outside"):
             lost.append(post)
-        out.append(post)
-    return out
+        out[post["nr"]] = post
+    return list(out.values())
 
 
 def sections(ops: Operations, pool: ThreadPoolExecutor, frame: dict, rows: list, lists: tuple, tallies: list,

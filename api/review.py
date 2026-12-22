@@ -68,24 +68,26 @@ def _overlaps(products: list, materials: dict) -> set[str]:
 
 
 def calculate(bundle: dict, changes: dict) -> dict:
-    """Managed readings give ordered quantities and percentage bases. Never scale an ambiguous purchase. Only a
-    quantity the reading did not give blocks: the estimator fills it in, and nothing else here can be settled."""
-    posts = {}
-    sections: dict[str, float] = defaultdict(float)
+    """Percentages are worked out last, in the plan's order, as in the app. The revision holds each sum's last digit, so
+    a sum is added in the plan's order too. Never scale an ambiguous purchase. Only a quantity the reading did not give
+    blocks: the estimator fills it in, and nothing else here can be settled."""
+    posts = {p["nr"]: {**p, "h": 0} for p in bundle["posts"]}
     blocked = []
-    for p in bundle["posts"]:
+    for p in sorted(bundle["posts"], key=lambda p: p["unit"] == "%"):
         nr = p["nr"]
         included = not p.get("outside") and p["lvl"] != "EXT"
         q = changes.get(nr, p["q"])
         if p["unit"] == "%":
             base = p.get("pctOf", {})
+            sections: dict[str, float] = defaultdict(float)
+            for x in posts.values():
+                sections[x["sec"]] += x["h"]
             q = sum(sections[s] for s in base.get("secs", [])) + sum(
                 posts[n]["h"] for n in base.get("posts", []))
         missing = included and p["unit"] != "%" and (p["lvl"] == "SM" or not _counted(p, p["q"]))
         if missing and nr not in changes:
             blocked.append(nr)
         h = (q or 0) * p["t"] if included and (nr in changes or p["lvl"] not in ("SP", "SM")) else 0
-        sections[p["sec"]] += h
         posts[nr] = {**p, "q": q, "h": h, "included": included, "original": p["q"], "missing": missing,
                      "corrected": nr in changes, "whole": _unit(p) == "st"}
 

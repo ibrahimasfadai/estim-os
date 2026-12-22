@@ -1100,23 +1100,29 @@ def form(fields, lines=None):
 # ---- hours ----
 
 def hours(posts):
-    """As the prototype: q * t, a % post takes its rate of the hours of the sections and posts before it."""
-    by_nr, by_sec, by_lvl, total = {}, {}, {}, 0.0
-    for p in posts:
+    """As the prototype: q * t, and then each % post, in the plan's order, takes its rate of the hours its sections and
+    posts have so far. Each sum is added in the plan's order, which settles its last digit."""
+    worked = [0.0] * len(posts)
+
+    def by(field):
+        sums = {}
+        for p, h in zip(posts, worked, strict=True):
+            sums[p.get(field)] = sums.get(p.get(field), 0) + h
+        return sums
+
+    for i, p in sorted(enumerate(posts), key=lambda x: x[1].get("unit") == "%"):
         if p.get("outside") or p.get("lvl") in ("SM", "EXT", "SP"):
-            h = 0.0
-        elif p.get("unit") == "%":
-            po = p.get("pctOf") or {}
-            base = (sum(by_sec.get(s, 0) for s in po.get("secs") or [])
-                    + sum(by_nr.get(n, 0) for n in po.get("posts") or []))
-            h = base * (p.get("t") or 0)
-        else:
-            h = (p.get("q") or 0) * (p.get("t") or 0)
-        by_nr[p.get("nr")] = h
-        by_sec[p.get("sec")] = by_sec.get(p.get("sec"), 0) + h
-        by_lvl[p.get("lvl")] = by_lvl.get(p.get("lvl"), 0) + h
+            continue
+        q = p.get("q") or 0
+        if p.get("unit") == "%":
+            po, by_sec, by_nr = p.get("pctOf") or {}, by("sec"), by("nr")
+            q = (sum(by_sec.get(s, 0) for s in po.get("secs") or [])
+                 + sum(by_nr.get(n, 0) for n in po.get("posts") or []))
+        worked[i] = q * (p.get("t") or 0)
+    total = 0.0
+    for h in worked:
         total += h
-    return total, by_lvl, by_sec
+    return total, by("lvl"), by("sec")
 
 
 # ---- the bundle ----

@@ -106,6 +106,11 @@ def test_a_repaired_reading_asks_each_step_once_and_is_rebuilt_from_its_answers(
     assert rebuilt(reading.folder)
 
 
+def percentage(nr, base, **more):
+    return {"nr": nr, "sec": nr[0], "name": "Provning", "krav": [], "q": None, "unit": "%", "t": 0.1, "lvl": "A",
+            "basis": "Praxis", "refs": [], "pctOf": {**base, "label": "Hus"}, **more}
+
+
 @pytest.mark.parametrize("basis", ["S1", "Beskrivningen"])
 def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delivered(tmp_path, basis):
     """The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only a post 2.1 that rests on something else is a
@@ -134,9 +139,7 @@ def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delive
             a["checklist"][0]["posts"] = ["1.1"]
         if step == "posts-2":
             a["posts"][0]["basis"] = basis
-            a["posts"] += [{"nr": nr, "sec": "2", "name": "Provning", "krav": ["K1"], "q": None, "unit": "%", "t": 0.1,
-                            "lvl": "A", "basis": "Praxis", "refs": [], "outside": nr == "2.4",
-                            "pctOf": {**base, "label": "Hus 1"}} for nr, base in rates.items()]
+            a["posts"] += [percentage(nr, base, krav=["K1"], outside=nr == "2.4") for nr, base in rates.items()]
         return a
 
     got = whole(tmp_path, answer)
@@ -148,3 +151,36 @@ def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delive
     assert not result["blocked"] and not takes(result["posts"][0], 5)
     total = list(load_workbook(io.BytesIO(excel(result, b["docs"])))["Kalkyl"].values)[-1]
     assert total == ("Totalt", "Husen", None, None, None, 4, "4 poster utanför totalen", None)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_percentage_above_the_posts_it_rests_on_has_their_hours(tmp_path, missing):
+    """Post 1.1 stands last in its section, below 10 % of itself, 10 % of its section, 10 % of the later section 2 and
+    of 1.3, and 10 % of 1.4. Without section 2 the last two stand outside the total with post 2.1."""
+    rates = {"1.2": {"posts": ["1.1"]}, "1.3": {"secs": ["1"]}, "1.4": {"secs": ["2"], "posts": ["1.3"]},
+             "1.5": {"posts": ["1.4"]}}
+
+    def answer(step, body):
+        a = reply(step, body)
+        if step == "list-1":
+            for page in a["sidor"]:
+                page["form"] = False
+        if step == "frame":
+            a["outline"][:0] = [{"nr": nr, "sec": "1", "name": nr, "krav": []} for nr in rates]
+        if step == "posts-1":
+            a["posts"] += [percentage(nr, base, name=nr) for nr, base in rates.items()]
+        if step == "posts-2" and missing:
+            a["posts"] = []
+        return a
+
+    got = whole(tmp_path, answer)
+    closed = load(got.folder / "report.json")["integrated"]["closing"]
+    result = replay("run", "Husen", "1", got.bundle, {"refs": []}, b"", [])
+    hours = {"1.2": 0.2, "1.3": 0.22, "1.4": 0.422, "1.5": 0.0422, "1.1": 2, "2.1": 4}
+    outside = ["1.4", "1.5", "2.1"] if missing else []
+    assert got.asked.count("posts-1") == 1 and list(closed["unavailable"]) == outside
+    assert [(p["nr"], p["h"]) for p in result["posts"]] == [
+        (nr, 0 if nr in outside else pytest.approx(h)) for nr, h in hours.items()]
+    assert result["hours"] == pytest.approx(closed["hours"]) == pytest.approx(2.42 if missing else 6.8842)
+    total = list(load_workbook(io.BytesIO(excel(result, got.bundle["docs"])))["Kalkyl"].values)[-1]
+    assert total[6] == ("3 poster utanför totalen" if missing else None)

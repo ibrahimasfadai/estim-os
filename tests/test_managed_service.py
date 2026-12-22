@@ -380,8 +380,7 @@ def environment(services, owner, bucket, tmp_path):
         gate = dict(env, ESTIM_PROVIDER="standin", AI_GATEWAY_TOKEN="models", PAGE_KEY="unused",
                     K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET=f"{PROJECT}-staging",
                     VERTEX_LOCATION="eu", DAY_LIMIT_USD="12", MONTH_LIMIT_USD="12", DAY_STEP_USD="0",
-                    GITHUB_TOKEN="unused", GITHUB_REPO="fixture/fixture", MANAGED_LIMIT_USD="12",
-                    DATABASE_URL=services["gateway"])
+                    MANAGED_LIMIT_USD="12", DATABASE_URL=services["gateway"])
         broker = dict(env, PARTS_TOKEN="storage", LOCAL_STORAGE=local, DATABASE_URL=services["parts"])
         with process("gateway", gate) as g, process("parts", broker) as b:
             worker = dict(env, PARTS_TOKEN="storage", PARTS_URL=ready(b), AI_GATEWAY_TOKEN="models",

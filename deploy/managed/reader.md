@@ -86,8 +86,7 @@ After separate approval, a development bundle would need the following inputs.
 - Stage reviewed Linux amd64 images in `europe-north1-docker.pkg.dev/PROJECT/estim`. Use [Dockerfile](Dockerfile)
   for `app` and [Reader.Dockerfile](Reader.Dockerfile) targets for `parts`, `gateway` and `consumer`. Terraform
   starts a new service or reader on the newest of each and leaves the image alone after that. Supply the SHA-256
-  digest of an approved Cloud SQL Auth Proxy v2 mirror as `proxy`. The pilot gateway image implements a different
-  protocol.
+  digest of an approved Cloud SQL Auth Proxy v2 mirror as `proxy`.
 - Supply `vm_image` as a project-local, immutable build name `estim-reader-<40 lowercase hex digits>`.
   The amd64 guest must support Secure Boot, the Compute Engine startup agent, systemd, Docker at
   `/usr/bin/docker`, gcloud with its Docker credential helper, tmpfs at `/run` and no swap or saved credentials.
@@ -100,8 +99,9 @@ After separate approval, a development bundle would need the following inputs.
   with positive integer versions. Each database value is single-line libpq conninfo including its login,
   password and `dbname=estim host=/cloudsql/PROJECT:europe-north1:estim-dev`. Use separate high-entropy
   bearer values for the two peers. Only the matching peer shares each pinned version with the consumer.
-  The gateway requires a distinct page key and a nonempty notification setting. Keep notification credentials
-  inert. Release pins select versions. IAM secret access covers all enabled versions of the corresponding secret.
+  The gateway requires a distinct page key. It does not read `notification-token`, but a release still pins a
+  version of it, so give that secret an inert value. Release pins select versions. IAM secret access covers all
+  enabled versions of the corresponding secret.
 
 | Runtime identity | Inherited SQL role | Database secret | Other secret IDs |
 | --- | --- | --- | --- |

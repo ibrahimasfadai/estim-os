@@ -1,6 +1,6 @@
 """The AI gateway (ai_gateway/serve.py), driven through its routes, with the cloud around it faked (ai_gateway/fake.py):
-Firestore, the metadata server, Vertex AI and GitHub answer through urlopen, so no test reaches the network. Limits are
-set in worst costs of the test's request, WORST, so no test names an amount."""
+Firestore, the metadata server and Vertex AI answer through urlopen, so no test reaches the network. Limits are set in
+worst costs of the test's request, WORST, so no test names an amount."""
 import base64
 import contextlib
 import email.message
@@ -74,7 +74,7 @@ UNLIKE_READER = [b"not json", b"[]", b"[" * 100_000, b"\xff", b'{"contents": [],
                      {"contents": [{"role": "user", "parts": [{"text": "x"}], "x": 1}], "generationConfig": SET}])]
 TODAY = "projects/p/databases/ai-gateway/documents/days/2026-12-12"
 MONTH = "projects/p/databases/ai-gateway/documents/months/2026-12"
-LONGEST = timedelta(minutes=30)       # Cloud Run ends a request 30 minutes after it starts (golive.sh: --timeout=1800)
+LONGEST = timedelta(minutes=30)       # Cloud Run ends a request 30 minutes after it starts
 
 
 class Stopped(Exception):
@@ -115,13 +115,8 @@ class Clock:
 
 def settings(day: float = 10.0, month: float = 100.0, step: float = 1.0) -> dict[str, str]:
     return {"AI_GATEWAY_TOKEN": "caller-token", "PAGE_KEY": "owner-key", "GOOGLE_CLOUD_PROJECT": "p",
-            "GITHUB_REPO": "owner/repo", "GITHUB_TOKEN": "github-token", "FILES_BUCKET": BUCKET,
-            "DAY_LIMIT_USD": str(day * WORST), "MONTH_LIMIT_USD": str(month * WORST), "DAY_STEP_USD": str(step * WORST)}
-
-
-def notices(*levels: str) -> list[dict[str, str]]:
-    """What GitHub was asked to tell, level by level, by the production AI gateway."""
-    return [{"level": level, "gateway": "ai-gateway"} for level in levels]
+            "FILES_BUCKET": BUCKET, "DAY_LIMIT_USD": str(day * WORST), "MONTH_LIMIT_USD": str(month * WORST),
+            "DAY_STEP_USD": str(step * WORST)}
 
 
 def gateway(day: float = 10.0, month: float = 100.0, step: float = 1.0, clock=None) -> serve.Gateway:
@@ -326,26 +321,24 @@ def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_toget
     return got
 
 
-def test_requests_held_back_only_by_each_others_holds_all_get_through_and_nobody_is_told(cloud, monkeypatch):
+def test_requests_held_back_only_by_each_others_holds_all_get_through(cloud, monkeypatch):
     """Four requests start together and the day has room for two worst cases, while little is spent. The two that do
     not fit beside the others' holds are told to wait, not refused, and get through once those are answered."""
     d = gateway(day=2.5)
     got = side_by_side(cloud, d, monkeypatch, 4)
-    assert all(isinstance(g, dict) for g in got) and len(got) == 4 and cloud.told == []
+    assert all(isinstance(g, dict) for g in got) and len(got) == 4
     assert kept(cloud)["spent_usd"] == pytest.approx(WORST) == pytest.approx(counted(cloud))    # four of a quarter
     assert not any(kept(cloud, n).get("refused") for n in cloud.docs if "/lines/" in n)
 
 
 def test_a_request_that_cannot_fit_beside_what_is_spent_is_refused_and_the_limit_is_never_passed(cloud, monkeypatch):
     """Each answer costs its whole worst case. Of three requests side by side two fit; the third waits, and once the
-    two are spent it cannot fit at all, so the AI gateway refuses it as its own and tells the phone. The real cost stays
-    under the limit."""
+    two are spent it cannot fit at all, so the AI gateway refuses it as its own. The real cost stays under the limit."""
     cloud.model = model(answer=MOST)
     got = side_by_side(cloud, gateway(day=2.4), monkeypatch, 3)
     assert sum(isinstance(g, dict) for g in got) == 2
     assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
     assert kept(cloud)["spent_usd"] == pytest.approx(2 * WORST) == pytest.approx(counted(cloud))
-    assert sorted(t["level"] for t in cloud.told) == ["day-100", "day-80"]
 
 
 def test_a_request_whose_worst_case_reaches_the_limits_exactly_is_answered(cloud):
@@ -371,7 +364,7 @@ def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(clo
     cloud.model = answer
     status, headers, said = ask(d)
     assert status == 429 and "X-AI-Gateway" not in headers and headers["Retry-After"] == str(serve.WAIT)
-    assert not any(ch.isdigit() for ch in said.decode()) and cloud.told == []
+    assert not any(ch.isdigit() for ch in said.decode())
     slept = []
 
     def wait(seconds):
@@ -584,88 +577,6 @@ def test_no_request_body_or_answer_is_stored(cloud, capsys):
         assert secret not in json.dumps(cloud.docs) + out.out + out.err
 
 
-def test_the_phone_is_told_once_per_level_and_not_below_eighty_percent(cloud):
-    """Below 80 % of the day nothing is sent. Crossing it sends day-80 once, the first refusal at the day's limit sends
-    day-100 once, and the month's limit sends month-100 once, also from an AI gateway that started again. GitHub gets
-    the level and the AI gateway's name, and nothing else."""
-    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
-    d = gateway(day=2)
-    assert ask(d)[0] == 200 and cloud.told == []
-    assert ask(d)[0] == 200 and cloud.told == notices("day-80")
-    assert [ask(d)[0], ask(gateway(day=2))[0]] == [429, 429]
-    assert cloud.told == notices("day-80", "day-100")
-    later = gateway(day=100, month=3)
-    assert [ask(later)[0], ask(later)[0], ask(gateway(day=100, month=3))[0]] == [200, 429, 429]
-    assert cloud.told == notices("day-80", "day-100", "month-100")
-
-
-def test_a_notice_names_the_ai_gateway_by_the_service_cloud_run_runs_it_as(cloud):
-    """Cloud Run sets K_SERVICE to the service's name, so a notice of the development AI gateway says so
-    (tests/test_workflows.py checks the workflow takes the name). Without it, as in the tests above, the name is the
-    production one's."""
-    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
-    d = serve.Gateway(settings(day=1.1) | {"K_SERVICE": "ai-gateway-dev"}, Clock())
-    assert ask(d)[0] == 200 and cloud.told == [{"level": "day-80", "gateway": "ai-gateway-dev"}]
-
-
-def test_on_a_day_after_earlier_spend_the_phone_is_told_at_eighty_percent_by_what_is_spent_today_and_not_before(cloud):
-    """The month already holds what an earlier day spent. Today's notice at 80 % counts what is spent today: the first
-    answer today tells nothing, though the month is past 80 % of today's limit, and the answer that takes today past it
-    tells day-80."""
-    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
-    clock = Clock()
-    d = gateway(day=2, clock=clock)
-    assert ask(d)[0] == 200
-    clock.at = NOON + timedelta(days=1)
-    assert ask(d)[0] == 200 and cloud.told == []
-    assert kept(cloud, MONTH)["spent_usd"] >= serve.TOLD_AT * d.day
-    assert ask(d)[0] == 200 and cloud.told == notices("day-80")
-
-
-def test_a_failed_notice_is_sent_again_later_and_never_fails_the_request(cloud, monkeypatch):
-    """When GitHub does not take the notice, the level is not marked as told, so the next refusal tells it. When the
-    store fails while the notice is claimed, the answer that crossed 80 % still reaches the caller."""
-    handle = cloud.handle
-    monkeypatch.setattr(cloud, "handle", lambda m, u, b: (502, b"") if u.endswith("/dispatches") else handle(m, u, b))
-    d = gateway(day=0.5)
-    assert ask(d)[0] == 429 and cloud.told == []
-    monkeypatch.setattr(cloud, "handle", handle)
-    assert ask(d)[0] == 429 and cloud.told == notices("day-100")
-    claims = lambda m, u, b: (500, {}) if b and b"/notices/" in b else handle(m, u, b)  # noqa: E731
-    monkeypatch.setattr(cloud, "handle", claims)
-    cloud.model = model(answer=900)
-    status, _, got = ask(gateway(day=1.1))
-    assert status == 200 and json.loads(got)["usageMetadata"] == usage(900)
-
-
-def test_the_phone_is_told_once_a_day_that_google_refuses_the_ai_gateways_account(cloud, monkeypatch):
-    """The first refusal of the AI gateway's account by Google today, at countTokens or at generateContent, tells the
-    phone provider once: not again that day, also from an AI gateway that started again, and again the next day.
-    Google's answer reaches the caller unchanged and without the AI gateway's mark, and GitHub gets the level and
-    the AI gateway's name, and nothing else."""
-    refuses, clock = google_refuses(cloud, monkeypatch), Clock()
-    refuses["countTokens"] = 403
-    status, headers, got = ask(gateway(clock=clock))
-    assert (status, json.loads(got)) == (403, REFUSAL[403]) and "X-AI-Gateway" not in headers
-    assert cloud.told == notices("provider")
-    assert [ask(gateway(clock=clock))[0], ask(gateway(clock=clock))[0]] == [403, 403]
-    refuses.clear()
-    refuses["generateContent"] = 401
-    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == notices("provider")
-    clock.at = NOON + timedelta(days=1)
-    assert ask(gateway(clock=clock))[0] == 401 and cloud.told == notices("provider") * 2
-    refuses.clear()
-    assert ask(gateway(clock=clock))[0] == 200 and cloud.told == notices("provider") * 2
-
-
-def test_no_other_answer_of_google_tells_the_phone_of_its_account(cloud):
-    """Google's 400, 429 and 500 are not about the AI gateway's account: they tell the phone nothing."""
-    for code in (400, 429, 500):
-        cloud.model = lambda body, code=code: (code, {"error": {"code": code, "status": "OTHER"}})
-        assert ask(gateway())[0] == code
-    assert cloud.told == []
-
-
 def test_the_hold_is_the_worst_case_of_the_answer_limit_the_request_names(cloud):
     """The first invocation counts the smaller of maxOutputTokens and the model's segment limit."""
     seen = []
@@ -771,21 +682,9 @@ def test_a_caller_needs_its_token_and_the_page_its_own_key(cloud):
         serve.Gateway(settings() | {"AI_GATEWAY_TOKEN": "same", "PAGE_KEY": "same"})
 
 
-def test_version_answers_anyone_the_commit_of_the_image_and_nothing_else(cloud):
-    """ai_gateway/deploy.sh asks it after a deploy, with no token: it answers the commit the image was built of, which
-    is public, and asks and counts nothing."""
-    commit = "4f0c2e1" + "0" * 33
-    d = serve.Gateway(settings() | {"AI_GATEWAY_COMMIT": commit}, Clock())
-    assert d.handle("GET", "/version", {}, given(b"")) == (200, {"Content-Type": "text/plain; charset=utf-8"},
-                                                          commit.encode())
-    assert gateway().handle("GET", "/version", {}, given(b""))[2] == b""    # a local run, built of no commit
-    assert d.handle("POST", "/version", {}, given(b""))[0] == 404
-    assert kept(cloud) == {}
-
-
 def test_name_answers_the_callers_token_alone_the_service_cloud_run_runs_it_as(cloud):
-    """A developer's machine (tools/dev-gateway.sh) asks it with the token it holds, so a 200 says both that this AI
-    gateway takes the token and which one it is: each refuses the other's token. It asks and counts nothing."""
+    """A caller asks it with the token it holds, so a 200 says both that this AI gateway takes the token and which one
+    it is. It asks and counts nothing."""
     d = serve.Gateway(settings() | {"K_SERVICE": "ai-gateway-dev"}, Clock())
     asked = d.handle("GET", "/name", {"Authorization": "Bearer caller-token"}, given(b""))
     assert asked == (200, {"Content-Type": "text/plain; charset=utf-8"}, b"ai-gateway-dev")
@@ -1152,18 +1051,8 @@ def test_a_model_that_never_ends_its_answer_is_asked_no_more_once_the_answer_rea
 
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():
     with pytest.raises(SystemExit) as stopped:
-        serve.Gateway({k: v for k, v in settings().items() if k not in ("GITHUB_TOKEN", "FILES_BUCKET")})
-    assert str(stopped.value).removeprefix("the AI gateway needs ").split(", ") == ["GITHUB_TOKEN", "FILES_BUCKET"]
-
-
-def test_the_ai_gateway_does_not_start_with_its_limits_in_kronor_and_none_in_us_dollars():
-    """The settings of the code before this one: the limits in kronor, and SEK_PER_USD. Read as dollars they would be
-    limits some ten times too high, so the AI gateway stops at its start and answers no request. Cloud Run then keeps
-    the revision before, which reads them in kronor."""
-    kronor = {k.removesuffix("_USD"): v for k, v in settings().items()} | {"SEK_PER_USD": "10"}
-    with pytest.raises(SystemExit) as stopped:
-        serve.Gateway(kronor)
-    assert str(stopped.value) == "the AI gateway needs DAY_LIMIT_USD, MONTH_LIMIT_USD, DAY_STEP_USD"
+        serve.Gateway({k: v for k, v in settings().items() if k not in ("DAY_LIMIT_USD", "FILES_BUCKET")})
+    assert str(stopped.value).removeprefix("the AI gateway needs ").split(", ") == ["DAY_LIMIT_USD", "FILES_BUCKET"]
 
 
 KRONOR = 1e6 * WORST    # a figure of the code before: read as dollars, it passes every limit here
@@ -1217,15 +1106,6 @@ def test_after_the_change_today_and_the_month_count_what_the_lines_of_the_code_b
     assert kept(cloud)["spent"] == kept(cloud, MONTH)["spent"] == KRONOR
 
 
-def test_on_the_day_of_the_change_the_phone_is_told_at_eighty_percent_by_what_both_codes_spent_today(cloud):
-    """Today's notice at 80 % counts what the code before spent today, by its lines' tokens, beside what this code
-    spends: this code's first answer, far below 80 % alone, tells day-80."""
-    cloud.model = model(answer=900)                    # each answer costs a little over nine tenths of WORST
-    d = gateway(day=3, clock=Clock(AFTER))
-    counted_in_kronor(d)
-    assert ask(d)[0] == 200 and cloud.told == notices("day-80")
-
-
 def test_each_process_reads_the_lines_of_the_code_before_once_a_day_once_none_of_its_requests_is_under_way(
         cloud, monkeypatch):
     """With none of its requests under way the code before writes no more lines, so what they cost is read once a day
@@ -1259,7 +1139,7 @@ def test_a_request_of_the_code_before_under_way_at_the_change_counts_once_its_li
            "kr": KRONOR}
     d.store.put("holds/old", old | {"day": "days/2026-12-12", "month": "months/2026-12"})
     assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": WORST + OLD, "This month": 4 * WORST + OLD})
-    d.store.drop("holds/old")                                   # the code before is answered and writes its line
+    d.store.commit([d.store.remove("holds/old")])               # the code before is answered and writes its line
     d.store.put("lines/old", old | {"input": PROMPT, "answer": MOST, "status": 200})
     assert meters(owner(d, "GET", "/")[2]) == pytest.approx({"Today": 2 * WORST + OLD, "This month": 5 * WORST + OLD})
 
@@ -1383,7 +1263,7 @@ def program(cloud: Cloud, env: dict[str, str]):
     here, away, port, log = f"http://127.0.0.1:{srv.server_address[1]}", f"http://127.0.0.1:{unused_port()}", \
         unused_port(), []
     env = {"PATH": os.environ["PATH"], "PORT": str(port), "FIRESTORE_HOST": here, "STORAGE_HOST": here,
-           "VERTEX_HOST": here, "GITHUB_API": here, "TOKEN_URL": f"{here}/computeMetadata/v1/token",
+           "VERTEX_HOST": here, "TOKEN_URL": f"{here}/computeMetadata/v1/token",
            "http_proxy": away, "https_proxy": away, "no_proxy": "127.0.0.1", **env}
     proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "ai_gateway" / "serve.py")], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -1417,9 +1297,8 @@ def over_http(port: int, method: str, path: str, body: bytes = b"", headers: dic
 
 def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is_pointed_at(cloud, monkeypatch):
     """Each route once, over HTTP, as Cloud Run starts the AI gateway: the owner signs in, the caller hands over a file
-    in two pieces, joins them and asks with the whole file, the phone is told at 80 % through the GitHub the settings
-    name, and the owner pauses, resumes and raises. When Firestore fails, the caller gets 503 and the log says what
-    failed."""
+    in two pieces, joins them and asks with the whole file, and the owner pauses, resumes and raises. When Firestore
+    fails, the caller gets 503 and the log says what failed."""
     cloud.model = model(answer=MOST, prompt=serve.CONTEXT - MOST)    # near the full media reservation
     rate = serve.price(json.loads((serve.HERE / "model_prices.json").read_text())["prices"], MODEL,
                        datetime.now(serve.ZONE).date().isoformat())
@@ -1448,7 +1327,6 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
         assert (status, json.loads(got)) == (200, cloud.model(asked)[1])
         assert cloud.asked[0]["contents"][0]["parts"][-1] == {"fileData": {"mimeType": "application/pdf",
                                                                             "fileUri": f"gs://{BUCKET}/{whole}"}}
-        assert cloud.told == notices("day-80")
         assert over_http(port, "POST", "/pause", b"", signed_in)[0] == 303
         status, headers, _ = over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(),
                                        caller | {"X-Run": "brf-test/r1", "X-Step": "posts-1"})
@@ -1467,8 +1345,8 @@ def test_the_ai_gateway_as_a_program_answers_every_route_through_the_cloud_it_is
 
 def test_a_request_the_reader_never_sends_is_refused_over_http_and_the_cloud_is_asked_nothing(cloud, monkeypatch):
     """Each body the reader never sends, to the AI gateway started as the program it is: 400 with one sentence that
-    says what is wrong, and the AI gateway asks Firestore, Cloud Storage, Vertex AI and GitHub nothing, so nothing is
-    held, counted or told. Then a request of the reader's shape is answered."""
+    says what is wrong, and the AI gateway asks Firestore, Cloud Storage and Vertex AI nothing, so nothing is held or
+    counted. Then a request of the reader's shape is answered."""
     asked, refusal = [], cloud.refusal
     monkeypatch.setattr(cloud, "refusal", lambda method, url, headers: asked.append(url) or refusal(method, url,
                                                                                                     headers))
@@ -1478,7 +1356,7 @@ def test_a_request_the_reader_never_sends_is_refused_over_http_and_the_cloud_is_
             status, headers, said = over_http(port, "POST", f"/generate/{MODEL}", raw, caller)
             assert (status, headers["Content-Type"]) == (400, "text/plain; charset=utf-8"), raw[:100]
             assert said.endswith(b".") and b". " not in said, said
-        assert asked == [] and cloud.docs == {} and cloud.asked == [] and cloud.told == []
+        assert asked == [] and cloud.docs == {} and cloud.asked == []
         assert over_http(port, "POST", f"/generate/{MODEL}", json.dumps(BODY).encode(), caller)[0] == 200
 
 

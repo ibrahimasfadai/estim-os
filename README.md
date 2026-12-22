@@ -17,20 +17,16 @@ estimator's changes. The app shows the result and every source.
 | `setup`, `dev` | the commands below |
 | `deploy/` | Finland's deployment in `deploy/managed/`: its images, infrastructure, deploy script and check; the recovery and archive drills; see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
-| `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
 | `.github/workflows/check.yml` | the check on every pull request and every push to main; beside it, on pull requests, the job `faults` plants faults with mutmut in the Python lines the pull request changed (`.github/scripts/faults.py`) and lists in its log and summary the ones no test caught, red when mutmut fails |
 | `.github/workflows/development.yml` | each merge to `main` puts its images on the Finland development deployment and moves it back on a failed check; a commit whose SQL, `deploy/managed/infra/` or consumer unit differs from the commit the last reviewed apply recorded in `APPLIED` stops before building; a red one opens an issue, see `deploy/managed/reader.md`, Deploys |
 | `.github/workflows/review.yml` | Claude reviews each new head of a pull request from a branch of this repository and comments each fault on its line once, not again on a later head; the job's summary holds "Reviewed <head>" and every fault, and the job is red without it, and so on a pull request that changes this file, which the Claude app refuses to run |
-| `.github/workflows/dev-gateway.yml` | started by `tools/dev-gateway.sh`, seals the development AI gateway's address and token with that run's key |
-| `.github/workflows/discuss.yml` | `/discuss` on an issue: Claude answers from the repository, a second model attacks the answer, the owner decides |
 | `.github/workflows/nightly.yml` | each night on `main`, or started by hand there: mutmut plants faults in one part of the Python code, Claude says which of those no test caught are real gaps, a probe asks the web address from outside, and the issue that the variable `NIGHTLY_ISSUE` names is rewritten with it; red when mutmut or the probe failed or Claude wrote nothing, and then it comments on that issue, mentioning the owner |
 
 ## Commands
 
 ```
 ./setup                                                   # once, and after a dependency changes
-tools/dev-gateway.sh                                      # once: the development AI gateway in $ESTIM_DATA/.env
 ./dev                                                     # the API on your data and the app, until Ctrl-C
 .venv/bin/python -I tools/private_dev.py                  # private mode with a finished reading and every state
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
@@ -41,11 +37,9 @@ server installs it, and `requirements-dev.txt`, and installs the app's packages 
 tests.
 
 A run asks Gemini through an AI gateway (`ai_gateway/README.md`), which counts every request against its limits and
-calls Vertex AI as its own identity. A developer's machine asks the development AI gateway, `ai-gateway-dev`, and
-Finland's reader a gateway of its own (Deploy), so development never uses up an estimator's limit. `tools/dev-gateway.sh`,
-run once with gh signed in, writes its address and token, `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, to
-`$ESTIM_DATA/.env`: a workflow seals them with a key the script made for that run, and the script opens them here, so
-the token is never shown. It writes nothing unless that AI gateway names itself `ai-gateway-dev` to that token.
+calls Vertex AI as its own identity. It finds the gateway by `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, from the
+environment or `$ESTIM_DATA/.env`. The live site's gateway answers only Finland's reader, so a run on a developer's
+machine reaches only the fake model (`ai_gateway/README.md`, Run it locally).
 
 `./dev` starts the API on `$ESTIM_DATA`, the app, which sends `/api` and `/b` to it, and the stand-in of Google's
 log-in service, `tests/standin_identity.py`, which holds the accounts; then it prints the address to open and how to add
@@ -88,8 +82,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
 | `eval/agree/<slug>/<answer>-<answer>.no-answer.json` (what the session printed on a try with no answer) | `eval/agree.py` | you |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with the development AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | `tools/dev-gateway.sh` | `pipeline/read.py`, for each variable not set in the environment |
-| `.env` with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=eu` | you | `ai_gateway/golive.sh` |
+| `.env` with an AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | you | `pipeline/read.py`, for each variable not set in the environment |
 | `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
 | `state/estim.db`: the change log, the pins, the sessions and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
 | `reviews/tools/github_text_guard.py`, which holds the private values | you | `tools/check_post.py` |
@@ -200,8 +193,8 @@ each finding with its line, when:
   may change it.
 
 The hook is off on GitHub's runners: where `GITHUB_ACTIONS` is `true` it passes every call in silence, before any
-Python starts. The guard's list is not there, and `/discuss` posts its answer with `gh issue comment`. The check
-there is the workflow of the next pull request, which reads each issue and comment once it is posted.
+Python starts, as the guard's list is not there. The check there is the workflow of the next pull request, which reads
+each issue and comment once it is posted.
 
 A call that posts nothing passes and prints nothing. A form of posting that no stored session command uses gets no
 part in the hook. It does not catch:
@@ -240,8 +233,6 @@ Finland only by a reviewed apply, which the variable `APPLIED` records; until th
 - `deploy/managed/README.md`: the check, what each service keeps, the cost and the login
 - `deploy/managed/reader.md`: the reader, the release and the deploys
 - `deploy/recovery.md` and `deploy/historical-archive.md`: the recovery drills and the store of imported tenders
-
-The AI gateways deploy on their own (`ai_gateway/README.md`, Deploy).
 
 ## Evaluate
 

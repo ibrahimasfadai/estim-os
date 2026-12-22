@@ -2,27 +2,23 @@
 
 The managed gateway rejects file and model requests until a worker can prove access to a current attempt.
 A caller token, a run name and a SHA-256 digest grant no access to managed files.
-The reader protocol below applies only to the pilot bucket `<project>-ai-gateway-files`.
+The reader protocol below applies only to the bucket name `<project>-ai-gateway-files`, which only a local run and the
+tests use.
 
 Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on Cloud
 Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is reached or
 the owner has paused it. It counts in US dollars, as Google prices the models (`model_prices.json`), so the count is the
 price list times the tokens and no exchange rate comes into it. It calls Vertex AI as its own identity, so no Google
-login is needed where the agents work. It keeps the files of the tenders it is asked about for 7 days, so a request
-names them and does not carry them. The same code runs as two AI gateways, production and development, each with its
-own token and limits (Two AI gateways).
+login is needed where the agents work. The limits hold only while no Google login and no Gemini API key are where an
+agent can read them. It keeps the files of the tenders it is asked about for 7 days, so a request names them and does
+not carry them. The live site runs `serve.py` through `tools/managed_service.py`, and `deploy/managed/reader.md` says
+how it is deployed.
 
 | File | What it is |
 | --- | --- |
 | `serve.py` | the model routes, files, owner page and counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
-| `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
-| `golive.sh` | go-live, and the one run that lets GitHub deploy the AI gateway |
-| `golive-dev.sh` | makes the development AI gateway beside the production one, see Two AI gateways |
-| `deploy.sh` | puts a commit's code on the live AI gateways, the one way code gets there |
-| `build.sh` | builds the image of a commit's own files of this folder, the one set of build lines |
-| `try.sh` | builds the image with `build.sh`, starts it with made-up settings and asks its commit, see Deploy |
-| `Dockerfile` | the image `build.sh` builds from this folder |
+| `fake.py` | Firestore, Cloud Storage, the metadata server and Vertex AI, faked for the tests and a local run |
 
 ## How a request goes
 
@@ -30,7 +26,8 @@ own token and limits (Two AI gateways).
 names its run and step in `X-Run` and `X-Step`. The reader (`pipeline/read.py`) does this with `AI_GATEWAY_URL` and
 `AI_GATEWAY_TOKEN` from `$ESTIM_DATA/.env`. The AI gateway checks the token before it reads the body, and reads no body
 longer than the route takes: 4 MiB on this route, over ten times the largest request the reader had sent by 15 Dec
-2026, and 16 MiB, the reader's piece, on the file routes. A longer one gets HTTP 413 unread.
+2026, and 16 MiB, the reader's piece, on the file routes. A longer one gets HTTP 413 unread. `GET /name` answers a
+caller with the token the name Cloud Run runs the AI gateway as.
 
 1. A request of another shape than the reader's gets HTTP 400 and one sentence that says what is wrong, and nothing is
    held, counted or asked. The reader's shape: `contents` is one turn, `{"role": "user", "parts": [...]}`, each part
@@ -75,7 +72,7 @@ amount. Even if Firestore fails to confirm the refusal line, the caller still ge
 The reader stops the run at once and tries nothing again. `--run-id` continues it later. A 429 from Google
 reaches the caller as Google gave it, without the header, and the reader tries it again as before. The plain 429 with
 `Retry-After` is the AI gateway's wait: the reader waits that long and asks again without counting a try, four hours
-at most in all, and no notice is sent.
+at most in all.
 
 The day and the month are Stockholm's. Today's limit resets at midnight by itself.
 
@@ -127,20 +124,13 @@ or stop if the other three used their full reservations.
 
 Send `X-Experiment: reading-200-v1` on every pilot request, including capability checks, retries and continuations.
 All runs and all three operations share a cumulative limit in addition to the day and month. The pilot uses `DEV_PILOT_LIMIT`
-when both `K_SERVICE` and `FIRESTORE_DATABASE` are `ai-gateway-dev`. It stays at $10 everywhere else, including
-production. Requests without the header use only the ordinary limits. Any other experiment ID is rejected.
+when both `K_SERVICE` and `FIRESTORE_DATABASE` are `ai-gateway-dev`. It stays at $10 everywhere else.
+Requests without the header use only the ordinary limits. Any other experiment ID is rejected.
 There is no reset or raise for the pilot.
 If only pending holds prevent a reservation the caller receives 429 with `Retry-After`. If it cannot fit beside
 settled spend the caller gets 429 with `X-AI-Gateway: refused` and must stop.
 
-Stop pilot callers before the development upgrade. Verify `/version`, `/name` and authenticated
-`GET /experiment/reading-200-v1` before and after deployment. Only `limit_usd` should change, from 15.50 to 30.
-Require `spent_usd` 9.2642555825 and `held_usd` 0 both times. The existing counter and its copy in
-`gateway/control` must agree. Never recreate or lower either copy.
-
-The limit includes all checks, retries and outstanding holds. Keep other pilot callers
-stopped. After the reading, stop pilot calls and verify zero held. Roll back only to a revision that accepts
-the full balance. The previous revision rejects spend plus holds above its original ceiling.
+The limit includes all checks, retries and outstanding holds.
 
 Each known bill counts even if the answer is unusable. The prompt, answer and thinking must sum to the total.
 Gemini 4 receipts must also fit the model's segment limit and the shared input and output window.
@@ -181,20 +171,9 @@ hands a file over in pieces of at most 16 MiB, each kept under its own sha256, a
 What it keeps: each PDF of a tender, and each picture as intake drew it, under the sha256 of its bytes, and the pieces
 of a file larger than 16 MiB. A request body and an answer are still never kept.
 
-Where: the Cloud Storage bucket `<project>-ai-gateway-files` in the AI gateway's project, in the EU (multi-region),
-private: uniform bucket-level access, public access prevention enforced, no soft delete.
-
-How long: a lifecycle rule deletes each file 7 days after it was put there; Google may apply the rule up to a day
-later. A reading continued after that hands its files over again.
-
-Who can read them: the AI gateway's identity (Storage Object User on the bucket), Vertex AI's service agent
-`service-<project number>@gcp-sa-aiplatform.iam.gserviceaccount.com` (Storage Object Viewer on the bucket, since it
-reads the files a request names), and the project's owners. A caller with `AI_GATEWAY_TOKEN` can hand a file over and
-ask whether the AI gateway has it, but cannot read one back.
-
 ## The counts
 
-Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway` or `ai-gateway-dev` (Two AI gateways):
+Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway-dev` for the live site:
 
 | Document | Fields |
 | --- | --- |
@@ -203,7 +182,6 @@ Firestore, the database `FIRESTORE_DATABASE` names, `ai-gateway` or `ai-gateway-
 | `holds/<id>` | one per request under way with its line, maximum `usd`, day and month and their prior `day_floor` and `month_floor` spend |
 | `gateway/control` | `paused`, most recently guarded `day` and `month`, `pilot_started` and copies of the pilot counts in `pilot_spent` and `pilot_held` |
 | `lines/<id>` | one per request, named as its hold: time, model, run, step, status, tokens, cost `usd`, `refused`, `lapsed` |
-| `notices/<key>` | a claim to send a warning for this level and period |
 
 Firestore, because it keeps the counts across restarts and deploys, needs nothing run beside it, and refuses a commit
 whose precondition fails. A request holds room only on the counts it has just read: the commit carries the update time
@@ -227,41 +205,30 @@ or the most recent checked spend. The gateway compares each amount in units of $
 of the price list. This admits an exact fit at the day or month limit without a floating-point allowance.
 If the store fails after dispatch, the gateway preserves the provider reply. An unsettled hold remains reserved.
 
-Cloud Run ends a request 30 minutes after it started (`golive.sh`: `--timeout=1800`), so a hold that old has no
+Cloud Run ends a request 30 minutes after it started (`deploy/managed/infra/services.tf`), so a hold that old has no
 request left: its handler stopped between the hold and the count, as when the caller went away and the instance was
 stopped. Each request first lapses such holds: it counts each as spent at its worst case, since its request may have
 reached Vertex AI, and writes its line with `lapsed`, so the count is never under the bill and a day can be set against
 it line by line. Of all who find one hold, one counts it, and an answer that comes after its hold lapsed is not counted
-again. Daily warnings include billable failures and lapsed requests. The counts hold no request body or answer.
+again. The counts hold no request body or answer.
 
 The pilot document must have both integer counts from its first reservation. Each pilot reservation and settlement
 also writes both counts to `gateway/control` in the same commit, conditional on both documents' versions.
-The development pilot requires both copies to exist and agree before the first request after the upgrade.
+With `DEV_PILOT_LIMIT` both copies must exist and agree before the first request.
 Elsewhere, an existing pilot with two valid counts acquires the second copy on its first write. A missing pilot
 after it started, an invalid count or a mismatch stops pilot spending. A failed settlement keeps its hold.
 
-### Rolling upgrades and rollback
+### Counts that do not agree
 
-Ordinary traffic can overlap the earlier USD gateway, even while it is counting tokens before taking a hold.
-Both versions share the USD fields. The earlier gateway can add spend and take or release holds without updating
-the checkpoints. When held dollars differ from `booked_units` minus `spent_floor_units`, the gateway verifies
-the sum of live USD holds for that period and retries if the period changed during the check. The next successful
-write records both checkpoints. This also covers ordinary traffic during rollback and the next upgrade.
-An older document with only `booked_units` must still cover that total at migration. Original USD amounts and
-lines keep their historical prices. The spend floor protects only amounts observed at a checkpoint. It cannot
-detect damage predating migration, the loss of new spend added by an older writer between checkpoints, or a
-coordinated rewrite of both balances and checks.
+A gateway from before the checkpoints shared the USD fields and did not update `booked_units` and `spent_floor_units`.
+When held dollars differ from `booked_units` minus `spent_floor_units`, the gateway verifies the sum of live USD holds
+for that period and retries if the period changed during the check. The next successful write records both checkpoints.
+An older document with only `booked_units` must still cover that total at migration. The spend floor protects only
+amounts observed at a checkpoint.
 
-1. Route pilot calls only to the revision that enforces the shared limit. The earlier production gateway can
-   ignore the experiment header. Before rollback stop pilot callers, let their requests finish, then check
-   `GET /experiment/reading-200-v1` on the current revision for zero held dollars.
-2. After upgrading again verify the revision, pilot totals and period counts before resuming the pilot.
-   The version and pilot status routes alone do not exercise day or month admission.
-3. If a counter fails validation, pause and drain requests. Reconcile USD lines and outstanding holds by period
-   and across all dates for the pilot. Compare both pilot copies. An earlier production gateway that expires a
-   pilot hold can charge the periods while leaving its pilot amount reserved. Account for that line at the full
-   reservation before correcting either copy. Restore consistent counts together and verify them before resuming.
-   Never clear a counter or checkpoint to reopen spending.
+If a counter fails validation, pause and drain requests. Reconcile USD lines and outstanding holds by period, and
+across all dates for the cumulative limit. Compare both copies of that limit's counts. Restore consistent counts
+together and verify them before resuming. Never clear a counter or checkpoint to reopen spending.
 
 Until December 2026 the AI gateway counted in kronor, at a rate the owner typed once. The documents it wrote then hold
 `spent`, `held` and a line's `kr`, and the code reads none of those figures as an amount. In a month with such a count,
@@ -278,232 +245,28 @@ reads one can go.
 by run and step, and whether the AI gateway is open. Pause and Resume, and Raise, which adds `DAY_STEP_USD` to today's
 limit once. The page takes the cookie that signing in with `PAGE_KEY` sets; `AI_GATEWAY_TOKEN` does not open it.
 
-## The phone
-
-At 80 % of today's limit, at the first refusal at today's limit, at the first refusal at the month's limit, and the
-first time in a day Google refuses the AI gateway's account or its permission (Vertex AI answers 401 or 403, as it did
-for billing on 13 Dec 2026), the AI gateway starts the workflow `.github/workflows/ai-gateway-notify.yml` with the level:
-`day-80`, `day-100`, `month-100` or `provider`, and its name, the service's `K_SERVICE` that Cloud Run sets, so a
-notice of the development AI gateway says so. Google's answer still goes back to the caller unchanged, and the reader
-stops the reading with the reason `provider`. The workflow comments on the pinned issue `AI_GATEWAY_ISSUE` as
-github-actions[bot] and mentions the owner, and the GitHub app pushes it. The repository is public, so the comments are
-public and hold no amount. Raising today's limit makes its 80 % and its refusal new levels.
-Delivery is best effort. A Firestore claim normally prevents repeats across restarts. Losing the acknowledgement
-of that claim can suppress the warning. Losing GitHub's acknowledgement after dispatch can lead to a second
-warning when the gateway releases the claim and retries later. Neither failure repeats the model request.
-
 ## Settings
 
-All are Cloud Run environment variables, set by `golive.sh`, and by `golive-dev.sh` for development:
-`AI_GATEWAY_TOKEN`, `PAGE_KEY`, `DAY_LIMIT_USD`, `MONTH_LIMIT_USD`, `DAY_STEP_USD` (US dollars), `GOOGLE_CLOUD_PROJECT`,
-`VERTEX_LOCATION` (default `eu`), `GITHUB_REPO`, `GITHUB_TOKEN` (fine-grained, this repository, Actions: read and
-write), `FILES_BUCKET`, and `FIRESTORE_DATABASE`, the database of The counts (default `ai-gateway`). To change one
-later, on the AI gateway of that name:
+All are environment variables: `AI_GATEWAY_TOKEN`, `PAGE_KEY`, `DAY_LIMIT_USD`, `MONTH_LIMIT_USD`, `DAY_STEP_USD` (US
+dollars), `GOOGLE_CLOUD_PROJECT`, `VERTEX_LOCATION` (default `eu`), `FILES_BUCKET`, and `FIRESTORE_DATABASE`, the
+database of The counts (default `ai-gateway`). `deploy/managed/infra/services.tf` holds the live site's limits, and a
+change there takes a reviewed apply (`deploy/managed/reader.md`, Deploys). Without the three limits the AI gateway stops
+at its start and names them. The live image sets each to 0 dollars until the infrastructure sets it.
 
-```
-gcloud run services update ai-gateway --region europe-north1 --update-env-vars DAY_LIMIT_USD=<dollars>
-```
-
-Without the three limits in US dollars the AI gateway stops at its start and names them, and Cloud Run keeps the
-revision before. So code that counts in dollars never starts on the limits in kronor of the code before (`DAY_LIMIT`,
-`MONTH_LIMIT`, `DAY_STEP`, `SEK_PER_USD`), which it would read some ten times too high.
-
-`FIRESTORE_HOST`, `STORAGE_HOST`, `VERTEX_HOST`, `TOKEN_URL` and `GITHUB_API` point the AI gateway elsewhere, for a
-local run.
-
-## Two AI gateways
-
-The same image runs as two Cloud Run services: `ai-gateway`, production, which the pilot's server asked for an
-estimator's reading, and `ai-gateway-dev`, development, for the work of agents and developers: a developer's machine,
-which `tools/dev-gateway.sh` gives its address and token (README, Commands), and `/discuss`. So development can use
-up its own limit and an estimator's upload is still read. Finland's reader asks a gateway of its own
-(`deploy/managed/reader.md`). `GET /name` answers a caller with the AI gateway's token the name Cloud Run runs it as,
-and anyone else 401: `tools/dev-gateway.sh` writes nothing unless it is `ai-gateway-dev`. They differ in three settings
-and nothing else:
-`AI_GATEWAY_TOKEN`, so each refuses the other's callers; `PAGE_KEY`; and `FIRESTORE_DATABASE`, `ai-gateway` and
-`ai-gateway-dev`, so each keeps its own counts, pause and notices, and what one spends never fills the other's limit.
-Each holds its own `DAY_LIMIT_USD`, `MONTH_LIMIT_USD` and `DAY_STEP_USD`, changed as under Settings with its own name;
-the development AI gateway starts with the production one's. Both run as the identity `ai-gateway@<project>` and keep
-the files in one bucket, under the sha256 of their bytes, so a file handed to one is there for the other. The service
-name and database select the reading pilot limit. The gateway sends its name with notices (The phone) and on
-`GET /name`, and `.github/workflows/ai-gateway-notify.yml` takes `ai-gateway` and `ai-gateway-dev` alone, so a service
-of another name needs its name added there, or its notices are refused.
-
-`golive-dev.sh` makes the development AI gateway, once, in Cloud Shell, signed in as an owner of the project and with
-gh as an admin of the repository:
-
-```
-GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive-dev.sh
-```
-
-It makes the Firestore database `ai-gateway-dev`, then the service `ai-gateway-dev` from the production one: its image,
-identity, size and settings, with a caller's token and a page key it makes and never shows, and with Cloud Run's
-invoker check off, as `golive.sh` makes `ai-gateway`. Then it gives `ai-gateway-deploy` Cloud Run Developer on the new
-service, so the deploy from GitHub deploys it. Last it sets the Actions variable `AI_GATEWAY_URL` and secret
-`AI_GATEWAY_TOKEN` to its address and token, the token piped from the service's setting to `gh secret set`, so it is
-never shown: `/discuss` asks with them, and `.github/workflows/dev-gateway.yml` seals them for `tools/dev-gateway.sh`.
-It needs no docker and deploys no code of its clone, so it runs in Cloud Shell and from any commit. Run again, it keeps
-what is there and sets the two again. Until it has run, a merge's deploy changes nothing and is red, with a line
-that says so; a start by hand still deploys production.
+`FIRESTORE_HOST`, `STORAGE_HOST`, `VERTEX_HOST` and `TOKEN_URL` point the AI gateway elsewhere, for a local run.
 
 ## Run it locally
 
 ```
 .venv/bin/python -I ai_gateway/fake.py 8812 &
 FIRESTORE_HOST=http://127.0.0.1:8812 STORAGE_HOST=http://127.0.0.1:8812 VERTEX_HOST=http://127.0.0.1:8812 \
-GITHUB_API=http://127.0.0.1:8812 TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token \
+TOKEN_URL=http://127.0.0.1:8812/computeMetadata/v1/token \
 FILES_BUCKET=local-ai-gateway-files AI_GATEWAY_TOKEN=caller PAGE_KEY=page-key-for-a-local-run \
-DAY_LIMIT_USD=<dollars> MONTH_LIMIT_USD=<dollars> DAY_STEP_USD=<dollars> GOOGLE_CLOUD_PROJECT=local GITHUB_REPO=o/r \
-GITHUB_TOKEN=x PORT=8811 .venv/bin/python -I ai_gateway/serve.py
+DAY_LIMIT_USD=<dollars> MONTH_LIMIT_USD=<dollars> DAY_STEP_USD=<dollars> GOOGLE_CLOUD_PROJECT=local \
+PORT=8811 .venv/bin/python -I ai_gateway/serve.py
 ```
 
 Then `AI_GATEWAY_URL=http://127.0.0.1:8811 AI_GATEWAY_TOKEN=caller .venv/bin/python -I pipeline/run.py <tender> <slug>`,
 and open http://localhost:8811. The fake model answers `{}` to every step, and the fake bucket keeps the files in
 memory. The bucket is named `<project>-ai-gateway-files`, which makes this the pilot gateway that `pipeline/run.py`
 reads through. Under any other name the gateway is managed and refuses `/files/` and `/generate/` with 403.
-
-## Go-live
-
-Merge first: the workflow must be on `main` before GitHub can start it. Stop every agent. Then:
-
-1. Make a fine-grained GitHub token: this repository only, Actions: read and write, nothing else.
-2. `ai_gateway/golive.sh`, from a clone at `main`'s newest commit, which it checks first (Deploy, below), signed in with
-   gcloud as an owner of the project and with gh as the owner of the repository. It switches on Cloud Run, Artifact
-   Registry, Firestore, Cloud Storage and Vertex AI. It makes the Firestore database `ai-gateway`, and the identity
-   `ai-gateway@<project>` with a role that holds only `aiplatform.endpoints.predict`, plus `roles/datastore.user`. It
-   makes the bucket of The files with its rule and its rights. It asks for the limits in US dollars and the keys and
-   makes the service with them, on Google's sample container, with Cloud Run's invoker check switched off, since the
-   organisation refuses a service open to `allUsers`; the AI gateway checks the caller's token itself. It makes and
-   pins the issue. Then it makes the deploy from GitHub and puts this commit's code on the service (Deploy, below). No
-   developer's machine gets its caller's token.
-3. Open the printed address on your phone, sign in, add it to the home screen.
-4. Make the development AI gateway with `golive-dev.sh` in Cloud Shell, and give this machine its address and token
-   with `tools/dev-gateway.sh` (Two AI gateways). Then check on it that a reading stops on the AI gateway's refusal.
-   This checks the development AI gateway only: it runs production's image, and no developer's machine
-   holds production's token. It also sends today's refusal notice to your phone, so it proves the phone too, and today
-   it is not sent again:
-
-   ```
-   gcloud run services update ai-gateway-dev --region europe-north1 --update-env-vars DAY_LIMIT_USD=0
-   .venv/bin/python -I pipeline/run.py <a small tender> <slug>
-   ```
-
-   It must stop at the first request with `stopped: Model requests are closed for today. Stop the work ...` and
-   `rerun with --run-id ...`. countTokens is free, so this costs nothing. Set `DAY_LIMIT_USD` back to your limit.
-5. Take the Google login away from the Mac user the agents run as, and check that a direct request fails:
-
-   ```
-   gcloud auth revoke --all
-   gcloud auth application-default revoke
-   gcloud auth print-access-token                     # must fail
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
-     -d '{"contents":[{"role":"user","parts":[{"text":"hej"}]}]}' \
-     https://aiplatform.eu.rep.googleapis.com/v1/projects/<project>/locations/eu/publishers/google/models/gemini-4-neon:countTokens
-   ```
-
-   The last must print 401. From here on, change the AI gateway from Cloud Shell in the console, not from this Mac user.
-   The limit holds only while no Google login and no Gemini API key are where an agent can read them.
-
-## Deploy
-
-A merge to `main` that changes `ai_gateway/` puts that code on the development AI gateway by itself, and never on the
-production one: `.github/workflows/ai-gateway-deploy.yml` checks out `main`'s newest commit and runs
-`ai_gateway/deploy.sh ai-gateway-dev` as the account `ai-gateway-deploy@<project>`. Started by hand (Actions,
-**ai-gateway-deploy**, **Run workflow** on `main`), it runs `ai_gateway/deploy.sh ai-gateway`, which puts `main` on the
-production AI gateway and leaves the development one. One deploy of each AI gateway runs at a time, and a merge's run
-never takes the place of a waiting start by hand. A red run of a merge is run again from its own page in Actions.
-
-`deploy.sh` builds the image of the commit's own `ai_gateway/` with docker on the runner, with `build.sh`: the files as
-the commit has them, and with the commit in it. It pushes the image to the repository `ai-gateway` in Artifact
-Registry, in the region, and deploys that one image to each AI gateway it names, production first, so development never
-keeps code from production: `gcloud run deploy <name> --image=<image>` and nothing else. Cloud Run gives the new
-revision every setting of the one before that the command does not name: "Subsequent revisions will also
-automatically get this configuration setting unless you make explicit updates to change it" (Google, [environment
-variables](https://cloud.google.com/run/docs/configuring/services/environment-variables)), and gcloud changes the
-invoker check only when its flag is given. A deploy keeps the day and month limits, keys, tokens and invoker check.
-`tests/test_ai_gateway_deploy.py` fails when its words name more than the image. Both service addresses stay the same.
-Google says of one form "After you deploy the service, however, the URL remains stable". The other uses the
-service's name, the project's number and the region (Google, [invoke
-with an HTTPS request](https://cloud.google.com/run/docs/triggering/https-request)). Then it asks each AI gateway `GET /version`,
-which answers anyone the commit the image was built of, and is red at the first where the new commit does not answer.
-
-The first build and start of a change is never a deploy. `try.sh` builds the image with `build.sh`, the same lines,
-starts it on the runner with made-up settings and no Google, as the AI gateway asks Google only for a request that needs
-it, and is red unless `GET /version` answers the commit. The job `check` runs it on each pull request, so a red image
-stops the merge, and on each push to `main`. `.github/workflows/ai-gateway-image.yml` runs it when started by hand.
-Start it by hand on `main` (Actions, **ai-gateway-image**, **Run workflow**) right before the one run below, so the
-base image of that day is tried too.
-
-What `ai-gateway-deploy` may do is what Google lists for deploying an image (deploying a container image, [Required
-roles](https://cloud.google.com/run/docs/deploying)), each on its one resource: Cloud Run Developer on the services
-`ai-gateway` and `ai-gateway-dev`, Artifact Registry Writer on the repository `ai-gateway`, which is the Reader the page
-names and the push besides, and Service Account User on `ai-gateway@<project>`, the identity both services run as.
-Nothing on the project. A deploy from source would need Cloud Run Source Developer "on your project" ([deploying from
-source](https://cloud.google.com/run/docs/deploying-source-code)), which reaches every Cloud Run service, Cloud Build
-and buckets of the project, so the image is built on the runner instead. The account can still change a setting or
-delete a service by a command of its own, and it can read the settings, the tokens among them: Cloud Run Developer
-holds all three on each service. As code it deploys runs as the AI gateway, it can do all the AI gateway can.
-
-GitHub gets the account's token through the provider `estim-os-main` of the pool `github`, whose condition gives a
-token only to a push to `main` of this repository, or a start by hand on `main`. A run of another branch, a pull
-request, from a fork or not, or another event gets none. The workflow takes the provider from the Actions secret
-`DEPLOY_PROVIDER` and names the account by the Actions secret `DEPLOY_PROJECT`.
-
-The pilot's setup made the pool and the provider in the project once, and they stay. To make them again, as an owner of
-the project, with the repository's id from `gh api repos/<owner>/estim-os --jq .id`:
-
-```
-gcloud iam workload-identity-pools create github --location=global --display-name="GitHub Actions" --project=<project>
-gcloud iam workload-identity-pools providers create-oidc estim-os-main --location=global \
-  --workload-identity-pool=github --issuer-uri=https://token.actions.githubusercontent.com \
-  --attribute-mapping=google.subject=assertion.sub,attribute.repository_id=assertion.repository_id \
-  --attribute-condition="assertion.repository_id == '<repository id>' && assertion.ref == 'refs/heads/main' && (assertion.event_name == 'push' || assertion.event_name == 'workflow_dispatch')" \
-  --project=<project>
-```
-
-`DEPLOY_PROVIDER` is then `projects/<project number>/locations/global/workloadIdentityPools/github/providers/estim-os-main`.
-
-The workflow's log is public: `deploy.sh` shows nothing gcloud or docker says, as they name the project, the repository and the
-address, and says one line of its own. A red deploy opens an issue that mentions the owner. Cloud Run keeps the
-revision before when a new one does not start, so a red deploy leaves the AI gateway on the code before, unless its
-line says the new code was taken and does not answer: then Cloud Run's page of the service, **Revisions**, shows where
-the traffic goes.
-
-The one run that lets GitHub deploy, once, in Cloud Shell, signed in as an owner of the project and with gh signed in
-as the owner of the repository, once GitHub's log-in is there (above):
-
-```
-[ -d estim-os ] || git clone https://github.com/<owner>/estim-os.git
-cd estim-os && git checkout main && git pull --ff-only
-GOOGLE_CLOUD_PROJECT=<project> ai_gateway/golive.sh
-```
-
-The second line brings a clone Cloud Shell kept from an earlier day to `main`'s newest commit, as the script there may
-be older than this one. `golive.sh` grants for and deploys its clone's commit, so it stops before it asks or changes
-anything unless that commit is `main`'s newest on GitHub, and says how to get there. On the live AI gateway `golive.sh`
-asks for the three limits in US dollars while the service holds none of them, and else asks nothing. It makes what is
-missing (an API, the bucket, its rule, a right), sets back the invoker check, adds `FILES_BUCKET` and the limits it
-asked for; the keys and the caller's token stay as they are. The settings in kronor stay until this
-commit's code answers, as the code before reads them, and then go. It takes back Cloud Run Builder on the project from
-the project's Compute Engine default identity, which the deploy from source before `deploy.sh` gave it and which let
-anything that runs as it deploy to every Cloud Run service. It makes the repository `ai-gateway` with a cleanup rule:
-the newest 5 images stay and Artifact Registry deletes the others, as "When an artifact matches the criteria for both a
-delete policy and a keep policy, the artifact is kept" and "Changes take effect within approximately one day" ([cleanup
-policies](https://cloud.google.com/artifact-registry/docs/repositories/cleanup-policy)). Cloud Run imports the image
-when it deploys, and "Cloud Run keeps this copy while a serving revision uses it"
-([deploying](https://cloud.google.com/run/docs/deploying)), so the AI gateway runs on when its image is deleted, and a
-revision of one of the newest 5 can take the traffic back. It makes the account, grants it the three rights above and
-its log-in, and sets the repository variable `AI_GATEWAY_DEPLOY` to `on`; until then the workflow's job is skipped, so
-it is not red. Without GitHub's log-in it says so and leaves the variable unset: make the log-in (above) and run it
-again.
-Last it puts this commit's code on the AI gateway with `deploy.sh`, as the owner. Run again, it changes nothing that is
-right. To see the AI gateway a developer's machine asks:
-
-```
-. ~/estim-os-data/.env
-curl -s "$AI_GATEWAY_URL/version"; echo                                                     # the commit it runs
-curl -s -H "Authorization: Bearer $AI_GATEWAY_TOKEN" "$AI_GATEWAY_URL/name"; echo           # ai-gateway-dev
-curl -s -o /dev/null -w '%{http_code}\n' "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"            # 401: no token
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
-  "$AI_GATEWAY_URL/files/$(printf '%064d' 0)"                                                 # 404: the bucket answers
-```

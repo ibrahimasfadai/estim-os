@@ -695,7 +695,8 @@ def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay()
             doc("D16", "Armaturlista")]
     b = {"sections": [{"k": "1", "name": "D1 uttag", "scope": "Enligt D1"}],
          "posts": [{"nr": "1.1", "name": "Uttag enligt D1", "basis": "Antal från D1 s. 3", "ingar": "Allt i D16",
-                    "note": "Dörr D4 i D1", "q": 4, "refs": [ref], "estimate": estimate}],
+                    "note": "Se D1 s. 2", "q": 4, "refs": [ref], "estimate": estimate},
+                   {"nr": "1.2", "name": "Dörr D4 i D1", "q": 1, "refs": [ref]}],
          "flags": [{"id": "f1", "title": "D16 saknar datum", "desc": "D16 s. 12", "refs": [ref]}],
          "krav": [{"id": "k1", "text": "Enligt D1 ska", "why": "Se D16", "refs": [ref]}],
          "checklist": [{"id": "c1", "label": "D1 kanalisation", "note": "Se D1", "state": "med"}],
@@ -710,7 +711,8 @@ def test_every_shown_text_names_its_documents_and_refs_quotes_and_figures_stay()
     post = out["posts"][0]
     assert [out["sections"][0]["name"], out["sections"][0]["scope"]] == [f"{el} uttag", f"Enligt {el}"]
     assert [post[k] for k in ("name", "basis", "ingar", "note")] == [
-        f"Uttag enligt {el}", f"Antal från {el} s. 3", f"Allt i {lista}", "Dörr D4 i D1"]
+        f"Uttag enligt {el}", f"Antal från {el} s. 3", f"Allt i {lista}", f"Se {el} s. 2"]
+    assert out["posts"][1] == b["posts"][1]
     assert post["estimate"] == {**estimate, "basis": f"{lista} rad 4"} and post["q"] == 4 and post["refs"] == [ref]
     assert [out["flags"][0]["title"], out["flags"][0]["desc"], out["krav"][0]["text"], out["krav"][0]["why"]] == [
         f"{lista} saknar datum", f"{lista} s. 12", f"Enligt {el} ska", f"Se {lista}"]

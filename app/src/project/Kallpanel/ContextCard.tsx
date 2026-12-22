@@ -1,7 +1,7 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
 import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sourceLabel, tSource, unknownQty } from '../../lib/truth'
 import { tabOpen } from '../../app/nav'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Check, FileText, Package } from 'lucide-react'
 import type { Doc, Flag, Post, ProjectBundle, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
@@ -19,7 +19,8 @@ import { LV, type GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
 import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
 import { COUNTS, drawingCount, noCountWhy, sheetSum } from '../../lib/marks'
-import { itemsOn } from '../../viewers/pageIndex'
+import { thingsOn } from '../../viewers/pageIndex'
+import { isDrawing, isList } from '../tabs/parts/ul-docs'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
 import { takes } from '../review'
 import { toast } from '../../export/download'
@@ -35,7 +36,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
-  const places = distinctPlaces(refsOf(b, sel))
+  const places = distinctPlaces([...countFrom(b.posts.find((x) => sel === `p:${x.nr}`)), ...refsOf(b, sel)])
   const names = chipNames(places, (r) => refLabel(r, short, pages))
   const name = (r: Ref) => names.get(refKey(places.find((x) => samePlace(x, r)) ?? r)) ?? refLabel(r, short, pages)
   const summary = (r: Ref) => docOf(r.d)?.pages[r.p - 1]?.summary
@@ -50,9 +51,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       case 'f': {
         const f = b.flags.find((x) => x.id === a); if (!f) return null
         const { label, glyph } = flagTag(b, f)
-        return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={chips(f.refs)}>
-          <PostLinks nrs={f.posts} />
-        </Card>
+        return <Card kind={label} glyph={glyph} title={f.title} text={f.desc} chips={chips(f.refs)} />
       }
       case 'k': {
         const k = b.krav.find((x) => x.id === a); if (!k) return null
@@ -131,16 +130,25 @@ function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; 
 
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
+/** The drawing a post's count is taken from, a chip like any page: a click shows it with the counted symbols marked. */
+const countFrom = (p: Post | undefined): Ref[] => (p?.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : [])
+
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, review, edits, correct, saved } = useProject()
+  const { id, calc, b, select, review, edits, correct, saved, doc } = useProject()
   const me = useMe((s) => s.me?.email)
   const colleague = byColleague(review, p.nr, me)
-  const refs = p.refs
-  // The drawing a count is taken from is a chip like any page: a click shows it with the counted symbols marked.
-  const qtyRefs = [...(p.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : []), ...(p.qtyRefs ?? [])]
+  const qtyRefs = [...countFrom(p), ...(p.qtyRefs ?? [])]
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
+  // Every source shows in the chip row at the card's foot. Leveranskravet shows up to four text pages, or with none the
+  // post's other pages; Antalet, for a stated count its text pages and for a counted one its lists and drawings
+  // (reference design §19)
+  const all = [...qtyRefs, ...p.refs]
+  const counted = (r: Ref) => { const d = doc(r.d); return !!r.sym || !!r.rows || (!!d && (isList(d) || isDrawing(d))) }
+  const said = distinctPlaces(p.refs.filter((r) => !counted(r)))
+  const lev = (said.length ? said : distinctPlaces([...p.refs, ...qtyRefs])).slice(0, 4)
+  const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : []).slice(0, 4)
   const pct = p.unit === '%'
   const unknown = !!pc && unknownQty(pc)
   const formula = postFormula(p, pc)
@@ -149,7 +157,10 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? LV[lvl].label
   // a changed quantity says what estim had (D61); an assumed one what estim counted with (reference design §19)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
-  const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined) : p.estimate ? `estim har räknat med ${fmtQ(p.estimate.q)} ${p.unit}. ${p.estimate.basis}` : basisText(p, b.tables)
+  const told = basisText(p, b.tables)
+  const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined)
+    : p.estimate ? `estim har räknat med ${fmtQ(p.estimate.q)} ${p.unit}. ${p.estimate.basis}`
+      : lvl === 'A' && fx ? `estim har räknat med ${fx}.${told ? ` ${told}` : ''}` : told
   // an assumed quantity nobody changed is taken as it stands by whoever may change it (reference design §19, Bekräfta):
   // a post with a Mängd field, and on a private reading a figure the server takes
   const rp = review?.posts.find((x) => x.nr === p.nr)
@@ -178,17 +189,11 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       <h2 style={h2}>{p.name}</h2>
       {p.note && <p style={note}>{p.note}</p>}
       {(p.norm || p.add) && <div style={{ marginTop: 10 }}><NormChip norm={p.norm} add={p.add} /></div>}
-      {formula && (
-        <div className="num" style={{ marginTop: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, padding: '10px 12px', borderRadius: 12, boxShadow: 'inset 0 0 0 1px var(--head)', fontSize: 13.5 }}>
-          <span style={{ color: 'var(--ink-2)' }}>{pc?.inTotal ? 'Tid' : 'Utanför totalen'}</span>
-          <span style={{ fontWeight: 500 }}>{formula}</span>
-        </div>
-      )}
       {!formula && (lvl === 'SM' || unknown) && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--S-fg)' }}>{origin(lvl, pc?.q)?.label ?? 'Saknar mängd'}</div>}
       <div style={{ marginTop: 14, borderTop: '1px solid var(--row)', paddingTop: 12, display: 'grid', gridTemplateColumns: '62px minmax(0,1fr)', gap: '12px 12px', alignItems: 'start', fontSize: 13 }}>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>{sourceLabel()}</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
-          {refs.length ? chips(refs, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p) ?? 'Ingen sida kopplad'}</span>}
+          {lev.length ? chips(lev, true) : <span style={{ lineHeight: '24px', color: 'var(--ink-2)' }}>{noSourceText(p)}</span>}
         </span>
         <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Antalet</span>
         <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -199,7 +204,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
               {basis && <span style={{ display: 'block', color: 'var(--ink-2)', fontSize: 12.5, marginTop: 2 }}>{basis}</span>}
             </span>
           </span>
-          {qtyRefs.length > 0 && <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips(qtyRefs, true)}</span>}
+          {from.length > 0 && <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips(from, true)}</span>}
           {asIs != null && (
             <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 10px' }}>
               <button className="btnp" data-testid={`confirm-${p.nr}`} onClick={() => confirm(asIs)} style={{ height: 32, fontSize: 13 }}>{`Bekräfta ${fmtQ(asIs)} ${p.unit}`}</button>
@@ -230,8 +235,8 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           {edits === 'all' && <button className="b hov" onClick={() => document.querySelector<HTMLInputElement>(`[data-testid="time-${CSS.escape(p.nr)}"]`)?.focus()} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>}
         </div>
       )}
+      {all.length ? <div data-testid="post-refs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips(all)}</div> : <NoPage />}
       <Comment key={p.nr} p={p} />
-      {!refsOf(b, 'p:' + p.nr).length && !p.qFrom && <NoPage />}
       {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
       {!review && checks.length > 0 && <Related items={checks} title="Noteringar" />}
     </div>
@@ -372,23 +377,20 @@ function Empty() {
   )
 }
 
-/** Other items on the shown page. */
+/** The other posts, questions and risks on the shown page (reference design §19). */
 function SamePage({ shown, sel }: { shown: Ref; sel: string }) {
   const { b, select } = useProject()
-  const [more, setMore] = useState(false)
-  const items = itemsOn(b, shown.d, shown.p).filter((x) => x.kind === 'p' && x.key !== sel)
+  const items = thingsOn(b, shown.d, shown.p).filter((x) => x.key !== sel)
   if (!items.length) return null
-  const list = more ? items : items.slice(0, 5)
   return (
     <div className="card" style={{ marginTop: 12, overflow: 'hidden' }}>
       <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--row)', fontSize: 13, fontWeight: 500 }}>Mer från samma sida</div>
-      {list.map((it) => (
-        <button key={it.key} className="b hov" onClick={() => select(it.key, it.ref)} style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%', padding: '9px 14px', borderBottom: '1px solid var(--row)', fontSize: 13 }}>
+      {items.map((it) => (
+        <button key={it.key} className="b hov" onClick={() => select(it.key, it.refs[0])} style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%', padding: '9px 14px', borderBottom: '1px solid var(--row)', fontSize: 13 }}>
           <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--ink-2)', background: 'var(--chip)', borderRadius: 6, padding: '2px 6px', flex: 'none', minWidth: 30, textAlign: 'center' }}>{it.tag}</span>
-          <span className="ell" style={{ flex: 1 }}>{it.title}</span>
+          <span className="ell" style={{ flex: 1 }}>{it.kind === 'post' ? `${it.tag} ${it.name}` : it.name}</span>
         </button>
       ))}
-      {items.length > 5 && <button className="b" onClick={() => setMore((x) => !x)} style={{ fontSize: 12.5, color: 'var(--ink-2)', padding: '9px 14px' }}>{more ? 'Visa färre' : `Visa ${items.length - 5} till`}</button>}
     </div>
   )
 }

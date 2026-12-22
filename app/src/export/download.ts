@@ -16,8 +16,8 @@ let host: HTMLDivElement | null = null
 /** Takes the toast away, as when the person is logged out. */
 export const closeToast = () => host?.remove()
 
-/** reference design toast: fixed bottom centre, dark, 13.5px, close ×. Replaces any toast already shown, and stays until
- * closed. */
+/** reference design toast: fixed bottom centre, dark, 13.5px, close ×, above any dialog open under it. Replaces any toast
+ * already shown, and stays until closed. */
 export function toast(msg: string) {
   if (!host) {
     host = document.createElement('div')
@@ -25,7 +25,7 @@ export function toast(msg: string) {
     host.setAttribute('aria-live', 'polite')
     host.dataset.testid = 'toast'
     Object.assign(host.style, {
-      position: 'fixed', left: '50%', bottom: '24px', transform: 'translateX(-50%)', zIndex: '60',
+      position: 'fixed', left: '50%', bottom: '24px', transform: 'translateX(-50%)', zIndex: '100',
       width: 'max-content', maxWidth: 'min(560px, calc(100% - 32px))',
       display: 'flex', alignItems: 'flex-start', gap: '14px',
       background: '#17162B', color: '#fff', borderRadius: '14px', padding: '12px 14px 12px 18px',

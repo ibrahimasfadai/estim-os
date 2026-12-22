@@ -7,7 +7,7 @@ import { LV } from '../../../ui/level'
 import type { RuntimeLvl } from '../../../types/bundle'
 import { assumedPosts, unknownPosts, unknownQty, unknownText } from '../../../lib/truth'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
-import { Arrow, Chev, H3, fmtQ, useGoTab } from './ov-shared'
+import { Arrow, Chev, H3, fmtQ, outsideText, useGoTab } from './ov-shared'
 
 /** The design's chips under Övriga mängder (map §8.5): a quantity the estimator set or filled counts with "Ifyllda
  * av dig", one that is missing or waits for a quote with "Saknar mängd eller offert". */
@@ -15,7 +15,8 @@ type Chip = 'B' | 'R' | 'A' | 'I' | 'SM'
 const CHIP: Record<Chip, string> = { B: 'Står i underlaget', R: 'Räknat ur ritning eller lista', A: 'Inte i underlaget', I: 'Ifyllda av dig', SM: 'Saknar mängd eller offert' }
 const CHIP_OF: Record<RuntimeLvl, Chip> = { B: 'B', R: 'R', A: 'A', I: 'I', SC: 'I', SM: 'SM', SP: 'SM', EXT: 'SM' }
 
-/** The largest assumed posts: what the hours rest on that the documents do not state. */
+/** The largest assumed posts: what the hours rest on that the documents do not state; then, as the Timmar card names
+ * them, the posts outside the total and those without a quantity. */
 export function BeforeCard() {
   const { b, calc, sel } = useProject()
   const go = useGoTab()
@@ -25,6 +26,14 @@ export function BeforeCard() {
     .slice(0, 3), [b, calc])
   const unknown = unknownPosts(b, calc)
   if (!rows.length && !unknown.length) return null
+  const flag = (text: string, nr: string, testId: string) => (
+    <button className="b hov" data-testid={testId} onClick={() => go('moment', 'p:' + nr)}
+      style={{ display: 'grid', gridTemplateColumns: '30px minmax(0,1fr) 16px', gap: 14, alignItems: 'center', width: '100%', padding: '14px 4px', borderTop: '1px solid var(--div)', textAlign: 'left' }}>
+      <span style={{ width: 24, height: 24, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.4px #D39484', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><StatusGlyph kind="x" /></span>
+      <span className="num" style={{ fontSize: 14.5 }}>{text}</span>
+      <Chev />
+    </button>
+  )
   const max = Math.max(1, ...rows.map((p) => calc.posts[p.nr].h))
   const pct = (h: number) => Math.round((h / Math.max(1, calc.total)) * 100)
   return (
@@ -53,14 +62,8 @@ export function BeforeCard() {
             </button>
           )
         })}
-        {unknown.length > 0 && (
-          <button className="b hov" onClick={() => go('moment', 'p:' + unknown[0])}
-            style={{ display: 'grid', gridTemplateColumns: '30px minmax(0,1fr) 16px', gap: 14, alignItems: 'center', width: '100%', padding: '14px 4px', borderTop: '1px solid var(--div)', textAlign: 'left' }}>
-            <span style={{ width: 24, height: 24, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.4px #D39484', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><StatusGlyph kind="x" /></span>
-            <span className="num" style={{ fontSize: 14.5 }}>{unknownText(unknown.length)}</span>
-            <Chev />
-          </button>
-        )}
+        {calc.options.length > 0 && flag(outsideText(calc.options.length, calc.outside), calc.options[0], 'ov-before-outside')}
+        {unknown.length > 0 && flag(unknownText(unknown.length), unknown[0], 'ov-before-unknown')}
       </div>
     </section>
   )

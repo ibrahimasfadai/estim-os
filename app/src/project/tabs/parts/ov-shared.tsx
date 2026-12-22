@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useProject } from '../../context'
 import type { Seg } from '../../../types/calc'
-import { fmtNum } from '../../../lib/format'
+import { fmtNum, plural } from '../../../lib/format'
 import { showPanel } from '../../../state/store'
 
 /** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
@@ -34,6 +34,8 @@ export function fmtH1(n: number): string {
   if (Math.abs(r) >= 1000 || Number.isInteger(r)) return fmtNum(Math.round(r))
   return fmtNum(r, 1)
 }
+/** The flag for the posts outside the total, in the Timmar card and under Inte i underlaget (map §8.2, §8.4). */
+export const outsideText = (n: number, h: number) => `+ ${plural(n, 'post', 'poster')} utanför totalen` + (h > 0 ? `, ≈ ${fmtH1(h)} h enligt schablon` : '')
 /** Quantities: up to two decimals, no trailing zeros. */
 export function fmtQ(n: number): string {
   const r = Math.round(n * 100) / 100

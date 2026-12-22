@@ -11,7 +11,7 @@ import { StatusGlyph } from '../../ui/StatusGlyph'
 import { keptPages, pageKey, postsOnDoc } from '../../viewers/pageIndex'
 import { kravKey, unreadFiles } from '../../lib/truth'
 import { unreadLine } from '../../app/reading'
-import { orderGroups, pageKind, type PageKind } from './parts/ul-docs'
+import { isDrawing, isList, orderGroups, pageKind, type PageKind } from './parts/ul-docs'
 import { BackPill, FileSelect, OneFile } from './parts/ul-file'
 import { useFileAt } from '../underlag'
 
@@ -21,8 +21,8 @@ const ROW_LIMIT = 14
 const row: React.CSSProperties = { display: 'grid', gridTemplateColumns: GRID, gap: 14, alignItems: 'center', width: '100%', padding: '12px 18px', borderBottom: '1px solid var(--row)', textAlign: 'left' }
 const quiet: React.CSSProperties = { fontSize: 13, color: 'var(--ink-2)' }
 
-/** The kind under a document's name, by its file format or the reading's view of it, never by its text. */
-const kindOf = (d: Doc) => (d.view === 'table' || d.kind === 'xlsx' ? 'Lista' : d.view === 'deepzoom' ? 'Ritning' : 'PDF')
+/** The kind under a document's name (reference design §9). */
+const kindOf = (d: Doc) => (isList(d) ? 'Lista' : isDrawing(d) ? 'Ritning' : 'PDF')
 
 export default function Underlag() {
   const { b, m, files, calc, sel, review } = useProject()
@@ -53,8 +53,8 @@ export default function Underlag() {
   ]
 
   const tot = rows.reduce((a, r) => ({ link: a.link + r.c.link, krav: a.krav + r.c.krav, info: a.info + r.c.info, scan: a.scan + r.c.scan }), { link: 0, krav: 0, info: 0, scan: 0 })
-  const lists = b.docs.filter((d) => d.view === 'table').length
-  const pages = b.docs.filter((d) => d.view !== 'table').reduce((a, d) => a + d.pages.filter((pg) => !pg.duplicateOf).length, 0)
+  const lists = b.docs.filter(isList).length
+  const pages = b.docs.filter((d) => !isList(d)).reduce((a, d) => a + d.pages.filter((pg) => !pg.duplicateOf).length, 0)
   const linked = b.posts.filter((p) => p.refs.length || p.qtyRefs?.length || p.qFrom).length
   const saknas = b.flags.filter((f) => f.kind === 'saknas' && !f.internal)
 
@@ -146,7 +146,7 @@ function DocRow({ d, c, open, n, h, first, onOpen }: { d: Doc; c: Record<PageKin
   // a page that holds a requirement Leveranskrav lists under Utan post i kalkylen, whatever else the page gave
   if (open) notes.push(['half', plural(open, 'sida gav leveranskrav utan post', 'sidor gav leveranskrav utan post')])
   if (c.info && (n || c.link || c.krav || c.scan)) notes.push(['ring', plural(c.info, 'sida rör inte el', 'sidor rör inte el')])
-  if (!notes.length) notes.push(n || c.link || c.krav ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
+  if (!notes.length) notes.push(n ? ['check', 'Allt medräknat'] : ['ring', 'Inget för el'])
   return (
     <button className={first ? 'b hov' : 'b'} data-testid={`ul-doc-${d.id}`} disabled={!first} onClick={() => first && onOpen({ d: d.id, p: first })}
       style={row}>
@@ -155,7 +155,7 @@ function DocRow({ d, c, open, n, h, first, onOpen }: { d: Doc; c: Record<PageKin
         <span className="ell" style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>{kindOf(d)}</span>
       </span>
       <span>
-        <span className="num" style={{ display: 'block', fontSize: 13 }}>{d.view === 'table' ? 'Lista' : plural(d.pages.length, 'sida', 'sidor')}</span>
+        <span className="num" style={{ display: 'block', fontSize: 13 }}>{isList(d) ? 'Lista' : plural(d.pages.length, 'sida', 'sidor')}</span>
         <span style={{ display: 'flex', gap: 2, marginTop: 6, height: 4, width: 96 }}>
           {(['link', 'krav', 'info', 'scan'] as PageKind[]).filter((k) => c[k]).map((k) => <span key={k} style={{ flex: c[k], borderRadius: 2, background: BAR[k] }} />)}
         </span>

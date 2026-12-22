@@ -1,7 +1,6 @@
 // Owner: U1. Integration: the calculation in Excel, the purchase list for Symbrio, and the systems the customer prices
 // and buys in (reference design Main.dc.html 1307–1336). No system connects yet, and its row says so.
 import { useEffect, useState, type ReactNode } from 'react'
-import { Plug } from 'lucide-react'
 import { doneRun, useCanEdit, useReadings } from '../app/readings'
 import { useStore } from '../state/store'
 import { runExport } from '../export'
@@ -12,7 +11,20 @@ import { api, runPath } from '../projects'
 import { useProject } from './context'
 import { useGoTab } from './tabs/parts/ov-shared'
 
-const APPS = ['Wikells Byggberäkningar', 'Hantverksdata', 'Projektportalen', 'Symbrio']
+/** Wordmarks drawn as text, no image files for these two. */
+const PpMark = () => (
+  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#17162B', letterSpacing: '-0.01em' }}>
+    <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M2 13V1h4.5a3.5 3.5 0 0 1 0 7H2" fill="none" stroke="#17162B" strokeWidth="2.2" /></svg>Projektportalen
+  </span>
+)
+const SymMark = () => <span style={{ fontSize: 21, fontWeight: 500, color: '#4FB26B', letterSpacing: '-0.02em', lineHeight: 1 }}>symbrio</span>
+/** Each system by its logo, in a 96 × 40 slot (reference design §21). */
+const APPS: { name: string; logo: ReactNode }[] = [
+  { name: 'Wikells Byggberäkningar', logo: <img src="/brand/export/wik.png" alt="Wikells Byggberäkningar" style={{ display: 'block', height: 38, width: 38, objectFit: 'contain' }} /> },
+  { name: 'Hantverksdata', logo: <img src="/brand/export/hvd.png" alt="Hantverksdata" style={{ display: 'block', height: 'auto', width: 92, objectFit: 'contain' }} /> },
+  { name: 'Projektportalen', logo: <PpMark /> },
+  { name: 'Symbrio', logo: <SymMark /> },
+]
 const CSV_TOLD = 'Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.'
 
 /** What the server builds for a private reading: the Excel file, whose owner's download approves the version on
@@ -131,9 +143,9 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           </FileRow>
           <div className="lbl" style={{ margin: '20px 0 8px' }}>Integrationer</div>
           <div style={{ border: '1px solid #EBEAE6', borderRadius: 14, overflow: 'hidden' }}>
-            {APPS.map((name, i) => (
+            {APPS.map(({ name, logo }, i) => (
               <div key={name} data-testid="export-app" style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 14px', borderTop: i ? '1px solid #EBEAE6' : undefined }}>
-                <span style={square}><Plug size={18} strokeWidth={1.6} aria-hidden="true" /></span>
+                <span style={{ width: 96, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', flex: 'none' }}>{logo}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--ink)' }}>{name}</span>
                   <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2, lineHeight: 1.45 }}>Inte ansluten</span>

@@ -6,6 +6,11 @@ import { anbudLists } from '../../../lib/truth'
 
 const ORDER = ['EL', 'Beskrivning', 'AF', 'Produktblad', 'Övriga', 'Bygg', 'K', 'A', 'Original']
 
+/** A list, by its file format or the reading's view of it, never by its text. */
+export const isList = (d: Pick<Doc, 'view' | 'kind'>) => d.view === 'table' || d.kind === 'xlsx'
+/** A drawing, by the reading's view of it or the title block it read (doc.sheet), never by its text. */
+export const isDrawing = (d: Pick<Doc, 'view' | 'sheet'>) => d.view === 'deepzoom' || !!d.sheet
+
 export function orderGroups(docs: Doc[]): [string, Doc[]][] {
   const m = new Map<string, Doc[]>()
   for (const d of docs) m.set(d.group, [...(m.get(d.group) ?? []), d])

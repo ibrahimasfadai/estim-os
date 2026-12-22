@@ -1,8 +1,8 @@
 /** Inköpslista: one row per product of the result, each the article the electrician buys, with the posts that take it,
- * its count and its make. The rows, counts and makes are the reading's; a code is shown only where a quote of the
- * product prints it. The E-nummer goes to Excel only. */
+ * its count and its make, and under a known make its pages. The rows, counts and makes are the reading's. The code and
+ * the E-nummer are not on the row (reference design §12). */
 import type { Product, Ref } from '../../types/bundle'
-import { chipNames, distinct, quoted, refKey, refLabel } from '../../lib/refs'
+import { chipNames, distinct, refKey, refLabel } from '../../lib/refs'
 import { plural } from '../../lib/format'
 import { noSourceText, optionOnly, origin } from '../../lib/truth'
 import { StatusGlyph } from '../../ui/StatusGlyph'
@@ -30,7 +30,6 @@ function Row({ p }: { p: Product }) {
       </span>
       <span style={{ minWidth: 0 }}>
         <span style={{ display: 'block', color: 'var(--ink)', lineHeight: 1.4 }}>{p.name}</span>
-        {quoted(p.code, p.refs) && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>{p.code}</span>}
         {optionOnly(p, b.posts) && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>Option, utanför totalen</span>}
       </span>
       <span style={{ textAlign: 'right' }}>
@@ -39,11 +38,12 @@ function Row({ p }: { p: Product }) {
       </span>
       <span style={{ color: 'var(--ink-2)' }}>{p.unit}</span>
       <span style={{ minWidth: 0 }}>
-        {p.maker ? <span style={{ display: 'block', color: 'var(--ink)', lineHeight: 1.4 }}>{p.maker}</span>
-          : <span style={{ display: 'flex', alignItems: 'center', gap: 7, ...QUIET }}><StatusGlyph kind="half" />Fabrikat anges inte</span>}
-        <span data-testid="inkop-src" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 6px' }}>
-          {none ? <span style={QUIET}>{none}</span> : distinct(p.refs).map((r) => <RefLink key={refKey(r)} r={r} label={names.get(refKey(r))} stop onClick={() => open(r)} />)}
-        </span>
+        {p.maker ? <>
+          <span style={{ display: 'block', color: 'var(--ink)', lineHeight: 1.4 }}>{p.maker}</span>
+          <span data-testid="inkop-src" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 6px' }}>
+            {none ? <span style={QUIET}>{none}</span> : distinct(p.refs).map((r) => <RefLink key={refKey(r)} r={r} label={names.get(refKey(r))} stop onClick={() => open(r)} />)}
+          </span>
+        </> : <span style={{ display: 'flex', alignItems: 'center', gap: 7, ...QUIET }}><StatusGlyph kind="half" />Fabrikat anges inte</span>}
       </span>
     </div>
   )

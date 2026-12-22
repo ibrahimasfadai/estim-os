@@ -6,7 +6,7 @@ import { tabOpen } from '../../../app/nav'
 import { setSetting } from '../../../state/store'
 import { weeksFor } from '../../../lib/calc'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
-import { Arrow, Big, Dot, SEG_COLOR, SEG_ORDER, SegBar, fmtH1, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
+import { Arrow, Big, Dot, SEG_COLOR, SEG_ORDER, SegBar, fmtQ, kpiUnit, outsideText, segLabel, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
@@ -23,7 +23,7 @@ export function HoursCard() {
   const lgh = kpi && kpiUnit(kpi.label) === 'lgh'
   const tLine = `Tider per enhet: ${tSource()} för ${nT} poster` + (!ser ? '' : ser.pct > 0 ? ` · serieeffekt −${fmtQ(ser.pct)} % i lägenheterna` : lgh ? ` · ingen serieeffekt för ${kpi.count} lika lägenheter` : '')
   const unknown = unknownPosts(b, calc)
-  const outside = `+ ${plural(opts.length, 'post', 'poster')} utanför totalen` + (calc.outside > 0 ? `, ≈ ${fmtH1(calc.outside)} h enligt schablon` : '')
+  const outside = outsideText(opts.length, calc.outside)
   const flag = { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30, textAlign: 'left' } as const
 
   return (

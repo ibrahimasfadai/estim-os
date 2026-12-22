@@ -91,14 +91,18 @@ export function card(s: Progress): Card {
 }
 
 /** What a reading that is done read (D52): the files it could not read, and "{R} av {N} filer lästa", then the pages
- * of the files it read when there are any. */
+ * and the lists of the files it read when there are any (reference design §6.1). */
 export function summary(s: Progress): { unread: string[]; line: string } {
   const files = s.files ?? []
   const unread = files.filter(f => f.kind === 'unread')
-  const pages = files.filter(f => f.kind !== 'unread' && f.kind !== 'duplicate').reduce((n, f) => n + f.pages, 0)
+  const read = files.filter(f => f.kind !== 'unread' && f.kind !== 'duplicate')
+  const list = (f: FileCheck) => f.kind === 'xlsx' || f.kind === 'csv'
+  const pages = read.filter(f => !list(f)).reduce((n, f) => n + f.pages, 0)
+  const lists = read.filter(list).length
   return {
     unread: unread.map(f => base(f.name)),
-    line: `${files.length - unread.length} av ${files.length} filer lästa` + (pages > 0 ? ` · ${pages} sidor` : ''),
+    line: `${files.length - unread.length} av ${files.length} filer lästa` + (pages > 0 ? ` · ${pages} sidor` : '')
+      + (lists > 0 ? ` · ${plural(lists, 'lista', 'listor')}` : ''),
   }
 }
 

@@ -127,7 +127,7 @@ export default function Krav() {
                 <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" aria-expanded={signing ? on : undefined} style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
                     {uniqRefs(k.refs, short).slice(0, 3).map((r, j) => <RefLink key={j} r={r} stop onClick={() => toUnderlag(r, 'k:' + k.id)} />)}
-                    {open && kk === 'utan' && <span style={{ color: 'var(--ink)' }}>Kan påverka priset</span>}
+                    {open && needsLine(k) && (linked(kk) || kk === 'utan') && <span style={{ color: 'var(--ink)' }}>Kan påverka priset</span>}
                     {(open || v) && (
                       <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
                         {open && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={kk} />{KR_ST[kk]}</span>}
@@ -136,7 +136,6 @@ export default function Krav() {
                     )}
                   </div>
                   <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
-                  {k.why && <div data-testid={`krav-why-${k.id}`} style={{ marginTop: 4, fontSize: 13, lineHeight: 1.5, color: 'var(--ink-2)' }}>{k.why}</div>}
                   {((k.posts?.length ?? 0) > 0 || asked.length > 0) && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 9, alignItems: 'center' }}>
                       <span style={{ fontSize: 13, color: 'var(--ink-2)', marginRight: 2 }}>Finns i</span>

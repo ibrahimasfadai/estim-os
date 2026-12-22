@@ -2,7 +2,7 @@
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
 import type { Progress } from '../projects'
-import { card, isPaused, stopped } from './progress'
+import { card, isPaused, stopped, summary } from './progress'
 import type { FileCheck } from './reading'
 
 const FILES: FileCheck[] = [
@@ -127,4 +127,8 @@ test('files that stopped the reading are listed with why each is not read', () =
   expect(large.rows.map(r => r.sub)).toEqual(['PDF · en sida är för stor'])
   expect(stop({ reason: 'reader_failed', files: [], failure: { step: 'intake', reason: 'unsupported' } }))
     .toEqual({ heading: 'Läsningen stannade', rows: [], upload: true })
+})
+
+test('a finished reading counts its Excel files as lists, not pages (reference design §6.1)', () => {
+  expect(summary(job({ state: 'completed', running: false })).line).toBe('4 av 4 filer lästa · 34 sidor · 1 lista')
 })

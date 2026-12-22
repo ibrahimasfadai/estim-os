@@ -2,6 +2,7 @@
 declare const describe: (name: string, fn: () => void) => void
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void; toBeNull(): void; toBeUndefined(): void }
+import { resultStep } from '../app/bid'
 import { computeCalc } from './calc'
 import { emptyProj } from '../state/store'
 import type { Flag, Krav, Post, ProjectBundle } from '../types/bundle'
@@ -256,7 +257,11 @@ describe('words that would claim too much', () => {
     const missing = [post({ nr: '2', q: null }), post({ nr: '3', lvl: 'SM', q: 4 }), post({ nr: '4', q: 0 }), post({ nr: '5', unit: 'St', q: 1.5 })]
     const counts = [post({ nr: '6', q: null, outside: true }), post({ nr: '7', q: null, lvl: 'EXT' }), post({ nr: '8', q: null, unit: '%' }), post({ nr: '9', unit: 'm', q: 1.5 })]
     expect(nextStep({ flags, krav: krv, posts: [...missing, ...counts] }, true, true)).toEqual({ open: true, text: '6 att komplettera' })
-    expect(nextStep({ flags, krav: [], posts: [] }, true, true)).toEqual({ open: false, text: 'Inga öppna punkter' })
+  })
+  test('a private result with nothing left to complete reads Komplett, redo att skicka with a green dot (D18 a)', () => {
+    const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
+    const done = nextStep({ flags, krav: [krav('fraga', ['1']), krav('kalkyl', ['1'])], posts: [post({ nr: '1', q: 2 })] }, true, true)
+    expect(resultStep(done, true)).toEqual({ text: 'Komplett, redo att skicka', color: '#5E8A70' })
   })
 })
 

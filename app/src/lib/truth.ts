@@ -47,15 +47,15 @@ export const statusOf = (meta: Pick<Meta, 'status'>, live = LIVE) => (live ? 'Un
 const missingQty = (p: Pick<Post, 'outside' | 'lvl' | 'unit' | 'q'>) => !p.outside && p.lvl !== 'EXT' && p.unit !== '%'
   && (p.lvl === 'SM' || p.q == null || p.q <= 0 || (p.unit.trim().toLowerCase() === 'st' && p.q % 1 !== 0))
 /** A project's next step in the list, and on Start after its name: what is left to complete before the tender, or,
- * with nothing open, a word that is not a finished calculation with the backend. A private result leaves what
- * Komplettera lists (D51 b): the quantities it was read without and the krav without a post. A quantity filled in
- * later still counts here, since the list has only the stored result. Any other result leaves its missing documents,
- * conflicts and krav without a post or with a question. */
+ * with nothing open, D18 a's words on a private result and elsewhere a word that is not a finished calculation with
+ * the backend. A private result leaves what Komplettera lists (D51 b): the quantities it was read without and the krav
+ * without a post. A quantity filled in later still counts here, since the list has only the stored result. Any other
+ * result leaves its missing documents, conflicts and krav without a post or with a question. */
 export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav' | 'posts'>, live = LIVE, priv = privateSession()) {
   const n = priv
     ? b.posts.filter(missingQty).length + b.krav.filter((k) => kravKey(k, live) === 'utan').length
     : b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => kravOpen(k, live)).length
-  return { open: n > 0, text: n ? `${n} att komplettera` : live ? 'Inga öppna punkter' : 'Klart' }
+  return { open: n > 0, text: n ? `${n} att komplettera` : priv ? 'Komplett, redo att skicka' : live ? 'Inga öppna punkter' : 'Klart' }
 }
 
 /* ---------------------------------------------------------------- post facts */

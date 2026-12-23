@@ -504,7 +504,7 @@ written, in one transaction. 4. The moved folders deleted, then the note.
 Beyond this server's reach:
 
 - The AI gateway keeps each file it was given for a reading in its bucket and deletes it 7 days after it was put there,
-  by its own rule (`ai_gateway/README.md`); a removal does not reach it.
+  by its own rule (`deploy/managed/infra/stores.tf`); a removal does not reach it.
 - A backup made before the removal still holds the project's changes until that backup is itself deleted. A restore
   of it drops them again, while the database it replaces still holds the line (see Backup).
 - A browser keeps nothing of a project once its person logs out, but a tab left open shows what it loaded until it

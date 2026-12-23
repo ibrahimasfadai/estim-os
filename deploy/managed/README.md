@@ -100,12 +100,11 @@ asks `APP_URL`, a secret of the environment `development`, so it must name the h
 The commit that made the domain the default host changes `infra/`, so its development run stops before building,
 and so does every later merge until `APPLIED` names it. To switch, apply from that commit's tree, point the A
 record at the output's IP, set `APP_URL` to `https://` and the domain, then set `APPLIED` to the commit.
-**To roll back the domain**, start the pilot VM if it was stopped and point the A record back at it. After one
-TTL, set `public_host` to the run.app host in the private release file and apply, then set `APP_URL` back to
-that address. A request straight to the run.app address carries one entry from Google in `X-Forwarded-For`, the
-visitor's. So first change `address()` in the [app](../../api/serve.py) to read the last entry. With the second from
-the end, visitors share one login limit, and one who writes an entry chooses the address it is counted by.
-The same holds in a new environment until the app answers the domain, so invite nobody there before that.
+**To roll back the domain**, set `public_host` to the run.app host in the private release file and apply, then set
+`APP_URL` back to that address. A request straight to the run.app address carries one entry from Google in
+`X-Forwarded-For`, the visitor's. So first change `address()` in the [app](../../api/serve.py) to read the last entry.
+With the second from the end, visitors share one login limit, and one who writes an entry chooses the address it is
+counted by. The same holds in a new environment until the app answers the domain, so invite nobody there before that.
 
 The [app](../../api/serve.py) opens only its static files, login and password reset without a session.
 Firms and their estimators are added with a private tool outside this repository. Before inviting
@@ -152,4 +151,4 @@ an external browser. Closing ingress leaves existing sessions intact.
    the pilot's limits and the Vertex user role. Limit the reader to its own gateway and attempt.
 6. This plan rejects production releases. A separate promotion change needs a passing development revision
    for the exact commit and image digests. Reconcile project counts, edits, pins and file
-   versions. Prove restore and rollback before removing the old machines, disks, addresses, buckets or identities.
+   versions. Prove restore and rollback.

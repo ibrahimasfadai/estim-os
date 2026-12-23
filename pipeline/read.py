@@ -66,7 +66,7 @@ FAST_TRANSFERS = 4
 ROUTES = {"gemini-decision-2": "decisions", "gemini-embedding-2": "embed"}
 TRIES = 8
 ANSWER_WAIT = 1860  # seconds a request waits for its answer: longer than the 1800 after which Cloud Run ends a request
-                    # to the AI gateway (ai_gateway/golive.sh), so the reader never asks again while an answer is due
+                    # to the AI gateway (deploy/managed/infra/services.tf), so it never asks again while one is due
 WAITING = 4 * 3600  # seconds a request waits in all while the AI gateway says requests under way hold the room: 15
                     # section requests side by side of at most 15 minutes each, ahead of it one at a time
 PIECE = 16 * 2 ** 20  # bytes of a file handed over in one request: Cloud Run takes 32 MiB a request

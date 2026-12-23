@@ -254,8 +254,9 @@ def test_each_model_step_ends_with_what_it_found_and_a_section_has_its_name(worl
 
 
 def cloud_run_timeout() -> int:
-    """The seconds after which Cloud Run ends a request to the AI gateway, as ai_gateway/golive.sh deploys it."""
-    found = re.findall(r"--timeout[= ](\d+)", (ROOT / "ai_gateway" / "golive.sh").read_text())
+    """The seconds after which Cloud Run ends a request to the live AI gateway."""
+    found = re.findall(r"^    gateway = \{\n(?:      .*\n)*?      timeout = \"(\d+)s\"$",
+                       (ROOT / "deploy/managed/infra/services.tf").read_text(), re.M)
     assert len(found) == 1, found
     return int(found[0])
 

@@ -430,6 +430,18 @@ def test_the_quote_of_an_entry_set_aside_cites_its_line(tmp_path, aside, state):
     assert cell(out, f"known misses {state}") == "1"
 
 
+def test_a_ring_on_a_drawing_covers_no_line(tmp_path):
+    def count_on_drawings(run):    # as the check step adds it: with places, and on a scanned sheet without
+        rings = [{"d": "D1", "p": 1, "r": [[1, 1, 2, 2]]}, {"d": "D1", "p": 2}]
+        bundle = json.loads((run / "bundle.json").read_text())
+        bundle["tables"].append({"id": "drawing-counts", "rows": [{"id": "1", "refs": rings}]})
+        (run / "bundle.json").write_text(json.dumps(bundle))
+
+    out = scorecard(tmp_path, {}, misses=[miss((1, "Skyltning sker"))], change=count_on_drawings)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert cell(out, "known misses silent") == "1"
+
+
 def test_a_known_miss_without_a_place_is_counted_apart(tmp_path):
     out = scorecard(tmp_path, {"brf-test": {**BASE, "known misses silent": 1}}, "--check",
                     misses=[miss(), miss((1, "Skyltning sker"), id="m2")])

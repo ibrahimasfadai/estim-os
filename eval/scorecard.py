@@ -503,8 +503,9 @@ def covered(lines: dict, dup: dict, value) -> dict:
         elif isinstance(node, dict):
             for key, child in node.items():
                 if key in ("refs", "qtyRefs", "src", "guide"):
+                    # A ring on a drawing (pipeline/drawings.py) has no quote.
                     cited.extend(("", r["d"], r["p"], r["q"], r.get("line"), r.get("endLine"))
-                                 for r in (child if isinstance(child, list) else [child]))
+                                 for r in (child if isinstance(child, list) else [child]) if "q" in r)
                 else:
                     visit(child)
 

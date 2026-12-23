@@ -298,7 +298,8 @@ from the environment or `$ESTIM_DATA/.env`, and does not start without them:
 | `IDENTITY_API_KEY` | an API key of that project that reaches Google's log-in service only, kept in the secret `identity-api-key` |
 
 `IDENTITY_URL` and `GCE_METADATA_HOST` put a stand-in in Google's place, `tests/standin_identity.py`, which the tests,
-`e2e:live` and `./dev` use. A log-in asks Google three things:
+`e2e:live` and `./dev` use. `LOCAL_STORAGE`, which `./dev` sets, does the same for the uploads' storage. It may only be
+`http://127.0.0.1:<port>`: the API does not start on any other address, and without it uses Google's. A log-in asks Google three things:
 
 1. The project's config (`admin/v2/projects/<project>/config`), with the machine's own token from its metadata server;
    the app's identity holds the role Firebase Authentication Viewer for this and for 3 (`deploy/managed/infra/main.tf`),

@@ -1,7 +1,7 @@
 // Owner: U1. Left navigation: brand, main nav, recent projects and the open project's tabs.
 import { useState, type CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { Building2, FilePlus, FileText, LogOut, PanelLeft } from 'lucide-react'
+import { FilePlus, FileText, LogOut, PanelLeft } from 'lucide-react'
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { doneRun, opened, useReadings } from './readings'
@@ -13,7 +13,6 @@ import { useBundles } from './data'
 import { projectPath, projectTabs, where } from './nav'
 import type { ProjectId } from '../types/bundle'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
-import { screenShown } from '../lib/truth'
 import { logOut, unsaved, useCanUpload, useMe } from './me'
 import { toast } from '../export/download'
 import { Confirm } from '../ui/Confirm'
@@ -81,11 +80,6 @@ export default function Sidebar() {
       </div>
       <div style={{ height: 14, flex: 'none' }} />
 
-      {screenShown('group') && (
-        <button className="b" data-testid="nav-koncern" onClick={() => nav('/koncern')} aria-label="Koncernöversikt" aria-current={w.kind === 'group' ? 'page' : undefined} style={item(w.kind === 'group')} title={full ? undefined : 'Koncernöversikt'}>
-          <Building2 size={17} strokeWidth={SW} />{full && <span style={{ flex: 1 }}>Koncernöversikt</span>}
-        </button>
-      )}
       <button className="b" data-testid="nav-projekt" onClick={() => nav('/projekt')} aria-label="Förfrågningar" aria-current={w.kind === 'list' ? 'page' : undefined} style={item(w.kind === 'list')} title={full ? undefined : 'Förfrågningar'}>
         <FileText size={17} strokeWidth={SW} />
         {full && <><span style={{ flex: 1 }}>Förfrågningar</span>{loaded && <span className="num" style={{ fontSize: 12, color: w.kind === 'list' ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>{count}</span>}</>}

@@ -2,15 +2,13 @@
 
 ## Pipeline results from the backend
 
-Set `VITE_ESTIM_API=/` to have the app's own origin serve `api/serve.py` at the repository root. The app then lists and
-opens only the backend's projects, to a person logged in with an account in Google's console, in place of the three
-compiled-in ones. A build for the backend holds the app and nothing else, since `serve.py` gives its files to anyone:
-not those projects and not their pages in `public/b`, which `e2e-live/session.spec.ts` checks. In a deploy `serve.py`
-serves the built app (`--app dist`); in development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev`
-does:
+The app's own origin serves the API, `api/serve.py` at the repository root. The app lists and opens its projects, to a
+person logged in with an account in Google's console. The built app holds the app and no project, since `serve.py` gives
+its files to anyone; `e2e-live/session.spec.ts` checks it. In a deploy `serve.py` serves the built app (`--app dist`); in
+development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev` does:
 
 ```
-VITE_ESTIM_API=/ ESTIM_API=http://127.0.0.1:8787 bun run dev
+ESTIM_API=http://127.0.0.1:8787 bun run dev
 ```
 
 A 401 from the backend takes the person to `/logga-in` and back to the page after, if it is a page of this site. There
@@ -20,8 +18,8 @@ sign-off on Leveranskrav and a comment on a post in Moment show the email of who
 only when the server has ended the session, and the log-in screen clears what the browser holds of projects. A page the
 browser kept for Back is loaded anew. See Accounts in `api/README.md`.
 
-Each change to overrides, settings, reviewed, pageReviewed, accepted, anbud, checklist, missing, signoff or notes goes
-to `POST /api/projects/<id>/changes`, which stores it as made by the person logged in. A change the server has not stored
+Each change to overrides, settings, reviewed, pageReviewed, anbud, checklist, missing, signoff or notes goes to
+`POST /api/projects/<id>/changes`, which stores it as made by the person logged in. A change the server has not stored
 waits in localStorage (`estim:sync`) with the email of who made it, and only that person's session sends it again, with
 the same id, so one browser can be used by two people in turn. `bun run e2e:live` checks this against a backend it
 starts on the invented runs in `e2e-live/runs`.
@@ -34,8 +32,8 @@ its project is open in the tab the estimator looks at (`src/app/ends.ts`, `e2e-l
 `src/app/reading.ts` turns the run's events and file check into the Swedish the screen says. A result reads the file
 check it was built with, `b/<id>/files.json`, and Översikt and Underlag say which files were not read and why, in the
 words of the wait screen; Underlag also names each file whose drawing pages were read from the picture, and each file
-read from the picture with no text found on any page. Without `VITE_ESTIM_API` nothing is uploaded. In private mode
-the wait screen is `src/screens/ManagedReading.tsx`, and `src/app/progress.ts` says what its cards show.
+read from the picture with no text found on any page. In private mode the wait screen is
+`src/screens/ManagedReading.tsx`, and `src/app/progress.ts` says what its cards show.
 
 During an ordinary upload, Preliminär kravlista can appear while other documents are still being read. The
 estimator can open the highlighted passage behind a work or material requirement. The highlight locates the

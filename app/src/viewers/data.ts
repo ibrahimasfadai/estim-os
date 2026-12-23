@@ -1,8 +1,8 @@
-/** Cached fetches for viewer assets (lines, tables). Each file is fetched once per session. */
+/** Cached fetches for viewer assets (lines, counts). Each file is fetched once per session. */
 import { useEffect, useState } from 'react'
-import type { LinesFile, ProjectId, TableFile } from '../types/bundle'
+import type { LinesFile, ProjectId } from '../types/bundle'
 import type { Guides, LabelIndex, Overlaps } from '../lib/marks'
-import { API, api, asset, sessionMap } from '../projects'
+import { api, asset, sessionMap } from '../projects'
 
 const cache = sessionMap<string, Promise<unknown>>()
 const done = sessionMap<string, unknown>()
@@ -35,15 +35,14 @@ function useJson<T>(url: string | null, missing: T | null = null): T | null {
 
 /** Lines of a doc, or null while loading / when the doc has no text layer. */
 export const useLines = (id: ProjectId, doc: string | null, has = true) => useJson<LinesFile>(doc && has ? asset.lines(id, doc) : null)
-export const useTable = (id: ProjectId, doc: string | null) => useJson<TableFile>(doc ? asset.table(id, doc) : null)
-/** The run's label index, or null while loading and without the backend. */
-export const useLabels = (id: ProjectId) => useJson<LabelIndex>(API ? `${API}/api/projects/${encodeURIComponent(id)}/labels` : null)
+/** The run's label index, or null while loading. */
+export const useLabels = (id: ProjectId) => useJson<LabelIndex>(`/api/projects/${encodeURIComponent(id)}/labels`)
 const NO_OVERLAPS: Overlaps = {}
 /** The pages that overlap that the run's result was built with: {} for a result built before the run wrote them, and
- * null while loading, when the fetch fails and without the backend. Code counts nothing until both it and the label
+ * null while loading and when the fetch fails. Code counts nothing until both it and the label
  * index are in, or it would count a place two overlapping sheets share twice. */
-export const useOverlaps = (id: ProjectId) => useJson<Overlaps>(API ? asset.overlaps(id) : null, NO_OVERLAPS)
+export const useOverlaps = (id: ProjectId) => useJson<Overlaps>(asset.overlaps(id), NO_OVERLAPS)
 const NO_GUIDES: Guides = { counts: {}, posts: {} }
 /** The guide counts of the run's result and the posts that rest on them: none for a result built before the run wrote
- * them, and null while loading, when the fetch fails and without the backend. */
-export const useGuides = (id: ProjectId) => useJson<Guides>(API ? asset.guides(id) : null, NO_GUIDES)
+ * them, and null while loading and when the fetch fails. */
+export const useGuides = (id: ProjectId) => useJson<Guides>(asset.guides(id), NO_GUIDES)

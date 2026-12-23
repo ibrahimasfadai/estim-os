@@ -1,11 +1,11 @@
 /**
- * With a backend only layout preferences persist. Project state belongs to this tab.
+ * Only layout preferences persist. Project state belongs to this tab.
  * Other agents use these selectors/actions; they do not add top-level keys without U2.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { CheckItem, ProjectId } from '../types/bundle'
-import { API, privateSession } from '../projects'
+import { privateSession } from '../projects'
 import { record, type Synced } from './sync'
 import { useMe } from '../app/me'
 import { useReadings } from '../app/readings'
@@ -16,23 +16,21 @@ export interface ProjState {
   settings: Record<string, number>                         // setting id -> value
   reviewed: Record<string, string>                         // section key -> ISO time
   pageReviewed: Record<string, string>                     // "doc:page" -> ISO time
-  accepted: Record<string, string>                         // accepted Förslag: post nr or "doc:code" -> ISO
   anbud: Record<string, string>                            // anbud field id -> typed value
   checklist: Record<string, CheckItem['state']>
   signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
   notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
   ex?: { xl?: boolean; csv?: boolean } // Integration: what this browser downloaded
-  by?: Partial<Record<string, Record<string, string>>>    // with the backend: field -> key -> email of who set it last
+  by?: Partial<Record<string, Record<string, string>>>    // field -> key -> email of who set it last
 }
 /** "Stämmer": the lines that take the row cover it. "Stämmer inte": they do not, and text says what is missing. */
 export type Signoff = { ok: true } | { ok: false; text: string }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, accepted: {}, anbud: {}, checklist: {}, signoff: {}, notes: {} })
+export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, anbud: {}, checklist: {}, signoff: {}, notes: {} })
 
 interface Store {
   added: ProjectId[]                 // projects in the list, newest first
   proj: Partial<Record<ProjectId, ProjState>>
   ui: { sidebarCollapsed: boolean; panel: 'closed' | 'open' | 'wide'; split: number } // split 0: SPLIT_DEFAULT
-  addProject(id: ProjectId): void
   removeProject(id: ProjectId): void
   patch(id: ProjectId, fn: (s: ProjState) => void): void
   /** The synced fields, and who set them, as the backend has them; ex stays as it is here. Sends nothing. */
@@ -41,15 +39,13 @@ interface Store {
 }
 
 const initial = () => ({
-  added: (API ? [] : ['ekorren', 'fageln']) as ProjectId[],
+  added: [] as ProjectId[],
   proj: {} as Store['proj'],
   ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0 },
 })
 
-const KEY = API ? 'estim:live' : 'estim:v1'
 export const useStore = create<Store>()(persist((set, get) => ({
   ...initial(),
-  addProject: (id) => set((s) => ({ added: [id, ...s.added.filter((x) => x !== id)] })),
   removeProject: (id) => set((s) => {
     const proj = { ...s.proj }
     delete proj[id]
@@ -61,18 +57,15 @@ export const useStore = create<Store>()(persist((set, get) => ({
     const cur: ProjState = structuredClone(prev)
     fn(cur)
     set((s) => ({ proj: { ...s.proj, [id]: cur } }))
-    if (API) record(id, prev, cur)
+    record(id, prev, cur)
   },
   setServer: (id, st) => set((s) => ({ proj: { ...s.proj, [id]: { ...emptyProj(), ...s.proj[id], ...st } } })),
   setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
 }), {
-  name: KEY,
+  name: 'estim:live',
   version: 2,
-  partialize: (s) => API ? { ...initial(), ui: s.ui } : s,
-  merge: (saved, current) => {
-    const data = saved as Partial<Store> | undefined
-    return API ? { ...current, ui: data?.ui ?? current.ui } : { ...current, ...data }
-  },
+  partialize: (s) => ({ ...initial(), ui: s.ui }),
+  merge: (saved, current) => ({ ...current, ui: (saved as Partial<Store> | undefined)?.ui ?? current.ui }),
   // version 1 stored the old default split, 0.55, as if it were chosen: start from the default again
   migrate: (s, v) => (v < 2 ? { ...(s as Store), ui: { ...(s as Store).ui, split: 0 } } : s) as Store,
 }))

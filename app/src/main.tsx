@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import LogIn, { StartupFailed, StartupWait } from './screens/LogIn'
 import './styles/global.css'
 import App from './app/App'
-import { API, REFUSED, SIGNED_OUT, bindSession, leave, logInHere } from './projects'
+import { REFUSED, SIGNED_OUT, bindSession, leave, logInHere } from './projects'
 import { flush, useSync } from './state/sync'
 import { forgetProjects } from './state/store'
 import { takePending } from './project/Kallpanel/bus'
@@ -47,11 +47,10 @@ function expired() {
   takePending()
 }
 
-// With the backend, the log-in screens start with nothing of a project in this browser, a page the browser kept from
+// The log-in screens start with nothing of a project in this browser, a page the browser kept from
 // before a log-out is loaded anew, and every other page shows only the still mark until it knows who is logged in:
 // without a session it goes to log in.
-if (!API) show()
-else if (SIGNED_OUT.includes(location.pathname)) {
+if (SIGNED_OUT.includes(location.pathname)) {
   forgetProjects()
   show()
 } else {

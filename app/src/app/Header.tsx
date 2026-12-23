@@ -6,8 +6,8 @@ import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
 import { doneRun, useCanEdit, useReadingOf, useReadings } from './readings'
 import { PHASE } from './reading'
-import { isProjectId, privateSession } from '../projects'
-import { SHOW, screenShown, statusOf } from '../lib/truth'
+import { privateSession } from '../projects'
+import { RESULT_STATUS } from '../lib/truth'
 import { useBundle } from './data'
 import { PANEL_TABS, projectTabs, where } from './nav'
 import { useShellUi } from './ui'
@@ -33,7 +33,7 @@ export default function Header() {
   const reading = useReadingOf(w.kind === 'project' ? w.id : undefined)
   // until the API's list is read, a slug may be a project still being read, which has no result to load
   const loaded = useReadings((s) => s.loaded)
-  const pid = w.kind === 'project' && isProjectId(w.id) && loaded && !reading ? w.id : null
+  const pid = w.kind === 'project' && loaded && !reading ? w.id : null
   const b = useBundle(pid)
   const name = useReadings((s) => pid ? s.names[pid] : undefined)
   const canEdit = useCanEdit(pid)
@@ -48,9 +48,8 @@ export default function Header() {
   const setPeek = useShellUi((s) => s.setPanelPeek)
 
   if (w.kind === 'project' && !pid && !reading) return null
-  if (!screenShown(w.kind)) return null // a route that does not exist, on its way to one that does
 
-  const title = w.kind === 'list' ? 'Förfrågningar' : w.kind === 'group' ? 'Koncernöversikt' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
+  const title = w.kind === 'list' ? 'Förfrågningar' : w.kind === 'home' || w.kind === 'upload' ? 'Nytt projekt' : pid ? name || b?.meta.name || '' : reading?.name ?? ''
   const picked = !!new URLSearchParams(loc.search).get('sel')
   const panelShown = panel !== 'closed' && (picked || peek)
   // Moment, Mängdunderlag and Frågor och risker offer the panel from the header (as the reference design); elsewhere only to
@@ -66,11 +65,11 @@ export default function Header() {
           {title && <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>}
           {privateSession() && w.kind === 'project' && (reading || b) ? <StatusPill id={w.id} name={title} result={!reading || reading.phase === 'done'} /> : <>
             {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
-            {pid && b && <Pill text={statusOf(b.meta)} kind={statusOf(b.meta) === 'Klar att skicka' ? 'check' : 'ring'} />}
+            {pid && b && <Pill text={RESULT_STATUS} />}
           </>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {SHOW.saveStatus && pid && canEdit && !delivered && <SaveStatus />}
+          {pid && canEdit && !delivered && <SaveStatus />}
           <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} aria-haspopup="dialog">
             <Search size={15} strokeWidth={SW} />Sök
           </button>

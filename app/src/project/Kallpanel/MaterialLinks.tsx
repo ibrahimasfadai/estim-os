@@ -5,7 +5,7 @@ import { fmtQ } from '../tabs/parts/ov-shared'
 
 function purchaseQuantity(p: Product) {
   if (p.q == null || p.lvl === 'SM') return 'Mängd okänd'
-  return `${fmtQ(p.q)} ${p.unit} · ${origin(p.lvl, p.q, true)?.label}`
+  return `${fmtQ(p.q)} ${p.unit} · ${origin(p.lvl, p.q)?.label}`
 }
 
 /** checks: the reading's internal checks may show, as on a run this browser keeps; a private reading shows none. */

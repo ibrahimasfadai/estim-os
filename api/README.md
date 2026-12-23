@@ -176,8 +176,10 @@ every step.
 Select **Öppna kalkylen**. **Kalkyl** shows hours, linked purchases and cited pages. A saved quantity recalculates
 the post and percentage bases. A purchase follows a single linked post with matching unit and original quantity.
 The API requires whole pieces for `st` in any letter case. Only a post whose quantity the reading did not give
-holds approval and Excel back, until a quantity is saved for it. Requirements without a priced post and purchases
-the reading could not confirm block nothing; such a purchase has no quantity. Different names alone cannot
+holds approval and Excel back, until a quantity is saved for it. Requirements without a priced post and assumed
+purchases block nothing. The screen shows an assumed purchase's quantity and marks it. The Excel file and the purchase
+list have no such mark, so they leave it empty, and the revision holds it empty too. A purchase with no quantity on
+the screen is one the reading gave none, or one the server cannot tell the quantity of. Different names alone cannot
 distinguish two purchases that claim the same material, work item, quantity, unit and source. Separate checked
 occurrences or distinct verified E-numbers can. The Excel file holds the sheets Kalkyl and Inköp, and names each
 source as the screen does. The bundle, the calculation and both files put each document's name where the reading's

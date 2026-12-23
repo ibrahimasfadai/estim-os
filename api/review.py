@@ -69,8 +69,9 @@ def _overlaps(products: list, materials: dict) -> set[str]:
 
 def calculate(bundle: dict, changes: dict) -> dict:
     """Percentages are worked out last, in the plan's order, as in the app. The revision holds each sum's last digit, so
-    a sum is added in the plan's order too. Never scale an ambiguous purchase. Only a quantity the reading did not give
-    blocks: the estimator fills it in, and nothing else here can be settled."""
+    a sum is added in the plan's order too. Never scale an ambiguous purchase. An assumed purchase keeps its quantity
+    here, for the screen, which marks it; settled() is what the files and the revision read. Only a quantity the reading
+    did not give blocks: the estimator fills it in, and nothing else here can be settled."""
     posts = {p["nr"]: {**p, "h": 0} for p in bundle["posts"]}
     blocked = []
     for p in sorted(bundle["posts"], key=lambda p: p["unit"] == "%"):
@@ -107,7 +108,7 @@ def calculate(bundle: dict, changes: dict) -> dict:
     def follows(item, post) -> bool:
         if _unit(item) != _unit(post) or item["q"] != post["original"]:
             return False
-        if item["lvl"] == "R":
+        if item["lvl"] in ("A", "R"):
             return True
         sources = _sources(post.get("qtyRefs") or post["refs"])
         shared = [sources & supplies[k] for k in item["materialIds"]]
@@ -122,16 +123,23 @@ def calculate(bundle: dict, changes: dict) -> dict:
             continue
         ids = set(item.get("materialIds", []))
         q = item["q"]
-        supported = (ids and all(materials.get(k, set()).intersection(item["posts"]) for k in ids)
-                     and linked and len(linked) == len(item["posts"]) and item["refs"]
-                     and item["lvl"] in ("B", "R") and item["id"].strip() and _complete(item, q))
-        if item["id"] in overlaps or not supported:
+        supported = item["lvl"] == "A" or (
+            ids and all(materials.get(k, set()).intersection(item["posts"]) for k in ids)
+            and item["refs"] and item["lvl"] in ("B", "R") and item["id"].strip())
+        if (item["id"] in overlaps or not supported or not linked or len(linked) != len(item["posts"])
+                or not _complete(item, q)):
             q = None
         if q and any(p["q"] != p["original"] and p["corrected"] for p in linked):
             q = linked[0]["q"] if len(linked) == 1 and follows(item, linked[0]) else None
         products.append({**item, "q": q})
     hours = sum(p["h"] for p in posts.values())
     return {"posts": list(posts.values()), "hours": hours, "products": products, "blocked": blocked}
+
+
+def settled(products: list) -> list:
+    """The purchases as both files and the revision hold them: neither file can say that a quantity is assumed, so an
+    assumed one is empty there. The revision without it keeps an approval given before the screen showed it."""
+    return [p | {"q": None} if p.get("lvl") == "A" else p for p in products]
 
 
 def current(db: Connection, slug: str, run: str) -> dict:
@@ -334,7 +342,8 @@ def replay(run: str, name: str, attempt: str, bundle: dict, sources: dict, finge
         checklist = [c | {"state": "med"} if c["id"] in restored else c for c in bundle["checklist"]]
         bundle = bundle | {"checklist": checklist}
     calc = calculate(bundle, changes)
-    content = json.dumps([run, attempt, name, edits, calc], sort_keys=True).encode()
+    content = json.dumps([run, attempt, name, edits, calc | {"products": settled(calc["products"])}],
+                         sort_keys=True).encode()
     revision = hashlib.sha256(fingerprint + content).hexdigest()
     approved = bool(history and history[-1]["nr"] is None and history[-1]["revision"] == revision)
     return {**calc, "attempt": attempt, "revision": revision, "approved": approved, "history": history,
@@ -413,7 +422,7 @@ def purchases(result: dict) -> bytes:
     out = io.StringIO()
     rows = csv.writer(out, delimiter=";", lineterminator="\r\n")
     rows.writerow(["Artikel", "Mängd", "Enhet", "E-nummer"])
-    for p in result["products"]:
+    for p in settled(result["products"]):
         q = "" if p["q"] is None else format(p["q"], "f").rstrip("0").rstrip(".").replace(".", ",")
         rows.writerow([text(p["name"]), q, text(p["unit"]), text(p.get("enr") or "")])
     return ("\ufeff" + out.getvalue()).encode()
@@ -465,7 +474,7 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
     sheet("Inköp", "B2", ["Artikel", "Mängd", "Enhet", "E-nummer", "Poster", "Källa"],
           [45, 15, 11, 15, 24, 32], (
               [p["name"], p["q"], p["unit"], p.get("enr"), ", ".join(p["posts"]), sources(p)]
-              for p in result["products"]))
+              for p in settled(result["products"])))
     # Apply to every sheet after all rows, including the project title in the total.
     for ws in book:
         for line in ws:

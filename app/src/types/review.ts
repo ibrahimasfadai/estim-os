@@ -19,7 +19,8 @@ export interface Review {
   blocked: string[]
   hours: number
   posts: ReviewPost[]
-  /** A purchase the reading could not confirm has no count. */
+  /** A purchase whose count the reading did not give, or the server cannot tell, has none. An assumed one (level A) has
+   * its count here and none in the Excel file and the purchase list. */
   products: Product[]
   sources: Cited[]
   history: Decision[]

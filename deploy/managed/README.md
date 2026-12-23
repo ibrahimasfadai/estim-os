@@ -43,7 +43,7 @@ Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run'
 | --- | --- |
 | [Store](../../api/store.py) and [identity](../../api/identity.py) write `state/estim.db`, its journal and WAL. | Cloud SQL for PostgreSQL holds sessions, pins, edits, authors and removals. Identity Platform holds accounts. |
 | [Upload](../../api/reading.py) writes `projects/.upload-*`, `projects/<project>/tender/**` and `upload.json`. | Private firm bucket for immutable originals. PostgreSQL for upload intent, manifest, owner, digest, size and accepted generation. Expire unfinished transfers. |
-| [Removal](../../api/reading.py) renames projects and runs to `.removing-*` and writes a marker and `.part`. | PostgreSQL records revocation and pending deletion first. Retry object deletion by generation and retain the deletion record through restores. |
+| [Removal](../../api/reading.py) renames projects and runs to `.removing-*` and writes a marker and `.part`. | One PostgreSQL transaction deletes the rows and records the deletion for restores. It commits once the bucket has deleted every original, so a delete that stops halfway is undone and can be repeated. |
 | [Runner](../../pipeline/run.py) writes `run.json`, `events.jsonl`, `lock` and `log.txt`. The API locks the runs directory. | PostgreSQL stores attempts, leases, cancellation and ordered progress. Keep process IDs and locks on one worker. Protect raw logs as tender content. Send only redacted events to Cloud Logging. |
 | [Intake](../../pipeline/intake.py) writes `intake/*.json`, `intake.json`, `files.json` and `b/` including pages, thumbnails, lines and manifest. | Each attempt uses private scratch space. PostgreSQL retains the file inventory, checked previews and cited page images. |
 | [Reader](../../pipeline/read.py) writes `calls/`, incomplete answers, `calls-*/` and `cuts/`. [Gateway](../../ai_gateway/serve.py) stores model copies and counts. | PostgreSQL holds saved answers, receipts, cuts and retry decisions. The gateway uses a separate seven-day staging bucket and Firestore counters. |
@@ -123,9 +123,9 @@ an external browser. Closing ingress leaves existing sessions intact.
 1. Use [one state](infra/main.tf) and one deployment identity per new project. Give neither principal access to the
    other project or state. Review inherited grants and bucket names. Leave `release` unset for the first plan.
    The app may read its login key and database URL. The gateway gets its own secrets, staging bucket and counters.
-   The app can create and read objects under `originals/` in each provisioned firm bucket.
+   The app can create, read and delete objects under `originals/` in each provisioned firm bucket.
    Map [each firm](../../api/README.md#private-uploads) to its unique suffix. Verify that the app cannot
-   list, replace or delete objects. Only the broker gets additional read access under that prefix.
+   list objects, or delete one outside `originals/`. Only the broker gets additional read access under that prefix.
    The reader and gateway get no originals. Backup buckets get no runtime grants.
 2. Provider 8.12.0 saves the Identity Platform client key in state. To keep it out of a new development
    state, first review and apply a plan with `-target=google_project_service.api` and no release.

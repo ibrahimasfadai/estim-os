@@ -5,7 +5,7 @@ RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes --on
 COPY api/*.py api/
 COPY ai_gateway/serve.py ai_gateway/model_prices.json ai_gateway/
 COPY tools/managed_service.py tools/
-ENV PYTHONDONTWRITEBYTECODE=1 MANAGED_LIMIT_USD=0 DAY_LIMIT_USD=0 MONTH_LIMIT_USD=0 DAY_STEP_USD=0
+ENV PYTHONDONTWRITEBYTECODE=1 MANAGED_LIMIT_USD=0 DAY_LIMIT_USD=0 MONTH_LIMIT_USD=0
 USER nobody
 ENTRYPOINT ["python", "-I", "/estim/tools/managed_service.py"]
 

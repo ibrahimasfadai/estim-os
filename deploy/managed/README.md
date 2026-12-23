@@ -150,7 +150,7 @@ an external browser. Closing ingress leaves existing sessions intact.
    returns before the worker rereads the parts.
    Open transfers expire after 24 hours. Cleanup of expired or cancelled objects still needs a retention decision.
    Keep [all services](infra/services.tf) private until the access checks pass. The development gateway has
-   the pilot's limits and the Vertex user role. Limit the reader to its own gateway and attempt.
+   its own limits and the Vertex user role. Limit the reader to its own gateway and attempt.
 6. This plan rejects production releases. A separate promotion change needs a passing development revision
    for the exact commit and image digests. Reconcile project counts, edits, pins and file
    versions. Prove restore and rollback.

@@ -1,5 +1,5 @@
 """The way to the model. A request carries pages of the tender as text and names their files by the sha256 of their
-bytes; its caller puts each file in (ai_gateway/README.md). Each request leaves a record in
+bytes; its caller puts each file in (api/README.md). Each request leaves a record in
 calls/<nnnnnnn>-<step>.json with the request as sent. A step is kept when the request it would send now, to the same
 model, equals the one its record holds; otherwise it is asked again and the record it replaces is moved aside to
 calls-<time>/. A step's request carries the answers of the steps it takes, so a changed answer makes each step that
@@ -250,7 +250,7 @@ class Direct(NamedTuple):
     prepare: Callable[[str, int, int, str, str, dict, dict[str, Path]], bytes | Callable[[], bytes]]
     save_cut: Callable[[Path, Path, bytes], None]    # each PDF cut to the pages a request shows
     checkpoint: Callable[[], None]    # after intake and after each group of pages
-    limit_usd: float = 10
+    limit_usd: float = 0
     extra: Mapping[str, int] = MappingProxyType({})    # how many answers beyond two each step may ask for
 
 
@@ -306,7 +306,7 @@ class Gateway:
                     held_usd=state["held_usd"], limit_usd=state["limit_usd"])
         if phase == "before":
             if state["spent_usd"] >= state["limit_usd"]:
-                raise Stop("gateway", "the reading experiment budget is exhausted")
+                raise Stop("gateway", "the total limit on model spending is reached")
             self.holds = Holds(state)
 
     def waits(self, step: str, reason: str, why: str) -> None:

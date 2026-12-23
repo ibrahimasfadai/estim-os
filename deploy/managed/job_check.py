@@ -14,6 +14,7 @@ from ai_gateway import fake
 class Cloud(fake.Cloud):
     def __init__(self):
         super().__init__()
+        self.objects = {}
         self.reads = []
         self.balances = 0
         self.writes = []

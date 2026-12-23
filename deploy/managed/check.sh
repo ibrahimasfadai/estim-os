@@ -112,11 +112,13 @@ private_run=("${local_run[@]}" -e ESTIM_SERVICES=loopback -e LOCAL_CLOUD=http://
 id=$(docker run --detach "${private_run[@]}" --tmpfs /tmp -e PORT=9194 -e PARTS_TOKEN=storage \
   -e DATABASE_URL="$dsn user=broker password=$parts_password" -e LOCAL_STORAGE=http://127.0.0.1:9196 "$parts")
 containers=("$id" "${containers[@]}")
-# Finland still sets GITHUB_TOKEN and GITHUB_REPO (infra/). The gateway starts with them and reads neither.
+# Finland still sets PAGE_KEY, DAY_STEP_USD, GITHUB_TOKEN and GITHUB_REPO (infra/). The gateway starts with them and
+# reads none of them.
 id=$(docker run --detach "${private_run[@]}" --tmpfs /tmp -e PORT=9195 -e AI_GATEWAY_TOKEN=models \
   -e DATABASE_URL="$dsn user=gateway password=$gateway_password" -e ESTIM_PROVIDER=standin \
   -e K_SERVICE=ai-gateway-dev -e FIRESTORE_DATABASE=ai-gateway-dev -e FILES_BUCKET=standin-project-staging \
-  -e VERTEX_LOCATION=eu -e PAGE_KEY=unused -e GITHUB_TOKEN=unused -e GITHUB_REPO=fixture/fixture "$gateway")
+  -e VERTEX_LOCATION=eu -e PAGE_KEY=unused -e DAY_STEP_USD=20 -e GITHUB_TOKEN=unused \
+  -e GITHUB_REPO=fixture/fixture "$gateway")
 containers=("$id" "${containers[@]}")
 docker run --rm -i "${private_run[@]}" --tmpfs /tmp --entrypoint python "$consumer" -I - < deploy/managed/reader_check.py
 mkdir "$scratch/secrets"

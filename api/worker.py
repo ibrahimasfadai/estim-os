@@ -16,7 +16,7 @@ from uuid import UUID, uuid5
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ai_gateway.serve import BUSY, MANAGED, WAIT, WHY, StoreError
+from ai_gateway.serve import BUSY, WAIT, WHY, StoreError
 from api import reading
 from api.objects import Part
 from api.uploads import CHUNK
@@ -352,8 +352,7 @@ class Calls:
                             self.pause(backoff(paused % TRIES))
                         continue
                     tried = call.retry
-                    headers = {"x-run": str(self.attempt.run), "x-step": str(call.key), "x-experiment": MANAGED}
-                    status, reply, answer = self.gateway.ask(route, model, raw, headers, scope=call)
+                    status, reply, answer = self.gateway.ask(route, model, raw, scope=call)
                     if status == 200 and call.settled == answer:
                         return answer
                     if status in (429, 500, 503):
@@ -364,7 +363,7 @@ class Calls:
                                 continue
                     delay = reply.get("Retry-After", "")
                     if (waited or status != 429 or answer != BUSY.encode()
-                            or "X-AI-Gateway" in reply or not delay.isdigit() or int(delay) > WAIT):
+                            or not delay.isdigit() or int(delay) > WAIT):
                         if status == 429:
                             admission = reply.get("X-Estim-Admission")
                             if admission in WHY:

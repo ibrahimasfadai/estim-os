@@ -99,9 +99,9 @@ After separate approval, a development bundle would need the following inputs.
   with positive integer versions. Each database value is single-line libpq conninfo including its login,
   password and `dbname=estim host=/cloudsql/PROJECT:europe-north1:estim-dev`. Use separate high-entropy
   bearer values for the two peers. Only the matching peer shares each pinned version with the consumer.
-  The gateway requires a distinct page key. It does not read `notification-token`, but a release still pins a
-  version of it, so give that secret an inert value. Release pins select versions. IAM secret access covers all
-  enabled versions of the corresponding secret.
+  The gateway reads neither `page-key` nor `notification-token`, but a release still pins a version of each, so give
+  both an inert value. Release pins select versions. IAM secret access covers all enabled versions of the
+  corresponding secret.
 
 | Runtime identity | Inherited SQL role | Database secret | Other secret IDs |
 | --- | --- | --- | --- |
@@ -221,8 +221,8 @@ All four services default to internal ingress and IAM authentication. The option
 [development login](README.md#browser-login-in-development) changes only the app. The
 [bucket policies](infra/stores.tf) confine the broker to reading `originals/` in configured
 firm buckets. The gateway gets staging, its own Firestore counters and the Vertex user role. It uses the
-managed EU configuration with the pilot's limits: 45 dollars a day, 900 a month and a 20-dollar raise step. The
-reader's `MANAGED_LIMIT_USD` is the gateway's own value, a running total that never resets. Vertex's service agent
+managed EU configuration with limits of 45 dollars a day, 900 a month and 900 in all. The last, `MANAGED_LIMIT_USD`,
+is a running total that never resets. Vertex's service agent
 reads staging. Create that agent once with `gcloud beta services identity create --service=aiplatform.googleapis.com`
 before the first plan.
 

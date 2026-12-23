@@ -17,8 +17,8 @@ test('the estimate says how many hours, which quantities the tender does not giv
   await expect(page.getByTestId('reading-summary')).toHaveCount(0)
 
   await page.getByTestId('ptab-moment').click()
-  await expect(page.getByTestId('post-1.1')).toContainText('Står i underlaget')
-  await expect(page.getByTestId('post-1.3')).toContainText('Inte i underlaget')
+  await expect(page.getByTestId('post-1.1').getByRole('img', { name: 'Står i underlaget' })).toBeVisible()
+  await expect(page.getByTestId('post-1.3').getByRole('img', { name: 'Inte i underlaget' })).toBeVisible()
   await page.goto(`${READ}/moment?sel=p:3.1`)
   await expect(page.getByTestId('post-3.1')).toContainText('– st')
   await expect(page.getByTestId('kallpanel')).toContainText('Saknar mängd')

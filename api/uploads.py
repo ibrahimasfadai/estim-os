@@ -1,5 +1,6 @@
 """One private submission per new tender. The API never accepts an object name or bucket from a caller."""
 import re
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 from psycopg import Connection, errors
@@ -114,6 +115,9 @@ def transfer(db: Connection, objects: Objects, slug: str, version: str, number: 
     if not re.fullmatch("[0-9]{1,4}", number):
         raise NoAccess
     index = int(number)
+    if data is not None:
+        # delete_tender waits for a part that is on its way to the bucket, so that it is not left there.
+        db.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 2))", (slug,))
     row = db.execute("""
         SELECT u.suffix, u.tender, v.id, v.size, v.digests, v.generations, u.state, u.person = actor()
         FROM uploads u JOIN file_versions v USING (firm, tender)
@@ -185,3 +189,16 @@ def cancel(db: Connection, slug: str, run_id: str):
     row = db.execute("SELECT cancel_job(%s,%s)", (slug, run_id)).fetchone()
     if not row or not row[0]:
         raise Refused(409, "no active reading")
+
+
+def remove(db: Connection, objects: Objects, slug: str):
+    """Delete a tender: its rows in this transaction, then its files. The request commits only once every file is gone.
+    Cut off before that, the tender stays listed and the next delete finishes it."""
+    try:
+        files = db.execute("SELECT suffix, version, parts FROM delete_tender(%s)", (slug,)).fetchall()
+    except errors.ObjectInUse:
+        raise Refused(409, "the tender is being read; cancel the reading first") from None
+    parts = [Part(suffix, UUID(slug), version, i, 0, "") for suffix, version, count in files for i in range(count)]
+    # 4 GiB is over 1,000 parts, more than one at a time gets through in the 60 seconds a request has.
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(objects.delete, parts))    # the first that fails cancels the rest and raises

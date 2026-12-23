@@ -64,7 +64,7 @@ export default function ProjectList() {
     toast(`${ask.name} är borttaget.`)
     setAsk(null)
   }
-  // only a project the app uploaded is removed
+  // only a project the server lets this person remove
   const trash = (id: string, name: string, can: boolean) => !can ? <span /> : (
     <button className="ib" data-testid={`delete-${id}`} aria-label={`Ta bort ${name}`} title="Ta bort projekt"
       onClick={(e) => { e.stopPropagation(); setAsk({ id, name }); setWhy('') }}
@@ -144,7 +144,7 @@ export default function ProjectList() {
           <span>Projekt</span><span>Kund</span>{firms && <span>Bolag</span>}<span>Status</span><span>Nästa steg</span>
           <span style={{ textAlign: 'right' }}>Belopp</span><span>Anbudsdag</span><span />
         </div>
-        {shown.unsent.map((u) => row(u, u.name, {}, word('new'), step(UPLOAD_STEP), <span />))}
+        {shown.unsent.map((u) => row(u, u.name, {}, word('new'), step(UPLOAD_STEP), trash(u.id, u.name, u.removable)))}
         {shown.readings.map((r) => {
           const phase = phaseOf(r.reading)
           if (!priv) return row(r, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null, trash(r.id, r.name, r.removable))

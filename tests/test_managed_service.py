@@ -125,7 +125,6 @@ def bucket(monkeypatch):
         return open_local(req, *args, **kwargs)
 
     monkeypatch.setattr(urllib.request, "urlopen", intercept)
-    monkeypatch.setattr(reading, "start", lambda *args: pytest.fail("managed transfer launched a reader"))
     return objects
 
 
@@ -241,7 +240,6 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     assert current["state"] == "completed", (current, len(cloud.asked))
     assert checked == ["reading", "reading"] and current["steps"] == len(cloud.asked) == 8
     assert not cloud.objects
-    assert user("GET", url + "/preview/page?attempt=" + str(uuid.uuid4()) + "&d=D1&p=1")[0] == 403
     assert {env["AI_GATEWAY_URL"], env["PARTS_URL"]} == set(cloud.identities)
     expected = [(len(doc), hashlib.sha256(doc).hexdigest()) for doc in docs]
     assert [(size, sha) for _, size, sha in cloud.seen[0]] == expected
@@ -307,6 +305,17 @@ def test_an_unsent_upload_is_listed_to_its_creator_until_it_expires(owner, site,
     assert listed(colleague) == {}
     owner.execute("UPDATE uploads SET expires = now() - interval '1 second'")
     assert listed(user) == {}
+
+
+def test_a_file_name_that_leaves_the_tender_or_takes_anothers_place_is_refused_and_makes_no_tender(owner, site, google):
+    company = firm(owner)
+    pid, user = member(owner, google, site[0], company, "creator")
+    grant(owner, company, pid)
+    for names in (["../ute.pdf"], ["/tmp/ute.pdf"], ["a/../../ute.pdf"], ["a/./ute.pdf"], ["a//ute.pdf"], [".."],
+                  ["a\\ute.pdf"], ["a\0.pdf"], [""], ["a.pdf", "a.pdf"], ["a", "a/ute.pdf"]):
+        made = {"name": NAME, "request": str(uuid.uuid4()), "files": [describe(name, b"%PDF") for name in names]}
+        assert user("POST", f"/api/firms/{company}/uploads", made)[0] == 400, names
+    assert owner.execute("SELECT count(*) FROM tenders").fetchone() == (0,)
 
 
 def test_only_the_owner_deletes_a_tender_and_then_no_row_and_no_file_of_it_is_left(owner, site, google, bucket,
@@ -500,6 +509,19 @@ def test_a_step_refused_eight_times_stops_the_reading_as_one_refused_twice_did(s
     assert asked["frame"] == 8
     assert tries(owner, "frame") == [(n, code, False, False, True) for n in range(8)]
     assert not holds(cloud)
+
+
+def test_what_the_worker_takes_from_a_readers_log_is_whole_lines_and_never_why_a_step_failed(tmp_path):
+    """The reader writes the log while the worker reads it, and why can hold Google's whole answer."""
+    log = tmp_path / "events.jsonl"
+    log.write_text('{"step": "frame", "event": "start"}\n{"step": "review", "ev')
+    assert reading.step(tmp_path) == "facts"
+    log.write_text('{"step": "review", "event": "start"}\n'
+                   + json.dumps({"step": "review", "event": "fail", "reason": "provider",
+                                 "why": "Quota exceeded for project 111122223333."}) + "\n")
+    assert reading.step(tmp_path) == "build"
+    assert reading.failure(tmp_path) == {"step": "review", "section": None, "reason": "provider"}
+    assert not [e for e in reading.events(tmp_path) if "why" in e]
 
 
 
@@ -995,8 +1017,10 @@ def test_a_finished_reading_opens_as_a_finished_run_to_its_assignees_only(review
     assert code == 200 and headers["Content-Type"] == "image/webp" and body[:4] == b"RIFF"
     # A file a finished run has and a private reading does not keep is missing, never refused: the app leaves on 403.
     for path in (f"/b/{slug}/lines/{cited['d']}.json", f"/b/{slug}/pages/{cited['d']}-999.webp",
-                 f"/b/{slug}/pages/x.webp", f"/b/{slug}/guides.json", f"/api/projects/{slug}/labels"):
-        assert user("GET", path)[0] == 404
+                 f"/b/{slug}/pages/x.webp", f"/b/{slug}/guides.json", f"/api/projects/{slug}/labels",
+                 *(f"/b/{slug}/{out}" for out in ("../manifest.json", "%2e%2e/%2e%2e/etc/hosts", "/etc/hosts",
+                                                  "pages/..%2fmanifest.json", "pages/../files.json"))):
+        assert user("GET", path)[0] == 404, path
     colleague = member(owner, google, site[0], row["firm"], "colleague")[1]
     outsider = member(owner, google, site[0], firm(owner), "outsider")[1]
     for other in (colleague, outsider, Client(site[0], user.cookie)):

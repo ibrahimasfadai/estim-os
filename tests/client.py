@@ -1,10 +1,7 @@
 """The API as the app's page reaches it: over HTTP, with the session cookie once logged in and the page's own origin on
-every request. The accounts are invented, made in the server's stand-in log-in service, and each password is made fresh
-for the test that uses it."""
+every request."""
 import http.client
 import json
-import secrets
-import urllib.request
 
 
 class Client:
@@ -34,25 +31,9 @@ class Client:
             self.cookie = set_cookie.split(";")[0].split("=", 1)[1]
 
     def login(self, email: str, password: str) -> int:
-        """Log in as the page does. On PostgreSQL the reply names the session, which each change then names too."""
+        """Log in as the page does. The reply names the session, which each request then names too."""
         status, headers, body = self("POST", "/api/login", {"email": email, "password": password})
         self.take(status, headers)
-        if status == 200 and (session := json.loads(body).get("session")):
-            self.headers["X-Estim-Session"] = session
+        if status == 200:
+            self.headers["X-Estim-Session"] = json.loads(body)["session"]
         return status
-
-
-def added(srv, email: str, password: str) -> None:
-    """The account the owner adds in Google's console, in the server's stand-in."""
-    req = urllib.request.Request(f"{srv.sessions.google.url}/standin", json.dumps(
-        {"add": {"email": email, "password": password}}).encode(), {"Content-Type": "application/json"})
-    urllib.request.urlopen(req, timeout=10).close()
-
-
-def logged_in(srv, email: str = "testa@example.com") -> tuple[Client, str]:
-    """A client logged in as a new invented account of the server, and its password."""
-    password = secrets.token_urlsafe(16)
-    added(srv, email, password)
-    client = Client(srv.server_address[1])
-    assert client.login(email, password) == 200
-    return client, password

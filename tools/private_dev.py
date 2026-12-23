@@ -488,8 +488,8 @@ def product(processes: Processes, url: str, google: Identity, model: Callable[[d
     cloud = served(fake.Private(originals, PROJECT, model))
     python = [sys.executable, "-I"]
     processes.start("api", [*python, "tests/replica.py", *serve], {
-        "ESTIM_DATA": str(processes.root), "DATABASE_URL": url + " user=estim_app", "GOOGLE_CLOUD_PROJECT": PROJECT,
-        "IDENTITY_API_KEY": KEY, "IDENTITY_URL": google.url, "GCE_METADATA_HOST": urlsplit(google.url).netloc,
+        "DATABASE_URL": url + " user=estim_app", "GOOGLE_CLOUD_PROJECT": PROJECT, "IDENTITY_API_KEY": KEY,
+        "IDENTITY_URL": google.url, "GCE_METADATA_HOST": urlsplit(google.url).netloc,
         "LOCAL_STORAGE": served(originals)})
 
     def service(role: str, **env: str) -> None:

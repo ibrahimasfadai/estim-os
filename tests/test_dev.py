@@ -34,7 +34,7 @@ def test_the_api_uses_googles_storage_without_the_setting_and_does_not_start_on_
     assert objects.origin(None) == objects.ORIGIN == "https://storage.googleapis.com"
     env = {k: v for k, v in os.environ.items() if k != "LOCAL_STORAGE"}
     for given, code in (({}, 0), ({"LOCAL_STORAGE": "https://example.test"}, 1)):
-        ran = subprocess.run([sys.executable, "-I", ROOT / "api/serve.py", "routes"], env=env | given,
+        ran = subprocess.run([sys.executable, "-I", ROOT / "api/serve.py", "--help"], env=env | given,
                              capture_output=True, text=True, timeout=30)
         assert ran.returncode == code and ("LOCAL_STORAGE must be" in ran.stderr) == bool(code), ran.stderr
 

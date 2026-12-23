@@ -6,10 +6,8 @@ Google blocking, deleting and not answering, the guess limit and who a change is
 Google's load balancer adds. The accounts are invented, and each password is made fresh by the test."""
 import itertools
 import json
-import re
 import secrets
 import socket
-import sqlite3
 import sys
 import threading
 import time
@@ -23,10 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from client import Client  # noqa: E402
 from standin_identity import KEY, OTHER, OTHER_KEY, PROJECT, TOKEN, config  # noqa: E402
-from test_membership import INDEX, RUN, assign, edit, enrol, firm, invent, member, tender  # noqa: E402
+from test_membership import INDEX, built, enrol, firm, member, tender  # noqa: E402
 
 from api import identity, serve  # noqa: E402
-from api.store import Store  # noqa: E402
 
 pytest_plugins = ("test_membership",)  # pytest loads the disposable PostgreSQL fixtures
 EMAIL = "testa@example.test"
@@ -38,8 +35,8 @@ NO_ANSWER = (503, b'{"error": "Google\'s log-in service does not answer"}')
 
 def url(pattern: str, slug: str) -> str:
     """The route's path, with a value for each placeholder that names what the fixture slug holds."""
-    for name, value in [("<slug>", slug), ("<run_id>", RUN), ("<*path>", "pages/D1-1.webp"), ("<action>", "export"),
-                        ("<firm>", str(uuid.uuid4()))]:
+    for name, value in [("<slug>", slug), ("<run_id>", str(uuid.uuid4())), ("<*path>", "pages/D1-1.webp"),
+                        ("<action>", "export"), ("<firm>", str(uuid.uuid4()))]:
         pattern = pattern.replace(name, value)
     return pattern
 
@@ -86,12 +83,9 @@ def a(server, password) -> Client:
 
 
 @pytest.fixture
-def slug(owner, tmp_path, password) -> str:
+def slug(owner, password) -> str:
     """The firm's one tender, which EMAIL owns."""
-    company, person = owner.execute("SELECT firm, person FROM memberships").fetchone()
-    made = tender(owner, tmp_path, company)
-    assign(owner, company, made, person, "owner")
-    return made
+    return tender(owner, *owner.execute("SELECT firm, person FROM memberships").fetchone())[0]
 
 
 @pytest.fixture
@@ -112,7 +106,8 @@ def test_the_routes_a_browser_without_a_session_reaches_are_log_in_the_email_tha
 
 
 def test_every_route_answers_401_without_a_session_and_is_reached_with_one_and_no_reply_is_kept_sniffed_or_framed(
-        server, google, a, slug):
+        server, google, a, slug, tmp_path):
+    built(tmp_path)
     anyone = browser(server)
     routes = sorted(serve.ROUTES, key=lambda r: r[1] == "/api/logout")     # log-out last: it ends the session
     for method, pattern, _ in routes:
@@ -134,10 +129,10 @@ def test_every_route_answers_401_without_a_session_and_is_reached_with_one_and_n
 
 def test_any_method_on_any_path_but_the_app_s_files_gets_401_without_a_session(server, slug):
     anyone = browser(server)
-    paths = ["/api/projects", f"/api/changes?slug={slug}", "/api/nothing", "/b", f"/b/{slug}/pages/D1-1.webp",
-             f"/b/{slug}/../bundle.json", f"/b/{slug}/%2e%2e/bundle.json", f"/api/projects/{slug}/state",
-             f"/api/projects/{slug}/runs/{RUN}", f"/api/projects/{slug}", "/api/me", "/api/logout", "/api/password",
-             "/api/signup"]
+    paths = ["/api/projects", "/api/nothing", "/b", f"/b/{slug}/pages/D1-1.webp", f"/b/{slug}/../manifest.json",
+             f"/b/{slug}/%2e%2e/manifest.json", f"/api/projects/{slug}/status",
+             f"/api/projects/{slug}/runs/{uuid.uuid4()}", f"/api/projects/{slug}", "/api/me", "/api/logout",
+             "/api/password", "/api/signup"]
     for method, path in itertools.product(["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"], paths):
         status, _, body = anyone(method, path)
         assert (status, body) == (401, b'{"error": "log in first"}' if method != "HEAD" else b""), f"{method} {path}"
@@ -146,14 +141,14 @@ def test_any_method_on_any_path_but_the_app_s_files_gets_401_without_a_session(s
 
 
 def test_the_app_s_files_are_open_and_a_path_that_leaves_them_is_refused(server, tmp_path):
-    invent(tmp_path)
+    built(tmp_path)
+    (tmp_path / "secret.json").write_text("{}")
     anyone = browser(server)
     for path in ["/", "/projekt", "/p/demo/oversikt", "/logga-in", "/nothing.js"]:
         assert anyone("GET", path)[::2] == (200, INDEX), path
     status, headers, body = anyone("GET", "/assets/main.js")
     assert (status, headers["Content-Type"], body) == (200, "text/javascript", b"export {}")
-    out = f"runs/demo/{RUN}/bundle.json"
-    for path in [f"/../{out}", f"/%2e%2e/{out}", f"/assets/..%2f..%2f{out.replace('/', '%2f')}"]:
+    for path in ["/../secret.json", "/%2e%2e/secret.json", "/assets/..%2f..%2fsecret.json"]:
         assert anyone("GET", path)[0] == 403, path
 
 
@@ -437,19 +432,26 @@ def test_a_hundred_connections_at_once_are_each_answered_within_a_second(server)
 
 def test_a_connection_that_sends_its_headers_and_no_body_or_nothing_at_all_is_closed_at_the_limit(server, monkeypatch):
     """The limit is a minute at most; the test shortens it to a second. Without it each such connection holds a thread
-    for ever."""
+    for ever. It runs from the last piece, so a body on a slow line that takes longer is read while its pieces come."""
     assert serve.Handler.timeout is not None and serve.Handler.timeout <= 60
     monkeypatch.setattr(serve.Handler, "timeout", 1)
     port = server.server_address[1]
     headers = socket.create_connection(("127.0.0.1", port), timeout=5)
-    headers.sendall(f"POST /api/login HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n"
-                    "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n".encode())
+    head = (f"POST /api/login HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n"
+            "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n")
+    headers.sendall(head.format(1000).encode())
     nothing = socket.create_connection(("127.0.0.1", port), timeout=5)
     t = time.monotonic()
     for s in (headers, nothing):
         with s:
             assert s.recv(1) == b""
     assert time.monotonic() - t < 3
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as slow:
+        slow.sendall(head.format(4).encode())
+        for piece in (b"[", b"1", b"2", b"]"):
+            time.sleep(0.4)
+            slow.sendall(piece)
+        assert slow.recv(12) == b"HTTP/1.0 400"
 
 
 def test_a_page_of_another_site_that_reaches_this_machine_by_a_name_of_its_own_is_refused(a, slug):
@@ -462,30 +464,10 @@ def test_a_page_of_another_site_that_reaches_this_machine_by_a_name_of_its_own_i
     assert a("GET", "/api/me")[0] == 200                                    # still logged in
 
 
-def test_a_change_is_the_session_s_whatever_the_body_says_and_one_made_by_someone_else_is_not_stored(
-        server, owner, google, a, slug):
-    company, person = owner.execute("SELECT firm, person FROM memberships").fetchone()
-    colleague, b = member(owner, google, a.port, company, "prova")
-    assign(owner, company, slug, colleague)
-    to, made = f"/api/projects/{slug}/changes", edit(person, "Kolla")
-    for body in [made, {k: v for k, v in made.items() if k != "by"}, {**made, "by": EMAIL}, {**made, "by": None}]:
-        status, _, said = b("POST", to, body)
-        assert (status, json.loads(said)["error"]) == (401, "this change was made by someone else than who is logged "
-                                                            "in here; log in as them to save it"), body
-    assert a("GET", "/api/changes")[:3:2] == (200, b"")
-    assert a("POST", to, {**made, "who": "Prova Provsson"})[0] == 201
-    assert b("POST", to, {**edit(colleague, 3), "kind": "settings", "key": "k", "who": EMAIL})[0] == 201
-    log = [json.loads(line) for line in a("GET", "/api/changes")[2].splitlines()]
-    assert [(c["key"], c["who"]) for c in log] == [("1.1", EMAIL), ("k", "prova@example.test")]
-    by = json.loads(b("GET", f"/api/projects/{slug}/state")[2])["by"]
-    assert (by["notes"], by["settings"]) == ({"1.1": EMAIL}, {"k": "prova@example.test"})
-
-
-def test_a_request_that_changes_anything_from_another_origin_is_refused(server, owner, google, a, slug, password):
-    person, = owner.execute("SELECT person FROM memberships").fetchone()
+def test_a_request_that_changes_anything_from_another_origin_is_refused(google, a, slug, password):
     for origin in ["http://evil.example", "null", None, "http://127.0.0.1:1", f"http://localhost:{a.port}"]:
         sent = {"Origin": origin}
-        for method, path, body in [("POST", f"/api/projects/{slug}/changes", edit(person, "Kolla")),
+        for method, path, body in [("POST", f"/api/projects/{slug}/status", {"status": "won"}),
                                    ("DELETE", f"/api/projects/{slug}", None), ("POST", "/api/logout", None),
                                    ("POST", "/api/login", {"email": EMAIL, "password": password}),
                                    ("POST", "/api/reset", {"email": EMAIL})]:
@@ -493,18 +475,18 @@ def test_a_request_that_changes_anything_from_another_origin_is_refused(server, 
             assert (status, json.loads(said)) == (403, {"error": "a change is taken only from the app's own page"}), (
                 origin, path)
     assert google.sent == []
-    assert a("GET", "/api/changes")[:3:2] == (200, b"")                     # nothing stored, and still logged in
+    assert [p["bid"] for p in json.loads(a("GET", "/api/projects")[2])] == [None]    # as it was, and still logged in
 
 
 def test_a_request_the_server_cannot_take_is_refused_in_one_line(server, a, slug):
     """A body whose length is no number of bytes, one over a megabyte, refused unread, and a request it cannot read."""
     signed = f"Origin: {a.origin}\r\nCookie: estim_session={a.cookie}\r\nX-Estim-Session: " + a.headers[
         "X-Estim-Session"]
-    for path in ["/api/login", "/api/reset", f"/api/projects/{slug}/changes", f"/api/firms/{uuid.uuid4()}/uploads"]:
+    for path in ["/api/login", "/api/reset", f"/api/projects/{slug}/status", f"/api/firms/{uuid.uuid4()}/uploads"]:
         for length, status in [("-1", 400), ("abc", 400), ("+2", 400), ("\xb2", 400), (2**20 + 1, 413)]:
             answer = by_hand(server, f"POST {path} HTTP/1.0\r\n{signed}\r\nContent-Length: {length}")
             assert answer.startswith(f"HTTP/1.0 {status} ".encode()), (path, length, answer[:60])
-    assert a("GET", "/api/changes")[:3:2] == (200, b"")
+    assert [p["bid"] for p in json.loads(a("GET", "/api/projects")[2])] == [None]
     for request, status in [("POST /api/login HTTP/1.0\r\nOrigin: http://[", 403), ("GET http://[ HTTP/1.0", 400),
                             ("TRACE / HTTP/1.0", 501)]:
         head, _, body = by_hand(server, request).partition(b"\r\n\r\n")
@@ -548,47 +530,8 @@ def test_google_holding_back_tries_is_said_as_ours_at_a_log_in_and_not_at_a_rese
     assert reset(browser(server), EMAIL)[0] == 202                          # alike whatever Google says
 
 
-def test_a_server_without_its_google_settings_does_not_start_and_says_which(cluster, owner, tmp_path, monkeypatch):
+def test_a_server_without_its_google_settings_does_not_start_and_says_which(cluster, owner, monkeypatch):
     monkeypatch.delenv("IDENTITY_API_KEY")
-    monkeypatch.setenv("ESTIM_DATA", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", cluster + " user=estim_app")
-    with pytest.raises(SystemExit, match=re.escape("no IDENTITY_API_KEY in the environment or $ESTIM_DATA/.env")):
+    with pytest.raises(SystemExit, match="no IDENTITY_API_KEY in the environment"):
         serve.main(["--port", "0"])
-    (tmp_path / ".env").write_text(f"AI_GATEWAY_URL=http://x\nIDENTITY_API_KEY={KEY}\n")
-    assert serve.setting("IDENTITY_API_KEY") == KEY
-    assert identity.Google.from_settings(serve.setting).key == KEY
-
-
-@pytest.fixture
-def world(tmp_path):
-    """The SQLite server, for the one test of its store below."""
-    invent(tmp_path)
-    srv = serve.server(Store(tmp_path / "runs", tmp_path / "state"), tmp_path / "projects", app=tmp_path / "app")
-    yield srv
-    srv.server_close()
-
-
-def test_a_first_start_on_a_database_from_before_adds_the_logins_and_leaves_changes_pins_and_the_old_tables(
-        world, tmp_path):
-    """The old accounts, links and sessions of a database from before stay as they are: no code reads them, so they
-    log no one in, and a live server's data is not deleted."""
-    db = tmp_path / "before" / "estim.db"
-    Store(world.store.runs, db.parent)
-    with sqlite3.connect(db) as c:
-        c.execute("INSERT INTO pins VALUES ('demo', ?)", (RUN,))
-        c.execute("INSERT INTO changes (id, slug, run_id, at, kind, key, value, who, post) VALUES "
-                  "(?, 'demo', ?, '2026-12-01T10:00:00.000+00:00', 'note', '1.1', '\"Kolla\"', 'E', 'null')",
-                  (str(uuid.uuid4()), RUN))
-        c.executescript("CREATE TABLE accounts (email TEXT PRIMARY KEY, name TEXT NOT NULL, password TEXT);"
-                        "CREATE TABLE sessions (token TEXT PRIMARY KEY, email TEXT NOT NULL, until INTEGER NOT NULL);"
-                        "INSERT INTO accounts VALUES ('e@example.com', 'E', 'scrypt$x');"
-                        "INSERT INTO sessions VALUES ('t', 'e@example.com', 99999999999);")
-    with sqlite3.connect(db) as c:
-        before = [c.execute(f"SELECT * FROM {t}").fetchall() for t in ("changes", "pins", "accounts", "sessions")]
-    serve.server(Store(world.store.runs, db.parent), tmp_path / "projects").server_close()
-    with sqlite3.connect(db) as c:
-        assert c.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        assert [c.execute(f"SELECT * FROM {t}").fetchall() for t in ("changes", "pins", "accounts", "sessions")] == \
-            before
-        assert {t for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} >= {
-            "changes", "pins", "logins"}

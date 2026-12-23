@@ -15,7 +15,8 @@ from pipeline import closing, fast_extract, integrated, load, read, run
 
 def faulty(step, body):
     """K1 is on both posts. K3 is material of post 1.1. K4 is on post 2.1 and set aside too, K5 only set aside. Post 2.2
-    is an option with a quantity, a time and a percentage field that names nothing. D3 cannot be read."""
+    is an option with a quantity, a time and a percentage field that names nothing. D3 cannot be read. Post 1.1 has the
+    range of its hours and leaves out K3, which post 2.1 names. The percentage 2.3 has the range of its rate."""
     a = reply(step, body)
     if step == "list-1":
         a["docs"].append({**a["docs"][0], "id": "D3", "name": "Plan", "pages": []})
@@ -30,15 +31,20 @@ def faulty(step, body):
         a["outline"][0]["krav"] = ["K1", "K3"]
         a["outline"][1]["krav"] = ["K2", "K1", "K4"]
         a["outline"].append({"nr": "2.2", "sec": "02", "name": "Dimmer", "krav": []})
+        a["outline"].append({"nr": "2.3", "sec": "02", "name": "Provning", "krav": []})
         a["aside"] = [{"id": k, "why": "Beställaren skyltar"} for k in ("K4", "K5")]
     if step == "posts-1":
-        a["posts"][0]["krav"] = ["K1", "K3"]
+        a["posts"][0].update(lvl="A", estimate={"q": 1, "lo": 1.5, "hi": 3, "basis": "Två till tre timmar"})
         a["products"][0]["materialIds"] = ["K3", "K1"]
         a["products"][0]["refs"].append(ref(1) | {"q": "Står inte där"})
     if step == "posts-2":
-        a["posts"][0]["krav"] = ["K2", "K1", "K4"]
-        a["posts"].append({**a["posts"][0], "nr": "2.2", "name": "Dimmer", "krav": [], "outside": True,
-                           "option": "Dimmer", "pctOf": {"label": "Option"}})
+        a["posts"][0]["krav"] = ["K2", "K1", "K4", "K3"]
+        a["posts"].append({**a["posts"][0], "nr": "2.2", "name": "Dimmer", "krav": [], "outside": True, "lvl": "A",
+                           "option": "Dimmer", "pctOf": {"label": "Option"},
+                           "estimate": {"q": 2, "lo": 0, "hi": 3, "basis": "En per rum"}})
+        a["posts"].append(percentage("2.3", {"posts": ["2.1"]},
+                                     estimate={"q": 0.1, "lo": 0.05, "hi": 0.2, "basis": "Som i Hus 1"}))
+        del a["posts"][2]["basis"]
         a["products"][0]["materialIds"] = ["K3"]
     return a
 
@@ -92,11 +98,14 @@ def test_a_file_that_cannot_be_read_is_named_as_not_read_when_the_model_lists_it
 
 def test_sections_named_01_hold_the_posts_numbered_1(reading):
     assert [(s["k"], s["name"]) for s in reading.bundle["sections"]] == [("1", "Hus 1"), ("2", "Hus 2")]
-    assert [(p["nr"], p["sec"]) for p in reading.bundle["posts"]] == [("1.1", "1"), ("2.1", "2"), ("2.2", "2")]
+    assert [(p["nr"], p["sec"]) for p in reading.bundle["posts"]] == [
+        ("1.1", "1"), ("2.1", "2"), ("2.2", "2"), ("2.3", "2")]
 
 
 def test_a_requirement_on_two_posts_stays_on_both_and_a_note_names_them(reading):
     assert [k["posts"] for k in reading.bundle["krav"]] == [["1.1", "2.1"], ["2.1"], ["1.1"], ["2.1"], []]
+    # K3 is bought for post 1.1. Post 2.1 names it too, and does not lack it.
+    assert not reading.bundle["qualityReview"]["missingMaterials"] and reading.bundle["checklist"][0]["state"] == "med"
     note = reading.told["shared-K1"]
     assert note["posts"] == ["1.1", "2.1"] and "1.1, 2.1" in note["title"] and note["refs"] == [ref(1)]
     assert not note["desc"]
@@ -116,6 +125,14 @@ def test_a_purchase_loses_its_wrong_link_alone_and_a_note_names_it(reading):
     assert [p["materialIds"] for p in reading.bundle["products"]] == [["K3"], []]
     assert {k: (f["posts"], f["desc"]) for k, f in reading.told.items() if k.startswith("link-")} == {
         "link-1/P1": (["1.1"], ""), "link-2/P1": (["2.1"], "")}
+
+
+def test_a_range_of_something_else_than_the_quantity_goes_and_its_explanation_stays(reading):
+    lump, _, option, rate = reading.bundle["posts"]
+    assert (lump["q"], lump["t"]) == (1, 2)
+    assert lump["estimate"] == {"q": 1, "lo": 1, "hi": 1, "basis": "Två till tre timmar"}
+    assert option["estimate"] == {"q": 2, "lo": 0, "hi": 3, "basis": "En per rum"}
+    assert "estimate" not in rate and rate["basis"] == "Som i Hus 1"
 
 
 def test_a_repaired_reading_asks_each_step_once_and_is_rebuilt_from_its_answers(reading):

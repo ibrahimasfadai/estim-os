@@ -12,12 +12,10 @@ def validate_section(answer: dict, frame: dict, key: str, *, material_ids: set[s
     """Run after the section's ID, quantity, range and percentage dependency checks, inside its retry."""
     planned = {o["nr"]: o["krav"] for o in frame["outline"] if o["sec"] == key}
     for post in answer["posts"]:
-        require("krav" in post and sorted(post["krav"]) == sorted(planned[post["nr"]]),
-                "missing or mismatched delivered requirements")
         # computeCalc counts SP even before acceptance. check.hours excludes it. Ask for A or SM instead.
         require(post["lvl"] != "SP", "proposal has no consistent hours")
         if post["unit"] == "%":
-            require(post.get("pctOf") and post["q"] is None and "estimate" not in post and post["lvl"] != "SM",
+            require(post.get("pctOf") and post["q"] is None and post["lvl"] != "SM",
                     "a percentage needs a rate and a base, not a quantity")
         else:
             require("pctOf" not in post, "percentage base on a regular post")

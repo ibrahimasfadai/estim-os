@@ -287,6 +287,8 @@ def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str]
     for post in answer["posts"]:
         item = expected[post["nr"]]
         require(post["sec"] == key and post["name"] == item["name"], "mismatched post")
+        if sorted(post["krav"]) != sorted(item["krav"]):
+            post["krav"] = item["krav"]     # the plan decides what a post holds
         q = post["q"]
         require(post["t"] >= 0 and (q is None or q >= 0) and post["unit"].strip(), "invalid quantity or time")
         base = post.get("pctOf") or {}
@@ -303,9 +305,13 @@ def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str]
             require((q is None) == (post["lvl"] == "SM"), "missing quantity must be marked SM")
         if post.get("option"):
             require(post.get("outside"), "option included in total")
-        if estimate := post.get("estimate"):
-            require(0 <= estimate["lo"] <= estimate["q"] <= estimate["hi"] and estimate["q"] == q,
-                    "invalid estimate range")
+        if (estimate := post.get("estimate")) and not (
+                0 <= estimate["lo"] <= estimate["q"] <= estimate["hi"] and estimate["q"] == q):
+            # The range is of something else, often of the hours. Its explanation stays on the post.
+            if q is None:
+                post.setdefault("basis", post.pop("estimate")["basis"])
+            else:
+                estimate.update(q=q, lo=q, hi=q)
         prior.add(post["nr"])
     closing.validate_section(answer, frame, key, material_ids=material_ids)
 

@@ -471,10 +471,7 @@ def corrected_answers(answers, bundle, report):
         result[step] = answer = deepcopy(answers[step])
         if links := integrated.drop_links(answer, frame, material):
             expected[step] = {"links": links}
-        for p in answer["posts"]:
-            base = p.get("pctOf") or {}
-            if "%" not in p["unit"] and not base.get("secs") and not base.get("posts"):
-                p.pop("pctOf", None)
+        integrated.check_section(answer, frame, step.removeprefix("posts-"), material_ids=material)
     if audit["corrections"] != expected:
         raise ValueError("correction mismatch")
     return result

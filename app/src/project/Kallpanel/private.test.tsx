@@ -7,7 +7,7 @@ import { expect, test } from 'bun:test'
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import type { ReactNode } from 'react'
-import { invented } from '../invented'
+import { invented, withCounts } from '../invented'
 import { computeCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { stepPage } from '../../viewers/pageIndex'
@@ -183,6 +183,19 @@ test('an assumed quantity nobody changed offers Bekräfta to whoever may change 
   // a figure the server takes for no post, zero or a decimal on a whole unit, offers nothing to confirm
   expect(card('p:2.6', invented, { review: at({ nr: '2.6', q: 0, unit: 'rum' }), edits: 'quantity' })).not.toContain('Bekräfta')
   expect(card('p:6.3', invented, { review: at({ q: 2.5 }), edits: 'quantity' })).not.toContain('Bekräfta')
+})
+
+test("what the drawings print stands under the post's own number, with a chip for each sheet, and Bekräfta takes it only where the reading's own list agrees", () => {
+  const p = invented.posts.find((x) => x.nr === '6.3')!
+  const own = { review: { ...review, posts: [{ ...p, included: true, corrected: false, whole: true, original: p.q }] } as unknown as Review, edits: 'quantity' as const }
+  const labels = { A1p: { 'el:2': 40, 'el:5': 1 }, A7t: { 'el:2': 30 } }
+  const texts = (html: string) => [...html.split('data-testid="drawn-6.3"')[1].split('eller ändra')[0].matchAll(/>([^<>]+)</g)].map((m) => m[1])
+  const SHOWN = ['Ritningen visar 71 st', 'El s. 2 · 70 st', 'El s. 5 · 1 st', 'El s. 7 · –']
+  const agreed = card('p:6.3', withCounts({ 6.3: { taken: true, labels, none: 'el:7' } }), own)
+  expect(agreed).toContain('estim har räknat med 60 st.')
+  expect(texts(agreed)).toEqual([...SHOWN, 'Bekräfta 71 st'])
+  expect(texts(card('p:6.3', withCounts({ 6.3: { taken: false, labels, none: 'el:7' } }), own))).toEqual([...SHOWN, 'Bekräfta 60 st'])
+  expect(card('p:6.3', invented, own)).not.toContain('Ritningen visar')
 })
 
 test("a private reading's product card links to no internal check of the reading; a run this browser keeps still does", () => {

@@ -1,4 +1,5 @@
 /** Everything in the bundle that points at a page: posts, flags, krav, checks, rows, products. */
+import { DRAWN, drawn } from '../lib/drawn'
 import { distinct, quoted } from '../lib/refs'
 import { anbudLists } from '../lib/truth'
 import type { Doc, Manifest, ProjectBundle, Ref } from '../types/bundle'
@@ -29,7 +30,9 @@ export function pageIndex(b: ProjectBundle): PageIndex {
   for (const f of b.flags) add(`f:${f.id}`, 'f', '!', f.title, f.refs)
   for (const k of b.krav) add(`k:${k.id}`, 'k', HIT, k.text, k.refs)
   for (const c of b.checklist) add(`c:${c.id}`, 'c', HIT, c.label, c.refs)
-  for (const t of b.tables) for (const r of t.rows) add(`row:${t.id}:${r.id}`, 'row', HIT, String(Object.values(r.cells)[0] ?? ''), r.refs)
+  // a sheet that a post's things are counted on gave the post; the page draws the rings (ul-file.tsx)
+  for (const p of b.posts) add(`p:${p.nr}`, 'p', p.nr, p.name, drawn(b, p.nr)?.sheets.filter((s) => s.rings.length).map((s) => s.at))
+  for (const t of b.tables) if (t.id !== DRAWN) for (const r of t.rows) add(`row:${t.id}:${r.id}`, 'row', HIT, String(Object.values(r.cells)[0] ?? ''), r.refs)
   for (const p of b.products) add(`prod:${p.id}`, 'prod', quoted(p.code, p.refs) ? p.code : HIT, p.name, p.refs)
   idx.set(b, m)
   return m
@@ -42,16 +45,19 @@ export function itemsOn(b: ProjectBundle, d: string, p: number): PageItem[] {
   return all.filter((x) => (seen.has(x.key) ? false : (seen.add(x.key), true)))
 }
 
-/** What a page gave that Underlag and the Källpanel name: a post, a question or a risk, with its quotes on the page. */
+/** What a page gave that Underlag and the Källpanel name: a post, a question or a risk, with its quotes on the page. A post
+ * whose things are counted there can have none. */
 export interface Thing { key: string; tag: string; name: string; kind: 'post' | 'fraga' | 'risk'; refs: Ref[] }
 
-/** The posts, questions and risks that quote a page. A question or a risk is numbered as Frågor och risker numbers it. */
+/** The posts, questions and risks that quote a page, and the posts whose things are counted on it. A question or a risk is
+ * numbered as Frågor och risker numbers it. */
 export function thingsOn(b: ProjectBundle, d: string, p: number): Thing[] {
   const on = (refs: Ref[]) => refs.filter((r) => r.d === d && r.p === p)
+  const here = new Set(itemsOn(b, d, p).map((it) => it.key))
   const out: Thing[] = []
   for (const x of b.posts) {
     const refs = on(distinct([...(x.qtyRefs ?? []), ...x.refs]))
-    if (refs.length) out.push({ key: `p:${x.nr}`, tag: x.nr, name: x.name, kind: 'post', refs })
+    if (here.has(`p:${x.nr}`)) out.push({ key: `p:${x.nr}`, tag: x.nr, name: x.name, kind: 'post', refs })
   }
   const lists = anbudLists(b)
   lists.fragor.forEach((it) => { const refs = on(it.refs); if (refs.length) out.push({ key: it.sel, tag: `F${it.n}`, name: it.title, kind: 'fraga', refs }) })

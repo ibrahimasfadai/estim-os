@@ -7,12 +7,13 @@ import type { Doc, Manifest, ProjectBundle, Ref } from '../../../types/bundle'
 import type { GlyphKind } from '../../../ui/level'
 import { refsOf, useProject } from '../../context'
 import { useFileAt, useGoBack, type Back, type FileAt } from '../../underlag'
+import { ringsOn } from '../../../lib/drawn'
 import { plural } from '../../../lib/format'
 import { distinct, refRects, sameRef } from '../../../lib/refs'
 import { hitOn, keptPages, onDrawing, stepPage, thingsOn, type Thing } from '../../../viewers/pageIndex'
 import { isList, pageKind, type PageKind } from './ul-docs'
 import { useLines } from '../../../viewers/data'
-import { PageSheet, rectBoxes, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
+import { PageSheet, rectBoxes, rings, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
 import { pageLabel } from '../../Kallpanel/SourceViewer'
 import { SEL_BG } from './an-ui'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
@@ -92,6 +93,8 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
   const parts = COUNT.flatMap(([k, one, many]) => { const n = things.filter((t) => t.kind === k).length; return n ? [plural(n, one, many)] : [] })
   // the sources to show dark: those of the item picked, and the one a link opened at
   const mine = distinct([...refsOf(b, sel), ...(hit ? [hit] : [])]).filter((r) => r.d === doc.id && r.p === p)
+  // a sheet that holds what the post picked counts shows the rings alone, unless a link opened it at a quote
+  const counted = hit?.q ? null : ringsOn(b, sel, doc.id, p)
 
   return (
     <section className="card" data-testid="ul-view" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
@@ -108,7 +111,7 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
           </span>
         </div>
         <div style={{ height: '76vh', minHeight: 320, display: 'flex', flexDirection: 'column' }}>
-          <Page doc={doc} p={p} things={things} mine={mine} linked={!!hit} zoom={zoom} focusKey={`${sel ?? ''}#${p}`} onPick={pick} />
+          <Page doc={doc} p={p} things={things} mine={mine} counted={counted} linked={!!hit} zoom={zoom} focusKey={`${sel ?? ''}#${p}`} onPick={pick} />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '11px 18px', borderTop: '1px solid var(--row)', fontSize: 12.5, color: 'var(--ink-2)' }}>
           <StatusGlyph kind={KIND[kind].glyph} />{`Den här sidan: ${KIND[kind].name}${parts.length ? ` · ${parts.join(', ')}` : ''}`}
@@ -127,7 +130,7 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
 
 /** The page with a box for each thing on it, dark for the item picked, and the item's or the link's own sources as hits
  * where no thing on the page is that item. A box picks its thing. */
-function Page({ doc, p, things, mine, linked, zoom, focusKey, onPick }: { doc: Doc; p: number; things: Thing[]; mine: Ref[]; linked: boolean; zoom: number; focusKey: string; onPick: (key: string) => void }) {
+function Page({ doc, p, things, mine, counted, linked, zoom, focusKey, onPick }: { doc: Doc; p: number; things: Thing[]; mine: Ref[]; counted: ReturnType<typeof ringsOn>; linked: boolean; zoom: number; focusKey: string; onPick: (key: string) => void }) {
   const { id, b, m, sel } = useProject()
   const md = m.docs[doc.id]
   const lines = useLines(id, doc.id, !!md?.lines)
@@ -146,7 +149,7 @@ function Page({ doc, p, things, mine, linked, zoom, focusKey, onPick }: { doc: D
   const drawn = things.filter(own).flatMap((t) => t.refs)
   const { tag, label } = hitOn(b, doc.id, p, sel)
   for (const r of sk === 's' ? [] : mine.filter((r) => !drawn.some((x) => sameRef(x, r)))) out.push(...rectBoxes(rectsOf(r), tag, true, label))
-  return <PageSheet src={src} doc={doc} p={p} ar={md?.ar?.[p - 1] ?? 1.414} boxes={stacked(out)} focusKey={focusKey} zoom={zoom} />
+  return <PageSheet src={src} doc={doc} p={p} ar={md?.ar?.[p - 1] ?? 1.414} boxes={counted ? [...rings(counted.rest, false), ...rings(counted.own, true)] : stacked(out)} focusKey={focusKey} zoom={zoom} />
 }
 
 /** The things on the page, six at first. One picks its box. */

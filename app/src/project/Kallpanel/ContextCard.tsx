@@ -21,6 +21,8 @@ import { thingsOn } from '../../viewers/pageIndex'
 import { isDrawing, isList } from '../tabs/parts/ul-docs'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
 import { takes } from '../review'
+import { drawn } from '../../lib/drawn'
+import { useOpenInUnderlag } from '../underlag'
 import { toast } from '../../export/download'
 import { Comment, Quantity } from './Quantity'
 
@@ -127,6 +129,20 @@ function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; 
 
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
+/** The sheets the drawings' count of a post comes from, each with how many stand on it or a dash where it could not be
+ * counted. A click opens the sheet in Underlag with a ring around each: the Källpanel is too narrow to show one. */
+function Drawn({ nr, count }: { nr: string; count: NonNullable<ReturnType<typeof drawn>> }) {
+  const { doc } = useProject()
+  const toUnderlag = useOpenInUnderlag()
+  const name = (r: Ref) => refLabel(r, (d) => doc(d)?.short ?? d, (d) => doc(d)?.pages.length ?? 0)
+  return (
+    <span data-testid={`drawn-${nr}`} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      <span className="num" style={{ flexBasis: '100%' }}>{`Ritningen visar ${fmtQ(count.n)} st`}</span>
+      {count.sheets.map(({ at, rings }) => <button key={refKey(at)} className="b num" onClick={() => toUnderlag(at, `p:${nr}`)} style={chipS(false, true)}>{`${name(at)} · ${rings.length ? `${fmtQ(rings.length)} st` : '–'}`}</button>)}
+    </span>
+  )
+}
+
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { id, calc, b, select, review, edits, correct, saved, doc } = useProject()
   const me = useMe((s) => s.me?.email)
@@ -142,7 +158,9 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const counted = (r: Ref) => { const d = doc(r.d); return !!d && (isList(d) || isDrawing(d)) }
   const said = distinctPlaces(p.refs.filter((r) => !counted(r)))
   const lev = (said.length ? said : distinctPlaces([...p.refs, ...qtyRefs])).slice(0, 4)
-  const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : []).slice(0, 4)
+  const count = drawn(b, p.nr)
+  const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : [])
+    .filter((r) => !count?.sheets.some((s) => samePlace(s.at, r))).slice(0, 4)
   const pct = p.unit === '%'
   const lost = uncountedPost(p)
   const unknown = !!pc && !lost && unknownQty(pc)
@@ -157,9 +175,11 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     : p.estimate ? `estim har räknat med ${fmtQ(p.estimate.q)} ${p.unit}. ${p.estimate.basis}`
       : lvl === 'A' && fx ? `estim har räknat med ${fx}.${told ? ` ${told}` : ''}` : told
   // an assumed quantity nobody changed is taken as it stands by whoever may change it (reference design §19, Bekräfta):
-  // a post with a Mängd field, and on a private reading a figure the server takes
+  // a post with a Mängd field, and on a private reading a figure the server takes. The figure is what the drawings print
+  // where the reading's own list of the post bears it out (pipeline/drawings.py)
   const rp = review?.posts.find((x) => x.nr === p.nr)
-  const asIs = lvl === 'A' && !pc?.qOverridden && !pct && !p.pctOf && (edits === 'all' || (edits === 'quantity' && !!rp?.included && takes(rp, rp.q))) ? pc?.q ?? null : null
+  const read = count?.taken ? count.n : undefined
+  const asIs = lvl === 'A' && !pc?.qOverridden && !pct && !p.pctOf && (edits === 'all' || (edits === 'quantity' && !!rp?.included && takes(rp, read ?? rp.q))) ? read ?? pc?.q ?? null : null
   const confirm = (q: number) => {
     const done = () => toast(`Post ${p.nr} är bekräftad av dig.`)
     correct(p.nr, q)
@@ -201,6 +221,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
             </span>
           </span>
           {from.length > 0 && <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips(from, true)}</span>}
+          {count && <Drawn nr={p.nr} count={count} />}
           {asIs != null && (
             <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 10px' }}>
               <button className="btnp" data-testid={`confirm-${p.nr}`} onClick={() => confirm(asIs)} style={{ height: 32, fontSize: 13 }}>{`Bekräfta ${fmtQ(asIs)} ${p.unit}`}</button>

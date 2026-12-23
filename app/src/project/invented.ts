@@ -1,6 +1,6 @@
 /** An invented project for the tests that draw a whole one: files of each kind, a post of each level, two shares, the
  * questions and notes Frågor och risker lists, and a tender form with a sum in it. */
-import type { Doc, Post, ProjectBundle, Ref } from '../types/bundle'
+import type { Doc, Post, ProjectBundle, Rect, Ref } from '../types/bundle'
 
 const doc = (id: string, name: string, short: string, group: string, pages: number, o: Partial<Doc> = {}): Doc => ({
   id, name, short, group, type: '', file: `${name}.pdf`, kind: 'pdf', view: 'page', relevant: true,
@@ -70,4 +70,19 @@ export const invented: ProjectBundle = {
     ] }],
   },
   copy: {}, search: { suggest: [] },
+}
+
+/** The invented project with counts of the drawings: for each post, the button's number as the drawings' or the post's own,
+ * and how many of each label stand on each sheet, as pipeline/drawings.py writes them. None is a sheet nobody counted. */
+export function withCounts(posts: Record<string, { taken: boolean; labels: Record<string, Record<string, number>>; none?: string }>): ProjectBundle {
+  const at = (sheet: string) => { const [d, p] = sheet.split(':'); return { d, p: Number(p) } }
+  const rows = Object.entries(posts).flatMap(([nr, { taken, labels, none }], x) => [
+    ...Object.entries(labels).map(([what, sheets], y) => ({
+      cells: { what, n: Object.values(sheets).reduce((a, n) => a + n, 0) } as Record<string, string | number>, lvl: taken ? 'R' as const : 'A' as const, posts: [nr],
+      refs: Object.entries(sheets).map(([sheet, n]) => ({ ...at(sheet), r: Array.from({ length: n }, (_, i): Rect => [i, 10 * x + y, 1, 1]) })),
+    })),
+    ...(none ? [{ cells: {}, posts: [nr], refs: [at(none)] }] : []),
+  ])
+  const table = { id: 'drawing-counts', title: 'Räknat ur ritning', cols: [], rows: rows.map((r, i) => ({ id: String(i + 1), ...r })) }
+  return { ...invented, tables: [...invented.tables, table] }
 }

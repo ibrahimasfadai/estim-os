@@ -307,6 +307,78 @@ def test_an_unsent_upload_is_listed_to_its_creator_until_it_expires(owner, site,
     assert listed(user) == {}
 
 
+def test_only_the_owner_deletes_a_tender_and_then_no_row_and_no_file_of_it_is_left(owner, site, google, bucket,
+                                                                                 environment, monkeypatch):
+    cloud, env = environment
+    ours, theirs = firm(owner), firm(owner)
+    pid, user = member(owner, google, site[0], ours, "owner")
+    editor, colleague = member(owner, google, site[0], ours, "colleague", "admin")
+    other, outsider = member(owner, google, site[0], theirs, "outsider")
+    for company, person in ((ours, pid), (theirs, other)):
+        grant(owner, company, person)
+        authorize(owner, company)
+    doc, more = (pdf([f"Installera {n} uttag", "Angebud", "Pris kr"]) for n in (1, 2))
+    url, foreign = (uploaded(who, company, {"a.pdf": doc, "b.pdf": more})
+                    for who, company in ((user, ours), (outsider, theirs)))
+    tender = url.split("/runs/")[0]
+    owner.execute("INSERT INTO assignments VALUES (%s,%s,%s,'editor')", (ours, tender.split("/")[-1], editor))
+
+    def left(at):
+        """The rows that name the tender or its reading, by table, and its files."""
+        ids = [f"%{at.split('/')[i]}%" for i in (3, 5)]
+        tables = [name for name, in owner.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'estim'")]
+        rows = {name: sorted(row for row, in owner.execute(cast(LiteralString, f"SELECT t::text FROM {name} t"
+                                                                " WHERE t::text LIKE ANY(%s)"), (ids,)))
+                for name in tables}
+        return {k: v for k, v in rows.items() if v}, sorted(name for _, name in bucket.objects if ids[0][1:-1] in name)
+
+    during = []
+
+    def ask(body):
+        if not during:
+            during.append(user("DELETE", tender)[0])
+        return answer(body)
+
+    cloud.model = ask
+    assert user("DELETE", tender)[0] == 409    # it waits for its file check
+    for _ in range(4):    # each tender's file check and its reading
+        once(env)
+    assert status(user, url)["state"] == status(outsider, foreign)["state"] == "completed" and during == [409]
+    assert user("POST", tender + "/status", {"status": "won"})[0] == 200
+    owner.execute("INSERT INTO operator_audit (firm, tender, person, action, allowed)"
+                  " SELECT firm, tender, person, 'inspect', true FROM uploads")
+    owner.execute("INSERT INTO reading_cuts SELECT firm, id, 'a.pdf', '%PDF' FROM jobs")
+    whole, untouched = left(url), left(foreign)
+    assert whole[0].keys() >= {"tenders", "assignments", "uploads", "file_versions", "jobs", "job_attempts",
+                               "provider_steps", "reading_pages", "reading_cuts", "reading_results", "bid_status",
+                               "operator_audit"} and len(whole[1]) == 2
+
+    assert [p["removable"] for who in (user, colleague) for p in status(who, "/api/projects")] == [True, False]
+    assert colleague("DELETE", tender)[0] == outsider("DELETE", tender)[0] == 403
+    assert left(url) == whole
+
+    # The bucket refuses the second file: the tender stays whole in the list, and the next delete finishes it.
+    handle, stuck = bucket.handle, urllib.parse.quote(whole[1][1], safe="")
+    with monkeypatch.context() as broken:
+        broken.setattr(bucket, "handle", lambda method, at, body: (503, b"") if method == "DELETE" and stuck in at
+                       else handle(method, at, body))
+        assert user("DELETE", tender)[0] == 503
+    rows, files = left(url)
+    assert rows == whole[0] and whole[1][1] in files and user("GET", url)[0] == 200
+    assert user("DELETE", tender)[0] == 204
+    rows, files = left(url)
+    assert rows.keys() == {"recovery_exclusions"} and not files
+    assert user("GET", tender)[0] == user("DELETE", tender)[0] == 403 and status(user, "/api/projects") == []
+    assert left(foreign) == untouched and status(colleague, "/api/projects") == []
+
+    unsent = start(user, ours, intent(doc, b"%PDF never sent"))
+    assert send(user, unsent, doc) == 204
+    at = f"{base(unsent)}/runs/{unsent['files'][0]['version']}"
+    assert len(left(at)[1]) == 1 and user("DELETE", base(unsent))[0] == 204
+    rows, files = left(at)
+    assert rows.keys() == {"recovery_exclusions"} and not files
+
+
 def wait_for(predicate):
     deadline = time.monotonic() + 15
     while not predicate():

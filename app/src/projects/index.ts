@@ -73,8 +73,8 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
 }
 
 /** One entry of GET /api/projects: a project with a finished run, a private reading that is done, one whose reading
- * has not finished, or a private upload whose files are not all sent. `removable`: the app uploaded it, so the server
- * removes it. `bid`: the private API's bid status, null when none was set. */
+ * has not finished, or a private upload whose files are not all sent. `removable`: the server lets this person remove
+ * it. `bid`: the private API's bid status, null when none was set. */
 interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner'; bid?: Bid | null }
 export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
 /** A private reading that is done opens as a finished run does. The server calculates its figures (api/review.py), and

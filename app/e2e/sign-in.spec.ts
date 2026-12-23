@@ -26,7 +26,8 @@ test('a project\'s address asks for the log-in and leads back to it, and nothing
   await page.goto(`${READ}/krav`)
   await logIn(page)
   await expect(page).toHaveURL(`${READ}/krav`)
-  await page.reload()   // past the reading's summary, which a new browser shows first
+  await expect(page.getByTestId('reading-summary')).toBeVisible()   // a new browser shows it first, once
+  await page.reload()
   const rows = page.getByTestId(/^krav-K\d+$/)
   await expect(rows.first()).toBeVisible()
 

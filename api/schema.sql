@@ -365,9 +365,11 @@ CREATE TABLE jobs (
     recovered boolean NOT NULL DEFAULT false,
     -- Private from submission, including jobs that never dispatch. No runtime SELECT grant.
     trace_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-    -- The named step the reading has reached once its files are read, as the worker last reported it. Last, as
-    -- reading_step.sql's ADD COLUMN puts it on an existing database.
+    -- The named step the reading has reached once its files are read, as the worker last reported it.
     step text CHECK (step IN ('facts','build','link')),
+    -- How many answers beyond two each step may ask for, one per continue after our check refused them all. Last, as
+    -- resume_job.sql's ADD COLUMN puts it on an existing database.
+    extra jsonb NOT NULL DEFAULT '{}',
     CHECK (NOT recovered OR (state IN ('completed','stopped') AND worker IS NULL AND lease_until IS NULL
                              AND NOT dispatching AND reason IS DISTINCT FROM 'reconciliation')),
     UNIQUE (firm, id), UNIQUE (firm, tender),
@@ -400,6 +402,7 @@ CREATE TABLE provider_steps (
     input_tokens integer, output_tokens integer, trace_id uuid NOT NULL DEFAULT gen_random_uuid(),
     section text, receipt text, status integer, usd numeric, answer bytea, answer_sha256 bytea,
     -- The step's try, 0 to 7: a free 429, 500 or 503 lets the next try go out with its own reservation and receipt.
+    -- resume_job moves eight refused tries below 0, so that the step gets 0 to 7 again.
     retry integer NOT NULL DEFAULT 0,
     retryable boolean GENERATED ALWAYS AS (retry < 7 AND NOT late AND settled IS NOT NULL AND
         receipt <> '' AND status IN (429,500,503) AND usd IS NOT DISTINCT FROM 0) STORED NOT NULL,
@@ -573,6 +576,41 @@ BEGIN
     RETURN true;
 END $$;
 
+-- Whether resume_job takes the job, for the button and for the click. A step with no answer may be asked again only if
+-- each of its tries was refused for free. A file that cannot be used, or an answer cut off at the output limit,
+-- would stop the reading again.
+CREATE FUNCTION resumable(run uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+    SELECT EXISTS (SELECT FROM jobs j JOIN uploads u USING (firm, tender) WHERE j.id = run AND u.person = actor()
+        AND j.state = 'stopped' AND NOT j.recovered AND u.state = 'sealed'
+        AND j.reason IN ('reader_failed','attempts_exhausted','provider_refused')
+        AND coalesce(j.failure->>'reason','') NOT IN ('unsupported','too-large','input-unavailable','cut')
+        AND NOT EXISTS (SELECT FROM provider_steps p WHERE p.job = run AND p.answer IS NULL AND
+            (NOT p.late AND p.receipt <> '' AND p.status IN (429,500,503) AND p.usd = 0) IS NOT TRUE))
+$$;
+
+-- Put a stopped reading back in the queue under its own job, so that its reader replays every answer it holds.
+CREATE FUNCTION resume_job(target uuid, run text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE item jobs;
+BEGIN
+    PERFORM owned_upload(target, 'submit');
+    SELECT * INTO item FROM jobs WHERE tender = target AND id::text = run FOR UPDATE;
+    IF NOT FOUND OR NOT resumable(item.id) THEN RETURN false; END IF;
+    -- Eight free refusals move below the step's lowest try and keep their receipts. dispatch_for then gives try 0.
+    UPDATE provider_steps p SET retry = p.retry - 8 + used.lowest
+        FROM (SELECT step, min(retry) AS lowest FROM provider_steps WHERE job = item.id
+              GROUP BY step HAVING bool_or(retry = 7 AND answer IS NULL)) used
+        WHERE p.job = item.id AND p.step = used.step AND p.retry >= 0;
+    IF provider_failure(item.id) IS NOT NULL THEN RAISE EXCEPTION 'unresolved provider step'; END IF;
+    UPDATE jobs SET state = 'queued', reason = NULL, failure = NULL, refusal = NULL, finished = NULL,
+        requeued = clock_timestamp(), progress = clock_timestamp(),
+        extra = CASE WHEN failure->>'reason' = 'incomplete' THEN extra || jsonb_build_object(
+            failure->>'step', coalesce((extra->>(failure->>'step'))::int, 0) + 1) ELSE extra END
+        WHERE id = item.id;
+    RETURN true;
+END $$;
+
 -- Reassignment must never resurrect the old owner's submission, even after sealing.
 CREATE FUNCTION cancel_open_uploads() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
@@ -700,9 +738,10 @@ BEGIN
                       AND p.answer_sha256 IS DISTINCT FROM sha256(p.answer)) THEN
             PERFORM stop_changed_reply(item.id);
         -- Count committed tickets under the job lock, even if a worker died before reporting.
-        -- Each phase gets its initial attempt and at most two replacements across all workers.
+        -- Each phase gets its initial attempt and at most two replacements across all workers,
+        -- and again each time the job is put back.
         ELSIF (SELECT count(*) FROM job_attempts a WHERE a.firm = item.firm AND a.job = item.id
-                   AND a.phase = claim_job.phase) >= 3 THEN
+                   AND a.phase = claim_job.phase AND a.started >= coalesce(item.requeued,'-infinity')) >= 3 THEN
             PERFORM stop_job(item.tender, 'attempts_exhausted');
         ELSE
             ticket := gen_random_uuid();
@@ -840,6 +879,12 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp A
 BEGIN
     PERFORM live_job(company, run, ticket, 'reading');
     RETURN QUERY SELECT * FROM reading_cuts WHERE firm = company AND job = run;
+END $$;
+CREATE FUNCTION job_extra(company uuid, run uuid, ticket uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+BEGIN
+    PERFORM live_job(company, run, ticket, 'reading');
+    RETURN (SELECT extra FROM jobs WHERE id = run);
 END $$;
 CREATE FUNCTION save_cut(company uuid, run uuid, ticket uuid, filename text, data bytea) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
@@ -1130,7 +1175,8 @@ END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
-GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job, operator_report TO estim_app;
+GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job, resumable, resume_job, operator_report
+    TO estim_app;
 GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps, step,
               attempt, dispatching, files, preview, failure, draft,
               sealed, requeued, progress, first_source, finished, refusal) ON jobs TO estim_app;

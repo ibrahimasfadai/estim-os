@@ -42,9 +42,9 @@ class UnverifiedForm(ValueError):
 
 
 def prior_form(call, rejected):
-    """Only the first response to this exact request, never a failed answer from an earlier invocation."""
+    """Only an earlier response to this exact request, never a failed answer from an earlier invocation."""
     first, = [c for c in rejected if c["attempt_ids"] == call["prior_form"]]
-    require(call["retry"] == 1 and first["retry"] == 0 and first["finish"] == "STOP" and first.get("dropped")
+    require(0 <= first["retry"] < call["retry"] and first["finish"] == "STOP" and first.get("dropped")
             and all(first[k] == call[k] for k in ("run", "invocation", "model", "step", "request", "takes")),
             "mismatched form retry")
     answer = json.loads(first["answer"], object_pairs_hook=distinct_keys)
@@ -218,7 +218,7 @@ def verify_dispatches(run: Path, *, raw_answers: bool = False) -> None:
                     "wrong attempt IDs")
             used.update(ids)
             require(call["kind"] == ROUTES.get(call["model"], "generate") and type(call["retry"]) is int
-                    and call["retry"] in (0, 1), "wrong attempt route")
+                    and call["retry"] >= 0, "wrong attempt route")
             digest = input_digest(call["request"], call["takes"])
             segment, post_try, paid = 1, 1, []
             for key in ids:
@@ -516,8 +516,9 @@ class Operations:
 
     def live(self, path: Path, old: Path | None, step: str, model: str, request: dict, takes: tuple,
              check: Callable[[dict], dict], split: bool) -> dict:
-        """The checked answer. The plan or a section whose two answers our own check refused has none: the reading goes
-        on without it, and missing holds the check's words."""
+        """The checked answer, of two at most, or more where a reading was put back after our check refused them. The
+        plan or a section whose two answers our own check refused has none: the reading goes on without it, and missing
+        holds the check's words."""
         r, gateway = self.reader, self.gateway()
         bad = path.with_suffix(".incomplete.json")
 
@@ -533,7 +534,8 @@ class Operations:
         digest = input_digest(request, takes)
         first_form = None
         refused = 0
-        for attempt in range(2):
+        last = 1 + (r.direct.extra.get(step, 0) if r.direct else 0)
+        for attempt in range(last + 1):
             trace = gateway.begin(attempt, digest)
             trace.update(kind=ROUTES.get(model, "generate"), takes=list(takes))
             # Use the same instant for both fields, even if a worker pauses while formatting it.
@@ -559,7 +561,7 @@ class Operations:
                 if invalid.usage:
                     failed["usage"] = {k: n + partial.get("usage", {}).get(k, 0) for k, n in invalid.usage.items()}
                 keep(failed)
-                if attempt or not invalid.usage:
+                if attempt == last or not invalid.usage:
                     raise
             except Stop as stopped:
                 if stopped.partial:
@@ -589,7 +591,7 @@ class Operations:
                             self.missing[step] = str(error)
                             del self.dependencies[step]
                         return {}
-                    if attempt or not record["finish"].startswith("STOP"):
+                    if attempt == last or not record["finish"].startswith("STOP"):
                         raise Stop("cut" if cut else "incomplete", f"{step}: {error}, raw reply in {kept}") from None
                 else:
                     if first_form:

@@ -166,12 +166,19 @@ def job(db: Connection, slug: str, run_id: str) -> dict:
             'total', coalesce((preview->>'total')::int, (SELECT sum((f->>'pages')::int)
                 FROM jsonb_array_elements(files) f)),
             'read', coalesce(preview->'read', '{}'), 'files', files,
-            'failure', failure - 'error')
+            'failure', failure - 'error', 'resumable', resumable(id))
         FROM job_status WHERE tender = %s AND id::text = %s
     """, (slug, run_id)).fetchone()
     if not row:
         raise Refused(404, "no such reading")
     return {"tender": slug, "run_id": run_id, **row[0]}
+
+
+def resume(db: Connection, slug: str, run_id: str):
+    """Go on with a stopped reading from the answers it already holds."""
+    row = db.execute("SELECT resume_job(%s,%s)", (slug, run_id)).fetchone()
+    if not row or not row[0]:
+        raise Refused(409, "this reading cannot go on")
 
 
 def cancel(db: Connection, slug: str, run_id: str):

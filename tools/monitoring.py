@@ -102,8 +102,9 @@ def _snapshot(db: Connection, job: UUID) -> list[dict]:
                      WHEN s.state='stopped' AND s.expired THEN j.lease_until END) AS finished,
                 t.phase, t.number, t.queued, t.started, t.ended, t.outcome,
                 p.trace_id AS dispatch, p.dispatched, p.settled, p.model, p.input_tokens, p.output_tokens,
-                c.stage, c.late, p.retry > 0 OR (c.stage<>'call' AND p.step ~ '^[^:]+:1:[1-9][0-9]*$') AS retry,
-                c.stage<>'call' AND p.step ~ '^[^:]+:[01]:([2-9]|[1-9][0-9]+)$' AS continuation,
+                c.stage, c.late, p.retry > min(p.retry) OVER (PARTITION BY p.step)
+                    OR (c.stage<>'call' AND p.step ~ '^[^:]+:[1-9][0-9]*:[1-9][0-9]*$') AS retry,
+                c.stage<>'call' AND p.step ~ '^[^:]+:[0-9]+:([2-9]|[1-9][0-9]+)$' AS continuation,
                 CASE WHEN c.held THEN 'held' WHEN c.unknown THEN 'unknown'
                      WHEN c.status IN (401,403) THEN 'denied' WHEN c.status=422 THEN 'blocked'
                      WHEN c.status<>200 THEN 'failed' WHEN c.late THEN 'late'

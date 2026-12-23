@@ -55,7 +55,7 @@ outbox stays in tab memory. Closing the tab loses unsaved changes. Other tabs cl
 check membership on focus and every 15 seconds. The API checks access on each request.
 
 Cloud Run requires `--public`, `K_SERVICE` and `DATABASE_URL` to listen on `0.0.0.0`.
-Private transfers never launch the local reader. Managed retry and deletion remain closed.
+Private transfers never launch the local reader. Deletion of a managed reading remains closed.
 
 ### Private uploads
 
@@ -82,8 +82,9 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 | `POST /api/projects/<tender>/upload/resume` | Recovers a missing receipt for the next part in upload order. |
 | `PUT /api/projects/<tender>/upload` | Accepts the next part with `X-Estim-Version` and zero-based `X-Estim-Part`. |
 | `POST /api/projects/<tender>/upload/seal` | Checks the creator and exact ordered `{versions}`. Returns 202 with `run_id` and `pending_verification` before storage reads. Repeating submission recovers the same job. |
-| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes, completed provider steps, the file check, pages read by file, the named step and any failure. |
+| `GET /api/projects/<tender>/runs/<run_id>` | Returns state, running flag, stop reason, verified bytes, completed provider steps, the file check, pages read by file, the named step, any failure, and as `resumable` whether this person can continue a stopped reading. |
 | `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
+| `POST /api/projects/<tender>/runs/<run_id>/retry` | The submitting owner puts a `resumable` reading back in the queue. Any other gets 409 and stays as it was. |
 | `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
 
 The read-only `estim.manifests` view has one row per sealed file. It records the firm, tender, creator,
@@ -106,8 +107,18 @@ upload deadline applies through sealing. After sealing, closing the browser has 
 `claim_job` counts committed tickets in `job_attempts` while holding the job lock. Verification and
 reading each have a provisional limit of three claims across all workers. After the last lease expires,
 the next eligible claim stops the job as `attempts_exhausted`, clears the lease and continues to the
-next tender. Checked progress and receipts remain available. Resubmission and reconciliation do not
-reset the count. Input, access and provider failures take precedence.
+next tender. Checked progress and receipts remain available. The count starts again when the job goes back in the
+queue, by a continue or by a late or reconciled answer, and resubmission does not reset it. Input, access and provider
+failures take precedence.
+
+`resume_job` continues a stopped reading under its own job, so that every stored answer is checked again for free
+before a new one is asked for. The database function `resumable` decides which stops it takes. It refuses a file
+that cannot be used, an answer cut off at the output limit, an answer Google blocked or whose cost is unknown, and a
+stop by a person. Every other stop of the reader goes on from the first answer it lacks. A step whose answers the
+reader's own check refused may ask for one answer more per continue, counted in `jobs.extra`. After 8 free refusals
+a step gets 8 new tries, and the old ones keep their receipts under numbers below 0. A fault in the reader itself
+stops the reading again at no cost until a release repairs it. A section missing before the stop stays missing. A
+reading whose requests a release changed after the stop stops again at no cost.
 
 The consumer's [reader](../tools/managed_reader.py) runs the integrated fast quality reader on a private tender
 and `runs/<tender>/<run_id>`, and sends every model call through the private gateway. The 4 MiB JSON limit applies
@@ -153,7 +164,7 @@ Unknown usage leaves the cost empty. A matching, fully billed answer arriving af
 can be replayed by an authorized replacement. Cancellation or withdrawal of access allows only the
 bill to be recorded. Other unresolved charges require the migration owner to supply the bill and answer
 through `reconcile_step(request_key, receipt, usd, answer)`. Resumption requires a usable answer for
-every step and a remaining reading attempt.
+every step.
 
 ### Review a completed reading
 

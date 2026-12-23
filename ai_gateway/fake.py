@@ -279,11 +279,11 @@ class Cloud(Site):
                 q = json.loads(body or b"{}")["structuredQuery"]
                 f, coll = q["where"]["fieldFilter"], q["from"][0]["collectionId"]
                 field, value = f["field"]["fieldPath"], f["value"]["stringValue"]
-                within = {"GREATER_THAN_OR_EQUAL": str.__ge__, "LESS_THAN_OR_EQUAL": str.__le__}[f["op"]]
+                assert f["op"] == "LESS_THAN_OR_EQUAL"
                 root = name.removesuffix(":runQuery")
                 found = [{"document": {"name": n, "fields": d, "updateTime": self.times[n]}}
                          for n, d in self.docs.items()
-                         if n.startswith(f"{root}/{coll}/") and field in d and within(d[field]["stringValue"], value)]
+                         if n.startswith(f"{root}/{coll}/") and field in d and d[field]["stringValue"] <= value]
                 return 200, found or [{"readTime": "now"}]
             if name in self.docs:
                 return 200, {"name": name, "fields": self.docs[name], "updateTime": self.times[name]}

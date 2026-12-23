@@ -110,7 +110,7 @@ def cost(p: dict, usage: dict) -> tuple[dict[str, int], float]:
 
 
 def balance(fields: dict, held: float, spent: float) -> dict:
-    """Keep the original writers' USD fields. Checkpoint spend and reservations separately in exact units."""
+    """The period's counts with these amounts added, in dollars and in the exact units that check them."""
     remaining = round(fields["held_usd"] * UNITS) + round(held * UNITS)
     if remaining < 0:
         raise StoreError("Period no longer covers its reservation")
@@ -199,54 +199,32 @@ class Store:
             version = current
         raise StoreError("Budget counts changed repeatedly")
 
-    def outstanding(self, doc: str) -> int:
-        """Check the live USD holds only when an older writer changed the reserved balance."""
-        active = 0
-        for _, hold in self.query("holds", "GREATER_THAN_OR_EQUAL", ""):
-            if doc not in (hold.get("day"), hold.get("month")) or ("kr" in hold and "usd" not in hold):
-                continue
-            if not number(hold.get("usd")) or hold["usd"] <= 0:
-                raise StoreError("Invalid outstanding reservation")
-            active += round(hold["usd"] * UNITS)
-        return active
-
     def period(self, doc: str, minimum: float | None = None) -> Snapshot:
-        """Older writers increment USD but never lower spend. A change in held dollars since our last
-        checkpoint is legitimate only if the surviving reservations agree with it."""
-        for _ in range(RACES):
-            fields, version = self.snapshot(doc)
-            spent, held = fields.get("spent_usd", 0), fields.get("held_usd", 0)
-            guarded = minimum is not None or "booked_units" in fields or "spent_floor_units" in fields
-            if (not number(spent) or spent < 0 or not number(held) or held < -1e-9
-                    or (guarded and not {"spent_usd", "held_usd", "booked_units"} <= fields.keys())):
-                raise StoreError("Invalid day or month counts")
-            paid, reserved = round(spent * UNITS), round(max(0, held) * UNITS)
-            booked = fields.get("booked_units", 0)
-            # The first guarded format recorded only the total. Preserve its lower bound on migration.
-            floor = fields.get("spent_floor_units", 0)
-            if (type(booked) is not int or type(floor) is not int or not 0 <= floor <= booked
-                    or paid < floor or paid < round((minimum or 0) * UNITS)
-                    or ("spent_floor_units" not in fields and paid + reserved < booked)):
-                raise StoreError("Inconsistent day or month counts")
-            if "spent_floor_units" in fields and reserved != booked - floor and self.outstanding(doc) != reserved:
-                # The period and its holds change together. If another writer won between reads, try again.
-                if self.snapshot(doc)[1] != version:
-                    continue
-                raise StoreError("Inconsistent outstanding reservations")
-            return fields | {"spent_usd": spent, "held_usd": max(0, held)}, version
-        raise StoreError("Period changed repeatedly")
+        """The day's or the month's counts. Only its first request finds the document missing: a caller who knows of an
+        earlier one gives the least it spent as minimum. Its exact units must agree with its dollars."""
+        fields, version = self.snapshot(doc)
+        if not fields and minimum is None:
+            return {"spent_usd": 0, "held_usd": 0}, version
+        if not (number(fields.get("spent_usd")) and number(fields.get("held_usd"))
+                and all(type(fields.get(k)) is int for k in ("spent_floor_units", "booked_units"))):
+            raise StoreError("Invalid day or month counts")
+        paid, reserved = round(fields["spent_usd"] * UNITS), round(fields["held_usd"] * UNITS)
+        floor, booked = fields["spent_floor_units"], fields["booked_units"]
+        if not (0 <= floor <= booked and reserved == booked - floor
+                and paid >= max(floor, round((minimum or 0) * UNITS))):
+            raise StoreError("Inconsistent day or month counts")
+        return fields, version
 
     def replace(self, doc: str, amounts: dict, version: dict) -> dict:
         """Set validated balances together, preserving other fields. Never increment missing data."""
         return self.write(doc, amounts) | {"updateMask": {"fieldPaths": list(amounts)}, "currentDocument": version}
 
-    def bump(self, doc: str, amounts: dict[str, float], unchanged: dict | None = None) -> dict:
-        """A write that adds each amount to its field, creating what is missing; with `unchanged` from snapshot, it
-        holds only while the document is as read."""
-        return ({"update": {"name": f"{self.root}/{doc}", "fields": {}}, "updateMask": {"fieldPaths": []},
-                 "updateTransforms": [{"fieldPath": f, "increment": encode(n)}
-                                      for f, n in amounts.items()]}
-                | ({"currentDocument": unchanged} if unchanged else {}))
+    def bump(self, doc: str, amounts: dict[str, int], unchanged: dict) -> dict:
+        """A write that adds each amount to its field, creating what is missing, and holds only while the document is
+        as snapshot read it."""
+        return {"update": {"name": f"{self.root}/{doc}", "fields": {}}, "updateMask": {"fieldPaths": []},
+                "updateTransforms": [{"fieldPath": f, "increment": encode(n)} for f, n in amounts.items()],
+                "currentDocument": unchanged}
 
     def remove(self, doc: str) -> dict:
         """A write that deletes doc and holds only while doc is there: of all who remove one doc, one does."""
@@ -262,15 +240,10 @@ class Store:
             return None
         raise StoreError(f"Firestore answered {status}: {data}")
 
-    def put(self, doc: str, fields: dict) -> None:
-        """Sets these fields and keeps the document's others."""
-        self.ok("POST", ":commit", {"writes": [self.write(doc, fields) | {"updateMask": {"fieldPaths": list(fields)}}]})
-
-    def query(self, collection: str, op: str, at: str) -> list[tuple[str, dict]]:
-        """The documents of collection whose field at compares to `at` by op, GREATER_THAN_OR_EQUAL or
-        LESS_THAN_OR_EQUAL: each one's id and fields."""
-        q = {"structuredQuery": {"from": [{"collectionId": collection}], "where": {"fieldFilter": {
-            "field": {"fieldPath": "at"}, "op": op, "value": {"stringValue": at}}}}}
+    def holds(self, until: str) -> list[tuple[str, dict]]:
+        """The holds taken at `until` or earlier: each one's id and fields."""
+        q = {"structuredQuery": {"from": [{"collectionId": "holds"}], "where": {"fieldFilter": {
+            "field": {"fieldPath": "at"}, "op": "LESS_THAN_OR_EQUAL", "value": {"stringValue": until}}}}}
         return [(r["document"]["name"].rsplit("/", 1)[1],
                  {k: decode(v) for k, v in r["document"].get("fields", {}).items()})
                 for r in self.ok("POST", ":runQuery", q) if "document" in r]
@@ -556,7 +529,6 @@ class Gateway:
         self.metadata = env.get("TOKEN_URL") or ("http://metadata.google.internal/computeMetadata/v1/instance/"
                                                  "service-accounts/default/token")
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
-        self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
         self.store = Store(env.get("FIRESTORE_HOST") or "https://firestore.googleapis.com", project,
                            env["FIRESTORE_DATABASE"], self.google)
@@ -660,14 +632,12 @@ class Gateway:
                 return self.refuse("paused", line)
             d, d_at = self.store.period(day, 0 if control.get("day") == day else None)
             m, m_at = self.store.period(month, 0 if control.get("month") == month else None)
-            before = self.before(now, m)
             paid, held, unchanged, current = self.store.budget((control, version))
             if self.periods(self.clock()) != (day, month) or current != version:
                 continue
             counts = {"day": d, "month": m}
             units = round(worst * UNITS)
-            room = {k: round(self.limits[k] * UNITS) - round(c["spent_usd"] * UNITS) - round(before[k] * UNITS)
-                    for k, c in counts.items()}
+            room = {k: round(self.limits[k] * UNITS) - round(c["spent_usd"] * UNITS) for k, c in counts.items()}
             if over := next((k for k in counts if units > room[k]), None):
                 return self.refuse(over, line)
             if paid + units > self.total:
@@ -799,10 +769,6 @@ class Gateway:
     def settle(self, name: str, hold: dict, line: dict, snapshots: dict[str, Snapshot] | None = None) -> bool:
         """A failed settlement keeps its hold."""
         try:
-            if "kr" in hold and "usd" not in hold:
-                # A pre-dollar hold never reserved USD. Its lapse cannot write either USD balance.
-                return self.store.commit([self.store.remove(f"holds/{name}"),
-                                          self.store.write(f"lines/{name}", line)]) is not None
             if self.finish(name, hold, line["usd"], snapshots, line):
                 return True
             why = "its hold had lapsed, or Firestore refused the commit"
@@ -814,43 +780,11 @@ class Gateway:
 
     def lapse(self, now: datetime) -> None:
         """Counts each hold as old as LAPSE as spent at its worst case, with a line that says it lapsed: no request
-        holds it any more, and its request may have reached Vertex AI. A hold of the code before, in kronor, holds no
-        worst case in dollars, and its line then counts as before() counts it."""
+        holds it any more, and its request may have reached Vertex AI."""
         start = (now - timedelta(seconds=LAPSE)).astimezone(UTC).isoformat(timespec="seconds")
-        for name, hold in self.store.query("holds", "LESS_THAN_OR_EQUAL", start):
-            if hold.get("experiment") != MANAGED:
-                raise StoreError("Foreign budget hold")
+        for name, hold in self.store.holds(start):
             line = {k: v for k, v in hold.items() if k not in ("day", "month", "day_floor", "month_floor")}
             self.settle(name, hold, line | {"status": 0, "lapsed": True})
-
-    def before(self, now: datetime, month: dict) -> dict[str, float]:
-        """What the code before this one, which counted in kronor until December 2026, counted today and this month, in
-        dollars: each line it wrote, from the line's tokens and the price list, never from its kronor. A line of a
-        request that lapsed or got no answer holds no tokens, so it counts nothing. Nothing in a month whose document,
-        `month`, that code did not count in. Once none of its requests is under way it writes no more lines, so each
-        process reads them once a day; until then at each call."""
-        if "spent" not in month:
-            return {"day": 0.0, "month": 0.0}
-        day, _ = self.periods(now)
-        if day in self.settled:
-            return self.settled[day]
-        holds = self.store.query("holds", "GREATER_THAN_OR_EQUAL", "")       # all, whatever clock wrote them
-        under_way = any("kr" in hold for _, hold in holds)    # read before the lines: one that ends in between is read
-        midnight = now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
-        since = {k: t.astimezone(UTC).isoformat(timespec="seconds")
-                 for k, t in (("day", midnight), ("month", midnight.replace(day=1)))}
-        spent = dict.fromkeys(since, 0.0)
-        for _, x in self.store.query("lines", "GREATER_THAN_OR_EQUAL", since["month"]):
-            if "kr" in x:
-                p = price(self.prices, x["model"], datetime.fromisoformat(x["at"]).astimezone(ZONE).date().isoformat())
-                assert p, f"the code before counted {x['model']} at a price this list no longer has"
-                _, usd = cost(p, {"promptTokenCount": x["input"] + x["cached"], "cachedContentTokenCount": x["cached"],
-                                  "candidatesTokenCount": x["answer"], "thoughtsTokenCount": x["thinking"]})
-                for k, start in since.items():
-                    spent[k] += usd if x["at"] >= start else 0.0
-        if not under_way:
-            self.settled[day] = spent
-        return spent
 
     def refuse(self, why: str, line: dict) -> Reply:
         try:

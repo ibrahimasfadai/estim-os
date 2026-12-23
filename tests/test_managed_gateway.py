@@ -97,17 +97,22 @@ def counts(g):
         (total.get("spent", 0), total.get("held", 0))]
 
 
+def put(g, doc, fields):
+    """Set these fields by hand, as an operator does in Firestore."""
+    g.store.commit([g.store.replace(doc, fields, g.store.snapshot(doc)[1])])
+
+
 def seed(g, day=0, month=0, experiment=0):
     """Counts as earlier requests left them, in units spent."""
     for doc, paid in ((DAY, day), (MONTH, month)):
-        g.store.put(doc, {"spent_usd": paid / serve.UNITS, "held_usd": 0.0, "spent_floor_units": paid,
-                          "booked_units": paid})
-    g.store.put(TOTAL, {"spent": experiment, "held": 0})
-    g.store.put(serve.CONTROL, {"managed_started": True, "managed_spent": experiment, "managed_held": 0})
+        put(g, doc, {"spent_usd": paid / serve.UNITS, "held_usd": 0.0, "spent_floor_units": paid, "booked_units": paid})
+    put(g, TOTAL, {"spent": experiment, "held": 0})
+    put(g, serve.CONTROL, {"managed_started": True, "managed_spent": experiment, "managed_held": 0})
 
 
-def stored(g, collection):
-    return [fields for _, fields in g.store.query(collection, "GREATER_THAN_OR_EQUAL", "")]
+def stored(cloud, collection):
+    return [{k: serve.decode(v) for k, v in fields.items()} for doc, fields in cloud.docs.items()
+            if f"/documents/{collection}/" in doc]
 
 
 def bill(prompt=1000, answer=100, cached=0, thinking=0, **more):
@@ -136,7 +141,7 @@ def test_a_request_is_held_at_the_most_it_can_cost_before_it_is_sent(cloud, mode
     g, step, sent = gateway(), Step(), []
 
     def look(req):
-        sent.append((counts(g), step.reserved.copy(), [h["usd"] for h in stored(g, "holds")]))
+        sent.append((counts(g), step.reserved.copy(), [h["usd"] for h in stored(cloud, "holds")]))
         return 503, {}
 
     everywhere(cloud, look)
@@ -150,8 +155,8 @@ def test_the_real_cost_is_counted_once_and_each_kind_of_token_at_its_own_price(c
     g, step = gateway(), Step()
     assert ask(g, step=step) == 200
     assert step.bills == [(200, pytest.approx(usd), json.dumps(cloud.model(BODY)[1]).encode(), 1000, 400)]
-    assert counts(g) == [(units(usd), 0)] * 3 and not stored(g, "holds")
-    [line] = stored(g, "lines")
+    assert counts(g) == [(units(usd), 0)] * 3 and not stored(cloud, "holds")
+    [line] = stored(cloud, "lines")
     assert line == {"at": NOW.isoformat(), "model": FLASH, "location": "eu", "price_date": "2026-12-18", "run": "r1",
                     "step": "s1", "input": 400, "cached": 600, "answer": 100, "thinking": 300, "status": 200,
                     "usd": pytest.approx(usd), "experiment": serve.MANAGED}
@@ -173,15 +178,43 @@ def test_a_hold_that_is_never_settled_lapses_once_at_its_worst_cost(cloud):
     with pytest.raises(Stopped):
         ask(g)
     cloud.model = fake.answer
-    clock.at = NOW + timedelta(seconds=serve.LAPSE - 1)
+    clock.at = NOW + timedelta(minutes=30, seconds=-1)    # Cloud Run lets a request run for 30 minutes
     assert ask(g) == "wait" and counts(g) == [(0, units(WORST))] * 3
-    clock.at = NOW + timedelta(seconds=serve.LAPSE)
+    clock.at = NOW + timedelta(minutes=30)
     for _ in range(2):
+        assert ask(g) == "day" and len(cloud.asked) == 1
         assert json.loads(g.experiment()[2]) == {"spent_usd": WORST, "held_usd": 0, "limit_usd": 100}
-    assert ask(g) == "day" and len(cloud.asked) == 1
-    assert counts(g) == [(units(WORST), 0)] * 3 and not stored(g, "holds")
-    [dead] = [line for line in stored(g, "lines") if line.get("lapsed")]
+    assert counts(g) == [(units(WORST), 0)] * 3 and not stored(cloud, "holds")
+    [dead] = [line for line in stored(cloud, "lines") if line.get("lapsed")]
     assert dead["usd"] == pytest.approx(WORST) and dead["status"] == 0 and dead["at"] == NOW.isoformat()
+
+
+def test_two_that_find_the_same_old_hold_count_it_once(cloud, monkeypatch):
+    clock = Clock()
+    g = gateway(clock)
+
+    def dies(body):
+        clock.at += timedelta(minutes=20)
+        raise Stopped
+
+    cloud.model = dies
+    for _ in range(2):    # the second is still under way when the first is 30 minutes old
+        with pytest.raises(Stopped):
+            ask(g)
+    find = g.store.holds
+    monkeypatch.setattr(g.store, "holds", lambda until: (find(until), gateway(clock).experiment())[0])
+    assert g.experiment()[0] == 200 and counts(g) == [(units(WORST), units(WORST))] * 3
+
+
+def test_an_attempt_that_lost_its_lease_gets_its_hold_back_and_sends_nothing(cloud):
+    class Lost(Step):
+        def reserve(self, model, hold):
+            raise PermissionError
+
+    g = gateway()
+    with pytest.raises(PermissionError):
+        ask(g, step=Lost())
+    assert counts(g) == [(0, 0)] * 3 and not stored(cloud, "holds") and not cloud.asked
 
 
 def test_an_answer_that_comes_after_its_hold_lapsed_is_not_counted_again(cloud, capsys):
@@ -195,7 +228,7 @@ def test_an_answer_that_comes_after_its_hold_lapsed_is_not_counted_again(cloud, 
 
     cloud.model = late
     assert ask(g, step=step) == 200 and step.bills[0][0] == 200
-    assert counts(g) == [(units(WORST), 0)] * 3 and [line["lapsed"] for line in stored(g, "lines")] == [True]
+    assert counts(g) == [(units(WORST), 0)] * 3 and [line["lapsed"] for line in stored(cloud, "lines")] == [True]
     assert "its hold had lapsed" in capsys.readouterr().err
 
 
@@ -233,7 +266,7 @@ def test_requests_at_once_never_pass_a_limit_together(cloud, monkeypatch, limit)
     assert told == ["wait"] * 3 + [200] and held == [[(0, units(WORST))] * 3]
     monkeypatch.setattr(cloud, "handle", handle)
     assert [ask(g) for _ in range(3)] == [200] * 3
-    assert counts(g) == [(sum(units(line["usd"]) for line in stored(g, "lines")), 0)] * 3
+    assert counts(g) == [(sum(units(line["usd"]) for line in stored(cloud, "lines")), 0)] * 3
 
 
 @pytest.mark.parametrize("over", [0, 1])
@@ -246,8 +279,8 @@ def test_a_limit_reached_stops_the_next_request(cloud, why, over):
     seed(g, **{why: LIMIT[why] * serve.UNITS - units(WORST) + over})
     cloud.model = lambda body: (200, {})    # no bill, so the whole hold is spent
     assert [ask(g), ask(g)] == [why if over else 502, why]
-    assert len(cloud.asked) == 1 - over and not stored(g, "holds")
-    refusal = stored(g, "lines")[-1]
+    assert len(cloud.asked) == 1 - over and not stored(cloud, "holds")
+    refusal = stored(cloud, "lines")[-1]
     assert (refusal["refused"], refusal["status"], refusal["usd"]) == (why, 429, 0)
     cloud.model = fake.answer
     clock.at = NOW + timedelta(days=1)
@@ -265,7 +298,7 @@ def test_requests_at_once_that_all_fit_are_all_answered(cloud, monkeypatch):
     monkeypatch.setattr(cloud, "handle", lambda *request: time.sleep(0.002) or handle(*request))
     with ThreadPoolExecutor(12) as pool:
         assert list(pool.map(lambda _: ask(g), range(12))) == [200] * 12
-    assert counts(g) == [(sum(units(line["usd"]) for line in stored(g, "lines")), 0)] * 3
+    assert counts(g) == [(sum(units(line["usd"]) for line in stored(cloud, "lines")), 0)] * 3
 
 
 @pytest.mark.parametrize("fits", [True, False])
@@ -287,8 +320,8 @@ def test_a_hold_that_crosses_midnight_is_given_back_and_taken_at_the_new_days_pr
     held = []
     cloud.model = lambda body: held.append(g.store.read("days/2027-01-01")["held_usd"]) or fake.answer(body)
     assert ask(g) == (200 if fits else "experiment")
-    assert held == ([pytest.approx(2 * WORST)] if fits else []) and not stored(g, "holds")
-    [line] = stored(g, "lines")
+    assert held == ([pytest.approx(2 * WORST)] if fits else []) and not stored(cloud, "holds")
+    [line] = stored(cloud, "lines")
     assert line["price_date"] == "2027-01-01" and line["at"] == clock.at.isoformat()
     assert [g.store.read(doc).get("held_usd", 0) for doc in g.periods(YEAR_END)] == [0, 0]
 
@@ -300,19 +333,19 @@ def test_a_pause_stops_requests_also_when_it_comes_while_one_takes_its_hold_or_s
     def pausing(writes):
         if late and any(late[0] in str(w) for w in writes):
             late.clear()
-            gateway().store.put(serve.CONTROL, {"paused": True})
+            put(gateway(), serve.CONTROL, {"paused": True})
         return commit(writes)
 
     monkeypatch.setattr(g.store, "commit", pausing)
-    g.store.put(serve.CONTROL, {"paused": True})
+    put(g, serve.CONTROL, {"paused": True})
     assert ask(g) == "paused"
-    g.store.put(serve.CONTROL, {"paused": False})
+    put(g, serve.CONTROL, {"paused": False})
     late.append("'update': {'name': '" + g.store.root + "/holds/")
     assert ask(g) == "paused" and not cloud.asked and counts(g) == [(0, 0)] * 3
-    g.store.put(serve.CONTROL, {"paused": False})
+    put(g, serve.CONTROL, {"paused": False})
     late.append("'delete'")
     assert ask(g) == 200 and ask(g) == "paused" and len(cloud.asked) == 1
-    [paid] = [line["usd"] for line in stored(g, "lines") if line["status"] == 200]
+    [paid] = [line["usd"] for line in stored(cloud, "lines") if line["status"] == 200]
     assert counts(g) == [(units(paid), 0)] * 3
 
 
@@ -374,7 +407,7 @@ def test_a_bill_that_cannot_be_right_spends_the_whole_hold_and_is_never_reported
     g, step = gateway(), Step()
     assert ask(g, model, None if model in ASK else most(131_072 if model in (NEON, CARBON) else 65_536), step) == 502
     assert step.bills == [(502, None, None, None, None)]
-    assert counts(g) == [(units(step.reserved[0][1]), 0)] * 3 and stored(g, "lines")[0]["unknown"]
+    assert counts(g) == [(units(step.reserved[0][1]), 0)] * 3 and stored(cloud, "lines")[0]["unknown"]
 
 
 def test_a_bill_that_counts_a_kind_in_several_parts_is_right(cloud):
@@ -440,7 +473,7 @@ def test_a_continued_answer_is_no_whole_json(cloud):
     *((doc, {field: value}) for doc in (DAY, MONTH)
       for field, value in (("spent_usd", -10), ("spent_usd", False), ("spent_usd", 1.0), ("spent_usd", None),
                            ("held_usd", -10), ("held_usd", "NaN"), ("held_usd", None), ("booked_units", None),
-                           ("booked_units", 0), ("spent_floor_units", 0.5))),
+                           ("booked_units", 0), ("booked_units", 3 * serve.UNITS), ("spent_floor_units", 0.5))),
     *((TOTAL, {field: value}) for field in ("spent", "held") for value in (None, -1, 0.5, True, 7)),
     *((serve.CONTROL, {field: value}) for field in ("managed_started", "managed_spent", "managed_held")
       for value in (None, 7)), (TOTAL, None), (serve.CONTROL, None)])
@@ -448,7 +481,7 @@ def test_counts_that_do_not_agree_stop_every_request(cloud, doc, damage):
     """None deletes a field, or the document."""
     g = gateway()
     seed(g, 2 * serve.UNITS, 2 * serve.UNITS, 2 * serve.UNITS)
-    g.store.put(serve.CONTROL, {"day": DAY, "month": MONTH})
+    put(g, serve.CONTROL, {"day": DAY, "month": MONTH})
     if damage is None:
         g.store.commit([g.store.remove(doc)])
     else:
@@ -474,15 +507,15 @@ def test_counts_damaged_while_google_works_keep_the_hold_until_they_are_put_righ
         return fake.answer(body)
 
     cloud.model = damaged
-    assert ask(g) == 200 and len(stored(g, "holds")) == 1 and not stored(g, "lines")
+    assert ask(g) == 200 and len(stored(cloud, "holds")) == 1 and not stored(cloud, "lines")
     clock.at += timedelta(seconds=serve.LAPSE)
     for _ in range(2):
         with pytest.raises(serve.StoreError):
             ask(gateway(clock))
-    assert len(cloud.asked) == 1 and not stored(g, "lines")
-    g.store.put(doc, saved)
+    assert len(cloud.asked) == 1 and not stored(cloud, "lines")
+    put(g, doc, saved)
     assert g.experiment()[0] == 200 and counts(g) == [(units(2 + WORST), 0)] * 3
-    assert [line["lapsed"] for line in stored(g, "lines")] == [True]
+    assert [line["lapsed"] for line in stored(cloud, "lines")] == [True]
 
 
 def test_a_reset_during_anothers_settlement_cannot_hide_what_was_spent(cloud):
@@ -491,11 +524,11 @@ def test_a_reset_during_anothers_settlement_cannot_hide_what_was_spent(cloud):
     def older(body):
         cloud.model = fake.answer
         assert ask(gateway()) == 200
-        g.store.put(DAY, {"spent_usd": 0.0})    # as it was when this request took its hold
+        put(g, DAY, {"spent_usd": 0.0})    # as it was when this request took its hold
         return fake.answer(body)
 
     cloud.model = older
-    assert ask(g) == 200 and len(stored(g, "lines")) == len(stored(g, "holds")) == 1
+    assert ask(g) == 200 and len(stored(cloud, "lines")) == len(stored(cloud, "holds")) == 1
     with pytest.raises(serve.StoreError):
         ask(g)
 
@@ -512,8 +545,8 @@ def test_a_settlement_between_two_reads_of_the_counts_is_no_damage(cloud, monkey
         return snapshot(doc)
 
     monkeypatch.setattr(g.store, "snapshot", interleave)
-    assert ask(g) == 200 and len(stored(g, "lines")) == 3
-    assert counts(g) == [(sum(units(line["usd"]) for line in stored(g, "lines")), 0)] * 3
+    assert ask(g) == 200 and len(stored(cloud, "lines")) == 3
+    assert counts(g) == [(sum(units(line["usd"]) for line in stored(cloud, "lines")), 0)] * 3
 
 
 @pytest.mark.parametrize("taken", [True, False])
@@ -534,7 +567,7 @@ def test_a_settlement_firestore_does_not_confirm_is_counted_once(cloud, monkeypa
     monkeypatch.setattr(cloud, "handle", handle)
     clock.at += timedelta(seconds=serve.LAPSE)
     assert g.experiment()[0] == 200
-    [line] = stored(g, "lines")
+    [line] = stored(cloud, "lines")
     assert bool(line.get("lapsed")) != taken and (line["usd"] == pytest.approx(WORST)) != taken
     assert counts(g) == [(units(line["usd"]), 0)] * 3
 
@@ -557,7 +590,7 @@ def test_a_price_counts_from_its_first_day(cloud):
     assert [step.reserved[0][1] for step in steps] == [2.162688, 2.568192]
     assert [step.bills[0][1] for step in steps] == pytest.approx([(1000 * rate + 100 * 8.25) / 1e6
                                                                   for rate in (1.65, 1.65 * 1.25)])
-    assert [line.get("cache_bound") for line in stored(g, "lines")] == [None, True]
+    assert [line.get("cache_bound") for line in stored(cloud, "lines")] == [None, True]
 
 
 # What reaches Google

@@ -8,7 +8,6 @@ from importlib import import_module
 
 from eval.scorecard import strict_json
 from pipeline import check, integrated, operations, workbook
-from pipeline.check import PRICED
 from pipeline.intake import whole_cells
 
 BAD_DATA = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError)
@@ -465,24 +464,6 @@ def corrected_answers(answers, bundle, report):
     result = answers | {"frame": deepcopy(answers["frame"])}
     frame = result["frame"]
     expected = {"frame": {"sections": names}} if (names := integrated.align_sections(frame)) else {}
-    assigned = Counter(k for p in frame["outline"] for k in p["krav"])
-    aside = Counter(r["id"] for r in frame["aside"])
-    if assigned & aside:
-        key, = assigned & aside
-        due = {r["id"]: r for r in bundle["krav"] if r["cat"] in PRICED}
-        if (max(aside.values()) != 1 or not due.keys() <= (assigned | aside).keys()
-                or not due[key]["refs"] or due[key]["status"] != "fraga" or due[key]["posts"]
-                or key not in audit["unresolved"] or key not in audit["unmapped"]
-                or any(not r["why"].strip() for r in frame["aside"])):
-            raise ValueError("unverified conflict")
-        for item in frame["outline"]:
-            if key in item["krav"]:
-                item["krav"].remove(key)
-                if not item["krav"]:
-                    raise ValueError("correction emptied a post")
-        frame["aside"] = [r for r in frame["aside"] if r["id"] != key]
-        expected.setdefault("frame", {})["conflict"] = key
-
     material = {r["id"] for r in bundle["krav"] if r["cat"] == "material" and r["refs"]}
     for step in answers:
         if stage(step) != "posts":
@@ -491,14 +472,9 @@ def corrected_answers(answers, bundle, report):
         if links := integrated.drop_links(answer, frame, material):
             expected[step] = {"links": links}
         for p in answer["posts"]:
-            if "pctOf" not in p or p["unit"] == "%":
-                continue
-            if ("unused_pct" in expected.get(step, {}) or p["pctOf"].keys() != {"label"} or "%" in p["unit"]
-                    or p.get("outside") or p["lvl"] not in ("A", "B", "R") or not (p["refs"] or p.get("qtyRefs"))
-                    or not numeric(p["q"]) or p["q"] <= 0 or p["t"] <= 0):
-                raise ValueError("unsafe percentage correction")
-            expected.setdefault(step, {})["unused_pct"] = p["nr"]
-            del p["pctOf"]
+            base = p.get("pctOf") or {}
+            if "%" not in p["unit"] and not base.get("secs") and not base.get("posts"):
+                p.pop("pctOf", None)
     if audit["corrections"] != expected:
         raise ValueError("correction mismatch")
     return result

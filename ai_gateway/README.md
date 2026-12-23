@@ -18,7 +18,7 @@ how it is deployed.
 | --- | --- |
 | `serve.py` | the model routes, files, owner page and counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
-| `fake.py` | Firestore, Cloud Storage, the metadata server and Vertex AI, faked for the tests and a local run |
+| `fake.py` | Firestore, Cloud Storage, the metadata server and Vertex AI, faked for the tests and `./dev`, with the answers to the invented tender in `tests/tender` |
 
 ## How a request goes
 

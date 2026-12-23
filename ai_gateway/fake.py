@@ -3,7 +3,9 @@ the Firestore emulator answers them; the metadata server's token; the Cloud Stor
 countTokens and generateContent, which read a file named by a gs:// URI from that bucket, and the Decisions and
 embedContent endpoints for text.
 Like Google, it refuses a request that lacks what Google needs (Cloud.refusal). Cloud.handle answers every other
-request. The tests route urlopen to both, and
+request. For the private services, Bucket holds a firm's originals as the API writes them and Private is the cloud the
+services meet; ./dev and tests/test_managed_service.py start the product on the two, with the invented tender in
+tests/tender and the model's answers to it (invented). The tests route urlopen to both, and
 
     python ai_gateway/fake.py 8799
 
@@ -70,6 +72,90 @@ def answer(body: dict) -> tuple[int, dict]:
                  "usageMetadata": usage, "modelVersion": "fake"}
 
 
+def ref(i: int) -> dict:
+    """The line of the invented tender's document i that its work rests on."""
+    return {"d": f"D{i}", "p": 1, "line": 1, "endLine": 1, "q": f"Installera {i} uttag"}
+
+
+def outline(i: int) -> dict:
+    return {"nr": f"{i}.1", "sec": str(i), "name": f"Uttag hus {i}", "krav": [f"K{i}"]}
+
+
+def reply(step: str, request: dict) -> dict:
+    if step == "list-1":
+        text = request["contents"][0]["parts"][1]["text"]
+        docs = [i for i in (1, 2) if f"--- D{i} sida 1" in text]
+        return {"docs": [{"id": f"D{i}", "name": f"Hus {i}", "short": f"H{i}", "group": "EL",
+                          "type": "Beskrivning", "relevant": True, "pages": [{"p": 1, "summary": f"Hus {i}"}]}
+                         for i in docs],
+                "krav": [{"cat": "arbete", "text": f"Montera i hus {i}", "refs": [ref(i)]} for i in docs],
+                "sidor": [{"d": f"D{i}", "p": 1, "summary": "Uttag", "bild": False, "form": i == 2} for i in docs],
+                "tallies": []}
+    if step == "form-1":
+        return {"form": [{"section": "Pris", "label": "Uttag", "kind": "price", "unit": "kr", "refs": [ref(2)],
+                          "answer": None, "cell": f"B{i}"} for i in (3, 4)]}
+    if step == "frame":
+        return {"meta": {"name": "Husen", "client": "", "kind": "", "deadline": "", "contract": "", "role": "",
+                         "kpi": {"label": "hus", "count": 2}},
+                "overview": {"scopeIn": [], "scopeOut": [], "lead": ""}, "crew": {"mont": 2, "hoursPerWeek": 40},
+                "sections": [{"k": str(i), "name": f"Hus {i}"} for i in (1, 2)],
+                "tables": [], "fill": [], "outline": [outline(1), outline(2)], "aside": [],
+                "pages": {"all": [], "sections": [{"k": str(i), "pages": [{"d": f"D{i}", "p": [1]}]}
+                                                  for i in (1, 2)]}}
+    if step == "review":
+        return {"flags": [], "checklist": [{"id": "C1", "label": "Uttag", "state": "med",
+                                            "posts": ["1.1", "2.1"], "refs": [ref(1), ref(2)]}]}
+    i = int(step[-1])
+    return {"posts": [{**outline(i), "q": i, "unit": "st", "t": 2, "lvl": "B", "refs": [ref(i)]}],
+            "products": [{"id": "P1", "code": "", "name": "Uttag", "q": i, "unit": "st", "materialIds": [],
+                          "lvl": "B", "refs": [ref(i)], "posts": [f"{i}.1"]}],
+            "tallies": [{"what": "Uttag", "n": i, "how": "Angivet", "src": ref(i), "refs": [ref(i)],
+                         "guide": None, "posts": [f"{i}.1"]}]}
+
+
+def model_step(body: dict) -> str:
+    """The reading's step, told by the fields its answer must have."""
+    fields = body["generationConfig"]["responseSchema"]["properties"]
+    if "sidor" in fields:
+        return "list-1"
+    if "form" in fields:
+        return "form-1"
+    if "outline" in fields:
+        return "frame"
+    if "posts" in fields:
+        ram = json.loads(body["contents"][0]["parts"][-2]["text"].partition("\n")[2])
+        return "posts-" + ram["krav"][0]["id"][-1]
+    assert "checklist" in fields, fields.keys()
+    return "review"
+
+
+def invented(body: dict) -> tuple[int, dict]:
+    """The model's answers to the invented tender in tests/tender."""
+    from pipeline import fast_extract  # the deploy check mounts this file alone, without the pipeline
+
+    step = model_step(body)
+    result = reply(step, body)
+    if step == "list-1":
+        text = body["contents"][0]["parts"][1]["text"]
+        if "--- D1 sida 2" in text:
+            doc = next(d for d in result["docs"] if d["id"] == "D1")
+            doc["pages"].append(dict(p=2, summary="Villkor"))
+            result["sidor"].append(dict(d="D1", p=2, summary="Villkor", bild=False, form=False))
+        if "--- D1 sida 1" in text:
+            result["tallies"].append(dict(what="Uttag hus 1", n=1, how="Angivet", src=ref(1), refs=[], posts=[],
+                                          guide=None))
+        result = fast_extract.compact("extract_fast", result, quality=True)
+    return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(result)}]}, "finishReason": "STOP"}],
+                 "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 2, "totalTokenCount": 13}}
+
+
+def only_invented(body: dict) -> tuple[int, dict]:
+    """invented, and Google's 400 to a tender it does not know, which stops that reading at once."""
+    if model_step(body) == "list-1" and not any(ref(i)["q"] in json.dumps(body, ensure_ascii=False) for i in (1, 2)):
+        return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Not the invented tender."}}
+    return invented(body)
+
+
 def decide(body: dict) -> tuple[int, dict]:
     questions = body.get("questions")
     if (body.get("model") != "gemini-decision-2" or not isinstance(body.get("input"), str) or not body["input"].strip()
@@ -134,7 +220,29 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
     return segment
 
 
-class Cloud:
+class Site:
+    """What answers in Google's place: refusal is Google's no to a request that lacks what it needs, or None, and
+    handle answers every other request."""
+    def refusal(self, method: str, url: str, headers: Mapping[str, str]) -> tuple[int, dict | bytes] | None:
+        raise NotImplementedError
+
+    def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict | list | bytes]:
+        raise NotImplementedError
+
+    def urlopen(self, req: urllib.request.Request, timeout: float | None = None):
+        """urllib.request.urlopen, answered by this site."""
+        data = req.data if isinstance(req.data, bytes) else None
+        status, out = (self.refusal(req.get_method(), req.full_url, dict(req.header_items()))
+                       or self.handle(req.get_method(), req.full_url, data))
+        raw = out if isinstance(out, bytes) else json.dumps(out).encode()
+        headers = email.message.Message()
+        headers["Content-Type"] = "application/json"
+        if status >= 400:
+            raise urllib.error.HTTPError(req.full_url, status, "fake", headers, io.BytesIO(raw))
+        return urllib.response.addinfourl(io.BytesIO(raw), headers, req.full_url, status)
+
+
+class Cloud(Site):
     def __init__(self, model: Callable[[dict], tuple[int, dict]] = answer):
         self.model = model
         self.tokens: Callable[[dict], int] = prompt_tokens
@@ -295,21 +403,131 @@ class Cloud:
             results.append({"updateTime": self.times[name]} | ({"transformResults": done} if done else {}))
         return 200, {"writeResults": results}
 
-    def urlopen(self, req: urllib.request.Request, timeout: float | None = None):
-        """urllib.request.urlopen, answered by this cloud."""
-        data = req.data if isinstance(req.data, bytes) else None
-        status, out = (self.refusal(req.get_method(), req.full_url, dict(req.header_items()))
-                       or self.handle(req.get_method(), req.full_url, data))
-        raw = out if isinstance(out, bytes) else json.dumps(out).encode()
-        headers = email.message.Message()
-        headers["Content-Type"] = "application/json"
-        if status >= 400:
-            raise urllib.error.HTTPError(req.full_url, status, "fake", headers, io.BytesIO(raw))
-        return urllib.response.addinfourl(io.BytesIO(raw), headers, req.full_url, status)
+
+class Bucket(Site):
+    """The firms' originals, at the door the API writes and reads them through with the machine's token."""
+    def __init__(self, token: str):
+        self.token = token
+        self.objects: dict[tuple[str, str], tuple[int, bytes]] = {}    # (bucket, name) -> its generation and bytes
+
+    def refusal(self, method: str, url: str, headers: Mapping[str, str]) -> tuple[int, dict | bytes] | None:
+        given = {k.lower(): v for k, v in headers.items()}.get("authorization")
+        return None if given == "Bearer " + self.token else (401, b"expired")
+
+    def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict | bytes]:
+        location = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(location.query)
+        bucket, _, path = location.path.split("/storage/v1/b/")[1].partition("/o")
+        if method == "POST":
+            assert location.path.startswith("/upload/") and query["uploadType"] == ["media"]
+            assert query["ifGenerationMatch"] == ["0"]
+            key = bucket, query["name"][0]
+            if key in self.objects:
+                return 412, b"exists"
+            self.objects[key] = 100 + len(self.objects), body or b""
+        else:
+            assert method == "GET"
+            key = bucket, urllib.parse.unquote(path[1:])
+        if key not in self.objects:
+            return 404, b"absent"
+        gen, raw = self.objects[key]
+        if query.get("ifGenerationMatch", [str(gen)])[0] not in ("0", str(gen)):
+            return 412, b"changed"
+        if query.get("alt") == ["media"]:
+            assert query["ifGenerationMatch"] == [str(gen)]
+            return 200, raw
+        return 200, {"bucket": bucket, "name": key[1], "generation": str(gen), "size": str(len(raw))}
 
 
-def server(cloud: Cloud, port: int) -> ThreadingHTTPServer:
-    """The cloud over HTTP on 127.0.0.1:port, any free port for 0; serve_forever serves it."""
+class Private(Cloud):
+    """The cloud the private services meet: their identity, the originals to read by generation, and a staging bucket
+    whose objects are pinned by generation and deleted after use."""
+    def __init__(self, originals: Bucket, project: str, model: Callable[[dict], tuple[int, dict]] = invented):
+        super().__init__(model)
+        self.originals, self.project = originals, project
+        self.reads: list[tuple[str, str, int]] = []            # each original asked for: bucket, name, generation
+        self.identities: list[str] = []                        # the audience of each identity given
+        self.staged: dict[str, tuple[int, bytes]] = {}         # the staging bucket: name -> generation and bytes
+        self.uploaded: list[int] = []                          # the size of each piece staged
+        self.seen: list[list[tuple[int, int, str]]] = []       # each model request's files: generation, size, sha256
+        self.generation = 1
+
+    def staging(self, method: str, path: str, query: dict[str, list[str]], body: bytes) -> tuple[int, dict | bytes]:
+        with self.lock:
+            if method == "POST":
+                assert query["ifGenerationMatch"] == ["0"]
+                if path.endswith("/compose"):
+                    key = path.split("/")[-2]
+                    pieces = json.loads(body)["sourceObjects"]
+                    assert 2 <= len(pieces) <= 32
+                    for part in pieces:
+                        generation = str(self.staged[part["name"]][0])
+                        assert part["generation"] == part["objectPreconditions"]["ifGenerationMatch"] == generation
+                    body = b"".join(self.staged[p["name"]][1] for p in pieces)
+                else:
+                    key = query["name"][0]
+                    assert 0 < len(body) <= 4 << 20
+                    self.uploaded.append(len(body))
+                assert key.startswith("managed-") and key not in self.staged
+                self.generation += 1
+                self.staged[key] = self.generation, body
+            else:
+                key = path.split("/")[-1]
+                if key not in self.staged:
+                    return 404, b""
+                generation, body = self.staged[key]
+                if query["ifGenerationMatch"] != [str(generation)]:
+                    return 412, b""
+                if method == "DELETE":
+                    assert query["generation"] == [str(generation)]
+                    del self.staged[key]
+                    return 204, b""
+                if query.get("alt") == ["media"]:
+                    assert query["generation"] == [str(generation)]
+                    return 200, body
+                return 200, {"generation": str(generation)}
+            return 200, {"bucket": f"{self.project}-staging", "name": key, "size": str(len(body)),
+                         "generation": str(self.generation)}
+
+    def read_files(self, req: dict) -> str:
+        from ai_gateway.serve import ASKED  # the deploy check mounts this file alone, without the gateway
+
+        files = []
+        assert len(json.dumps(req, separators=(",", ":")).encode()) <= ASKED
+        for part in req["contents"][0]["parts"]:
+            assert not {"inlineData", "inline_data", "attachment"} & part.keys()
+            if "fileData" in part:
+                uri = part["fileData"]["fileUri"]
+                assert uri.startswith(f"gs://{self.project}-staging/managed-")
+                generation, data = self.staged[uri.rsplit("/", 1)[1]]
+                files.append((generation, len(data), hashlib.sha256(data).hexdigest()))
+        self.seen.append(files)
+        return ""
+
+    def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict | list | bytes]:
+        location = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(location.query)
+        if location.path.endswith("/identity"):
+            self.identities.extend(query["audience"])
+            return 200, b"loopback-id"
+        if f"/storage/v1/b/{self.project}-staging/" in location.path:
+            return self.staging(method, location.path, query, body or b"")
+        if "/storage/v1/b/" in location.path:
+            assert method == "GET" and query["alt"] == ["media"]
+            name, key = location.path.split("/storage/v1/b/")[1].split("/o/")
+            part = self.originals.objects.get((name, urllib.parse.unquote(key)))
+            if part is None:
+                return 404, b""
+            expected, raw = part
+            self.reads.append((name, key, expected))
+            if query["ifGenerationMatch"] != [str(expected)]:
+                return 412, b""
+            return 200, raw
+        return super().handle(method, url, body)
+
+
+def server(cloud: Site, port: int, quiet: bool = False) -> ThreadingHTTPServer:
+    """The site over HTTP on 127.0.0.1:port, any free port for 0; serve_forever serves it. quiet logs no request."""
     class Handler(BaseHTTPRequestHandler):
         def answer(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -326,7 +544,8 @@ def server(cloud: Cloud, port: int) -> ThreadingHTTPServer:
         do_GET = do_POST = do_PUT = do_DELETE = answer
 
         def log_message(self, format, *args):
-            print(f"{time.strftime('%H:%M:%S')} fake cloud: {self.requestline}", flush=True)
+            if not quiet:
+                print(f"{time.strftime('%H:%M:%S')} fake cloud: {self.requestline}", flush=True)
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 

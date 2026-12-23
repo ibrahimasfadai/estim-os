@@ -1,26 +1,32 @@
-"""Private mode on this machine, as the Finland deployment runs it: PostgreSQL, the API with DATABASE_URL and managed
-readings, the stand-in of Google's log-in and the app. One invented firm with one invented account holds a finished
-reading built from a stored run and one tender for each state a reading can be in. No worker runs and no process
-here reaches a model or any address but 127.0.0.1. Run with python -I. Ctrl-C stops it and deletes the cluster."""
+"""./dev: the product as Finland runs it, on this machine and on invented data. PostgreSQL, the API with DATABASE_URL,
+the AI gateway, the file service, the worker with the live reader and the app, around a stand-in for Google
+(ai_gateway/fake.py) and for its log-in (tests/standin_identity.py). The invented tender in tests/tender goes in
+through the API's upload and the worker reads it, so a finished tender is there to open. With --run, a second firm
+holds a stored reading and one tender for each state a reading can be in. This program, the API, the services and the
+worker may reach only 127.0.0.1. Ctrl-C stops it and deletes everything it made."""
 import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import LiteralString, cast
+from typing import LiteralString, TypeVar, cast
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,16 +34,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import psycopg
 from psycopg.types.json import Jsonb
 
+from ai_gateway import fake
 from api.uploads import CHUNK
+from tests.client import Client
+from tests.standin_identity import KEY, PROJECT, TOKEN, Identity
 from tools.managed_service import local_only
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
-# No run in runs/ is by the integrated reader yet. This is its paid reading of 19 Dec of the 402-page tender that
-# Finland's proof read on 21 Dec, kept with the tender's files. Today's code builds the result again from its answers.
-RUN = DATA / "reviews/2026-12-18/whole-reading/next/fast-01/data/runs/tender/20261219-091015"
+T = TypeVar("T")
+# Each stops as Ctrl-C does: Ctrl-C itself, a parent that stops it and a terminal that closes. Set even when a shell
+# started this in the background with SIGINT ignored.
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+TENDER = ROOT / "tests/tender/Husen"    # the stand-in's model has answers to this one alone
 EMAIL, PASSWORD, FIRM = "estimator@example.test", "lokal-demo-1", "Exempelfirman AB"
-PROJECT, KEY = "standin-project", "standin-key"    # PROJECT and KEY in tests/standin_identity.py
+STORED_EMAIL, STORED_FIRM = "stored@example.test", "Lagrade läsningar AB"    # --run's account and firm
 WORKER = "estim_consumer"
 # The quality pass adds these to the reading's audit. A reading made before it has none.
 QUALITY = {"missing_materials": {}, "duplicate_purchases": [], "undocumented_purchases": [], "assumed_purchases": []}
@@ -347,32 +357,179 @@ def add(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: S
 
 
 @contextmanager
-def cluster(root: Path) -> Iterator[str]:
-    """A PostgreSQL cluster of its own on a private Unix socket, as the tests start one, with the schema applied."""
-    sock = Path(tempfile.mkdtemp(prefix="estim-", dir="/tmp"))    # below the 103-byte limit of a socket's path
-    data = root / "postgres"
+def held() -> Iterator[None]:
+    """A stop that comes inside waits for the end, so no server is started and then forgotten."""
+    came = []
+    for number in STOPS:
+        signal.signal(number, lambda *_: came.append(True))
     try:
-        subprocess.run(["initdb", "-D", data, "--no-locale", "-E", "UTF8", "-U", "postgres", "-A", "trust"],
-                       check=True, capture_output=True)
-        # A cluster deleted on exit need not survive a crash: fsync off.
-        subprocess.run(["pg_ctl", "-D", data, "-l", root / "postgres.log", "-o", f"-F -h '' -k '{sock}'", "-w",
-                        "start"], check=True, capture_output=True)
-        try:
-            url = f"host='{sock}' dbname=postgres"
-            with psycopg.connect(url, user="postgres", autocommit=True) as owner:
-                owner.execute("CREATE ROLE estim_app LOGIN")
-                owner.execute(cast(LiteralString, (ROOT / "api/schema.sql").read_text()))
-            yield url
-        finally:
-            subprocess.run(["pg_ctl", "-D", data, "-w", "-m", "fast", "stop"], check=True, capture_output=True)
+        yield
     finally:
-        shutil.rmtree(sock, ignore_errors=True)
+        for number in STOPS:
+            signal.signal(number, signal.default_int_handler)
+    if came:
+        raise KeyboardInterrupt
 
 
-def ask(url: str, body: dict | None = None) -> dict:
-    data = json.dumps(body).encode() if body is not None else None
-    with urllib.request.urlopen(urllib.request.Request(url, data, {"Content-Type": "application/json"})) as r:
-        return json.loads(r.read() or b"{}")
+@dataclass
+class Processes:
+    """The servers of one start. Each has a process group of its own, which stopping it stops whole, the last started
+    first. env is all a server gets from this machine, so none reads a setting, a key or a data folder it was not
+    given here."""
+    stack: ExitStack
+    root: Path
+    env: dict[str, str]
+    running: dict[str, subprocess.Popen] = field(default_factory=dict)
+
+    def start(self, name: str, args: list[str | Path], env: dict[str, str], cwd: Path = ROOT,
+              stop: signal.Signals = signal.SIGTERM, quiet: bool = False) -> None:
+        """Start a server, its output in <name>.log and its errors on the terminal, or with quiet in the log too."""
+        with held(), (self.root / f"{name}.log").open("wb") as log:
+            child = subprocess.Popen(args, env=self.env | env, cwd=cwd, start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log if quiet else None)
+            self.stack.callback(end, child, stop)
+            self.running[name] = child
+
+    def check(self) -> None:
+        for name, child in self.running.items():
+            if child.poll() is not None:
+                raise SystemExit(f"{name} stopped\n{(self.root / f'{name}.log').read_text(errors='replace')[-2000:]}")
+
+    def wait(self, what: str, there: Callable[[], T | None], seconds: int = 120) -> T:
+        """What there gives once it gives something."""
+        deadline = time.monotonic() + seconds
+        while not (found := there()):
+            self.check()
+            if time.monotonic() > deadline:
+                raise SystemExit(f"{what} did not come in {seconds} s")
+            time.sleep(0.3)
+        return found
+
+    def address(self, name: str) -> str:
+        """Where a server started on any free port says that it listens."""
+        said = re.compile(r"(?:^ready |http://127\.0\.0\.1:)(\d+)\b")
+        port = self.wait(name, lambda: said.search((self.root / f"{name}.log").read_text()))[1]
+        return f"http://127.0.0.1:{port}"
+
+
+def end(child: subprocess.Popen, stop: signal.Signals) -> None:
+    """Stop a server and wait until no process of its group is left."""
+    with suppress(ProcessLookupError, PermissionError):    # macOS says the second of a group that only holds the dead
+        os.killpg(child.pid, stop)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            child.poll()
+            os.killpg(child.pid, 0)
+            time.sleep(0.05)
+        os.killpg(child.pid, signal.SIGKILL)
+    child.wait()
+
+
+def database(processes: Processes) -> str:
+    """PostgreSQL on a private Unix socket, with the schema and the roles Finland's database has."""
+    with held():
+        sock = Path(tempfile.mkdtemp(prefix="estim-", dir="/tmp"))    # below the 103-byte limit of a socket's path
+        processes.stack.callback(shutil.rmtree, sock, ignore_errors=True)
+    data = processes.root / "postgres"
+    subprocess.run(["initdb", "-D", data, "--no-locale", "-E", "UTF8", "-U", "postgres", "-A", "trust"],
+                   env=processes.env, check=True, stdout=subprocess.DEVNULL)
+    # A cluster deleted on exit need not survive a crash: fsync off. SIGINT is PostgreSQL's fast shutdown.
+    processes.start("postgres", ["postgres", "-D", data, "-F", "-h", "", "-k", sock], {"LC_ALL": "C"},
+                    stop=signal.SIGINT, quiet=True)    # with no locale at all it does not start on macOS
+    url = f"host='{sock}' dbname=postgres"
+
+    def connected() -> psycopg.Connection | None:
+        with suppress(psycopg.OperationalError):
+            return psycopg.connect(url, user="postgres", autocommit=True)
+
+    with processes.wait("PostgreSQL", connected) as owner:
+        for role in ("estim_app", "estim_consumer", "estim_parts", "estim_gateway"):
+            owner.execute(cast(LiteralString, f"CREATE ROLE {role} LOGIN"))
+        for path in ("api/schema.sql", "deploy/managed/services.sql"):
+            owner.execute(cast(LiteralString, (ROOT / path).read_text()))
+    return url
+
+
+def served(site: fake.Site) -> str:
+    server = fake.server(site, 0, quiet=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+def product(processes: Processes, url: str, google: Identity) -> str:
+    """Start the API, the AI gateway, the file service and the worker, each on the settings Finland gives it but for a
+    stand-in's address in Google's place. The API's address."""
+    originals = fake.Bucket(TOKEN)
+    cloud = served(fake.Private(originals, PROJECT, fake.only_invented))
+    python = [sys.executable, "-I"]
+    processes.start("api", [*python, "tests/replica.py", "--port", "0"], {
+        "ESTIM_DATA": str(processes.root), "DATABASE_URL": url + " user=estim_app", "GOOGLE_CLOUD_PROJECT": PROJECT,
+        "IDENTITY_API_KEY": KEY, "IDENTITY_URL": google.url, "GCE_METADATA_HOST": urlsplit(google.url).netloc,
+        "LOCAL_STORAGE": served(originals)})
+
+    def service(role: str, **env: str) -> None:
+        processes.start(role, [*python, "tools/managed_service.py", role], {
+            "ESTIM_SERVICES": "loopback", "PORT": "0", "GOOGLE_CLOUD_PROJECT": PROJECT, "LOCAL_CLOUD": cloud,
+            "DATABASE_URL": f"{url} user=estim_{role}", **env})
+
+    limit = "12"    # dollars, of which an answer of the stand-in costs next to nothing
+    service("parts", PARTS_TOKEN="storage", LOCAL_STORAGE=cloud)
+    service("gateway", AI_GATEWAY_TOKEN="models", ESTIM_PROVIDER="standin", PAGE_KEY="unused",
+            K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET=f"{PROJECT}-staging",
+            VERTEX_LOCATION="eu", MANAGED_LIMIT_USD=limit, DAY_LIMIT_USD=limit, MONTH_LIMIT_USD=limit,
+            DAY_STEP_USD="0")
+    service("consumer", PARTS_TOKEN="storage", PARTS_URL=processes.address("parts"), AI_GATEWAY_TOKEN="models",
+            AI_GATEWAY_URL=processes.address("gateway"), MANAGED_LIMIT_USD=limit)
+    return processes.address("api")
+
+
+def firm(db: psycopg.Connection, google: Identity, name: str, email: str) -> tuple[UUID, UUID, str]:
+    """An invented firm with one account, which may upload and read. The person, the firm and its bucket's suffix."""
+    uid = google.add(email, PASSWORD, verified=True)
+    company = one(db, "INSERT INTO firms (name) VALUES (%s) RETURNING id", (name,))
+    person = one(db, "INSERT INTO people (issuer, uid) VALUES (%s,%s) RETURNING id", (PROJECT, uid))
+    suffix = uuid4().hex[:20]
+    db.execute("INSERT INTO memberships VALUES (%s,%s,'admin')", (company, person))
+    db.execute("INSERT INTO firm_buckets VALUES (%s,%s)", (company, suffix))
+    db.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, person))
+    db.execute("INSERT INTO reading_grants VALUES (%s,%s)", (company, person))
+    return person, company, suffix
+
+
+def upload(processes: Processes, api: str, company: UUID) -> str:
+    """Send the invented tender as the browser does and wait until the worker has read it. Its path in the app."""
+    client = Client(urlsplit(api).port or 0)
+
+    def ask(method: str, path: str, body: dict | None = None) -> dict:
+        status, headers, raw = client(method, path, body)
+        if status >= 300:
+            raise SystemExit(f"{method} {path} answered {status}: {raw.decode()}")
+        client.take(status, headers)
+        return json.loads(raw)
+
+    client.headers["X-Estim-Session"] = ask("POST", "/api/login", {"email": EMAIL, "password": PASSWORD})["session"]
+    sources = {f"{TENDER.name}/{path.name}": path for path in sorted(TENDER.glob("*.pdf"))}
+    files = [described(name, path.stat().st_size, path) for name, path in sources.items()]
+    sent = ask("POST", f"/api/firms/{company}/uploads", {"name": TENDER.name, "request": str(uuid4()), "files": [
+        {k: f[k] for k in ("path", "size", "digests")} for f in files]})
+    tender = f"/api/projects/{sent['tender']}"
+    for f in sent["files"]:
+        raw = sources[f["path"]].read_bytes()
+        for part in range(len(f["digests"])):
+            status, _, said = client.raw("PUT", f"{tender}/upload", raw[part * CHUNK:(part + 1) * CHUNK],
+                                         {"X-Estim-Version": f["version"], "X-Estim-Part": str(part)})
+            if status != 204:
+                raise SystemExit(f"part {part} of {f['path']} was answered {status}: {said.decode()}")
+    run = ask("POST", f"{tender}/upload/seal", {"versions": [f["version"] for f in sent["files"]]})["run_id"]
+
+    def read() -> dict | None:
+        job = ask("GET", f"{tender}/runs/{run}")
+        return job if job["state"] in ("completed", "stopped") else None
+
+    job = processes.wait("the reading", read)
+    if job["state"] != "completed":
+        raise SystemExit(f"the reading of {TENDER.name} stopped: {json.dumps(job, ensure_ascii=False)}")
+    return f"/p/{sent['tender']}/oversikt"
 
 
 def answers(url: str) -> bool:
@@ -385,95 +542,80 @@ def answers(url: str) -> bool:
     return True
 
 
-def started(stack: ExitStack, args: list[str], env: dict, cwd: Path = ROOT) -> subprocess.Popen:
-    child = subprocess.Popen(args, env=env, cwd=cwd, start_new_session=True, stdout=subprocess.DEVNULL)
-
-    def stop():
-        with suppress(ProcessLookupError):
-            os.killpg(child.pid, signal.SIGTERM)
-        try:
-            child.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-
-    stack.callback(stop)
-    return child
-
-
-def wait(url: str, children: list[subprocess.Popen]) -> None:
-    deadline = time.monotonic() + 120
-    while not answers(url):
-        if any(c.poll() is not None for c in children) or time.monotonic() > deadline:
-            raise SystemExit(f"{url} did not start")
-        time.sleep(0.3)
+def run(stack: ExitStack, port: int, reading: Path | None) -> None:
+    began = time.monotonic()
+    root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="estim-dev-")))
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TERM") if k in os.environ} | {"TMPDIR": str(root)}
+    processes = Processes(stack, root, env)
+    # The pipeline reads settings too when it builds the stored reading again: it finds an empty data folder.
+    os.environ.clear()
+    os.environ.update(env, ESTIM_DATA=str(root))
+    google = Identity()
+    url = database(processes)
+    api = product(processes, url, google)
+    app = f"http://127.0.0.1:{port}"
+    processes.start("app", ["bun", "run", "dev", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
+                    {"VITE_ESTIM_API": "/", "ESTIM_API": api}, ROOT / "app")
+    with psycopg.connect(url, user="postgres", autocommit=True, options="-c search_path=estim,pg_catalog") as db:
+        _, company, _ = firm(db, google, FIRM, EMAIL)
+        db.execute("INSERT INTO worker_firms VALUES (%s,%s)", (WORKER, company))
+        path = upload(processes, api, company)
+        seeded, shown = [], None
+        if reading:
+            print(f"building the result of {reading} again from its answers", flush=True)
+            result = stored(reading, root / "copy")
+            # No row in worker_firms: the worker that runs here must not claim this firm's invented jobs.
+            person, shown, suffix = firm(db, google, STORED_FIRM, STORED_EMAIL)
+            with db.transaction():
+                seeded = seed(db, person, shown, suffix, result)
+        processes.wait("the app", lambda: answers(app))
+        print(f"\nopen {app}/logga-in and log in as {EMAIL} with {PASSWORD}    (Ctrl-C stops everything)\n"
+              f"  {app}{path}  {TENDER.name}, just read from {TENDER.relative_to(ROOT)}\n"
+              "Only this invented tender has answers. The reading of any other tender stops.", flush=True)
+        if seeded:
+            print(f"\nlog in as {STORED_EMAIL} with {PASSWORD} for {reading} and each state of a reading", flush=True)
+        for name, path in seeded:
+            print(f"  {app}{path}  {name}", flush=True)
+        print(f"started in {time.monotonic() - began:.0f} s", flush=True)
+        beat = 0.0
+        while True:
+            processes.check()
+            if shown and time.monotonic() - beat > 15:
+                # A seeded reading that runs shows fresh progress, as a worker's heartbeat gives it.
+                db.execute("UPDATE jobs SET progress = clock_timestamp() WHERE firm = %s"
+                           " AND lease_until > clock_timestamp()", (shown,))
+                db.execute("UPDATE job_attempts SET heartbeat = clock_timestamp() WHERE firm = %s AND ended IS NULL",
+                           (shown,))
+                beat = time.monotonic()
+            time.sleep(1)
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--run", type=Path, default=RUN, help="the finished integrated run to build the result from")
-    ap.add_argument("--app-port", type=int, default=5175)
-    ap.add_argument("--api-port", type=int, default=8777)
-    ap.add_argument("--id-port", type=int, default=8775)
+    ap = argparse.ArgumentParser(prog="./dev", description=__doc__)
+    ap.add_argument("--port", type=int, default=5173, help="where the app opens; every other server takes a free port")
+    ap.add_argument("--run", type=Path, help="a finished run folder of the live reader, to show with each state of a "
+                                             "reading")
     a = ap.parse_args()
-    if not a.run.is_dir():
+    if a.run and not a.run.is_dir():
         raise SystemExit(f"no run folder {a.run}")
-    for tool in ("initdb", "pg_ctl", "bun"):
+    if not shutil.which("initdb") and shutil.which("pg_config"):    # Debian and Ubuntu keep initdb off PATH
+        found = subprocess.run(["pg_config", "--bindir"], capture_output=True, text=True, check=True).stdout.strip()
+        os.environ["PATH"] = f"{found}:{os.environ['PATH']}"
+    for tool in ("initdb", "postgres", "bun"):
         if not shutil.which(tool):
             raise SystemExit(f"put {tool} on PATH")
+    with socket.socket() as taken:
+        if taken.connect_ex(("127.0.0.1", a.port)) == 0:
+            raise SystemExit(f"port {a.port} is taken: give another with --port")
     sys.addaudithook(local_only)
-    # Stop as Ctrl-C does when the terminal closes or a parent stops it, and even when started in the background.
-    signal.signal(signal.SIGINT, signal.default_int_handler)
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
-    google, api, app = (f"http://127.0.0.1:{p}" for p in (a.id_port, a.api_port, a.app_port))
+    for number in STOPS:
+        signal.signal(number, signal.default_int_handler)
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="estim-private-")))
-        # Nothing here may read the data folder's .env, which names the development AI gateway, or ask a model.
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("AI_GATEWAY", "DATABASE", "GOOGLE", "ESTIM_"))}
-        env |= {"ESTIM_DATA": str(root), "AI_GATEWAY_URL": "http://127.0.0.1:9", "AI_GATEWAY_TOKEN": "none"}
-        os.environ |= {k: env[k] for k in ("ESTIM_DATA", "AI_GATEWAY_URL", "AI_GATEWAY_TOKEN")}
-        url = stack.enter_context(cluster(root))
-        identity = started(stack, [sys.executable, "-I", "tests/standin_identity.py", str(a.id_port)], env)
-        (root / "runs").mkdir()
-        server = started(stack, [sys.executable, "-I", "tests/replica.py", "--port", str(a.api_port)],
-                         env | {"DATABASE_URL": url + " user=estim_app", "GOOGLE_CLOUD_PROJECT": PROJECT,
-                                "IDENTITY_API_KEY": KEY, "IDENTITY_URL": google,
-                                "GCE_METADATA_HOST": f"127.0.0.1:{a.id_port}"})
-        web = started(stack, ["bun", "run", "dev", "--host", "127.0.0.1", "--port", str(a.app_port), "--strictPort"],
-                      env | {"VITE_ESTIM_API": "/", "ESTIM_API": api}, ROOT / "app")
-        children = [identity, server, web]
-        print(f"building the result of {a.run} again from its answers", flush=True)
-        began = time.monotonic()
-        result = stored(a.run, root / "copy")
-        print(f"built in {time.monotonic() - began:.0f} s; seeding the tenders", flush=True)
-        wait(google + "/standin", children)
-        account = {"email": EMAIL, "password": PASSWORD, "emailVerified": True}
-        uid = ask(google + "/standin", {"add": account})["localId"]
-        with psycopg.connect(url, user="postgres", options="-c search_path=estim,pg_catalog") as db:
-            firm = one(db, "INSERT INTO firms (name) VALUES (%s) RETURNING id", (FIRM,))
-            person = one(db, "INSERT INTO people (issuer, uid) VALUES (%s,%s) RETURNING id", (PROJECT, uid))
-            suffix = uuid4().hex[:20]
-            db.execute("INSERT INTO memberships VALUES (%s,%s,'admin')", (firm, person))
-            db.execute("INSERT INTO firm_buckets VALUES (%s,%s)", (firm, suffix))
-            db.execute("INSERT INTO tender_creators VALUES (%s,%s)", (firm, person))
-            db.execute("INSERT INTO reading_grants VALUES (%s,%s)", (firm, person))
-            began = time.monotonic()
-            seeded = seed(db, person, firm, suffix, result)
-        print(f"seeded in {time.monotonic() - began:.0f} s", flush=True)
-        wait(api + "/api/me", children)
-        wait(app, children)
-        print(f"\nopen {app}/logga-in and log in as {EMAIL} with {PASSWORD}    (Ctrl-C stops everything)", flush=True)
-        for name, path in seeded:
-            print(f"  {app}{path}  {name}", flush=True)
-        with psycopg.connect(url, user="postgres", autocommit=True, options="-c search_path=estim,pg_catalog") as db:
-            beat = 0.0
-            while all(c.poll() is None for c in children):
-                if time.monotonic() - beat > 15:
-                    # A reading that runs shows fresh progress, as a worker's heartbeat gives it.
-                    db.execute("UPDATE jobs SET progress = clock_timestamp() WHERE lease_until > clock_timestamp()")
-                    db.execute("UPDATE job_attempts SET heartbeat = clock_timestamp() WHERE ended IS NULL")
-                    beat = time.monotonic()
-                time.sleep(1)
-        raise SystemExit("a server stopped")
+        try:
+            run(stack, a.port, a.run and a.run.resolve())
+        finally:
+            for number in STOPS:    # a second Ctrl-C must not cut the stopping short
+                signal.signal(number, signal.SIG_IGN)
 
 
 if __name__ == "__main__":

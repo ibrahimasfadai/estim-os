@@ -210,8 +210,8 @@ Managed jobs).
 Percentages are worked out after all other posts, in the plan's order, so one can stand above the posts it is a
 percentage of. The app and the API follow the same order.
 
-Each new integrated run starts with a `.replaceable` file.
-The reader protects finished runs without this file, including older results. Use `--from` with a new run ID to change an estimate the app has served. This copies
+Each new integrated run starts with a `.replaceable` file. The reader protects finished runs without this file,
+including older results. Use `--from` with a new run ID to change such an estimate. This copies
 the prior work and request history and keeps the original estimate and edits.
 For an interrupted, unpublished run, continue with `--run-id` and the same settings.
 An interrupted integrated copy needs its unchanged source. For copies
@@ -424,16 +424,16 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    post's quantity by the same rule, with the run's `b/labels.json` and `b/overlaps.json`. A `src` of `null` is
    removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
-   and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
-   post's row. A post where code gets another number also gets a flag of kind `motstrid`, `count-<nr>`, that names it
+   and code has no count, and where a count at `A` names it and holds its number.
+   A post where code gets another number also gets a flag of kind `motstrid`, `count-<nr>`, that names it
    and both counts and carries its `qtyRefs`: it says that the two differ, not which is right. A product at `R`
    becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of the reading's own tables at
    `R` that prints a number, stay `R` only when code's count of the labels their own refs name is the product's quantity
    or one of the row's numbers. `B` is left alone. The hours are counted after. A count taken from a drawing, one with a
    number that quotes a drawing page and whose `src` did not check, is a guide count when its `guide` checked, and so is
    each post it names; its mark stays. On the school the frame description says the plans are a guide and the contractor
-   verifies and adapts, and the sensor counts read as counted. Such a count can move either way, so the app shows it and
-   its posts as `ca`, and a click shows the tender's line. Nothing here fails a run.
+   verifies and adapts, and the sensor counts read as counted. Such a count can move either way, and
+   `b/guides.json` keeps the tender's line for it and its posts. Nothing here fails a run.
 
    Last, a quality reading gets the table `drawing-counts` (`drawings.py`): how many of a post's things the drawings
    print. A row is one label of one post, with one source for each sheet and in it a ring, `r`, for each place. The

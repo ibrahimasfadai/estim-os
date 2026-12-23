@@ -192,7 +192,7 @@ where the reading's prose has its code, D1 to Dn, so the screens and the files r
 the tender also prints as a word, as the reading's last checkpoint found, stays as it is, and a reading with no
 checkpoint keeps its codes.
 
-A finished reading opens in the project tabs as a finished run does, at the same paths and with the tab session:
+A finished reading opens in the project tabs, with the tab session:
 `GET /api/projects/<tender>` gives its stored bundle with `X-Run-Id`, and `GET /b/<tender>/manifest.json`,
 `files.json` and `pages/<doc>-<page>.webp` its manifest, file check and cited pages. Any other file is 404. The list
 gives it as a finished project, with `managed`, `client`, `place` and `deadline` from the result. The app reads the

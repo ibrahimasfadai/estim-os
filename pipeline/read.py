@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -45,6 +45,7 @@ from functools import partial
 from http.client import HTTPException, IncompleteRead
 from itertools import groupby
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 
 import pypdfium2 as pdfium
@@ -617,6 +618,7 @@ class Direct(NamedTuple):
     checkpoint: Callable[[], None]
     limit_usd: float = 10
     experiment: str = EXPERIMENT
+    extra: Mapping[str, int] = MappingProxyType({})    # how many answers beyond two each step may ask for
 
 
 class Vertex:

@@ -199,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
                       Handler.decision, Handler.bid):
             self._body = self.body()
         assert token is not None
-        if handle == Handler.seal:
+        if handle in (Handler.seal, Handler.retry):
             # Submission authorizes work after this browser session ends. Require
             # fresh verification even during the ordinary login cache's grace period.
             try:
@@ -513,7 +513,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def retry(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders):
-            raise NoAccess
+            if not self.submission:
+                raise NoAccess
+            uploads.resume(self.store.db, slug, run_id)
+            return self.reply(202, uploads.job(self.store.db, slug, run_id))
         if run := self.run(slug, run_id):
             self.answer(202, lambda: reading.retry(self.server.projects, self.store.runs, run,
                                                    self.headers.get("X-Reading-Attempt"))

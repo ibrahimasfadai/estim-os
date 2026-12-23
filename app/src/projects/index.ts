@@ -136,6 +136,8 @@ export interface Progress {
   step: 'facts' | 'build' | 'link' | null
   refusal: 'paused' | 'day' | 'month' | 'experiment' | 'busy' | null
   failure: { step?: string; section?: string; reason?: string; file?: string } | null
+  /** A stopped reading that this person may continue from the answers it has. */
+  resumable: boolean
   total_bytes: number
   verified_bytes: number
   total_files: number

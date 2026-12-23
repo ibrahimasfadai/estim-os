@@ -31,7 +31,7 @@ def run_reader(tender: Path, folder: Path, calls: Calls, limit: float) -> None:
         return send
 
     transport = Direct(calls.balance, prepare, calls.save_cut, calls.checkpoint, limit,
-                       serve.MANAGED)
+                       serve.MANAGED, calls.extra())
     args = [str(tender), folder.parent.name, "--runs", str(folder.parent.parent), "--run-id", folder.name,
             "--keys", str(folder / "MANIFEST.json"), "--integrated", "--fast", "--quality", "--form-limit", "65536"]
     try:

@@ -136,3 +136,21 @@ test('a private reading seen to end in this tab opens as done, even when the lis
   expect(doneRun(useReadings.getState(), 'bilia')).toBe('r2')
   useReadings.setState({ delivered: {} })
 })
+
+test('a stopped private reading that was continued is followed again, and an answer from before the stop does not revive it', async () => {
+  const listed = (job: string, reason: string | null = null) => Response.json([{ id: 'bilia', run_id: 'r1', name: 'Bilia', firm: 'f1', role: 'owner',
+    removable: false, reading: { job, reason, running: job === 'reading', end: null } }])
+  const shown = () => useReadings.getState().list[0]?.reading.job
+  let late: (answer: Response) => void = () => {}
+  const answers = [Promise.resolve(listed('reading')), new Promise<Response>(r => { late = r }),
+    Promise.resolve(listed('stopped', 'reader_failed')), Promise.resolve(listed('queued'))]
+  globalThis.fetch = (() => answers.shift()) as unknown as typeof fetch
+  await refreshProjects()
+  const before = refreshProjects()
+  await refreshProjects()
+  late(listed('queued'))
+  await before
+  expect(shown()).toBe('stopped')
+  await refreshProjects()
+  expect(shown()).toBe('queued')
+})

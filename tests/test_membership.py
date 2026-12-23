@@ -1,6 +1,8 @@
-"""Private, disposable PostgreSQL cluster. No external URL, uploaded tender or email service."""
+"""Private, disposable PostgreSQL cluster. No external URL, uploaded tender or email service. Its fixtures also serve
+tests/test_login.py, tests/test_proxy.py and tests/test_managed_service.py."""
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -19,14 +21,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from client import Client  # noqa: E402
 from standin_identity import PROJECT  # noqa: E402
-from test_login import RUN, invent  # noqa: E402
 
 from api import serve  # noqa: E402
-from api.identity import NoAccess, Sessions, Throttled  # noqa: E402
+from api.identity import NoAccess  # noqa: E402
 from api.postgres import Database  # noqa: E402
+from pipeline import save  # noqa: E402
+
+RUN = "20260101-000000"
+INDEX = b"<!doctype html><title>Estim</title>"
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def cluster(tmp_path_factory):
     if not shutil.which("initdb") or not shutil.which("pg_ctl"):
         if os.getenv("ESTIM_REQUIRE_POSTGRES"):
@@ -81,6 +86,19 @@ def firm(db):
     return db.execute("INSERT INTO firms (name) VALUES ('Firma') RETURNING id").fetchone()[0]
 
 
+def invent(root: Path) -> None:
+    """One finished run of the project demo, and the built app."""
+    d = root / "runs" / "demo" / RUN
+    save(d / "bundle.json", {"meta": {"id": "demo", "name": "Demo", "addedAt": RUN},
+                             "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 1.5}],
+                             "krav": [{"id": "K1", "text": "Laddboxar monteras", "posts": ["1.1"]}]})
+    save(d / "report.json", {"posts": 1, "hours": 9.0})
+    save(d / "intake.json", {"files": []})
+    save(d / "b" / "pages" / "D1-1.webp", b"RIFF....WEBP")
+    save(root / "app" / "index.html", INDEX)
+    save(root / "app" / "assets" / "main.js", b"export {}")
+
+
 def tender(db, root, company, *, finished=True):
     slug = str(db.execute("INSERT INTO tenders (firm, name, run_id) VALUES (%s,'Demo',%s) RETURNING id",
                           (company, RUN if finished else None)).fetchone()[0])
@@ -98,15 +116,26 @@ def assign(db, company, slug, account, role="editor"):
 
 
 @pytest.fixture
-def site(cluster, owner, tmp_path, google, request):
-    data = Database(cluster + " user=estim_app", tmp_path / "runs", size=getattr(request, "param", 1))
-    srv = serve.server(data, tmp_path / "projects", app=tmp_path / "app", google=google.google())
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+def public() -> str | None:
+    """No --public, as on a developer's machine. tests/test_proxy.py puts an origin in its place."""
+    return None
+
+
+@pytest.fixture
+def server(cluster, owner, tmp_path, google, public):
+    data = Database(cluster + " user=estim_app", tmp_path / "runs", size=1)
+    srv = serve.server(data, tmp_path / "projects", app=tmp_path / "app", public=public, google=google.google())
+    threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
     try:
-        yield srv.server_address[1], data
+        yield srv
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.fixture
+def site(server):
+    return server.server_address[1], server.database
 
 
 def account(google, name):
@@ -117,17 +146,19 @@ def account(google, name):
 
 def sign_in(port, credentials):
     client = Client(port)
-    status, headers, body = client("POST", "/api/login", credentials)
-    client.take(status, headers)
-    if status == 200:
-        client.headers["X-Estim-Session"] = json.loads(body)["session"]
-    return status, client
+    return client.login(**credentials), client
 
 
-def member(db, google, port, company, name, role="member"):
+def enrol(db, google, company, name, role="member"):
+    """An account whose person belongs to the company: the person's id, and the email and password."""
     uid, credentials = account(google, name)
     pid = db.execute("INSERT INTO people (issuer,uid) VALUES (%s,%s) RETURNING id", (PROJECT, uid)).fetchone()[0]
     db.execute("INSERT INTO memberships VALUES (%s,%s,%s)", (company, pid, role))
+    return pid, credentials
+
+
+def member(db, google, port, company, name, role="member"):
+    pid, credentials = enrol(db, google, company, name, role)
     status, client = sign_in(port, credentials)
     assert status == 200
     return pid, client
@@ -216,6 +247,22 @@ def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site,
     assert admin("GET", path)[0] == 401
 
 
+def test_an_invitation_lets_in_only_the_person_it_is_for_once_and_within_a_day(site, owner, google):
+    port, company = site[0], firm(owner)
+    _, admin = member(owner, google, port, company, "admin", "admin")
+    people = [account(google, name)[1] for name in ("new", "other")]
+    new, other = [{**who, "invitation": json.loads(admin("POST", f"/api/firms/{company}/members", {
+        "email": who["email"]})[2])["invitation"]} for who in people]
+
+    def enter(who):
+        return Client(port)("POST", "/api/login", who)[0]
+    assert enter({**other, "invitation": new["invitation"]}) == 403
+    assert [enter(new), enter(new)] == [200, 403]
+    assert owner.execute("SELECT role FROM memberships ORDER BY role").fetchall() == [("admin",), ("member",)]
+    owner.execute("UPDATE invitations SET expires = expires - interval '1 day'")
+    assert enter(other) == 403
+
+
 def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_neither(site, owner, google, tmp_path):
     port, data = site
     a, b = firm(owner), firm(owner)
@@ -271,23 +318,15 @@ def test_the_api_does_not_start_while_a_table_it_reads_has_no_row_security(clust
     Database(url, tmp_path).pool.close()
 
 
-def test_twenty_wrong_passwords_from_one_address_stop_no_other(site, google):
-    sessions = Sessions(site[1], google.google())
-    for i in range(20):
-        assert sessions.login(f"n{i}@example.test", "wrong", "203.0.113.5") is None, i
-    with pytest.raises(Throttled):
-        sessions.login("bo@example.test", "wrong", "203.0.113.5")
-    assert sessions.login("bo@example.test", "wrong", "198.51.100.7") is None
-
-
 @contextmanager
-def replica(cluster, root):
+def replica(cluster, root, *flags):
     env = {**os.environ, "DATABASE_URL": cluster + " user=estim_app", "ESTIM_DATA": str(root)}
-    with subprocess.Popen([sys.executable, "-I", str(ROOT / "tests/replica.py"), "--port", "0"],
+    with subprocess.Popen([sys.executable, "-I", str(ROOT / "tests/replica.py"), "--port", "0", *flags],
                           stdout=subprocess.PIPE, text=True, env=env) as process:
         try:
             assert process.stdout
-            origin = process.stdout.readline().split(" on ")[1].split(",")[0]
-            yield int(origin.split(":")[-1])
+            started = re.search(r" on http://127\.0\.0\.1:(\d+)", process.stdout.readline())
+            assert started
+            yield int(started[1])
         finally:
             process.terminate()

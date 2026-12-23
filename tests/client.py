@@ -34,8 +34,11 @@ class Client:
             self.cookie = set_cookie.split(";")[0].split("=", 1)[1]
 
     def login(self, email: str, password: str) -> int:
-        status, headers, _ = self("POST", "/api/login", {"email": email, "password": password})
+        """Log in as the page does. On PostgreSQL the reply names the session, which each change then names too."""
+        status, headers, body = self("POST", "/api/login", {"email": email, "password": password})
         self.take(status, headers)
+        if status == 200 and (session := json.loads(body).get("session")):
+            self.headers["X-Estim-Session"] = session
         return status
 
 

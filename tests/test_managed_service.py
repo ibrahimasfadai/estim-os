@@ -615,6 +615,24 @@ def test_a_cancel_while_a_step_waits_ends_the_reading_within_seconds(submitted, 
     assert status(user, url)["state"] == "stopped"
 
 
+def test_a_cancel_while_the_model_works_ends_the_delivery_cleanly(submitted, owner, environment):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    ended = threading.Event()
+
+    def cancel(body):
+        if model_step(body) == "frame":
+            assert user("POST", url + "/cancel")[0] == 202
+            ended.wait(30)    # longer than once waits, so only the heartbeat can end the delivery in time
+        return answer(body)
+
+    cloud.model = cancel
+    once(env)
+    once(env)
+    ended.set()
+    assert status(user, url)["reason"] == "cancelled"
+
 
 def test_a_lost_database_connection_during_a_wait_leaves_the_lease_to_the_heartbeat():
     blips = iter([psycopg.OperationalError("connection lost")])

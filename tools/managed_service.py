@@ -122,7 +122,7 @@ def consume(url, local):
         if not row:
             return IDLE
         # Only the disposable delivery exits. The supervisor cleans its scratch and the gateway owns any late bill.
-        attempt = worker.Attempt(db, *row, on_lease_loss=partial(os._exit, 1))
+        attempt = worker.Attempt(db, *row, on_lease_loss=os._exit)
         try:
             worker.deliver(attempt, partial(parts.fetch, attempt), Path(tempfile.gettempdir()),
                            partial(run_reader, limit=cap), private.Connection(channel, attempt))
